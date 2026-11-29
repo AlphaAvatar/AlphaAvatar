@@ -69,13 +69,13 @@
 | ID | 事项 | 状态 | 优先级 | 日期 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `CFG-01` | **统一的配置体验** — 在已有的 bundle、profile 和 Host 配置服务上，统一 CLI、Web、App 的配置体验与文档。图形化入口复用现有的配置、校验和凭据逻辑，保留手动编辑配置文件的方式。 | planned | — | — | 跟踪 O-37（`consolidation.item_ops` 在运行时不起作用）；修复方案未定 |
-| `CFG-02` | **版本管理** — 统一系统版本号管理：明确的版本来源、构建标识和组件版本展示，减少各 Python 包、CLI、Web／App 及发布产物之间的重复维护。 | planned | — | — | 相关：RUN-22 |
+| `CFG-02` | **版本管理** — 统一系统版本号管理：明确的版本来源、构建标识和组件版本展示，减少各 Python 包、CLI、Web／App 及发布产物之间的重复维护。 | in-progress | — | — | Python 包、CLI 和 Linux 安装包：根目录 `VERSION`，由 `scripts/maintenance/version.py` 写入每个包并核对；构建标识见安装包 manifest 和 Doctor（[版本](../CONTRIBUTING-zh.md#版本)）。Web／App 的版本尚未开始（WEB-09、APP-01）。相关：RUN-22 |
 | `UI-01` | **基于新 Figma 设计的产品 UI** — 基于新 Figma 设计，统一 Web 和 App 的视觉规范与交互流程，覆盖首次使用、配置、连接、运行状态和故障诊断。 | planned | — | — | 设计进度不在此记录 |
 | `WEB-09` | **AlphaAvatar-web 新 UI** — 将新 UI 引入 AlphaAvatar-web，完善 Demo 的连接、语音／视频交互、状态展示和错误反馈。 | planned | — | — | 独立仓库；相关：WEB-07 |
 | `APP-01` | **avatar-app 新 UI 与首批平台** — 将新 UI 引入 `avatar-app`，明确 Web、桌面、iOS 的首批交付范围，以及各平台支持的本地 Host／远程 Host 连接方式。 | planned | — | — | `avatar-app` 目前只有 README；平台范围未定 |
 | `APP-02` | **安装、配置和启动引导** — 在 App 中引导用户完成 Host 安装或连接、首次配置、凭据填写、Doctor、启动／停止和升级。优先完成图形化流程。 | planned | — | — | TUI 和 Agent 配置作为可选入口评估 |
-| `DOC-01` | **文档组织** — 整理 AlphaAvatar、AlphaAvatar-web 和 AlphaAvatar-docs 的文档，统一安装、配置、架构、开发和部署导航；按实际落地的新 UI 更新 README、截图和示例。 | in-progress | — | — | 本仓库：[文档清单](manifest.yaml) 和本路线图；其他仓库和基于新 UI 的更新尚未开始 |
-| `DOC-02` | **Roadmap 页面** — 在文档站建立独立的 Roadmap 页面，以仓库中的路线图（中英两版）为唯一维护来源，仓库保留清晰入口，统一展示规划、进行中和已完成的事项。 | in-progress | — | — | 仓库中的路线图已为此改为版本时间线；文档站页面尚未实现 |
+| `DOC-01` | **文档组织** — 整理 AlphaAvatar、AlphaAvatar-web 和 AlphaAvatar-docs 的文档，统一安装、配置、架构、开发和部署导航；按实际落地的新 UI 更新 README、截图和示例。 | in-progress | — | — | 本仓库：[文档清单](manifest.yaml) 和本路线图。AlphaAvatar-docs：[文档站](https://docs.alphaavatar.io)以中英两种语言发布清单中的公开文档，版本 v0.7.0 取自 `dev/v0.7.0`，每次推送后重新发布。AlphaAvatar-web 和基于新 UI 的更新尚未开始 |
+| `DOC-02` | **Roadmap 页面** — 在文档站建立独立的 Roadmap 页面，以仓库中的路线图（中英两版）为唯一维护来源，仓库保留清晰入口，统一展示规划、进行中和已完成的事项。 | done | — | 2026-11 | 文档站的 [Roadmap 页面](https://docs.alphaavatar.io/zh-CN/v0.7.0/roadmap/)由本文件及其英文版生成，每次推送到 `dev/v0.7.0` 后重新发布；README 的 Roadmap 徽章链接到英文版 |
 | `OPS-01` | **Demo 部署** — 优化 Demo 部署：配置、健康检查、日志、更新和故障恢复，部署可重复，日常演示稳定。 | planned | — | — | — |
 | `QA-02` | **v0.7.0 的 Agent 测试** — 把基于 Agent（Claude、Codex 等）的缺陷查找和测试扩展到新 UI、配置生成、Host 连接、安装引导和 Demo 部署，贯穿开发和验收。 | planned | — | — | — |
 

@@ -55,23 +55,40 @@ def _members(root: Path) -> list[Path]:
     return sorted(included - excluded)
 
 
-def _copy(member: Path) -> Path:
-    """The member's version file, as hatch reads its version from it."""
-    with (member / "pyproject.toml").open("rb") as stream:
-        return member / tomllib.load(stream)["tool"]["hatch"]["version"]["path"]
-
-
-def _held(path: Path) -> list[object]:
-    """Each value the file assigns to ``__version__``."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def _held(text: str) -> list[object]:
+    """Each value the module ``text`` assigns to ``__version__``."""
     return [
         ast.literal_eval(node.value)
-        for node in tree.body
+        for node in ast.parse(text).body
         if isinstance(node, ast.Assign)
         and any(
             isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets
         )
     ]
+
+
+def _copy(root: Path, member: Path, version: str) -> tuple[Path, str, str, str]:
+    """The member's version file (as hatch reads its version from it), its text, the version it
+    holds and its text holding ``version`` instead; a VersionError where sync could not write it.
+    It can where the file holds one ``__version__ = "…"`` line, and that line, written, makes
+    ``version`` the file's one ``__version__``."""
+    try:
+        with (member / "pyproject.toml").open("rb") as stream:
+            path = member / tomllib.load(stream)["tool"]["hatch"]["version"]["path"]
+        text = path.read_text(encoding="utf-8")
+        held = _held(text)
+        written = ASSIGNMENT.sub(f'__version__ = "{version}"', text)
+        writable = len(ASSIGNMENT.findall(text)) == 1 and _held(written) == [version]
+    except (OSError, KeyError, SyntaxError, ValueError) as error:
+        name = type(error).__name__
+        raise VersionError(f"{member.relative_to(root)}: version unreadable ({name})") from error
+
+    label = path.relative_to(root)
+    if not held:
+        raise VersionError(f"{label}: __version__ missing")
+    if not writable:
+        raise VersionError(f'{label}: no single `__version__ = "…"` line, the form sync writes')
+    return path, text, held[0], written
 
 
 def release(root: Path = ROOT) -> str:
@@ -94,54 +111,46 @@ def problems(root: Path = ROOT, tag: str | None = None) -> list[str]:
         found.append(f"tag {tag}: VERSION is {version}, released by v{version}")
     for member in _members(root):
         try:
-            path = _copy(member)
-            held = _held(path)
-        except (OSError, KeyError, SyntaxError, ValueError) as error:
-            found.append(f"{member.relative_to(root)}: version unreadable ({type(error).__name__})")
+            path, _, held, _ = _copy(root, member, version)
+        except VersionError as error:
+            found.append(str(error))
             continue
-        label = path.relative_to(root)
-        if held != [version]:
-            found.append(
-                f"{label}: __version__ {', '.join(map(repr, held)) or 'missing'}, not {version!r}"
-            )
+        if held != version:
+            found.append(f"{path.relative_to(root)}: __version__ {held!r}, not {version!r}")
     return found
 
 
-def _copies(root: Path) -> list[tuple[Path, str]]:
-    """Each version file and its text, once every one holds the one line sync writes: nothing
-    is written unless every copy can be."""
-    copies = []
+def _plan(root: Path, version: str) -> list[tuple[Path, str, str]]:
+    """Each copy ``version`` changes: its file, the version it holds and its new text. Every copy
+    is checked first, so that one sync cannot write leaves every file as it was."""
+    plan = []
     for member in _members(root):
-        path = _copy(member)
-        text = path.read_text(encoding="utf-8")
-        if len(ASSIGNMENT.findall(text)) != 1:
-            raise VersionError(
-                f'{path.relative_to(root)}: no single `__version__ = "…"` line to write'
-            )
-        copies.append((path, text))
-    return copies
+        path, text, held, written = _copy(root, member, version)
+        if written != text:
+            plan.append((path, held, written))
+    return plan
+
+
+def _write(root: Path, version: str, plan: list[tuple[Path, str, str]]) -> list[str]:
+    """Write a plan's copies; what changed, one line each."""
+    for path, _, written in plan:
+        path.write_text(written, encoding="utf-8")
+    return [f"{path.relative_to(root)}: {held} -> {version}" for path, held, _ in plan]
 
 
 def sync(root: Path = ROOT) -> list[str]:
     """Write VERSION's version into every copy; what changed, one line each."""
     version = release(root)
-    changed = []
-    for path, text in _copies(root):
-        written = ASSIGNMENT.sub(f'__version__ = "{version}"', text)
-        if written != text:
-            before = ", ".join(map(str, _held(path)))
-            path.write_text(written, encoding="utf-8")
-            changed.append(f"{path.relative_to(root)}: {before} -> {version}")
-    return changed
+    return _write(root, version, _plan(root, version))
 
 
 def set_release(version: str, root: Path = ROOT) -> list[str]:
     """Make ``version`` the release version: VERSION, then every copy."""
     if not RELEASE.fullmatch(version):
         raise VersionError(f"{version!r} is not a release's X.Y.Z")
-    _copies(root)
+    plan = _plan(root, version)
     (root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
-    return ["VERSION", *sync(root)]
+    return ["VERSION", *_write(root, version, plan)]
 
 
 def main(argv: list[str] | None = None) -> int:

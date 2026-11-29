@@ -214,9 +214,13 @@ uv run --no-sync python scripts/maintenance/version.py set 0.7.0   # 先写 VERS
 uv run --no-sync python scripts/maintenance/version.py check       # 检查标签时加 --tag vX.Y.Z
 ```
 
-`check` 会指出以下问题：与 `VERSION` 不一致的每份副本；不是一行 `X.Y.Z` 的 `VERSION`；`--tag` 给出的标签对应其他版本。
-Quality 工作流在每次推送时运行它；由 Release 工作流调用时，还会核对标签。
+`check` 会指出以下问题：与 `VERSION` 不一致、或不是 `sync` 所写形式（一行 `__version__ = "X.Y.Z"`）的每份副本；不是一行 `X.Y.Z` 的 `VERSION`；`--tag` 给出的标签对应其他版本。
+`set` 和 `sync` 在写入前会检查每一份副本，只要有一份无法写入，所有文件都保持原样。
+Quality 工作流在每次推送时运行 `check`；由 Release 工作流调用时，还会核对标签。
+
 只修改 `VERSION`，不要手工修改副本：`sync` 会把 `VERSION` 的值写入每一份。
+commit hook `sync-version`（[与其他 hook 一起安装](#安装本地-commit-和-push-hook)）会在提交改动了 `VERSION`、版本文件或 `pyproject.toml` 时运行它；
+它写入了副本时，这次提交会停下，把它写入的文件加进暂存区后再提交一次即可。
 
 ---
 

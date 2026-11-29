@@ -18,6 +18,15 @@ repos:
         language: system
         types: [python]
         exclude: (^|/)migrations/
+      # VERSION is the release version: a commit changing it, a version file or the workspace's
+      # members writes it into every package's copy. Add what it wrote and commit again. The
+      # script needs only the standard library of default_language_version's Python.
+      - id: sync-version
+        name: Write VERSION into every package's version file
+        entry: python scripts/maintenance/version.py sync
+        language: python
+        files: ^(VERSION|(.*/)?pyproject\.toml|.*/version\.py)$
+        pass_filenames: false
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.12.9

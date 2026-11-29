@@ -230,10 +230,16 @@ uv run --no-sync python scripts/maintenance/version.py set 0.7.0   # VERSION, th
 uv run --no-sync python scripts/maintenance/version.py check       # --tag vX.Y.Z for a tag
 ```
 
-`check` names each file whose copy differs from `VERSION`, a `VERSION` that is not one
-`X.Y.Z` line, and a `--tag` naming another version. The Quality workflow runs it on every push,
-with the tag when the Release workflow calls it. Edit `VERSION`, never a copy: `sync` writes
-`VERSION`'s value into each.
+`check` names each file whose copy differs from `VERSION` or is not in the form `sync`
+writes (one `__version__ = "X.Y.Z"` line), a `VERSION` that is not one `X.Y.Z` line, and a
+`--tag` naming another version. `set` and `sync` check every copy before writing any, so one
+they cannot write leaves every file as it was. The Quality workflow runs `check` on every push,
+with the tag when the Release workflow calls it.
+
+Edit `VERSION`, never a copy: `sync` writes `VERSION`'s value into each. The commit hook
+`sync-version` ([installed with the others](#install-local-commit-and-push-hooks)) runs it on a
+commit that changes `VERSION`, a version file or a `pyproject.toml`; when it writes a copy, the
+commit stops so that you add what it wrote and commit again.
 
 ---
 

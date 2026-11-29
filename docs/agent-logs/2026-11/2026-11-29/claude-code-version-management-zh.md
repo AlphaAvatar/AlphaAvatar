@@ -21,6 +21,7 @@
 - **未改动：** 保留已验收的 `Served` 方案，不向 Actions 增加 Vercel token。
 - **线上验证：** 推送后的 Publish 运行 46191917316 成功，线上 `build.json` 的 `site` 为 `349fb69`。
 - **阶段状态：** 实现与现有部署验收已完成，主仓正常更新触发的链路待验。
+  - 2026-11-29 补记：用户推送本批（`a674cad6`）后，这条链路验收通过（[文档站日志](../2026-11-26/claude-code-docs-site-zh.md) §4"主仓推送"），第三批文档自动发布完成。
 
 ## 1. 现状（基线 `74cbe137`）
 
@@ -137,5 +138,60 @@
 - **`--version` 保持一行：** 构建标识放在 Doctor 和 manifest 中展示，原因见 §2。
 - **开发构建仍用上一个发布版本：** 这是现有约定，靠构建 ID（提交）区分。是否改用 `0.7.0.devN` 这类开发版本号，需要另行决定。
 - **wheel 和 sdist 不记录源码提交：** 它们只随 Linux 安装包和 GitHub Release 发布，由 manifest、catalog 的 SHA-256 和 `SHA256SUMS` 追溯到提交。
-- **PyPI 上已有的旧版本保持原样。** 仓库里的 `PYPI_API_TOKEN`、`TEST_PYPI_API_TOKEN` 两个 secret 已不再使用，是否删除由用户决定，我没有动。
-- **用户 review 并推送本批后：** 跟进文档站最后一项验收，即主仓推送 → Actions → Hook → 构建 → 上线 → 部署检查。这批说明会改到 `CONTRIBUTING`、`AGENTS` 和插件 README，都在 Docs site 工作流的触发路径内。
+- **PyPI 上已有的旧版本保持原样。** 仓库里的 `PYPI_API_TOKEN`、`TEST_PYPI_API_TOKEN` 两个 secret 已不再使用；第二轮的处理见 §6。
+- **用户 review 并推送本批后：** 跟进文档站最后一项验收，即主仓推送 → Actions → Hook → 构建 → 上线 → 部署检查。这批说明会改到 `CONTRIBUTING`、`AGENTS` 和插件 README，都在 Docs site 工作流的触发路径内。已通过，见 §0。
+
+## 6. 第二轮：review 修复与 pre-commit 钩子（基于 `a674cad6`）
+
+用户已提交第一轮（`a674cad6`）。本轮的改动留在工作区，供用户 review。
+
+### 6.1 P2：`set`／`sync` 写入前的检查不完整
+
+- **问题：** 写入前只用正则确认每份副本有一行 `__version__ = "…"`，AST 检查要到逐个写入时才做。review 复现了两种情况：
+  - 排在后面的版本文件有语法错误：`set` 先改了 `VERSION` 和前面的包，然后才失败，留下混合版本；
+  - 文件里同时有双引号和单引号两次赋值：`set` 只改双引号那一行，返回成功，留下旧赋值，之后 `check` 仍失败。
+- **修复（`scripts/maintenance/version.py`）：**
+  - `_copy` 读取一份副本，算出替换后的文本，再用 AST 检查：解析原文和替换结果，要求文件恰有一行 `sync` 所写的形式，且替换后 `__version__` 只被赋值一次、值就是目标版本；
+  - `_plan` 对所有副本做完这些检查、算好全部新文本，`sync` 和 `set` 才开始写入。`set` 也先排好计划，再写 `VERSION`；
+  - `check` 用同一套规则：形式不对、`set` 无法写入的副本，即使值相同也会报出来，发布前就能发现。
+- **只保留必要的条件：** 起初我还单独加了一条"AST 中只赋值一次"。变异测试表明，"替换结果恰好只赋值一次、值就是目标版本"已经推出了这一条，所以删掉。剩下的两个条件，各有测试在改坏后失败。
+- **测试（`avatar-host/tests/test_release_version.py`，共 20 项）：**
+  - `test_nothing_is_written_unless_every_copy_can_be`：坏的副本都放在排序靠后的包里，包括单引号、两次赋值、版本行在字符串里、语法错误、没有 `__version__` 五种。`sync` 和 `set` 都要失败，整个目录的文件逐字节不变，`check` 也要指出这份副本；
+  - `test_the_check_names_a_copy_only_its_form_keeps_set_from_writing`：单引号副本的值与 `VERSION` 相同时，`check` 仍要报出；
+  - 原来的 `test_a_copy_sync_cannot_write_is_said_not_rewritten` 已并入上面两项。
+
+### 6.2 pre-commit 钩子
+
+- **`.pre-commit-config.yaml` 新增 `sync-version`：**
+  - 提交改动了 `VERSION`、某个 `version.py` 或任一 `pyproject.toml` 时，运行 `version.py sync`；
+  - 写入了副本时，pre-commit 让这次提交停下，用户把写入的文件加进暂存区后再提交。
+- **运行环境：** `language: python`，即配置里 `default_language_version` 指定的 Python 3.13。
+  - 不用 `uv run`：CONTRIBUTING 让 pre-commit 装在 `.venv-quality` 下，钩子里 `uv run` 找的却是 `.venv`；
+  - 也不用 `python3`：系统 Python 可能低于 3.11，没有 `tomllib`。
+- **文档：** 中英 CONTRIBUTING 的"版本"一节写明了钩子，以及新的写入前检查。
+
+### 6.3 Roadmap（中英两版）
+
+- **CFG-02：** planned → in-progress。说明写清 Python 包、CLI 和 Linux 安装包已统一（`VERSION`、`version.py`、manifest 和 Doctor），Web／App 的版本尚未开始（WEB-09、APP-01）。整项仍包括 Web／App，所以不标为 done。
+- **DOC-02：** in-progress → done（2026-11）。文档站的 Roadmap 页面由中英两版路线图生成，每次推送后重新发布。
+- **DOC-01：** 仍是 in-progress。说明补上文档站已上线的部分（清单中的公开文档，中英两种语言，v0.7.0 取自 `dev/v0.7.0`），AlphaAvatar-web 和基于新 UI 的更新仍未开始。
+- **顺带发现（未改）：** `README-zh.md` 的 Roadmap 徽章链接的是英文版 `docs/ROADMAP.md`。中文 Roadmap 的 DOC-02 说明按现状写成"链接到英文版"。
+
+### 6.4 验证
+
+| 项 | 结果 |
+| --- | --- |
+| 改动前的工具（`a674cad6`） | 新增的 6 项全部失败，其中包括 review 复现的两种情况 |
+| 变异测试：去掉"恰有一行 `sync` 所写形式" | 1 项失败（单引号副本的 `check`） |
+| 变异测试：去掉替换结果检查 | 2 项失败（两次赋值、版本行在字符串里） |
+| 本地 clone 中的真实仓库（叠加本轮改动） | 在排最后的 `avatar-rtc` 版本文件末尾加语法错误，或加一行单引号赋值，`set 0.7.1` 都以 1 退出，除这份文件外没有文件改动；后一种情况 `check` 也以 1 退出 |
+| 钩子（clone 中，用 `.venv-quality` 的 pre-commit 安装） | 只提交 `VERSION`（0.7.0）：钩子写入 16 份副本，提交停下；`git add -u` 后再提交成功，共 17 个文件；`check` 通过 |
+| 本仓库检查 | 版本检查（0.6.9，16 个包一致）、`sync` 无改动、`check_workspace`、`uv lock --check`、ruff（802 个文件）、`git diff --check`、`check_docs`（99 份文档，0 个问题）、`pre-commit validate-config` 均通过 |
+| 测试与钩子 | 版本工具和 Doctor 包检查测试 25 项通过；对改动文件运行 pre-commit，全部通过（含新钩子） |
+| `a674cad6` 的 CI | Quality（build、lint、install）、Linux package、Docs site 均成功 |
+
+### 6.5 其他事项
+
+- **文档站第三项验收：** 通过，见 §0 和文档站日志。本机 Vercel CLI 已登出。
+- **PyPI secret：** review 建议清理。`dev/v0.7.0` 上已没有工作流引用它们；`main` 上的 `publish-pypi.yml` 仍引用，但只能手动触发。我删除这两个 secret 的操作被权限拦下，留给用户处理。PyPI 上的 token 本身仍然有效，需要在 PyPI 账户中撤销。
+- **开发版本：** 继续沿用现有约定。

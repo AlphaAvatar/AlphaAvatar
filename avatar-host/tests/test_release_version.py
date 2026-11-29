@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -104,23 +105,45 @@ def test_a_tag_releases_the_version_file_s_version_alone(tmp_path):
     assert version.problems(root, "0.6.9") == ["tag 0.6.9: VERSION is 0.6.9, released by v0.6.9"]
 
 
-def test_a_copy_sync_cannot_write_is_said_not_rewritten(tmp_path):
-    root = workspace(tmp_path)
-    copy = root / "core/alphaavatar/core/version.py"
-    copy.write_text("__version__ = '0.6.9'\n")  # Not the one form sync writes.
-    assert version.problems(root) == []
-    with pytest.raises(version.VersionError, match="no single `__version__ = "):
-        version.sync(root)
-    assert copy.read_text() == "__version__ = '0.6.9'\n"
-    # Nor does set write anything: VERSION and every other copy stay as they were.
-    with pytest.raises(version.VersionError, match="no single `__version__ = "):
-        version.set_release("0.7.0", root)
-    assert (root / "VERSION").read_text() == "0.6.9\n"
-    assert version.problems(root) == []
+# Version files sync cannot write, and what says so. Each holds 0.6.8, which sync and set rewrite.
+UNWRITABLE = {
+    "single quotes": ("__version__ = '0.6.8'\n", "no single `__version__ = "),
+    "two assignments": (
+        "__version__ = \"0.6.8\"\n__version__ = '0.6.8'\n",
+        "no single `__version__ = ",
+    ),
+    "its line in a string": (
+        "'''\n__version__ = \"0.6.8\"\n'''\n__version__ = '0.6.8'\n",
+        "no single `__version__ = ",
+    ),
+    "a syntax error": ('__version__ = "0.6.8"\ndef (\n', r"version unreadable \(SyntaxError\)"),
+    "no version": ('VERSION = "0.6.8"\n', "__version__ missing"),
+}
 
-    copy.write_text('VERSION = "0.6.9"\n')
+
+@pytest.mark.parametrize(("text", "said"), UNWRITABLE.values(), ids=UNWRITABLE)
+def test_nothing_is_written_unless_every_copy_can_be(tmp_path, text, said):
+    # The last member's: sync and set would otherwise have written VERSION and core's first.
+    root = workspace(tmp_path, copies={"core": "0.6.8", "plugins/memory": "0.6.8"})
+    (root / "plugins/memory/alphaavatar/memory/version.py").write_text(text)
+    files = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    for change in (lambda: version.sync(root), lambda: version.set_release("0.7.0", root)):
+        with pytest.raises(version.VersionError, match=said):
+            change()
+        assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == files
+
+    # The check says so too, before a release has to sync.
+    core, memory = version.problems(root)
+    assert core == "core/alphaavatar/core/version.py: __version__ '0.6.8', not '0.6.9'"
+    assert re.search(said, memory) and memory.startswith("plugins/memory")
+
+
+def test_the_check_names_a_copy_only_its_form_keeps_set_from_writing(tmp_path):
+    root = workspace(tmp_path)
+    (root / "core/alphaavatar/core/version.py").write_text("__version__ = '0.6.9'\n")
     assert version.problems(root) == [
-        "core/alphaavatar/core/version.py: __version__ missing, not '0.6.9'"
+        'core/alphaavatar/core/version.py: no single `__version__ = "…"` line, the form sync writes'
     ]
 
 

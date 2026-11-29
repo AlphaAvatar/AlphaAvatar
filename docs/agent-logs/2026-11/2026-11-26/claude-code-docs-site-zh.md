@@ -128,12 +128,11 @@
 | 手动重试 | 运行 46188284762：任务 `5gqgMBZgd7dbFg1Yis9q` → 部署 `dpl_9TD7J5HQMLj5xXKTcerhq17ayWc1`（由该 Hook 创建，READY 并上线）；网站 `b8e34a4`、内容 `74cbe137`；774 个地址通过 |
 | 连续触发 | A（46188613616）：任务 `KSDULFSz0l1wKy8Ox1zj` → `dpl_ELzRQs8oRrWTZtqjFXgRgsMTdnEb`。B（46188657751）：任务 `PzMThQkRu2OJY6hsIODQ` → `dpl_4PDZarEn3ZXQX25mgAVW8jDx84Ux`。Actions 取消了 A 的运行，但 A 的构建继续；B 排队，A 上线后才构建；最终线上为 B。B 的运行在 A 的部署上线时就以 `Served` 结束；B 自己的部署上线后另行检查，774 个地址通过 |
 | 跨仓调用 | 重跑本仓库运行 46141612243（第 2 次尝试）：任务 `1ClTEZ9EtDNpEnJxiXHj` → `dpl_FzCxuu1RnCvuNAE6dMmZLcRBP4ZZ`，上线并通过检查。单独记录，不算作推送验收 |
+| 主仓推送（第 3 项） | 用户推送 `a674cad6` → 本仓库 Docs site 运行 46240172513 成功。Hook 任务 `VnwKaPxRb6hte7XOnqlJ` 于 07:55:43.118Z（UTC）被接受，请求前线上为 `dpl_7VizE41WYzEHs6dgxCLUbQuvHqxb`；此后由该 Hook 创建的第一个、也是唯一一个生产部署 `dpl_4sGcMFT3FoN2icZMEDCwbXgrfwg4` 创建于 07:55:43.939Z，07:57:09 READY 并上线。运行 07:57:26 以 `Served` 结束，部署检查通过线上 774 个地址；线上 `build.json` 的 `deployment` 即该部署，内容为 `a674cad6`。日志中 Hook URL 出现 0 次 |
 
 ## 5. 未完成
 
-- **第 3 项验收：** 从主仓推送到 Actions、Hook、构建、上线、部署检查的完整链路，等下一次正常的文档推送。完成前，自动发布不标记为完成。
+- **第 3 项验收（2026-11-29 通过）：** 见 §4 的"主仓推送"一行。三项验收全部通过，第三批文档自动发布完成。
 - **待用户决定：** 是否给 Publish 一个 Vercel token，让它自己把请求和部署对应起来。代价是 Vercel token 不能设成只读。
-- **本机 Vercel CLI 登录：** 第 3 项完成后登出。
-- **Roadmap 说明已过时（发现，未改）：**
-  - DOC-02 的说明仍写"文档站页面尚未实现"；
-  - DOC-01 的说明没有提到文档站已上线。
+- **本机 Vercel CLI 登录：** 第 3 项通过后已登出，本机不再保存 Vercel token。
+- **Roadmap 说明（已改）：** 在 CFG-02 第二轮中更新，DOC-02 标为 done（2026-11），DOC-01 写明文档站已上线的部分，见[版本管理日志](../2026-11-29/claude-code-version-management-zh.md) §6。
