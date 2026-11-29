@@ -84,6 +84,7 @@ def _failure(report: Report, failure: dict[str, Any] | None) -> None:
     """A run's failure: its stage and diagnostic, and for a configuration, the next step."""
     if not failure:
         return
+
     report.status("ERROR", f"Cannot {failure['stage']}")
     report.write()
     report.verbatim(failure.get("message", ""))
@@ -117,6 +118,7 @@ def _stop_run(client: HostClient, report: Report, run_id: str) -> int:
             report.status("OK", "Avatar stopped; the Host keeps running")
             report.write()
             return 0
+
         report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
         report.write()
         return 1
@@ -124,6 +126,7 @@ def _stop_run(client: HostClient, report: Report, run_id: str) -> int:
         report.status("OK", "The Avatar this command started no longer runs; nothing stopped")
         report.write()
         return 0
+
     _refused(report, answer)
     return 1
 
@@ -132,6 +135,7 @@ def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id
     """start's exit code for its operation, ended: its run's failure said, if it failed."""
     if operation["state"] != "failed":
         return 0
+
     _, avatar = client.call("GET", "/v1/avatar")
     run = avatar.get("run") or {}
     failure = run.get("failure") if run.get("id") == run_id else None
@@ -139,6 +143,7 @@ def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id
         report.status("ERROR", (operation.get("error") or {}).get("message", "Not started"))
         report.write()
         return 1
+
     _failure(report, failure)
     return 2 if failure.get("code") == "configuration" else 1
 
@@ -158,6 +163,7 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
     if status != 202:
         _refused(report, answer)
         return 1
+
     operation = answer["operation"]
     run_id = operation["target"]["run"]
     previous = {s: signal.signal(s, _interrupt) for s in (signal.SIGINT, signal.SIGTERM)}
@@ -173,6 +179,7 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
             if status not in (202, 409):  # 409: it ended meanwhile
                 _refused(report, answer)
                 return 1
+
             _, current = client.call("GET", f"/v1/operations/{operation['id']}")
             operation = client.settle(current["operation"])
             if operation["state"] == "succeeded":  # Ready before the cancel arrived
@@ -218,16 +225,19 @@ def stop() -> int:
     report.title("Stop")
     if (client := _client(report)) is None:
         return NO_HOST
+
     status, answer = client.call("POST", "/v1/avatar/stop")
     if status != 202:
         _refused(report, answer)
         return 1
+
     report.pending("Stopping…")
     operation = client.settle(answer["operation"])
     if operation["state"] != "succeeded":
         report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
         report.write()
         return 1
+
     report.status("OK", "Avatar stopped; the Host keeps running")
     report.write()
     return 0
@@ -260,6 +270,7 @@ def serve(bind: str | None, port: int | None) -> int:
             file=sys.stderr,
         )
         return HOST_RUNNING
+
     logs = HostLog(devmode=False)
     try:
         logs.activate()
@@ -297,10 +308,12 @@ def status(*, as_json: bool) -> int:
     report = Report()
     if (client := _client(report)) is None:
         return NO_HOST
+
     _, found = client.call("GET", "/v1/host/status")
     if as_json:
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
+
     report.title("Host")
     avatar = found["avatar"]
     run = avatar.get("run") or {}
@@ -334,6 +347,7 @@ def shutdown() -> int:
     report.title("Host stop")
     if (client := _client(report)) is None:
         return NO_HOST
+
     client.call("POST", "/v1/host/stop")
     report.pending("Stopping the Host…")
     paths = _home()
@@ -348,6 +362,7 @@ def shutdown() -> int:
             report.status("ERROR", "The Host has not stopped yet")
             report.write()
             return 1
+
         time.sleep(0.2)
     report.status("OK", "Host stopped")
     report.write()
@@ -367,6 +382,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
         if status != 200:
             _refused(report, answer)
             return 1
+
         report.status("OK", "Approved" if approve else "Rejected")
         report.write()
         return 0
@@ -375,6 +391,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
     if status != 201:
         _refused(report, code)
         return 1
+
     facts = {
         "code": code["code"],
         "url": code["url"] or "unknown: set management.url, or no network listener",
@@ -402,9 +419,11 @@ def pair(*, approve: str | None, reject: str | None) -> int:
                 report.status("ERROR", f"The code is {current.get('state', 'gone')}")
                 report.write()
                 return 1
+
             for request in pairing["requests"]:
                 if request["id"] in seen or request["state"] != "pending":
                     continue
+
                 seen.add(request["id"])
                 report.write()
                 report.row("device", request["device_name"])
@@ -418,6 +437,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
                 if status != 200:
                     _refused(report, answer)
                     return 1
+
                 report.status("OK" if yes else "ERROR", "Device paired" if yes else "Rejected")
                 report.write()
                 return 0 if yes else 1
@@ -437,9 +457,11 @@ def devices(*, revoke: str | None) -> int:
         if status != 200:
             _refused(report, answer)
             return 1
+
         report.status("OK", f"Revoked {answer['device']['name']}")
         report.write()
         return 0
+
     _, found = client.call("GET", "/v1/devices")
     if not found["devices"]:
         report.row("No device is paired")

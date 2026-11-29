@@ -31,6 +31,7 @@ async def send(writer: asyncio.StreamWriter, message: ProcessMessage, timeout: f
     data = message.model_dump_json().encode("utf-8") + b"\n"
     if len(data) > MAX_MESSAGE_BYTES:
         raise ValueError("Execution control frame is too large")
+
     async with asyncio.timeout(timeout):
         writer.write(data)
         await writer.drain()

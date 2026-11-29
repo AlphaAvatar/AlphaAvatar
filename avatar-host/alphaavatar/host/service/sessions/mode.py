@@ -25,6 +25,7 @@ def resolve_session_type(participant_metadata: Mapping[str, object]) -> SessionT
         return SessionType.VIDEO
     if not isinstance(raw, str):
         raise ValueError("session_type must be a string: chat, agent, audio, or video")
+
     try:
         return SessionType(raw)
     except ValueError as exc:

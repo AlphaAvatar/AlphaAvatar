@@ -34,6 +34,7 @@ class ExecutionStop:
     def request(self, reason: str) -> None:
         if not isinstance(reason, str) or re.fullmatch(r"[a-zA-Z0-9_:.-]{1,128}", reason) is None:
             raise ValueError("Invalid execution stop reason")
+
         if not self._event.is_set():
             self._reason = reason
             self._event.set()

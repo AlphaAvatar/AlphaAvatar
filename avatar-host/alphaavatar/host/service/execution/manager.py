@@ -265,6 +265,7 @@ class ExecutionManager:
         if record.state == ExecutionState.RESERVED:
             self._cancel_reservation(record, reason)
             return
+
         self._set_state(record, ExecutionState.STOPPING, reason)
         assert record.process is not None
         record.process.request_stop(reason)
@@ -280,6 +281,7 @@ class ExecutionManager:
             record = self._records.get((reservation.backend, reservation.source_id))
             if record is None or record.reservation != reservation:
                 continue
+
             self.request_stop(
                 backend=reservation.backend,
                 source_id=reservation.source_id,

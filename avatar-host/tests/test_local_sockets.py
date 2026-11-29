@@ -46,6 +46,7 @@ def temp_root(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, Pat
     if request.param == "short":
         root = request.getfixturevalue("socket_root")
         return root, root
+
     # A valid but long TMPDIR, as on CI runners or app sandboxes, cannot hold the socket path.
     root = tmp_path / ("t" * 90)
     root.mkdir()

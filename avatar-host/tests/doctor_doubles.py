@@ -95,6 +95,7 @@ class SpeechRunner(InferenceRunner):
         values = np.frombuffer(data, dtype=np.float32)
         if values.size != 512 + 64 + 256:
             raise ValueError("Invalid Silero request size")
+
         response = np.empty(257, dtype=np.float32)
         response[0] = float(np.abs(values[:512]).mean() > 0.02)
         response[1:] = values[576:]
@@ -239,6 +240,7 @@ class ScriptedLLM(StreamingLLMBase):
             raise ModelRequestError("The provider rejected the credentials", code=self.error)
         if images and not self.images:
             raise ModelCapabilityError("This model accepts no image input", code="image_input")
+
         if "plus" in text:
             answer = self.answers["sum"]
         elif images:
@@ -370,6 +372,7 @@ class ScriptedTTSStream(TTSStreamBase):
             raise RuntimeError("Scripted TTS failed mid-stream")
         if not self._frames:
             raise StopAsyncIteration
+
         self._frames -= 1
         if self._fail_after is not None:
             self._fail_after -= 1
@@ -406,6 +409,7 @@ class ScriptedTTS(TTSBase):
     def synthesize(self, text: str) -> ScriptedTTSStream:
         if self.fail:
             raise RuntimeError("Scripted TTS is unavailable")
+
         self.requests += 1
         after = self.fail_after.get(str(self.requests))
         return ScriptedTTSStream(text, self.requests, self.frames, after)

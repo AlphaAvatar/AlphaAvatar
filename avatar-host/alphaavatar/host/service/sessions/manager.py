@@ -55,6 +55,7 @@ class SessionManager:
             binding = self._bindings.pop(attachment_id, None)
             if binding is None:
                 return
+
             _, attachment = binding
             task = asyncio.create_task(attachment.aclose(), name=f"session_detach:{attachment_id}")
             task.add_done_callback(self._observe)
@@ -87,6 +88,7 @@ class SessionManager:
         errors = [item for item in results if isinstance(item, Exception)]
         if errors:
             raise ExceptionGroup("Session manager cleanup failed", errors)
+
         for item in results:
             if isinstance(item, BaseException):
                 raise item

@@ -125,6 +125,7 @@ class Devices:
         for request in self._requests.values():
             if now < request.expires_at:
                 continue
+
             if request.state == PairingRequestState.PENDING:
                 request.state = PairingRequestState.EXPIRED
             request.token = None  # Not fetched in time: that device can only be revoked.
@@ -143,6 +144,7 @@ class Devices:
             raise ManagementError("not_found", "No such pairing request")
         if request.state != PairingRequestState.PENDING:
             raise ManagementError("pairing_decided", f"The request is {request.state.value}")
+
         code = self._code
         if code is None or code.generation != request.generation:
             raise ManagementError("pairing_decided", "The request's code was replaced")
@@ -177,6 +179,7 @@ class Devices:
             raise ManagementError("invalid_request", "A device name is 1-64 printable characters")
         if not 16 <= len(device_key) <= 256:
             raise ManagementError("invalid_request", "A device key is 16-256 characters")
+
         try:
             wanted = tuple(sorted({Scope(scope) for scope in scopes} or {Scope.MANAGE}))
         except ValueError:
@@ -213,6 +216,7 @@ class Devices:
         request = self._requests.get(request_id)
         if request is None or not hmac.compare_digest(_hash(device_key), request.device_key_sha256):
             raise ManagementError("not_found", "No such pairing request")
+
         view = {"id": request.id, "state": request.state.value, "device_id": request.device_id}
         if request.token is not None:
             view["token"], request.token = request.token, None
@@ -279,6 +283,7 @@ class Devices:
             device = self._devices.get(device_id)
             if device is None:
                 raise ManagementError("not_found", "No such device")
+
             remaining = [kept for kept in self._devices.values() if kept.id != device_id]
             await asyncio.to_thread(self._write, remaining)
             del self._devices[device_id]

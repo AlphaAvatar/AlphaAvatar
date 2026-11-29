@@ -149,6 +149,7 @@ class Installation:
             if link.exists():
                 raise SetupError(f"{link} is not a link setup or install.sh made; left as it is")
             return None
+
         target = self.prefix / os.readlink(link)
         if not self.reached(target):
             raise SetupError(f"{link} points outside this installation's versions and envs")
@@ -221,6 +222,7 @@ def _ssl_context():
     )
     if system:
         return ssl.create_default_context()
+
     import certifi  # A system without a certificate store: the bundle the base package holds.
 
     return ssl.create_default_context(cafile=certifi.where())
@@ -277,14 +279,17 @@ def fetch(artifact: Artifact, sources: Sources, stage: Path) -> Path:
             if _verified(partial, artifact):
                 os.replace(partial, target)
                 return target
+
             partial.unlink()
             problems.append(f"{source}: not the planned file (size or SHA-256 differ)")
             continue
+
         with partial.open("wb") as stream:
             received = download(source, stream, problems)
         if received and _verified(partial, artifact):
             os.replace(partial, target)
             return target
+
         partial.unlink(missing_ok=True)
         if received:
             problems.append(f"{source}: not the planned file (size or SHA-256 differ)")
@@ -305,6 +310,7 @@ def locked(prefix: Path) -> Iterator[None]:
         # A link, a pipe no one reads, a directory.
         if error.errno not in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
             raise
+
         descriptor = -1
     if descriptor < 0 or not stat.S_ISREG(os.fstat(descriptor).st_mode):
         if descriptor >= 0:
@@ -385,6 +391,7 @@ def remove_marked(stage: Path, mark: str = OWNER) -> None:
     for child in stage.iterdir():
         if child.name == mark:
             continue
+
         if child.is_dir() and not child.is_symlink():
             shutil.rmtree(child)
         else:
@@ -477,6 +484,7 @@ def install_locked(
     if missing := sorted(set(installation.installed_requirements()) - set(plan.requirements)):
         if replan is None:
             raise SetupError(f"The current environment holds {', '.join(missing)}; plan them")
+
         plan = replan(installation.installed_requirements())
         progress(
             f"Another setup installed {', '.join(missing)} meanwhile; kept, plan {plan.id[:16]}"
@@ -485,6 +493,7 @@ def install_locked(
     environment = installation.environment(plan)
     if (prefix / "envs").is_symlink():  # What is made through it would be elsewhere.
         raise SetupError(f"{prefix / 'envs'} is not this installation's own directory")
+
     made_envs = not (prefix / "envs").exists()
     (prefix / "envs").mkdir(exist_ok=True)
     remove_stages(prefix / "envs", SETUP_STAGE)
@@ -504,6 +513,7 @@ def install_locked(
                 # rebuilt; anything else there, a link included, is not setup's to remove.
                 if not marked(environment) or environment == previous:
                     raise SetupError(f"{environment} exists and is not setup's; left as it is")
+
                 discard(environment, SETUP_STAGE)
 
             files = []

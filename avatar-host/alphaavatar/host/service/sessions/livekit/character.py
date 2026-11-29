@@ -112,6 +112,7 @@ class LiveKitCharacterTransport(CharacterTransport):
             or len(packet.data) > 1024
         ):
             return
+
         try:
             message = json.loads(packet.data)
         except (ValueError, UnicodeError, TypeError):
@@ -125,6 +126,7 @@ class LiveKitCharacterTransport(CharacterTransport):
     ) -> None:
         if participant.identity != self._device_id or self._closed:
             return
+
         if publication.kind == rtc.TrackKind.KIND_AUDIO:
             self._fail("Character attempted to publish a second audio track")
         self._changed.set()
@@ -150,6 +152,7 @@ class LiveKitCharacterTransport(CharacterTransport):
         participant = self._room.remote_participants.get(self._device_id)
         if participant is None:
             return False
+
         publications = tuple(participant.track_publications.values())
         if any(p.kind == rtc.TrackKind.KIND_AUDIO for p in publications):
             self._fail("Character attempted to publish a second audio track")
@@ -166,6 +169,7 @@ class LiveKitCharacterTransport(CharacterTransport):
                 return
             if self._failure is not None:
                 raise self._failure
+
             self._changed.clear()
             await self._changed.wait()
 
@@ -224,6 +228,7 @@ class LiveKitCharacterTransport(CharacterTransport):
     async def on_stop(self) -> None:
         if self._closed:
             return
+
         self._closed = True
         self._connection = None
         self._api_key = self._api_secret = ""

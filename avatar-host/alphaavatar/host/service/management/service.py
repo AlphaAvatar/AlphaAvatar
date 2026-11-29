@@ -45,7 +45,7 @@ from alphaavatar.agents.utils.files.atomic import write_text_atomic
 from alphaavatar.core.ipc import private_socket_path
 from alphaavatar.host.version import __version__
 
-from . import commands, configs
+from . import commands, home
 from .avatar import AvatarService, Runtime
 from .client import LOCK_FILE, RUN_FILE, running_host
 from .config import ManagementConfig
@@ -104,6 +104,7 @@ def management_config(paths: ApplicationPaths, **changes: Any) -> ManagementConf
         raise ManagementError("invalid_settings", str(error)) from None
     if not isinstance(settings, dict):
         raise ManagementError("invalid_settings", "management in the settings is a mapping")
+
     try:
         return ManagementConfig.model_validate(
             settings | {k: v for k, v in changes.items() if v is not None}
@@ -170,6 +171,7 @@ class HostService:
     def _certificate(config: ManagementConfig) -> bytes | None:
         if config.tls is None:
             return None
+
         try:
             pem = Path(config.tls.certificate).expanduser().read_text(encoding="ascii")
             return ssl.PEM_cert_to_DER_cert(pem)
@@ -222,7 +224,7 @@ class HostService:
 
     async def scrubber(self) -> Callable[[str], str]:
         """What masks the credentials this Host knows of now, read off the event loop."""
-        return await asyncio.to_thread(partial(configs.scrubber, self.paths, self.environ))
+        return await asyncio.to_thread(partial(home.scrubber, self.paths, self.environ))
 
     """Operations"""
 
@@ -233,10 +235,10 @@ class HostService:
         returns, with the revision of each file it read: as they were before it ran, and
         after; unknown (``files`` null, ``files_changed``) when they changed meanwhile, as the
         command may have read either."""
-        before = await asyncio.to_thread(configs.snapshot, self.paths, target, overrides)
+        before = await asyncio.to_thread(home.snapshot, self.paths, target, overrides)
 
         async def files() -> dict[str, Any]:
-            after = await asyncio.to_thread(configs.snapshot, self.paths, target, overrides)
+            after = await asyncio.to_thread(home.snapshot, self.paths, target, overrides)
             return {"files": before if after == before else None, "files_changed": after != before}
 
         try:
@@ -302,6 +304,7 @@ class HostService:
             raise ManagementError(
                 "operation_in_progress", "Doctor is running", result={"operation": running.id}
             )
+
         work = partial(
             self._diagnosed,
             target,
@@ -345,6 +348,7 @@ class HostService:
                     except Exception:  # What it is matters less than that it runs.
                         found = None
                     raise HostRunning(found) from None
+
                 time.sleep(0.05)
         self._lock = descriptor
         with contextlib.suppress(FileNotFoundError):
@@ -372,6 +376,7 @@ class HostService:
         except OSError as error:
             if not self._bound:
                 raise
+
             # A start keeps starting without it, as it did before the Host had one.
             logger.warning(
                 "Host management over the network is unavailable bind=%s port=%d: %s",
@@ -439,6 +444,7 @@ class HostService:
         run = self.avatar.run
         if not self._bound or run is None or run.state != AvatarState.FAILED:
             return 0
+
         failure = run.failure or {}
         return 2 if failure.get("code") == "configuration" else 1
 

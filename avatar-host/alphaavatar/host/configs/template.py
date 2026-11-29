@@ -119,6 +119,7 @@ def _end(lines: list[str], index: int) -> int:
             continue
         if len(line) - len(line.lstrip(" ")) <= indent:
             break
+
         end = at + 1
     return end
 
@@ -133,11 +134,14 @@ def _find(lines: list[str], path: Sequence[str]) -> int | None:
                 if setting[1] == key:
                     found = at
                     break
+
                 at = _end(lines, at)
                 continue
+
             at += 1
         if found is None:
             return None
+
         start, stop, indent = found + 1, _end(lines, found), indent + 2
     return found
 
@@ -175,6 +179,7 @@ def change_profile(text: str, changes: Sequence[Change]) -> str:
         parent = _find(lines, parents)
         if parent is None:
             raise KeyError(f"No setting {'.'.join(parents)} to add {key} under")
+
         sibling = _find(lines, (*parents, change.after)) if change.after else None
         where = _end(lines, sibling if sibling is not None else parent)
         note = f"  # {change.note}" if change.note else ""
@@ -215,6 +220,7 @@ def render_bundle(
     bodies = SECTIONS | dict(sections or {})
     if set(bodies) != set(SECTIONS):
         raise ValueError(f"Unknown sections: {', '.join(sorted(set(bodies) - set(SECTIONS)))}")
+
     names = {section: f"{name}/{LAYERS[section]}/{section}" for section in bodies}
 
     # Validate the identifier itself: YAML would fold line breaks such as U+0085 into spaces.
@@ -320,12 +326,14 @@ def _set_default(
 
     if (default := read_settings(paths).get("default_bundle")) is not None and not replace:
         return default
+
     directory = _settings_lock(paths, created)
     # Read, decide and replace under one lock: concurrent inits never both become default.
     with locked_directory(directory):
         settings = read_settings(paths)
         if (default := settings.get("default_bundle")) is not None and not replace:
             return default
+
         changes = {"default_bundle": name}
         if credentials:
             stored = write_credentials_locked(paths, credentials)
@@ -372,6 +380,7 @@ def set_default_bundle(paths: ApplicationPaths, name: str) -> None:
     path = bundle_path(paths, name)
     if not path.is_file():
         raise ConfigReferenceError(f"Bundle {name!r} does not exist: {path}")
+
     created: list[Path] = []
     staged: list[Path] = []
     try:

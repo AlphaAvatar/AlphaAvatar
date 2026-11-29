@@ -75,6 +75,7 @@ def websocket_url(value: str) -> str:
         raise ValueError("LiveKit URL must not contain credentials, query, or fragment")
     if parsed.scheme in ("ws", "http") and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Remote LiveKit connections require TLS")
+
     scheme = {"http": "ws", "https": "wss"}.get(parsed.scheme, parsed.scheme)
     return urlunsplit((scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
@@ -96,5 +97,6 @@ class LiveKitCredentials:
                 ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
             )
             raise ValueError(f"{listed} {'are' if len(missing) > 1 else 'is'} required")
+
         url = websocket_url(env["LIVEKIT_URL"])
         return cls(url=url, api_key=env["LIVEKIT_API_KEY"], api_secret=env["LIVEKIT_API_SECRET"])

@@ -288,6 +288,7 @@ def test_a_stopped_removal_leaves_a_marked_stage_the_next_removes(
     def interrupted(path, *args, **kwargs) -> None:
         if Path(path).name == "removed":
             raise KeyboardInterrupt  # Ctrl-C as A's environment goes.
+
         rmtree(path, *args, **kwargs)
 
     with monkeypatch.context() as patched:

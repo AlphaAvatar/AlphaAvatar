@@ -119,6 +119,7 @@ def _wrap(spans: Sequence[Span], width: int) -> list[list[Span]]:
         for piece in pieces:
             if not piece or (piece.isspace() and not lines[-1]):
                 continue
+
             if not piece.isspace() and lines[-1] and used + len(piece) > width:
                 while lines[-1] and lines[-1][-1].text.isspace():
                     used -= len(lines[-1].pop().text)  # No space left at a line's end.
@@ -308,6 +309,7 @@ class Report:
             if indent + len(line) <= self.width:
                 self.write(" " * indent + line)
                 continue
+
             self.write(" " * indent + redact(clean(item.location), limit=None))
             for part in (item.problem, item.package, item.action):
                 if part:
@@ -420,6 +422,7 @@ class Report:
         try:
             if self.stream is sys.stdout:
                 return input(shown)
+
             self._emit(shown, flush=True)  # stdout is left to what the command prints there.
             return input()
         except (KeyboardInterrupt, EOFError):
@@ -452,9 +455,11 @@ class Report:
                 return options[default].value
             if answer.isdigit() and 1 <= int(answer) <= len(options):
                 return options[int(answer) - 1].value
+
             held = [option for option in options if answer.casefold() in option.label.casefold()]
             if len(held) == 1:
                 return held[0].value
+
             self.wrapped(f"A number from 1 to {len(options)}, or text one option holds", indent=6)
 
     def _listed(self, question: str, options: Sequence[Option], default: int) -> Any:
@@ -516,6 +521,7 @@ class Report:
                 key = _key(fd)
                 if key in (b"", b"\x04"):  # The input's end, or Ctrl+D.
                     raise EOFError
+
                 if key in _ARROWS and held:
                     marked = held[(at + _ARROWS[key]) % len(held)]
                 elif key in (b"\r", b"\n") and held:
@@ -561,6 +567,7 @@ class Report:
         ``NO_COLOR`` or no terminal. Ctrl+C and the input's end leave as ``ask`` does."""
         if not options:
             raise ValueError("A question with options needs one")
+
         try:
             import termios  # noqa: F401
         except ImportError:  # No terminal control here: numbered.

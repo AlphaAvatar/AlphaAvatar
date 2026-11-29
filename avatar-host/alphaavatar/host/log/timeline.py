@@ -84,6 +84,7 @@ class CoreEventTrace(LifecycleComponent):
         previous = self._sampled.get(key)
         if previous is not None and (not interval or now - previous < interval):
             return False
+
         self._sampled[key] = now
         self._sampled.move_to_end(key)
         while len(self._sampled) > 1024:
@@ -108,6 +109,7 @@ class CoreEventTrace(LifecycleComponent):
         elif (observation := event.observation) is not None:
             if observation.kind in _MEDIA:
                 return
+
             fields.update(
                 event_kind=observation.kind.value, observation_id=observation.observation_id
             )
@@ -214,6 +216,7 @@ class CoreEventTrace(LifecycleComponent):
         if isinstance(value, OutputTextChunk):
             if not self._sample("text", output.output_id or "", event.monotonic_ns):
                 return
+
             fields.update(
                 event_kind="first_text_chunk", chunk_id=value.chunk_id, text_chars=len(value.text)
             )
@@ -222,6 +225,7 @@ class CoreEventTrace(LifecycleComponent):
                 "playback", output.output_id or "", event.monotonic_ns, interval=250_000_000
             ):
                 return
+
             fields.update(
                 playback_type=value.type.value,
                 played_seconds=value.played_duration_sec,
@@ -343,6 +347,7 @@ class CoreEventTrace(LifecycleComponent):
     async def on_start(self) -> None:
         if self._close_task is not None:
             raise RuntimeError("Event diagnostics are closed")
+
         if self._start_task is None:
             self._start_task = asyncio.create_task(self._start(), name="event_trace_start")
         try:

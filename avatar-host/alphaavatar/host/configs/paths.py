@@ -34,6 +34,7 @@ def resolve_application_paths(
             "Unset ALPHAAVATAR_MODEL_CACHE and set application.cache_root explicitly "
             "and preserve its models/ directory before switching the cache location."
         )
+
     return ApplicationPaths.from_root(
         home if home is not None else environ.get("ALPHAAVATAR_HOME") or default_root
     )

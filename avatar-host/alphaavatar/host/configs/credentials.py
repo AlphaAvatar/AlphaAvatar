@@ -113,11 +113,13 @@ def read_stored(paths: ApplicationPaths) -> Settings:
             path = _named(paths, settings)
             if path is None:
                 return Settings(settings)
+
             text = read_regular(path)
         except FileNotFoundError:
             if path == missing:
                 gone = ConfigReferenceError(f"Stored credentials are missing: {path}")
                 return Settings(error=gone)
+
             missing = path
             continue
         except ConfigReferenceError as error:
@@ -196,6 +198,7 @@ def env_calls(value: str) -> Iterator[tuple[str, str, bool, bool]]:
     a default, and whether it is outermost, its value then part of ``value``'s."""
     if "${" not in value:
         return
+
     from omegaconf import grammar_parser
     from omegaconf.errors import GrammarParseError
     from omegaconf.grammar.gen.OmegaConfGrammarParser import OmegaConfGrammarParser as Grammar
@@ -285,6 +288,7 @@ def env_file_values(environ: Mapping[str, str]) -> dict[str, str]:
         return json.loads(given)
     if environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in _DISABLED:
         return {}
+
     # ``${NAME}`` in the file reads the process environment, as loading does.
     dotenv = DotEnv(environ.get("ENV_FILE", ".env"), encoding="utf-8", override=False)
     return {name: value for name, value in dotenv.dict().items() if value is not None}
@@ -333,6 +337,7 @@ def write_credentials_locked(
         raise ValueError(f"Not stored, so not removed: {', '.join(missing)}")
     if both := sorted(set(remove) & set(values)):
         raise ValueError(f"Both stored and removed: {', '.join(both)}")
+
     stored = {name: value for name, value in stored.items() if name not in set(remove)}
     stored |= dict(values)
 

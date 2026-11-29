@@ -358,6 +358,7 @@ async def test_untranscribed_speech_is_admitted_on_its_notices_only_while_it_can
         assert (found["outcome"], found["reason"]) == ("ignored", "notice_superseded")
         assert runtime.turn.latest is latest
         return
+
     assert (found["outcome"], found["reason"], found["evidence_count"]) == (
         "accepted",
         "system_notice",

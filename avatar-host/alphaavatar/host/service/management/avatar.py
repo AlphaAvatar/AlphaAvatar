@@ -34,8 +34,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 
-from .configs import ENVIRONMENT, current_files, files_read
 from .enums import AvatarState
+from .home import ENVIRONMENT, current_files, files_read
 from .operations import ManagementError, Operations, Progress
 from .schemas import AvatarRun, LoadedAvatar, Operation
 
@@ -361,6 +361,7 @@ class AvatarService:
         runs or a start or stop is under way."""
         if key is not None and (known := self._operations.keyed("avatar.start", key)):
             return known
+
         self._check_idle()
         if self._run is not None and self._run.state.active:
             raise ManagementError(
@@ -381,6 +382,7 @@ class AvatarService:
         follows one run never stops the next. A start under way is canceled instead."""
         if key is not None and (known := self._operations.keyed("avatar.stop", key)):
             return known
+
         self._check_idle()
         run = self._run
         if run is None or run.state != AvatarState.RUNNING:

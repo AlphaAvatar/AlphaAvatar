@@ -92,6 +92,7 @@ def _plan(environment: Path) -> tuple[str | None, str | None]:
     base = document.get("base") if isinstance(document, dict) else None
     if not (isinstance(base, str) and _BUILD.fullmatch(base)):
         return None, "its plan.json names no base in versions/"
+
     # Setup names an environment after its plan's ID: anything else is not that plan's, and
     # the base it names is not told by it.
     text = json.dumps(document, sort_keys=True, separators=(",", ":"))
@@ -104,6 +105,7 @@ def _build(version: Path) -> str | None:
     """The build a directory of versions/ holds, if its manifest names it: a base package."""
     if version.is_symlink() or not version.is_dir():
         return None
+
     try:
         manifest = json.loads((version / "share/alphaavatar/manifest.json").read_text("utf-8"))
     except (OSError, ValueError):
@@ -118,6 +120,7 @@ def _children(directory: Path, kept: list[Entry]) -> list[Path]:
     if directory.is_symlink():
         kept.append(Entry(directory, kept="a symbolic link: what it reaches is not the prefix's"))
         return []
+
     try:
         return sorted(directory.iterdir())
     except FileNotFoundError:
@@ -147,6 +150,7 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
     current = installation.current()
     if current is None:
         raise SetupError(f"{prefix / 'current'} is missing: nothing can be told unused")
+
     # What runs this command besides current: removed, it would fail beneath itself.
     running = {installation.base.resolve(), Path(sys.prefix).resolve()}
     protected = [Path(path).resolve() for path in keep]
@@ -156,6 +160,7 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
         resolved = path.resolve()
         if resolved in running:
             return "runs this command"
+
         for root in protected:
             if root.is_relative_to(resolved):
                 return f"holds {root}"
@@ -188,12 +193,14 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
         if path.name.startswith(SETUP_STAGE) and marked(path):
             admit(path, "a stage a stopped setup left")
             continue
+
         foreign = _foreign(path, OWNER)
         base, problem = (None, None) if path.is_symlink() or not path.is_dir() else _plan(path)
         what = f"environment over AlphaAvatar {base}" if base else ""
         reason = admit(path, what, ("current" if path == current else None) or foreign, problem)
         if reason is None:
             continue
+
         if base is not None:
             over.setdefault(base, []).append(f"{name} ({reason})")
         elif path.is_dir():
@@ -203,6 +210,7 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
         if path.name.startswith(INSTALL_STAGE) and marked(path, INSTALL_MARK):
             admit(path, "a stage a stopped installation left")
             continue
+
         build = _build(path)
         first = ("current" if path == current else None) or _foreign(path, None)
         if first is None and (users := over.get(path.name)):

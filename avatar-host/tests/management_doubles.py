@@ -20,7 +20,7 @@ import asyncio
 from types import SimpleNamespace
 
 from alphaavatar.host.configs.schemas import ConfigSource
-from alphaavatar.host.service.management.configs import revision
+from alphaavatar.host.service.management.home import revision
 from alphaavatar.host.service.management.schemas import LoadedAvatar
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -48,6 +48,7 @@ class StandIn:
             if self._fail_after is not None:
                 await asyncio.sleep(self._fail_after)
                 raise RuntimeError("Execution process supervision failed")
+
             await self.stop_event.wait()
         finally:
             self.ready, self.closed = False, True

@@ -158,7 +158,9 @@ send `Authorization: Bearer <token>`. A refusal answers
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this
   Host stores or reads from its environment) is shown with it masked and cannot be saved through
-  the API. Doctor's consent to call services (`authorize`) is the person's, given in the App; no
+  the API. A file that is not valid YAML is not shown, as where its credentials are cannot be told:
+  reading it answers `config_not_yaml` (422) with where it fails and its revision, over which a
+  replacement can still be saved. Doctor's consent to call services (`authorize`) is the person's, given in the App; no
   terminal asks.
 - **A failure** says its stage, as start prints it, and for a configuration that did not load, the
   settings at fault and the next step, as `config check --json` does.

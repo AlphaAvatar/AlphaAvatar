@@ -40,6 +40,7 @@ def modules(site: Path) -> list[str]:
             if len(parts) == 1:
                 found.add(parts[0].split(".")[0])  # A top-level extension module.
                 continue
+
             for depth in range(1, len(parts)):
                 if (site.joinpath(*parts[:depth]) / "__init__.py").is_file():
                     found.add(".".join(parts[:depth]))

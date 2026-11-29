@@ -182,6 +182,16 @@ def validate_plugin_settings(config: ApplicationConfig) -> dict[str, Any]:
     return selection.settings
 
 
+def _with_profiles(data: dict[str, Any], changes: Any) -> dict[str, Any]:
+    """``data`` with the ``profiles.<section>=<name>`` overrides of ``changes`` (an OmegaConf
+    dotlist, from which they are taken) in its references."""
+    from omegaconf import OmegaConf
+
+    if (references := changes.pop("profiles", None)) is not None:
+        data = _mapping(OmegaConf.to_container(OmegaConf.merge(data, {"profiles": references})))
+    return data
+
+
 def _composed(
     source: str | Path | ConfigSource,
     overrides: Sequence[str],
@@ -216,8 +226,7 @@ def _composed(
         else:
             raise ValueError("Application configuration must be YAML or JSON")
         changes = OmegaConf.from_dotlist(list(overrides))
-        if (references := changes.pop("profiles", None)) is not None:
-            data = _mapping(OmegaConf.to_container(OmegaConf.merge(data, {"profiles": references})))
+        data = _with_profiles(data, changes)
         home = OmegaConf.select(OmegaConf.merge(data, changes), "application.home")
     except (yaml.YAMLError, OmegaConfBaseException):
         # These exceptions may render the original line, including an inline credential.
@@ -229,6 +238,7 @@ def _composed(
                 f"{source.origin} sets another application.home; a named bundle belongs to "
                 "the home that stores it"
             )
+
         home = source.home
 
     paths = resolve_application_paths(
@@ -251,9 +261,21 @@ def _composed(
         raise unresolved(written, error) from None
     if (unset := unset_credentials(written, data)) is not None:  # Not sent as "Bearer ".
         raise unset
+
     if settings is not None:  # And after: an api_key_env may itself be interpolated.
         fill_configured(configured_credentials(data), settings)
     return data, paths
+
+
+def profile_references(
+    document: Mapping[str, Any], overrides: Sequence[str] = ()
+) -> dict[str, Any]:
+    """The profile each section of a configuration file names, its ``profiles.<section>=<name>``
+    overrides read as loading reads them (quoted values included)."""
+    from omegaconf import OmegaConf
+
+    changes = OmegaConf.from_dotlist(list(overrides))
+    return dict(_with_profiles(_mapping(document), changes).get("profiles") or {})
 
 
 def load_selections(

@@ -27,7 +27,7 @@ import yaml
 # (Qt's, the library path) the environment guard would otherwise see a test change.
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs.credentials import read_stored
-from alphaavatar.host.service.management import configs
+from alphaavatar.host.service.management import home
 from alphaavatar.host.service.management.operations import ManagementError
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -40,29 +40,29 @@ def paths(tmp_path: Path) -> ApplicationPaths:
 
 
 def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
-    created = configs.create_bundle(paths, "demo", "demo")
+    created = home.create_bundle(paths, "demo", "demo")
     assert created["default_bundle"] == "demo" and "demo/host/host" in created["profiles"]
-    listed = configs.list_configs(paths)
+    listed = home.list_configs(paths)
     assert listed["default_bundle"] == "demo" and [b["name"] for b in listed["bundles"]] == ["demo"]
 
-    read = configs.read_config(paths, "profiles", "demo/host/host", [])
-    saved = configs.write_config(
+    read = home.read_config(paths, "profiles", "demo/host/host", [])
+    saved = home.write_config(
         paths, "profiles", "demo/host/host", read["text"] + "# saved\n", read["revision"]
     )
     assert saved["revision"] != read["revision"]
     with pytest.raises(ManagementError) as refused:  # Saved meanwhile: never overwritten
-        configs.write_config(paths, "profiles", "demo/host/host", "{}\n", read["revision"])
+        home.write_config(paths, "profiles", "demo/host/host", "{}\n", read["revision"])
     assert refused.value.code == "revision_conflict" and refused.value.result == saved["revision"]
     with pytest.raises(ManagementError) as refused:
-        configs.write_config(paths, "bundles", "demo", "{}\n", None)
+        home.write_config(paths, "bundles", "demo", "{}\n", None)
     assert refused.value.code == "exists"
     with pytest.raises(ManagementError) as refused:
-        configs.create_bundle(paths, "demo", "demo")
+        home.create_bundle(paths, "demo", "demo")
     assert refused.value.code == "exists"
 
-    assert configs.set_default(paths, "demo") == {"default_bundle": "demo"}
+    assert home.set_default(paths, "demo") == {"default_bundle": "demo"}
     with pytest.raises(ManagementError) as refused:
-        configs.set_default(paths, "absent")
+        home.set_default(paths, "absent")
     assert refused.value.code == "not_found"
 
 
@@ -71,12 +71,12 @@ def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
     [
         ("a: [\n", "at line 2, column 1"),
         ("- a list\n", "holds a mapping"),
-        ("a: " + "x" * configs.MAX_TEXT + "\n", "Larger than"),
+        ("a: " + "x" * home.MAX_TEXT + "\n", "Larger than"),
     ],
 )
 def test_only_a_yaml_mapping_is_saved_and_a_syntax_error_says_where(paths, text, said):
     with pytest.raises(ManagementError, match=said) as refused:
-        configs.write_config(paths, "bundles", "new", text, None)
+        home.write_config(paths, "bundles", "new", text, None)
     assert refused.value.code == "invalid_config_text"
     assert not (paths.configs.bundles_dir / "new.yaml").exists()
 
@@ -86,16 +86,16 @@ def test_only_a_yaml_mapping_is_saved_and_a_syntax_error_says_where(paths, text,
 )
 def test_a_name_never_reaches_outside_its_directory(paths, kind, name):
     with pytest.raises(ManagementError):
-        configs.write_config(paths, kind, name, "{}\n", None)
+        home.write_config(paths, kind, name, "{}\n", None)
 
 
 def test_a_credential_held_inline_is_masked_and_the_file_not_editable(paths):
-    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
+    home.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
     path = paths.configs.bundles_dir / "inline.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(f"loop:\n  api_key: {SECRET}\n")
-    read = configs.read_config(paths, "bundles", "inline", configs.known_secrets(paths, {}))
-    assert SECRET not in read["text"] and configs.MASK in read["text"]
+    read = home.read_config(paths, "bundles", "inline", home.known_secrets(paths, {}))
+    assert SECRET not in read["text"] and home.MASK in read["text"]
     assert read["editable"] is False and read["problem"]
 
 
@@ -103,9 +103,9 @@ def test_credentials_say_where_each_comes_from_and_never_their_values(paths, tmp
     env_file = tmp_path / "credentials.env"
     env_file.write_text("ANTHROPIC_API_KEY=from-the-file\n")
     environ = {"ENV_FILE": str(env_file), "GOOGLE_API_KEY": "from-the-environment"}
-    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET, "GOOGLE_API_KEY": "stored"}, [])
+    home.update_credentials(paths, {"OPENAI_API_KEY": SECRET, "GOOGLE_API_KEY": "stored"}, [])
 
-    found = configs.credentials(paths, environ)
+    found = home.credentials(paths, environ)
     sources = {item["name"]: item["source"] for item in found["credentials"]}
     assert sources["GOOGLE_API_KEY"] == "environment"  # Read first, as loading reads it
     assert sources["ANTHROPIC_API_KEY"] == "env_file"
@@ -115,8 +115,8 @@ def test_credentials_say_where_each_comes_from_and_never_their_values(paths, tmp
 
 
 def test_storing_and_removing_commit_together_or_not_at_all(paths):
-    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET, "TAVILY_API_KEY": "tavily"}, [])
-    configs.update_credentials(paths, {"QDRANT_URL": "http://qdrant"}, ["TAVILY_API_KEY"])
+    home.update_credentials(paths, {"OPENAI_API_KEY": SECRET, "TAVILY_API_KEY": "tavily"}, [])
+    home.update_credentials(paths, {"QDRANT_URL": "http://qdrant"}, ["TAVILY_API_KEY"])
     assert read_stored(paths).credentials == {
         "OPENAI_API_KEY": SECRET,
         "QDRANT_URL": "http://qdrant",
@@ -124,7 +124,7 @@ def test_storing_and_removing_commit_together_or_not_at_all(paths):
 
     for values, remove in (({"BAD": "a\nb"}, ["OPENAI_API_KEY"]), ({}, ["NOT_STORED"]), ({}, [])):
         with pytest.raises(ManagementError):
-            configs.update_credentials(paths, values, remove)
+            home.update_credentials(paths, values, remove)
     assert read_stored(paths).credentials == {
         "OPENAI_API_KEY": SECRET,
         "QDRANT_URL": "http://qdrant",
@@ -133,11 +133,9 @@ def test_storing_and_removing_commit_together_or_not_at_all(paths):
 
 
 def test_the_scrubber_masks_known_values_and_keeps_the_rest(paths):
-    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
+    home.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
     with mock.patch.dict(os.environ, {}, clear=False):
-        scrub = configs.scrubber(
-            paths, {"MY_SERVICE_TOKEN": "token-value-1234", "PATH": "/usr/bin"}
-        )
+        scrub = home.scrubber(paths, {"MY_SERVICE_TOKEN": "token-value-1234", "PATH": "/usr/bin"})
     text = scrub(f"key {SECRET} token token-value-1234 path /usr/bin")
     assert SECRET not in text and "token-value-1234" not in text and "/usr/bin" in text
 
@@ -149,7 +147,7 @@ def test_a_credential_written_only_in_the_file_is_masked_too(paths):
         "init_config:\n  api_key: sk-only-written-here\n  api_key_env: OPENAI_API_KEY\n"
         "servers:\n  gh:\n    headers:\n      Authorization: Bearer <GITHUB_PAT>\n"
     )
-    read = configs.read_config(paths, "profiles", "demo/loop", configs.known_secrets(paths, {}))
+    read = home.read_config(paths, "profiles", "demo/loop", home.known_secrets(paths, {}))
     assert "sk-only-written-here" not in read["text"] and read["editable"] is False
     assert "OPENAI_API_KEY" in read["text"] and "<GITHUB_PAT>" in read["text"]  # Names stay
 
@@ -158,12 +156,12 @@ def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
     path = paths.configs.bundles_dir / "crlf.yaml"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"avatar:\r\n  id: crlf\r\n")
-    read = configs.read_config(paths, "bundles", "crlf", [])
-    assert read["revision"] == configs.revision(path.read_bytes()) and "\r\n" in read["text"]
-    assert configs.current_files(paths, {"bundles/crlf": read["revision"]}) == {
+    read = home.read_config(paths, "bundles", "crlf", [])
+    assert read["revision"] == home.revision(path.read_bytes()) and "\r\n" in read["text"]
+    assert home.current_files(paths, {"bundles/crlf": read["revision"]}) == {
         "bundles/crlf": read["revision"]  # Unchanged: no restart required
     }
-    saved = configs.write_config(paths, "bundles", "crlf", read["text"], read["revision"])
+    saved = home.write_config(paths, "bundles", "crlf", read["text"], read["revision"])
     assert (
         saved["revision"] == read["revision"] and path.read_bytes() == b"avatar:\r\n  id: crlf\r\n"
     )
@@ -172,7 +170,7 @@ def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
 def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
     from alphaavatar.host.configs import ConfigSource, load_application
 
-    configs.create_bundle(paths, "demo", "demo")
+    home.create_bundle(paths, "demo", "demo")
     other = paths.configs.profiles_dir / "other" / "voice.yaml"
     other.parent.mkdir(parents=True)
     other.write_bytes(
@@ -183,12 +181,12 @@ def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, overrides, files=files)
 
-    read = configs.files_read(paths, files)
+    read = home.files_read(paths, files)
     assert "profiles/other/voice" in read and "profiles/demo/plugins/foundation/voice" not in read
-    assert read["bundles/demo"] == configs.revision(
+    assert read["bundles/demo"] == home.revision(
         (paths.configs.bundles_dir / "demo.yaml").read_bytes()
     )
-    assert configs.snapshot(paths, "demo", overrides) == read  # As a command would read it now
+    assert home.snapshot(paths, "demo", overrides) == read  # As a command would read it now
 
 
 @pytest.mark.parametrize(
@@ -204,36 +202,80 @@ def test_a_credential_is_masked_where_it_is_written_however_it_is_written(paths,
     path = paths.configs.profiles_dir / "demo" / "loop.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(f"model: gpt\n{written}timeout: 5\n")
-    read = configs.read_config(paths, "profiles", "demo/loop", [])
+    read = home.read_config(paths, "profiles", "demo/loop", [])
     shown = yaml.safe_load(read["text"])  # Still YAML: the other settings as they were
     assert shown["model"] == "gpt" and shown["timeout"] == 5
     assert "sk-review" not in read["text"] and "secret-second-line" not in read["text"]
     assert "sk-review" not in str(shown) and read["editable"] is False
 
 
-def test_a_known_credential_is_masked_under_any_key_and_in_a_text_that_is_not_yaml(paths):
-    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
-    known = configs.known_secrets(paths, {})
+def test_a_known_credential_is_masked_under_any_key(paths):
+    home.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
+    known = home.known_secrets(paths, {})
     path = paths.configs.bundles_dir / "escaped.yaml"
     path.parent.mkdir(parents=True)
     escaped = SECRET.replace("-", "\\u002d")
     path.write_text(f'note: "{escaped}"  # {SECRET}\n')
-    read = configs.read_config(paths, "bundles", "escaped", known)
+    read = home.read_config(paths, "bundles", "escaped", known)
     assert SECRET not in str(yaml.safe_load(read["text"])) and SECRET not in read["text"]
 
-    broken = paths.configs.bundles_dir / "broken.yaml"
-    broken.write_text("loop: [\n  api_key: sk-in-a-broken-file\n")
-    read = configs.read_config(paths, "bundles", "broken", known)
-    assert "sk-in-a-broken-file" not in read["text"] and read["editable"] is False
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "private_key: |-\n  synthetic-secret\nbroken: [\n",  # A block, then a broken flow
+        "loop: {api_key: synthetic-secret, broken\n",
+        "loop: [\n  api_key: synthetic-secret\n",
+    ],
+)
+def test_a_text_that_is_not_yaml_is_refused_never_shown(paths, text):
+    path = paths.configs.bundles_dir / "broken.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    with pytest.raises(home.ManagementError) as refused:
+        home.read_config(paths, "bundles", "broken", [])
+    assert refused.value.code == "config_not_yaml"
+    assert "synthetic-secret" not in refused.value.message
+    assert refused.value.result == {"revision": home.revision(path.read_bytes())}
+
+
+def test_a_masked_value_keeps_its_anchor_so_its_aliases_resolve(paths):
+    path = paths.configs.bundles_dir / "anchored.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "api_key: &key synthetic-secret\nother_api_key: *key\n"
+        "token: !!str &typed another-secret\nsame: *typed\nmodel: gpt\n"
+    )
+    read = home.read_config(paths, "bundles", "anchored", [])
+    shown = yaml.safe_load(read["text"])  # Still YAML: every alias defined
+    assert shown["api_key"] == shown["other_api_key"] == "[redacted]"
+    assert shown["token"] == shown["same"] == "[redacted]" and shown["model"] == "gpt"
+    assert "secret" not in read["text"].replace("[redacted]", "")
+
+
+def test_a_quoted_profile_override_is_in_the_snapshot_as_loading_reads_it(paths):
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    home.create_bundle(paths, "demo", "demo")
+    other = paths.configs.profiles_dir / "demo" / "other.yaml"
+    other.write_bytes((paths.configs.profiles_dir / "demo/host/host.yaml").read_bytes())
+    overrides = ['profiles.host="demo/other"']
+    files = {}
+    source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
+    load_application(source, overrides, files=files)
+
+    read = home.files_read(paths, files)
+    assert "profiles/demo/other" in read and "profiles/demo/host/host" not in read
+    assert home.snapshot(paths, "demo", overrides) == read
 
 
 @pytest.mark.parametrize("suffix", [".yaml", ".json"])
 def test_a_configuration_file_s_snapshot_holds_the_profiles_it_names(paths, tmp_path, suffix):
-    configs.create_bundle(paths, "demo", "demo")
+    home.create_bundle(paths, "demo", "demo")
     voice, other = "demo/plugins/foundation/voice", "demo/plugins/foundation/loop"
     file = tmp_path / f"avatar{suffix}"
     document = {"avatar": {"id": "demo"}, "profiles": {"voice": voice}}
     file.write_text(json.dumps(document) if suffix == ".json" else yaml.safe_dump(document))
 
-    files = configs.snapshot(paths, str(file), ["profiles.loop=" + other])
+    files = home.snapshot(paths, str(file), ["profiles.loop=" + other])
     assert set(files) == {str(file), f"profiles/{voice}", f"profiles/{other}"}

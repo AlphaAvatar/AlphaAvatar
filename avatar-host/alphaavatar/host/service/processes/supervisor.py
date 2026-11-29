@@ -67,6 +67,7 @@ class ProcessSupervisor:
         await process.on_stop()
         if not process.reaped:
             raise RuntimeError("Execution process was not reaped")
+
         self._processes.pop(process.execution_id, None)
 
     async def _close(self) -> None:
@@ -77,6 +78,7 @@ class ProcessSupervisor:
         errors = [result for result in results if isinstance(result, Exception)]
         if errors:
             raise ExceptionGroup("Execution process shutdown failed", errors)
+
         for result in results:
             if isinstance(result, BaseException):
                 raise result

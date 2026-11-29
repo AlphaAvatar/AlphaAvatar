@@ -222,6 +222,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
             raise OSError("cannot write the bundle")
         if failure == "signal after the switch":
             raise SystemExit(143)  # What SIGTERM raises in setup.
+
         enabled.append(True)
 
     if failure == "corrupt artifact":

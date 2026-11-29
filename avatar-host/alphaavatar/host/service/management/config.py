@@ -62,6 +62,7 @@ class ManagementConfig(BaseModel):
     def loopback(self) -> bool:
         if self.bind == "localhost":
             return True
+
         try:
             return ipaddress.ip_address(self.bind).is_loopback
         except ValueError:

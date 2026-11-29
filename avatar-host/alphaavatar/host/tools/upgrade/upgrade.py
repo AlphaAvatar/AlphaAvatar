@@ -129,9 +129,11 @@ def release(
         raise SetupError(
             f"{named} publishes no {PLATFORM} package:\n  " + "\n  ".join(dict.fromkeys(problems))
         )
+
     manifest = _checked(found.getvalue(), version)
     if manifest["release"] != f"v{manifest['version']}":
         raise SetupError(f"{named}'s manifest names no release of AlphaAvatar")
+
     package = (
         f"{RELEASES}/{manifest['release']}/alphaavatar-{manifest['version']}-{PLATFORM}.tar.gz"
     )
@@ -160,6 +162,7 @@ def _expected(source: Source) -> str:
         text, problems = io.BytesIO(), []
         if not download(f"{source.package}.sha256", text, problems):
             raise SetupError(f"No SHA-256 for {source.package}:\n  " + "\n  ".join(problems))
+
         found = (text.getvalue().decode("ascii", "replace").split() or [""])[0]
     if not re.fullmatch(r"[0-9a-f]{64}", found):
         raise SetupError(f"The SHA-256 of {source.package} is not 64 hex digits")
@@ -210,6 +213,7 @@ def compare(current: Mapping[str, Any], target: Mapping[str, Any]) -> Verdict:
 
     if target["id"] == current["id"]:
         return Verdict.CURRENT
+
     try:
         older = Version(target["version"]) < Version(current["version"])
     except InvalidVersion:
@@ -312,6 +316,7 @@ def _requirements(
     needed = document.get("requirements") if isinstance(document, dict) else None
     if run.returncode == 0 and isinstance(needed, list) and all(isinstance(r, str) for r in needed):
         return tuple(needed)
+
     try:
         said = document["error"]["diagnostic"]  # As its report shows it.
     except (KeyError, TypeError):
@@ -408,6 +413,7 @@ def upgrade(
                     same = False
                 if not (same and installation.reached(base)):
                     raise SetupError(f"{base} exists and holds something else; left as it is")
+
                 progress(f"AlphaAvatar {manifest['id']} is unpacked already; checking it")
             else:
                 progress("Unpacking the package")

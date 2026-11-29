@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from . import configs
+from . import home
 from .enums import Scope
 from .operations import ManagementError
 from .schemas import Device, Operation
@@ -65,6 +65,7 @@ _STATUS = {
     "pairing_decided": 409,
     "pairing_unavailable": 409,
     "invalid_config_text": 422,
+    "config_not_yaml": 422,
     "invalid_credentials": 422,
     "host_stopping": 503,
 }
@@ -80,6 +81,7 @@ def _refusal(error: ManagementError) -> web.Response:
 async def _body(request: web.Request) -> dict[str, Any]:
     if not request.can_read_body:
         return {}
+
     try:
         body = await request.json()
     except ValueError:
@@ -157,6 +159,7 @@ class ManagementAPI:
         """``OWNER`` on the local channel; the device a bearer token belongs to; else None."""
         if request.app[CHANNEL] == "local":
             return OWNER
+
         header = request.headers.get("Authorization", "")
         scheme, _, token = header.partition(" ")
         if scheme.lower() != "bearer" or not token.strip():
@@ -254,13 +257,13 @@ class ManagementAPI:
     """Configuration"""
 
     async def _configs(self, request: web.Request) -> web.Response:
-        return web.json_response(await asyncio.to_thread(configs.list_configs, self._service.paths))
+        return web.json_response(await asyncio.to_thread(home.list_configs, self._service.paths))
 
     async def _read_config(self, request: web.Request) -> web.Response:
         kind, name = request.match_info["kind"], request.match_info["name"]
         paths, environ = self._service.paths, self._service.environ
-        known = await asyncio.to_thread(configs.known_secrets, paths, environ)
-        read = configs.read_config
+        known = await asyncio.to_thread(home.known_secrets, paths, environ)
+        read = home.read_config
         return web.json_response(await asyncio.to_thread(read, paths, kind, name, known))
 
     async def _write_config(self, request: web.Request) -> web.Response:
@@ -268,21 +271,22 @@ class ManagementAPI:
         text, base = body.get("text"), body.get("base_revision")
         if not isinstance(text, str) or not (base is None or isinstance(base, str)):
             raise ManagementError("invalid_request", "text is a string, base_revision a string")
+
         kind, name = request.match_info["kind"], request.match_info["name"]
-        write = configs.write_config
+        write = home.write_config
         saved = await asyncio.to_thread(write, self._service.paths, kind, name, text, base)
         return web.json_response(saved)
 
     async def _create_bundle(self, request: web.Request) -> web.Response:
         body = await _body(request)
         name, avatar_id = _string(body, "name"), _string(body, "avatar_id")
-        create = configs.create_bundle
+        create = home.create_bundle
         created = await asyncio.to_thread(create, self._service.paths, name, avatar_id)
         return web.json_response(created, status=201)
 
     async def _default(self, request: web.Request) -> web.Response:
         name = _string(await _body(request), "bundle")
-        chosen = await asyncio.to_thread(configs.set_default, self._service.paths, name)
+        chosen = await asyncio.to_thread(home.set_default, self._service.paths, name)
         return web.json_response(chosen)
 
     async def _check(self, request: web.Request) -> web.Response:
@@ -294,7 +298,7 @@ class ManagementAPI:
     """Credentials"""
 
     async def _credentials(self, request: web.Request) -> web.Response:
-        found = configs.credentials
+        found = home.credentials
         paths, environ = self._service.paths, self._service.environ
         return web.json_response(await asyncio.to_thread(found, paths, environ))
 
@@ -307,7 +311,8 @@ class ManagementAPI:
             raise ManagementError("invalid_request", "set maps credential names to values")
         if not isinstance(remove, list) or not all(isinstance(name, str) for name in remove):
             raise ManagementError("invalid_request", "remove is a list of credential names")
-        update = configs.update_credentials
+
+        update = home.update_credentials
         await asyncio.to_thread(update, self._service.paths, values, remove)
         return await self._credentials(request)
 
@@ -330,6 +335,7 @@ class ManagementAPI:
             raise ManagementError("invalid_request", "metrics and authorize are booleans")
         if not isinstance(rounds, int) or isinstance(rounds, bool) or not 1 <= rounds <= 50:
             raise ManagementError("invalid_request", "rounds takes 1 to 50")
+
         key = request.headers.get("Idempotency-Key")
         operation = self._service.diagnose(
             target, overrides, metrics=metrics, rounds=rounds, authorize=authorize, key=key
@@ -359,6 +365,7 @@ class ManagementAPI:
         scopes = body.get("scopes", [])
         if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
             raise ManagementError("invalid_request", "scopes is a list of scope names")
+
         made = self._service.devices.request(
             _string(body, "code"),
             device_name=_string(body, "device_name"),

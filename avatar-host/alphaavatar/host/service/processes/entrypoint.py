@@ -64,6 +64,7 @@ async def _run(launch: ProcessLaunch) -> int:
         nonlocal ready_sent, stage
         if stop.is_set():
             raise RuntimeError("Execution stopped during startup")
+
         await publish(ProcessMessageKind.READY)
         ready_sent = True
         stage = "run execution and settle resources"
@@ -82,6 +83,7 @@ async def _run(launch: ProcessLaunch) -> int:
                     or not message.reason
                 ):
                     raise ValueError("Invalid execution stop message")
+
                 stop.request(message.reason)
         except (EOFError, OSError):
             stop.request("parent_control_lost")
@@ -180,6 +182,7 @@ def main() -> int:
         data = sys.stdin.buffer.readline(MAX_LAUNCH_BYTES + 1)
         if len(data) > MAX_LAUNCH_BYTES or not data.endswith(b"\n"):
             raise ValueError("Invalid execution launch frame")
+
         stage = "validate execution launch"
         launch = ProcessLaunch.model_validate_json(data)
 

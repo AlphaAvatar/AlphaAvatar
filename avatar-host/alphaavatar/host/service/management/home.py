@@ -68,6 +68,7 @@ def _path(paths: ApplicationPaths, kind: str, name: str) -> Path:
     """The file a configuration's kind and name select, refused outside its directory."""
     if kind not in KINDS:
         raise ManagementError("not_found", f"No configuration kind {kind!r}")
+
     try:
         if kind == "bundles":
             path = bundle_path(paths, check_bundle_name(name))
@@ -85,6 +86,7 @@ def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
     directory = _directory(paths, kind)
     if not directory.is_dir():
         return []
+
     found = []
     files = directory.rglob("*.yaml") if kind == "profiles" else directory.glob("*.yaml")
     for path in sorted(files):
@@ -112,6 +114,7 @@ def _check_text(text: str) -> None:
 
     if len(text.encode("utf-8")) > MAX_TEXT:
         raise ManagementError("invalid_config_text", f"Larger than {MAX_TEXT} bytes")
+
     try:
         data = yaml.safe_load(text)
     except yaml.MarkedYAMLError as error:
@@ -197,8 +200,10 @@ def snapshot(
     ``profiles.<section>=<name>`` override names, as loading composes them for either. Empty
     when it names nothing readable."""
     import yaml
+    from omegaconf.errors import OmegaConfBaseException
 
     from alphaavatar.host.configs.bundles import is_file_argument
+    from alphaavatar.host.configs.loader import profile_references
 
     try:
         if target is not None and is_file_argument(target):
@@ -208,6 +213,7 @@ def snapshot(
             name = target if target is not None else read_settings(paths).get("default_bundle")
             if name is None:
                 return {}
+
             path, key = bundle_path(paths, name), f"bundles/{name}"
         data = _read(path)
     except (ConfigReferenceError, OSError):
@@ -220,13 +226,9 @@ def snapshot(
         written = (
             json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
         ) or {}
-        references = dict(written.get("profiles") or {})
-    except (yaml.YAMLError, UnicodeDecodeError, AttributeError, TypeError, ValueError):
-        references = {}
-    for item in overrides:
-        section, _, value = item.partition("=")
-        if section.startswith("profiles."):
-            references[section.removeprefix("profiles.")] = value
+        references = profile_references(written, overrides)
+    except (yaml.YAMLError, OmegaConfBaseException, AttributeError, TypeError, ValueError):
+        references = {}  # A load fails on it too, reading nothing more
 
     for profile in references.values():
         if isinstance(profile, str) and PROFILE.fullmatch(profile):
@@ -276,6 +278,8 @@ def read_config(
     A credential value it holds is masked where it is written (``masked_credentials``): one
     under a credential's key, and one this Host knows of (``known``); ``editable`` is false
     then, as saving the masked text would replace that value."""
+    import yaml
+
     from alphaavatar.host.configs.view import masked_credentials
 
     path = _path(paths, kind, name)
@@ -287,7 +291,19 @@ def read_config(
     except (OSError, UnicodeDecodeError):
         raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
 
-    shown = masked_credentials(text, known)
+    try:
+        shown = masked_credentials(text, known)
+    except yaml.YAMLError as error:
+        # Never shown unmasked: replacing it whole over its revision still works.
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ManagementError(
+            "config_not_yaml",
+            f"The {kind[:-1]} {name!r} is not valid YAML{where}, so the credentials it may hold "
+            "cannot be told apart and it is not shown: fix it on the Host, or save a "
+            "replacement over its revision",
+            result={"revision": revision(data)},
+        ) from None
     return {
         "kind": kind,
         "name": name,
@@ -316,8 +332,10 @@ def write_config(
         if current != base_revision:
             if base_revision is None:
                 raise ManagementError("exists", f"The {kind[:-1]} {name!r} exists", result=current)
+
             message = f"The {kind[:-1]} {name!r} changed since {base_revision}"
             raise ManagementError("revision_conflict", message, result=current)
+
         write_text_atomic(path, text)
     return {"kind": kind, "name": name, "revision": revision(text.encode("utf-8"))}
 
@@ -402,6 +420,7 @@ def update_credentials(
     remove = list(remove)
     if not values and not remove:
         raise ManagementError("invalid_request", "Nothing to store or remove")
+
     try:
         store_credentials(paths, dict(values), remove)
     except (ConfigReferenceError, ValueError) as error:

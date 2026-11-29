@@ -62,6 +62,7 @@ def _states(plain: str, value: str, rivals: frozenset[str]) -> bool:
     """A short sentence that states ``value``: no question, negation, hedge or rival."""
     if "?" in plain or len(plain) > 80:
         return False
+
     words = _WORD.findall(plain)
     if value not in words or any(w in _HEDGES or w.endswith("n't") for w in words):
         return False
@@ -75,6 +76,7 @@ def _voiced(pcm: bytes) -> np.ndarray:
     count = samples.size // window
     if not count:
         return np.zeros(0, dtype=bool)
+
     rms = np.sqrt(np.mean(samples[: count * window].reshape(count, window) ** 2, axis=1))
     return rms >= rms.max() * _VOICED_FLOOR
 
@@ -185,6 +187,7 @@ def speech(name: str) -> Speech:
             SAMPLE_RATE,
         ):
             raise ValueError(f"Sample {name} must be 16 kHz mono PCM16")
+
         pcm = recording.readframes(recording.getnframes())
     return Speech(name, pcm, voiced_end(pcm))
 

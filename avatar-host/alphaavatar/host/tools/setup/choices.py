@@ -97,6 +97,7 @@ def server_problem(url: str, *, speech: bool) -> str | None:
         return "an http:// or https:// API root, such as https://gpu-host:8000/v1"
     if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
         return "an API root without credentials, query or fragment"
+
     try:
         port = parts.port
     except ValueError:
@@ -156,6 +157,7 @@ class Transcription:
     def __post_init__(self) -> None:
         if self.plugin not in TRANSCRIPTION:
             raise ValueError(f"Speech recognition takes {' or '.join(TRANSCRIPTION)}")
+
         _model(self.model)
         if self.server is None:
             return
@@ -192,6 +194,7 @@ class Synthesis:
 
         if self.plugin not in SYNTHESIS:
             raise ValueError(f"Speech synthesis takes {' or '.join(SYNTHESIS)}")
+
         _model(self.model)
         if self.plugin == "openai" and not (self.speaker or "").strip():
             raise ValueError("OpenAI speech needs a voice, such as ash")
@@ -199,6 +202,7 @@ class Synthesis:
             raise ValueError(f"{NAMES[self.plugin]} speech takes no speed: it speaks at 1.0")
         if self.speed is not None and not 0.25 <= self.speed <= 4.0:
             raise ValueError("A speed from 0.25 to 4.0")
+
         if self.server is not None:
             if self.plugin != SPEECH_SERVED["synthesis"]:
                 raise ValueError("A speech server of your own speaks OpenAI's audio API: openai")
@@ -390,6 +394,7 @@ def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
                 location,
             )
             return
+
         for key, item in value.items():
             yield from _tasks(item, f"{location}.{key}")
     elif isinstance(value, list):
@@ -442,6 +447,7 @@ def bundle_requirements(
     for location, vdb in (*stores.items(), ("tools.mcp.plugin", None)):
         if selected.get(location, (None, None))[1] != "default":
             continue
+
         # The MCP catalog's runner keeps its own LanceDB; the others use what they configure.
         needs.setdefault(
             vdb_requirement(vdb_backend(vdb) if vdb is not None else "lancedb"), location
@@ -637,6 +643,7 @@ def bundle_shown(avatar: Any, needs: Mapping[str, str]) -> Shown:
     def part(found: Any, provider: str | None = None, *, on: bool = True) -> Part | None:
         if not isinstance(found, Mapping) or not found.get("model"):
             return None
+
         server = found.get("base_url") or _at(found, "extra", "base_url")
         name = provider or str(found.get("provider") or "openai")
         return Part(name, str(found["model"]), server and public_address(str(server)), on=on)
@@ -648,17 +655,20 @@ def bundle_shown(avatar: Any, needs: Mapping[str, str]) -> Shown:
             return None  # No part of the section runs.
         if plugin != "default":
             return Part(None, None, on=None, unknown=f"as {chooses.section} {plugin!r} chooses it")
+
         found = _at(settings, chooses.section, "init_config", chooses.name)
         found = found if isinstance(found, Mapping) else {}
         if (on := _switch(found.get("enabled", chooses.enabled))) is None:
             why = f"its switch {found['enabled']!r} is not true or false"
             return Part(None, None, on=None, unknown=why)
+
         provider = found.get("provider") if isinstance(found.get("provider"), Mapping) else {}
         task = provider[chooses.setting] if chooses.setting in provider else chooses.task
         if task and (model := part(_at(provider, "gateway", "tasks", task), on=on)) is not None:
             return model
         if not on:
             return Part(None, None, on=False)
+
         why = f"its task {task!r} is not in its gateway" if task else "no task set"
         return Part(None, None, unknown=why)
 
@@ -692,6 +702,7 @@ def bundle_shown(avatar: Any, needs: Mapping[str, str]) -> Shown:
         vdb = _at(settings, section, "vdb_config")
         if _at(settings, section, "plugin") is None or not isinstance(vdb, Mapping):
             continue
+
         backend = vdb_backend(dict(vdb))
         if backend == "qdrant":
             where = public_address(vdb["url"]) if vdb.get("url") else f"{vdb['host']}:{vdb['port']}"

@@ -82,11 +82,13 @@ class SessionAttachment:
     async def start_output(self) -> None:
         if self._close_task is not None:
             raise RuntimeError("Session attachment is closing or closed")
+
         await self._outbound.start()
 
     async def start_input(self) -> None:
         if self._close_task is not None:
             raise RuntimeError("Session attachment is closing or closed")
+
         await self._inbound.start()
 
     async def _close(self) -> None:

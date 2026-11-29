@@ -35,6 +35,7 @@ class PlanError(ValueError):
 def check_catalog(catalog: Any) -> dict[str, Any]:
     if not isinstance(catalog, dict) or catalog.get("format") != FORMAT:
         raise PlanError(f"Not a format {FORMAT} AlphaAvatar catalog")
+
     for key in ("version", "platform", "base", "requirements", "distributions"):
         if key not in catalog:
             raise PlanError(f"The catalog has no {key}")
@@ -56,6 +57,7 @@ def plan_install(catalog: dict[str, Any], requirements: Iterable[str], *, base: 
         for key in keys:
             if key not in catalog["requirements"]:
                 raise PlanError(f"{text}: {key} is not in this package's catalog")
+
             needed.update(catalog["requirements"][key])
 
     artifacts = []

@@ -226,6 +226,7 @@ def _platform() -> Check:
             f"{system or sys.platform}: the Host needs the POSIX local socket API (AF_UNIX)",
             action="Run AlphaAvatar on Linux or macOS",
         )
+
     # Only the API is checked: opening a socket is left to start, as sandboxes may refuse it.
     return Check(
         "system.platform", CheckStatus.PASS, f"{system}; AF_UNIX socket API present, not opened"
@@ -372,6 +373,7 @@ def _directory(check_id: str, path: Path, notes: Sequence[str] = ()) -> Check:
             )
         if nearest.parent == nearest:
             break
+
         nearest = nearest.parent
 
     if not nearest.is_dir():
@@ -677,6 +679,7 @@ class Diagnosis:
 
         if not self._planned or self.plan.task is None:
             return False
+
         config = self.loaded[0]
         return not config.host.doctor.external_services and not unisolated(config)
 
@@ -776,6 +779,7 @@ def prepare(
     """The static checks, without an event loop: opening nothing, not even a local socket."""
     if not 1 <= rounds <= MAX_ROUNDS:
         raise ValueError(f"rounds must be between 1 and {MAX_ROUNDS}")
+
     checks, loaded = _static(target, overrides, read_env)
     return Diagnosis(checks, loaded, tuple(overrides), rounds, _scenario_plan(loaded))
 

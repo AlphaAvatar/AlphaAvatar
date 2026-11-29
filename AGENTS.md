@@ -104,7 +104,7 @@ Find the owner before adding state, a background task or a close operation.
 
 | Owner | What it owns | Implementation entry |
 | --- | --- | --- |
-| Host management | The Host's outermost layer: one per home, its operations, the Avatar run it starts and stops, pairing and devices, the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
+| Host management | The outermost Host layer: operations, Avatar start/stop, pairing, devices and the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
 | Host application | Shared services, execution supervision, health and signals. | [service/application/](avatar-host/alphaavatar/host/service/application/). |
 | Host execution | A child execution's Engine and AvatarRuntime lifecycle. | [service/execution/](avatar-host/alphaavatar/host/service/execution/). |
 | Session attachment | Input/output adapters, subscriptions and connection attachment. | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/). |
@@ -486,7 +486,7 @@ Module/class organization:
 6. Functional areas may use standalone strings such as `"""Input event operations"""`.
 7. Within each area, keep private helpers before public entry points.
 8. Lifecycle implementations before lifecycle entry points, with lifecycle at the end.
-9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models and objects never in `schemas/`: a directory's own in its `config.py`, one composed or told apart from others in a `<topic>_config.py`; a config-named module defines configuration and holds only the logic processing it, no other operations.
+9. Data types, enums and configuration where the [conventions](docs/coding-conventions.md#data-types-enums-and-configuration) place and name them.
 
 Naming and async ownership:
 
@@ -597,7 +597,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Future App presentation | App design/implementation → Core/RTC delivery contract → frontend checks. |
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
-| Management API, pairing or Avatar lifecycle | Host `service/management/` (server → service, avatar, configs, devices, operations) → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
+| Management API, pairing or Avatar lifecycle | Host `service/management/` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.
@@ -618,7 +618,7 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [manifest.yaml](docs/manifest.yaml) | Which documents the docs site may publish, with ID, path, title, type, language, route, navigation, visibility and applicable version. |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux/source deployment, service configuration, credentials and operating procedures. |
 | [quickstart.md](docs/quickstart.md) | From nothing to a running Host: requirements, install, setup, Doctor, start, a client, and the source path. |
-| [coding-conventions.md](docs/coding-conventions.md) | Module/class ordering, functional section strings, method naming, constructor field groups and function-body blocks. |
+| [coding-conventions.md](docs/coding-conventions.md) | Module/class ordering, functional section strings, method naming, where data types, enums and configuration go, constructor field groups and function-body blocks. |
 | [identifiers-zh.md](docs/identifiers-zh.md) | Identifier meanings, owners, uniqueness/lifetimes, initialization and correlation rules. |
 | [layouts/application-home.md](docs/layouts/application-home.md) | The three roots (application home, application cache, Avatar workspace): how each is chosen, what the home holds, what is created on demand or reserved. |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | An Avatar workspace's layout, personal data, logs and backup boundaries. |

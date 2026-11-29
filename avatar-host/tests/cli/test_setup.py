@@ -720,6 +720,7 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
         if Path(target).name == replaced:  # Right after the replacement.
             if then == "OSError":
                 raise OSError("the settings lock cannot be released")
+
             os.kill(os.getpid(), signal.SIGTERM)
 
     def writing(*args: object) -> Path:

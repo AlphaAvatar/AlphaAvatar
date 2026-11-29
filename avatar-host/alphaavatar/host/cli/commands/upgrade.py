@@ -148,6 +148,7 @@ def _upgrade(args: argparse.Namespace) -> int:
         before = installation.current_base()
         if args.check:
             return _check(args, installation, out)
+
         file = load_env_file()  # The one start reads; the stored ones are read under the lock.
         result = upgrading(
             installation,

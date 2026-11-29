@@ -37,7 +37,7 @@ class PerceptionRuntime:
     def capture_cutoff(self) -> PerceptionCutoff: ...
 ```
 
-## Data types and enums
+## Data types, enums and configuration
 
 A package keeps its data types and enums apart from the code that works with them:
 
@@ -99,6 +99,93 @@ def _vertex(kwargs: dict) -> bool:
         return chosen in ("true", "1", "yes")
 
     return kwargs.get("project") is not None or kwargs.get("credentials") is not None
+```
+
+A guard, an `if` that returns, raises, continues or breaks, stays with the value it checks:
+the statement that produces the value and the guards after it are one block, with no blank line
+inside. The code that goes on past them begins the next block, after a blank line. Guards followed
+only by the one-line `return`, `raise`, `continue` or `break` that ends the same decision stay one
+block. In `_vertex`, the `try` produces `vertexai` and its checks follow it directly; `chosen`, the
+next source, starts after a blank line.
+
+Examples, each the wrong way first.
+
+**Each value with its guard, a blank line after the guards.** Not:
+
+```python
+if (client := _client(report)) is None:
+    return NO_HOST
+status, answer = client.call("POST", "/v1/avatar/stop")
+
+if status != 202:
+    _refused(report, answer)
+    return 1
+report.pending("Stopping…")
+```
+
+But:
+
+```python
+if (client := _client(report)) is None:
+    return NO_HOST
+
+status, answer = client.call("POST", "/v1/avatar/stop")
+if status != 202:
+    _refused(report, answer)
+    return 1
+
+report.pending("Stopping…")
+```
+
+**The same inside a loop.** Not:
+
+```python
+for key, item in items:
+    if key in seen:
+        continue
+    seen.add(key)
+    kept.append(item)
+```
+
+But:
+
+```python
+for key, item in items:
+    if key in seen:
+        continue
+
+    seen.add(key)
+    kept.append(item)
+```
+
+**A decision stays one block.** Not:
+
+```python
+if source.default:
+    return f"alphaavatar {name}"
+
+return f"alphaavatar {name} {source.bundle}"
+```
+
+But:
+
+```python
+if source.default:
+    return f"alphaavatar {name}"
+return f"alphaavatar {name} {source.bundle}"
+```
+
+**A comment says what the code does not.** Not:
+
+```python
+# Copy the environment.
+environ = dict(os.environ)
+```
+
+But:
+
+```python
+environ = dict(os.environ)  # Before the .env file and any credentials fill it.
 ```
 
 The shell scripts under `packaging/` and `scripts/` follow the same rule.

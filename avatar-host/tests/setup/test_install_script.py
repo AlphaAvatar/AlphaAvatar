@@ -233,6 +233,7 @@ def told(stdout: str, step: str = "PATH") -> list[str]:
     for line in lines[at + 1 :]:
         if not line.startswith(" " * 19):
             break
+
         found.append(line[19:])
     return found
 
@@ -244,6 +245,7 @@ def next_steps(stdout: str) -> list[tuple[str, str]]:
     for line in lines[lines.index("Next") + 1 :] if "Next" in lines else []:
         if not line.startswith("  "):
             break
+
         command, why = line.strip().split("  # ", 1)
         found.append((command.strip(), why))
     return found
@@ -477,6 +479,7 @@ def releases(layout):
                 self.send_header("Location", f"/download/{(root / 'LATEST').read_text()}/{name}")
                 self.end_headers()
                 return
+
             super().do_GET()
 
         def log_message(self, format: str, *args: object) -> None:
@@ -1096,9 +1099,11 @@ def terminal(
         while until is None or until.encode() not in shown:
             if time.monotonic() > deadline:
                 raise AssertionError(f"waited for {until!r}; the terminal showed {bytes(shown)!r}")
+
             ready, _, _ = select.select([controller], [], [], 0.1)
             if not ready:
                 continue
+
             try:
                 chunk = os.read(controller, 65536)
             except OSError:  # Closed: everything on the terminal has ended.
@@ -1107,6 +1112,7 @@ def terminal(
                 if until is None:
                     return
                 raise AssertionError(f"ended before {until!r}: {bytes(shown)!r}")
+
             shown.extend(chunk)
 
     try:
@@ -1234,6 +1240,7 @@ class Tracer:
                 # A signal it receives, passed on; any other stop, gone on from.
                 self(self.CONT, pid, 0, os.WSTOPSIG(status) if event == 0 else 0)
                 continue
+
             made = ctypes.c_ulong()
             self(self.GETEVENTMSG, pid, 0, ctypes.addressof(made))
             os.waitpid(made.value, self.WALL)  # Its first stop; untraced from then on
@@ -1242,6 +1249,7 @@ class Tracer:
                 os.kill(pid, signal_number)
                 self(self.DETACH, pid)
                 return made.value
+
             self(self.CONT, pid)
 
 

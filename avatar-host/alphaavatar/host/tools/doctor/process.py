@@ -77,6 +77,7 @@ async def _reaped(process: mp.process.BaseProcess, seconds: float) -> bool:
     while process.is_alive():  # Non-blocking: waitpid with WNOHANG.
         if asyncio.get_running_loop().time() >= deadline:
             return False
+
         await asyncio.sleep(_POLL)
     return True
 
@@ -116,6 +117,7 @@ async def _reclaim(
             "it was killed: left"
         )
         return
+
     process.join()  # Reaped: at once.
 
     try:
@@ -261,6 +263,7 @@ async def _supervise(
         # Ended on its own, not killed: where an uncaught error ends, its output does.
         last = _last_line(os.path.join(args[4], _OUTPUT)) if process.exitcode > 0 else ""
         return None, f"{why}: {last}" if last else why
+
     with open(path, "rb") as stream:
         return pickle.load(stream), ""
 

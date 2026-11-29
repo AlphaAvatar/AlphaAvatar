@@ -223,6 +223,7 @@ def _size(count: int) -> str:
     for unit in ("bytes", "KB", "MB"):
         if count < 1000 or unit == "MB":
             return f"{count:,} {unit}" if unit == "bytes" else f"{count:,.1f} {unit}"
+
         count /= 1000
     return f"{count:,.1f} GB"
 
@@ -299,6 +300,7 @@ def _find_turn(session_id: str, logs: list, trace: Any, timeline: SourceTimeline
     events its cutoff closed holding the frame with the last voiced sample."""
     if timeline.voiced_end_sequence is None:
         return None
+
     committed = {
         record["turn_id"]: record
         for record in trace.snapshot().to_dict()["records"]
@@ -307,10 +309,12 @@ def _find_turn(session_id: str, logs: list, trace: Any, timeline: SourceTimeline
     for record in logs:
         if record.name != "input.committed" or record.fields.get("session_id") != session_id:
             continue
+
         turn_id = record.fields.get("turn_id")
         cut = committed.get(trace.identity(turn_id)) if turn_id else None
         if cut is None:
             continue
+
         start, end = cut.get("start_cutoff_sequence", 0), cut.get("cutoff_sequence", 0)
         if start < timeline.voiced_end_sequence <= end:
             return turn_id
@@ -325,6 +329,7 @@ def _finished(turn_id: str, logs: list, records: list) -> bool:
         return False
     if end.fields.get("state") != "completed":
         return True
+
     outputs = {
         r.output_id
         for r in records
@@ -390,6 +395,7 @@ def _runner(status: Any, error: tuple[str, ...]) -> RunnerResult:
             status.startup_elapsed_seconds,
             **workers,
         )
+
     return RunnerResult(
         status.method,
         CheckStatus.SKIP,
@@ -459,6 +465,7 @@ class _Run:
         """
         if self.stop.is_set():
             return StepEnd.INTERRUPTED, None
+
         timeout = self._remaining(limit)
         if timeout <= 0:
             return StepEnd.BUDGET, None
@@ -486,6 +493,7 @@ class _Run:
         self.interrupted |= state == StepEnd.INTERRUPTED
         if task.cancelled():
             return state, None
+
         error = task.exception()
         return state, error if error is not None else task.result()
 
@@ -560,11 +568,13 @@ class _Run:
                     ended = TurnEnd.TIMEOUT
                 if ended is not None:
                     break
+
                 records = logs.records[marks[1] :]
                 if turn_id is None:
                     turn_id = _find_turn(session_id, records, trace, timeline)
                 if turn_id is not None and _finished(turn_id, records, sink.records[marks[0] :]):
                     break
+
                 await asyncio.sleep(_POLL)
         finally:
             # The sample stops with the turn; one cut short leaves nothing playing.
@@ -735,6 +745,7 @@ class _Run:
                         reason = "interrupted" if self.stop.is_set() else "budget exhausted"
                         self._unrun((task,), f"not run: {reason}", (), at=at)
                         continue
+
                     await self._session(task, at)
         finally:
             self.counters += runtime.snapshot()
@@ -759,6 +770,7 @@ class _Run:
         summaries = self._summaries().get(runner.method)
         if not summaries:
             return runner
+
         return replace(
             runner,
             calls=sum(int(item.get("calls", 0)) for item in summaries),
@@ -921,6 +933,7 @@ class _Run:
             return Check(
                 "models.runners", CheckStatus.SKIP, f"Not started: {reason}", metrics=starts
             )
+
         failed = [runner for runner in runners if runner.status == CheckStatus.FAIL]
         pending = [runner for runner in runners if runner.status == CheckStatus.SKIP]
         error, start = self.runner_error, self.start
@@ -940,6 +953,7 @@ class _Run:
                 runners=every,
                 metrics=(*starts, *self._queues()),
             )
+
         # Downloads are off only when this machine says so, for start as for Doctor.
         missing = model_not_cached(error)
         first = failed[0].method if failed else "a runner"
@@ -1036,6 +1050,7 @@ class _Run:
                 "true; calls may be billed",
                 services=tuple(results),
             )
+
         summary = f"{passed} passed, {failed} failed, {unverified} not verified by the samples"
         status = CheckStatus.FAIL if failed else CheckStatus.PASS if passed else CheckStatus.SKIP
         return Check(
@@ -1161,6 +1176,7 @@ class _Run:
             return Check(
                 "session.cleanup", CheckStatus.SKIP, "Nothing started, so nothing to reclaim"
             )
+
         return Check(
             "session.cleanup",
             CheckStatus.PASS,

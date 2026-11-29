@@ -470,6 +470,7 @@ def test_an_stt_setting_its_implementation_does_not_take_is_refused_where_it_is_
     if not fields:
         assert (code, report["valid"]) == (0, True)
         return
+
     assert (code, report["error"]["fields"]) == (2, fields)
 
 
@@ -587,6 +588,7 @@ def test_a_failed_init_removes_only_what_it_created(
     def denied(path: object, *args: object, **kwargs: object) -> None:
         if Path(path) == home / "configs" / "profiles" / "new":
             raise OSError(errno.EACCES, "Permission denied")
+
         real_mkdir(path, *args, **kwargs)
 
     def unreplaceable(*args: object) -> None:

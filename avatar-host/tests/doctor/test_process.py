@@ -202,6 +202,7 @@ def test_what_the_process_leaves_running_in_its_group_is_killed_and_named(
     for _ in range(100):
         if gone(left):
             break
+
         time.sleep(0.05)
     assert gone(left)
 

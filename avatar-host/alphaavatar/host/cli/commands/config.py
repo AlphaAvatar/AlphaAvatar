@@ -170,6 +170,7 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
         if as_json:
             print(json.dumps({"valid": False, "error": describe_error(error, source)}, indent=2))
             return 2
+
         report = Report(sys.stderr)
         report.title("Config check")
         report.status("ERROR", f"{SCOPE} failed")

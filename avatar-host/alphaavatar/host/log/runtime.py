@@ -67,6 +67,7 @@ def _file_sink(config: LogConfig, workspace: str | None) -> tuple[_FileSink | No
     """The file ``config`` writes in ``workspace``, created empty and private, if any."""
     if not config.file or workspace is None:
         return None, None
+
     root = (
         Path(config.directory).expanduser()
         if config.directory
@@ -195,11 +196,13 @@ class HostLog:
         if entry.event in TRACE_EVENTS:
             if not self._config.events:
                 return
+
             content, truncated = None, False
         elif entry.event is not None:
             policy = self._conversation()
             if not policy["enabled"]:
                 return
+
             if not policy["content"]:
                 content, truncated = None, False
             elif content is not None:
@@ -288,6 +291,7 @@ class HostLog:
     def _restore_client_env(self) -> None:
         if os.environ.get(LOG_CLIENT_ENV) != self._client_env:
             return
+
         if self._saved_client_env is None:
             os.environ.pop(LOG_CLIENT_ENV, None)
         else:
@@ -366,6 +370,7 @@ class HostLog:
     def close(self) -> None:
         if self._closed:
             return
+
         self._closed = True
 
         errors: list[Exception] = []
@@ -386,6 +391,7 @@ class HostLog:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise RuntimeError("Diagnostic log writer did not drain before its deadline")
+
                 try:
                     self._finished.wait(remaining)
                 except KeyboardInterrupt:

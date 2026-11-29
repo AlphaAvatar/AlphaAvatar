@@ -92,6 +92,7 @@ def _current(found: Any) -> bool:
         or not isinstance(found.get("pid"), int)
     ):
         return False
+
     try:
         os.kill(found["pid"], 0)
     except ProcessLookupError:
@@ -107,6 +108,7 @@ def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any
     most; a file an earlier Host left is never taken for it."""
     if not (paths.run_dir / LOCK_FILE).exists():
         return None
+
     deadline = time.monotonic() + wait
     with lock_file(paths) as descriptor:
         while locked(descriptor):
@@ -118,6 +120,7 @@ def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any
                 pass
             if time.monotonic() >= deadline:
                 raise HostUnavailable("A Host holds this home's lock but names no socket")
+
             time.sleep(0.1)
     return None
 
@@ -160,6 +163,7 @@ class HostClient:
             status, answer = self.call("GET", path)
             if status != 200:
                 raise HostUnavailable(answer.get("error", {}).get("message", f"HTTP {status}"))
+
             if answer["operation"]["revision"] != operation["revision"] and on_change:
                 on_change(answer["operation"])
             operation = answer["operation"]

@@ -102,6 +102,7 @@ def doctor(capsys: pytest.CaptureFixture, *argv: str) -> tuple[int, dict[str, di
             assert f"        {cause['summary']}" in lines
             assert all(f"        {detail}" in lines for detail in cause["details"])
             continue
+
         statuses = {check["status"] for check in group}
         worst = next(s for s in ("FAIL", "WARN", "PASS") if s in statuses)
         assert any(line.startswith(f"  {worst.ljust(6)}{title.ljust(column)}") for line in lines)

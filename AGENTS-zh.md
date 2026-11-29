@@ -104,7 +104,7 @@ Ruff 明确禁止导入这一已移除的 SDK API。
 
 | 所属组件 | 管理内容 | 实现入口 |
 | --- | --- | --- |
-| Host management | Host 的最外层：每个主目录一个，负责它的操作、它启停的 Avatar 运行、配对与设备，以及管理 API。 | [service/management/](avatar-host/alphaavatar/host/service/management/)。 |
+| Host management | Host 的最外层：操作、Avatar 启停、配对、设备和管理 API。 | [service/management/](avatar-host/alphaavatar/host/service/management/)。 |
 | Host application | 共享服务、执行监督、健康状态和信号。 | [service/application/](avatar-host/alphaavatar/host/service/application/)。 |
 | Host execution | 子执行实例的 Engine 和 AvatarRuntime 生命周期。 | [service/execution/](avatar-host/alphaavatar/host/service/execution/)。 |
 | Session attachment | 输入／输出适配器、订阅和连接附着。 | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/)。 |
@@ -486,7 +486,7 @@ InferenceExecutor 拥有客户端连接，Host 负责监督服务。
 6. 功能分区可使用 `"""Input event operations"""` 这样的独立字符串。
 7. 每个分区内，私有辅助方法放在公共入口前。
 8. 生命周期实现放在生命周期入口前，生命周期方法放在最后。
-9. 数据类型放在包的 `schemas/` 中，枚举放在 `enums/` 中；配置模型和配置对象不放进 `schemas/`：只服务本目录的放在该目录的 `config.py`，被组合或需要区分的放在 `<主题>_config.py`；以 config 命名的模块定义配置，除此之外只放处理这些配置的逻辑，不放其他处理操作。
+9. 数据类型、枚举和配置按[编码约定](docs/coding-conventions.md#data-types-enums-and-configuration)放置和命名。
 
 命名与异步所有权：
 
@@ -597,7 +597,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 未来的 App 展示 | App 设计与实现 → Core/RTC 交付契约 → 前端检查。 |
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
 | 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
-| 管理 API、配对或 Avatar 生命周期 | Host `service/management/`（server → service、avatar、configs、devices、operations）→ `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
+| 管理 API、配对或 Avatar 生命周期 | Host `service/management/` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。
@@ -618,7 +618,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | [manifest.yaml](docs/manifest.yaml) | 文档站可发布哪些文档，以及各文档的 ID、路径、标题、类型、语言、路由、导航、公开范围和适用版本。 |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux 与源码部署、服务配置、凭据和操作流程。 |
 | [quickstart.md](docs/quickstart.md) | 从零到运行中的 Host：前提条件、安装、setup、Doctor、启动、客户端，以及源码路径。 |
-| [coding-conventions.md](docs/coding-conventions.md) | 模块与类的顺序、功能分区字符串、方法命名、构造函数字段分组和函数体内的代码块。 |
+| [coding-conventions.md](docs/coding-conventions.md) | 模块与类的顺序、功能分区字符串、方法命名、数据类型／枚举／配置的位置、构造函数字段分组和函数体内的代码块。 |
 | [identifiers-zh.md](docs/identifiers-zh.md) | 标识含义、所有者、唯一性与生命周期、初始化和关联规则。 |
 | [layouts/application-home.md](docs/layouts/application-home.md) | 三个根目录（应用主目录、应用缓存、Avatar 工作区）：各自如何选定、应用主目录存放什么、哪些按需创建或预留。 |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | Avatar 工作区的布局、个人数据、日志和备份边界。 |

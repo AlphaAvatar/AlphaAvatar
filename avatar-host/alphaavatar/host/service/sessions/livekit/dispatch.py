@@ -128,6 +128,7 @@ class LiveKitDispatch:
             async with self._send_lock:
                 if ws is not self._ws or ws.closed:
                     raise ConnectionError("LiveKit control connection changed")
+
                 await ws.send_bytes(message.SerializeToString())
 
     def _release_offers(self, reason: str) -> None:
@@ -228,6 +229,7 @@ class LiveKitDispatch:
     def _termination(self, job_id: str, epoch: int) -> None:
         if epoch != self._epoch or not self._registered:
             return
+
         offer = self._offers.pop(job_id, None)
         reservation = offer.reservation if offer is not None else self._assigned_jobs.get(job_id)
         if reservation is not None:
@@ -321,6 +323,7 @@ class LiveKitDispatch:
         while not self._closed.is_set():
             if time.monotonic() - self._last_pong > self._config.pong_timeout:
                 raise TimeoutError("LiveKit control pong timed out")
+
             await self._send(
                 ws, agent.WorkerMessage(ping=agent.WorkerPing(timestamp=int(time.time() * 1000)))
             )
@@ -337,6 +340,7 @@ class LiveKitDispatch:
             for task in done:
                 if task.cancelled():
                     raise RuntimeError("LiveKit control task cancelled unexpectedly")
+
                 await task
 
             if not self._closed.is_set():
@@ -425,6 +429,7 @@ class LiveKitDispatch:
                 except Exception as error:
                     if self._closed.is_set():
                         return
+
                     if (
                         stable_since is not None
                         and time.monotonic() - stable_since >= self._config.pong_timeout
@@ -432,6 +437,7 @@ class LiveKitDispatch:
                         retries = 0
                     if retries >= self._config.reconnect_attempts:
                         raise RuntimeError("LiveKit control reconnect budget exhausted") from None
+
                     retries += 1
                     logger.warning(
                         "LiveKit control reconnect attempt=%d error_type=%s",

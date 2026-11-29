@@ -37,7 +37,7 @@ class PerceptionRuntime:
     def capture_cutoff(self) -> PerceptionCutoff: ...
 ```
 
-## 数据类型和枚举
+## 数据类型、枚举和配置
 
 包里的数据类型和枚举与使用它们的代码分开存放：
 
@@ -102,6 +102,88 @@ def _vertex(kwargs: dict) -> bool:
         return chosen in ("true", "1", "yes")
 
     return kwargs.get("project") is not None or kwargs.get("credentials") is not None
+```
+
+守卫，即会 `return`、`raise`、`continue` 或 `break` 的 `if`，与它检查的值放在一起：产生这个值的语句和其后的守卫是同一个代码块，中间不空行；越过守卫继续执行的代码开始下一个代码块，前面空一行。守卫之后如果只剩结束同一个判断的那一行 `return`、`raise`、`continue` 或 `break`，它们仍是同一个代码块。在 `_vertex` 中，`try` 产生 `vertexai`，对它的检查紧跟其后；下一个来源 `chosen` 在空行之后开始。
+
+下面的例子都先给出错误写法。
+
+**每个值与它的守卫放在一起，守卫之后空一行。** 不要这样：
+
+```python
+if (client := _client(report)) is None:
+    return NO_HOST
+status, answer = client.call("POST", "/v1/avatar/stop")
+
+if status != 202:
+    _refused(report, answer)
+    return 1
+report.pending("Stopping…")
+```
+
+而是：
+
+```python
+if (client := _client(report)) is None:
+    return NO_HOST
+
+status, answer = client.call("POST", "/v1/avatar/stop")
+if status != 202:
+    _refused(report, answer)
+    return 1
+
+report.pending("Stopping…")
+```
+
+**循环中也一样。** 不要这样：
+
+```python
+for key, item in items:
+    if key in seen:
+        continue
+    seen.add(key)
+    kept.append(item)
+```
+
+而是：
+
+```python
+for key, item in items:
+    if key in seen:
+        continue
+
+    seen.add(key)
+    kept.append(item)
+```
+
+**一个判断保持为一个代码块。** 不要这样：
+
+```python
+if source.default:
+    return f"alphaavatar {name}"
+
+return f"alphaavatar {name} {source.bundle}"
+```
+
+而是：
+
+```python
+if source.default:
+    return f"alphaavatar {name}"
+return f"alphaavatar {name} {source.bundle}"
+```
+
+**注释写代码本身看不出的内容。** 不要这样：
+
+```python
+# Copy the environment.
+environ = dict(os.environ)
+```
+
+而是：
+
+```python
+environ = dict(os.environ)  # Before the .env file and any credentials fill it.
 ```
 
 `packaging/` 和 `scripts/` 下的 shell 脚本遵循同样的规则。

@@ -390,6 +390,7 @@ def test_an_authorization_default_stands_in_only_for_an_unset_credential(
             servers = load_application(source, (), settings).avatar.tools.mcp.servers
             assert servers["docs"]["headers"] == {"Authorization": outcome, "X-Region": ""}
             return
+
         with pytest.raises(MissingVariables) as refused:
             load_application(source, (), settings)
     [item] = refused.value.items
@@ -465,6 +466,7 @@ def test_a_nested_default_is_taken_as_omegaconf_evaluates_it(
             servers = load_application(source, (), settings).avatar.tools.mcp.servers
             assert servers["docs"]["headers"] == {"Authorization": outcome}
             return
+
         with pytest.raises(MissingVariables) as refused:
             load_application(source, (), settings)
     [item] = refused.value.items

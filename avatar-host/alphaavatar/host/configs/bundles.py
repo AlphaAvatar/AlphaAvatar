@@ -208,6 +208,7 @@ def select_configuration(
     path, label = bundle_path(paths, target), f"{'Default b' if default else 'B'}undle {target!r}"
     if not path.is_file():
         raise ConfigReferenceError(f"{label} does not exist: {path}")
+
     check_inside(paths, path, paths.configs.bundles_dir, label)
     return ConfigSource(path, target, default=default, home=paths.root)
 
@@ -225,6 +226,7 @@ def compose_profiles(
     references = document.pop("profiles", None)
     if references is None:
         return document
+
     sections = profile_sections()
     if not isinstance(references, dict):
         raise ConfigReferenceError(f"{origin}: profiles must map sections to profile names")
@@ -234,6 +236,7 @@ def compose_profiles(
             raise ConfigReferenceError(
                 f"{origin}: profiles may only fill {', '.join(sorted(sections))}"
             )
+
         where = f"profiles.{section}"
         if section in document:
             raise ConfigReferenceError(f"{origin}: {section} is set both inline and by {where}")
@@ -247,6 +250,7 @@ def compose_profiles(
             raise ConfigReferenceError(
                 f"{origin}: {where} references missing profile {name!r}: {path}"
             )
+
         check_inside(paths, path, paths.configs.profiles_dir, f"{origin}: {where}")
 
         try:
@@ -265,5 +269,6 @@ def compose_profiles(
             raise ConfigReferenceError(
                 f"{origin}: profile {name!r} references profiles; only bundles do"
             )
+
         document[section] = body
     return document

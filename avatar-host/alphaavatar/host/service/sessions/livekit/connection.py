@@ -107,6 +107,7 @@ class LiveKitConnection(SessionConnection):
         def participant_disconnected(participant: rtc.RemoteParticipant) -> None:
             if self._close_task is not None:
                 return
+
             linked = self._context.device_id if self._context else self._access.device_id
             if linked is not None and participant.identity == linked:
                 self._signal_end("linked_participant_disconnected")
@@ -151,6 +152,7 @@ class LiveKitConnection(SessionConnection):
                         metadata=metadata,
                     )
                     return
+
                 await self._changed.wait()
 
     async def on_start(self) -> None:

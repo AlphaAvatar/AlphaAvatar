@@ -320,3 +320,47 @@
 - **仓库检查：** 全部通过。
 - **文档站：** 用与工作区完全一致的快照构建，74 项测试通过，检查了 786 个地址。
 - **review 对待定规范项的建议：** 固定的状态与策略适合做成枚举；provider 名等可扩展标识保留字符串；纯类型依赖放入 `TYPE_CHECKING`；带行为或校验逻辑的类按职责放置，不必机械搬迁。已记录，留待用户决定。
+
+## 11. 第四轮：review 修复与命名检查（基于 `7d8f5afb`）
+
+用户已提交 §10 的改动（`7d8f5afb`）。review 确认转义、多行凭据和 YAML／JSON 文件快照已修好，vdb 改名没有遗漏，另指出三处 P2。本轮改动留在工作区。
+
+### 11.1 review 修复
+
+| 问题 | 修复 | 回归测试 |
+| --- | --- | --- |
+| YAML 解析失败时仍可能明文返回凭据：上一轮的按行降级遮蔽漏掉多行值和 flow mapping | 去掉降级遮蔽：解析不了就无法确定凭据的位置，`read_config` 不再返回原文，改为返回 422 `config_not_yaml`，附出错的行列和文件版本号，仍可在这个版本号之上整体保存替换内容 | `test_a_text_that_is_not_yaml_is_refused_never_shown`（多行块后接坏的 flow、坏的 flow mapping、坏的 sequence）；API 层：`test_conflicts_and_bad_requests_answer_with_their_code` 读取坏文件，得到 422，响应不含凭据 |
+| 遮蔽删掉 `&key`、保留 `*key`，返回的文本出现 `undefined alias` | 遮蔽时保留值前的锚点和标签（`&key`、`!!str`），只替换值本身；别名指向同一个节点，引用处不用改 | `test_a_masked_value_keeps_its_anchor_so_its_aliases_resolve` |
+| 带引号的覆盖项 `profiles.host="demo/other"` 不在快照里 | 从加载器中抽出 `_with_profiles`（加载用）和 `profile_references`（快照用），两者都按 OmegaConf dotlist 解析覆盖项，快照不再手工拆分 | `test_a_quoted_profile_override_is_in_the_snapshot_as_loading_reads_it`：以加载器实际读取的文件为准，与快照比较 |
+
+变异检查：解析失败时返回原文，3 项失败；去掉锚点，1 项失败；改回手工拆分覆盖项，1 项失败。`docs/cli/host.md` 与 `host-zh.md` 补充了 `config_not_yaml` 的说明。
+
+### 11.2 改名
+
+- **`service/management/configs.py` 改为 `home.py`（用户要求）：** 它以 config 命名，却不定义配置，内容是应用主目录中配置文件和已存凭据的读写操作。`tests/management/test_configs.py` 随之改为 `test_home.py`。
+- **两次误改，已撤回：** 用户随后要求"再全局检查一下 avatar-host"，举例 `cli/commands/host.py`。我把它理解成命名检查，把 `cli/commands/host.py` 改成了 `management.py`，`cli/commands/config.py` 改成了 `configuration.py`。用户指出要查的是函数规范（见 11.5），两处都已改回原名，现在 `cli/` 与 `tests/cli/` 和 `7d8f5afb` 完全一致；`config.py` 保留原名是用户的决定。
+- **发现但未改，待用户决定：** `configs/template.py` 的名字是默认 bundle 模板，但它还包含设置提交（`_settings_lock`、`_replace_settings_locked`、`_set_default`、`set_default_bundle`）和本阶段加入的 `store_credentials`。建议把这些设置写入挪到 `configs/settings.py`，`template.py` 只保留模板和 bundle 创建。
+
+### 11.3 AGENTS.md 回查
+
+按约定，AGENTS 只放简介和引用目录，细节放在对应文档。本阶段加入的内容中：
+
+- §18 第 9 条原本写的是完整的 schemas／enums／config 规则，现改为一句指向 `docs/coding-conventions.md#data-types-enums-and-configuration` 的引用；
+- 编码约定中对应的标题改为"数据类型、枚举和配置"，§22 对该文档的描述也加上这一项；
+- §21 路由行去掉了模块清单；
+- §5 的 Host management 行缩短。
+
+中英两份同步修改。
+
+### 11.4 过程中的失误
+
+改名时用了 `git mv`，它会把改动暂存。发现后立即用 `git restore --staged` 撤回，之后的移动都用 `mv`，`git diff --cached` 为空。
+
+### 11.5 函数规范：守卫之后空一行
+
+用户指出，像 `if status != 202: … return 1` 这样的守卫与之后继续执行的代码之间应空一行，并建议在编码约定中加入 few-shot 样例。
+
+- **规则：** 写入中英两份编码约定的"函数体"一节。产生值的语句与其后的守卫是同一个代码块；越过守卫继续执行的代码开始下一个代码块，前面空一行；守卫之后只剩结束同一判断的那一行 `return`／`raise`／`continue`／`break` 时，不拆开。规则后附四组先错后对的例子：值与守卫、循环、一个判断、注释。
+- **全局修改：** 用一个只看 AST 的脚本（放在仓库外）找出所有"守卫后直接接着非守卫语句"的位置，共加了 274 个空行：`avatar-host/alphaavatar/host` 237 处（49 个文件），`avatar-host/tests` 37 处（17 个文件）。改动只有空行：与 `7d8f5afb` 比较时用 `git diff --ignore-blank-lines` 忽略空行，剩下的只有本轮 review 修复和 `home.py` 改名涉及的文件。`ruff format --check` 通过。
+- **验证：** 完整离线测试 1320 项全部通过；仓库检查（workspace、锁文件、ruff、`git diff --check`、文档检查、pre-commit）全部通过；文档站用与工作区完全一致的快照构建，74 项测试通过，检查了 786 个地址。
+- **其他包：** core、agents、plugins、rtc 按同一规则还有 1058 处（257 个文件），未改动：本轮范围是 avatar-host，其他包由用户自行维护。

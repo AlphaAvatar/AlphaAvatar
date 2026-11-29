@@ -166,6 +166,15 @@ async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
     assert status == 409 and refused["error"]["code"] == "avatar_not_running"
     assert (await channels.call("local", "GET", "/v1/operations/unknown"))[0] == 404
 
+    from alphaavatar.host.service.management import home
+
+    broken = channels.service.paths.configs.bundles_dir / "broken.yaml"
+    broken.write_text("private_key: |-\n  synthetic-secret\nbroken: [\n")
+    status, refused = await channels.call("local", "GET", "/v1/configs/bundles/broken")
+    assert status == 422 and refused["error"]["code"] == "config_not_yaml"
+    assert "synthetic-secret" not in str(refused)
+    assert refused["error"]["details"] == {"revision": home.revision(broken.read_bytes())}
+
 
 async def test_the_api_answers_while_a_start_loads(paths, owned_addresses, socket_root):
     release = threading.Event()
@@ -341,9 +350,9 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
 async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
     paths, tmp_path, monkeypatch
 ):
-    from alphaavatar.host.service.management import commands, configs
+    from alphaavatar.host.service.management import commands, home
 
-    configs.create_bundle(paths, "demo", "demo")
+    home.create_bundle(paths, "demo", "demo")
     profile = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
     file = tmp_path / "avatar.yaml"
     file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/plugins/foundation/voice\n")

@@ -24,6 +24,7 @@ class ProcessGroup:
         self.require_supported()
         if pid <= 1 or pid == os.getpgrp():
             raise ValueError("Execution process group must be separate from the Host")
+
         self.pid = pid
         self._empty = False
 
@@ -49,6 +50,7 @@ class ProcessGroup:
             return
         if self.pid == os.getpgrp():
             raise RuntimeError("Refusing to signal the Host process group")
+
         try:
             os.killpg(self.pid, value)
         except ProcessLookupError:

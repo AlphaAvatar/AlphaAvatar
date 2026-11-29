@@ -38,8 +38,8 @@ REDACTED = "[redacted]"
 _SENSITIVE = re.compile(r"(?i)token|secret|passw|api[_-]?key|auth|credential|cookie|private")
 _SCHEME = re.compile(r"(?i)^(?:Bearer|Basic)\s+")
 _PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*>")  # An MCP server's credential, by its variable
-# A ``key: value`` line, as a text that is not YAML is read for its credentials.
-_LINE = re.compile(r"(?m)^(\s*(?:-\s+)?[\"']?([\w.-]+)[\"']?\s*:[ \t]*)(\S[^\n]*)$")
+# The properties a YAML node is written with before its value: its anchor and its tag.
+_PROPERTIES = re.compile(r"(?:[&!]\S*\s+)*")
 
 
 def _opaque(annotation: Any) -> bool:
@@ -120,6 +120,7 @@ def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:
         ]
     if isinstance(node, yaml.SequenceNode):
         return [span for item in node.value for span in _spans(item, key, known)]
+
     if isinstance(node, yaml.ScalarNode):
         value = str(node.value)
         if _written(key, value) or any(secret in value for secret in known):
@@ -131,22 +132,19 @@ def masked_credentials(text: str, known: Sequence[str] = ()) -> str:
     """A configuration file's text with each credential value masked where it is written, by
     its place in the YAML: a value under a sensitive key, however written (quoted, escaped, a
     block over several lines), and any value holding one of the ``known`` credentials, whose
-    literal copies are masked elsewhere too, such as in a comment. A text that is not YAML has
-    each line's value under a sensitive key masked."""
+    literal copies are masked elsewhere too, such as in a comment. A value's anchor and tag
+    stay, so that an alias to it still resolves. A text that is not YAML raises
+    ``yaml.YAMLError``: where its credentials are cannot be told."""
     import yaml
 
-    try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
-        masked = _LINE.sub(
-            lambda line: line[1] + REDACTED if _written(line[2], line[3]) else line[0], text
-        )
-    else:
-        masked = text
-        spans = _spans(root, "", known) if root is not None else []
-        for start, end in sorted(set(spans), reverse=True):
-            kept = "\n" if masked[start:end].endswith("\n") else ""  # A block's line end
-            masked = f"{masked[:start]}'{REDACTED}'{kept}{masked[end:]}"
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    masked = text
+    spans = _spans(root, "", known) if root is not None else []
+    for start, end in sorted(set(spans), reverse=True):
+        written = masked[start:end]
+        kept = _PROPERTIES.match(written)[0]
+        ending = "\n" if written.endswith("\n") else ""  # A block's line end
+        masked = f"{masked[:start]}{kept}'{REDACTED}'{ending}{masked[end:]}"
     for secret in sorted(known, key=len, reverse=True):
         masked = masked.replace(secret, REDACTED)
     return masked
@@ -164,6 +162,7 @@ def output_scrubber(config: ApplicationConfig | None = None) -> Callable[[Any], 
     def text(value: str) -> str:
         if value in (HIDDEN, REDACTED):
             return value
+
         for secret in secrets:
             value = value.replace(secret, REDACTED)
         return redact(value, limit=None)  # Complete values: long paths stay copyable.

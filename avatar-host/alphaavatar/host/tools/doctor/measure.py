@@ -219,6 +219,7 @@ def _lost(
             "the final the Turn took lacks its words, but its sound cannot be placed: the "
             "recording's voiced stretches do not match its sentences"
         )
+
     mine = {t["segment_id"] for t in adopted}
     shared = any(
         other != index and heard[other] and mine & {r["segment_id"] for r in holding(other)[0]}
@@ -307,6 +308,7 @@ class _Turn:
     def _chain(trace: list[dict], identity: Callable[[str], str], turn_id: str | None) -> list:
         if turn_id is None:
             return []
+
         key = identity(turn_id)
         turn = [r for r in trace if r.get("turn_id") == key]
         decisions = {r["decision_id"] for r in turn if "decision_id" in r}
@@ -393,6 +395,7 @@ class _Turn:
         request = self._request()
         if request is None:
             return {}
+
         return {
             r["observation_id"]: r.get("outcome", "")
             for r in self.trace
@@ -405,6 +408,7 @@ class _Turn:
         request = self._request()
         if request is None:
             return []
+
         return [
             r
             for r in self.trace
@@ -451,6 +455,7 @@ class _Turn:
         request = self._request()
         if request is None:
             return {}
+
         return {
             "turn": request["turn_id"][3:15],
             "run": request.get("run_id", "")[3:15],
@@ -544,6 +549,7 @@ class _Turn:
             if kind and code:
                 return f"{kind}: {code}"  # As the provider classified it, e.g. http_401.
             return kind or finished.fields.get("reason")
+
         return next(
             (
                 reason
@@ -632,6 +638,7 @@ class _Turn:
         task, timeline = self.o.task, self.o.timeline
         if not task.sentences or not timeline.started_ns:
             return []
+
         heard = task.heard_sentences(transcript)
         try:
             spans = samples.speech(task.speech).spans
@@ -662,6 +669,7 @@ class _Turn:
             """The segments over its sound, how much they cover, and the overlap in ms."""
             if not spans:
                 return closed, None, 0
+
             begin, end = (started + round(at * 1e9) for at in spans[index])
             overlaps = []
             for r in closed:
@@ -786,6 +794,7 @@ class _Turn:
         frames = [r for r in self.answers if r.kind == "audio_frame"]
         if not frames:
             return []
+
         times = [r.monotonic_ns for r in frames]
         gaps = [(b - a) / 1e6 for a, b in zip(times, times[1:], strict=False)]
         duration = sum(r.audio_sec for r in frames)
@@ -1251,6 +1260,7 @@ class _Turn:
                     )
                     merged.append(key)
                     continue
+
                 if at is None:
                     note = f"not measured: {_LABELS[key]} not observed: {why}"
                 elif since is None:
@@ -1484,6 +1494,7 @@ class _Turn:
                 key = f"{record.name}:{fields.get('request_id')}:{fields.get('attempt')}"
             if key in seen:
                 continue
+
             seen.add(key)
             detail = {
                 k: v
@@ -1504,6 +1515,7 @@ class _Turn:
             key = (record.kind, record.control or record.playback)
             if key in firsts and record.kind in ("text_chunk", "audio_frame", "playback"):
                 continue
+
             firsts.add(key)
             detail = {"lane": record.lane}
             if turn is not None:

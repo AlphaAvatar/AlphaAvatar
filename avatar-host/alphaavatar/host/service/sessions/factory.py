@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 def validate_session_config(config: SessionConfig) -> None:
     if config.backend != "livekit":
         raise ValueError(f"Unsupported RTC backend: {config.backend!r}")
+
     from .livekit.livekit_config import LiveKitConfig
 
     LiveKitConfig.model_validate(config.init_config)

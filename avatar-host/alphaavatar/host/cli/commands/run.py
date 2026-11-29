@@ -75,6 +75,7 @@ def _develop(target: str | None, overrides: Sequence[str]) -> int:
         try:
             if logs is None:
                 raise RuntimeError("Host logging is unavailable")
+
             if not logs.active:
                 logs.activate()
             logging.getLogger(__name__).error("Cannot %s\n%s", stage, diagnostic)
@@ -159,6 +160,7 @@ def _start(target: str | None, overrides: Sequence[str]) -> int:
         try:
             if logs is None:
                 raise RuntimeError("Host logging is unavailable")
+
             if not logs.active:
                 logs.activate()
             logging.getLogger(__name__).error(message)

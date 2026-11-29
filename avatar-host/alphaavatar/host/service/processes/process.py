@@ -100,10 +100,12 @@ class ExecutionProcess(LifecycleComponent):
     def reaped(self) -> bool:
         if self._spawn_task is not None and not self._spawn_task.done():
             return False
+
         process = self._process
         if process is None and self._spawn_task is not None:
             if self._spawn_task.cancelled():
                 return False
+
             try:
                 process = self._spawn_task.result()
             except Exception:
@@ -121,6 +123,7 @@ class ExecutionProcess(LifecycleComponent):
         self._observe(task)
         if task.cancelled() or task.exception() is not None:
             return
+
         if self._process is None:
             self._process = task.result()
             # start_new_session creates the group before exec; even an early exit retains its ID.
@@ -147,6 +150,7 @@ class ExecutionProcess(LifecycleComponent):
                     or not secrets.compare_digest(hello.ticket, self._ticket)
                 ):
                     return
+
                 self._reader, self._writer = reader, writer
                 accepted = True
                 self._connected.set()
@@ -190,6 +194,7 @@ class ExecutionProcess(LifecycleComponent):
                 elif message.kind == ProcessMessageKind.RESULT and message.outcome:
                     if message.outcome == ProcessOutcome.SUCCESS and not self._ready.is_set():
                         raise ValueError("Execution reported success before readiness")
+
                     self._terminal = message
                     return
                 else:
@@ -241,6 +246,7 @@ class ExecutionProcess(LifecycleComponent):
             process.stdin.close()
         if self._terminal is not None and await self._wait_reaped(self._config.terminate_timeout):
             return
+
         if process.returncode is None and self._writer is not None and self._terminal is None:
             try:
                 await send(
@@ -467,6 +473,7 @@ class ExecutionProcess(LifecycleComponent):
     async def wait(self) -> ProcessResult:
         if self._result_task is not None:
             return await asyncio.shield(self._result_task)
+
         await self.on_stop()
         return self._outcome()
 
@@ -476,6 +483,7 @@ class ExecutionProcess(LifecycleComponent):
     async def on_start(self) -> None:
         if self._close_task is not None:
             raise RuntimeError("Execution process is closing or closed")
+
         if self._start_task is None:
             self._start_task = asyncio.create_task(self._start(), name="execution_process_start")
             self._start_task.add_done_callback(self._observe)

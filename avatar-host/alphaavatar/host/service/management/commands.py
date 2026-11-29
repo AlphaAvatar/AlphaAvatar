@@ -197,6 +197,7 @@ async def diagnose(
     if not isinstance(finished.output, dict):
         message = f"Doctor ended with exit code {finished.code} and no report"
         raise ManagementError("command_failed", message, result={"log": list(finished.log)})
+
     result = {"exit_code": finished.code, "report": finished.output}
     if finished.canceled:
         raise ManagementError("canceled", "The diagnosis was stopped", result=result)

@@ -70,6 +70,7 @@ def fetch(
     repo, revision = data["repo_id"], data["revision"]
     if entry is None:
         raise LargeSampleError(f"{name}: not in {manifest.name}")
+
     expected = entry["sha256"]
     if (
         not data["published"]
@@ -79,10 +80,12 @@ def fetch(
         raise LargeSampleError(
             f"{name}: {repo} is not published with a pinned revision and SHA-256"
         )
+
     root = (cache or cache_root()) / repo / revision
     target = root / entry["path"]
     if target.is_file() and _sha256(target) == expected:
         return target  # Valid in the cache: no network at all.
+
     try:
         download(repo, data["repo_type"], revision, entry["path"], root)
     except Exception as error:

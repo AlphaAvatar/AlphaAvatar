@@ -137,6 +137,7 @@ def doctor(
     assert not (chain.files / "network").exists()
     if not json_output:
         return code, {}
+
     report = json.loads(capsys.readouterr().out)
     assert code in (130, 1 if report["status"] == "FAIL" else 0)
     return code, {check["id"]: check for check in report["checks"]}
@@ -1148,6 +1149,7 @@ def wait_lines(path: Path, count: int, seconds: float = 60.0) -> None:
     while time.monotonic() < deadline:
         if path.exists() and len(path.read_text().splitlines()) >= count:
             return
+
         time.sleep(0.005)
     raise AssertionError(f"{path.name} never had {count} lines")
 
@@ -1232,6 +1234,7 @@ def test_the_text_shows_the_figures_the_json_holds(
         for figure in summary["figures"]:
             if figure["name"] not in labels:
                 continue
+
             n, unit = figure[f"{prefix}samples"], figure["unit"]
             low, high = figure[f"{prefix}low"], figure[f"{prefix}high"]
             expected = [

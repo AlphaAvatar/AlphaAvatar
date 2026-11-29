@@ -320,6 +320,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         def through_current(command: Path, *args) -> None:
             if "current" in command.parts:
                 raise SetupError(f"{command} does not run AlphaAvatar {VERSION}")
+
             reports(command, *args)
 
         monkeypatch.setattr(upgrade, "_reports", through_current)

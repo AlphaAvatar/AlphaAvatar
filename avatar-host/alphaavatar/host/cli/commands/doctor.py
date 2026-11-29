@@ -170,11 +170,13 @@ def _in(unit: str, value: float | None) -> str:
         return f"{value:.2f} s"
     if unit == "ratio":
         return f"{value:.2f}"
+
     if unit == "bytes":
         size = float(value)
         for name in ("B", "KB", "MB"):
             if size < 1000 or name == "MB":
                 return f"{size:,.0f} {name}" if name == "B" else f"{size:,.1f} {name}"
+
             size /= 1000
     return _ms(value)
 
@@ -182,9 +184,11 @@ def _in(unit: str, value: float | None) -> str:
 def _range(unit: str, low: float | None, high: float | None) -> str:
     if low is None or high is None:
         return "—"
+
     left, right = _in(unit, low), _in(unit, high)
     if left == right:  # Equal as shown
         return left
+
     suffix = (
         f" {right.split()[-1]}" if " " in right and left.split()[-1] == right.split()[-1] else ""
     )
@@ -253,6 +257,7 @@ def _started(runner) -> str:
     """A runner on one line: its start, workers and calls once it passed, else its summary."""
     if runner.status != CheckStatus.PASS or runner.startup_seconds is None:
         return runner.summary
+
     shown = f"started in {runner.startup_seconds:.2f} s"
     if runner.workers is not None:
         ready_of = "" if runner.ready_workers == runner.workers else f"{runner.ready_workers} of "
@@ -381,6 +386,7 @@ def _figures_table(out: Report, summary, *, every: bool = False, groups=None, fi
         shown = [(name, label) for name, label in entries if name in figures]
         if not shown:
             continue
+
         head = cells(figures[total]) if total in figures else [""] * (len(header) - 1)
         rows.append((group, head))
         rows += [(f"  {label}", cells(figures[name])) for name, label in shown]
@@ -402,6 +408,7 @@ def _figures_table(out: Report, summary, *, every: bool = False, groups=None, fi
             if not first and not n:
                 out.write(f"  {label.strip()}")
                 continue
+
             later = f" · {n} later: median {median}, {spread}" if n != "0" else ""
             # A stage's total stays at its group's level, its rows under it.
             indent = 4 if label.startswith(" ") else 2
@@ -495,6 +502,7 @@ def _text(
                     found = [r for r in scenarios if r.name == result.name]
                     _summary_row(out, by[result.name], found, column)
                 continue
+
             status = _OUTCOMES.get(result.outcome, "SKIP")
             out.row(result.name, result.summary, status=status, column=column)
         for summary in summaries:  # What the rounds ran with, and the recording they heard.
@@ -642,6 +650,7 @@ def doctor(
         if as_json:
             print(json.dumps({"checks": [asdict(spec) for spec in CHECKS]}, indent=2))
             return 0
+
         out = Report()
         out.title("Doctor checks")
         specs = {spec.id: spec for spec in CHECKS}
@@ -692,6 +701,7 @@ def doctor(
     if as_json:
         print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         return code
+
     if out.lines > titled:  # The question came first: the report stands apart from it.
         out.write()
     _text(out, report, prepared, target, bool(overrides), interrupted)

@@ -70,6 +70,7 @@ def schemas(section: str, raw: dict) -> list[tuple[tuple[str, ...], dict]]:
             ((), HostConfig.model_validate(raw).model_dump(mode="json")),
             (("rtc", "init_config"), rtc),
         ]
+
     avatar = AvatarConfig.model_validate({"avatar": {"id": "reference"}, section: raw})
     found = [((), avatar.model_dump(mode="json", exclude={"init_config"})[section])]
     if section in PLUGINS:
@@ -108,6 +109,7 @@ def lines(text: str) -> list[tuple[int, str]]:
         indent = len(line) - len(line.lstrip(" "))
         if scalar is not None and (not line.strip() or indent > scalar):
             continue
+
         scalar = None
         if not line.strip():
             found.append((-1, ""))
@@ -134,6 +136,7 @@ def test_every_profile_writes_out_each_public_setting_of_its_schemas() -> None:
         if section == "character":  # No implementation selected, none installable by setup.
             assert raw == {"plugin": None, "init_config": {}}
             continue
+
         for where, full in schemas(section, raw):
             written = leaves(at(raw, where))
             missing = sorted(
@@ -181,6 +184,7 @@ def test_the_profiles_are_laid_out_to_be_edited() -> None:
         for index, (indent, line) in enumerate(found):
             if indent < 0:
                 continue
+
             assert indent % 2 == 0, f"{section}: {line!r}"
             # A setting below its group sits two spaces in from it, never further.
             above = next((found[i][0] for i in range(index - 1, -1, -1) if found[i][0] >= 0), 0)
@@ -192,6 +196,7 @@ def test_the_profiles_are_laid_out_to_be_edited() -> None:
                 before -= 1
             if before < 0 or found[before][0] < indent:
                 continue  # The first of its group.
+
             previous = found[before][1]
             if is_block(previous) and is_block(line):
                 assert gap, f"{section}: no blank line between groups before {line!r}"

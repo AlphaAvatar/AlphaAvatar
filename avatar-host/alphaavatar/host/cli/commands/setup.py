@@ -88,6 +88,7 @@ def _server(out: Report, question: str, *, speech: bool, default: str) -> str:
         url = _needed(out, question, default).rstrip("/")
         if (problem := server_problem(url, speech=speech)) is None:
             return url
+
         out.wrapped(problem[0].upper() + problem[1:], indent=6)
 
 
@@ -104,6 +105,7 @@ def _tools(tools: tuple[str, ...], bundle: str, *, new: bool) -> tuple[Line, ...
     """The tools on; none, how to switch one on: no fault, as none is the default."""
     if tools:
         return (" · ".join(tools),)
+
     return (
         Span("None enabled (default)" if new else "None enabled", ATTENTION),
         "Enable DeepResearch or MCP in the tools profile,",
@@ -288,6 +290,7 @@ def _name(out: Report, paths, given: str | None) -> str:
         except ConfigReferenceError as error:
             if given is not None:
                 raise
+
             out.wrapped(str(error), indent=6)
             continue
         return name
@@ -357,6 +360,7 @@ def _summary(
     def speech(part, *more: str) -> str:
         if part is None:
             return "Off"
+
         return " · ".join(
             [part.provider, part.model, *([part.server] if part.server else []), *more]
         )
@@ -479,12 +483,14 @@ def _credentials(selection, paths, out: Report, rtc) -> tuple[dict[str, str], di
 
     if missing:
         raise SetupError(f"Missing credentials: {', '.join(missing)} (set them in the environment)")
+
     _session_credentials(rtc, os.environ | values, typed=True)
 
     stored = stored_credentials(paths)
     new = {name: value for name, value in values.items() if stored.get(name) != value}
     if not new:
         return values, {}
+
     where = clean(str(paths.settings_dir))
     if not _yes(out, f"Store {', '.join(new)} in {where}, readable only by you?", False):
         out.write("    Not stored: start reads them from the environment or .env")
@@ -502,6 +508,7 @@ def _credentials(selection, paths, out: Report, rtc) -> tuple[dict[str, str], di
                 indent=4,
             )
             continue
+
         saved[name] = value
     return values, saved
 
@@ -529,6 +536,7 @@ def _vectors(
 
     if not isinstance(modules := catalog.get("modules"), dict):
         raise SetupError("This build's catalog does not name its plugins' modules")
+
     workspace = WorkspacePaths.from_root(root) if root else paths.workspace(avatar_id)
     if found := recorded_conflicts(settings, workspace, modules):
         raise SetupError("\n".join(found))
@@ -662,6 +670,7 @@ def _setup(args: argparse.Namespace) -> int:
                 raise SetupError(
                     "This release's setup installs nothing for: " + "; ".join(unserved)
                 )
+
             shown = choices.bundle_shown(avatar, found)
             out.step(1, "Capabilities", f"Bundle {name} · {_bundle_line(shown)}")
             out.step(2, "Models", "As the bundle's settings choose them")
@@ -722,6 +731,7 @@ def _setup(args: argparse.Namespace) -> int:
                 errors.status("WARN", "Cancelled; nothing was enabled")
                 errors.write()
                 return 1
+
             out.begin(4, "Install")  # Its progress, on the step's line again.
 
         def check(environment: Path) -> None:
@@ -734,6 +744,7 @@ def _setup(args: argparse.Namespace) -> int:
             # Each artifact, then the check: the step's line on a terminal shows the latest.
             if line.startswith("Checking the environment"):
                 return
+
             out.progress(line)
 
         def enable() -> None:

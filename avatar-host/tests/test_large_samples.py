@@ -33,6 +33,7 @@ def test_the_manifest_names_each_sample_and_whether_it_is_published() -> None:
         assert len(data["revision"]) == 40 and data["license"]
         assert all(len(e["sha256"]) == 64 and e["bytes"] for e in data["samples"].values())
         return
+
     # Not published yet: asking for a sample says so, by name, and reaches no network.
     for name in data["samples"]:
         with pytest.raises(LargeSampleError, match=f"^{name}: .* is not published"):
