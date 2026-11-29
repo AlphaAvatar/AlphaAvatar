@@ -113,7 +113,7 @@
   - `cli/app.py`：新命令；帮助中的命令顺序为 dev、start、stop、host……
   - `cli/commands/run.py`：拆成 `_start` 和 `_develop`，加载步骤改用 `load_avatar`；
   - `log/runtime.py`：支持再次启用；
-  - `configs/credentials.py`：新增 `env_file_values`，`write_credentials` 支持 `remove`；
+  - `configs/credentials.py`：新增 `env_file_values`，`write_credentials` 支持 `remove`（§9 中按规范改名为 `write_credentials_locked`）；
   - `configs/template.py`：抽出 `_settings_lock` 和 `_replace_settings_locked`，新增 `store_credentials`；
   - `workspace/application.py`：新增 `run_dir`。
 - **编码规范：**
@@ -186,3 +186,116 @@
 - **需要真实服务才能做的验证：**
   - 在真实 LiveKit 服务上走一遍启动 → 运行 → 会话 → 停止；
   - 在 Linux 安装包中运行 `host start` 并配对一台真实设备。
+
+## 8. 第二轮：review 修复（基于 `806e57b3`）
+
+用户已提交第一轮（`806e57b3`）。review 指出九处问题和一处 URL 公告问题，逐一修复如下；改动留在工作区。
+
+| 问题 | 修复 | 回归测试 |
+| --- | --- | --- |
+| P1：取消 Doctor 后再停止 Host，子进程可能继续运行 | `run_command` 把停止和回收子进程放进独立任务，用 `wait_for_cleanup` 等待：第二次取消也要等子进程回收后才结束 | `test_a_canceled_command_is_reaped_even_when_canceled_again_while_it_stops`：子进程收到 SIGINT 后 1 秒才退出，期间关闭 Host，之后该进程已不存在（`os.kill(pid, 0)` 报 `ProcessLookupError`） |
+| 取消启动后 Avatar 永久停在 `starting` | 加载后不再读文件（见第 7 条）；`_start` 外层统一兜底：运行时还没跑起来就结束时，无论是取消、拒绝还是意外异常，都把这次运行收尾 | `test_a_start_canceled_while_loading_ends_its_run_and_a_new_start_runs` |
+| 旧 CLI 的 Ctrl+C 停止后来的 Avatar | 停止可以带 `run`，不是这次运行时返回 409 `avatar_changed`；启动操作的 `target` 带上 `run`；CLI 只停自己那次运行；启动阶段中断时核对取消响应，等待终态，就绪后再按 Run ID 停止 | 服务层 `test_a_stop_for_one_run_never_stops_the_next`、HTTP 409、CLI `test_start_on_a_host_stops_only_its_own_run_and_sends_an_absolute_file`（参数化：被替换时什么都不停，并如实说明） |
+| 换码后旧请求仍能获得授权 | `new_code` 与审批共用 `_deciding` 锁；审批写盘后重新核对请求，期间配对码失效（输错次数到上限、过期）就撤回写入并拒绝 | `test_a_new_code_waits_for_an_approval_being_kept_and_leaves_it_valid`、`test_an_approval_its_code_lost_while_it_was_kept_is_refused` |
+| 配置中只写在文件里的凭据明文返回 | 新增 `configs/view.py` 的 `written_secrets`，与加载结果中凭据的识别共用同一套敏感键规则，但不包括插值、`*_env` 和 `<NAME>` 占位；读取时遮蔽这些值并标为不可编辑 | `test_a_credential_written_only_in_the_file_is_masked_too` |
+| CRLF 文件读出后无法保存 | 读取、保存、快照和变更检测一律按原始字节计算；加载器也改为读字节再解码 | `test_a_crlf_file_saves_over_the_revision_it_was_read_at` |
+| 快照不一定是实际加载的内容 | `load_application(files=...)` 和 `compose_profiles` 记录实际读到的每个文件的字节，`LoadedAvatar.files` 由此计算，覆盖项选中的 profile 也在其中；检查和 Doctor 在运行前后各取一次快照，不一致时 `files` 为 null、`files_changed` 为 true | `test_the_files_a_load_read_are_what_it_records_overrides_included`（真实加载器、`profiles.voice` 覆盖）；`restart_required` 测试改用加载时记录的文件 |
+| 复用 Host 时相对路径解析错位置 | CLI 在发出请求前把文件参数转为绝对路径；接口拒绝相对路径（400） | HTTP 与 CLI 测试 |
+| Host 重启期间误用旧 socket | Host 拿到锁后先删除旧运行文件；关闭时先删运行文件再拆监听；客户端只接受进程仍存活、socket 存在的运行文件；`host stop` 等待时把过渡状态当作仍在停止 | `test_a_run_file_a_killed_host_left_is_never_taken_for_the_next`；CLI `host stop` 测试 |
+| 把监听地址当连接地址公告 | 新增 `management.url`；`listen` 与 `url` 分开；绑定 `0.0.0.0`／`::` 且未设置时 URL 为未知 | `test_clients_are_told_the_url_that_reaches_the_host_not_where_it_listens`（含用 openssl 生成证书、绑定 0.0.0.0 的情况） |
+
+- **数据类型：** `LoadedAvatar` 放在 `schemas/avatar.py`。
+- **文档：** 中英 `host` 文档写明了 `management.url`、`run`、绝对路径、按原始字节计算的版本号、`files_changed`，以及配置原文中凭据的遮蔽。
+- **测试：** 管理服务和 host CLI 的定向测试共 55 项，全部通过。
+
+## 9. 整个 Host 包按编码规范整理
+
+用户要求把 `avatar-host/alphaavatar/host` 全部代码按编码规范检查并修正。
+
+### 9.1 规范本身的补充（中英两份规范、AGENTS §18 第 9 条）
+
+- **数据类型与枚举：** 数据类型放在 `schemas/`，枚举放在 `enums/`。这条是用户要求的，原文档没有写，本阶段补入。
+- **配置不属于 schema：** 配置模型，以及由它们构建的配置对象（如 `ApplicationConfig`），都留在所有者处。这是用户指出的。
+- **配置文件的命名：**
+  - 只服务于本目录的配置（例如某个 processor 的配置）就叫 `config.py`；
+  - 被其他配置组合、或需要与其他配置区分的，命名为 `<主题>_config.py`，参照 `alphaavatar.agents.configs`；
+  - 其他包由用户自行维护。
+
+### 9.2 方法
+
+- **审查：** 先分四路只读审查（cli／log、configs／workspace、service 运行时、tools），逐项核对规则 1–8，列出位置和改法。
+- **修改：** 再按依赖顺序分五路修改，修改对象互不重叠：
+  - 第一阶段：cli／log、configs／workspace；
+  - 第二阶段：service 运行时、Doctor、setup／upgrade／cleanup。
+- **自查：** `service/management/` 和 `cli/commands/host.py`、`run.py` 由我自己复查。
+- **配置文件改名：** 最后统一完成。
+- **对外格式不变：** 凡是对外的序列化格式，改动前后都做了逐字节对比：
+  - Doctor 的 `--list --json`、静态报告，以及三份经替身生成的完整会话报告（数字、ID、路径归一化后比较）；
+  - setup 计划：19 份输出，含计划 ID、`plan.json` 原文和键的顺序；
+  - IPC 的 `ProcessLaunch` 和 `ProcessMessage`：所有消息类型和结果取值；
+  - 健康检查的 `/status`。
+
+### 9.3 主要改动
+
+- **数据类移入 `schemas/`：**
+  - `cli`：`Span`、`Option`、`Line`；
+  - `configs`：`ConfigSource`、`Settings`、`Problem`、`Need`、`Capabilities`、`Change`、`CreatedBundle`；
+  - `workspace`：三个路径类；
+  - `service/execution`、`service/processes`、`service/sessions`（含 `SessionMode`）、`sessions/livekit`（`LiveKitAccess`）；
+  - `tools/doctor`：`Budget`、`Plan`、`TurnObservation`，以及传输记录（`_Queue` 改为公开的 `AudioQueue`）；
+  - `tools/setup`：`Plan`、`Artifact`、`Credential`、`Part`、`Shown`；
+  - `tools/upgrade`：`Source`、`Upgraded`；
+  - `tools/cleanup`：`Entry`、`Survey`。
+- **改为枚举（`StrEnum`，序列化值不变）：**
+  - 执行状态；
+  - 进程消息类型与结果：保留空串成员，IPC 版本不变；
+  - 会话类型；
+  - Doctor 的触达类型、服务类型、步骤结果、轮次结束、输出终态、句子覆盖／内容／丢失、证据来源、帧类型；
+  - setup 的向量库；
+  - upgrade 的版本比较结果。
+- **配置的归属：**
+  - `ApplicationConfig` 放在 `configs/application_config.py`；
+  - `ExecutionPolicy` 放在 `service/execution/execution_config.py`；
+  - 共享配置改名为 `host_config.py`、`log_config.py`、`process_config.py`、`session_config.py`、`livekit_config.py`、`doctor_config.py`；
+  - `service/management/config.py`（只在本目录使用）和 `cli/commands/config.py`（`config` 命令）保留原名。
+- **方法改名：**
+  - `HostLog` 的 `_write_locked`、`_consume_datagrams`；
+  - timeline 的 `_consume_*`；
+  - process 的 `_spawn_done`、`_consume_messages`；
+  - dispatch 的 `_consume_messages`；
+  - Doctor 传输的 `_consume_outputs`；
+  - `write_credentials_locked`、`prune_credentials_locked`；
+  - `Capabilities.missing()` 改为函数 `missing_requirements()`；
+  - 内联 lambda 形式的任务完成回调统一改为 `_observe`。
+- **顺序、分组与分块：**
+  - 各模块按"定义在使用之前、私有在公共之前、生命周期最后"重排，功能分区一律用分区字符串标出；
+  - 字段较多的 `__init__` 按用途分组并加注释；
+  - 有行为的类补上一行 docstring；
+  - 多行块之间加空行；
+  - 文档中指向移动后文件的链接同步更新。
+
+### 9.4 未改，留给用户决定
+
+- 配置模型中面向 YAML 的选项 `Literal`，如日志级别、颜色、`connection_mode`、`ExecutionPolicy` 的 `on_*`。
+- 报告状态 `STATUSES` 改为枚举（约 47 处调用）。
+- 只用于类型标注的导入移入 `TYPE_CHECKING`：只修正了 sessions/manager.py 和 livekit/dispatch.py 两处不一致。
+- 私有的可变工作记录 `_Execution`、`_Offer`。
+- 带校验逻辑或会形成循环依赖、因而保留原处的类：setup 的 `Model`／`Transcription`／`Synthesis`／`Selection`、`Sources`，Doctor 的 `Speech`／`Task`。
+- 检查项 ID、场景名、provider 名做成枚举。
+- agents 和各插件包中的 `config.py`（由用户维护）。
+
+### 9.5 验证
+
+- **各路定向测试：** 改动前后结果一致。
+  - cli／log：215 项；
+  - configs／workspace：589 项，另有 80 项补充；
+  - service 运行时：456 项；
+  - Doctor：139 项；
+  - setup／upgrade／cleanup：360 项。
+- **完整离线测试**（包含第二轮 review 修复和本次整理）：1307 项全部通过，420 秒。
+- **仓库检查：** 全部通过。
+  - 版本检查、`check_workspace`、`uv lock --check`；
+  - ruff 的 check 与 format（867 个文件）；
+  - `git diff --check`、`check_docs`（101 份文档，0 个问题）；
+  - 对全部改动文件运行 pre-commit。
+- **文档站：** 用与工作区完全一致的快照构建（在本地 clone 中同步了改动和删除，文件列表与工作区逐一比对一致）。74 项测试通过，`check-export` 检查了 786 个地址。

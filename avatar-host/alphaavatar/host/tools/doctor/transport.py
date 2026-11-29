@@ -14,8 +14,9 @@
 """The diagnostic session's transport: where an RTC backend would carry media.
 
 ``DiagnosticSource`` publishes samples as the RTC input adapters publish media: microphone
-frames at their own cadence, screen frames at the configured interval. ``DiagnosticSink`` reads the output boundary as an RTC transport does and acts as
-the local audio queue, acknowledging playback; it plays to no device. ``LogTimings`` keeps
+frames at their own cadence, screen frames at the configured interval. ``DiagnosticSink``
+reads the output boundary as an RTC transport does and acts as the local audio queue,
+acknowledging playback; it plays to no device. ``LogTimings`` keeps
 the timing events the session already logs. Every time is ``time.monotonic_ns``, the
 session clock's monotonic part.
 """
@@ -25,11 +26,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
+
+from .enums import FrameKind
+from .schemas import AudioQueue, Frame, LogRecord, OutputRecord, SourceTimeline
 
 if TYPE_CHECKING:
     from alphaavatar.core.env.schemas import DeviceId
@@ -41,29 +44,9 @@ if TYPE_CHECKING:
 _SOURCE = "doctor"
 
 
-@dataclass(slots=True)
-class Frame:
-    """One published input frame, as the session received it."""
-
-    kind: str  # audio or screen
-    sequence: int  # The perception event sequence
-    observation_id: str
-    published_ns: int
-    end_ns: int  # The observation time the frame carries
-    encode_ms: float = 0.0  # Screen frames: JPEG encoding before publication
-
-
-@dataclass(slots=True)
-class SourceTimeline:
-    started_ns: int = 0
-    voiced_end_ns: int | None = None  # When the frame with the last voiced sample went in
-    voiced_end_sequence: int | None = None  # That frame's perception event sequence
-    audio_frames: int = 0
-    max_lateness_ms: float = 0.0  # Behind the sample cadence, at worst
-    frames: list[Frame] = field(default_factory=list)  # Screen frames, and audio milestones
-
-
 class DiagnosticSource:
+    """Publishes the samples into perception as the RTC input adapters publish media."""
+
     def __init__(
         self,
         perception: PerceptionRuntime,
@@ -91,53 +74,8 @@ class DiagnosticSource:
             )
         )
 
-    def start(self, *, audio: bool, screen: bool) -> None:
-        from alphaavatar.core.perception.enums import (
-            MediaModality,
-            MediaSourceKind,
-            MediaSourceState as State,
-        )
-
-        tracks = [("audio", MediaModality.AUDIO, MediaSourceKind.MICROPHONE)] * audio
-        tracks += [("screen", MediaModality.VIDEO, MediaSourceKind.SCREEN)] * screen
-        for name, modality, kind in tracks:
-            source = self._perception.next_source(f"env:{name}:{self._device_id}:{_SOURCE}")
-            self._state(source, modality, kind, State.STARTED, "doctor_sample")
-            self._sources.append((source, modality, kind))
-
-    def stop(self) -> None:
-        from alphaavatar.core.perception.enums import MediaSourceState as State
-
-        for source, modality, kind in self._sources:
-            self._state(source, modality, kind, State.ENDED, "doctor_sample_ended")
-        self._sources.clear()
-
     def _source(self, kind) -> Any:
         return next(source for source, _, source_kind in self._sources if source_kind == kind)
-
-    async def play(
-        self,
-        speech: Speech,
-        picture: np.ndarray | None,
-        done: asyncio.Event,
-        timeline: SourceTimeline,
-    ) -> None:
-        """The recording at its cadence, then silence until ``done``; the picture throughout.
-
-        ``timeline`` fills as frames go in, so what was sent survives a cancelled playback.
-        """
-        timeline.started_ns = time.monotonic_ns()
-        tasks = [asyncio.create_task(self._audio(speech, done, timeline), name="doctor_audio")]
-        if picture is not None:
-            tasks.append(
-                asyncio.create_task(self._screen(picture, done, timeline), name="doctor_screen")
-            )
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _audio(self, speech: Speech, done: asyncio.Event, timeline: SourceTimeline) -> None:
         from alphaavatar.core.env import EnvObservation
@@ -196,7 +134,7 @@ class DiagnosticSource:
                 timeline.voiced_end_ns, timeline.voiced_end_sequence = published, event.sequence
                 timeline.frames.append(
                     Frame(
-                        "audio",
+                        FrameKind.AUDIO,
                         event.sequence,
                         observation.observation_id,
                         published,
@@ -253,7 +191,7 @@ class DiagnosticSource:
             if event is not None:
                 timeline.frames.append(
                     Frame(
-                        "screen",
+                        FrameKind.SCREEN,
                         event.sequence,
                         observation.observation_id,
                         time.monotonic_ns(),
@@ -262,42 +200,61 @@ class DiagnosticSource:
                     )
                 )
 
+    async def play(
+        self,
+        speech: Speech,
+        picture: np.ndarray | None,
+        done: asyncio.Event,
+        timeline: SourceTimeline,
+    ) -> None:
+        """The recording at its cadence, then silence until ``done``; the picture throughout.
 
-@dataclass(slots=True)
-class OutputRecord:
-    """One event at the output boundary, without audio or private payload bodies."""
+        ``timeline`` fills as frames go in, so what was sent survives a cancelled playback.
+        """
+        timeline.started_ns = time.monotonic_ns()
+        tasks = [asyncio.create_task(self._audio(speech, done, timeline), name="doctor_audio")]
+        if picture is not None:
+            tasks.append(
+                asyncio.create_task(self._screen(picture, done, timeline), name="doctor_screen")
+            )
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
-    monotonic_ns: int
-    kind: str
-    lane: str
-    turn_id: str | None
-    run_id: str | None
-    output_id: str | None
-    text: str = ""  # Text chunks only, for the task check and a bounded excerpt
-    audio_sec: float = 0.0
-    control: str | None = None
-    reason: str | None = None  # Controls: why, as the producer states it
-    playback: str | None = None
-    targets: tuple[str, ...] = ()  # The outputs an interruption ends
-    request_id: str | None = None  # The model request a model's output came from
+    def start(self, *, audio: bool, screen: bool) -> None:
+        from alphaavatar.core.perception.enums import (
+            MediaModality,
+            MediaSourceKind,
+            MediaSourceState as State,
+        )
 
+        tracks = [("audio", MediaModality.AUDIO, MediaSourceKind.MICROPHONE)] * audio
+        tracks += [("screen", MediaModality.VIDEO, MediaSourceKind.SCREEN)] * screen
+        for name, modality, kind in tracks:
+            source = self._perception.next_source(f"env:{name}:{self._device_id}:{_SOURCE}")
+            self._state(source, modality, kind, State.STARTED, "doctor_sample")
+            self._sources.append((source, modality, kind))
 
-@dataclass(slots=True)
-class _Queue:
-    """A real-time audio queue from the first frame: gaps are where playback would starve."""
+    def stop(self) -> None:
+        from alphaavatar.core.perception.enums import MediaSourceState as State
 
-    end_ns: int = 0
-    underruns: int = 0
-    underrun_ms: float = 0.0
+        for source, modality, kind in self._sources:
+            self._state(source, modality, kind, State.ENDED, "doctor_sample_ended")
+        self._sources.clear()
 
 
 class DiagnosticSink:
+    """Reads the output boundary as an RTC transport does and acts as the local audio queue."""
+
     _NAME = "doctor.sink"
 
     def __init__(self, output: OutputRuntime) -> None:
         self._output = output
         self.records: list[OutputRecord] = []
-        self.queues: dict[str, _Queue] = {}
+        self.queues: dict[str, AudioQueue] = {}
         self._subscription = None
         self._task: asyncio.Task[None] | None = None
         self._pushed: dict[str, float] = {}
@@ -305,16 +262,6 @@ class DiagnosticSink:
     @property
     def dropped(self) -> int:
         return self._subscription.dropped_count if self._subscription is not None else 0
-
-    async def start(self) -> None:
-        self._subscription = await self._output.stream.subscribe(self._NAME, max_pending=4096)
-        self._task = asyncio.create_task(self._run(), name="doctor_sink")
-
-    async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-        await self._output.stream.unsubscribe(self._NAME)
 
     async def _receipt(self, identity, kind) -> None:
         from alphaavatar.core.env import EnvOutput
@@ -334,7 +281,7 @@ class DiagnosticSink:
             )
         )
 
-    async def _run(self) -> None:
+    async def _consume_outputs(self) -> None:
         from alphaavatar.core.output.enums import OutputControlType, OutputKind, OutputPlaybackType
 
         while True:
@@ -357,7 +304,7 @@ class DiagnosticSink:
                 record.playback = payload.type.value
             elif output.kind == OutputKind.AUDIO_FRAME:
                 record.audio_sec = payload.duration_sec
-                queue = self.queues.setdefault(output.output_id, _Queue(end_ns=now))
+                queue = self.queues.setdefault(output.output_id, AudioQueue(end_ns=now))
                 if now > queue.end_ns:
                     queue.underruns += queue.end_ns != now
                     queue.underrun_ms += (now - queue.end_ns) / 1e6
@@ -380,13 +327,15 @@ class DiagnosticSink:
                     if identity is not None and output.output_id in self._pushed:
                         await self._receipt(identity, OutputPlaybackType.FINISHED)
 
+    async def start(self) -> None:
+        self._subscription = await self._output.stream.subscribe(self._NAME, max_pending=4096)
+        self._task = asyncio.create_task(self._consume_outputs(), name="doctor_sink")
 
-@dataclass(frozen=True, slots=True)
-class LogRecord:
-    monotonic_ns: int
-    name: str
-    fields: dict[str, Any]
-    text: str = ""  # input.committed only: the committed transcript, kept in memory
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        await self._output.stream.unsubscribe(self._NAME)
 
 
 class LogTimings(logging.Handler):

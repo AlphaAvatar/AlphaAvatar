@@ -41,7 +41,6 @@ from alphaavatar.host.configs.template import SECTIONS, render_bundle
 from alphaavatar.host.tools.setup.choices import (
     OPENAI_KEY,
     Model,
-    Part,
     Selection,
     Synthesis,
     Transcription,
@@ -54,6 +53,7 @@ from alphaavatar.host.tools.setup.choices import (
     shown,
 )
 from alphaavatar.host.tools.setup.plan import plan_install
+from alphaavatar.host.tools.setup.schemas import Part
 from alphaavatar.host.workspace import ApplicationPaths
 
 ROOT = Path(__file__).resolve().parents[3]

@@ -13,17 +13,16 @@
 # limitations under the License.
 """Application configuration: select, load, compose, restore, inspect safely and create."""
 
-from .application import ApplicationConfig
+from .application_config import ApplicationConfig
 from .bundles import (
     LAYERS,
     ConfigReferenceError,
-    ConfigSource,
     application_paths,
     format_failure,
     read_settings,
     select_configuration,
 )
-from .capabilities import Capabilities, Need, check_capabilities, resolve_capabilities
+from .capabilities import check_capabilities, resolve_capabilities
 from .loader import (
     check_application_paths,
     load_application,
@@ -32,8 +31,9 @@ from .loader import (
     validate_application,
     validate_plugin_settings,
 )
-from .problems import ConfigProblems, MissingVariables, Problem, describe_error, next_step
-from .template import REQUIRED_ENVIRONMENT, CreatedBundle, create_bundle, render_bundle
+from .problems import ConfigProblems, MissingVariables, describe_error, next_step
+from .schemas import Capabilities, ConfigSource, CreatedBundle, Need, Problem, Settings
+from .template import REQUIRED_ENVIRONMENT, create_bundle, render_bundle
 from .view import describe_application, describe_summary, output_scrubber
 
 __all__ = [
@@ -48,6 +48,7 @@ __all__ = [
     "MissingVariables",
     "Problem",
     "REQUIRED_ENVIRONMENT",
+    "Settings",
     "application_paths",
     "check_application_paths",
     "check_capabilities",

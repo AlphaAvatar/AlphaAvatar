@@ -11,9 +11,18 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .avatar import AvatarRun
+from .avatar import AvatarRun, LoadedAvatar
 from .command import Finished
 from .operation import Operation, stamp
 from .pairing import Device, PairingCode, PairingRequest
 
-__all__ = ["AvatarRun", "Device", "Finished", "Operation", "PairingCode", "PairingRequest", "stamp"]
+__all__ = [
+    "AvatarRun",
+    "Device",
+    "Finished",
+    "LoadedAvatar",
+    "Operation",
+    "PairingCode",
+    "PairingRequest",
+    "stamp",
+]

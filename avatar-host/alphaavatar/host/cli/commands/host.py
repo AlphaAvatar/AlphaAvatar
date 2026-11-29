@@ -28,6 +28,7 @@ import signal
 import sys
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.cli.render import Report
@@ -106,27 +107,51 @@ def _interrupt(signum: int, frame: Any) -> None:
     raise _Interrupted
 
 
-def _settled_avatar(
-    client: HostClient, report: Report, operation: dict[str, Any]
-) -> tuple[int, dict[str, Any]]:
-    """The start's operation once ended, and the Avatar then: start's exit code for it."""
-    operation = client.settle(operation, on_change=_phases(report))
+def _stop_run(client: HostClient, report: Report, run_id: str) -> int:
+    """Stop the run this command started, if it is still the Avatar: never the next one."""
+    status, answer = client.call("POST", "/v1/avatar/stop", {"run": run_id})
+    if status == 202:
+        report.pending("Stopping…")
+        operation = client.settle(answer["operation"])
+        if operation["state"] == "succeeded":
+            report.status("OK", "Avatar stopped; the Host keeps running")
+            report.write()
+            return 0
+        report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
+        report.write()
+        return 1
+    if answer.get("error", {}).get("code") in ("avatar_changed", "avatar_not_running"):
+        report.status("OK", "The Avatar this command started no longer runs; nothing stopped")
+        report.write()
+        return 0
+    _refused(report, answer)
+    return 1
+
+
+def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id: str) -> int:
+    """start's exit code for its operation, ended: its run's failure said, if it failed."""
+    if operation["state"] != "failed":
+        return 0
     _, avatar = client.call("GET", "/v1/avatar")
     run = avatar.get("run") or {}
-    if operation["state"] == "succeeded":
-        return 0, avatar
-    if operation["state"] == "canceled":
-        return 0, avatar
-    _failure(report, run.get("failure"))
-    code = 2 if (run.get("failure") or {}).get("code") == "configuration" else 1
-    return code, avatar
+    failure = run.get("failure") if run.get("id") == run_id else None
+    if failure is None:
+        report.status("ERROR", (operation.get("error") or {}).get("message", "Not started"))
+        report.write()
+        return 1
+    _failure(report, failure)
+    return 2 if failure.get("code") == "configuration" else 1
 
 
 def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> int:
     """``start`` on a running Host: the Avatar started there and followed until it ends; Ctrl+C
-    or SIGTERM stops it, and the Host keeps running."""
+    or SIGTERM stops that run, never another, and the Host keeps running."""
+    from alphaavatar.host.configs.bundles import is_file_argument
+
     report = Report()
     report.title("Start")
+    if target is not None and is_file_argument(target):  # The Host reads from its own directory.
+        target = str(Path(target).expanduser().absolute())
     status, answer = client.call(
         "POST", "/v1/avatar/start", {"target": target, "overrides": list(overrides)}
     )
@@ -134,42 +159,52 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
         _refused(report, answer)
         return 1
     operation = answer["operation"]
+    run_id = operation["target"]["run"]
     previous = {s: signal.signal(s, _interrupt) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
+        # Started, or canceled once interrupted: then its end, whichever it is, is waited for.
         try:
             report.pending("Starting on the running Host…")
-            code, avatar = _settled_avatar(client, report, operation)
+            operation = client.settle(operation, on_change=_phases(report))
         except _Interrupted:
-            client.call("POST", f"/v1/operations/{operation['id']}/cancel")
-            report.status("OK", "Start canceled")
-            report.write()
-            return 0
-        run = avatar.get("run") or {}
-        if code or avatar["state"] != "running":
-            return code
+            for signum in previous:
+                signal.signal(signum, signal.SIG_IGN)  # The cancel and its end, uninterrupted
+            status, answer = client.call("POST", f"/v1/operations/{operation['id']}/cancel")
+            if status not in (202, 409):  # 409: it ended meanwhile
+                _refused(report, answer)
+                return 1
+            _, current = client.call("GET", f"/v1/operations/{operation['id']}")
+            operation = client.settle(current["operation"])
+            if operation["state"] == "succeeded":  # Ready before the cancel arrived
+                return _stop_run(client, report, run_id)
+            if operation["state"] == "canceled":
+                report.status("OK", "Start canceled")
+                report.write()
+                return 0
+            return _ended(client, report, operation, run_id)
+        if operation["state"] != "succeeded":
+            return _ended(client, report, operation, run_id)
+
+        run = operation["result"]
         name = (run.get("source") or {}).get("bundle") or (run.get("source") or {}).get("file")
         report.status("OK", f"Avatar {run.get('avatar_id')} running ({name})")
         report.write()
         report.wrapped("Ctrl+C stops this Avatar; the Host keeps running.", indent=2)
         report.write()
 
-        # Followed until it ends, or this command is interrupted.
+        # Followed until its run ends or another replaces it, or this command is interrupted.
         try:
             while True:
                 time.sleep(1.0)
                 _, now = client.call("GET", "/v1/avatar")
                 current = now.get("run") or {}
-                if current.get("id") != run["id"] or now["state"] != "running":
+                if current.get("id") != run_id or now["state"] != "running":
                     break
         except _Interrupted:
-            status, answer = client.call("POST", "/v1/avatar/stop")
-            if status == 202:
-                report.pending("Stopping…")
-                client.settle(answer["operation"])
-            report.status("OK", "Avatar stopped")
-            report.write()
-            return 0
-        failed = current.get("failure") if current.get("id") == run["id"] else None
+            for signum in previous:
+                signal.signal(signum, signal.SIG_IGN)
+            return _stop_run(client, report, run_id)
+        failed = current.get("failure") if current.get("id") == run_id else None
         _failure(report, failed)
         return 1 if failed else 0
     finally:
@@ -274,7 +309,8 @@ def status(*, as_json: bool) -> int:
     facts = {
         "version": found["version"],
         "home": found["home"],
-        "network": found["url"] or "unavailable",
+        "network": found["url"] or "unknown: set management.url",
+        "listening": found["management"]["listen"] or "no network listener",
         "fingerprint": found["fingerprint"],
         "avatar": avatar["state"] + (f"  ({run.get('avatar_id')})" if run.get("avatar_id") else ""),
     }
@@ -292,7 +328,7 @@ def status(*, as_json: bool) -> int:
 
 def shutdown() -> int:
     """``alphaavatar host stop``: the Host and its Avatar, until its lock is released."""
-    from alphaavatar.host.service.management.client import running_host
+    from alphaavatar.host.service.management.client import HostUnavailable, running_host
 
     report = Report()
     report.title("Host stop")
@@ -302,7 +338,12 @@ def shutdown() -> int:
     report.pending("Stopping the Host…")
     paths = _home()
     deadline = time.monotonic() + 120
-    while running_host(paths, wait=0) is not None:
+    while True:
+        try:
+            if running_host(paths, wait=0) is None:
+                break
+        except HostUnavailable:
+            pass  # Its lock still held as it closes, its run file gone: still stopping.
         if time.monotonic() > deadline:
             report.status("ERROR", "The Host has not stopped yet")
             report.write()
@@ -336,7 +377,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
         return 1
     facts = {
         "code": code["code"],
-        "url": code["url"] or "unavailable: no network listener",
+        "url": code["url"] or "unknown: set management.url, or no network listener",
         "fingerprint": code["host_fingerprint"],
         "expires": code["expires_at"],
     }

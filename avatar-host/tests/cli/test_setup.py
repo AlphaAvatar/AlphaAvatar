@@ -713,7 +713,7 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
     (package.base / "python/bin").mkdir(parents=True)
     (package.base / "python/bin/python3").symlink_to(sys._base_executable)
     os.symlink("versions/base-1", package.prefix / "current")
-    replace, write = os.replace, stored.write_credentials
+    replace, write = os.replace, stored.write_credentials_locked
 
     def replacing(source: object, target: object) -> None:
         replace(source, target)
@@ -735,7 +735,7 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
         mock.patch.object(environment.Installation, "running", return_value=package),
         mock.patch.object(environment, "check_environment", lambda *args: None),
         mock.patch.object(os, "replace", replacing),
-        mock.patch.object(stored, "write_credentials", writing),
+        mock.patch.object(stored, "write_credentials_locked", writing),
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch.dict(os.environ),
         person.answering(),

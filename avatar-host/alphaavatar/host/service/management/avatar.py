@@ -34,14 +34,14 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 
-from .configs import ENVIRONMENT, current_files, source_files
+from .configs import ENVIRONMENT, current_files, files_read
 from .enums import AvatarState
 from .operations import ManagementError, Operations, Progress
-from .schemas import AvatarRun, Operation
+from .schemas import AvatarRun, LoadedAvatar, Operation
 
 if TYPE_CHECKING:
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
-    from alphaavatar.host.log.config import LogConfig
+    from alphaavatar.host.log.log_config import LogConfig
     from alphaavatar.host.log.runtime import HostLog
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -96,8 +96,8 @@ def _load(
     overrides: Sequence[str],
     logs: HostLog | None,
     environ: Mapping[str, str] | None,
-) -> tuple[ApplicationConfig, ConfigSource]:
-    stage, source = "load environment", None
+) -> LoadedAvatar:
+    stage, source, files = "load environment", None, {}
     try:
         if environ is not None:
             os.environ.clear()
@@ -121,7 +121,8 @@ def _load(
         stage = "select application configuration"
         source = select_configuration(target, overrides, settings)  # The same read's default.
         stage = "load application configuration"
-        config = load_application(source, overrides, settings)  # And the credentials it names.
+        # And the credentials it names; each file it reads, as it reads it.
+        config = load_application(source, overrides, settings, files=files)
         if logs is not None:
             logs.refresh_secrets()
         stage = "validate plugin settings"
@@ -135,7 +136,7 @@ def _load(
         prepare_workspace(config.workspace)
     except Exception as error:
         raise AvatarLoadError(stage, error, source) from error
-    return config, source
+    return LoadedAvatar(config, source, files_read(config.paths, files))
 
 
 def load_avatar(
@@ -144,7 +145,7 @@ def load_avatar(
     *,
     logs: HostLog | None = None,
     environ: Mapping[str, str] | None = None,
-) -> tuple[ApplicationConfig, ConfigSource]:
+) -> LoadedAvatar:
     """Load an Avatar's configuration as start does, and prepare its paths; ``environ`` first
     replaces the process environment, as the Host began with it, under ``ENVIRONMENT``. Each
     stage that fails says so (``AvatarLoadError``). Blocking: run it off the event loop."""
@@ -165,8 +166,7 @@ class AvatarService:
         logs: HostLog | None = None,
         idle_log: LogConfig | None = None,
         devmode: bool = False,
-        load: Callable[[str | None, Sequence[str]], tuple[ApplicationConfig, ConfigSource]]
-        | None = None,
+        load: Callable[[str | None, Sequence[str]], LoadedAvatar] | None = None,
         launch: Callable[[ApplicationConfig], Runtime] | None = None,
     ) -> None:
         # The home it serves, the operations it runs as, and its logging between runs.
@@ -236,17 +236,16 @@ class AvatarService:
                 with contextlib.suppress(Exception):  # Logging stays as it was, not the Host.
                     self._logs.activate(self._idle_log)
 
-    async def _start(self, run: AvatarRun, progress: Progress) -> dict[str, Any]:
+    async def _starting(self, run: AvatarRun, progress: Progress) -> dict[str, Any]:
         # The configuration, off the loop; once begun, loading finishes even if canceled, as it
         # changes the process environment.
         self._phase(run, progress, "loading")
         loading = asyncio.ensure_future(asyncio.to_thread(self._load, run.target, run.overrides))
         try:
-            config, source = await asyncio.shield(loading)
+            loaded = await asyncio.shield(loading)
         except asyncio.CancelledError:
             with contextlib.suppress(BaseException):
                 await loading
-            self._end(run, AvatarState.STOPPED)
             raise
         except AvatarLoadError as error:
             failure = _failure(
@@ -255,15 +254,14 @@ class AvatarService:
             self._end(run, AvatarState.FAILED, failure)
             raise ManagementError("avatar_configuration", f"Cannot {error.stage}") from None
 
-        # What it loaded; a configuration of another home is not this Host's to run.
-        run.avatar_id = config.avatar.avatar.id
+        # What it loaded, as it read it; a configuration of another home is not this Host's.
+        config, source = loaded.config, loaded.source
+        run.avatar_id, run.files = config.avatar.avatar.id, loaded.files
         run.source = {
             "bundle": source.bundle,
             "file": None if source.bundle else str(source.path),
             "default": source.default,
         }
-        with contextlib.suppress(OSError):
-            run.files = await asyncio.to_thread(source_files, self._paths, source)
         if config.paths.root != self._paths.root:
             message = f"Its application home is {config.paths.root}, not this Host's"
             failure = {"stage": "select application configuration", "code": "configuration"}
@@ -302,6 +300,21 @@ class AvatarService:
 
         run.state, run.phase, run.ready_at = AvatarState.RUNNING, "running", time.time()
         return run.to_dict()
+
+    async def _start(self, run: AvatarRun, progress: Progress) -> dict[str, Any]:
+        try:
+            return await self._starting(run, progress)
+        except BaseException as error:
+            # However the start ended before a runtime ran, the run ends with it: a retry is
+            # never refused as if it still ran. A runtime that ran ends the run itself.
+            if run.state == AvatarState.STARTING and self._runtime is None:
+                if isinstance(error, asyncio.CancelledError | ManagementError):
+                    self._end(run, AvatarState.STOPPED)
+                else:
+                    message = f"{type(error).__name__} while {run.phase}"
+                    failure = {"stage": run.phase, "code": "runtime", "message": message}
+                    self._end(run, AvatarState.FAILED, failure)
+            raise
 
     async def _stop(self, run: AvatarRun, progress: Progress) -> dict[str, Any]:
         run.stop_requested, run.state = True, AvatarState.STOPPING
@@ -362,9 +375,10 @@ class AvatarService:
         )
         return self._lifecycle
 
-    def stop(self, *, key: str | None = None) -> Operation:
+    def stop(self, *, run_id: str | None = None, key: str | None = None) -> Operation:
         """Stop the running Avatar, as an operation that ends once its run has released what
-        it owns; refused when none runs. A start under way is canceled instead."""
+        it owns; refused when none runs, or, given ``run_id``, when the run is another: whoever
+        follows one run never stops the next. A start under way is canceled instead."""
         if key is not None and (known := self._operations.keyed("avatar.stop", key)):
             return known
         self._check_idle()
@@ -372,6 +386,10 @@ class AvatarService:
         if run is None or run.state != AvatarState.RUNNING:
             state = run.state.value if run is not None else AvatarState.STOPPED.value
             raise ManagementError("avatar_not_running", f"No Avatar runs: it is {state}")
+        if run_id is not None and run.id != run_id:
+            raise ManagementError(
+                "avatar_changed", "Another run is the Avatar now", result={"run": run.id}
+            )
 
         self._lifecycle = self._operations.start(
             "avatar.stop",

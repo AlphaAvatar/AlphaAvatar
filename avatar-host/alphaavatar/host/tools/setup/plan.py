@@ -22,68 +22,14 @@ plan and identifier. Model weights are not artifacts: runners fetch them into th
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
 from typing import Any
 
-FORMAT = 1
+from .schemas import FORMAT, Artifact, Plan
 
 
 class PlanError(ValueError):
     """A requirement or artifact this catalog cannot provide; safe to show."""
-
-
-@dataclass(frozen=True, slots=True)
-class Artifact:
-    name: str
-    version: str
-    file: str
-    sha256: str
-    size: int
-    url: str | None  # None: published beside the base package, by its release.
-    glibc: str | None = None  # The oldest glibc its native code runs on; None: pure Python.
-    cpu: tuple[str, ...] = ()  # CPU flags its native code needs.
-
-
-@dataclass(frozen=True, slots=True)
-class Plan:
-    version: str
-    platform: str
-    base: str  # The base package's identifier, which the artifacts complete.
-    requirements: tuple[str, ...]
-    artifacts: tuple[Artifact, ...]
-
-    def document(self) -> dict[str, Any]:
-        return {
-            "format": FORMAT,
-            "version": self.version,
-            "platform": self.platform,
-            "base": self.base,
-            "requirements": list(self.requirements),
-            "artifacts": [
-                asdict(artifact) | {"cpu": list(artifact.cpu)} for artifact in self.artifacts
-            ],
-        }
-
-    @property
-    def id(self) -> str:
-        text = json.dumps(self.document(), sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(text.encode()).hexdigest()
-
-    @property
-    def download_bytes(self) -> int:
-        return sum(artifact.size for artifact in self.artifacts)
-
-    @property
-    def glibc(self) -> str | None:
-        floors = [a.glibc for a in self.artifacts if a.glibc is not None]
-        return max(floors, key=lambda floor: tuple(map(int, floor.split(".")))) if floors else None
-
-    @property
-    def cpu(self) -> tuple[str, ...]:
-        return tuple(sorted({flag for artifact in self.artifacts for flag in artifact.cpu}))
 
 
 def check_catalog(catalog: Any) -> dict[str, Any]:
@@ -111,6 +57,7 @@ def plan_install(catalog: dict[str, Any], requirements: Iterable[str], *, base: 
             if key not in catalog["requirements"]:
                 raise PlanError(f"{text}: {key} is not in this package's catalog")
             needed.update(catalog["requirements"][key])
+
     artifacts = []
     for name in sorted(needed - set(catalog["base"])):
         entry = catalog["distributions"][name]
@@ -131,4 +78,5 @@ def plan_install(catalog: dict[str, Any], requirements: Iterable[str], *, base: 
             raise PlanError(f"The catalog's {name} has no {error.args[0]}") from None
         if "/" in entry["file"] or entry["file"] in ("", ".", ".."):
             raise PlanError(f"The catalog's {name} names an unsafe file")
+
     return Plan(catalog["version"], catalog["platform"], base, requirements, tuple(artifacts))

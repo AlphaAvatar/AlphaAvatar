@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.lifecycle import LifecycleComponent, LifecycleGroup, LifecyclePhase
@@ -50,15 +51,10 @@ class SessionAttachment:
         self._monitors, self._abort_ingress = tuple(failure_monitors), abort_ingress
         self._close_task: asyncio.Task[None] | None = None
 
-    async def start_output(self) -> None:
-        if self._close_task is not None:
-            raise RuntimeError("Session attachment is closing or closed")
-        await self._outbound.start()
-
-    async def start_input(self) -> None:
-        if self._close_task is not None:
-            raise RuntimeError("Session attachment is closing or closed")
-        await self._inbound.start()
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
 
     async def wait_ended(self) -> SessionEnd:
         connection = asyncio.create_task(
@@ -68,6 +64,7 @@ class SessionAttachment:
             asyncio.create_task(wait(), name="session_adapter_monitor") for wait in self._monitors
         ]
         tasks = [connection, *monitors]
+
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             # Failures win over an ordinary disconnection observed in the same loop turn.
@@ -82,12 +79,23 @@ class SessionAttachment:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def start_output(self) -> None:
+        if self._close_task is not None:
+            raise RuntimeError("Session attachment is closing or closed")
+        await self._outbound.start()
+
+    async def start_input(self) -> None:
+        if self._close_task is not None:
+            raise RuntimeError("Session attachment is closing or closed")
+        await self._inbound.start()
+
     async def _close(self) -> None:
-        errors: list[Exception] = []
         operations = []
         if self._abort_ingress is not None:
             operations.append(self._abort_ingress)
         operations.extend((self._inbound.stop, self._outbound.stop, self.connection.on_stop))
+
+        errors: list[Exception] = []
         for operation in operations:
             try:
                 await operation()
@@ -103,7 +111,5 @@ class SessionAttachment:
     async def aclose(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="session_attachment_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

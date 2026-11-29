@@ -26,9 +26,8 @@ import os
 import re
 import secrets
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -40,6 +39,10 @@ from .bundles import (
     check_inside,
     read_settings,
 )
+from .schemas import CreatedBundle
+
+if TYPE_CHECKING:
+    from .schemas import Change
 
 # Credentials stay in the environment (or the .env file named by ENV_FILE), never in the files.
 REQUIRED_ENVIRONMENT = (
@@ -153,17 +156,6 @@ def _lines(key: str, value: Any, indent: int, comment: str) -> list[str]:
     return [f"{' ' * indent}{key}: {_scalar(value)}{comment}"]
 
 
-@dataclass(frozen=True, slots=True)
-class Change:
-    """A setting a choice changes in a default profile, where it is; one the profile lacks is
-    added under its parent, after the sibling ``after`` names. ``note`` replaces its comment."""
-
-    path: tuple[str, ...]
-    value: Any
-    note: str | None = None
-    after: str | None = None
-
-
 def change_profile(text: str, changes: Sequence[Change]) -> str:
     """The profile with each change made where its setting is: every other line, comment and
     blank line as it was. The result is checked against the same changes made to its data."""
@@ -179,6 +171,7 @@ def change_profile(text: str, changes: Sequence[Change]) -> str:
             kept = f"  # {change.note}" if change.note else (comment[0] if comment else "")
             lines[at : _end(lines, at)] = _lines(key, change.value, indent, kept)
             continue
+
         parent = _find(lines, parents)
         if parent is None:
             raise KeyError(f"No setting {'.'.join(parents)} to add {key} under")
@@ -187,6 +180,7 @@ def change_profile(text: str, changes: Sequence[Change]) -> str:
         note = f"  # {change.note}" if change.note else ""
         lines[where:where] = _lines(key, change.value, len(parents) * 2, note)
     result = "\n".join(lines) + "\n"
+
     expected = yaml.safe_load(text)
     for change in changes:
         *parents, key = change.path
@@ -194,17 +188,10 @@ def change_profile(text: str, changes: Sequence[Change]) -> str:
         for part in parents:
             target = target[part]
         target[key] = change.value
+
     if yaml.safe_load(result) != expected:
         raise ValueError(f"Changing {[c.path for c in changes]} would not keep the profile intact")
     return result
-
-
-@dataclass(frozen=True, slots=True)
-class CreatedBundle:
-    name: str
-    bundle: Path
-    profiles: tuple[Path, ...]
-    default_bundle: str  # The default after creation: this bundle, or the one kept.
 
 
 def render_bundle(
@@ -222,15 +209,17 @@ def render_bundle(
     import yaml
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.config import HostConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
 
     check_bundle_name(name)
     bodies = SECTIONS | dict(sections or {})
     if set(bodies) != set(SECTIONS):
         raise ValueError(f"Unknown sections: {', '.join(sorted(set(bodies) - set(SECTIONS)))}")
     names = {section: f"{name}/{LAYERS[section]}/{section}" for section in bodies}
+
     # Validate the identifier itself: YAML would fold line breaks such as U+0085 into spaces.
     AvatarConfig.model_validate({"avatar": {"id": avatar_id}})
+
     texts = {
         f"bundles/{name}.yaml": _BUNDLE.format(
             name=name,
@@ -246,6 +235,7 @@ def render_bundle(
         )
         for section, body in bodies.items()
     }
+
     bundle = yaml.safe_load(texts[f"bundles/{name}.yaml"])
     bundle |= {section: yaml.safe_load(body) for section, body in bodies.items()}
     HostConfig.model_validate(bundle.pop("host"))
@@ -326,7 +316,7 @@ def _set_default(
     and the stored credentials, with ``credentials`` merged in, together."""
     from alphaavatar.agents.utils.files.atomic import locked_directory
 
-    from .credentials import prune_credentials, write_credentials
+    from .credentials import prune_credentials_locked, write_credentials_locked
 
     if (default := read_settings(paths).get("default_bundle")) is not None and not replace:
         return default
@@ -338,12 +328,12 @@ def _set_default(
             return default
         changes = {"default_bundle": name}
         if credentials:
-            stored = write_credentials(paths, credentials)
+            stored = write_credentials_locked(paths, credentials)
             created.append(stored)  # Named by the replacement below, or removed.
             changes["credentials"] = stored.name
         _replace_settings_locked(paths, settings, changes, staged)
         if credentials:
-            prune_credentials(paths)  # Those it replaced, and any a killed run wrote.
+            prune_credentials_locked(paths)  # Those it replaced, and any a killed run wrote.
     return name
 
 
@@ -355,17 +345,17 @@ def store_credentials(
     failure leaves the settings and the credentials they name as they were."""
     from alphaavatar.agents.utils.files.atomic import locked_directory
 
-    from .credentials import prune_credentials, write_credentials
+    from .credentials import prune_credentials_locked, write_credentials_locked
 
     created: list[Path] = []
     staged: list[Path] = []
     try:
         with locked_directory(_settings_lock(paths, created)):
             settings = read_settings(paths)
-            stored = write_credentials(paths, values, remove)
+            stored = write_credentials_locked(paths, values, remove)
             created.append(stored)
             _replace_settings_locked(paths, settings, {"credentials": stored.name}, staged)
-            prune_credentials(paths)
+            prune_credentials_locked(paths)
     except BaseException:
         if not staged or staged[0].exists():  # Not committed: what it wrote goes.
             for path in reversed([*created, *staged]):
@@ -416,17 +406,20 @@ def create_bundle(
     ``credentials`` are stored with the default it becomes (``make_default``): one settings
     replacement commits both.
 
-    The bundle becomes the default when none is set, or always with ``make_default``. Every target stays inside the real application home. Until the settings replacement
-    commits, a failure or cancellation removes only the files and empty directories this
-    call created; existing files, shared profiles and settings stay as they were. After it,
-    the complete bundle stays and the failure propagates.
+    The bundle becomes the default when none is set, or always with ``make_default``. Every
+    target stays inside the real application home. Until the settings replacement commits, a
+    failure or cancellation removes only the files and empty directories this call created;
+    existing files, shared profiles and settings stay as they were. After it, the complete
+    bundle stays and the failure propagates.
     """
     if credentials and not make_default:
         raise ValueError("Credentials are stored with the default they belong to")
+
     texts = render_bundle(name, avatar_id, sections=sections, environment=environment)
     read_settings(paths)  # Unreadable settings refuse before any file exists.
     targets = {paths.configs.root / relative: text for relative, text in texts.items()}
     bundle, *profiles = targets
+
     # The same directories that loading accepts: a created bundle always loads.
     for target, directory in (
         (bundle, paths.configs.bundles_dir),
@@ -437,6 +430,7 @@ def create_bundle(
     for target in targets:
         if target.exists():
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+
     created: list[Path] = []
     staged: list[Path] = []  # The settings replacement: once it is gone, it committed.
     try:

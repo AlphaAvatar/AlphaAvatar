@@ -83,9 +83,28 @@ def locked(descriptor: int) -> bool:
     return False
 
 
+def _current(found: Any) -> bool:
+    """Whether a run file is the running Host's: its process alive, its socket there. One a
+    killed Host left names neither, until the Host starting now replaces it."""
+    if (
+        not isinstance(found, dict)
+        or not found.get("socket")
+        or not isinstance(found.get("pid"), int)
+    ):
+        return False
+    try:
+        os.kill(found["pid"], 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # Alive, another user's: its socket says the rest.
+    return Path(found["socket"]).is_socket()
+
+
 def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any] | None:
     """The run file of the Host running for ``paths``, or None when none runs. A Host that
-    holds the lock but has not named its socket yet is waited for, ``wait`` seconds at most."""
+    holds the lock but has not named its own socket yet is waited for, ``wait`` seconds at
+    most; a file an earlier Host left is never taken for it."""
     if not (paths.run_dir / LOCK_FILE).exists():
         return None
     deadline = time.monotonic() + wait
@@ -93,7 +112,7 @@ def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any
         while locked(descriptor):
             try:
                 found = json.loads((paths.run_dir / RUN_FILE).read_text(encoding="utf-8"))
-                if isinstance(found, dict) and found.get("socket"):
+                if _current(found):
                     return found
             except (OSError, ValueError):
                 pass
@@ -145,7 +164,3 @@ class HostClient:
                 on_change(answer["operation"])
             operation = answer["operation"]
         return operation
-
-
-def run_file(paths: ApplicationPaths) -> Path:
-    return paths.run_dir / RUN_FILE

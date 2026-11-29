@@ -34,6 +34,7 @@ from upgrade_samples import VERSION, build, installed, listing
 
 from alphaavatar.host.configs import application_paths
 from alphaavatar.host.tools.cleanup import cleanup
+from alphaavatar.host.tools.cleanup.schemas import Entry, Survey
 from alphaavatar.host.tools.setup.environment import (
     INSTALL_MARK,
     OWNER,
@@ -71,7 +72,7 @@ def relative(entries, prefix: Path) -> list[str]:
     return [str(entry.path.relative_to(prefix)) for entry in entries]
 
 
-def reasons(found: cleanup.Survey, prefix: Path) -> dict[str, str | None]:
+def reasons(found: Survey, prefix: Path) -> dict[str, str | None]:
     return {str(entry.path.relative_to(prefix)): entry.kept for entry in found.kept}
 
 
@@ -110,7 +111,7 @@ def test_old_environments_go_then_the_bases_no_kept_environment_is_over(upgraded
         f"AlphaAvatar {first.id}",
     ]
     assert all(entry.size > 0 for entry in found.removable)
-    gone: list[cleanup.Entry] = []
+    gone: list[Entry] = []
     assert cleanup.cleanup(now, removed=gone.append) == found
     assert gone == list(found.removable)
     assert sorted(os.listdir(prefix / "envs")) == [new.name]

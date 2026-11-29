@@ -44,6 +44,7 @@ def console_lines(entry: LogEntry, *, color: bool) -> str:
         stamp = local_time.isoformat(timespec="milliseconds")
     except (OSError, OverflowError, ValueError):
         stamp = "invalid-timestamp"
+
     level = "DEV" if entry.level == 23 else logging.getLevelName(entry.level)
     source = clean(entry.source, 256).replace("\n", "?")
     origin = f"{source}:{entry.line}"
@@ -53,6 +54,7 @@ def console_lines(entry: LogEntry, *, color: bool) -> str:
             f"{DIM}{stamp}{RESET} {_LEVEL_COLORS.get(entry.level, RESET)}{level:<8}{RESET} "
             f"{DIM}{origin} [{entry.pid}]{RESET}"
         )
+
     text = (
         render_event(entry.event, entry.fields, entry.content, entry.content_truncated)
         if entry.event is not None

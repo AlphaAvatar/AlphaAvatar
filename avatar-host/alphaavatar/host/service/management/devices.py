@@ -148,15 +148,17 @@ class Devices:
             raise ManagementError("pairing_decided", "The request's code was replaced")
         return request
 
-    def new_code(self) -> tuple[str, PairingCode]:
-        """A new one-time code, shown once as ``XXXX-XXXX``; the last is invalidated."""
-        if self._code is not None and self._code.state == PairingCodeState.ACTIVE:
-            self._invalidate(self._code)
-        code = "".join(secrets.choice(_ALPHABET) for _ in range(8))
-        now = time.time()
-        generated = PairingCode(secrets.token_hex(8), _hash(code), now, now + CODE_SECONDS)
-        self._code = generated
-        return f"{code[:4]}-{code[4:]}", generated
+    async def new_code(self) -> tuple[str, PairingCode]:
+        """A new one-time code, shown once as ``XXXX-XXXX``; the last is invalidated. A
+        decision under way ends first: a new code and a decision never interleave."""
+        async with self._deciding:
+            if self._code is not None and self._code.state == PairingCodeState.ACTIVE:
+                self._invalidate(self._code)
+            code = "".join(secrets.choice(_ALPHABET) for _ in range(8))
+            now = time.time()
+            generated = PairingCode(secrets.token_hex(8), _hash(code), now, now + CODE_SECONDS)
+            self._code = generated
+            return f"{code[:4]}-{code[4:]}", generated
 
     def pairing(self) -> dict[str, Any]:
         """The current code's generation, if any, and the requests made with it."""
@@ -217,7 +219,9 @@ class Devices:
         return view
 
     async def approve(self, request_id: str) -> Device:
-        """Authorize the request's device with the scopes it asked for; its code is consumed."""
+        """Authorize the request's device with the scopes it asked for; its code is consumed.
+        A request its code lost meanwhile, as the device was being kept (wrong codes, expiry),
+        is refused, and the device not kept."""
         async with self._deciding:
             request = self._pending(request_id)
             token = secrets.token_urlsafe(32)
@@ -230,6 +234,11 @@ class Devices:
                 created_at=time.time(),
             )
             await asyncio.to_thread(self._write, [*self._devices.values(), device])
+            try:
+                self._pending(request_id)
+            except ManagementError:
+                await asyncio.to_thread(self._write, list(self._devices.values()))
+                raise
 
             self._devices[device.id] = device
             self._tokens[device.token_sha256] = device.id

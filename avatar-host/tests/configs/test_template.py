@@ -34,8 +34,8 @@ from alphaavatar.host.cli.app import main
 from alphaavatar.host.configs import load_application, select_configuration
 from alphaavatar.host.configs.bundles import LAYERS
 from alphaavatar.host.configs.template import SECTIONS, TEMPLATES, _template
-from alphaavatar.host.service.application.config import HostConfig
-from alphaavatar.host.service.sessions.livekit.config import LiveKitConfig
+from alphaavatar.host.service.application.host_config import HostConfig
+from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitConfig
 from alphaavatar.plugins.status.config import StatusRuntimeConfig
 
 REFERENCE = Path(__file__).resolve().parents[3] / "examples/agent_configs/roles/demo.yaml"

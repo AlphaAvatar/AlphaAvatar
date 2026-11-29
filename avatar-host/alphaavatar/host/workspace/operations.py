@@ -18,7 +18,7 @@ from pathlib import Path
 
 from alphaavatar.agents.workspace import WorkspaceMigrationRequired, WorkspacePaths
 
-from .application import ApplicationPaths
+from .schemas import ApplicationPaths
 
 
 def check_workspace_continuity(paths: WorkspacePaths, previous_roots: Iterable[Path]) -> None:

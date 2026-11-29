@@ -442,7 +442,7 @@ InferenceExecutor 拥有客户端连接，Host 负责监督服务。
 
 | 事项 | 入口 |
 | --- | --- |
-| 应用主目录、设置、配置与共享缓存 | [Host ApplicationPaths](avatar-host/alphaavatar/host/workspace/application.py)。 |
+| 应用主目录、设置、配置与共享缓存 | [Host ApplicationPaths](avatar-host/alphaavatar/host/workspace/schemas/paths.py)。 |
 | Avatar 工作区、用户与会话路径 | [Agents WorkspacePaths](avatar-agents/alphaavatar/agents/workspace/paths.py)。 |
 | 显式准备应用目录 | [Host 工作区操作](avatar-host/alphaavatar/host/workspace/operations.py)。 |
 | 显式准备 Avatar 目录 | [Agents 工作区操作](avatar-agents/alphaavatar/agents/workspace/operations.py)。 |
@@ -486,7 +486,7 @@ InferenceExecutor 拥有客户端连接，Host 负责监督服务。
 6. 功能分区可使用 `"""Input event operations"""` 这样的独立字符串。
 7. 每个分区内，私有辅助方法放在公共入口前。
 8. 生命周期实现放在生命周期入口前，生命周期方法放在最后。
-9. 数据类型放在包的 `schemas/` 中，枚举放在 `enums/` 中；配置模型放在 `config.py` 中。
+9. 数据类型放在包的 `schemas/` 中，枚举放在 `enums/` 中；配置模型和配置对象不放进 `schemas/`：只服务本目录的放在该目录的 `config.py`，被组合或需要区分的放在 `<主题>_config.py`。
 
 命名与异步所有权：
 

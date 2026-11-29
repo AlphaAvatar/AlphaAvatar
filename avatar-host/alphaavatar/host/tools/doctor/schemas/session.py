@@ -13,10 +13,68 @@
 # limitations under the License.
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ..enums import CheckStatus, ScenarioOutcome
+from ..enums import CheckStatus, EvidenceSource, ScenarioOutcome, TurnEnd
+from .transport import AudioQueue, LogRecord, OutputRecord, SourceTimeline
+
+if TYPE_CHECKING:
+    from ..samples import Task
+
+
+@dataclass(frozen=True, slots=True)
+class Budget:
+    """The diagnosis's bounds, in seconds, as ``session.budget`` sets them."""
+
+    session: float  # A session's assembly and readiness
+    turn: float
+    total: float
+    runners: float  # The runtime's start, model downloads included
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """The one scenario the configuration runs, in every round: with vision on, the card
+    question over the picture, speech and frames in one request; with it off, the
+    two-sentence question that shows whether a sentence was lost. A configuration that cannot
+    hold a voice session runs none, and ``missing`` says why. The question asked, the budget
+    and the run all read this one plan."""
+
+    task: Task | None
+    vision: bool
+    visual_output: bool
+    configuration: str  # What the rounds run with, as the report labels them
+    missing: str | None = None
+
+    @property
+    def tasks(self) -> tuple[Task, ...]:
+        return () if self.task is None else (self.task,)
+
+    @property
+    def session_type(self) -> str:
+        return "video" if self.vision else "audio"
+
+
+@dataclass(slots=True)
+class TurnObservation:
+    """One diagnostic turn as the session's edges observed it, for ``measure``."""
+
+    task: Task
+    configuration: str
+    session_id: str
+    start_ns: int | None  # The response start; None when the input never went in
+    timeline: SourceTimeline
+    turn_id: str | None  # The Turn this input started, found by its cutoff
+    records: list[OutputRecord]
+    logs: list[LogRecord]
+    trace: list[dict[str, Any]]
+    identity: Callable[[str], str]
+    ended: TurnEnd | None = None  # When it did not finish
+    dropped: int = 0  # Output events the sink lost
+    queues: dict[str, AudioQueue] = field(default_factory=dict)
+    round: int = 1  # 1 for the first turn after its runtime started, then 2, 3, ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +104,7 @@ class Evidence:
 
     at_ms: float
     stage: str
-    source: str  # input, trace, output or log
+    source: EvidenceSource
     detail: dict[str, str | int | float] = field(default_factory=dict)
 
 

@@ -42,7 +42,6 @@ import os
 import re
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from pathlib import Path
 
 from alphaavatar.host.tools.setup.environment import (
@@ -59,28 +58,9 @@ from alphaavatar.host.tools.setup.environment import (
     remove_marked,
 )
 
+from .schemas import Entry, Survey
+
 _BUILD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")  # A build's ID, as install.sh takes one.
-
-
-@dataclass(frozen=True, slots=True)
-class Entry:
-    """A directory of envs/ or versions/, what it is, and why it stays if it does."""
-
-    path: Path
-    what: str = ""  # Such as "AlphaAvatar 0.6.9-…" or "environment over AlphaAvatar …".
-    size: int = 0  # The bytes it takes on disk, counted for what is removed.
-    kept: str | None = None  # Why it stays; None: it is removed.
-
-
-@dataclass(frozen=True, slots=True)
-class Survey:
-    current: Path  # Where current points.
-    removable: tuple[Entry, ...]  # Environments and their stages first, then the bases.
-    kept: tuple[Entry, ...]
-
-    @property
-    def size(self) -> int:
-        return sum(entry.size for entry in self.removable)
 
 
 def _size(path: Path) -> int:
@@ -218,6 +198,7 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
             over.setdefault(base, []).append(f"{name} ({reason})")
         elif path.is_dir():
             untold.append(name)
+
     for path in _children(prefix / "versions", kept):
         if path.name.startswith(INSTALL_STAGE) and marked(path, INSTALL_MARK):
             admit(path, "a stage a stopped installation left")
@@ -230,6 +211,7 @@ def survey(installation: Installation, *, keep: Iterable[Path] = ()) -> Survey:
         if then is None and untold:
             then = f"the base of {', '.join(untold)} cannot be told: no base is removed"
         admit(path, f"AlphaAvatar {build}" if build else "", first, then)
+
     return Survey(current, tuple(removable), tuple(kept))
 
 

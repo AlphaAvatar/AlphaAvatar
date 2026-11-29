@@ -114,3 +114,51 @@ def test_start_without_a_host_runs_one_that_ends_with_its_avatar(environ):
     assert started.returncode == 2  # A configuration that does not load, as before
     assert "Bundle 'absent' does not exist" in started.stderr
     assert cli("host", "status", environ=environ).returncode == 1  # Its Host ended with it
+
+
+class Following:
+    """A running Host as ``attach`` sees it: its start succeeds, then ``replaced`` decides
+    whether another run took the Avatar's place when this command is interrupted."""
+
+    def __init__(self, *, replaced: bool) -> None:
+        self.calls: list[tuple[str, str, object]] = []
+        self.replaced = replaced
+
+    def settle(self, operation, *, on_change=None):
+        return operation | {"state": "succeeded", "result": {"id": "run-1", "avatar_id": "demo"}}
+
+    def call(self, method, path, body=None):
+        from alphaavatar.host.cli.commands import host
+
+        self.calls.append((method, path, body))
+        if method == "POST" and path == "/v1/avatar/start":
+            operation = {"id": "op", "state": "running", "revision": 1, "target": {"run": "run-1"}}
+            return 202, {"operation": operation}
+        if method == "GET" and path == "/v1/avatar":
+            raise host._Interrupted  # Ctrl+C, as the command follows its Avatar
+        if method == "POST" and path == "/v1/avatar/stop":
+            if self.replaced:
+                return 409, {"error": {"code": "avatar_changed", "message": "Another run"}}
+            return 202, {"operation": {"id": "stop", "state": "running", "revision": 1}}
+        raise AssertionError((method, path))
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_start_on_a_host_stops_only_its_own_run_and_sends_an_absolute_file(
+    replaced, tmp_path, monkeypatch, capsys
+):
+    from alphaavatar.host.cli.commands import host
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    client = Following(replaced=replaced)
+    assert host.attach(client, "./avatar.yaml", ["host.log.file=false"]) == 0
+
+    started = client.calls[0][2]
+    assert started == {
+        "target": str(tmp_path / "avatar.yaml"),
+        "overrides": ["host.log.file=false"],
+    }
+    assert ("POST", "/v1/avatar/stop", {"run": "run-1"}) in client.calls  # That run, no other
+    said = capsys.readouterr().out
+    assert ("nothing stopped" in said) is replaced

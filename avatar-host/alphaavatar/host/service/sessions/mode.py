@@ -14,25 +14,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import Enum
 
-
-class SessionType(str, Enum):
-    CHAT = "chat"
-    TOOL = "agent"
-    AUDIO = "audio"
-    VIDEO = "video"
-
-
-@dataclass(frozen=True)
-class SessionMode:
-    text_input_enabled: bool = True
-    audio_input_enabled: bool = True
-    video_input_enabled: bool = False
-    audio_output_enabled: bool = True
-    text_output_enabled: bool = True
-    enable_noise_cancellation: bool = True
+from .enums import SessionType
+from .schemas import SessionMode
 
 
 def resolve_session_type(participant_metadata: Mapping[str, object]) -> SessionType:

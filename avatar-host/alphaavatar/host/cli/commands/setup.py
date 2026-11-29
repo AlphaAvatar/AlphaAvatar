@@ -34,7 +34,8 @@ from pathlib import Path
 from typing import Any
 
 from alphaavatar.core.log.records import clean
-from alphaavatar.host.cli.render import ATTENTION, STATUS, Line, Report, Span, home_relative
+from alphaavatar.host.cli.render import ATTENTION, STATUS, Report, home_relative
+from alphaavatar.host.cli.schemas import Line, Option, Span
 
 LOCAL_SERVER = "http://localhost:8000/v1"
 # How the speech implementations are offered.
@@ -99,10 +100,20 @@ def _yes(out: Report, question: str, default: bool = True) -> bool:
             return answer.startswith("y")
 
 
+def _tools(tools: tuple[str, ...], bundle: str, *, new: bool) -> tuple[Line, ...]:
+    """The tools on; none, how to switch one on: no fault, as none is the default."""
+    if tools:
+        return (" · ".join(tools),)
+    return (
+        Span("None enabled (default)" if new else "None enabled", ATTENTION),
+        "Enable DeepResearch or MCP in the tools profile,",
+        [Span("then run: "), Span.command(f"alphaavatar setup {bundle}")],
+        "RAG is not available through setup in this release.",
+    )
+
+
 def _switches(out: Report) -> dict[str, Any]:
     """The capabilities on or off, and where vectors are kept."""
-    from alphaavatar.host.cli.render import Option
-
     out.wrapped(
         "Each question starts from the reference configuration: Enter keeps its answer.", indent=4
     )
@@ -131,7 +142,6 @@ def _switches(out: Report) -> dict[str, Any]:
 def _model(out: Report, part: str, chosen: dict[str, Any], servers: list[str]):
     """A part's provider, from a list with the reference's marked, or a model chosen for an
     earlier part; then its model: the reference's offered only from the reference's provider."""
-    from alphaavatar.host.cli.render import Option
     from alphaavatar.host.tools.setup.choices import (
         NAMES,
         PROVIDERS,
@@ -155,6 +165,7 @@ def _model(out: Report, part: str, chosen: dict[str, Any], servers: list[str]):
         if reusable(part, model) and model != REFERENCE[part] and model not in taken:
             options.insert(0, Option(f"As for {PARTS[earlier]}: {model.describe()}", model))
             default += 1
+
     if len(options) == 1:
         out.wrapped(f"{what[0].upper()}{what[1:]}: from {options[0].label}, the only one", indent=4)
         picked = options[0].value
@@ -162,6 +173,7 @@ def _model(out: Report, part: str, chosen: dict[str, Any], servers: list[str]):
         picked = out.choose(f"Provider for {what}", options, default)
     if isinstance(picked, Model):
         return picked
+
     server = None
     if picked == "server":
         server = _server(
@@ -177,7 +189,6 @@ def _speech(out: Report, servers: list[str]) -> dict[str, Any]:
     """Speech in and out: each implementation, or a server of one's own with OpenAI's audio
     API; its model; for speech out, its voice and speed where it takes them."""
     from alphaavatar.agents.configs.plugins.foundation.voice_config import TTSConfig
-    from alphaavatar.host.cli.render import Option
     from alphaavatar.host.tools.setup.choices import (
         REFERENCE,
         SPEECH_SERVED,
@@ -208,6 +219,7 @@ def _speech(out: Report, servers: list[str]) -> dict[str, Any]:
 
     plugin, url, model = implementation("transcription", TRANSCRIPTION)
     stt = Transcription(plugin, model, url)
+
     plugin, url, model = implementation("synthesis", SYNTHESIS)
     reference = REFERENCE["synthesis"]
     if plugin == "voiceai":
@@ -216,8 +228,10 @@ def _speech(out: Report, servers: list[str]) -> dict[str, Any]:
         speaker = _needed(out, "  Voice", reference.speaker)
     else:
         speaker = _needed(out, "  Voice")
+
     if not TTSConfig.takes_instructions(plugin, model):
         out.note(f"{model} takes no instructions: the reference's are left out.", indent=6)
+
     speed = None
     if not TTSConfig.takes_speed(plugin):
         out.note(f"{SPEECH[plugin]} speaks at 1.0: it takes no speed.", indent=6)
@@ -234,6 +248,7 @@ def _speech(out: Report, servers: list[str]) -> dict[str, Any]:
                 break
             except ValueError as error:  # Out of range.
                 out.wrapped(str(error), indent=6)
+
     return {"transcription": stt, "synthesis": Synthesis(plugin, model, speaker, speed, url)}
 
 
@@ -303,18 +318,6 @@ def _bundle_line(shown) -> str:
         local=shown.local_models,
         env=shown.env_memory,
         qdrant=any(backend == "qdrant" for backend, _ in shown.vectors.values()),
-    )
-
-
-def _tools(tools: tuple[str, ...], bundle: str, *, new: bool) -> tuple[Line, ...]:
-    """The tools on; none, how to switch one on: no fault, as none is the default."""
-    if tools:
-        return (" · ".join(tools),)
-    return (
-        Span("None enabled (default)" if new else "None enabled", ATTENTION),
-        "Enable DeepResearch or MCP in the tools profile,",
-        [Span("then run: "), Span.command(f"alphaavatar setup {bundle}")],
-        "RAG is not available through setup in this release.",
     )
 
 
@@ -473,9 +476,11 @@ def _credentials(selection, paths, out: Report, rtc) -> tuple[dict[str, str], di
             values[credential.name] = value
         elif credential.required:
             missing.append(credential.name)
+
     if missing:
         raise SetupError(f"Missing credentials: {', '.join(missing)} (set them in the environment)")
     _session_credentials(rtc, os.environ | values, typed=True)
+
     stored = stored_credentials(paths)
     new = {name: value for name, value in values.items() if stored.get(name) != value}
     if not new:
@@ -484,6 +489,7 @@ def _credentials(selection, paths, out: Report, rtc) -> tuple[dict[str, str], di
     if not _yes(out, f"Store {', '.join(new)} in {where}, readable only by you?", False):
         out.write("    Not stored: start reads them from the environment or .env")
         return values, {}
+
     saved = {}
     for name, value in new.items():
         if stored.get(name) is not None and not _yes(
@@ -505,7 +511,7 @@ def _host(texts: dict[str, str], name: str):
     credentials, such as QDRANT_URL, that are still to be asked for."""
     import yaml
 
-    from alphaavatar.host.service.application.config import HostConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
 
     profile = yaml.safe_load(texts[f"bundles/{name}.yaml"])["profiles"]["host"]
     return HostConfig.model_validate(yaml.safe_load(texts[f"profiles/{profile}.yaml"]))
@@ -563,18 +569,6 @@ def _interrupt(signum: int, frame: Any) -> None:
     raise SystemExit(128 + signum)
 
 
-def setup(args: argparse.Namespace) -> int:
-    # SIGTERM and SIGHUP unwind like Ctrl-C, so the installation's cleanups run.
-    handlers = {
-        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
-    }
-    try:
-        return _setup(args)
-    finally:
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
-
-
 def _setup(args: argparse.Namespace) -> int:
     import yaml
 
@@ -612,12 +606,14 @@ def _setup(args: argparse.Namespace) -> int:
     out.title("Setup")
     out.write()
     started = out.lines
+
     try:
         if existing is None and not terminal:
             raise SetupError(
                 "No terminal to ask in: set up an existing bundle, `alphaavatar setup <bundle>`; "
                 "`alphaavatar config init <bundle> --avatar-id <id>` creates one"
             )
+
         settings = load_environment()  # Credentials already set or stored count as given.
         installation = Installation.running()
         manifest, catalog = installation.manifest, installation.catalog
@@ -627,6 +623,7 @@ def _setup(args: argparse.Namespace) -> int:
         if existing is None and not args.plan and not sources.own:
             # Said before any question: every new bundle installs this build's own wheels.
             raise SetupError(_unpublished(manifest["id"]))
+
         if existing is None:
             out.begin(1, "Capabilities")
             switches = _switches(out)
@@ -640,9 +637,11 @@ def _setup(args: argparse.Namespace) -> int:
                 qdrant=switches["vector_store"] == "qdrant",
             )
             out.step(1, "Capabilities", f"Bundle {name} · {line}")
+
             out.begin(2, "Models")
             selection = choices.Selection(**switches, **_models(out, switches))
             out.step(2, "Models", _models_line(selection))
+
             shown = choices.shown(selection)
             sections = choices.sections(selection)
             environment = [(c.name, c.purpose) for c in choices.credentials(selection)]
@@ -669,6 +668,7 @@ def _setup(args: argparse.Namespace) -> int:
             workspace_root = avatar.avatar.workspace_root
             _vectors(paths, catalog, avatar.avatar.id, workspace_root, avatar.model_dump())
             needed = tuple(sorted(found))
+
         # Installing for this bundle never takes from another: what the current environment
         # holds stays planned, and the same plan reuses it.
         kept = installation.installed_requirements()
@@ -677,11 +677,13 @@ def _setup(args: argparse.Namespace) -> int:
             document = plan.document() | {"id": plan.id, "download_bytes": plan.download_bytes}
             print(json.dumps(document, indent=1))
             return 0
+
         check_machine(installation, plan)
         target = installation.environment(plan)
         reused = installation.reusable(plan)
         if not reused and not sources.own:
             raise SetupError(_unpublished(manifest["id"]))
+
         if existing is None:
             out.begin(3, "Credentials")
             # What the new bundle reads, filled where the environment holds none from .env or
@@ -700,6 +702,7 @@ def _setup(args: argparse.Namespace) -> int:
         extra = sorted(set(kept) - set(needed))
         if extra and not terminal:
             out.wrapped(f"Kept from the current environment: {', '.join(extra)}", indent=4)
+
         if terminal:
             # What is chosen and the plan, before anything is installed.
             _summary(
@@ -801,6 +804,7 @@ def _setup(args: argparse.Namespace) -> int:
         errors.write()
         _refused(args, format_failure(error))
         return 2
+
     found_stored = stored_credentials(paths)
     out.write()
     out.status("OK", "Bundle enabled")
@@ -810,7 +814,20 @@ def _setup(args: argparse.Namespace) -> int:
         out.row(key, value, indent=STATUS, column=column)
     if unstored := [key for key in values if found_stored.get(key) is None]:
         out.note(f"Start reads {', '.join(unstored)} from the environment or .env.", indent=STATUS)
+
     out.heading("Next")
     out.command(f"alphaavatar doctor {name}")
     out.write()
     return 0
+
+
+def setup(args: argparse.Namespace) -> int:
+    # SIGTERM and SIGHUP unwind like Ctrl-C, so the installation's cleanups run.
+    handlers = {
+        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
+    }
+    try:
+        return _setup(args)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)

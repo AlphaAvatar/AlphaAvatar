@@ -20,10 +20,12 @@ from aiohttp import web
 
 from alphaavatar.core.lifecycle import LifecycleComponent
 
-from .config import HealthConfig
+from .host_config import HealthConfig
 
 
 class HealthServer(LifecycleComponent):
+    """Serve the Host's liveness, readiness and operational status; never its configuration."""
+
     def __init__(
         self,
         config: HealthConfig,
@@ -32,11 +34,13 @@ class HealthServer(LifecycleComponent):
         ready: Callable[[], bool],
         status: Callable[[], dict[str, Any]],
     ) -> None:
+        # Its settings, and the Host's readiness and status it reports.
         self._config = config
         self._devmode = devmode
         self._ready = ready
         self._status = status
 
+        # Lifecycle: its runner, whether it has stopped, and the port it bound.
         self._runner: web.AppRunner | None = None
         self._closed = False
         self.port = 0

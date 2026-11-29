@@ -44,7 +44,8 @@ class PerceptionRuntime:
 - 承载数据而非行为的类，放在包的 `schemas/` 子包中，每个主题一个模块（`schemas/report.py`、`schemas/session.py`）：dataclass、`NamedTuple`、表示记录或消息的 pydantic 模型。只读取或转换自身数据的方法（如 `to_dict`）不改变这一点。
 - 枚举（`Enum`、`StrEnum`、`IntEnum`）以同样方式放在包的 `enums/` 子包中。固定的一组状态或种类用枚举表示，而不是字符串的 `Literal`。
 - 每个子包的 `__init__.py` 用 `__all__` 重新导出其中的名称，其他模块从子包导入：`from .schemas import Report`、`from ..enums import CheckStatus`。
-- 有行为的类和异常留在拥有它们的模块中；配置模型放在其所有者的 `config.py` 中。
+- 有行为的类和异常留在拥有它们的模块中。
+- 配置不属于 schema：配置模型，以及由它们构建的配置对象（如 `ApplicationConfig`），留在其所有者处。只服务于本目录的配置（例如某个 processor 的配置）就是该目录的 `config.py`；被其他配置组合、或需要与其他配置区分的，以所配置的内容命名为 `<主题>_config.py`，例如 `alphaavatar.agents.configs` 中的 `avatar_config.py`、`runtime_config.py`，以及 Host 应用旁的 `host_config.py`。
 
 `alphaavatar.core.session` 和 `alphaavatar.host.tools.doctor` 就是这样组织的。
 

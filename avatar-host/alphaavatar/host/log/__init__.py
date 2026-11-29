@@ -13,6 +13,6 @@
 # limitations under the License.
 """Host-owned console branding and diagnostic log collection."""
 
-from .config import LogConfig
+from .log_config import LogConfig
 
 __all__ = ["LogConfig"]

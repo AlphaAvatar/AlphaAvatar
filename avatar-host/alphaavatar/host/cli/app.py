@@ -75,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         json_output=False,
     )
     commands.add_parser("stop", help="Stop the Avatar of the running Host; the Host keeps running")
+
     host = commands.add_parser(
         "host", help="Run the Host management service, or manage the running Host"
     )
@@ -95,6 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     decision.add_argument("--reject", metavar="REQUEST", help="Reject one pairing request")
     paired = host_actions.add_parser("devices", help="List the paired devices")
     paired.add_argument("--revoke", metavar="DEVICE", help="Stop authorizing one device")
+
     config = commands.add_parser("config", help="Create or check application configuration")
     actions = config.add_subparsers(dest="action", required=True)
     init = actions.add_parser("init", help="Create a minimal bundle and its profiles")
@@ -104,6 +106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         actions.add_parser("check", help="Validate a configuration without starting anything"),
         json_output=True,
     )
+
     setup = commands.add_parser(
         "setup",
         help="Install what a bundle needs, check it, then enable it: an existing bundle, or "
@@ -125,6 +128,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     setup.add_argument(
         "--plan", action="store_true", help="Print the install plan as JSON; change nothing"
     )
+
     upgrade = commands.add_parser(
         "upgrade",
         help="Upgrade this installation to another build, the latest release by default: its "
@@ -148,6 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="DIR|URL",
         help="Where the target build's own wheels are, if neither beside --file nor its release",
     )
+
     cleanup = commands.add_parser(
         "cleanup",
         help="Remove the environments and builds current does not use, as upgrades leave them; "
@@ -159,6 +164,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="List what would be removed, the space it takes, and what stays and why; change "
         "nothing",
     )
+
     doctor = commands.add_parser(
         "doctor",
         help="Diagnose the installation and a configuration: static checks, then the runtime "
@@ -190,12 +196,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "doctor" and not 1 <= args.rounds <= 50:
         parser.error("--rounds takes 1 to 50")
+
     if args.command == "setup":
         if args.bundle is not None and (args.name or args.avatar_id):
             parser.error("--name and --avatar-id name a new bundle; an existing one has both")
         from .commands.setup import setup as run_setup
 
         return run_setup(args)
+
     if args.command == "upgrade":
         if args.version is not None and not VERSION.fullmatch(args.version):
             parser.error("--version takes a release's X.Y.Z")
@@ -204,19 +212,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .commands.upgrade import upgrade as run_upgrade
 
         return run_upgrade(args)
+
     if args.command == "cleanup":
         from .commands.cleanup import cleanup as run_cleanup
 
         return run_cleanup(args)
+
     if args.command in ("dev", "start"):
         from .commands.run import run
 
         return run(args.config, args.overrides, devmode=args.command == "dev")
+
     if args.command in ("stop", "host"):
         if args.command == "host" and args.action == "start" and args.port is not None:
             if not 0 <= args.port <= 65535:
                 parser.error("--port takes 0 to 65535")
         return _host(args)
+
     if args.command == "doctor":
         if args.list and (args.config is not None or args.overrides):
             parser.error("--list takes no configuration")

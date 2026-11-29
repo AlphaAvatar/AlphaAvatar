@@ -32,7 +32,7 @@ from alphaavatar.core.log.trace import InputTrace
 from alphaavatar.host.configs import load_application
 from alphaavatar.host.tools.doctor import samples, session
 from alphaavatar.host.tools.doctor.doctor import _external
-from alphaavatar.host.tools.doctor.transport import LogRecord, SourceTimeline
+from alphaavatar.host.tools.doctor.schemas import LogRecord, SourceTimeline
 
 THIRD_PARTY = Path(__file__).parents[1] / "fixtures" / "thirdparty"
 

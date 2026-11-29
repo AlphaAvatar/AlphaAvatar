@@ -28,7 +28,7 @@ from unittest import mock
 import pytest
 
 from alphaavatar.core.log.records import LOG_CLIENT_ENV
-from alphaavatar.host.log.config import LogConfig
+from alphaavatar.host.log.log_config import LogConfig
 from alphaavatar.host.log.runtime import HostLog
 
 HANG_GUARD = 30

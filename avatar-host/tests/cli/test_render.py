@@ -32,7 +32,8 @@ from unittest import mock
 import pytest
 
 from alphaavatar.host.cli.commands import doctor as doctor_command
-from alphaavatar.host.cli.render import ATTENTION, COMMAND, GROUP, Option, Report, Span
+from alphaavatar.host.cli.render import ATTENTION, COMMAND, GROUP, Report
+from alphaavatar.host.cli.schemas import Option, Span
 from alphaavatar.host.log.format import BRAND_BLUE, GREEN, RESET, SIGNAL_CYAN
 from alphaavatar.host.tools.doctor import (
     CHECKS,
@@ -548,7 +549,8 @@ def test_options_without_a_terminal_are_numbered_and_answered_by_number_or_text(
 
 CHOOSER = """
 import fcntl, os, sys, termios
-from alphaavatar.host.cli.render import Option, Report
+from alphaavatar.host.cli.render import Report
+from alphaavatar.host.cli.schemas import Option
 os.setsid()  # The terminal this reads becomes its own: Ctrl+C reaches it as a person's would.
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 options = [Option(name, name.lower()) for name in ("OpenAI", "Anthropic", "Google", "OpenRouter")]
@@ -669,7 +671,8 @@ def test_a_list_on_a_narrow_terminal_keeps_each_line_it_redraws_within_it() -> N
 ENDING = """
 import errno, fcntl, os, signal, sys, termios
 from alphaavatar.host.cli.commands.setup import _interrupt
-from alphaavatar.host.cli.render import Option, Report
+from alphaavatar.host.cli.render import Report
+from alphaavatar.host.cli.schemas import Option
 os.setsid()
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 signal.signal(signal.SIGTERM, _interrupt)  # As setup has them: each unwinds as SystemExit.

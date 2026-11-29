@@ -61,22 +61,11 @@ def _listed(out: Report, heading: str, rows: list[tuple[str, str]]) -> None:
             out.row(label, value, column=column)
 
 
-def cleanup(args: argparse.Namespace) -> int:
-    # SIGTERM and SIGHUP unwind like Ctrl-C: what is being removed stays in its marked stage.
-    handlers = {
-        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
-    }
-    try:
-        return _cleanup(args)
-    finally:
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
-
-
 def _cleanup(args: argparse.Namespace) -> int:
     from alphaavatar.host.configs import application_paths, format_failure
     from alphaavatar.host.configs.credentials import load_env_file
-    from alphaavatar.host.tools.cleanup.cleanup import Entry, Survey, cleanup, survey
+    from alphaavatar.host.tools.cleanup.cleanup import cleanup, survey
+    from alphaavatar.host.tools.cleanup.schemas import Entry, Survey
     from alphaavatar.host.tools.setup.environment import SetupError, megabytes
 
     out, errors = Report(), Report(sys.stderr)
@@ -143,6 +132,7 @@ def _cleanup(args: argparse.Namespace) -> int:
         errors.verbatim(format_failure(error))
         errors.write()
         return 2
+
     width = max([len(megabytes(entry.size)) for entry in found.removable] or [0])
     out.write()
     facts = {"Prefix": home_relative(installation.prefix)}
@@ -150,6 +140,7 @@ def _cleanup(args: argparse.Namespace) -> int:
     column = out.column(list(facts))
     for key, value in facts.items():
         out.row(key, value, column=column)
+
     _listed(
         out,
         "Would remove" if args.dry_run else "Removed",
@@ -160,6 +151,7 @@ def _cleanup(args: argparse.Namespace) -> int:
     )
     _listed(out, "Kept", [(relative(entry.path), entry.kept or "") for entry in found.kept])
     out.write()
+
     size = megabytes(found.size)
     if not found.removable:
         out.status("OK", "Nothing to remove")
@@ -172,3 +164,15 @@ def _cleanup(args: argparse.Namespace) -> int:
         out.status("OK", f"Freed {size}")
     out.write()
     return 0
+
+
+def cleanup(args: argparse.Namespace) -> int:
+    # SIGTERM and SIGHUP unwind like Ctrl-C: what is being removed stays in its marked stage.
+    handlers = {
+        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
+    }
+    try:
+        return _cleanup(args)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)

@@ -24,9 +24,15 @@ import pytest
 
 from alphaavatar.host.tools.doctor import samples
 from alphaavatar.host.tools.doctor.enums import ScenarioOutcome
-from alphaavatar.host.tools.doctor.measure import TurnObservation, scenario, summarize
-from alphaavatar.host.tools.doctor.schemas import Metric, ScenarioResult
-from alphaavatar.host.tools.doctor.transport import LogRecord, OutputRecord, SourceTimeline
+from alphaavatar.host.tools.doctor.measure import scenario, summarize
+from alphaavatar.host.tools.doctor.schemas import (
+    LogRecord,
+    Metric,
+    OutputRecord,
+    ScenarioResult,
+    SourceTimeline,
+    TurnObservation,
+)
 
 MS = 1_000_000
 START = 1000  # The frame with the last voiced sample, in ms
@@ -549,7 +555,7 @@ def test_a_request_without_the_turns_input_does_not_pass_and_evidence_keeps_its_
 
 
 def test_frames_context_selected_are_told_apart_from_frames_the_request_carried() -> None:
-    from alphaavatar.host.tools.doctor.transport import Frame
+    from alphaavatar.host.tools.doctor.schemas import Frame
 
     timeline = SourceTimeline(started_ns=1, voiced_end_ns=START * MS, voiced_end_sequence=3)
     timeline.frames = [Frame("screen", n, f"frame-{n}", n * MS, n * MS) for n in (1, 2)]

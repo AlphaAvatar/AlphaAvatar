@@ -21,6 +21,9 @@ from unittest import mock
 
 import pytest
 
+# Imported first, as loading the reference bundle imports them: their import sets variables
+# (Qt's, the library path) the environment guard would otherwise see a test change.
+import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs.credentials import read_stored
 from alphaavatar.host.service.management import configs
 from alphaavatar.host.service.management.operations import ManagementError
@@ -137,3 +140,54 @@ def test_the_scrubber_masks_known_values_and_keeps_the_rest(paths):
         )
     text = scrub(f"key {SECRET} token token-value-1234 path /usr/bin")
     assert SECRET not in text and "token-value-1234" not in text and "/usr/bin" in text
+
+
+def test_a_credential_written_only_in_the_file_is_masked_too(paths):
+    path = paths.configs.profiles_dir / "demo" / "loop.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "init_config:\n  api_key: sk-only-written-here\n  api_key_env: OPENAI_API_KEY\n"
+        "servers:\n  gh:\n    headers:\n      Authorization: Bearer <GITHUB_PAT>\n"
+    )
+    read = configs.read_config(
+        paths, "profiles", "demo/loop", configs.scrubber(paths, {}, patterns=False)
+    )
+    assert "sk-only-written-here" not in read["text"] and read["editable"] is False
+    assert "OPENAI_API_KEY" in read["text"] and "<GITHUB_PAT>" in read["text"]  # Names stay
+
+
+def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
+    path = paths.configs.bundles_dir / "crlf.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"avatar:\r\n  id: crlf\r\n")
+    read = configs.read_config(paths, "bundles", "crlf", str)
+    assert read["revision"] == configs.revision(path.read_bytes()) and "\r\n" in read["text"]
+    assert configs.current_files(paths, {"bundles/crlf": read["revision"]}) == {
+        "bundles/crlf": read["revision"]  # Unchanged: no restart required
+    }
+    saved = configs.write_config(paths, "bundles", "crlf", read["text"], read["revision"])
+    assert (
+        saved["revision"] == read["revision"] and path.read_bytes() == b"avatar:\r\n  id: crlf\r\n"
+    )
+
+
+def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    configs.create_bundle(paths, "demo", "demo")
+    other = paths.configs.profiles_dir / "other" / "voice.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(
+        (paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml").read_bytes()
+    )
+    overrides = ["profiles.voice=other/voice"]
+    files = {}
+    source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
+    load_application(source, overrides, files=files)
+
+    read = configs.files_read(paths, files)
+    assert "profiles/other/voice" in read and "profiles/demo/plugins/foundation/voice" not in read
+    assert read["bundles/demo"] == configs.revision(
+        (paths.configs.bundles_dir / "demo.yaml").read_bytes()
+    )
+    assert configs.snapshot(paths, "demo", overrides) == read  # As a command would read it now

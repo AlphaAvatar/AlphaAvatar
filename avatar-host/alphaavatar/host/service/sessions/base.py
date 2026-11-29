@@ -21,7 +21,7 @@ from alphaavatar.core.lifecycle import LifecycleComponent
 from .schemas import SessionContext, SessionEnd, SessionRequest
 
 if TYPE_CHECKING:
-    from alphaavatar.host.configs.application import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 
@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
 
 class SessionConnection(LifecycleComponent):
+    """One execution's transport connection: its participant context and how it ended."""
+
     @property
     @abstractmethod
     def context(self) -> SessionContext: ...
@@ -38,9 +40,19 @@ class SessionConnection(LifecycleComponent):
 
 
 class SessionBackend(ABC):
+    """A transport's admission of sessions, and the connection and adapters of each one."""
+
     @property
     @abstractmethod
     def ready(self) -> bool: ...
+
+    @abstractmethod
+    def connection(self, request: SessionRequest) -> SessionConnection: ...
+
+    @abstractmethod
+    async def attachment(
+        self, *, connection: SessionConnection, execution: HostExecution, config: ApplicationConfig
+    ) -> SessionAttachment: ...
 
     @abstractmethod
     async def serve(self, manager: ExecutionManager, *, agent_name: str) -> None: ...
@@ -50,11 +62,3 @@ class SessionBackend(ABC):
 
     @abstractmethod
     async def aclose(self) -> None: ...
-
-    @abstractmethod
-    def connection(self, request: SessionRequest) -> SessionConnection: ...
-
-    @abstractmethod
-    async def attachment(
-        self, *, connection: SessionConnection, execution: HostExecution, config: ApplicationConfig
-    ) -> SessionAttachment: ...

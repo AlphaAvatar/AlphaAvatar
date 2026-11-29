@@ -25,13 +25,14 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from .bundles import ConfigReferenceError, format_failure
+from .schemas import Problem
 
 if TYPE_CHECKING:
-    from .bundles import ConfigSource
+    from .schemas import ConfigSource
 
 # Keys and paths as they are shown; any other spelling, which data might hold, is not.
 _KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_:-]{0,63}")
@@ -39,20 +40,6 @@ _PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\[\]-]{0,255}")
 _INDEX = re.compile(r"\[(\d+)\]")  # OmegaConf's a.b[0], as a path says it: a.b.0.
 _PROBE = "__alphaavatar_credential__"  # Where a credential's call is evaluated, beside its header.
 _SET = "set them in the environment or in the .env file ENV_FILE names (default .env)"
-
-
-@dataclass(frozen=True, slots=True)
-class Problem:
-    """One setting at fault: its path, what is wrong, the package that would serve it or the
-    variable it reads, and what fixes it, where known. ``line`` is all of it on one line; a
-    narrow terminal shows the parts apart."""
-
-    line: str
-    location: str
-    problem: str
-    package: str | None = None
-    action: str | None = None
-    variable: str | None = None
 
 
 class ConfigProblems(ConfigReferenceError):
@@ -112,6 +99,7 @@ def missing_variables(error: Exception) -> MissingVariables | None:
     causes = [(row.get("ctx") or {}).get("error") for row in rows]
     if not any(isinstance(cause, MissingVariable) for cause in causes):
         return None
+
     items = []
     for row, cause in zip(rows, causes, strict=True):
         if isinstance(cause, MissingVariable):
@@ -211,11 +199,13 @@ def unresolved(written: Any, error: Exception) -> Exception:
     without a default whose variable holds no value (``_unset``), at its setting, and the setting
     whose interpolation failed where it is another; else the file or an override is not valid."""
     items = _unset(written, ordinary=True, creates=_creates_mcp(written))
+
     key = getattr(error, "full_key", None)
     location = _INDEX.sub(r".\1", key) if isinstance(key, str) else ""
     if _PATH.fullmatch(location) and all(item.location != location for item in items):
         problem = "holds an interpolation that cannot be resolved"
         items.append(Problem(f"{location} {problem}", location, problem))
+
     if any(item.variable is not None for item in items):
         return _missing(items)
     if items:
@@ -232,6 +222,7 @@ def next_step(error: BaseException, source: ConfigSource | None = None) -> str:
         step = f"Set {', '.join(names)} in the environment or in the .env file ENV_FILE names"
         others = any(item.variable is None for item in error.items)
         return f"{step} (default .env)" + (", and fix the other fields" if others else "")
+
     if isinstance(error, MissingCapabilities):
         if offered() is None:
             install = "Install the named packages into this Python environment"
@@ -240,6 +231,7 @@ def next_step(error: BaseException, source: ConfigSource | None = None) -> str:
         else:
             install = "Setup installs for a bundle, not a file: use a bundle for what it installs"
         return install + ", or change the settings that select the rest"
+
     if isinstance(error, ModuleNotFoundError) and error.name:
         return f"Install the package that provides the Python module {error.name!r}"
     return "Fix the reported field or reference, then check again"

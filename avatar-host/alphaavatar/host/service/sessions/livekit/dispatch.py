@@ -18,6 +18,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from livekit import api
@@ -25,12 +26,15 @@ from livekit.protocol import agent, models
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.env.schemas import DeviceId
-from alphaavatar.host.service.execution.manager import ExecutionManager
-from alphaavatar.host.service.execution.schemas import ExecutionReservation, ExecutionView
+from alphaavatar.host.service.execution.enums import ExecutionState
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 from alphaavatar.host.version import __version__
 
-from .config import LiveKitConfig, LiveKitCredentials, websocket_url
+from .livekit_config import LiveKitConfig, LiveKitCredentials, websocket_url
+
+if TYPE_CHECKING:
+    from alphaavatar.host.service.execution.manager import ExecutionManager
+    from alphaavatar.host.service.execution.schemas import ExecutionReservation, ExecutionView
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +66,9 @@ def _fingerprint(job: agent.Job) -> tuple:
 class LiveKitDispatch:
     """Native control adapter; a new registration never claims ownership of old jobs."""
 
+    # The states of the jobs the worker's status reports as its job count.
+    _ACTIVE_STATES = (ExecutionState.STARTING, ExecutionState.RUNNING, ExecutionState.STOPPING)
+
     def __init__(
         self,
         config: LiveKitConfig,
@@ -70,34 +77,47 @@ class LiveKitDispatch:
         *,
         agent_name: str,
     ) -> None:
+        # Its settings and credentials, the execution ledger it borrows, and its Agent name.
         self._config, self._credentials, self._manager = config, credentials, manager
         self._agent_name = agent_name
 
-        self._offers: dict[str, _Offer] = {}
+        # The registration: its control connection, epoch, worker ID and last pong.
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._epoch = 0
         self._registered = False
+        self.worker_id = ""
+        self._last_pong = 0.0
+
+        # Jobs: offers awaiting assignment, those this registration was assigned, statuses sent.
+        self._offers: dict[str, _Offer] = {}
+        self._assigned_jobs: dict[str, ExecutionReservation] = {}
+        self._last_sent: dict[str, tuple[int, str]] = {}
+
+        # The locks that order control messages and status reports.
+        self._send_lock, self._status_lock = asyncio.Lock(), asyncio.Lock()
+
+        # Lifecycle: whether it admits jobs, whether it has closed, its one run and shared close.
         self._accepting = True
         self._closed = asyncio.Event()
-        self._send_lock, self._status_lock = asyncio.Lock(), asyncio.Lock()
-        self._last_sent: dict[str, tuple[int, str]] = {}
-        self._assigned_jobs: dict[str, ExecutionReservation] = {}
-        self._last_pong = 0.0
         self._run_task: asyncio.Task[None] | None = None
         self._close_task: asyncio.Task[None] | None = None
-        self.worker_id = ""
 
     @property
     def ready(self) -> bool:
         return self._registered and self._accepting and not self._closed.is_set()
 
     @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
+
+    @staticmethod
     def _status(view: ExecutionView) -> tuple[int, str]:
-        if view.state in ("reserved", "starting"):
+        if view.state in (ExecutionState.RESERVED, ExecutionState.STARTING):
             return agent.JobStatus.JS_PENDING, ""
-        if view.state in ("running", "stopping"):
+        if view.state in (ExecutionState.RUNNING, ExecutionState.STOPPING):
             return agent.JobStatus.JS_RUNNING, ""
-        if view.state == "success":
+        if view.state == ExecutionState.SUCCESS:
             return agent.JobStatus.JS_SUCCESS, ""
         return agent.JobStatus.JS_FAILED, view.reason or "execution_failed"
 
@@ -222,6 +242,7 @@ class LiveKitDispatch:
         async with self._status_lock:
             if not self._registered or ws is not self._ws:
                 return
+
             views = tuple(
                 view
                 for view in self._manager.snapshot()
@@ -229,6 +250,7 @@ class LiveKitDispatch:
                 and (reservation := self._assigned_jobs.get(view.source_id)) is not None
                 and view.execution_id == reservation.execution_id
             )
+
             for view in views:
                 status = self._status(view)
                 if self._last_sent.get(view.source_id) != status:
@@ -241,6 +263,7 @@ class LiveKitDispatch:
                         ),
                     )
                     self._last_sent[view.source_id] = status
+
             available = self.ready and self._manager.available
             await self._send(
                 ws,
@@ -250,18 +273,17 @@ class LiveKitDispatch:
                         if available
                         else agent.WorkerStatus.WS_FULL,
                         load=self._manager.load if self.ready else 1.0,
-                        job_count=sum(
-                            view.state in ("starting", "running", "stopping") for view in views
-                        ),
+                        job_count=sum(view.state in self._ACTIVE_STATES for view in views),
                     )
                 ),
             )
+
             now = time.monotonic()
             for job_id, offer in tuple(self._offers.items()):
                 if offer.reservation.expires_at <= now:
                     self._offers.pop(job_id, None)
 
-    async def _receive(self, ws: aiohttp.ClientWebSocketResponse, epoch: int) -> None:
+    async def _consume_messages(self, ws: aiohttp.ClientWebSocketResponse, epoch: int) -> None:
         while epoch == self._epoch and not self._closed.is_set():
             frame = await ws.receive()
             if frame.type != aiohttp.WSMsgType.BINARY:
@@ -306,7 +328,7 @@ class LiveKitDispatch:
 
     async def _connected(self, ws: aiohttp.ClientWebSocketResponse, epoch: int) -> None:
         tasks = [
-            asyncio.create_task(self._receive(ws, epoch), name="livekit_dispatch_receive"),
+            asyncio.create_task(self._consume_messages(ws, epoch), name="livekit_dispatch_receive"),
             asyncio.create_task(self._report(ws), name="livekit_dispatch_status"),
             asyncio.create_task(self._ping(ws), name="livekit_dispatch_ping"),
         ]
@@ -334,12 +356,14 @@ class LiveKitDispatch:
         self._assigned_jobs.clear()
         self._last_sent.clear()
         ws, self._ws = self._ws, None
+
         if assigned and not self._closed.is_set():
             logger.warning(
                 "LiveKit control retired epoch=%d assigned_jobs=%d policy=finish_execution",
                 self._epoch,
                 len(assigned),
             )
+
         try:
             # The Host owns stopping and reaping. No migration acknowledgement is assumed.
             await self._manager.control_lost(assigned, reason="dispatch_control_lost")
@@ -419,6 +443,8 @@ class LiveKitDispatch:
                     await wait_for_cleanup(
                         asyncio.create_task(self._retire_control(), name="livekit_control_retire")
                     )
+
+                # Back off before reconnecting; a close ends the wait.
                 try:
                     async with asyncio.timeout(min(2 ** min(retries - 1, 4), 10)):
                         await self._closed.wait()
@@ -430,9 +456,7 @@ class LiveKitDispatch:
             raise RuntimeError("LiveKit dispatch can only run once")
 
         self._run_task = asyncio.create_task(self._run(), name="livekit_dispatch")
-        self._run_task.add_done_callback(
-            lambda task: None if task.cancelled() else task.exception()
-        )
+        self._run_task.add_done_callback(self._observe)
         await asyncio.shield(self._run_task)
 
     async def stop_accepting(self) -> None:
@@ -460,7 +484,5 @@ class LiveKitDispatch:
     async def aclose(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="livekit_dispatch_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

@@ -44,7 +44,8 @@ A package keeps its data types and enums apart from the code that works with the
 - A class that carries data rather than behavior goes in the package's `schemas/` subpackage, one module per topic (`schemas/report.py`, `schemas/session.py`): a dataclass, a `NamedTuple`, a pydantic model of a record or message. A method that only reads or converts its own data, such as `to_dict`, does not change that.
 - An enum (`Enum`, `StrEnum`, `IntEnum`) goes in the package's `enums/` subpackage the same way. A fixed set of states or kinds is an enum, not a `Literal` of strings.
 - Each subpackage's `__init__.py` re-exports its names with `__all__`, and other modules import them from the subpackage: `from .schemas import Report`, `from ..enums import CheckStatus`.
-- A class with behavior and an exception stay in the module that owns them; configuration models stay in the owner's `config.py`.
+- A class with behavior and an exception stay in the module that owns them.
+- Configuration is not a schema: configuration models, and the configuration objects built from them such as `ApplicationConfig`, stay with their owner. A configuration that serves only its own directory, such as a processor's, is that directory's `config.py`. One that other configuration composes, or that has to be told apart from others, is named for what it configures, `<topic>_config.py`: `avatar_config.py` and `runtime_config.py` in `alphaavatar.agents.configs`, `host_config.py` beside the Host application.
 
 `alphaavatar.core.session` and `alphaavatar.host.tools.doctor` are laid out this way.
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from .config import SessionConfig
+from .session_config import SessionConfig
 
 if TYPE_CHECKING:
     from .base import SessionBackend
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 def validate_session_config(config: SessionConfig) -> None:
     if config.backend != "livekit":
         raise ValueError(f"Unsupported RTC backend: {config.backend!r}")
-    from .livekit.config import LiveKitConfig
+    from .livekit.livekit_config import LiveKitConfig
 
     LiveKitConfig.model_validate(config.init_config)
 
@@ -34,7 +34,7 @@ def check_session_credentials(config: SessionConfig, env: Mapping[str, str]) -> 
     """The selected backend's credentials in ``env``, as start would read them: present and
     well formed. Offline: nothing is contacted, and only their names appear in an error."""
     validate_session_config(config)
-    from .livekit.config import LiveKitCredentials
+    from .livekit.livekit_config import LiveKitCredentials
 
     LiveKitCredentials.from_env(env)
 
@@ -42,6 +42,6 @@ def check_session_credentials(config: SessionConfig, env: Mapping[str, str]) -> 
 def create_session_backend(config: SessionConfig) -> SessionBackend:
     validate_session_config(config)
     from .livekit.backend import LiveKitBackend
-    from .livekit.config import LiveKitConfig
+    from .livekit.livekit_config import LiveKitConfig
 
     return LiveKitBackend(LiveKitConfig.model_validate(config.init_config))

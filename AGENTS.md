@@ -442,7 +442,7 @@ Path construction and filesystem mutation have separate owners.
 
 | Concern | Entry |
 | --- | --- |
-| Application home, settings, configuration and shared cache | [Host ApplicationPaths](avatar-host/alphaavatar/host/workspace/application.py). |
+| Application home, settings, configuration and shared cache | [Host ApplicationPaths](avatar-host/alphaavatar/host/workspace/schemas/paths.py). |
 | Avatar workspace, users and session paths | [Agents WorkspacePaths](avatar-agents/alphaavatar/agents/workspace/paths.py). |
 | Explicit application directory preparation | [Host workspace operations](avatar-host/alphaavatar/host/workspace/operations.py). |
 | Explicit Avatar directory preparation | [Agents workspace operations](avatar-agents/alphaavatar/agents/workspace/operations.py). |
@@ -486,7 +486,7 @@ Module/class organization:
 6. Functional areas may use standalone strings such as `"""Input event operations"""`.
 7. Within each area, keep private helpers before public entry points.
 8. Lifecycle implementations before lifecycle entry points, with lifecycle at the end.
-9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models in `config.py`.
+9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models and objects never in `schemas/`: a directory's own in its `config.py`, one composed or told apart from others in a `<topic>_config.py`.
 
 Naming and async ownership:
 

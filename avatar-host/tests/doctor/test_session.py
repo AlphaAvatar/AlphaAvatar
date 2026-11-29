@@ -53,6 +53,7 @@ from alphaavatar.host.tools.doctor import (
     samples,
     session as doctor_session,
 )
+from alphaavatar.host.tools.doctor.schemas import Budget
 
 CARD = samples.VOICE_VISION.prompt
 SUM = samples.VOICE.prompt
@@ -634,7 +635,7 @@ def test_failed_starts_timeouts_and_spent_budgets_keep_their_state_and_are_recla
     assert checks["session.cleanup"]["summary"].startswith("3 owned parts closed")
 
     # A spent budget starts nothing more, and says so rather than failing a runner.
-    spent = doctor_session.Budget(180.0, 60.0, 0.0)
+    spent = Budget(180.0, 60.0, 0.0, 180.0)
     monkeypatch.setattr(doctor_session, "budget", lambda *args: spent)
     _, checks = doctor(capsys, chain, str(path))
     assert checks["models.runners"]["summary"] == (
@@ -650,7 +651,7 @@ async def test_a_step_keeps_the_state_its_wait_ended_in(
     doubles.resolvable(monkeypatch)
     path = configuration(tmp_path)
     config = load_application(path)
-    limits = doctor_session.Budget(1.0, 1.0, 10.0)
+    limits = Budget(1.0, 1.0, 10.0, 180.0)
     run = doctor_session._Run(config, ConfigSource(path), (), asyncio.Event(), limits)
     run.deadline = asyncio.get_running_loop().time() + 10
     started: list[str] = []
@@ -727,7 +728,7 @@ def test_a_diagnostic_process_that_does_not_stop_is_ended_with_its_group(
     # It ignores both the stop and its budget, with a runner whose start never ends.
     chain.spec |= {"deaf": True, "runners": {"voice": ["StuckRunner"]}}
     sockets = {*Path("/tmp").glob("alphaavatar-inference-*")}
-    short = doctor_session.Budget(1.0, 1.0, 2.0, 1.0)
+    short = Budget(1.0, 1.0, 2.0, 1.0)
     monkeypatch.setattr(doctor_session, "budget", lambda *args: short)
     monkeypatch.setattr(doctor_process, "CLOSE_SECONDS", 1.0)
     began = time.monotonic()
@@ -1015,10 +1016,10 @@ def reference_run(tmp_path: Path, statuses) -> tuple[object, frozenset[str]]:
     """The reference bundle's diagnostic run, its runners as ``statuses`` has them: by
     whether each embeds as it starts, as a vector store's does."""
     from alphaavatar.agents.runtime.inference import plan_inference_runners
-    from alphaavatar.host.configs.paths import ApplicationPaths
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.tools.doctor import CheckStatus
     from alphaavatar.host.tools.doctor.schemas.session import RunnerResult
+    from alphaavatar.host.workspace import ApplicationPaths
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "ref", avatar_id="ref")

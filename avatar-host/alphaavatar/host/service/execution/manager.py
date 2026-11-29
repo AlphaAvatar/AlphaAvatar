@@ -18,16 +18,19 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import uuid4
 
 from alphaavatar.core.cleanup import wait_for_cleanup
+from alphaavatar.host.service.processes.enums import ProcessOutcome
 from alphaavatar.host.service.processes.process import ExecutionProcess
 from alphaavatar.host.service.processes.schemas import ProcessResult
 from alphaavatar.host.service.processes.supervisor import ProcessSupervisor
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
-from .policy import ExecutionPolicy
-from .schemas import TERMINAL_STATES, ExecutionReservation, ExecutionState, ExecutionView
+from .enums import TERMINAL_STATES, ExecutionState
+from .execution_config import ExecutionPolicy
+from .schemas import ExecutionReservation, ExecutionView
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +40,7 @@ class _Execution:
     reservation: ExecutionReservation
     done: asyncio.Future[ProcessResult]
 
-    state: ExecutionState = "reserved"
+    state: ExecutionState = ExecutionState.RESERVED
     reason: str = ""
     stop_reason: str = ""
     process: ExecutionProcess | None = None
@@ -56,14 +59,18 @@ class ExecutionManager:
         policy: ExecutionPolicy,
         admission_ready: Callable[[], bool] = lambda: True,
     ) -> None:
+        # What it borrows: the process supervisor, its capacity, policy and admission gate.
         self._supervisor, self._capacity, self._policy = supervisor, capacity, policy
         self._admission_ready = admission_ready
 
+        # The ledger: each execution by its backend and source, and the signal of its changes.
         self._records: dict[tuple[str, str], _Execution] = {}
-        self._draining = False
-        self._close_task: asyncio.Task[None] | None = None
-        self._failure: Exception | None = None
         self.changed = asyncio.Event()
+
+        # Lifecycle: whether it drains, a supervision failure, and its one shared close.
+        self._draining = False
+        self._failure: Exception | None = None
+        self._close_task: asyncio.Task[None] | None = None
 
     @property
     def healthy(self) -> bool:
@@ -88,17 +95,22 @@ class ExecutionManager:
     def load(self) -> float:
         return min(self.active_count / self._capacity, 1.0) if self.available else 1.0
 
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
+
     def _set_state(self, record: _Execution, state: ExecutionState, reason: str = "") -> None:
         record.state, record.reason = state, reason
         self.changed.set()
 
     def _cancel_reservation(self, record: _Execution, reason: str) -> None:
-        self._set_state(record, "cancelled", reason)
+        self._set_state(record, ExecutionState.CANCELLED, reason)
         if not record.done.done():
             record.done.set_result(
                 ProcessResult(
                     execution_id=record.reservation.execution_id,
-                    outcome="failed",
+                    outcome=ProcessOutcome.FAILED,
                     reason=reason,
                     stop_reason=record.stop_reason,
                 )
@@ -107,8 +119,60 @@ class ExecutionManager:
     def _expire(self) -> None:
         now = time.monotonic()
         for record in self._records.values():
-            if record.state == "reserved" and record.reservation.expires_at <= now:
+            if record.state == ExecutionState.RESERVED and record.reservation.expires_at <= now:
                 self._cancel_reservation(record, "reservation_expired")
+
+    async def _launch(self, record: _Execution) -> None:
+        process = record.process
+        assert process is not None
+        result: ProcessResult | None = None
+        try:
+            try:
+                await process.on_start()
+                record.pid = process.pid
+                if record.state != ExecutionState.STOPPING:
+                    self._set_state(record, ExecutionState.RUNNING)
+
+                result = await process.wait()
+            except (asyncio.CancelledError, Exception):
+                await process.on_stop()
+                result = await process.wait()
+        except (asyncio.CancelledError, Exception) as error:
+            self._failure = RuntimeError("Execution process could not be settled")
+            self._failure.__cause__ = error
+        finally:
+            try:
+                await self._supervisor.release(process)
+            except (asyncio.CancelledError, Exception) as error:
+                self._failure = RuntimeError("Execution process could not be reaped")
+                self._failure.__cause__ = error
+                result = None
+
+            if result is None:
+                result = ProcessResult(
+                    execution_id=record.reservation.execution_id,
+                    outcome=ProcessOutcome.UNKNOWN,
+                    reason="execution_outcome_unknown",
+                )
+
+            result = result.model_copy(
+                update={"stop_reason": record.stop_reason or result.stop_reason}
+            )
+            record.stop_reason = result.stop_reason
+            record.pid = process.pid
+            if process.reaped:
+                record.process = None
+            self._set_state(record, ExecutionState(result.outcome), result.reason)
+
+            logger.info(
+                "Execution settled execution_id=%s outcome=%s reason=%s stop_reason=%s",
+                result.execution_id,
+                result.outcome,
+                result.reason,
+                result.stop_reason,
+            )
+            if not record.done.done():
+                record.done.set_result(result)
 
     def reserve(self, *, backend: str, source_id: str) -> ExecutionReservation | None:
         if not backend or not source_id or len(source_id) > 256:
@@ -132,7 +196,11 @@ class ExecutionManager:
 
     def cancel_reservation(self, reservation: ExecutionReservation, reason: str) -> None:
         record = self._records.get((reservation.backend, reservation.source_id))
-        if record is not None and record.reservation == reservation and record.state == "reserved":
+        if (
+            record is not None
+            and record.reservation == reservation
+            and record.state == ExecutionState.RESERVED
+        ):
             self._cancel_reservation(record, reason)
 
     def reservation_valid(self, reservation: ExecutionReservation) -> bool:
@@ -144,7 +212,7 @@ class ExecutionManager:
             and self._admission_ready()
             and record is not None
             and record.reservation == reservation
-            and record.state == "reserved"
+            and record.state == ExecutionState.RESERVED
         )
 
     def assign(self, reservation: ExecutionReservation, request: SessionRequest) -> bool:
@@ -156,7 +224,7 @@ class ExecutionManager:
             or not self._admission_ready()
             or record is None
             or record.reservation != reservation
-            or record.state != "reserved"
+            or record.state != ExecutionState.RESERVED
             or request.backend != reservation.backend
             or request.source_id != reservation.source_id
             or request.attachment_id != reservation.attachment_id
@@ -169,63 +237,12 @@ class ExecutionManager:
             self._cancel_reservation(record, "process_admission_failed")
             return False
 
-        self._set_state(record, "starting")
+        self._set_state(record, ExecutionState.STARTING)
         record.task = asyncio.create_task(
             self._launch(record), name=f"host_execution:{reservation.execution_id}"
         )
-        record.task.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        record.task.add_done_callback(self._observe)
         return True
-
-    async def _launch(self, record: _Execution) -> None:
-        process = record.process
-        assert process is not None
-        result: ProcessResult | None = None
-        try:
-            try:
-                await process.on_start()
-                record.pid = process.pid
-                if record.state != "stopping":
-                    self._set_state(record, "running")
-
-                result = await process.wait()
-            except (asyncio.CancelledError, Exception):
-                await process.on_stop()
-                result = await process.wait()
-        except (asyncio.CancelledError, Exception) as error:
-            self._failure = RuntimeError("Execution process could not be settled")
-            self._failure.__cause__ = error
-        finally:
-            try:
-                await self._supervisor.release(process)
-            except (asyncio.CancelledError, Exception) as error:
-                self._failure = RuntimeError("Execution process could not be reaped")
-                self._failure.__cause__ = error
-                result = None
-
-            if result is None:
-                result = ProcessResult(
-                    execution_id=record.reservation.execution_id,
-                    outcome="unknown",
-                    reason="execution_outcome_unknown",
-                )
-
-            result = result.model_copy(
-                update={"stop_reason": record.stop_reason or result.stop_reason}
-            )
-            record.stop_reason = result.stop_reason
-            record.pid = process.pid
-            if process.reaped:
-                record.process = None
-            self._set_state(record, result.outcome, result.reason)
-            logger.info(
-                "Execution settled execution_id=%s outcome=%s reason=%s stop_reason=%s",
-                result.execution_id,
-                result.outcome,
-                result.reason,
-                result.stop_reason,
-            )
-            if not record.done.done():
-                record.done.set_result(result)
 
     def request_stop(
         self,
@@ -240,15 +257,15 @@ class ExecutionManager:
             record is None
             or record.state in TERMINAL_STATES
             or (reservation is not None and record.reservation != reservation)
-            or record.state == "stopping"
+            or record.state == ExecutionState.STOPPING
         ):
             return
 
         record.stop_reason = reason
-        if record.state == "reserved":
+        if record.state == ExecutionState.RESERVED:
             self._cancel_reservation(record, reason)
             return
-        self._set_state(record, "stopping", reason)
+        self._set_state(record, ExecutionState.STOPPING, reason)
         assert record.process is not None
         record.process.request_stop(reason)
 
@@ -302,7 +319,7 @@ class ExecutionManager:
     def stop_accepting(self) -> None:
         self._draining = True
         for record in self._records.values():
-            if record.state == "reserved":
+            if record.state == ExecutionState.RESERVED:
                 self._cancel_reservation(record, "host_draining")
         self.changed.set()
 
@@ -319,7 +336,5 @@ class ExecutionManager:
     async def aclose(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="execution_manager_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

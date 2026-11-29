@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any
 from alphaavatar.host.workspace import ApplicationPaths
 
 if TYPE_CHECKING:
-    from .bundles import Settings
+    from .schemas import Settings
 
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 FILE = re.compile(r"credentials-[0-9a-f]{16}\.env")
@@ -102,7 +102,8 @@ def read_stored(paths: ApplicationPaths) -> Settings:
     """
     from dotenv import dotenv_values
 
-    from .bundles import ConfigReferenceError, Settings, read_regular, read_settings
+    from .bundles import ConfigReferenceError, read_regular, read_settings
+    from .schemas import Settings
 
     missing: Path | None = None
     for _ in range(16):
@@ -125,9 +126,11 @@ def read_stored(paths: ApplicationPaths) -> Settings:
             return Settings(
                 error=ConfigReferenceError(f"Stored credentials cannot be read: {path}")
             )
+
         stored = dotenv_values(stream=io.StringIO(text), interpolate=False)
         values = {name: value for name, value in stored.items() if value is not None}
         return Settings(settings, values)
+
     changing = ConfigReferenceError(f"Settings in {paths.settings_dir} kept changing while read")
     return Settings(error=changing)
 
@@ -310,7 +313,7 @@ def load_environment(overrides: Sequence[str] = ()) -> Settings:
     return load_credentials(application_paths(overrides), file)
 
 
-def write_credentials(
+def write_credentials_locked(
     paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str] = ()
 ) -> Path:
     """The stored credentials merged with values, without those named in ``remove``, in a new
@@ -324,6 +327,7 @@ def write_credentials(
             raise ValueError(f"Invalid credential {name}")
         if any(character in value for character in "\r\n\x00"):
             raise ValueError(f"{name} holds a line break")
+
     stored = stored_credentials(paths)
     if missing := sorted(set(remove) - set(stored)):
         raise ValueError(f"Not stored, so not removed: {', '.join(missing)}")
@@ -331,6 +335,7 @@ def write_credentials(
         raise ValueError(f"Both stored and removed: {', '.join(both)}")
     stored = {name: value for name, value in stored.items() if name not in set(remove)}
     stored |= dict(values)
+
     text = "".join(f"{name}={_quoted(value)}\n" for name, value in sorted(stored.items()))
     path = paths.settings_dir / f"credentials-{secrets.token_hex(8)}.env"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -345,7 +350,7 @@ def write_credentials(
     return path
 
 
-def prune_credentials(paths: ApplicationPaths) -> None:
+def prune_credentials_locked(paths: ApplicationPaths) -> None:
     """Remove the stored credential files the settings no longer name: replaced ones, and
     those a killed run wrote. Call it under the settings lock."""
     named = credentials_path(paths)

@@ -14,13 +14,14 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
-from .config import ProcessConfig
 from .group import ProcessGroup
 from .process import ExecutionProcess
+from .process_config import ProcessConfig
 
 
 class ProcessSupervisor:
@@ -36,6 +37,11 @@ class ProcessSupervisor:
     @property
     def all_reaped(self) -> bool:
         return all(process.reaped for process in self._processes.values())
+
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
 
     def create(self, execution_id: str, request: SessionRequest) -> ExecutionProcess:
         if self._close_task is not None or execution_id in self._processes:
@@ -78,7 +84,5 @@ class ProcessSupervisor:
     async def aclose(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="process_supervisor_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

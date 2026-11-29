@@ -63,6 +63,7 @@ Avatar configuration:
 management:
   bind: 127.0.0.1        # The network listener's address
   port: 8091             # 0: a free port
+  url: https://host.example:8091  # Where clients reach it, if not its listening address
   tls:                   # PEM files, for clients that reach the Host over a network
     certificate: /path/to/host.crt
     key: /path/to/host.key
@@ -70,7 +71,9 @@ management:
 ```
 
 A `bind` other than loopback needs `tls`: device tokens and credentials cross that network. A TLS
-proxy in front of a loopback bind serves as well. A `start` whose Host cannot open the network
+proxy in front of a loopback bind serves as well. `url` is the address `host pair` and `/v1/host`
+give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
+unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops
 instead.
 
@@ -121,7 +124,7 @@ send `Authorization: Bearer <token>`. A refusal answers
 | `GET /v1/host` | anyone | Who the Host is: ID, API and AlphaAvatar version, URL, TLS, fingerprint, whether pairing is open |
 | `GET /v1/host/status` | manage | The Host, its build, its Avatar and the operations running |
 | `GET /v1/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
-| `POST /v1/avatar/start`, `/v1/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation |
+| `POST /v1/avatar/start`, `/v1/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only |
 | `GET /v1/configs` | manage | Bundles and profiles with their revisions, and the default bundle |
 | `GET`, `PUT /v1/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at |
 | `POST /v1/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
@@ -142,11 +145,19 @@ send `Authorization: Bearer <token>`. A refusal answers
   run, the check's answer or Doctor's report with the revision of each configuration file it read.
   A canceled Doctor keeps the report of what finished. An `Idempotency-Key` header returns the
   same operation for a repeated request. One Avatar start or stop, and one Doctor, at a time.
+- **A configuration** is a bundle by its name or a file by its absolute path: a relative one is
+  refused, as the Host would read it from its own directory. `alphaavatar start` makes a relative
+  path absolute before it asks.
+- **Revisions** are the SHA-256 of a file's bytes, line endings and all. An Avatar's run records
+  the files its load read, as it read them; a check's and Doctor's result records them as they were
+  before and after the command, `files` null and `files_changed` true when they changed
+  meanwhile, as the command may have read either.
 - **Saved is not running.** Saving a file checks only that it is a YAML mapping; whether it is
   valid is the check's answer, and a running Avatar keeps what it loaded until it starts again.
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
-  A file that holds a stored credential's value is shown with it masked and cannot be saved through
+  A file that holds a credential's value (written in it under a key such as `api_key`, or one this
+  Host stores or reads from its environment) is shown with it masked and cannot be saved through
   the API. Doctor's consent to call services (`authorize`) is the person's, given in the App; no
   terminal asks.
 - **A failure** says its stage, as start prints it, and for a configuration that did not load, the

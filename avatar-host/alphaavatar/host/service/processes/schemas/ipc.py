@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
+from ..enums import ProcessMessageKind, ProcessOutcome
+
 IPC_VERSION = 2
 MAX_LAUNCH_BYTES = 4194304
 MAX_MESSAGE_BYTES = 16384
@@ -42,19 +44,9 @@ class ProcessMessage(BaseModel):
 
     version: Literal[2] = IPC_VERSION
     execution_id: str = Field(min_length=1, max_length=256)
-    kind: Literal["hello", "ready", "stop", "result"]
+    kind: ProcessMessageKind
     ticket: str = Field(default="", max_length=256, repr=False)
     pid: int = Field(default=0, strict=True, ge=0)
-    outcome: Literal["", "success", "failed", "unknown"] = ""
+    outcome: ProcessOutcome = ProcessOutcome.NONE
     reason: str = Field(default="", max_length=128, pattern=r"^[a-zA-Z0-9_:.-]*$")
     stop_reason: str = Field(default="", max_length=128, pattern=r"^[a-zA-Z0-9_:.-]*$")
-
-
-class ProcessResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    outcome: Literal["success", "failed", "unknown"]
-    reason: str
-    exit_code: int | None = None
-    stop_reason: str = ""

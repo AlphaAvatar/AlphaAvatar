@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from alphaavatar.agents.runtime import AvatarRuntime, StateRuntime
     from alphaavatar.agents.workspace import SessionPath, WorkspacePaths
     from alphaavatar.core.session import SessionRuntime
-    from alphaavatar.host.configs.application import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.sessions.attachment import SessionAttachment
 
 
@@ -55,9 +55,9 @@ async def create_avatar_runtime(
     try:
         # The same accepted runtime.inference the Host built its pool from.
         inference = InferenceExecutor.from_env(avatar_config.runtime.inference)
+        resources.push_async_callback(inference.close)
 
         # 1.AvatarRuntime
-        resources.push_async_callback(inference.close)
         runtime = AvatarRuntime.create(
             workspace=workspace,
             session=session,
@@ -92,6 +92,8 @@ async def create_avatar_runtime(
         runtime.bind_foundation(foundation)
         resources.pop_all()
         resources.push_async_callback(runtime.aclose)
+
+        # 7.Loop readiness
         await loop.initialize()
         task = asyncio.current_task()
         if task is not None and task.cancelling():
@@ -156,6 +158,7 @@ async def create_execution(config: ApplicationConfig, access: SessionContext) ->
     await wait_for_cleanup(
         asyncio.create_task(asyncio.to_thread(prepare_paths), name="session_paths")
     )
+
     state = StateRuntime(
         interaction_method=InteractionMethod(
             room_type=access.room_type,
@@ -177,6 +180,7 @@ async def create_execution(config: ApplicationConfig, access: SessionContext) ->
             "session_id": session_id,
         },
     )
+
     runtime = await create_avatar_runtime(
         avatar_config=avatar,
         workspace=workspace,
@@ -196,6 +200,7 @@ async def create_execution(config: ApplicationConfig, access: SessionContext) ->
         runtime.participants.bind_device(access.device_id, participant.participant_id)
         engine = AvatarEngine(avatar_config=avatar, runtime=runtime)
         resources.push_async_callback(engine.on_stop)
+
         diagnostics = None
         if config.host.log.events:
             from alphaavatar.host.log.timeline import CoreEventTrace

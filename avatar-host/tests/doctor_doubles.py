@@ -545,6 +545,7 @@ def child(*args: object) -> None:
 def install(spec: dict, files: Path) -> None:
     """The stand-ins, resolved where the configuration names its plugins and runners."""
     from alphaavatar.host.tools.doctor import samples, session
+    from alphaavatar.host.tools.doctor.schemas import Budget
 
     llm = ScriptedLLM(files, **spec.get("llm", {}))
     stt = ScriptedSTT(list(spec.get("stt", ())), files, chatty=spec.get("stdout", False))
@@ -621,7 +622,7 @@ def install(spec: dict, files: Path) -> None:
 
         async def deaf(*args: object, limits: object, stop: object, **kwargs: object):
             print("stand-in session ignoring its stop", file=sys.stderr, flush=True)
-            endless = session.Budget(3600.0, 3600.0, 3600.0, 3600.0)
+            endless = Budget(3600.0, 3600.0, 3600.0, 3600.0)
             return await diagnose(*args, limits=endless, stop=asyncio.Event(), **kwargs)
 
         session.diagnose_session = deaf

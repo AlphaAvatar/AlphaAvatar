@@ -32,7 +32,8 @@ from upgrade_samples import stopped_rmtree
 
 from alphaavatar.host.tools.setup import environment
 from alphaavatar.host.tools.setup.environment import Installation, SetupError, Sources, install
-from alphaavatar.host.tools.setup.plan import Artifact, Plan, PlanError, plan_install
+from alphaavatar.host.tools.setup.plan import PlanError, plan_install
+from alphaavatar.host.tools.setup.schemas import Artifact, Plan
 
 CATALOG = {
     "format": 1,

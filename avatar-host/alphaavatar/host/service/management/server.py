@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,7 @@ _STATUS = {
     "exists": 409,
     "revision_conflict": 409,
     "avatar_running": 409,
+    "avatar_changed": 409,
     "avatar_not_running": 409,
     "operation_in_progress": 409,
     "operation_ended": 409,
@@ -94,6 +96,19 @@ def _string(body: dict[str, Any], key: str, *, required: bool = True) -> str | N
     if not isinstance(value, str) or not value:
         raise ManagementError("invalid_request", f"{key} is a non-empty string")
     return value
+
+
+def _target(body: dict[str, Any]) -> str | None:
+    """A configuration: a bundle by its name, or a file by its absolute path. A relative one
+    would be read from the Host's working directory, not the caller's."""
+    from alphaavatar.host.configs.bundles import is_file_argument
+
+    target = _string(body, "target", required=False)
+    if target is not None and is_file_argument(target) and not os.path.isabs(target):
+        raise ManagementError(
+            "invalid_request", "A configuration file is named by its absolute path"
+        )
+    return target
 
 
 def _overrides(body: dict[str, Any]) -> list[str]:
@@ -227,13 +242,14 @@ class ManagementAPI:
 
     async def _start_avatar(self, request: web.Request) -> web.Response:
         body = await _body(request)
-        target, overrides = _string(body, "target", required=False), _overrides(body)
+        target, overrides = _target(body), _overrides(body)
         key = request.headers.get("Idempotency-Key")
         return _accepted(self._service.avatar.start(target, overrides, key=key))
 
     async def _stop_avatar(self, request: web.Request) -> web.Response:
+        run_id = _string(await _body(request), "run", required=False)  # Only that run, if given
         key = request.headers.get("Idempotency-Key")
-        return _accepted(self._service.avatar.stop(key=key))
+        return _accepted(self._service.avatar.stop(run_id=run_id, key=key))
 
     """Configuration"""
 
@@ -272,7 +288,7 @@ class ManagementAPI:
 
     async def _check(self, request: web.Request) -> web.Response:
         body = await _body(request)
-        target, overrides = _string(body, "target", required=False), _overrides(body)
+        target, overrides = _target(body), _overrides(body)
         key = request.headers.get("Idempotency-Key")
         return _accepted(self._service.check_config(target, overrides, key=key))
 
@@ -308,7 +324,7 @@ class ManagementAPI:
 
     async def _doctor(self, request: web.Request) -> web.Response:
         body = await _body(request)
-        target, overrides = _string(body, "target", required=False), _overrides(body)
+        target, overrides = _target(body), _overrides(body)
         metrics, authorize = body.get("metrics", True), body.get("authorize", False)
         rounds = body.get("rounds", 5)
         if not isinstance(metrics, bool) or not isinstance(authorize, bool):
@@ -324,7 +340,7 @@ class ManagementAPI:
     """Pairing"""
 
     async def _new_code(self, request: web.Request) -> web.Response:
-        code, generated = self._service.devices.new_code()
+        code, generated = await self._service.devices.new_code()
         identity = self._service.identity()
         return web.json_response(
             {

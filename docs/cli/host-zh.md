@@ -52,13 +52,14 @@ alphaavatar stop
 management:
   bind: 127.0.0.1        # 网络监听的地址
   port: 8091             # 0：任意空闲端口
+  url: https://host.example:8091  # 客户端访问它的地址，与监听地址不同时设置
   tls:                   # PEM 文件，供通过网络访问 Host 的客户端使用
     certificate: /path/to/host.crt
     key: /path/to/host.key
   origins: []            # 允许浏览器从哪些 Web App 来源调用 API
 ```
 
-`bind` 不是回环地址时必须设置 `tls`：设备令牌和凭据会经过那个网络。也可以绑定回环地址，在前面放一个 TLS 代理。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
+`bind` 不是回环地址时必须设置 `tls`：设备令牌和凭据会经过那个网络。也可以绑定回环地址，在前面放一个 TLS 代理。`url` 是 `host pair` 和 `/v1/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
 
 ## `host status`、`host stop` 和 `stop`
 
@@ -94,7 +95,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET /v1/host` | 任何人 | 这是哪个 Host：ID、API 与 AlphaAvatar 版本、URL、TLS、指纹、是否开放配对 |
 | `GET /v1/host/status` | manage | Host、它的构建、它的 Avatar，以及正在运行的操作 |
 | `GET /v1/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
-| `POST /v1/avatar/start`、`/v1/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作 |
+| `POST /v1/avatar/start`、`/v1/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
 | `GET /v1/configs` | manage | bundle 和 profile 及其版本号，以及默认 bundle |
 | `GET`、`PUT /v1/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存 |
 | `POST /v1/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
@@ -114,6 +115,8 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
   - `phase` 说明进行到哪一步。`result` 里是这次运行的信息、检查结果或 Doctor 报告，并附上读取的每个配置文件的版本号。被取消的 Doctor 会保留已完成部分的报告。
   - 带 `Idempotency-Key` 请求头重复提交时，返回同一个操作。
   - Avatar 的启动或停止同一时间只能有一个，Doctor 也是。
+- **配置**用 bundle 名称，或用绝对路径指定文件：相对路径会被拒绝，因为 Host 会从它自己的工作目录读取。`alphaavatar start` 在发出请求前会把相对路径转为绝对路径。
+- **版本号**是文件原始字节（包括换行符）的 SHA-256。Avatar 的运行记录它加载时实际读取的文件；检查和 Doctor 的结果记录命令运行前后的文件，运行期间文件有变化时 `files` 为 null、`files_changed` 为 true，因为无法确定命令读到的是哪个版本。
 - **已保存不等于正在运行。** 保存文件只检查它是不是 YAML 映射；是否有效以检查的结果为准，正在运行的 Avatar 会一直使用它加载时的内容，直到再次启动。
-- **凭据**从不在响应中返回：只给出名称、值的来源（`environment`、`env_file` 或 `stored`，按加载时的读取顺序），以及已存凭据的修改时间。含有某个已存凭据值的文件，显示时该值会被遮蔽，且不能通过 API 保存。Doctor 调用外部服务需要的同意（`authorize`）由用户在 App 中给出；这里不会有终端提问。
+- **凭据**从不在响应中返回：只给出名称、值的来源（`environment`、`env_file` 或 `stored`，按加载时的读取顺序），以及已存凭据的修改时间。含有凭据值的文件（直接写在 `api_key` 这类键下，或是 Host 已存、从环境中读取的凭据），显示时该值会被遮蔽，且不能通过 API 保存。Doctor 调用外部服务需要的同意（`authorize`）由用户在 App 中给出；这里不会有终端提问。
 - **失败**会给出它的阶段（与 start 打印的一致）；对于未能加载的配置，还会给出出错的设置项和下一步，与 `config check --json` 相同。

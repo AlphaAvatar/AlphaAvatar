@@ -25,19 +25,21 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
 from alphaavatar.agents.runtime.plugin import plugin_requirement
 from alphaavatar.agents.utils.env_utils import server_key
 from alphaavatar.agents.utils.vdb.config import vdb_requirement
 
+from .enums import VectorStore
+from .schemas import Credential, Part, Shown
+
 if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.configs.template import Change
-    from alphaavatar.host.service.application.config import HostConfig
+    from alphaavatar.host.configs.schemas import Change
+    from alphaavatar.host.service.application.host_config import HostConfig
 
-VectorStore = Literal["lancedb", "qdrant"]
 OPENAI_KEY = "OPENAI_API_KEY"
 GOOGLE_KEY = "GOOGLE_API_KEY"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -293,7 +295,7 @@ class Selection:
     vision: bool = True  # Camera frames reach the loop's model.
     local_models: bool = True  # Turn taking, addressing, face and speaker models on-device.
     env_memory: bool = True  # Memories drawn from the session's audio and video, by Gemini.
-    vector_store: VectorStore = "lancedb"  # Memory and persona vectors: workspace or Qdrant.
+    vector_store: VectorStore = VectorStore.LANCEDB  # Memory and persona vectors.
     loop: Model = REFERENCE["loop"]
     conversation: Model = REFERENCE["conversation"]
     tool: Model = REFERENCE["tool"]
@@ -331,14 +333,6 @@ class Selection:
         return {p: getattr(self, p) for p in parts if p != "environment" or self.env_memory}
 
 
-@dataclass(frozen=True, slots=True)
-class Credential:
-    name: str
-    purpose: str
-    secret: bool = True
-    required: bool = True
-
-
 def requirements(selection: Selection) -> tuple[str, ...]:
     """The packages the selection's capabilities need, as PEP 508 requirements."""
     host = "alpha-avatar-host[livekit]"  # Sessions reach devices through LiveKit.
@@ -366,6 +360,41 @@ def requirements(selection: Selection) -> tuple[str, ...]:
     if selection.local_models:
         needed.append(plugin_requirement("persona", "face"))
     return tuple(sorted(needed))
+
+
+def _on(settings: Any, *path: str) -> bool:
+    for key in path:
+        settings = settings.get(key, {}) if isinstance(settings, dict) else {}
+    return not isinstance(settings, dict) or settings.get("enabled", True) is not False
+
+
+def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
+    """Each provider task in a plugin's settings, as start finds them: its kind, its backend
+    and where it is; a part switched off has none.
+
+    A task is a mapping with a model name, as ``ProviderTaskConfig`` requires it; what it
+    leaves out, its kind and backend, takes that schema's defaults. Other settings name a
+    model by ``name``, never by a string ``model``.
+    """
+    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+
+    if isinstance(value, dict):
+        if value.get("enabled") is False:
+            return
+        if isinstance(value.get("model"), str):
+            fields = ProviderTaskConfig.model_fields
+            kind = value.get("kind", fields["kind"].default)
+            yield (
+                str(getattr(kind, "value", kind)),
+                str(value.get("backend", fields["backend"].default)),
+                location,
+            )
+            return
+        for key, item in value.items():
+            yield from _tasks(item, f"{location}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _tasks(item, f"{location}.{index}")
 
 
 def bundle_requirements(
@@ -405,6 +434,7 @@ def bundle_requirements(
             install(
                 at, AvatarModule.PROVIDER_LLM if llm else AvatarModule.PROVIDER_EMBEDDING, backend
             )
+
     stores = {
         "memory.plugin": avatar.memory.vdb_config,
         "persona.plugin": avatar.persona.vdb_config,
@@ -418,6 +448,7 @@ def bundle_requirements(
         )
         for module, backend in vdb_embeddings():
             install(f"{location} (embeddings)", AvatarModule(module), backend)
+
     if selected.get("router.plugin", (None, None))[1] == "default":
         router = avatar.router.init_config
         if _on(router, "addressing", "semantic") and avatar.voice.stt.plugin is not None:
@@ -428,60 +459,26 @@ def bundle_requirements(
             needs.setdefault(
                 plugin_requirement("router", "turn-taking"), "router.init_config.turn_taking"
             )
+
     if selected.get("persona.plugin", (None, None))[1] == "default":
         persona = avatar.persona.init_config
         for part in ("speaker", "face"):
             if _on(persona, part):
                 needs.setdefault(plugin_requirement("persona", part), f"persona.init_config.{part}")
+
     return needs, tuple(unserved)
-
-
-def _on(settings: Any, *path: str) -> bool:
-    for key in path:
-        settings = settings.get(key, {}) if isinstance(settings, dict) else {}
-    return not isinstance(settings, dict) or settings.get("enabled", True) is not False
-
-
-def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
-    """Each provider task in a plugin's settings, as start finds them: its kind, its backend
-    and where it is; a part switched off has none.
-
-    A task is a mapping with a model name, as ``ProviderTaskConfig`` requires it; what it
-    leaves out, its kind and backend, takes that schema's defaults. Other settings name a
-    model by ``name``, never by a string ``model``.
-    """
-    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-
-    if isinstance(value, dict):
-        if value.get("enabled") is False:
-            return
-        if isinstance(value.get("model"), str):
-            fields = ProviderTaskConfig.model_fields
-            kind = value.get("kind", fields["kind"].default)
-            yield (
-                str(getattr(kind, "value", kind)),
-                str(value.get("backend", fields["backend"].default)),
-                location,
-            )
-            return
-        for key, item in value.items():
-            yield from _tasks(item, f"{location}.{key}")
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            yield from _tasks(item, f"{location}.{index}")
 
 
 def requirements_offered() -> frozenset[str]:
     """Every requirement some selection installs. Each provider a part takes is served by the
     same packages; its switches and vector store choose them."""
-    stores: tuple[VectorStore, ...] = ("lancedb", "qdrant")
     switches = (True, False)
     return frozenset(
         needed
         for voice in switches
         for vision in switches
         for local in switches
-        for store in stores
+        for store in VectorStore
         for needed in requirements(
             Selection(voice=voice, vision=vision, local_models=local, vector_store=store)
         )
@@ -507,6 +504,7 @@ def credentials(selection: Selection) -> tuple[Credential, ...]:
     parts: dict[str, Model | Transcription | Synthesis] = dict(selection.models())
     if speech := selection.speech():
         parts |= dict(zip(("transcription", "synthesis"), speech, strict=True))
+
     readers: dict[str, list[str]] = {}
     servers: dict[str, str] = {}
     owners: dict[str, str] = {}
@@ -515,6 +513,7 @@ def credentials(selection: Selection) -> tuple[Credential, ...]:
         if chosen.server is not None:
             servers[chosen.key] = chosen.server
         owners[chosen.key] = chosen.provider
+
     found = []
     for name, users in readers.items():
         what = ", ".join(users)
@@ -524,16 +523,18 @@ def credentials(selection: Selection) -> tuple[Credential, ...]:
             )
         else:
             found.append(Credential(name, f"{what}, from {NAMES[owners[name]]}"))
+
     found += [
         Credential("LIVEKIT_URL", "the LiveKit server sessions use", secret=False),
         Credential("LIVEKIT_API_KEY", "LiveKit"),
         Credential("LIVEKIT_API_SECRET", "LiveKit"),
     ]
-    if selection.vector_store == "qdrant":
+    if selection.vector_store == VectorStore.QDRANT:
         found += [
             Credential("QDRANT_URL", "your Qdrant server", secret=False),
             Credential("QDRANT_API_KEY", "your Qdrant server, if it asks for one", required=False),
         ]
+
     return tuple(found)
 
 
@@ -590,40 +591,6 @@ PROCESSORS = {
         "persona", "profiler", True, "profile_delta_task", "persona.profile_delta"
     ),
 }
-
-
-@dataclass(frozen=True, slots=True)
-class Part:
-    """A part as setup shows it: who runs it (its provider, or for speech its
-    implementation), its model and where a server of one's own is (``public_address``);
-    whether it runs, and why its model is not told where its settings do not tell it."""
-
-    provider: str | None
-    model: str | None
-    server: str | None = None
-    on: bool | None = True  # None: whether it runs is not told either.
-    unknown: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Shown:
-    """What a bundle runs with, as shown before installing: a new bundle's selection, or an
-    existing bundle's settings, in the same terms."""
-
-    voice: bool
-    vision: bool
-    local_models: bool
-    env_memory: bool | None  # None: not told, as its row in ``models`` says why.
-    models: dict[str, Part]  # Each part with a model of its own, by its name in ``LABELS``.
-    embeddings: tuple[tuple[Part, tuple[str, ...]], ...]  # Each embedding, and its stores.
-    transcription: Part | None  # None: no speech in.
-    synthesis: Part | None
-    speaker: str | None  # The voice; None, the model's own.
-    speed: float | None
-    instructions: bool  # Whether the speech model reads instructions.
-    # By store: its backend, and where it is (a directory, a server; None, the workspace's).
-    vectors: dict[str, tuple[str, str | None]]
-    tools: tuple[str, ...]  # Each tool on, described.
 
 
 def shown(selection: Selection) -> Shown:
@@ -761,7 +728,7 @@ def bundle_shown(avatar: Any, needs: Mapping[str, str]) -> Shown:
 def _changes(selection: Selection) -> dict[str, list[Change]]:
     """Each setting of the default profiles the selection changes, by profile."""
     from alphaavatar.agents.configs.plugins.foundation.voice_config import TTSConfig
-    from alphaavatar.host.configs.template import Change
+    from alphaavatar.host.configs.schemas import Change
 
     found: dict[str, list[Change]] = {}
 
@@ -839,7 +806,7 @@ def _changes(selection: Selection) -> dict[str, list[Change]]:
             put("voice", part, "api_key_env", value=chosen.key)
 
     for section in ("memory", "persona"):
-        if selection.vector_store == "qdrant":
+        if selection.vector_store == VectorStore.QDRANT:
             # Resolved from the environment, or the stored credentials, when the bundle loads.
             put(
                 section,

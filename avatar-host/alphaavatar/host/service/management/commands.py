@@ -33,6 +33,8 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from alphaavatar.core.cleanup import wait_for_cleanup
+
 from .operations import ManagementError, Progress
 from .schemas import Finished
 
@@ -94,7 +96,8 @@ async def run_command(
 ) -> Finished:
     """Run ``arguments`` (``command``) to its end. Canceled, it stops the command and returns
     what the command said by then, ``canceled`` set, rather than raising: a diagnosis keeps what
-    it finished. The command prints JSON or nothing."""
+    it finished. Canceled again meanwhile, it raises, once the command is reaped. The command
+    prints JSON or nothing."""
     process = await asyncio.create_subprocess_exec(
         *arguments,
         stdin=asyncio.subprocess.DEVNULL,
@@ -111,6 +114,13 @@ async def run_command(
     reading = asyncio.gather(
         process.stdout.read(MAX_OUTPUT), _read_log(process.stderr, lines, scrub)
     )
+
+    async def stopped() -> tuple[bytes, None]:
+        await _stop(process, grace)
+        return await reading
+
+    # Stopping and reaping the command run in a task of their own, which a second cancellation
+    # (the Host closing as a canceled command stops) waits for rather than interrupts.
     canceled = False
     try:
         output, _ = await asyncio.shield(reading)
@@ -119,10 +129,9 @@ async def run_command(
         canceled = True
         if progress is not None:
             progress.phase("stopping")
-        await _stop(process, grace)
-        output, _ = await reading
+        output, _ = await wait_for_cleanup(asyncio.create_task(stopped()))
     except BaseException:
-        await _stop(process, grace)
+        await wait_for_cleanup(asyncio.create_task(stopped()))
         raise
 
     text = output.decode("utf-8", errors="replace") if output else ""

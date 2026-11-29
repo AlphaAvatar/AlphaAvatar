@@ -19,7 +19,9 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from alphaavatar.host.configs.bundles import ConfigSource
+from alphaavatar.host.configs.schemas import ConfigSource
+from alphaavatar.host.service.management.configs import revision
+from alphaavatar.host.service.management.schemas import LoadedAvatar
 from alphaavatar.host.workspace import ApplicationPaths
 
 
@@ -51,8 +53,9 @@ class StandIn:
             self.ready, self.closed = False, True
 
 
-def configured(paths: ApplicationPaths, bundle: str = "demo"):
-    """A load as start's, of a bundle written in ``paths``: a config with what a run reads."""
+def configured(paths: ApplicationPaths, bundle: str = "demo") -> LoadedAvatar:
+    """A load as start's, of a bundle written in ``paths``: a config with what a run reads,
+    and the bundle's revision as read."""
     path = paths.configs.bundles_dir / f"{bundle}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
@@ -63,4 +66,5 @@ def configured(paths: ApplicationPaths, bundle: str = "demo"):
         host=SimpleNamespace(log=None),
         workspace=SimpleNamespace(root=paths.avatars_dir / "demo"),
     )
-    return config, ConfigSource(path, bundle, home=paths.root)
+    files = {f"bundles/{bundle}": revision(path.read_bytes())}
+    return LoadedAvatar(config, ConfigSource(path, bundle, home=paths.root), files)

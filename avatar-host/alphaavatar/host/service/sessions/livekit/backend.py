@@ -20,16 +20,18 @@ from uuid import uuid4
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.lifecycle import LifecycleComponent
+from alphaavatar.host.service.execution.enums import ExecutionState
+from alphaavatar.host.service.processes.enums import ProcessOutcome
 from alphaavatar.host.service.sessions.attachment import SessionAttachment
 from alphaavatar.host.service.sessions.base import SessionBackend, SessionConnection
 from alphaavatar.host.service.sessions.mode import resolve_session_mode, resolve_session_type
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
-from .config import LiveKitConfig, LiveKitCredentials
 from .connection import LiveKitConnection
+from .livekit_config import LiveKitConfig, LiveKitCredentials
 
 if TYPE_CHECKING:
-    from alphaavatar.host.configs.application import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 
@@ -37,6 +39,8 @@ if TYPE_CHECKING:
 
 
 class LiveKitBackend(SessionBackend):
+    """LiveKit sessions, by dispatch or in one direct room; executions stay with the manager."""
+
     def __init__(self, config: LiveKitConfig) -> None:
         self._config = config
 
@@ -53,7 +57,7 @@ class LiveKitBackend(SessionBackend):
             return self._dispatch.ready
 
         return self._manager is not None and any(
-            item.state == "running" for item in self._manager.snapshot()
+            item.state == ExecutionState.RUNNING for item in self._manager.snapshot()
         )
 
     def connection(self, request: SessionRequest) -> SessionConnection:
@@ -64,66 +68,6 @@ class LiveKitBackend(SessionBackend):
             raise ValueError("Session request selected a different backend")
 
         return LiveKitConnection(request, self._config)
-
-    async def serve(self, manager: ExecutionManager, *, agent_name: str) -> None:
-        if self._closed or self._manager is not None:
-            raise RuntimeError("LiveKit backend can only serve once")
-
-        self._manager = manager
-        credentials = self._credentials
-        if self._config.connection_mode == "dispatch":
-            from .dispatch import LiveKitDispatch
-
-            self._dispatch = LiveKitDispatch(
-                self._config, credentials, manager, agent_name=agent_name
-            )
-            await self._dispatch.run()
-            return
-
-        from livekit import api
-
-        source_id = uuid4().hex
-        reservation = manager.reserve(backend="livekit", source_id=source_id)
-        if reservation is None:
-            raise RuntimeError("Direct execution was not admitted")
-
-        agent_device_id = f"alphaavatar-{reservation.execution_id}"
-        token = (
-            api.AccessToken(credentials.api_key, credentials.api_secret)
-            .with_identity(agent_device_id)
-            .with_name(agent_name)
-            .with_kind("agent")
-            .with_grants(api.VideoGrants(room_join=True, room=self._config.room_name, agent=True))
-            .to_jwt()
-        )
-        request = SessionRequest(
-            attachment_id=reservation.attachment_id,
-            backend="livekit",
-            source_id=source_id,
-            connection={
-                "url": credentials.url,
-                "token": token,
-                "room_name": self._config.room_name,
-                "agent_device_id": agent_device_id,
-                "device_id": self._config.device_id,
-            },
-        )
-        if not manager.assign(reservation, request):
-            raise RuntimeError("Direct execution reservation expired")
-
-        result = await manager.wait(reservation)
-        if result.outcome != "success":
-            raise RuntimeError(f"Direct execution ended: {result.reason}")
-
-    async def stop_accepting(self) -> None:
-        self._closed = True
-        if self._dispatch is not None:
-            await self._dispatch.stop_accepting()
-
-    async def aclose(self) -> None:
-        self._closed = True
-        if self._dispatch is not None:
-            await self._dispatch.aclose()
 
     async def attachment(
         self, *, connection: SessionConnection, execution: HostExecution, config: ApplicationConfig
@@ -191,6 +135,7 @@ class LiveKitBackend(SessionBackend):
                     )
                 )
             ]
+
             audio_output = None
             if mode.audio_output_enabled:
                 assert tts is not None
@@ -244,6 +189,7 @@ class LiveKitBackend(SessionBackend):
                         )
                     )
                 )
+
             if mode.video_input_enabled and avatar.vision.enabled:
                 inputs.append(
                     own(
@@ -306,3 +252,65 @@ class LiveKitBackend(SessionBackend):
             except BaseException as cleanup:
                 raise original from cleanup
             raise
+
+    async def serve(self, manager: ExecutionManager, *, agent_name: str) -> None:
+        if self._closed or self._manager is not None:
+            raise RuntimeError("LiveKit backend can only serve once")
+
+        self._manager = manager
+        credentials = self._credentials
+
+        if self._config.connection_mode == "dispatch":
+            from .dispatch import LiveKitDispatch
+
+            self._dispatch = LiveKitDispatch(
+                self._config, credentials, manager, agent_name=agent_name
+            )
+            await self._dispatch.run()
+            return
+
+        from livekit import api
+
+        source_id = uuid4().hex
+        reservation = manager.reserve(backend="livekit", source_id=source_id)
+        if reservation is None:
+            raise RuntimeError("Direct execution was not admitted")
+
+        agent_device_id = f"alphaavatar-{reservation.execution_id}"
+        token = (
+            api.AccessToken(credentials.api_key, credentials.api_secret)
+            .with_identity(agent_device_id)
+            .with_name(agent_name)
+            .with_kind("agent")
+            .with_grants(api.VideoGrants(room_join=True, room=self._config.room_name, agent=True))
+            .to_jwt()
+        )
+
+        request = SessionRequest(
+            attachment_id=reservation.attachment_id,
+            backend="livekit",
+            source_id=source_id,
+            connection={
+                "url": credentials.url,
+                "token": token,
+                "room_name": self._config.room_name,
+                "agent_device_id": agent_device_id,
+                "device_id": self._config.device_id,
+            },
+        )
+        if not manager.assign(reservation, request):
+            raise RuntimeError("Direct execution reservation expired")
+
+        result = await manager.wait(reservation)
+        if result.outcome != ProcessOutcome.SUCCESS:
+            raise RuntimeError(f"Direct execution ended: {result.reason}")
+
+    async def stop_accepting(self) -> None:
+        self._closed = True
+        if self._dispatch is not None:
+            await self._dispatch.stop_accepting()
+
+    async def aclose(self) -> None:
+        self._closed = True
+        if self._dispatch is not None:
+            await self._dispatch.aclose()

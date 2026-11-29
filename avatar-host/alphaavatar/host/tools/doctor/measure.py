@@ -38,14 +38,29 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from . import samples
-from .enums import ScenarioOutcome
-from .samples import Task
-from .schemas import Evidence, FigureSummary, Metric, ScenarioResult, ScenarioSummary
-from .transport import LogRecord, OutputRecord, SourceTimeline
+from .enums import (
+    EvidenceSource,
+    FrameKind,
+    OutputTerminal,
+    ScenarioOutcome,
+    SentenceContent,
+    SentenceCoverage,
+    SentenceLoss,
+    TurnEnd,
+)
+from .schemas import (
+    Evidence,
+    FigureSummary,
+    LogRecord,
+    Metric,
+    OutputRecord,
+    ScenarioResult,
+    ScenarioSummary,
+    TurnObservation,
+)
 
 _EXCERPT = 200
 _EVIDENCE = 64
@@ -67,9 +82,16 @@ _TERMINAL = frozenset(
         "output.audio_frame_last",
     )
 )
-_UNFINISHED = {"timeout": "timed_out", "interrupted": "interrupted"}
+_UNFINISHED = {
+    TurnEnd.TIMEOUT: OutputTerminal.TIMED_OUT,
+    TurnEnd.INTERRUPTED: OutputTerminal.INTERRUPTED,
+}
 # Where a sentence that is not in the transcript was lost, as the stage the scenario stopped at.
-_LOST_AT = {"vad": "vad.closed", "stt": "stt.final", "turn": "turn.committed"}
+_LOST_AT = {
+    SentenceLoss.VAD: "vad.closed",
+    SentenceLoss.STT: "stt.final",
+    SentenceLoss.TURN: "turn.committed",
+}
 _COVERED = 0.95  # Of a sentence's sound in speech segments: less leaves part of it out.
 # Why Doctor ends the outputs of a turn that did not end on its own.
 TURN_ENDED = "doctor_turn_ended"
@@ -91,29 +113,22 @@ NODES = (
 )
 STAGES = (("input", "Input", 0, 2), ("context", "Context", 2, 6), ("output", "Output", 6, 10))
 _LABELS = dict(NODES)
-
-
-@dataclass(slots=True)
-class TurnObservation:
-    task: Task
-    configuration: str
-    session_id: str
-    start_ns: int | None  # The response start; None when the input never went in
-    timeline: SourceTimeline
-    turn_id: str | None  # The Turn this input started, found by its cutoff
-    records: list[OutputRecord]
-    logs: list[LogRecord]
-    trace: list[dict[str, Any]]
-    identity: Callable[[str], str]
-    ended: str | None = None  # timeout, interrupted or session_failed, when not finished
-    dropped: int = 0  # Output events the sink lost
-    queues: dict[str, Any] = field(default_factory=dict)
-    round: int = 1  # 1 for the first turn after its runtime started, then 2, 3, ...
-
-
 # The 95th percentile is given from this many samples on: with fewer, it is one of the
 # largest two values, which the range already shows.
 P95_SAMPLES = 20
+
+
+def _observed(measured: list[tuple[ScenarioResult, Metric]]) -> tuple[float | None, list[float]]:
+    """Round 1's value, and the later rounds' sorted: merged values left out."""
+    kept = [(r.round, m.value) for r, m in measured if m.value is not None and not m.merged]
+    return next((v for at, v in kept if at == 1), None), sorted(v for at, v in kept if at != 1)
+
+
+def _p95(values: list[float]) -> float | None:
+    """The nearest-rank 95th percentile, from ``P95_SAMPLES`` sorted samples on."""
+    if len(values) < P95_SAMPLES:
+        return None
+    return values[max(0, -(-95 * len(values) // 100) - 1)]
 
 
 def summarize(results: list[ScenarioResult]) -> tuple[ScenarioSummary, ...]:
@@ -131,10 +146,12 @@ def summarize(results: list[ScenarioResult]) -> tuple[ScenarioSummary, ...]:
             if r.outcome != ScenarioOutcome.PASSED:
                 stage = r.blocked_stage or r.outcome.value
                 stopped[stage] = stopped.get(stage, 0) + 1
+
         figures: dict[str, list[tuple[ScenarioResult, Metric]]] = {}
         for r in rounds:
             for metric in (*r.metrics, *r.segments):
                 figures.setdefault(metric.name, []).append((r, metric))
+
         summaries = []
         for figure, measured in figures.items():
             passed = [(r, m) for r, m in measured if r.outcome == ScenarioOutcome.PASSED]
@@ -160,6 +177,7 @@ def summarize(results: list[ScenarioResult]) -> tuple[ScenarioSummary, ...]:
                     sum(bool(m.merged) for _, m in measured),
                 )
             )
+
         passed = sum(r.outcome == ScenarioOutcome.PASSED for r in rounds)
         sample = next((r.sample for r in rounds if r.sample), None)
         found.append(
@@ -170,91 +188,57 @@ def summarize(results: list[ScenarioResult]) -> tuple[ScenarioSummary, ...]:
     return tuple(found)
 
 
-def _observed(measured: list[tuple[ScenarioResult, Metric]]) -> tuple[float | None, list[float]]:
-    """Round 1's value, and the later rounds' sorted: merged values left out."""
-    kept = [(r.round, m.value) for r, m in measured if m.value is not None and not m.merged]
-    return next((v for at, v in kept if at == 1), None), sorted(v for at, v in kept if at != 1)
-
-
-def _p95(values: list[float]) -> float | None:
-    """The nearest-rank 95th percentile, from ``P95_SAMPLES`` sorted samples on."""
-    if len(values) < P95_SAMPLES:
-        return None
-    return values[max(0, -(-95 * len(values) // 100) - 1)]
-
-
-def scenario(observation: TurnObservation) -> ScenarioResult:
-    turn = _Turn(observation)
-    stages = turn.stages()
-    blocked = next((name for name, at in stages if at is None), None)
-    transcript, answer = turn.transcript(), turn.answer()
-    task = observation.task
-    details = turn.problems()
-    sentences = turn.sentences(transcript)
-    if blocked is None:
-        if task.sentences and not task.heard(transcript):
-            lost = [sentence for sentence in sentences if not sentence["heard"]]
-            blocked = _LOST_AT.get(lost[0]["lost"] if lost else "", "transcript")
-            details.append("The transcript does not hold every sentence of the sample")
-            details += [f"Sentence {s['index']}: {s['why']}" for s in lost]
-        elif not task.answered(answer):
-            blocked = "answer"
-            details.append(f"The answer is not exactly one of: {', '.join(task.answers)}")
-    if observation.ended is not None:
-        # The turn's own end stands: what arrived after it is evidence, not a completion.
-        details.append(f"Ended by {observation.ended.replace('_', ' ')}")
-        blocked = blocked or f"turn.{observation.ended}"
-    if observation.ended == "interrupted":
-        outcome = ScenarioOutcome.INTERRUPTED
-    else:
-        outcome = ScenarioOutcome.PASSED if blocked is None else ScenarioOutcome.FAILED
-    metrics, segments = turn.metrics(), turn.segments()
-    if outcome == ScenarioOutcome.PASSED:
-        shown = {metric.name: metric.value for metric in metrics}
-        summary = "; ".join(
-            f"{label} {shown[name]:.0f} ms"
-            for name, label in (
-                ("first_text", "first text"),
-                ("first_audio_frame", "first audio frame"),
-                ("response_final", "complete"),
-            )
-            if shown.get(name) is not None
+def _lost(
+    entry: dict[str, Any],
+    adopted: list[dict],
+    heard: tuple[bool, ...],
+    index: int,
+    holding: Callable[[int], tuple[list[dict], SentenceCoverage | None, int]],
+) -> tuple[SentenceLoss, str]:
+    """The first layer that lost a sentence not heard, and why, from its entry's evidence."""
+    if entry["coverage"] == SentenceCoverage.NONE:
+        return SentenceLoss.VAD, "no speech segment covered its sound"
+    if entry["coverage"] == SentenceCoverage.PARTIAL:
+        return (
+            SentenceLoss.VAD,
+            f"speech segments held {entry['covered_ms']} ms of its sound, not all of it",
         )
-        summary = f"Answered as the task expects; {summary}"
-    elif outcome == ScenarioOutcome.INTERRUPTED:
-        summary = f"Interrupted before {blocked}"
-    else:
-        summary = f"Stopped at {blocked}"
-    try:
-        sample = samples.identity(task.speech)
-    except Exception:
-        sample = None  # The session names a sample it could not read already.
-    return ScenarioResult(
-        name=task.name,
-        outcome=outcome,
-        summary=summary,
-        configuration=observation.configuration,
-        blocked_stage=blocked,
-        cause=turn.cause(),
-        details=tuple(details),
-        task=task.prompt,
-        transcript=transcript[:_EXCERPT] or None,
-        answer=answer[:_EXCERPT] or None,
-        reached=tuple(name for name, at in stages if at is not None),
-        request=turn.request(),
-        outputs=turn.outputs(),
-        round=observation.round,
-        sentences=tuple(sentences),
-        metrics=metrics,
-        segments=segments,
-        frames=turn.frames(),
-        evidence=turn.evidence(),
-        sample=sample,
+    if not entry["segments"]:
+        return SentenceLoss.VAD, "no speech segment closed"
+    if entry["stt"] == "late":
+        return (
+            SentenceLoss.TURN,
+            "its STT final came after the Turn committed, for a segment it had retired",
+        )
+    if entry["stt"] != "final":
+        return SentenceLoss.STT, f"no STT final for its segment: {entry['stt']}"
+    if not adopted:
+        return SentenceLoss.TURN, "its STT final came in time, but the Turn did not take it"
+    if entry["coverage"] is None:
+        return SentenceLoss.UNKNOWN, (
+            "the final the Turn took lacks its words, but its sound cannot be placed: the "
+            "recording's voiced stretches do not match its sentences"
+        )
+    mine = {t["segment_id"] for t in adopted}
+    shared = any(
+        other != index and heard[other] and mine & {r["segment_id"] for r in holding(other)[0]}
+        for other in range(len(heard))
     )
+    chars = ", ".join(str(t.get("text_chars", "?")) for t in adopted)
+    if shared:
+        return SentenceLoss.STT, (
+            f"the final the Turn took ({chars} characters) holds another sentence too, "
+            "and leaves this one out"
+        )
+    return SentenceLoss.STT, f"the final the Turn took ({chars} characters) lacks its words"
 
 
 class _Turn:
+    """One turn's evidence, joined by identity, and what it shows of the chain."""
+
     def __init__(self, observation: TurnObservation) -> None:
+        # The observation, its response start, the Turn's output records and this session's
+        # logs.
         self.o = observation
         self.start = observation.start_ns
         turn_id = observation.turn_id
@@ -264,11 +248,12 @@ class _Turn:
             for r in observation.logs
             if r.fields.get("session_id", observation.session_id) == observation.session_id
         ]
+
+        # The run whose request carried this Turn: its outputs are the ones checked. Its
+        # first request is the one measured.
         started = [
             r for r in session if r.name == "model.started" and r.fields.get("turn_id") == turn_id
         ]
-        # The run whose request carried this Turn: its outputs are the ones checked. Its
-        # first request is the one measured.
         first = started[0] if started else None
         self.run_id = first.fields.get("run_id") if first is not None else None
         self.request_id = first.fields.get("request_id") if first is not None else None
@@ -277,6 +262,7 @@ class _Turn:
             for r in self.records
             if r.lane == _ASSISTANT and (self.run_id is None or r.run_id in (self.run_id, None))
         ]
+
         # Speech and TTS logs carry no Turn: they belong to it through its outputs' requests.
         outputs = {r.output_id for r in self.records}
         requests = {
@@ -294,6 +280,8 @@ class _Turn:
             or (r.name.startswith("tts.") and r.fields.get("request_id") in requests)
             or (r.name == "model.request_sent" and r.fields.get("request_id") in loop_requests)
         ]
+
+        # The Turn's input trace: its chain, or this input as far as it went without one.
         self.trace = self._chain(observation.trace, observation.identity, turn_id)
         if turn_id is None:
             self.trace = self._uncommitted(observation.trace, observation.timeline.started_ns)
@@ -307,16 +295,13 @@ class _Turn:
             and observation.identity(r.fields["segment_id"]) in segments
         ]
         self.logs.sort(key=lambda r: r.monotonic_ns)
+
+        # The screen frames Doctor published, by the trace's identity for them.
         self.published = {
             observation.identity(frame.observation_id): frame
             for frame in observation.timeline.frames
-            if frame.kind == "screen"
+            if frame.kind == FrameKind.SCREEN
         }
-
-    def _token(self, value: str | None) -> str | None:
-        return self.o.identity(value)[3:15] if value else None
-
-    # Correlation
 
     @staticmethod
     def _chain(trace: list[dict], identity: Callable[[str], str], turn_id: str | None) -> list:
@@ -352,6 +337,19 @@ class _Turn:
             r for r in trace if r["recorded_time_ns"] >= since_ns and r["stage"].startswith(stages)
         ]
 
+    @staticmethod
+    def _at(item: Any) -> int | None:
+        if item is None:
+            return None
+        if isinstance(item, dict):
+            return item["recorded_time_ns"]
+        return item.monotonic_ns
+
+    """Correlation"""
+
+    def _token(self, value: str | None) -> str | None:
+        return self.o.identity(value)[3:15] if value else None
+
     def _trace(self, stage: str, **match: object) -> dict | None:
         return next(
             (
@@ -381,15 +379,7 @@ class _Turn:
         found = [r for r in found if r.kind != "text_chunk" or r.text.strip()]
         return (found[-1] if last else found[0]) if found else None
 
-    @staticmethod
-    def _at(item: Any) -> int | None:
-        if item is None:
-            return None
-        if isinstance(item, dict):
-            return item["recorded_time_ns"]
-        return item.monotonic_ns
-
-    # The model request
+    """The model request"""
 
     def _request(self) -> dict | None:
         """The Turn's first request, as the Loop recorded what it carries."""
@@ -474,9 +464,9 @@ class _Turn:
             "finals": len(self._finals()),
         }
 
-    # Outputs
+    """Outputs"""
 
-    def _terminals(self) -> list[tuple[str, str, str, str | None, int | None]]:
+    def _terminals(self) -> list[tuple[str, str, OutputTerminal, str | None, int | None]]:
         """Each output of the run: its id, modalities, how and why it ended, and when."""
         ids = list(dict.fromkeys(r.output_id for r in self.answers if r.kind in _CONTENT))
         found = []
@@ -507,26 +497,28 @@ class _Turn:
             if complete is not None and (
                 interrupt is None or complete.monotonic_ns <= interrupt.monotonic_ns
             ):
-                found.append((output_id, modalities, "completed", None, complete.monotonic_ns))
+                found.append(
+                    (output_id, modalities, OutputTerminal.COMPLETED, None, complete.monotonic_ns)
+                )
             elif interrupt is not None and interrupt.reason == TURN_ENDED:
                 # Doctor's own interruption: the turn had already ended otherwise.
-                terminal = _UNFINISHED.get(self.o.ended or "", "not_ended")
+                terminal = _UNFINISHED.get(self.o.ended or "", OutputTerminal.NOT_ENDED)
                 found.append((output_id, modalities, terminal, None, None))
             elif interrupt is not None:
                 failed = (interrupt.reason or "").endswith("_failed")
-                terminal = "failed" if failed else "interrupted"
+                terminal = OutputTerminal.FAILED if failed else OutputTerminal.INTERRUPTED
                 found.append(
                     (output_id, modalities, terminal, interrupt.reason, interrupt.monotonic_ns)
                 )
             else:
-                terminal = _UNFINISHED.get(self.o.ended or "", "not_ended")
+                terminal = _UNFINISHED.get(self.o.ended or "", OutputTerminal.NOT_ENDED)
                 found.append((output_id, modalities, terminal, None, None))
         return found
 
     def _completed_at(self) -> int | None:
         """When the last output ended, if every output of the run ended normally."""
         terminals = self._terminals()
-        if not terminals or any(item[2] != "completed" for item in terminals):
+        if not terminals or any(item[2] != OutputTerminal.COMPLETED for item in terminals):
             return None
         return max(item[4] for item in terminals)
 
@@ -544,12 +536,29 @@ class _Turn:
             for output_id, modalities, terminal, reason, at in self._terminals()
         )
 
+    def cause(self) -> str | None:
+        """What stopped the turn, as its producer names it: the run's error, else an output's."""
+        finished = self._log("run.finished")
+        if finished is not None and finished.fields.get("state") != "completed":
+            kind, code = finished.fields.get("error_type"), finished.fields.get("error_code")
+            if kind and code:
+                return f"{kind}: {code}"  # As the provider classified it, e.g. http_401.
+            return kind or finished.fields.get("reason")
+        return next(
+            (
+                reason
+                for _, _, terminal, reason, _ in self._terminals()
+                if terminal == OutputTerminal.FAILED
+            ),
+            None,
+        )
+
     def problems(self) -> list[str]:
         lines = [
             f"Output {self._token(output_id)} ({modalities}) {terminal.replace('_', ' ')}"
             + (f": {reason}" if reason else "")
             for output_id, modalities, terminal, reason, _ in self._terminals()
-            if terminal != "completed"
+            if terminal != OutputTerminal.COMPLETED
         ]
         if self._request() is not None and not self._carries_input():
             lines.append("The model request does not carry this Turn's committed input")
@@ -564,19 +573,6 @@ class _Turn:
                 f"The run ended {finished.fields.get('state')}" + (f": {cause}" if cause else "")
             )
         return lines
-
-    def cause(self) -> str | None:
-        """What stopped the turn, as its producer names it: the run's error, else an output's."""
-        finished = self._log("run.finished")
-        if finished is not None and finished.fields.get("state") != "completed":
-            kind, code = finished.fields.get("error_type"), finished.fields.get("error_code")
-            if kind and code:
-                return f"{kind}: {code}"  # As the provider classified it, e.g. http_401.
-            return kind or finished.fields.get("reason")
-        return next(
-            (reason for _, _, terminal, reason, _ in self._terminals() if terminal == "failed"),
-            None,
-        )
 
     def stages(self) -> list[tuple[str, int | None]]:
         task = self.o.task
@@ -662,7 +658,7 @@ class _Turn:
         taken = set(self._request_inputs())
         committed = self._at(self._trace("turn.committed"))
 
-        def holding(index: int) -> tuple[list[dict], str | None, int]:
+        def holding(index: int) -> tuple[list[dict], SentenceCoverage | None, int]:
             """The segments over its sound, how much they cover, and the overlap in ms."""
             if not spans:
                 return closed, None, 0
@@ -675,7 +671,10 @@ class _Turn:
                     overlaps.append((r, high - low))
             covered = sum(ns for _, ns in overlaps)
             share = covered / (end - begin) if end > begin else 0.0
-            coverage = "none" if not overlaps else "full" if share >= _COVERED else "partial"
+            if not overlaps:
+                coverage = SentenceCoverage.NONE
+            else:
+                coverage = SentenceCoverage.FULL if share >= _COVERED else SentenceCoverage.PARTIAL
             return [r for r, _ in overlaps], coverage, round(covered / 1e6)
 
         found = []
@@ -714,7 +713,11 @@ class _Turn:
                 "why": None,
             }
             if adopted:
-                entry["content"] = "holds_its_words" if was_heard else "lacks_its_words"
+                entry["content"] = (
+                    SentenceContent.HOLDS_ITS_WORDS
+                    if was_heard
+                    else SentenceContent.LACKS_ITS_WORDS
+                )
             if not was_heard:
                 entry["lost"], entry["why"] = _lost(entry, adopted, heard, index, holding)
             found.append(entry)
@@ -723,7 +726,43 @@ class _Turn:
     def answer(self) -> str:
         return "".join(r.text for r in self.answers if r.kind == "text_chunk")
 
-    # Metrics
+    """Frames"""
+
+    def _frames(self) -> list[dict[str, Any]]:
+        """Frames Context selected and frames the request carries, matched to Doctor's own."""
+        selected = {
+            r["observation_id"]: r
+            for r in self.trace
+            if r["stage"] == "context.frame_selected" and "observation_id" in r
+        }
+        requested = {r["observation_id"] for r in self._request_frames() if "observation_id" in r}
+        request = self._at(self._log("model.started"))
+        found = []
+        for key in dict.fromkeys((*selected, *requested)):
+            frame = self.published.get(key)
+            item: dict[str, Any] = {
+                "observation": key[3:15],
+                "sequence": frame.sequence if frame else selected.get(key, {}).get("sequence", 0),
+                "published": frame is not None,
+                "selected": key in selected,
+                "requested": key in requested,
+                "frame": frame,
+            }
+            if frame is not None:
+                if self.start is not None:
+                    item["offset_from_speech_end_ms"] = round((frame.end_ns - self.start) / 1e6, 3)
+                if request is not None:
+                    item["age_at_request_ms"] = round((request - frame.end_ns) / 1e6, 3)
+            found.append(item)
+        return sorted(found, key=lambda item: item["sequence"])
+
+    def frames(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            {key: value for key, value in frame.items() if key != "frame"}
+            for frame in self._frames()
+        )
+
+    """Metrics"""
 
     def _metric(
         self,
@@ -742,73 +781,6 @@ class _Turn:
         samples = int(value is not None)
         note = missing if value is None else note
         return Metric(name, value, "ms", start[0], end[0], boundary, samples, note=note)
-
-    def metrics(self) -> tuple[Metric, ...]:
-        origin = ("last voiced sample in", self.start)
-        # Within the Host: RTC transport and client playback come after its output boundary.
-        boundary = "diagnostic input to the Host's output boundary"
-        text, audio = self._output("text_chunk"), self._output("audio_frame")
-        # Completion is recorded only for a turn that completed, every output of it normally.
-        completed = self._completed_at() if self.o.ended is None else None
-        unfinished = None
-        if completed is None:
-            unfinished = (
-                f"not recorded: the turn ended by {self.o.ended.replace('_', ' ')}"
-                if self.o.ended is not None
-                else "not recorded: an output ended otherwise"
-            )
-        texts = [r for r in self.answers if r.kind == "control" and r.control == "text_complete"]
-        last_audio = self._output("audio_frame", last=True)
-        metrics = [
-            self._metric("first_text", origin, ("first answer text out", self._at(text)), boundary),
-            self._metric(
-                "first_audio_frame",
-                origin,
-                ("first answer audio frame out", self._at(audio)),
-                boundary,
-            ),
-            Metric(
-                "first_visual_output_frame",
-                None,
-                "ms",
-                origin[0],
-                "first visual output frame out",
-                boundary,
-                0,
-                note="no visual output reaches the output boundary",
-            ),
-            self._metric(
-                "text_complete",
-                origin,
-                ("last text complete", self._at(texts[-1]) if texts and completed else None),
-                boundary,
-                unfinished,
-            ),
-            self._metric(
-                "audio_last_frame",
-                origin,
-                ("last answer audio frame out", self._at(last_audio) if completed else None),
-                boundary,
-                unfinished,
-            ),
-            self._metric(
-                "response_final", origin, ("every output complete", completed), boundary, unfinished
-            ),
-        ]
-        selected = [frame for frame in self._frames() if frame["selected"] and frame["frame"]]
-        if self.o.task.screen and selected and self.start is not None:
-            last = max(frame["frame"].published_ns for frame in selected)
-            metrics.append(
-                self._metric(
-                    "last_required_input",
-                    origin,
-                    ("last selected frame or voiced sample in", max(last, self.start)),
-                    "diagnostic input",
-                    "0 when every selected frame arrived before the speech ended",
-                )
-            )
-        metrics += self._audio_supply()
-        return tuple(metrics)
 
     def _audio_supply(self) -> list[Metric]:
         frames = [r for r in self.answers if r.kind == "audio_frame"]
@@ -879,148 +851,6 @@ class _Turn:
                 note="a reliable subscription: a slow sink holds producers back, it drops nothing",
             ),
         ]
-
-    def nodes(self) -> dict[str, tuple[int | None, str | None]]:
-        """Each node of the chain, for the Turn's first model request: when, or why not."""
-        finals = self._finals()
-        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
-        closed = (
-            self._trace("perception.speech_closed", segment_id=final["segment_id"])
-            if final is not None and "segment_id" in final
-            else None
-        )
-        request = self._request()
-        started = self._log("model.started", request_id=self.request_id)
-        built = self._log("context.built", request_id=self.request_id)
-        sent = self._attempts()
-        delta = self._log("model.first_text", request_id=self.request_id)
-        # The outputs whose text the first request streamed, and the first audio of those.
-        ours = {
-            r.output_id
-            for r in self.answers
-            if r.kind == "text_chunk" and r.request_id == self.request_id
-        }
-        audio = next(
-            (r for r in self.answers if r.kind == "audio_frame" and r.output_id in ours), None
-        )
-        first_audio = self._output("audio_frame")
-        speech = self._log("speech.request", output_id=audio.output_id) if audio else None
-        tts = speech.fields.get("request_id") if speech is not None else None
-        pcm = self._log("tts.first_pcm", request_id=tts) if tts else None
-        no_request = "no model request for the Turn"
-        if audio is None:
-            unanswered = "no audio frame answers the first model request"
-        elif audio is not first_audio:
-            unanswered, audio = "the first audio frame answers a later model request", None
-        else:
-            unanswered = None
-        return {
-            "speech_end": (self.start, "the frame with the last voiced sample did not go in"),
-            "vad_close": (
-                self._at(closed),
-                "the request carries no STT final"
-                if final is None
-                else "its segment's close was not recorded",
-            ),
-            "final_transcript": (
-                self._at(final),
-                no_request if request is None else "the first model request carries no STT final",
-            ),
-            "turn_commit": (self._at(self._trace("turn.committed")), "no Turn committed"),
-            "context_ready": (
-                self._at(self._log("context.ready")),
-                "Context logged no readiness check for the Turn",
-            ),
-            "context_built": (
-                self._at(built),
-                no_request if started is None else "the loop logs no context built",
-            ),
-            "request_sent": (
-                self._at(sent[0]) if sent else None,
-                no_request if started is None else "its provider logs no request sent",
-            ),
-            "first_text_delta": (self._at(delta), "the first model request streamed no text"),
-            "tts_request": (self._at(speech), "no TTS request for the first request's answer"),
-            "first_pcm": (
-                self._at(pcm),
-                "this TTS plugin logs no first PCM" if speech is not None else "no TTS request",
-            ),
-            "first_audio_frame": (self._at(audio), unanswered),
-        }
-
-    def chain(self) -> list[Metric]:
-        """The stages, then each row of each, from the chain's nodes (see the module)."""
-        nodes, found = self.nodes(), []
-        boundary = "the Turn's first model request, one clock"
-        for stage, _, first, last in STAGES:
-            keys = [key for key, _ in NODES[first : last + 1]]
-            (start, start_why), (end, end_why) = nodes[keys[0]], nodes[keys[-1]]
-            missing = None
-            if start is None:
-                missing = f"not measured: {_LABELS[keys[0]]} not observed: {start_why}"
-            elif end is None:
-                missing = f"not measured: {_LABELS[keys[-1]]} not observed: {end_why}"
-            elif end < start:
-                missing = f"not measured: {_LABELS[keys[-1]]} came before {_LABELS[keys[0]]}"
-            value = None if missing else round((end - start) / 1e6, 3)
-            found.append(
-                Metric(
-                    stage,
-                    value,
-                    "ms",
-                    _LABELS[keys[0]],
-                    _LABELS[keys[-1]],
-                    boundary,
-                    int(value is not None),
-                    note=missing,
-                )
-            )
-            previous, merged = (keys[0] if start is not None else None), []
-            for key in keys[1:]:
-                at, why = nodes[key]
-                since = nodes[previous][0] if previous is not None else None
-                name, origin = f"{stage}.{key}", _LABELS[previous or keys[0]]
-                inner = key != keys[-1]
-                early = at is not None and (
-                    (since is not None and at < since) or (end is not None and at > end)
-                )
-                if inner and (at is None or early):
-                    reason = f"not observed: {why}" if at is None else "came out of order"
-                    note = f"merged into the next row: {_LABELS[key]} {reason}"
-                    found.append(
-                        Metric(name, None, "ms", origin, _LABELS[key], boundary, 0, note=note)
-                    )
-                    merged.append(key)
-                    continue
-                if at is None:
-                    note = f"not measured: {_LABELS[key]} not observed: {why}"
-                elif since is None:
-                    note = f"not measured: {_LABELS[keys[0]]} not observed: {start_why}"
-                elif at < since:
-                    note = f"not measured: {_LABELS[key]} came before {origin}"
-                else:
-                    note = None
-                value = None if note else round((at - since) / 1e6, 3)
-                if note is None and merged:
-                    note = f"from {origin}: {', '.join(_LABELS[k] for k in merged)} merged"
-                found.append(
-                    Metric(
-                        name,
-                        value,
-                        "ms",
-                        origin,
-                        _LABELS[key],
-                        boundary,
-                        int(value is not None and not merged),
-                        note=note,
-                        # Only a value ran from an earlier node; a row not measured says why.
-                        merged=tuple(merged) if value is not None else (),
-                    )
-                )
-                merged = []
-                if at is not None:
-                    previous = key
-        return found
 
     def _stt(self, final: dict | None) -> list[Metric]:
         """Where the STT request of the final the Turn's request took spent its time: its
@@ -1203,73 +1033,8 @@ class _Turn:
             *figures,
         ]
 
-    def segments(self) -> tuple[Metric, ...]:
-        """The chain's stages and rows, then what the rows leave out: STT's own wait, the
-        readiness wait, the request as sent, its first event, the frames."""
-        segments = self.chain()
-        finals = self._finals()
-        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
-        commit = (
-            self._trace("stt.commit", segment_id=final["segment_id"])
-            if final is not None and "segment_id" in final
-            else None
-        )
-        segments += [
-            self._metric(
-                "stt_request_to_final",
-                ("segment committed to STT", self._at(commit)),
-                ("STT final", self._at(final)),
-                "input trace",
-                "the commit of the request's last final was not recorded",
-            ),
-            *self._stt(final),
-            self._association(final),
-            *self._addressing(final),
-            *self._assessment(final),
-            Metric(
-                "input_lateness",
-                round(self.o.timeline.max_lateness_ms, 3),
-                "ms",
-                "frame due",
-                "frame published",
-                "the diagnostic source's cadence, at worst",
-                self.o.timeline.audio_frames,
-            ),
-        ]
-        ready = self._log("context.ready")
-        wait = ready.fields.get("wait_ms") if ready is not None else None
-        attempts = self._attempts()
-        sent = attempts[0] if attempts else None
-        first_event = self._log("model.first_event", request_id=self.request_id)
-        kind = first_event.fields.get("event_kind") if first_event is not None else None
-        segments += [
-            Metric(
-                "context_ready_wait",
-                round(float(wait), 3) if wait is not None else None,
-                "ms",
-                "Context asked for the Turn's context",
-                "context ready",
-                "Context manager log",
-                int(wait is not None),
-                note=None if wait is None else "how long registered context work held it back",
-            ),
-            *self._request_sent(sent, len(attempts)),
-            self._metric(
-                "model_first_event",
-                ("model request sent", self._at(sent)),
-                ("first model stream event", self._at(first_event)),
-                "provider and loop logs",
-                "its provider logs no request sent" if sent is None else "no stream event",
-                # Possibly only that the response began: the first text delta says more.
-                note=f"its kind: {kind}" if kind else None,
-            ),
-        ]
-        if self.o.task.screen:
-            segments += self._vision(self._at(self._trace("turn.committed")))
-        return tuple(segments)
-
     def _vision(self, committed_at: int | None) -> list[Metric]:
-        encode = [f.encode_ms for f in self.o.timeline.frames if f.kind == "screen"]
+        encode = [f.encode_ms for f in self.o.timeline.frames if f.kind == FrameKind.SCREEN]
         frames = [frame for frame in self._frames() if frame["selected"] and frame["frame"]]
         ages = [f["age_at_request_ms"] for f in frames if f.get("age_at_request_ms") is not None]
         lead = None
@@ -1370,61 +1135,305 @@ class _Turn:
         )
         return found
 
-    # Frames
-
-    def _frames(self) -> list[dict[str, Any]]:
-        """Frames Context selected and frames the request carries, matched to Doctor's own."""
-        selected = {
-            r["observation_id"]: r
-            for r in self.trace
-            if r["stage"] == "context.frame_selected" and "observation_id" in r
-        }
-        requested = {r["observation_id"] for r in self._request_frames() if "observation_id" in r}
-        request = self._at(self._log("model.started"))
-        found = []
-        for key in dict.fromkeys((*selected, *requested)):
-            frame = self.published.get(key)
-            item: dict[str, Any] = {
-                "observation": key[3:15],
-                "sequence": frame.sequence if frame else selected.get(key, {}).get("sequence", 0),
-                "published": frame is not None,
-                "selected": key in selected,
-                "requested": key in requested,
-                "frame": frame,
-            }
-            if frame is not None:
-                if self.start is not None:
-                    item["offset_from_speech_end_ms"] = round((frame.end_ns - self.start) / 1e6, 3)
-                if request is not None:
-                    item["age_at_request_ms"] = round((request - frame.end_ns) / 1e6, 3)
-            found.append(item)
-        return sorted(found, key=lambda item: item["sequence"])
-
-    def frames(self) -> tuple[dict[str, Any], ...]:
-        return tuple(
-            {key: value for key, value in frame.items() if key != "frame"}
-            for frame in self._frames()
+    def nodes(self) -> dict[str, tuple[int | None, str | None]]:
+        """Each node of the chain, for the Turn's first model request: when, or why not."""
+        finals = self._finals()
+        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
+        closed = (
+            self._trace("perception.speech_closed", segment_id=final["segment_id"])
+            if final is not None and "segment_id" in final
+            else None
         )
 
-    # Evidence
+        request = self._request()
+        started = self._log("model.started", request_id=self.request_id)
+        built = self._log("context.built", request_id=self.request_id)
+        sent = self._attempts()
+        delta = self._log("model.first_text", request_id=self.request_id)
+
+        # The outputs whose text the first request streamed, and the first audio of those.
+        ours = {
+            r.output_id
+            for r in self.answers
+            if r.kind == "text_chunk" and r.request_id == self.request_id
+        }
+        audio = next(
+            (r for r in self.answers if r.kind == "audio_frame" and r.output_id in ours), None
+        )
+        first_audio = self._output("audio_frame")
+        speech = self._log("speech.request", output_id=audio.output_id) if audio else None
+        tts = speech.fields.get("request_id") if speech is not None else None
+        pcm = self._log("tts.first_pcm", request_id=tts) if tts else None
+
+        no_request = "no model request for the Turn"
+        if audio is None:
+            unanswered = "no audio frame answers the first model request"
+        elif audio is not first_audio:
+            unanswered, audio = "the first audio frame answers a later model request", None
+        else:
+            unanswered = None
+
+        return {
+            "speech_end": (self.start, "the frame with the last voiced sample did not go in"),
+            "vad_close": (
+                self._at(closed),
+                "the request carries no STT final"
+                if final is None
+                else "its segment's close was not recorded",
+            ),
+            "final_transcript": (
+                self._at(final),
+                no_request if request is None else "the first model request carries no STT final",
+            ),
+            "turn_commit": (self._at(self._trace("turn.committed")), "no Turn committed"),
+            "context_ready": (
+                self._at(self._log("context.ready")),
+                "Context logged no readiness check for the Turn",
+            ),
+            "context_built": (
+                self._at(built),
+                no_request if started is None else "the loop logs no context built",
+            ),
+            "request_sent": (
+                self._at(sent[0]) if sent else None,
+                no_request if started is None else "its provider logs no request sent",
+            ),
+            "first_text_delta": (self._at(delta), "the first model request streamed no text"),
+            "tts_request": (self._at(speech), "no TTS request for the first request's answer"),
+            "first_pcm": (
+                self._at(pcm),
+                "this TTS plugin logs no first PCM" if speech is not None else "no TTS request",
+            ),
+            "first_audio_frame": (self._at(audio), unanswered),
+        }
+
+    def chain(self) -> list[Metric]:
+        """The stages, then each row of each, from the chain's nodes (see the module)."""
+        nodes, found = self.nodes(), []
+        boundary = "the Turn's first model request, one clock"
+        for stage, _, first, last in STAGES:
+            keys = [key for key, _ in NODES[first : last + 1]]
+            (start, start_why), (end, end_why) = nodes[keys[0]], nodes[keys[-1]]
+            missing = None
+            if start is None:
+                missing = f"not measured: {_LABELS[keys[0]]} not observed: {start_why}"
+            elif end is None:
+                missing = f"not measured: {_LABELS[keys[-1]]} not observed: {end_why}"
+            elif end < start:
+                missing = f"not measured: {_LABELS[keys[-1]]} came before {_LABELS[keys[0]]}"
+            value = None if missing else round((end - start) / 1e6, 3)
+            found.append(
+                Metric(
+                    stage,
+                    value,
+                    "ms",
+                    _LABELS[keys[0]],
+                    _LABELS[keys[-1]],
+                    boundary,
+                    int(value is not None),
+                    note=missing,
+                )
+            )
+            previous, merged = (keys[0] if start is not None else None), []
+            for key in keys[1:]:
+                at, why = nodes[key]
+                since = nodes[previous][0] if previous is not None else None
+                name, origin = f"{stage}.{key}", _LABELS[previous or keys[0]]
+                inner = key != keys[-1]
+                early = at is not None and (
+                    (since is not None and at < since) or (end is not None and at > end)
+                )
+                if inner and (at is None or early):
+                    reason = f"not observed: {why}" if at is None else "came out of order"
+                    note = f"merged into the next row: {_LABELS[key]} {reason}"
+                    found.append(
+                        Metric(name, None, "ms", origin, _LABELS[key], boundary, 0, note=note)
+                    )
+                    merged.append(key)
+                    continue
+                if at is None:
+                    note = f"not measured: {_LABELS[key]} not observed: {why}"
+                elif since is None:
+                    note = f"not measured: {_LABELS[keys[0]]} not observed: {start_why}"
+                elif at < since:
+                    note = f"not measured: {_LABELS[key]} came before {origin}"
+                else:
+                    note = None
+                value = None if note else round((at - since) / 1e6, 3)
+                if note is None and merged:
+                    note = f"from {origin}: {', '.join(_LABELS[k] for k in merged)} merged"
+                found.append(
+                    Metric(
+                        name,
+                        value,
+                        "ms",
+                        origin,
+                        _LABELS[key],
+                        boundary,
+                        int(value is not None and not merged),
+                        note=note,
+                        # Only a value ran from an earlier node; a row not measured says why.
+                        merged=tuple(merged) if value is not None else (),
+                    )
+                )
+                merged = []
+                if at is not None:
+                    previous = key
+        return found
+
+    def metrics(self) -> tuple[Metric, ...]:
+        origin = ("last voiced sample in", self.start)
+        # Within the Host: RTC transport and client playback come after its output boundary.
+        boundary = "diagnostic input to the Host's output boundary"
+        text, audio = self._output("text_chunk"), self._output("audio_frame")
+        # Completion is recorded only for a turn that completed, every output of it normally.
+        completed = self._completed_at() if self.o.ended is None else None
+        unfinished = None
+        if completed is None:
+            unfinished = (
+                f"not recorded: the turn ended by {self.o.ended.replace('_', ' ')}"
+                if self.o.ended is not None
+                else "not recorded: an output ended otherwise"
+            )
+        texts = [r for r in self.answers if r.kind == "control" and r.control == "text_complete"]
+        last_audio = self._output("audio_frame", last=True)
+        metrics = [
+            self._metric("first_text", origin, ("first answer text out", self._at(text)), boundary),
+            self._metric(
+                "first_audio_frame",
+                origin,
+                ("first answer audio frame out", self._at(audio)),
+                boundary,
+            ),
+            Metric(
+                "first_visual_output_frame",
+                None,
+                "ms",
+                origin[0],
+                "first visual output frame out",
+                boundary,
+                0,
+                note="no visual output reaches the output boundary",
+            ),
+            self._metric(
+                "text_complete",
+                origin,
+                ("last text complete", self._at(texts[-1]) if texts and completed else None),
+                boundary,
+                unfinished,
+            ),
+            self._metric(
+                "audio_last_frame",
+                origin,
+                ("last answer audio frame out", self._at(last_audio) if completed else None),
+                boundary,
+                unfinished,
+            ),
+            self._metric(
+                "response_final", origin, ("every output complete", completed), boundary, unfinished
+            ),
+        ]
+        selected = [frame for frame in self._frames() if frame["selected"] and frame["frame"]]
+        if self.o.task.screen and selected and self.start is not None:
+            last = max(frame["frame"].published_ns for frame in selected)
+            metrics.append(
+                self._metric(
+                    "last_required_input",
+                    origin,
+                    ("last selected frame or voiced sample in", max(last, self.start)),
+                    "diagnostic input",
+                    "0 when every selected frame arrived before the speech ended",
+                )
+            )
+        metrics += self._audio_supply()
+        return tuple(metrics)
+
+    def segments(self) -> tuple[Metric, ...]:
+        """The chain's stages and rows, then what the rows leave out: STT's own wait, the
+        readiness wait, the request as sent, its first event, the frames."""
+        segments = self.chain()
+        finals = self._finals()
+        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
+        commit = (
+            self._trace("stt.commit", segment_id=final["segment_id"])
+            if final is not None and "segment_id" in final
+            else None
+        )
+        segments += [
+            self._metric(
+                "stt_request_to_final",
+                ("segment committed to STT", self._at(commit)),
+                ("STT final", self._at(final)),
+                "input trace",
+                "the commit of the request's last final was not recorded",
+            ),
+            *self._stt(final),
+            self._association(final),
+            *self._addressing(final),
+            *self._assessment(final),
+            Metric(
+                "input_lateness",
+                round(self.o.timeline.max_lateness_ms, 3),
+                "ms",
+                "frame due",
+                "frame published",
+                "the diagnostic source's cadence, at worst",
+                self.o.timeline.audio_frames,
+            ),
+        ]
+        ready = self._log("context.ready")
+        wait = ready.fields.get("wait_ms") if ready is not None else None
+        attempts = self._attempts()
+        sent = attempts[0] if attempts else None
+        first_event = self._log("model.first_event", request_id=self.request_id)
+        kind = first_event.fields.get("event_kind") if first_event is not None else None
+        segments += [
+            Metric(
+                "context_ready_wait",
+                round(float(wait), 3) if wait is not None else None,
+                "ms",
+                "Context asked for the Turn's context",
+                "context ready",
+                "Context manager log",
+                int(wait is not None),
+                note=None if wait is None else "how long registered context work held it back",
+            ),
+            *self._request_sent(sent, len(attempts)),
+            self._metric(
+                "model_first_event",
+                ("model request sent", self._at(sent)),
+                ("first model stream event", self._at(first_event)),
+                "provider and loop logs",
+                "its provider logs no request sent" if sent is None else "no stream event",
+                # Possibly only that the response began: the first text delta says more.
+                note=f"its kind: {kind}" if kind else None,
+            ),
+        ]
+        if self.o.task.screen:
+            segments += self._vision(self._at(self._trace("turn.committed")))
+        return tuple(segments)
+
+    """Evidence"""
 
     def evidence(self) -> tuple[Evidence, ...]:
         if self.start is None:
             return ()
-        items: list[tuple[int, str, str, dict]] = []
+
+        items: list[tuple[int, str, EvidenceSource, dict]] = []
         timeline = self.o.timeline
-        items.append((timeline.started_ns, "input.audio_started", "input", {}))
-        items.append((self.start, "input.voiced_end", "input", {}))
-        screens = [frame for frame in timeline.frames if frame.kind == "screen"]
+        items.append((timeline.started_ns, "input.audio_started", EvidenceSource.INPUT, {}))
+        items.append((self.start, "input.voiced_end", EvidenceSource.INPUT, {}))
+        screens = [frame for frame in timeline.frames if frame.kind == FrameKind.SCREEN]
         if screens:
             items.append(
                 (
                     screens[0].published_ns,
                     "input.screen_first",
-                    "input",
+                    EvidenceSource.INPUT,
                     {"sequence": screens[0].sequence},
                 )
             )
+
         for record in self.trace:
             detail = {
                 key: record[key]
@@ -1459,7 +1468,10 @@ class _Turn:
             for key, name in spans:
                 if isinstance(record.get(key), int):
                     detail[name] = round((record[key] - self.start) / 1e6, 3)
-            items.append((record["recorded_time_ns"], record["stage"], "trace", detail))
+            items.append(
+                (record["recorded_time_ns"], record["stage"], EvidenceSource.TRACE, detail)
+            )
+
         # Outputs and logs carry raw identities; the trace's tokens for them join them up.
         turn = self._token(self.o.turn_id)
         seen: set[str] = set()
@@ -1485,7 +1497,8 @@ class _Turn:
                     name
                 ):
                     detail[name.removesuffix("_id")] = self._token(record.fields[name])
-            items.append((record.monotonic_ns, record.name, "log", detail))
+            items.append((record.monotonic_ns, record.name, EvidenceSource.LOG, detail))
+
         firsts: set[tuple[str, str | None]] = set()
         for record in self.records:
             key = (record.kind, record.control or record.playback)
@@ -1501,63 +1514,111 @@ class _Turn:
                 detail["request"] = self._token(record.request_id)
             if record.control or record.playback:
                 detail["type"] = record.control or record.playback
-            items.append((record.monotonic_ns, f"output.{record.kind}", "output", detail))
+            items.append(
+                (record.monotonic_ns, f"output.{record.kind}", EvidenceSource.OUTPUT, detail)
+            )
+
         ids = {output_id for output_id, *_ in self._terminals()}
         for record in self.o.records:
             if record.control == "interrupt" and ids.intersection(record.targets):
                 detail = {"type": "interrupt", "reason": record.reason or ""}
-                items.append((record.monotonic_ns, "output.control", "output", detail))
+                items.append((record.monotonic_ns, "output.control", EvidenceSource.OUTPUT, detail))
+
         audio = [r for r in self.answers if r.kind == "audio_frame"]
         if audio:
             items.append(
-                (audio[-1].monotonic_ns, "output.audio_frame_last", "output", {"lane": _ASSISTANT})
+                (
+                    audio[-1].monotonic_ns,
+                    "output.audio_frame_last",
+                    EvidenceSource.OUTPUT,
+                    {"lane": _ASSISTANT},
+                )
             )
+
         items.sort(key=lambda item: item[0])
         if len(items) > _EVIDENCE:
             # Bounded: the chain's key steps and its end stay; the earliest others fill up.
             key = [item for item in items if item[1] in _TERMINAL][:_EVIDENCE]
             rest = [item for item in items if item[1] not in _TERMINAL]
             items = sorted(key + rest[: _EVIDENCE - len(key)], key=lambda item: item[0])
+
         return tuple(
             Evidence(round((at - self.start) / 1e6, 3), stage, source, detail)
             for at, stage, source, detail in items
         )
 
 
-def _lost(
-    entry: dict[str, Any],
-    adopted: list[dict],
-    heard: tuple[bool, ...],
-    index: int,
-    holding: Callable[[int], tuple[list[dict], str | None, int]],
-) -> tuple[str, str]:
-    """The first layer that lost a sentence not heard, and why, from its entry's evidence."""
-    if entry["coverage"] == "none":
-        return "vad", "no speech segment covered its sound"
-    if entry["coverage"] == "partial":
-        return "vad", f"speech segments held {entry['covered_ms']} ms of its sound, not all of it"
-    if not entry["segments"]:
-        return "vad", "no speech segment closed"
-    if entry["stt"] == "late":
-        return "turn", "its STT final came after the Turn committed, for a segment it had retired"
-    if entry["stt"] != "final":
-        return "stt", f"no STT final for its segment: {entry['stt']}"
-    if not adopted:
-        return "turn", "its STT final came in time, but the Turn did not take it"
-    if entry["coverage"] is None:
-        return "unknown", (
-            "the final the Turn took lacks its words, but its sound cannot be placed: the "
-            "recording's voiced stretches do not match its sentences"
+def scenario(observation: TurnObservation) -> ScenarioResult:
+    turn = _Turn(observation)
+    stages = turn.stages()
+    blocked = next((name for name, at in stages if at is None), None)
+    transcript, answer = turn.transcript(), turn.answer()
+    task = observation.task
+    details = turn.problems()
+    sentences = turn.sentences(transcript)
+
+    if blocked is None:
+        if task.sentences and not task.heard(transcript):
+            lost = [sentence for sentence in sentences if not sentence["heard"]]
+            blocked = _LOST_AT.get(lost[0]["lost"] if lost else "", "transcript")
+            details.append("The transcript does not hold every sentence of the sample")
+            details += [f"Sentence {s['index']}: {s['why']}" for s in lost]
+        elif not task.answered(answer):
+            blocked = "answer"
+            details.append(f"The answer is not exactly one of: {', '.join(task.answers)}")
+
+    if observation.ended is not None:
+        # The turn's own end stands: what arrived after it is evidence, not a completion.
+        details.append(f"Ended by {observation.ended.replace('_', ' ')}")
+        blocked = blocked or f"turn.{observation.ended}"
+
+    if observation.ended == TurnEnd.INTERRUPTED:
+        outcome = ScenarioOutcome.INTERRUPTED
+    else:
+        outcome = ScenarioOutcome.PASSED if blocked is None else ScenarioOutcome.FAILED
+
+    metrics, segments = turn.metrics(), turn.segments()
+    if outcome == ScenarioOutcome.PASSED:
+        shown = {metric.name: metric.value for metric in metrics}
+        summary = "; ".join(
+            f"{label} {shown[name]:.0f} ms"
+            for name, label in (
+                ("first_text", "first text"),
+                ("first_audio_frame", "first audio frame"),
+                ("response_final", "complete"),
+            )
+            if shown.get(name) is not None
         )
-    mine = {t["segment_id"] for t in adopted}
-    shared = any(
-        other != index and heard[other] and mine & {r["segment_id"] for r in holding(other)[0]}
-        for other in range(len(heard))
+        summary = f"Answered as the task expects; {summary}"
+    elif outcome == ScenarioOutcome.INTERRUPTED:
+        summary = f"Interrupted before {blocked}"
+    else:
+        summary = f"Stopped at {blocked}"
+
+    try:
+        sample = samples.identity(task.speech)
+    except Exception:
+        sample = None  # The session names a sample it could not read already.
+
+    return ScenarioResult(
+        name=task.name,
+        outcome=outcome,
+        summary=summary,
+        configuration=observation.configuration,
+        blocked_stage=blocked,
+        cause=turn.cause(),
+        details=tuple(details),
+        task=task.prompt,
+        transcript=transcript[:_EXCERPT] or None,
+        answer=answer[:_EXCERPT] or None,
+        reached=tuple(name for name, at in stages if at is not None),
+        request=turn.request(),
+        outputs=turn.outputs(),
+        round=observation.round,
+        sentences=tuple(sentences),
+        metrics=metrics,
+        segments=segments,
+        frames=turn.frames(),
+        evidence=turn.evidence(),
+        sample=sample,
     )
-    chars = ", ".join(str(t.get("text_chars", "?")) for t in adopted)
-    if shared:
-        return "stt", (
-            f"the final the Turn took ({chars} characters) holds another sentence too, "
-            "and leaves this one out"
-        )
-    return "stt", f"the final the Turn took ({chars} characters) lacks its words"

@@ -57,7 +57,7 @@ from .server import ManagementAPI
 
 if TYPE_CHECKING:
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
-    from alphaavatar.host.log.config import LogConfig
+    from alphaavatar.host.log.log_config import LogConfig
     from alphaavatar.host.log.runtime import HostLog
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -153,10 +153,12 @@ class HostService:
         )
         self.devices = Devices(paths, certificate=self._certificate(config))
 
-        # Its listeners: the local socket, in a private directory, and the network URL.
+        # Its listeners: the local socket, in a private directory; the network listener's own
+        # address, and the URL clients reach it by, which may be another or unknown.
         self._runners: list[web.AppRunner] = []
         self._socket_dir: str | None = None
         self.socket_path: str | None = None
+        self.listen: str | None = None
         self.url: str | None = None
 
         # Lifecycle: the home's lock, when it started, and its stop request.
@@ -206,6 +208,7 @@ class HostService:
             "bound": self._bound,
             "build": await asyncio.to_thread(_build),
             "management": {
+                "listen": self.listen,
                 "bind": self.config.bind,
                 "port": self.config.port,
                 "origins": self.config.origins,
@@ -225,33 +228,55 @@ class HostService:
 
     """Operations"""
 
+    async def _snapshotted(
+        self, target: str | None, overrides: Sequence[str], run: Callable[[], Any]
+    ) -> dict[str, Any]:
+        """What ``run`` (a command that loads the configuration in a process of its own)
+        returns, with the revision of each file it read: as they were before it ran, and
+        after; unknown (``files`` null, ``files_changed``) when they changed meanwhile, as the
+        command may have read either."""
+        before = await asyncio.to_thread(configs.snapshot, self.paths, target, overrides)
+
+        async def files() -> dict[str, Any]:
+            after = await asyncio.to_thread(configs.snapshot, self.paths, target, overrides)
+            return {"files": before if after == before else None, "files_changed": after != before}
+
+        try:
+            result = await run()
+        except ManagementError as error:
+            if isinstance(error.result, dict) and "report" in error.result:
+                error.result = error.result | await files()  # A canceled Doctor's report
+            raise
+        return result | await files()
+
     async def _checked(
         self, target: str | None, overrides: Sequence[str], progress: Progress
     ) -> dict[str, Any]:
-        files = await asyncio.to_thread(configs.snapshot, self.paths, target)
-        result = await commands.check_configuration(
-            target, overrides, environ=self.environ, scrub=await self.scrubber(), progress=progress
+        scrub = await self.scrubber()
+        check = partial(
+            commands.check_configuration,
+            target,
+            overrides,
+            environ=self.environ,
+            scrub=scrub,
+            progress=progress,
         )
-        return result | {"files": files}
+        return await self._snapshotted(target, overrides, check)
 
     async def _diagnosed(
         self, target: str | None, overrides: Sequence[str], progress: Progress, **options: Any
     ) -> dict[str, Any]:
-        files = await asyncio.to_thread(configs.snapshot, self.paths, target)
-        try:
-            result = await commands.diagnose(
-                target,
-                overrides,
-                environ=self.environ,
-                scrub=await self.scrubber(),
-                progress=progress,
-                **options,
-            )
-        except ManagementError as error:
-            if isinstance(error.result, dict) and "report" in error.result:
-                error.result = error.result | {"files": files}
-            raise
-        return result | {"files": files}
+        scrub = await self.scrubber()
+        diagnose = partial(
+            commands.diagnose,
+            target,
+            overrides,
+            environ=self.environ,
+            scrub=scrub,
+            progress=progress,
+            **options,
+        )
+        return await self._snapshotted(target, overrides, diagnose)
 
     def check_config(
         self, target: str | None, overrides: Sequence[str], *, key: str | None = None
@@ -324,6 +349,8 @@ class HostService:
                     raise HostRunning(found) from None
                 time.sleep(0.05)
         self._lock = descriptor
+        with contextlib.suppress(FileNotFoundError):
+            (self.paths.run_dir / RUN_FILE).unlink()  # An earlier Host's, killed: it names nothing
 
     async def _listen(self, api: ManagementAPI) -> None:
         # The local socket: the Host's own user, every scope.
@@ -356,13 +383,18 @@ class HostService:
             )
             return
         port = network.addresses[0][1]
-        self.url = _url(self.config.bind, port, context is not None)
+        self.listen = _url(self.config.bind, port, context is not None)
+        if self.config.url is not None:
+            self.url = self.config.url
+        elif not self.config.every_address:
+            self.url = self.listen
 
     def _write_run_file(self) -> None:
         found = {
             "pid": os.getpid(),
             "socket": self.socket_path,
             "url": self.url,
+            "listen": self.listen,
             "host_id": self.devices.host_id,
             "version": __version__,
             "started_at": stamp(self.started_at),
@@ -389,6 +421,10 @@ class HostService:
         await self.operations.aclose()
         await self.avatar.aclose()
 
+        # The run file first, so that it never names a socket already gone; the lock last.
+        if self._lock is not None:
+            with contextlib.suppress(OSError):
+                (self.paths.run_dir / RUN_FILE).unlink()
         for runner in reversed(self._runners):
             with contextlib.suppress(Exception):
                 await runner.cleanup()
@@ -397,8 +433,6 @@ class HostService:
             shutil.rmtree(self._socket_dir, ignore_errors=True)
             self._socket_dir = None
         if self._lock is not None:
-            with contextlib.suppress(OSError):
-                (self.paths.run_dir / RUN_FILE).unlink()
             os.close(self._lock)  # The lock file stays: see client.lock_file.
             self._lock = None
 

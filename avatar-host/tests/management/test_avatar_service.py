@@ -58,7 +58,8 @@ async def test_a_started_avatar_runs_until_stopped_and_conflicts_say_so(paths):
     started = await operations.settled(avatar.start("demo", ["host.log.file=false"]))
     assert started.state == OperationState.SUCCEEDED
     assert started.result["state"] == "running"
-    assert started.target == {"target": "demo", "override_keys": ["host.log.file"]}
+    run_id = started.result["id"]
+    assert started.target == {"run": run_id, "target": "demo", "override_keys": ["host.log.file"]}
 
     view = await avatar.describe()
     assert view["state"] == "running" and view["status"]["active_executions"] == 0
@@ -167,3 +168,38 @@ async def test_stopping_the_avatar_leaves_the_home_and_workspace_as_they_were(pa
     await operations.settled(avatar.stop())
     assert sorted(str(p) for p in paths.root.rglob("*")) == before
     assert (workspace / "memory.db").read_text() == "kept"
+
+
+async def test_a_start_canceled_while_loading_ends_its_run_and_a_new_start_runs(paths):
+    release = threading.Event()
+
+    def slow(target, overrides):
+        release.wait(10)
+        return configured(paths)
+
+    avatar, operations, _ = service(paths, load=slow)
+    starting = avatar.start("demo", [])
+    await asyncio.sleep(0.05)
+    operations.cancel(starting.id)
+    release.set()
+    await operations.settled(starting)
+    assert starting.state == OperationState.CANCELED
+    assert avatar.run.state == AvatarState.STOPPED  # Not left starting
+
+    avatar._load = lambda target, overrides: configured(paths)
+    again = await operations.settled(avatar.start("demo", []))
+    assert again.state == OperationState.SUCCEEDED
+    await operations.settled(avatar.stop())
+
+
+async def test_a_stop_for_one_run_never_stops_the_next(paths):
+    avatar, operations, built = service(paths)
+    first = await operations.settled(avatar.start("demo", []))
+    await operations.settled(avatar.stop(run_id=first.result["id"]))
+    second = await operations.settled(avatar.start("demo", []))  # As an App replaces it
+
+    with pytest.raises(ManagementError) as refused:
+        avatar.stop(run_id=first.result["id"])  # The CLI that followed the first, interrupted
+    assert refused.value.code == "avatar_changed"
+    assert avatar.run.id == second.result["id"] and avatar.run.state == AvatarState.RUNNING
+    await operations.settled(avatar.stop(run_id=second.result["id"]))

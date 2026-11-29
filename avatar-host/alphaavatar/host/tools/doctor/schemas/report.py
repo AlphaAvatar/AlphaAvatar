@@ -16,22 +16,25 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ..enums import CheckStatus
+from ..enums import CheckReach, CheckStatus
 from .session import Metric, RunnerResult, ScenarioResult, ScenarioSummary, ServiceResult
 
 
 @dataclass(frozen=True, slots=True)
 class CheckSpec:
+    """One check Doctor runs: its stable identifier, title, and what it needs and reaches."""
+
     id: str
     title: str
     needs_configuration: bool = False
     in_session: bool = False  # Runs in the diagnostic session.
-    # What it may reach once authorized: "model downloads", "external services"; nothing else.
-    reaches: tuple[str, ...] = ()
+    reaches: tuple[CheckReach, ...] = ()  # What it may reach once authorized; nothing else
 
 
 @dataclass(frozen=True, slots=True)
 class Check:
+    """One check's result: its status, what it found, and what to do about it."""
+
     id: str
     status: CheckStatus
     summary: str
@@ -46,6 +49,8 @@ class Check:
 
 @dataclass(frozen=True, slots=True)
 class Report:
+    """The checks a diagnosis ran, in report order, and the configuration it diagnosed."""
+
     checks: tuple[Check, ...]
     # What was diagnosed, as config check summarizes it; None when nothing loaded.
     configuration: dict[str, Any] | None = None

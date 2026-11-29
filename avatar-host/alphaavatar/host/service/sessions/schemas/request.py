@@ -13,12 +13,9 @@
 # limitations under the License.
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from alphaavatar.core.env.schemas import DeviceId
 
 
 class SessionRequest(BaseModel):
@@ -28,19 +25,3 @@ class SessionRequest(BaseModel):
     backend: str = Field(min_length=1, max_length=64)
     source_id: str = Field(min_length=1, max_length=256)
     connection: dict[str, Any] = Field(repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class SessionContext:
-    device_id: DeviceId
-    agent_device_id: DeviceId
-    room_name: str
-    metadata: dict[str, Any] = field(repr=False)
-    room_type: str = "alphaavatar_app"
-
-
-@dataclass(frozen=True, slots=True)
-class SessionEnd:
-    attachment_id: str
-    reason: str
-    failed: bool = False

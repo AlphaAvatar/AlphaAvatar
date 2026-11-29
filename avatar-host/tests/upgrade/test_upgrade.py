@@ -43,7 +43,8 @@ from alphaavatar.host.tools.setup import environment
 from alphaavatar.host.tools.setup.environment import SetupError, Sources
 from alphaavatar.host.tools.setup.plan import plan_install
 from alphaavatar.host.tools.upgrade import upgrade
-from alphaavatar.host.tools.upgrade.upgrade import Source, package_file
+from alphaavatar.host.tools.upgrade.schemas import Source, Upgraded
+from alphaavatar.host.tools.upgrade.upgrade import package_file
 
 pytestmark = pytest.mark.skipif(
     (platform.system(), platform.machine()) != ("Linux", "x86_64"),
@@ -63,7 +64,7 @@ def builds(tmp_path: Path):
     paths.settings_dir.mkdir(parents=True)
     paths.settings_file.write_text("default_bundle: avatar\n")
 
-    def run(source: Source, file: dict[str, str] | None = None, **extra: str) -> upgrade.Upgraded:
+    def run(source: Source, file: dict[str, str] | None = None, **extra: str) -> Upgraded:
         return upgrade.upgrade(
             installation, source, paths=paths, environ=environ | extra, file=file
         )
@@ -135,7 +136,7 @@ def test_the_same_build_ends_at_once_and_an_older_version_is_refused(
 
     monkeypatch.setattr(tempfile, "mkdtemp", spied("mkdtemp", tempfile.mkdtemp))
     monkeypatch.setattr(shutil, "copyfile", spied("copyfile", shutil.copyfile))
-    same = upgrade.Upgraded(first.id, first.id, bundle="avatar")
+    same = Upgraded(first.id, first.id, bundle="avatar")
     assert run(package_file(first.package)) == same
     # Told by the file once it matches its SHA-256 only, here as for --check.
     for told in (run, upgrade.inspect):
@@ -522,7 +523,7 @@ def test_a_release_is_told_by_its_manifest_before_its_package_downloads(
         installation.prefix, installation.prefix / "versions" / target.id
     )
     again = upgrade.upgrade(now, upgrade.release(VERSION), paths=application_paths(), environ={})
-    assert again == upgrade.Upgraded(target.id, target.id, bundle="avatar")
+    assert again == Upgraded(target.id, target.id, bundle="avatar")
     assert asked == [f"/download/v{VERSION}/{upgrade.MANIFEST}"]
     # The build that ran before refuses to: current is not what runs it.
     with pytest.raises(SetupError, match=f"runs AlphaAvatar {target.id}, not AlphaAvatar"):

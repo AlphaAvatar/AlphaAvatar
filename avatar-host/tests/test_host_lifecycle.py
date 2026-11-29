@@ -57,7 +57,7 @@ from alphaavatar.host.configs.loader import validate_application
 from alphaavatar.host.service.application.application import AvatarHost
 from alphaavatar.host.service.application.bootstrap import create_avatar_runtime
 from alphaavatar.host.service.processes import process as execution_process
-from alphaavatar.host.service.processes.config import ProcessConfig
+from alphaavatar.host.service.processes.process_config import ProcessConfig
 from alphaavatar.host.service.processes.supervisor import ProcessSupervisor
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 

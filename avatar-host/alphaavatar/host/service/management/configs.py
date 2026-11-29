@@ -24,10 +24,12 @@ I/O and runs off the event loop.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
 import re
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,12 +39,10 @@ from alphaavatar.host.configs.bundles import (
     NAME,
     PROFILE,
     ConfigReferenceError,
-    ConfigSource,
     bundle_path,
     check_bundle_name,
     check_inside,
     profile_path,
-    read_regular,
     read_settings,
 )
 from alphaavatar.host.workspace import ApplicationPaths
@@ -91,6 +91,18 @@ def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
         if (PROFILE if kind == "profiles" else NAME).fullmatch(name) and path.is_file():
             found.append((name, path))
     return found
+
+
+def _read(path: Path) -> bytes:
+    """A regular file's bytes as they are, refused before it can be waited on otherwise, such
+    as a pipe in its place."""
+    import stat
+
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with open(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return stream.read()
 
 
 def _check_text(text: str) -> None:
@@ -163,42 +175,59 @@ def scrubber(
     return scrub
 
 
-def source_files(paths: ApplicationPaths, source: ConfigSource) -> dict[str, str]:
-    """The revision of each file ``source`` reads: a bundle and its profiles, by their names
-    in the home (``bundles/<name>``, ``profiles/<name>``), or a configuration file by its path."""
+def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str, str]:
+    """The revision of each file a load read (``load_application(files=...)``), as it read it:
+    a bundle or profile by its name in the home (``bundles/<name>``, ``profiles/<name>``), any
+    other file by its path."""
+    named = {}
+    for path, data in files.items():
+        key = str(path)
+        for kind in KINDS:
+            directory = _directory(paths, kind).resolve()
+            if path.is_relative_to(directory) and path.suffix == ".yaml":
+                key = f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+        named[key] = revision(data)
+    return named
+
+
+def snapshot(
+    paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
+) -> dict[str, str]:
+    """The revision of each file the configuration ``target`` and its overrides read, as start
+    would choose them, now: the file or bundle, and the profiles the bundle or a
+    ``profiles.<section>=<name>`` override names. Empty when it names nothing readable."""
     import yaml
 
-    data = read_regular(source.path).encode("utf-8")
-    if source.bundle is None:
-        return {str(source.path): revision(data)}
-    files = {f"bundles/{source.bundle}": revision(data)}
-    try:
-        references = (yaml.safe_load(data) or {}).get("profiles") or {}
-    except (yaml.YAMLError, AttributeError):
-        return files
-    for name in references.values() if isinstance(references, dict) else ():
-        if isinstance(name, str) and PROFILE.fullmatch(name):
-            try:
-                files[f"profiles/{name}"] = revision(profile_path(paths, name).read_bytes())
-            except OSError:
-                files[f"profiles/{name}"] = "missing"
-    return files
-
-
-def snapshot(paths: ApplicationPaths, target: str | None) -> dict[str, str]:
-    """``source_files`` of the configuration ``target`` names, as start would choose it, now;
-    none when it names nothing that can be read."""
     from alphaavatar.host.configs.bundles import is_file_argument
 
     try:
         if target is not None and is_file_argument(target):
-            return source_files(paths, ConfigSource(Path(target).expanduser().absolute()))
+            path = Path(target).expanduser().absolute()
+            return {str(path): revision(_read(path))}
         name = target if target is not None else read_settings(paths).get("default_bundle")
         if name is None:
             return {}
-        return source_files(paths, ConfigSource(bundle_path(paths, name), name))
-    except (ConfigReferenceError, OSError, UnicodeDecodeError):
+        data = _read(bundle_path(paths, name))
+    except (ConfigReferenceError, OSError):
         return {}
+
+    files = {f"bundles/{name}": revision(data)}
+    try:
+        written = yaml.safe_load(data.decode("utf-8")) or {}
+        references = dict(written.get("profiles") or {})
+    except (yaml.YAMLError, UnicodeDecodeError, AttributeError, TypeError, ValueError):
+        return files
+    for item in overrides:
+        key, _, value = item.partition("=")
+        if key.startswith("profiles."):
+            references[key.removeprefix("profiles.")] = value
+    for profile in references.values():
+        if isinstance(profile, str) and PROFILE.fullmatch(profile):
+            try:
+                files[f"profiles/{profile}"] = revision(_read(profile_path(paths, profile)))
+            except OSError:
+                files[f"profiles/{profile}"] = "missing"
+    return files
 
 
 def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str, str]:
@@ -208,7 +237,7 @@ def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str
         kind, _, rest = name.partition("/")
         path = Path(name) if kind not in KINDS else _directory(paths, kind) / f"{rest}.yaml"
         try:
-            now[name] = revision(path.read_bytes())
+            now[name] = revision(_read(path))
         except OSError:
             now[name] = "missing"
     return now
@@ -233,18 +262,33 @@ def list_configs(paths: ApplicationPaths) -> dict[str, Any]:
     return {"default_bundle": default, "settings_problem": problem, **listed}
 
 
-def read_config(paths: ApplicationPaths, kind: str, name: str, scrub: Callable[[str], str]) -> dict:
-    """A configuration file as written, a credential value it holds masked; ``editable`` false
-    then, as saving the masked text would replace that value."""
+def read_config(
+    paths: ApplicationPaths, kind: str, name: str, scrub: Callable[[str], str]
+) -> dict[str, Any]:
+    """A configuration file as written, its revision that of its bytes, line endings and all.
+    A credential value it holds is masked: one written in it (``written_secrets``), and one this
+    Host knows of elsewhere (``scrub``); ``editable`` is false then, as saving the masked text
+    would replace that value."""
+    import yaml
+
+    from alphaavatar.host.configs.view import written_secrets
+
     path = _path(paths, kind, name)
     try:
-        data = read_regular(path).encode("utf-8")
+        data = _read(path)
+        text = data.decode("utf-8")
     except FileNotFoundError:
         raise ManagementError("not_found", f"No {kind[:-1]} {name!r}") from None
     except (OSError, UnicodeDecodeError):
         raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
-    text = data.decode("utf-8")
+
     shown = scrub(text)
+    try:
+        inline = written_secrets(yaml.safe_load(text))
+    except yaml.YAMLError:
+        inline = set()  # Not YAML: a save refuses it anyway; its known values stay masked.
+    for secret in sorted(inline, key=len, reverse=True):
+        shown = shown.replace(secret, MASK)
     return {
         "kind": kind,
         "name": name,

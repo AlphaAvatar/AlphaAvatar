@@ -23,3 +23,75 @@ class ScenarioOutcome(StrEnum):
     CONDITIONS_UNMET = "conditions_unmet"  # Selected, but authorization or a model is missing.
     NO_COVERAGE = "no_coverage"  # Selected, but Doctor has no way to drive or observe it yet.
     INTERRUPTED = "interrupted"
+
+
+class ServiceKind(StrEnum):
+    """An external service's kind; CUSTOM is a plugin whose reach is unknown."""
+
+    MODEL = "model"
+    STT = "stt"
+    TTS = "tts"
+    QDRANT = "qdrant"
+    TOOLS = "tools"
+    MCP = "mcp"
+    CUSTOM = "custom"
+
+
+class StepEnd(StrEnum):
+    """How the wait for a bounded step of the diagnosis ended."""
+
+    DONE = "done"
+    TIMEOUT = "timeout"
+    INTERRUPTED = "interrupted"
+    BUDGET = "budget"  # Not started: the diagnosis budget was spent.
+
+
+class TurnEnd(StrEnum):
+    """How a diagnostic turn ended when it did not finish."""
+
+    INTERRUPTED = "interrupted"
+    SESSION_FAILED = "session_failed"
+    TIMEOUT = "timeout"
+
+
+class OutputTerminal(StrEnum):
+    """How one output of a turn's run ended."""
+
+    COMPLETED = "completed"
+    TIMED_OUT = "timed_out"
+    INTERRUPTED = "interrupted"
+    FAILED = "failed"
+    NOT_ENDED = "not_ended"
+
+
+class SentenceCoverage(StrEnum):
+    """How much of a sentence's sound closed speech segments hold."""
+
+    NONE = "none"
+    FULL = "full"
+    PARTIAL = "partial"
+
+
+class SentenceContent(StrEnum):
+    """Whether the STT final a Turn took holds a sentence's words."""
+
+    HOLDS_ITS_WORDS = "holds_its_words"
+    LACKS_ITS_WORDS = "lacks_its_words"
+
+
+class SentenceLoss(StrEnum):
+    """The first layer that lost a sentence not heard."""
+
+    VAD = "vad"
+    STT = "stt"
+    TURN = "turn"
+    UNKNOWN = "unknown"
+
+
+class EvidenceSource(StrEnum):
+    """Where a piece of evidence was observed."""
+
+    INPUT = "input"
+    TRACE = "trace"
+    OUTPUT = "output"
+    LOG = "log"

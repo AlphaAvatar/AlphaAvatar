@@ -12,7 +12,7 @@
 | `session_id` | Core `SessionRuntime` 的会话标识，关联参与者、事件及会话目录。 | 在所属运行环境中标识一次 Session；默认 UUID，也可由调用方显式提供。 | [SessionRuntime.__init__()](../avatar-core/alphaavatar/core/session/runtime.py)。 |
 | `execution_id` | Host 管理的一次执行实例，由执行管理器持有。 | Host 执行管理器中的启动、停止和状态查询范围；不同于一次模型循环的 `run_id`。 | [ExecutionManager.reserve()](../avatar-host/alphaavatar/host/service/execution/manager.py) 独立生成 UUID。 |
 | `attachment_id` | 会话后端的一次连接附着标识，关联请求与结束通知。 | 对应一次附着；不把连接重建解释为新人物，也不等于 `execution_id` 或 `session_id`。 | `ExecutionManager.reserve()` 独立生成 UUID；后端写入 `SessionRequest`，结束通知复用。 |
-| `lease_id` | 执行预留租约的标识，由 Host 预留流程持有。 | 与预留对象、来源和到期时间共同校验；预留失效后不能据旧租约启动执行。 | `ExecutionManager.reserve()` 独立生成 UUID，写入 [ExecutionReservation](../avatar-host/alphaavatar/host/service/execution/schemas.py)。 |
+| `lease_id` | 执行预留租约的标识，由 Host 预留流程持有。 | 与预留对象、来源和到期时间共同校验；预留失效后不能据旧租约启动执行。 | `ExecutionManager.reserve()` 独立生成 UUID，写入 [ExecutionReservation](../avatar-host/alphaavatar/host/service/execution/schemas/reservation.py)。 |
 | Host `source_id` | `SessionRequest`、`ExecutionReservation` 中的后端调度来源。 | 通过 `(backend, source_id)` 关联预留及去重；与媒体 `PerceptionSourceRef.source_id` 是不同命名空间。 | [LiveKitBackend.serve()](../avatar-host/alphaavatar/host/service/sessions/livekit/backend.py) 在 direct 模式生成 UUID；dispatch 模式由 [LiveKitDispatch](../avatar-host/alphaavatar/host/service/sessions/livekit/dispatch.py) 采用服务端 `job.id`。 |
 
 - `execution_id`、`attachment_id`、`session_id` 分别描述执行实例、连接附着和会话，不能因为当前恰好一一对应而互相替代。
@@ -266,6 +266,6 @@ flowchart LR
 
 - 角色限定、复数形式及历史引用不会产生新的 ID 类型。Airi 的 `agentIdentity` 等外部字段也只在适配边界转换。
 - 新增 ID 必须有不同的被标识对象或生命周期；否则传递既有 ID 或完整类型化引用，避免为同一对象重复生成 UUID。
-- 应用根路径由 Host [ApplicationPaths](../avatar-host/alphaavatar/host/workspace/application.py) 定义；Workspace、用户、会话路径由 Agents [WorkspacePaths](../avatar-agents/alphaavatar/agents/workspace/paths.py) 定义。
+- 应用根路径由 Host [ApplicationPaths](../avatar-host/alphaavatar/host/workspace/schemas/paths.py) 定义；Workspace、用户、会话路径由 Agents [WorkspacePaths](../avatar-agents/alphaavatar/agents/workspace/paths.py) 定义。
 - 显式目录创建分别位于 Host 和 Agents 的 `workspace/operations.py`。路径键的创建、目录 I/O、身份接受和权限核验是不同职责。
 - 依赖方向保持 RTC → Core、Agents → Core、Host → Agents；插件消费已有 Runtime 契约，不把具体识别、模型或后端实现移入 Core。

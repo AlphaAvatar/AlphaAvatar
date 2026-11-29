@@ -18,6 +18,7 @@ invalid.
     management:
       bind: 127.0.0.1      # The network listener's address; another than loopback needs TLS
       port: 8091           # 0: a free port
+      url: https://host.example:8091  # Where clients reach it, when not its listening address
       tls:                 # PEM files, for clients that reach the Host over a network
         certificate: /path/to/host.crt
         key: /path/to/host.key
@@ -46,8 +47,16 @@ class ManagementConfig(BaseModel):
 
     bind: str = "127.0.0.1"
     port: int = Field(default=8091, strict=True, ge=0, le=65535)
+    # The URL clients use, as pairing shows it: a TLS proxy's, or this machine's name. Unset,
+    # it is the listening address, unless that is every address (0.0.0.0, ::): then unknown.
+    url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
     tls: TLSConfig | None = None
     origins: list[str] = Field(default_factory=list)
+
+    @property
+    def every_address(self) -> bool:
+        """Whether it listens on every address, which no client can connect to as such."""
+        return self.bind in ("0.0.0.0", "::", "")
 
     @property
     def loopback(self) -> bool:

@@ -30,18 +30,23 @@ from pydantic import BaseModel
 
 from alphaavatar.core.log.records import Redactor
 
-from .application import ApplicationConfig
-from .bundles import ConfigSource
+from .application_config import ApplicationConfig
+from .schemas import ConfigSource
 
 HIDDEN = "[hidden]"
 REDACTED = "[redacted]"
 _SENSITIVE = re.compile(r"(?i)token|secret|passw|api[_-]?key|auth|credential|cookie|private")
 _SCHEME = re.compile(r"(?i)^(?:Bearer|Basic)\s+")
+_PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*>")  # An MCP server's credential, by its variable
 
 
 def _opaque(annotation: Any) -> bool:
     # Untyped plugin mappings cannot say which of their values are credentials.
     return annotation is dict or typing.get_origin(annotation) is dict
+
+
+class _DynamicKey(str):
+    """A mapping key taken from configuration data rather than from a model field."""
 
 
 def _hide(value: Any) -> Any:
@@ -51,10 +56,6 @@ def _hide(value: Any) -> Any:
     if isinstance(value, list):
         return [_hide(item) for item in value]
     return HIDDEN if isinstance(value, str) else value
-
-
-class _DynamicKey(str):
-    """A mapping key taken from configuration data rather than from a model field."""
 
 
 def _typed(key: str, value: Any) -> Any:
@@ -88,6 +89,32 @@ def _secrets(value: Any, key: str = "") -> set[str]:
         # Short or empty remainders (for example "Bearer ") would rewrite ordinary text.
         return {secret for secret in (value, _SCHEME.sub("", value)) if len(secret.strip()) >= 4}
     return set()
+
+
+def _written(value: Any, key: str = "") -> set[str]:
+    if isinstance(value, dict):
+        return {
+            secret
+            for name, item in value.items()
+            if not str(name).endswith("_env")
+            for secret in _written(item, str(name))
+        }
+    if isinstance(value, list):
+        return {secret for item in value for secret in _written(item, key)}
+    if (
+        isinstance(value, str)
+        and "${" not in value
+        and not _PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip())
+    ):
+        return _secrets(value, key)
+    return set()
+
+
+def written_secrets(document: Any) -> set[str]:
+    """Credential values a configuration file holds as written, under sensitive keys (as
+    ``_secrets`` finds them in a launch payload): not an interpolation, which reads a variable,
+    nor a ``*_env`` setting or a ``<NAME>`` placeholder, which name one."""
+    return _written(document)
 
 
 def output_scrubber(config: ApplicationConfig | None = None) -> Callable[[Any], Any]:
@@ -143,6 +170,8 @@ def describe_summary(
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.agents.utils.vdb.config import vdb_backend
 
+    from .loader import validate_plugin_settings
+
     avatar, host = config.avatar, config.host
 
     def store(section: BaseModel) -> dict[str, Any]:
@@ -162,18 +191,19 @@ def describe_summary(
                 values[name] = enabled
         return values
 
-    from .loader import validate_plugin_settings
-
     settings = validate_plugin_settings(config)
+
     memory = store(avatar.memory)
     if "memory" in settings:
         names = ("retrieval", "conversation", "tool", "environment")
         memory |= switches(settings["memory"], **{name: name for name in names})
+
     persona = store(avatar.persona)
     if "persona" in settings:
         persona |= switches(
             settings["persona"], profiler="profiler", speaker="speaker", face="face"
         )
+
     router: dict[str, Any] = {"plugin": avatar.router.plugin}
     if "router" in settings:
         router |= switches(
@@ -184,9 +214,11 @@ def describe_summary(
             turn_taking="turn_taking",
             interruption="turn_taking.interruption",
         )
+
     mcp = avatar.tools.mcp
     inference = avatar.runtime.inference
     runners = plan_inference_runners(avatar)  # The plan the Host will start, checked again.
+
     selected = (
         {"config": {"bundle": source.bundle, "default": source.default, "file": str(source.path)}}
         if source is not None

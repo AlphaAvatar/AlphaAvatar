@@ -11,7 +11,31 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .report import CheckStatus
-from .session import ScenarioOutcome
+from .report import CheckReach, CheckStatus
+from .session import (
+    EvidenceSource,
+    OutputTerminal,
+    ScenarioOutcome,
+    SentenceContent,
+    SentenceCoverage,
+    SentenceLoss,
+    ServiceKind,
+    StepEnd,
+    TurnEnd,
+)
+from .transport import FrameKind
 
-__all__ = ["CheckStatus", "ScenarioOutcome"]
+__all__ = [
+    "CheckReach",
+    "CheckStatus",
+    "EvidenceSource",
+    "FrameKind",
+    "OutputTerminal",
+    "ScenarioOutcome",
+    "SentenceContent",
+    "SentenceCoverage",
+    "SentenceLoss",
+    "ServiceKind",
+    "StepEnd",
+    "TurnEnd",
+]

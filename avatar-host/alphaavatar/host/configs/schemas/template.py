@@ -14,30 +14,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
-
-ExecutionState = Literal[
-    "reserved", "starting", "running", "stopping", "success", "failed", "unknown", "cancelled"
-]
-TERMINAL_STATES = frozenset(("success", "failed", "unknown", "cancelled"))
+from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionReservation:
-    execution_id: str
-    attachment_id: str
-    backend: str
-    source_id: str
-    lease_id: str
-    expires_at: float
+class Change:
+    """A setting a choice changes in a default profile, where it is; one the profile lacks is
+    added under its parent, after the sibling ``after`` names. ``note`` replaces its comment."""
+
+    path: tuple[str, ...]
+    value: Any
+    note: str | None = None
+    after: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionView:
-    execution_id: str
-    backend: str
-    source_id: str
-    state: ExecutionState
-    reason: str
-    pid: int | None
-    stop_reason: str = ""
+class CreatedBundle:
+    name: str
+    bundle: Path
+    profiles: tuple[Path, ...]
+    default_bundle: str  # The default after creation: this bundle, or the one kept.

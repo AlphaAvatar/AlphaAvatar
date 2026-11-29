@@ -21,3 +21,10 @@ class CheckStatus(StrEnum):
     WARN = "WARN"
     FAIL = "FAIL"
     SKIP = "SKIP"
+
+
+class CheckReach(StrEnum):
+    """What a runtime check may reach once authorized; the static checks reach nothing."""
+
+    DOWNLOADS = "model downloads"
+    SERVICES = "external services"

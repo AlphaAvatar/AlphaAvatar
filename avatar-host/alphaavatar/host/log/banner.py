@@ -43,6 +43,7 @@ def render_banner(
     detail = f"AlphaAvatar  v{version}  /  {mode}"
     width = sum(len(_GLYPHS[c][0]) for c in _WORDMARK) + len(_WORDMARK) - 1
     lines = []
+
     if columns >= width + 4:
         for row in range(5):
             left = _pixels("ALPHA", row, unicode=unicode)
@@ -52,6 +53,7 @@ def render_banner(
                 right = f"{BOLD}{SIGNAL_CYAN}{right}{RESET}"
             lines.append(f"  {left} {right}")
         lines.append("")
+
     if color:
         detail = f"{DIM}{detail}{RESET}" if lines else f"{BOLD}{BRAND_BLUE}{detail}{RESET}"
     lines.append(f"  {detail}")

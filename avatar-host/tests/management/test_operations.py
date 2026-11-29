@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 
 import pytest
@@ -155,3 +156,33 @@ async def test_a_command_deaf_to_sigint_is_killed_past_its_grace():
     finished = await asyncio.wait_for(running, 10)
     assert finished.canceled and finished.code < 0  # Killed
     assert finished.output is None
+
+
+async def test_a_canceled_command_is_reaped_even_when_canceled_again_while_it_stops(tmp_path):
+    # Slow to answer SIGINT: the Host closes (a second cancellation) while it is being stopped.
+    marker = tmp_path / "pid"
+    script = (
+        "import os, signal, sys, time\n"
+        f"open({str(marker)!r}, 'w').write(str(os.getpid()))\n"
+        "def stop(*_):\n"
+        "    time.sleep(1.0); sys.exit(130)\n"
+        "signal.signal(signal.SIGINT, stop)\n"
+        "time.sleep(60)\n"
+    )
+    operations = Operations()
+
+    async def work(progress):
+        finished = await run_command([sys.executable, "-c", script], environ={}, scrub=str)
+        raise ManagementError("canceled", "Stopped", result={"code": finished.code})
+
+    operation = operations.start("command", work)
+    while not marker.exists() or not marker.read_text():
+        await asyncio.sleep(0.05)
+    pid = int(marker.read_text())
+    operations.cancel(operation.id)
+    await asyncio.sleep(0.2)  # Its SIGINT sent; it is still stopping
+    await operations.aclose()  # The second cancellation
+
+    assert operation.state == OperationState.CANCELED
+    with pytest.raises(ProcessLookupError):  # Reaped, not merely signaled
+        os.kill(pid, 0)

@@ -11,8 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .application import ApplicationPaths, CachePaths, ConfigPaths
 from .operations import check_workspace_continuity, prepare_application
+from .schemas import ApplicationPaths, CachePaths, ConfigPaths
 
 __all__ = [
     "ApplicationPaths",

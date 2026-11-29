@@ -15,50 +15,52 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 from livekit import rtc
-from pydantic import BaseModel, ConfigDict, Field
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.host.service.sessions.base import SessionConnection
 from alphaavatar.host.service.sessions.schemas import SessionContext, SessionEnd, SessionRequest
 from alphaavatar.rtc.livekit.utils.events import RoomEventBindings
 
-from .config import LiveKitConfig, websocket_url
-
-
-class LiveKitAccess(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    url: str
-    token: str = Field(min_length=1, repr=False)
-    room_name: str = Field(min_length=1, max_length=256)
-    agent_device_id: str = Field(min_length=1, max_length=256)
-    device_id: str | None = Field(default=None, min_length=1, max_length=256)
+from .livekit_config import LiveKitConfig, websocket_url
+from .schemas import LiveKitAccess
 
 
 class LiveKitConnection(SessionConnection):
     """Own one RTC connection and emit its end; never stop an Engine or delete a room."""
 
     def __init__(self, request: SessionRequest, config: LiveKitConfig) -> None:
+        # Its request and settings, the access it was assigned, and the server's URL.
         self.request, self._config = request, config
         self._access = LiveKitAccess.model_validate(request.connection)
         self.url = websocket_url(self._access.url)
 
+        # The room and its event bindings.
         self.room = rtc.Room()
         self._events = RoomEventBindings(self.room)
+
+        # The connection's state: the participant context it found, and its end.
         self._changed, self._ended = asyncio.Event(), asyncio.Event()
         self._end: SessionEnd | None = None
         self._context: SessionContext | None = None
+
+        # Lifecycle: its one start, its one disconnect and its one shared close.
         self._start_task: asyncio.Task[None] | None = None
-        self._close_task: asyncio.Task[None] | None = None
         self._disconnect_task: asyncio.Task[None] | None = None
+        self._close_task: asyncio.Task[None] | None = None
 
     @property
     def context(self) -> SessionContext:
         if self._context is None or self._end is not None:
             raise RuntimeError("LiveKit participant context is not available")
         return self._context
+
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
 
     def _signal_end(self, reason: str, *, failed: bool = False) -> None:
         if self._end is None:
@@ -77,6 +79,23 @@ class LiveKitConnection(SessionConnection):
             ):
                 return participant
         return None
+
+    async def _disconnect(self) -> None:
+        async with asyncio.timeout(5.0):
+            await self.room.disconnect()
+
+    async def wait_ended(self) -> SessionEnd:
+        await self._ended.wait()
+        assert self._end is not None
+        return self._end
+
+    async def disconnect(self) -> None:
+        if self._disconnect_task is None:
+            self._disconnect_task = asyncio.create_task(
+                self._disconnect(), name="livekit_room_disconnect"
+            )
+            self._disconnect_task.add_done_callback(self._observe)
+        await wait_for_cleanup(self._disconnect_task)
 
     async def _start(self) -> None:
         @self._events.on("participant_connected")
@@ -140,9 +159,7 @@ class LiveKitConnection(SessionConnection):
 
         if self._start_task is None:
             self._start_task = asyncio.create_task(self._start(), name="livekit_connection_start")
-            self._start_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._start_task.add_done_callback(self._observe)
 
         try:
             await asyncio.shield(self._start_task)
@@ -154,25 +171,6 @@ class LiveKitConnection(SessionConnection):
             except BaseException as cleanup:
                 raise original from cleanup
             raise
-
-    async def wait_ended(self) -> SessionEnd:
-        await self._ended.wait()
-        assert self._end is not None
-        return self._end
-
-    async def _disconnect(self) -> None:
-        async with asyncio.timeout(5.0):
-            await self.room.disconnect()
-
-    async def disconnect(self) -> None:
-        if self._disconnect_task is None:
-            self._disconnect_task = asyncio.create_task(
-                self._disconnect(), name="livekit_room_disconnect"
-            )
-            self._disconnect_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
-        await wait_for_cleanup(self._disconnect_task)
 
     async def _close(self) -> None:
         self._signal_end("host_shutdown")
@@ -198,8 +196,6 @@ class LiveKitConnection(SessionConnection):
     async def on_stop(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="livekit_connection_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
 
         await wait_for_cleanup(self._close_task)

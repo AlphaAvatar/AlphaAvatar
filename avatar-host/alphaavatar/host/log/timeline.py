@@ -52,14 +52,19 @@ _MEDIA = frozenset(
 class CoreEventTrace(LifecycleComponent):
     """Optional metadata-only observer; never a required consumer or an execution owner."""
 
-    PREFIX = "host.log.timeline"
+    _PREFIX = "host.log.timeline"
 
     def __init__(self, runtime: AvatarRuntime) -> None:
+        # The runtime it observes, borrowed.
         self._runtime = runtime
+
+        # Its consumer tasks, the journals and output subscription they read, outputs last sampled.
         self._tasks: list[asyncio.Task] = []
         self._journals: list[tuple[object, str]] = []
         self._sampled: OrderedDict[tuple[str, str], int] = OrderedDict()
         self._subscription = None
+
+        # Lifecycle: its one start and its one close.
         self._start_task: asyncio.Task | None = None
         self._close_task: asyncio.Task | None = None
 
@@ -115,8 +120,8 @@ class CoreEventTrace(LifecycleComponent):
             )
         self._log("perception", **fields)
 
-    async def _perception(self) -> None:
-        stream, consumer = self._runtime.perception.events, f"{self.PREFIX}.perception"
+    async def _consume_perception(self) -> None:
+        stream, consumer = self._runtime.perception.events, f"{self._PREFIX}.perception"
         while True:
             await stream.wait_for_pending(consumer_id=consumer)
             batch = stream.read_pending(consumer_id=consumer, limit=64)
@@ -130,8 +135,8 @@ class CoreEventTrace(LifecycleComponent):
             # Diagnostic observation is batched; no task or log per incoming PCM frame.
             await asyncio.sleep(0.05)
 
-    async def _turns(self) -> None:
-        stream, consumer = self._runtime.turn.events, f"{self.PREFIX}.turn"
+    async def _consume_turns(self) -> None:
+        stream, consumer = self._runtime.turn.events, f"{self._PREFIX}.turn"
         while True:
             await stream.wait_for_pending(consumer_id=consumer)
             batch = stream.read_pending(consumer_id=consumer, limit=32)
@@ -154,7 +159,7 @@ class CoreEventTrace(LifecycleComponent):
             stream.commit(consumer_id=consumer, cursor_seq=batch.cursor_seq)
             await asyncio.sleep(0)
 
-    async def _journal(self, stream, name: str, consumer: str) -> None:
+    async def _consume_journal(self, stream, name: str, consumer: str) -> None:
         while await stream.wait_for_pending(consumer_id=consumer):
             batch = stream.read_pending(consumer_id=consumer, limit=32)
             if batch.has_gap:
@@ -277,7 +282,7 @@ class CoreEventTrace(LifecycleComponent):
                     reason="target_projection_limit",
                 )
 
-    async def _output(self) -> None:
+    async def _consume_output(self) -> None:
         dropped = 0
         while True:
             event = await self._subscription.get()
@@ -304,7 +309,7 @@ class CoreEventTrace(LifecycleComponent):
     async def _start(self) -> None:
         output = self._runtime.output
         self._subscription = await output.stream.subscribe(
-            self.PREFIX,
+            self._PREFIX,
             kinds=(
                 OutputKind.TEXT_CHUNK,
                 OutputKind.TRANSCRIPT_CHUNK,
@@ -316,19 +321,21 @@ class CoreEventTrace(LifecycleComponent):
             max_pending=256,
             reliable=False,
         )
+
         operations = [
-            ("perception", self._perception),
-            ("turn", self._turns),
-            ("output.delivery", self._output),
+            ("perception", self._consume_perception),
+            ("turn", self._consume_turns),
+            ("output.delivery", self._consume_output),
         ]
         for name, stream in (
             ("output.execution", output.execution),
             ("output.records", output.records),
         ):
-            consumer = f"{self.PREFIX}.{name}"
+            consumer = f"{self._PREFIX}.{name}"
             stream.register(consumer, required=False)
             self._journals.append((stream, consumer))
-            operations.append((name, partial(self._journal, stream, name, consumer)))
+            operations.append((name, partial(self._consume_journal, stream, name, consumer)))
+
         for name, factory in operations:
             task = asyncio.create_task(self._observe(factory, name), name=f"diagnostics:{name}")
             self._tasks.append(task)
@@ -354,22 +361,25 @@ class CoreEventTrace(LifecycleComponent):
             if not self._start_task.done():
                 self._start_task.cancel()
             await asyncio.gather(self._start_task, return_exceptions=True)
+
         for task in self._tasks:
             task.cancel()
+
         errors = []
         try:
             if self._subscription is not None:
-                await self._runtime.output.stream.unsubscribe(self.PREFIX)
+                await self._runtime.output.stream.unsubscribe(self._PREFIX)
         except Exception as error:
             errors.append(error)
         await asyncio.gather(*self._tasks, return_exceptions=True)
+
         operations = [partial(stream.unregister, consumer) for stream, consumer in self._journals]
         operations.extend(
             (
                 partial(
-                    self._runtime.perception.events.clear_consumer, f"{self.PREFIX}.perception"
+                    self._runtime.perception.events.clear_consumer, f"{self._PREFIX}.perception"
                 ),
-                partial(self._runtime.turn.events.clear_consumer, f"{self.PREFIX}.turn"),
+                partial(self._runtime.turn.events.clear_consumer, f"{self._PREFIX}.turn"),
             )
         )
         for operation in operations:
@@ -377,10 +387,12 @@ class CoreEventTrace(LifecycleComponent):
                 operation()
             except Exception as error:
                 errors.append(error)
+
         self._tasks.clear()
         self._journals.clear()
         self._sampled.clear()
         self._subscription = None
+
         if errors:
             raise ExceptionGroup("Event diagnostic cleanup failed", errors)
 

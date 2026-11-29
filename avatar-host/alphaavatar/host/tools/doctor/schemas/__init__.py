@@ -13,24 +13,36 @@
 # limitations under the License.
 from .report import Check, CheckSpec, Report
 from .session import (
+    Budget,
     Evidence,
     FigureSummary,
     Metric,
+    Plan,
     RunnerResult,
     ScenarioResult,
     ScenarioSummary,
     ServiceResult,
+    TurnObservation,
 )
+from .transport import AudioQueue, Frame, LogRecord, OutputRecord, SourceTimeline
 
 __all__ = [
+    "AudioQueue",
+    "Budget",
     "Check",
     "CheckSpec",
     "Evidence",
     "FigureSummary",
+    "Frame",
+    "LogRecord",
     "Metric",
+    "OutputRecord",
+    "Plan",
     "Report",
     "RunnerResult",
     "ScenarioResult",
     "ScenarioSummary",
     "ServiceResult",
+    "SourceTimeline",
+    "TurnObservation",
 ]

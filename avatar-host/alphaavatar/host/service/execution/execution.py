@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.lifecycle import LifecycleComponent, LifecycleGroup, LifecyclePhase
@@ -44,6 +44,15 @@ class HostExecution:
         self._lifecycle = LifecycleGroup(tuple(phases))
         self._close_task: asyncio.Task[None] | None = None
 
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
+
+    async def wait_failed(self) -> None:
+        await self.engine.wait_failed()
+        raise RuntimeError("Engine failure monitor returned without a failure")
+
     async def start(self) -> None:
         if self._close_task is not None:
             raise RuntimeError("Host execution is closing or closed")
@@ -51,10 +60,6 @@ class HostExecution:
         await self._lifecycle.start()
         if self._close_task is not None:
             raise RuntimeError("Host execution closed before readiness")
-
-    async def wait_failed(self) -> None:
-        await self.engine.wait_failed()
-        raise RuntimeError("Engine failure monitor returned without a failure")
 
     async def _close(self) -> None:
         errors: list[Exception] = []
@@ -76,7 +81,5 @@ class HostExecution:
     async def aclose(self) -> None:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(), name="host_execution_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

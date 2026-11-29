@@ -25,18 +25,19 @@ from uuid import UUID
 from pydantic import SecretStr
 
 from alphaavatar.agents.workspace import WorkspacePaths
-from alphaavatar.host.service.application.config import HostConfig
+from alphaavatar.host.service.application.host_config import HostConfig
 from alphaavatar.host.service.sessions.factory import validate_session_config
 from alphaavatar.host.workspace import ApplicationPaths
 
-from .application import ApplicationConfig
-from .bundles import ConfigReferenceError, ConfigSource, compose_profiles
+from .application_config import ApplicationConfig
+from .bundles import ConfigReferenceError, compose_profiles
 from .paths import platform_application_root, resolve_application_paths
+from .schemas import ConfigSource
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
 
-    from .bundles import Settings
+    from .schemas import Settings
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -121,13 +122,13 @@ def _validate(
         else paths.workspace(avatar.avatar.id)
     )
     avatar.avatar.workspace_root = str(workspace.root)
+
+    # payload
     resolved = {
         "application": {"home": str(paths.root), "cache_root": str(paths.cache.root)},
         "host": host.model_dump(mode="python"),
         **avatar.model_dump(mode="python"),
     }
-
-    # payload
     payload = json.dumps(
         resolved,
         default=_snapshot_scalar,
@@ -182,7 +183,10 @@ def validate_plugin_settings(config: ApplicationConfig) -> dict[str, Any]:
 
 
 def _composed(
-    source: str | Path | ConfigSource, overrides: Sequence[str], settings: Settings | None
+    source: str | Path | ConfigSource,
+    overrides: Sequence[str],
+    settings: Settings | None,
+    files: dict[Path, bytes] | None = None,
 ) -> tuple[dict[str, Any], ApplicationPaths]:
     """The file with its profiles in place and the overrides applied, interpolated; and the
     home it belongs to. With the ``settings`` loading read, the credentials it names are filled
@@ -199,7 +203,11 @@ def _composed(
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source))
     config_path = source.path.expanduser().resolve(strict=True)
-    text = config_path.read_text(encoding="utf-8")
+    read = config_path.read_bytes()
+    if files is not None:
+        files[config_path] = read
+    text = read.decode("utf-8")
+
     try:
         if config_path.suffix.lower() in (".yaml", ".yml"):
             data = _mapping(yaml.safe_load(text))
@@ -222,15 +230,18 @@ def _composed(
                 "the home that stores it"
             )
         home = source.home
+
     paths = resolve_application_paths(
         os.environ, default_root=platform_application_root(os.environ, Path.home()), home=home
     )
-    data = compose_profiles(data, paths, source.origin)
+
+    data = compose_profiles(data, paths, source.origin, files)
     try:
         merged = OmegaConf.merge(data, changes)
         written = OmegaConf.to_container(merged)
     except OmegaConfBaseException:
         raise ValueError("Invalid YAML, configuration override, or interpolation") from None
+
     if settings is not None:  # Before interpolation: a value still says what it reads.
         fill_configured(interpolated_credentials(written), settings)
     try:
@@ -264,8 +275,11 @@ def load_application(
     source: str | Path | ConfigSource,
     overrides: Sequence[str] = (),
     settings: Settings | None = None,
+    *,
+    files: dict[Path, bytes] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
+    ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
 
     ``profiles.<section>=<name>`` overrides choose references; every other override applies
     after composition, as to a single file. With the ``settings`` ``load_environment`` read,
@@ -273,7 +287,8 @@ def load_application(
     servers, ``<NAME>`` placeholders and ``${oc.env:NAME}`` in ``Authorization``) are filled
     first from the .env file, then the stored ones, and hidden from logs.
     """
-    data, paths = _composed(source, overrides, settings)
+    data, paths = _composed(source, overrides, settings, files)
+
     duration = os.getenv("ALPHAAVATAR_MAX_SESSION_SECONDS")
     if duration is not None:
         host = _mapping(data.get("host", {}))
@@ -286,6 +301,7 @@ def load_application(
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source).expanduser().absolute())
     config = validate_application(data, paths=paths, source=source)
+
     raw_avatar = _mapping(data.get("avatar", {}))
     if raw_avatar.get("workspace_root") is None:
         identity = config.avatar.avatar.id

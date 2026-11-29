@@ -29,7 +29,7 @@ from .health import HealthServer
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime.inference import InferenceRuntime
-    from alphaavatar.host.configs.application import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +63,10 @@ class AvatarHost:
     """Coordinate application services; backend, execution and process owners stay separate."""
 
     def __init__(self, config: ApplicationConfig, *, devmode: bool = False) -> None:
+        # Its configuration and mode.
         self.config, self._devmode = config, devmode
 
+        # The services it owns: session backend, process supervisor, execution ledger, health.
         self._backend = create_session_backend(config.host.rtc)
         self._supervisor = ProcessSupervisor(
             config.host.processes, application=config.payload, devmode=devmode
@@ -79,8 +81,10 @@ class AvatarHost:
             config.host.health, devmode=devmode, ready=lambda: self.ready, status=self.status
         )
 
+        # The shared inference service, created when it serves.
         self._inference: InferenceRuntime | None = None
 
+        # Lifecycle: the stop request, its startup and background tasks, and its one shared close.
         self._stop = asyncio.Event()
         self._health_start: asyncio.Task[None] | None = None
         self._inference_start: asyncio.Task[None] | None = None
@@ -107,6 +111,18 @@ class AvatarHost:
             self._close_task is None and self._inference is not None and self._inference.is_alive
         )
 
+    async def _monitor(self) -> None:
+        while True:
+            if not self._manager.healthy:
+                raise RuntimeError("Execution process supervision failed")
+
+            if not self._inference_ready():
+                # Rebuild a failed process without replaying its in-flight work.
+                # If reaping or restart fails, fail closed as before.
+                if self._inference is None or not await self._inference.recover_failed_runners():
+                    raise RuntimeError("Shared inference service failed")
+            await asyncio.sleep(self.config.host.inference_check_interval)
+
     def status(self) -> dict[str, Any]:
         return {
             "ready": self.ready,
@@ -122,18 +138,6 @@ class AvatarHost:
             if self._inference is not None
             else [],
         }
-
-    async def _monitor(self) -> None:
-        while True:
-            if not self._manager.healthy:
-                raise RuntimeError("Execution process supervision failed")
-
-            if not self._inference_ready():
-                # Rebuild a failed process without replaying its in-flight work.
-                # If reaping or restart fails, fail closed as before.
-                if self._inference is None or not await self._inference.recover_failed_runners():
-                    raise RuntimeError("Shared inference service failed")
-            await asyncio.sleep(self.config.host.inference_check_interval)
 
     async def _serve(self) -> None:
         from alphaavatar.agents.workspace import check_legacy_identity, prepare_workspace
@@ -240,10 +244,12 @@ class AvatarHost:
         await asyncio.gather(
             *(task for task in pending if task is not None), return_exceptions=True
         )
+
         await step(self._backend.stop_accepting, "Session admission")
         await step(self._manager.aclose, "Execution manager")
         await step(self._supervisor.aclose, "Process supervisor")
         await step(self._backend.aclose, "Session backend")
+
         if self._backend_task is not None:
             if not self._backend_task.done():
                 self._backend_task.cancel()

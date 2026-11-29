@@ -14,11 +14,14 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
-from alphaavatar.host.service.execution.execution import HostExecution
 
-from .attachment import SessionAttachment
+if TYPE_CHECKING:
+    from alphaavatar.host.service.execution.execution import HostExecution
+
+    from .attachment import SessionAttachment
 
 
 class SessionManager:
@@ -31,6 +34,11 @@ class SessionManager:
         self._executions: set[HostExecution] = set()
         self._close_task: asyncio.Task[None] | None = None
 
+    @staticmethod
+    def _observe(task: asyncio.Future[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
+
     def register(self, execution: HostExecution, attachment: SessionAttachment) -> None:
         key = attachment.attachment_id
         if self._closed or key in self._bindings or key in self._retiring:
@@ -40,6 +48,18 @@ class SessionManager:
 
         self._executions.add(execution)
         self._bindings[key] = (execution, attachment)
+
+    async def detach(self, attachment_id: str) -> None:
+        task = self._retiring.get(attachment_id)
+        if task is None:
+            binding = self._bindings.pop(attachment_id, None)
+            if binding is None:
+                return
+            _, attachment = binding
+            task = asyncio.create_task(attachment.aclose(), name=f"session_detach:{attachment_id}")
+            task.add_done_callback(self._observe)
+            self._retiring[attachment_id] = task
+        await wait_for_cleanup(task)
 
     async def start(self, attachment_id: str) -> None:
         execution, attachment = self._bindings[attachment_id]
@@ -58,18 +78,6 @@ class SessionManager:
                 raise original from cleanup
             raise
 
-    async def detach(self, attachment_id: str) -> None:
-        task = self._retiring.get(attachment_id)
-        if task is None:
-            binding = self._bindings.pop(attachment_id, None)
-            if binding is None:
-                return
-            _, attachment = binding
-            task = asyncio.create_task(attachment.aclose(), name=f"session_detach:{attachment_id}")
-            task.add_done_callback(lambda item: None if item.cancelled() else item.exception())
-            self._retiring[attachment_id] = task
-        await wait_for_cleanup(task)
-
     async def _close(self) -> None:
         results = await asyncio.gather(
             *(self.detach(key) for key in tuple(self._bindings)),
@@ -87,7 +95,5 @@ class SessionManager:
         if self._close_task is None:
             self._closed = True
             self._close_task = asyncio.create_task(self._close(), name="session_manager_close")
-            self._close_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
+            self._close_task.add_done_callback(self._observe)
         await wait_for_cleanup(self._close_task)

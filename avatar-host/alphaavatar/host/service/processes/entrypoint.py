@@ -24,6 +24,7 @@ from alphaavatar.host.service.application.signals import shutdown_signals
 from alphaavatar.host.service.execution.stop import ExecutionStop
 
 from .channel import receive, send
+from .enums import ProcessMessageKind, ProcessOutcome
 from .schemas import MAX_LAUNCH_BYTES, MAX_MESSAGE_BYTES, ProcessLaunch, ProcessMessage
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,11 @@ async def _run(launch: ProcessLaunch) -> int:
     stage = "authenticate execution control"
 
     async def publish(
-        kind: str, *, outcome: str = "", reason: str = "", stop_reason: str = ""
+        kind: ProcessMessageKind,
+        *,
+        outcome: ProcessOutcome = ProcessOutcome.NONE,
+        reason: str = "",
+        stop_reason: str = "",
     ) -> None:
         async with lock:
             await send(
@@ -59,7 +64,7 @@ async def _run(launch: ProcessLaunch) -> int:
         nonlocal ready_sent, stage
         if stop.is_set():
             raise RuntimeError("Execution stopped during startup")
-        await publish("ready")
+        await publish(ProcessMessageKind.READY)
         ready_sent = True
         stage = "run execution and settle resources"
 
@@ -68,7 +73,7 @@ async def _run(launch: ProcessLaunch) -> int:
             while True:
                 message = await receive(reader)
                 if (
-                    message.kind != "stop"
+                    message.kind != ProcessMessageKind.STOP
                     or message.execution_id != launch.execution_id
                     or message.ticket
                     or message.pid
@@ -100,13 +105,13 @@ async def _run(launch: ProcessLaunch) -> int:
         return await run_execution(config, launch.request, stop=stop, ready=ready)
 
     control = work = None
-    outcome, reason = "failed", "execution_start_failed"
+    outcome, reason = ProcessOutcome.FAILED, "execution_start_failed"
     try:
         await send(
             writer,
             ProcessMessage(
                 execution_id=launch.execution_id,
-                kind="hello",
+                kind=ProcessMessageKind.HELLO,
                 ticket=launch.ticket,
                 pid=os.getpid(),
             ),
@@ -119,16 +124,16 @@ async def _run(launch: ProcessLaunch) -> int:
             work = asyncio.create_task(execute(), name="execution_runtime")
             try:
                 reason = await work
-                outcome = "success" if ready_sent else "failed"
+                outcome = ProcessOutcome.SUCCESS if ready_sent else ProcessOutcome.FAILED
                 if stop.reason in (
                     "parent_control_lost",
                     "parent_control_invalid",
                     "dispatch_control_lost",
                 ):
-                    outcome = "failed"
+                    outcome = ProcessOutcome.FAILED
             except asyncio.CancelledError:
                 stop.request("execution_cancelled")
-                outcome, reason = "unknown", "execution_cancelled"
+                outcome, reason = ProcessOutcome.UNKNOWN, "execution_cancelled"
             except Exception as error:
                 logger.error(
                     "Execution failed execution_id=%s stage=%s\n%s",
@@ -136,11 +141,13 @@ async def _run(launch: ProcessLaunch) -> int:
                     stage,
                     format_error(error, details=launch.log_level == "DEBUG"),
                 )
-                outcome, reason = "failed", "execution_failed"
+                outcome, reason = ProcessOutcome.FAILED, "execution_failed"
 
         # run_execution returns only after adapters, Engine and Runtime have settled.
-        await publish("result", outcome=outcome, reason=reason, stop_reason=stop.reason)
-        return 0 if outcome == "success" else 1
+        await publish(
+            ProcessMessageKind.RESULT, outcome=outcome, reason=reason, stop_reason=stop.reason
+        )
+        return 0 if outcome == ProcessOutcome.SUCCESS else 1
     finally:
         stop.request("child_cleanup")
         tasks = [task for task in (control, work) if task is not None]
@@ -154,6 +161,7 @@ async def _run(launch: ProcessLaunch) -> int:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
             await wait_for_cleanup(asyncio.create_task(settle(), name="execution_child_cleanup"))
+
         writer.close()
         try:
             async with asyncio.timeout(launch.ipc_timeout):

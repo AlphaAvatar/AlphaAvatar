@@ -15,10 +15,22 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..enums import AvatarState
 from .operation import stamp
+
+if TYPE_CHECKING:
+    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedAvatar:
+    """A configuration loaded as start loads it: what a run starts from, and what it read."""
+
+    config: ApplicationConfig
+    source: ConfigSource
+    files: dict[str, str]  # The revision of each file the load read, as it read it
 
 
 @dataclass(slots=True)
@@ -47,14 +59,15 @@ class AvatarRun:
     ended_at: float | None = None
 
     def request(self) -> dict[str, Any]:
-        """What was asked for, overrides by key alone: a value may be a credential."""
+        """What was asked for, overrides by key alone (a value may be a credential), and the
+        run it starts."""
         keys = [item.partition("=")[0] for item in self.overrides]
-        return {"target": self.target, "override_keys": keys}
+        return {"run": self.id, "target": self.target, "override_keys": keys}
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "id": self.id,
             **self.request(),
+            "id": self.id,
             "source": self.source,
             "avatar_id": self.avatar_id,
             "files": self.files,

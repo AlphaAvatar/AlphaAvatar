@@ -27,11 +27,6 @@ class ProcessGroup:
         self.pid = pid
         self._empty = False
 
-    @staticmethod
-    def require_supported() -> None:
-        if os.name != "posix":
-            raise RuntimeError("Hosted execution requires POSIX process groups on this platform")
-
     @property
     def empty(self) -> bool:
         if not self._empty:
@@ -43,6 +38,11 @@ class ProcessGroup:
             except OSError:
                 return False
         return self._empty
+
+    @staticmethod
+    def require_supported() -> None:
+        if os.name != "posix":
+            raise RuntimeError("Hosted execution requires POSIX process groups on this platform")
 
     def signal(self, value: signal.Signals) -> None:
         if self.empty:

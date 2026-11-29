@@ -33,16 +33,19 @@ import errno
 import os
 import re
 import stat
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.diagnostics import format_error
 from alphaavatar.core.log.records import Redactor
 from alphaavatar.host.workspace import ApplicationPaths
 
 from .paths import platform_application_root, resolve_application_paths
+from .schemas import ConfigSource
+
+if TYPE_CHECKING:
+    from .schemas import Settings
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 PROFILE = re.compile(rf"{NAME.pattern}(?:/{NAME.pattern})*")
@@ -55,18 +58,6 @@ class ConfigReferenceError(ValueError):
     Messages hold only fixed text, validated names, section keys and paths, never file
     contents, so they are safe to show.
     """
-
-
-@dataclass(frozen=True, slots=True)
-class ConfigSource:
-    path: Path
-    bundle: str | None = None
-    default: bool = False  # Chosen through settings.default_bundle.
-    home: Path | None = None  # A named bundle belongs to the home that stores it.
-
-    @property
-    def origin(self) -> str:
-        return f"Bundle {self.bundle!r}" if self.bundle else f"Configuration {self.path}"
 
 
 def format_failure(error: BaseException, *, details: bool = False) -> str:
@@ -136,26 +127,10 @@ def application_paths(overrides: Sequence[str] = ()) -> ApplicationPaths:
         home = OmegaConf.select(OmegaConf.from_dotlist(list(overrides)), "application.home")
     except OmegaConfBaseException:
         raise ValueError("Invalid YAML, configuration override, or interpolation") from None
+
     return resolve_application_paths(
         os.environ, default_root=platform_application_root(os.environ, Path.home()), home=home
     )
-
-
-@dataclass(frozen=True, slots=True)
-class Settings:
-    """One read of the settings and the stored credentials they name, consistent with each
-    other; or why the settings could not be read. ``file`` holds the .env file's values loading
-    found with it, which credentials a configuration names are filled from before the stored."""
-
-    values: Mapping[str, Any] = field(default_factory=dict)
-    credentials: Mapping[str, str] = field(default_factory=dict, repr=False)  # Never shown.
-    error: ConfigReferenceError | None = None
-    file: Mapping[str, str] = field(default_factory=dict, repr=False)
-
-    def checked(self) -> Mapping[str, Any]:
-        if self.error is not None:
-            raise self.error
-        return self.values
 
 
 def read_regular(path: Path) -> str:
@@ -183,6 +158,7 @@ def read_settings(paths: ApplicationPaths) -> dict[str, Any]:
         raise ConfigReferenceError(
             f"Settings cannot be read: {paths.settings_file} ({reason})"
         ) from None
+
     try:
         settings = yaml.safe_load(text)
     except yaml.YAMLError:
@@ -190,6 +166,7 @@ def read_settings(paths: ApplicationPaths) -> dict[str, Any]:
     settings = {} if settings is None else settings
     if not isinstance(settings, dict) or not all(isinstance(key, str) for key in settings):
         raise ConfigReferenceError(f"Settings must be a mapping: {paths.settings_file}")
+
     default = settings.get("default_bundle")
     if default is not None and not (isinstance(default, str) and NAME.fullmatch(default)):
         raise ConfigReferenceError(
@@ -215,6 +192,7 @@ def select_configuration(
     """
     if target is not None and is_file_argument(target):
         return ConfigSource(Path(target).expanduser().absolute())
+
     paths = application_paths(overrides)
     default = target is None
     if default:
@@ -226,6 +204,7 @@ def select_configuration(
                 "pass a bundle name or a file, or create a bundle with "
                 "`alphaavatar config init <name> --avatar-id <id>`"
             )
+
     path, label = bundle_path(paths, target), f"{'Default b' if default else 'B'}undle {target!r}"
     if not path.is_file():
         raise ConfigReferenceError(f"{label} does not exist: {path}")
@@ -234,9 +213,13 @@ def select_configuration(
 
 
 def compose_profiles(
-    document: dict[str, Any], paths: ApplicationPaths, origin: str
+    document: dict[str, Any],
+    paths: ApplicationPaths,
+    origin: str,
+    files: dict[Path, bytes] | None = None,
 ) -> dict[str, Any]:
-    """Place each referenced profile under its section; the result has no ``profiles``."""
+    """Place each referenced profile under its section; the result has no ``profiles``. Each
+    profile read is kept in ``files``, its bytes as read, when given."""
     import yaml
 
     references = document.pop("profiles", None)
@@ -245,6 +228,7 @@ def compose_profiles(
     sections = profile_sections()
     if not isinstance(references, dict):
         raise ConfigReferenceError(f"{origin}: profiles must map sections to profile names")
+
     for section, name in references.items():
         if section not in sections:
             raise ConfigReferenceError(
@@ -257,17 +241,23 @@ def compose_profiles(
             raise ConfigReferenceError(
                 f"{origin}: {where} must be a profile name, <directory>/<name> with {_NAMES}"
             )
+
         path = profile_path(paths, name)
         if not path.is_file():
             raise ConfigReferenceError(
                 f"{origin}: {where} references missing profile {name!r}: {path}"
             )
         check_inside(paths, path, paths.configs.profiles_dir, f"{origin}: {where}")
+
         try:
-            body = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = path.read_bytes()
+            if files is not None:
+                files[path] = data
+            body = yaml.safe_load(data.decode("utf-8"))
         except yaml.YAMLError:
             # The parser error would quote the line, which may hold a credential.
             raise ConfigReferenceError(f"{origin}: profile {name!r} is not valid YAML") from None
+
         body = {} if body is None else body
         if not isinstance(body, dict):
             raise ConfigReferenceError(f"{origin}: profile {name!r} must be a mapping")

@@ -55,7 +55,6 @@ import tempfile
 import zlib
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -65,7 +64,6 @@ from alphaavatar.host.tools.setup.environment import (
     RELEASES,
     Installation,
     SetupError,
-    Sources,
     check_environment,
     check_machine,
     discard,
@@ -82,6 +80,9 @@ from alphaavatar.host.tools.setup.environment import (
 )
 from alphaavatar.host.tools.setup.plan import PlanError, plan_install
 
+from .enums import Verdict
+from .schemas import Source, Upgraded
+
 if TYPE_CHECKING:
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -93,33 +94,6 @@ _ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
 _INSIDE = re.compile(r"[^/]+/share/alphaavatar/manifest\.json")
 _IMPORTS = "import importlib, sys\nfor name in sys.argv[1:]:\n    importlib.import_module(name)"
 _UNREADABLE = (tarfile.TarError, OSError, EOFError, zlib.error)
-
-
-@dataclass(frozen=True, slots=True)
-class Source:
-    """Where the target's package is: a release's URL, with the manifest published beside it,
-    or a file, such as a CI build's, whose manifest is inside."""
-
-    package: str | Path
-    sha256: str | None = None  # Given; otherwise the .sha256 beside the package.
-    manifest: dict[str, Any] | None = None  # A release's, read before its package is.
-    artifacts: str | None = None  # Where the target's own wheels are, if not the default.
-
-    def sources(self, manifest: Mapping[str, Any]) -> Sources:
-        """The target's artifacts: where given; a build's own beside its file, unless it is a
-        release's; otherwise its release's."""
-        if self.artifacts is None and isinstance(self.package, Path) and not manifest["release"]:
-            return Sources(str(self.package.parent))
-        return Sources(self.artifacts, manifest["release"])
-
-
-@dataclass(frozen=True, slots=True)
-class Upgraded:
-    previous: str  # The build current ran.
-    current: str  # The build it runs now: the same if it was the target already.
-    path: Path | None = None  # Where current points, if it switched.
-    runners: int | None = None  # The inference runners the new environment plans.
-    bundle: str | None = None  # The default bundle, read under the lock, when current is one's.
 
 
 def _checked(text: bytes, version: str | None = None) -> dict[str, Any]:
@@ -230,17 +204,17 @@ def inspect(source: Source) -> dict[str, Any]:
     return _read(Path(source.package), _expected(source))
 
 
-def compare(current: Mapping[str, Any], target: Mapping[str, Any]) -> str:
+def compare(current: Mapping[str, Any], target: Mapping[str, Any]) -> Verdict:
     """``current`` for the same build, ``older`` for an earlier version, else ``upgrade``."""
     from packaging.version import InvalidVersion, Version
 
     if target["id"] == current["id"]:
-        return "current"
+        return Verdict.CURRENT
     try:
         older = Version(target["version"]) < Version(current["version"])
     except InvalidVersion:
         raise SetupError(f"AlphaAvatar {target['version']} has no comparable version") from None
-    return "older" if older else "upgrade"
+    return Verdict.OLDER if older else Verdict.UPGRADE
 
 
 def current_manifest(installation: Installation) -> dict[str, Any]:
@@ -382,26 +356,30 @@ def upgrade(
         environ, stored = dict(environ), settings.credentials
         fill_credentials(environ, (*DEFAULT_CREDENTIALS, *stored), file or {}, stored)
         environ[FILE_VALUES] = json.dumps(dict(file or {}))  # In the environment, not argv.
+
         bundle = None
         if previous is not None and previous.parent.name == "envs":
             bundle = settings.checked().get("default_bundle")
-        if source.manifest is not None and compare(current, source.manifest) == "current":
+
+        if source.manifest is not None and compare(current, source.manifest) == Verdict.CURRENT:
             return Upgraded(current["id"], current["id"], bundle=bundle)
+
         step(1, "Package", None)
         expected = _expected(source)
         # A file is read where it is: the build current runs already needs no copy, nor a stage.
         found = source.manifest or _read(Path(source.package), expected)
         verdict = compare(current, found)
-        if verdict == "current":
+        if verdict == Verdict.CURRENT:
             step(1, "Package", f"AlphaAvatar {found['id']} · current already")
             return Upgraded(current["id"], current["id"], bundle=bundle)
-        if verdict == "older":
+        if verdict == Verdict.OLDER:
             raise SetupError(
                 f"AlphaAvatar {found['id']} is older than the current {current['version']}"
                 "; upgrade does not go back"
             )
         if problems := machine_problems(found["glibc"], found["cpu"]):
             raise SetupError(f"AlphaAvatar {found['id']} needs " + "; ".join(problems))
+
         versions = prefix / "versions"
         remove_stages(versions, INSTALL_STAGE, INSTALL_MARK)  # install.sh's, or this one's.
         stage: Path | None = None
@@ -410,6 +388,7 @@ def upgrade(
             with signals_deferred():  # It appears marked, and this run's to remove.
                 stage = Path(tempfile.mkdtemp(prefix=INSTALL_STAGE, dir=versions))
                 (stage / INSTALL_MARK).touch()
+
             package = _package(source, expected, stage, progress)
             top, text = _inside(package)
             manifest = _checked(text, found["version"])
@@ -419,6 +398,7 @@ def upgrade(
                     f"{source.package} holds AlphaAvatar {manifest['id']}, not the "
                     f"{found['id']} {named}"
                 )
+
             base = versions / manifest["id"]
             if base.exists() or base.is_symlink():
                 # Unpacked by install.sh or a run that is gone: the same manifest, or not ours.
@@ -435,10 +415,12 @@ def upgrade(
                 with signals_deferred():  # In place and this run's at once, whatever arrives.
                     os.rename(tree, base)
                     fresh = base  # Removed at the end unless current runs it.
+
             package.unlink()
             progress(f"Checking AlphaAvatar {manifest['id']}")
             _check_base(base, manifest, environ)
             step(1, "Package", f"AlphaAvatar {manifest['id']} · SHA-256 checked")
+
             target = Installation(prefix, base)
             entry = prefix / "current" / "bin" / "alphaavatar"
             if previous is not None and previous.parent.name == "versions":
@@ -451,11 +433,13 @@ def upgrade(
                         switch_current(prefix, previous, stage)
                         raise
                 return Upgraded(current["id"], manifest["id"], base, bundle=bundle)
+
             if bundle is None:
                 raise SetupError(
                     "No default bundle: the environment current runs is for none; "
                     "`alphaavatar setup <bundle>` enables one"
                 )
+
             step(2, "Plan", None)
             needed = _requirements(base, manifest["id"], bundle, environ)
             kept = installation.installed_requirements()
@@ -466,12 +450,14 @@ def upgrade(
                     f"AlphaAvatar {manifest['id']} cannot keep what the current environment "
                     f"holds: {error}"
                 ) from None
+
             if extra := sorted(set(kept) - set(needed)):
                 progress(f"Kept from the current environment: {', '.join(extra)}")
             check_machine(target, plan)
             size = "installed already" if target.reusable(plan) else megabytes(plan.download_bytes)
             planned = f"{len(plan.artifacts)} packages · {size}"
             step(2, "Plan", f"Bundle {bundle} · {planned}")
+
             runners: list[int] = []
 
             def check(environment: Path) -> None:

@@ -70,24 +70,28 @@ def _again(args: argparse.Namespace) -> str:
 
 
 def _check(args: argparse.Namespace, installation, out: Report) -> int:
+    from alphaavatar.host.tools.upgrade.enums import Verdict
     from alphaavatar.host.tools.upgrade.upgrade import compare, current_manifest, inspect
 
     current = current_manifest(installation)
     source = _source(args)
     target = inspect(source)
     verdict = compare(current, target)
+
     out.status(
         *{
-            "current": ("OK", f"The target is current already: AlphaAvatar {current['id']}"),
-            "upgrade": ("OK", f"Upgradable to AlphaAvatar {target['id']}"),
-            "older": ("WARN", f"Not an upgrade: AlphaAvatar {target['version']} is older"),
+            Verdict.CURRENT: ("OK", f"The target is current already: AlphaAvatar {current['id']}"),
+            Verdict.UPGRADE: ("OK", f"Upgradable to AlphaAvatar {target['id']}"),
+            Verdict.OLDER: ("WARN", f"Not an upgrade: AlphaAvatar {target['version']} is older"),
         }[verdict]
     )
+
     facts = {"Current": current["id"], "Target": target["id"], "From": str(source.package)}
     column = out.column(list(facts))
     for key, value in facts.items():
         out.row(key, value, indent=STATUS, column=column)
-    if verdict == "upgrade":
+
+    if verdict == Verdict.UPGRADE:
         out.heading("Next")
         out.command(_again(args))
     out.write()
@@ -113,18 +117,6 @@ def _outcome(installation, before: str | None) -> str:
     if now is None or now == before:
         return f"AlphaAvatar {before} stays current"
     return f"AlphaAvatar {now} is current"
-
-
-def upgrade(args: argparse.Namespace) -> int:
-    # SIGTERM and SIGHUP unwind like Ctrl-C, so the upgrade's cleanups run.
-    handlers = {
-        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
-    }
-    try:
-        return _upgrade(args)
-    finally:
-        for signum, handler in handlers.items():
-            signal.signal(signum, handler)
 
 
 def _upgrade(args: argparse.Namespace) -> int:
@@ -186,10 +178,12 @@ def _upgrade(args: argparse.Namespace) -> int:
         errors.verbatim(format_failure(error))
         errors.write()
         return 2
+
     if result.current == result.previous:
         out.status("OK", f"AlphaAvatar {result.current} is current already; nothing to do")
         out.write()
         return 0
+
     out.write()
     out.status("OK", f"Upgraded to AlphaAvatar {result.current}")
     bundle = result.bundle
@@ -199,10 +193,24 @@ def _upgrade(args: argparse.Namespace) -> int:
     column = out.column(list(facts))
     for key, value in facts.items():
         out.row(key, value, indent=STATUS, column=column)
+
     kept = "version and its environment stay" if bundle is not None else "version stays"
     removed = "them" if bundle is not None else "it"
     out.note(f"The previous {kept} until `alphaavatar cleanup` removes {removed}.", indent=STATUS)
+
     out.heading("Next")
     out.command(f"alphaavatar doctor {bundle}" if bundle is not None else "alphaavatar setup")
     out.write()
     return 0
+
+
+def upgrade(args: argparse.Namespace) -> int:
+    # SIGTERM and SIGHUP unwind like Ctrl-C, so the upgrade's cleanups run.
+    handlers = {
+        signum: signal.signal(signum, _interrupt) for signum in (signal.SIGTERM, signal.SIGHUP)
+    }
+    try:
+        return _upgrade(args)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)

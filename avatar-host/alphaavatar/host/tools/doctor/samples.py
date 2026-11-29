@@ -58,52 +58,6 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).strip(_EDGES).lower()
 
 
-@dataclass(frozen=True, slots=True)
-class Speech:
-    name: str
-    pcm: bytes  # 16 kHz mono PCM16, little endian
-    voiced_end_sec: float  # Where the last voiced window of the recording ends
-
-    @property
-    def duration_sec(self) -> float:
-        return len(self.pcm) / 2 / SAMPLE_RATE
-
-    @property
-    def spans(self) -> tuple[tuple[float, float], ...]:
-        """Its voiced stretches, in seconds: a sentence each, where pauses part them."""
-        return voiced_spans(self.pcm)
-
-
-@dataclass(frozen=True, slots=True)
-class Task:
-    name: str
-    prompt: str  # What the recording asks, word for word
-    answers: tuple[str, ...]  # The whole answer must be one of these, or state ``stated``
-    # Each sentence of the prompt, as word groups: one word of each group in the transcript.
-    sentences: tuple[tuple[tuple[str, ...], ...], ...]
-    speech: str  # Recording name
-    screen: bool = False  # The card picture on a shared screen while the question is asked
-    covers: str = ""  # What it shows when it passes, in words
-    stated: str | None = None  # A short sentence may state this answer, as no rival does
-    rivals: frozenset[str] = frozenset()  # The other answers of its kind
-
-    def answered(self, answer: str) -> bool:
-        plain = _plain(answer)
-        if plain in self.answers:
-            return True
-        return self.stated is not None and _states(plain, self.stated, self.rivals)
-
-    def heard_sentences(self, transcript: str) -> tuple[bool, ...]:
-        """Whether each sentence's words are in the transcript."""
-        words = set(_WORD.findall(transcript.lower()))
-        return tuple(
-            all(words.intersection(group) for group in sentence) for sentence in self.sentences
-        )
-
-    def heard(self, transcript: str) -> bool:
-        return all(self.heard_sentences(transcript))
-
-
 def _states(plain: str, value: str, rivals: frozenset[str]) -> bool:
     """A short sentence that states ``value``: no question, negation, hedge or rival."""
     if "?" in plain or len(plain) > 80:
@@ -112,48 +66,6 @@ def _states(plain: str, value: str, rivals: frozenset[str]) -> bool:
     if value not in words or any(w in _HEDGES or w.endswith("n't") for w in words):
         return False
     return not (set(words) & (rivals - {value}))
-
-
-# The picture arrives as screen-share frames: it has no face, and a camera would make the
-# turn wait for visual addressing that a picture of a card cannot give.
-VOICE_VISION = Task(
-    "voice_vision",
-    "What color is the card on my screen?",
-    answers=("green", "绿", "绿色"),
-    sentences=((("color", "colour"), ("card",)),),
-    speech="card_question",
-    screen=True,
-    covers="Speech and screen frames in one model request",
-    stated="green",
-    rivals=COLORS,
-)
-VOICE = Task(
-    "voice",
-    "What is two plus three? Answer with just the number.",
-    answers=("5", "five", "五"),
-    sentences=((("two", "2"), ("three", "3")), (("answer",), ("number",))),
-    speech="sum_question",
-    covers="Both sentences transcribed, the sum answered",
-)
-
-
-def identity(name: str) -> str:
-    """A recording by name and content, so reports made with different samples tell apart."""
-    return f"{name} sha256:{hashlib.sha256(speech(name).pcm).hexdigest()[:12]}"
-
-
-@cache
-def speech(name: str) -> Speech:
-    data = resources.files(__package__).joinpath("samples", f"{name}.wav").read_bytes()
-    with wave.open(io.BytesIO(data)) as recording:
-        if (recording.getnchannels(), recording.getsampwidth(), recording.getframerate()) != (
-            1,
-            2,
-            SAMPLE_RATE,
-        ):
-            raise ValueError(f"Sample {name} must be 16 kHz mono PCM16")
-        pcm = recording.readframes(recording.getnframes())
-    return Speech(name, pcm, voiced_end(pcm))
 
 
 def _voiced(pcm: bytes) -> np.ndarray:
@@ -188,6 +100,98 @@ def voiced_end(pcm: bytes) -> float:
     """The end of the last window louder than a fraction of the loudest one, in seconds."""
     voiced = np.flatnonzero(_voiced(pcm))
     return float((voiced[-1] + 1) * _VOICED_WINDOW_SEC) if voiced.size else 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Speech:
+    """A recording as the session sends it, and where its voice ends."""
+
+    name: str
+    pcm: bytes  # 16 kHz mono PCM16, little endian
+    voiced_end_sec: float  # Where the last voiced window of the recording ends
+
+    @property
+    def duration_sec(self) -> float:
+        return len(self.pcm) / 2 / SAMPLE_RATE
+
+    @property
+    def spans(self) -> tuple[tuple[float, float], ...]:
+        """Its voiced stretches, in seconds: a sentence each, where pauses part them."""
+        return voiced_spans(self.pcm)
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """One scenario's question: what it asks, the answers that pass, and what it shows."""
+
+    name: str
+    prompt: str  # What the recording asks, word for word
+    answers: tuple[str, ...]  # The whole answer must be one of these, or state ``stated``
+    # Each sentence of the prompt, as word groups: one word of each group in the transcript.
+    sentences: tuple[tuple[tuple[str, ...], ...], ...]
+    speech: str  # Recording name
+    screen: bool = False  # The card picture on a shared screen while the question is asked
+    covers: str = ""  # What it shows when it passes, in words
+    stated: str | None = None  # A short sentence may state this answer, as no rival does
+    rivals: frozenset[str] = frozenset()  # The other answers of its kind
+
+    def answered(self, answer: str) -> bool:
+        plain = _plain(answer)
+        if plain in self.answers:
+            return True
+        return self.stated is not None and _states(plain, self.stated, self.rivals)
+
+    def heard_sentences(self, transcript: str) -> tuple[bool, ...]:
+        """Whether each sentence's words are in the transcript."""
+        words = set(_WORD.findall(transcript.lower()))
+        return tuple(
+            all(words.intersection(group) for group in sentence) for sentence in self.sentences
+        )
+
+    def heard(self, transcript: str) -> bool:
+        return all(self.heard_sentences(transcript))
+
+
+# The picture arrives as screen-share frames: it has no face, and a camera would make the
+# turn wait for visual addressing that a picture of a card cannot give.
+VOICE_VISION = Task(
+    "voice_vision",
+    "What color is the card on my screen?",
+    answers=("green", "绿", "绿色"),
+    sentences=((("color", "colour"), ("card",)),),
+    speech="card_question",
+    screen=True,
+    covers="Speech and screen frames in one model request",
+    stated="green",
+    rivals=COLORS,
+)
+VOICE = Task(
+    "voice",
+    "What is two plus three? Answer with just the number.",
+    answers=("5", "five", "五"),
+    sentences=((("two", "2"), ("three", "3")), (("answer",), ("number",))),
+    speech="sum_question",
+    covers="Both sentences transcribed, the sum answered",
+)
+
+
+@cache
+def speech(name: str) -> Speech:
+    data = resources.files(__package__).joinpath("samples", f"{name}.wav").read_bytes()
+    with wave.open(io.BytesIO(data)) as recording:
+        if (recording.getnchannels(), recording.getsampwidth(), recording.getframerate()) != (
+            1,
+            2,
+            SAMPLE_RATE,
+        ):
+            raise ValueError(f"Sample {name} must be 16 kHz mono PCM16")
+        pcm = recording.readframes(recording.getnframes())
+    return Speech(name, pcm, voiced_end(pcm))
+
+
+def identity(name: str) -> str:
+    """A recording by name and content, so reports made with different samples tell apart."""
+    return f"{name} sha256:{hashlib.sha256(speech(name).pcm).hexdigest()[:12]}"
 
 
 def card_picture(width: int = 640, height: int = 360) -> np.ndarray:

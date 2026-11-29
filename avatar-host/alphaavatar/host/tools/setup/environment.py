@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .plan import Artifact, Plan
+from .schemas import Artifact, Plan
 
 RELEASES = "https://github.com/AlphaAvatar/AlphaAvatar/releases/download"
 LAUNCHER = """\
@@ -74,10 +74,38 @@ class SetupError(RuntimeError):
     """An installation that cannot proceed; the message is safe to show."""
 
 
+def complete(environment: Path, plan: Plan) -> bool:
+    """The environment holds the plan, checked: plan.json is written last."""
+    try:
+        recorded = json.loads((environment / PLAN_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return recorded == plan.document()
+
+
+def marked(path: Path, mark: str = OWNER) -> bool:
+    """A directory itself, no link, holding the installer's ``mark``."""
+    return path.is_dir() and not path.is_symlink() and (path / mark).is_file()
+
+
 @dataclass(frozen=True, slots=True)
 class Installation:
+    """A prefix install.sh made, and a base package of its versions/ with its catalog."""
+
     prefix: Path
     base: Path  # versions/<base id>
+
+    @property
+    def manifest(self) -> dict[str, Any]:
+        return json.loads((self.base / "share/alphaavatar/manifest.json").read_text("utf-8"))
+
+    @property
+    def catalog(self) -> dict[str, Any]:
+        return json.loads((self.base / "share/alphaavatar/catalog.json").read_text("utf-8"))
+
+    @property
+    def python(self) -> Path:
+        return self.base / "python" / "bin" / "python3"
 
     @classmethod
     def running(cls) -> Installation:
@@ -92,18 +120,6 @@ class Installation:
                 f"{sys.base_prefix} is not one. In a checkout, `uv sync` installs everything."
             )
         return cls(base.parent.parent, base)
-
-    @property
-    def manifest(self) -> dict[str, Any]:
-        return json.loads((self.base / "share/alphaavatar/manifest.json").read_text("utf-8"))
-
-    @property
-    def catalog(self) -> dict[str, Any]:
-        return json.loads((self.base / "share/alphaavatar/catalog.json").read_text("utf-8"))
-
-    @property
-    def python(self) -> Path:
-        return self.base / "python" / "bin" / "python3"
 
     def environment(self, plan: Plan) -> Path:
         return self.prefix / "envs" / plan.id[:16]
@@ -126,20 +142,6 @@ class Installation:
         environment = self.environment(plan)
         return self.reached(environment) and marked(environment) and complete(environment, plan)
 
-    def installed_requirements(self) -> tuple[str, ...]:
-        """What the current setup environment over this base was planned for, if one is current."""
-        plan = self._current_plan()
-        return (
-            tuple(plan.get("requirements", ())) if plan.get("base") == self.manifest["id"] else ()
-        )
-
-    def current_base(self) -> str | None:
-        """The base package current runs: a version, or the one its environment is over."""
-        current = self.current()
-        if current is None or current.parent.name == "versions":
-            return current.name if current is not None else None
-        return self._current_plan().get("base")
-
     def current(self) -> Path | None:
         """Where current points, a version or an environment of this prefix; None if absent."""
         link = self.prefix / "current"
@@ -158,6 +160,20 @@ class Installation:
             return json.loads((current / PLAN_FILE).read_text("utf-8")) if current else {}
         except (OSError, ValueError):
             return {}
+
+    def installed_requirements(self) -> tuple[str, ...]:
+        """What the current setup environment over this base was planned for, if one is current."""
+        plan = self._current_plan()
+        return (
+            tuple(plan.get("requirements", ())) if plan.get("base") == self.manifest["id"] else ()
+        )
+
+    def current_base(self) -> str | None:
+        """The base package current runs: a version, or the one its environment is over."""
+        current = self.current()
+        if current is None or current.parent.name == "versions":
+            return current.name if current is not None else None
+        return self._current_plan().get("base")
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +310,7 @@ def locked(prefix: Path) -> Iterator[None]:
         if descriptor >= 0:
             os.close(descriptor)
         raise SetupError(f"{path} is not a lock file setup or install.sh made; left as it is")
+
     with os.fdopen(descriptor, "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -318,6 +335,7 @@ def _create(installation: Installation, environment: Path, wheels: list[Path]) -
 
     venv = ["-m", "venv", "--without-pip", "--system-site-packages", str(environment)]
     subprocess.run([installation.python, "-I", *venv], check=True, cwd="/")
+
     python = environment / "bin" / "python"
     query = "import json, sysconfig; print(json.dumps(sysconfig.get_paths()))"
     paths = json.loads(
@@ -337,18 +355,10 @@ def _create(installation: Installation, environment: Path, wheels: list[Path]) -
         with WheelFile.open(wheel) as source:
             install(source, destination, additional_metadata={"INSTALLER": b"alphaavatar-setup\n"})
         wheel.unlink()  # The stage's copy: space goes back as the environment grows.
+
     launcher = environment / "bin" / "alphaavatar"
     launcher.write_text(LAUNCHER, encoding="utf-8")
     launcher.chmod(0o755)
-
-
-def complete(environment: Path, plan: Plan) -> bool:
-    """The environment holds the plan, checked: plan.json is written last."""
-    try:
-        recorded = json.loads((environment / PLAN_FILE).read_text("utf-8"))
-    except (OSError, ValueError):
-        return False
-    return recorded == plan.document()
 
 
 @contextmanager
@@ -367,11 +377,6 @@ def signals_deferred() -> Iterator[None]:
             signal.signal(signum, signal.SIG_DFL if handler is None else handler)
         for signum in dict.fromkeys(received):
             signal.raise_signal(signum)
-
-
-def marked(path: Path, mark: str = OWNER) -> bool:
-    """A directory itself, no link, holding the installer's ``mark``."""
-    return path.is_dir() and not path.is_symlink() and (path / mark).is_file()
 
 
 def remove_marked(stage: Path, mark: str = OWNER) -> None:
@@ -421,6 +426,7 @@ def machine_problems(glibc: str | None, cpu: Sequence[str]) -> list[str]:
     have = tuple(map(int, found.split()[-1].split("."))) if found.startswith("glibc") else None
     if glibc is not None and (have is None or have < tuple(map(int, glibc.split(".")))):
         problems.append(f"glibc {glibc} or newer; found {found or 'none'}")
+
     try:
         text = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
         flags = set(next(line for line in text.splitlines() if line.startswith("flags")).split())
@@ -428,6 +434,7 @@ def machine_problems(glibc: str | None, cpu: Sequence[str]) -> list[str]:
         flags = set()
     if lacking := [flag for flag in cpu if flag not in flags]:
         problems.append(f"a CPU with {', '.join(cpu)}; {', '.join(lacking)} missing")
+
     return problems
 
 
@@ -436,6 +443,7 @@ def check_machine(installation: Installation, plan: Plan) -> None:
     environment is installed: installed packages take about three times their download."""
     if problems := machine_problems(plan.glibc, plan.cpu):
         raise SetupError("This machine lacks what the plan needs: " + "; ".join(problems))
+
     free = os.statvfs(installation.prefix)
     room = free.f_bavail * free.f_frsize
     if not installation.reusable(plan) and room < 4 * plan.download_bytes:
@@ -465,6 +473,7 @@ def install_locked(
             f"{prefix / 'current'} runs AlphaAvatar {base} now, not {plan.base}, which this "
             "setup belongs to; run `alphaavatar setup` again"
         )
+
     if missing := sorted(set(installation.installed_requirements()) - set(plan.requirements)):
         if replan is None:
             raise SetupError(f"The current environment holds {', '.join(missing)}; plan them")
@@ -472,18 +481,21 @@ def install_locked(
         progress(
             f"Another setup installed {', '.join(missing)} meanwhile; kept, plan {plan.id[:16]}"
         )
+
     environment = installation.environment(plan)
     if (prefix / "envs").is_symlink():  # What is made through it would be elsewhere.
         raise SetupError(f"{prefix / 'envs'} is not this installation's own directory")
     made_envs = not (prefix / "envs").exists()
     (prefix / "envs").mkdir(exist_ok=True)
     remove_stages(prefix / "envs", SETUP_STAGE)
+
     stage: Path | None = None
     created = enabled = False
     try:
         with signals_deferred():  # It appears marked, and this run's to remove.
             stage = Path(tempfile.mkdtemp(prefix=SETUP_STAGE, dir=prefix / "envs"))
             (stage / OWNER).touch()
+
         if installation.reusable(plan):
             progress(f"Environment {environment} is already installed; checking it")
         else:
@@ -493,17 +505,20 @@ def install_locked(
                 if not marked(environment) or environment == previous:
                     raise SetupError(f"{environment} exists and is not setup's; left as it is")
                 discard(environment, SETUP_STAGE)
+
             files = []
             for index, artifact in enumerate(plan.artifacts, 1):
                 progress(f"[{index}/{len(plan.artifacts)}] {artifact.file}")
                 files.append(fetch(artifact, sources, stage))
             progress(f"Installing {len(files)} packages into {environment}")
+
             (stage / "env").mkdir()
             (stage / "env" / OWNER).touch()
             with signals_deferred():  # It appears with setup's mark, and as this run's.
                 os.rename(stage / "env", environment)
                 created = True
             _create(installation, environment, files)
+
         progress("Checking the environment before switching to it")
         check(environment)
         if created:
@@ -511,6 +526,7 @@ def install_locked(
             (environment / PLAN_FILE).write_text(
                 json.dumps(plan.document(), indent=1) + "\n", encoding="utf-8"
             )
+
         # The switch and enabling are one step to signals: they wait until current, the
         # default bundle and its credentials agree.
         with signals_deferred():

@@ -31,7 +31,6 @@ import re
 import sys
 import textwrap
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -47,6 +46,8 @@ from alphaavatar.host.log.format import (
     YELLOW,
     use_color,
 )
+
+from .schemas import Line, Option, Span
 
 STATUSES = {"OK": GREEN, "PASS": GREEN, "WARN": YELLOW, "FAIL": RED, "ERROR": RED, "SKIP": DIM}
 GROUP = BOLD + SIGNAL_CYAN  # A group of rows' title.
@@ -72,11 +73,13 @@ def _width(stream: TextIO) -> int:
             return columns
     except ValueError:
         pass
+
     try:
         if (columns := os.get_terminal_size(stream.fileno()).columns) > 0:
             return columns
     except (AttributeError, OSError, ValueError):
         pass
+
     return 100
 
 
@@ -97,23 +100,6 @@ def home_relative(path: str | Path) -> str:
         return "~/" + str(Path(path).relative_to(Path.home()))
     except ValueError:
         return str(path)
-
-
-@dataclass(frozen=True, slots=True)
-class Span:
-    """Part of a line, in one of the report's looks (``ATTENTION``, ``COMMAND``) or plain;
-    ``whole``, kept on one line wherever a line holds it, as a command to copy."""
-
-    text: str
-    style: str | None = None
-    whole: bool = False
-
-    @classmethod
-    def command(cls, text: str) -> Span:
-        return cls(text, COMMAND, whole=True)
-
-
-Line = str | Span | Sequence[Span]  # A field's line: plain text, or its parts.
 
 
 def _spans(line: Line) -> list[Span]:
@@ -145,20 +131,12 @@ def _wrap(spans: Sequence[Span], width: int) -> list[list[Span]]:
     return lines
 
 
-@dataclass(frozen=True, slots=True)
-class Option:
-    """One answer to a question with options: what is shown, which typing narrows a list to,
-    and what choosing it gives."""
-
-    label: str
-    value: Any
-
-
 class Report:
     """One command's text report on its stream: stdout, or stderr for what must leave
     stdout to JSON or to the command's result."""
 
     def __init__(self, stream: TextIO | None = None, *, width: int | None = None) -> None:
+        # The stream, and how it takes text: in color, updated in place, its width, ASCII or not.
         self.stream = stream if stream is not None else sys.stdout
         self.color = use_color("auto", self.stream)
         # A terminal updates a step's line in place; a pipe or log gets each line.
@@ -173,26 +151,28 @@ class Report:
             self._ascii = False
         except (LookupError, UnicodeEncodeError):
             self._ascii = True
-        # The step in progress: shown on a terminal, on a line not yet ended; elsewhere shown
-        # only once something goes under it, as a question or progress does.
+
+        # The output so far. Its step in progress shows on a terminal, on a line not yet ended;
+        # elsewhere only once something goes under it, as a question or progress does.
         self._open: tuple[int, str] | None = None
         self._waiting = False  # A pending line a terminal shows until something follows.
         self.lines = 0  # Lines written so far.
 
-    # Output
+    @staticmethod
+    def column(labels: Sequence[str]) -> int:
+        """The value column for these labels."""
+        return max([LABEL, *map(len, labels)]) + GAP
+
+    """Output"""
+
+    def paint(self, text: str, style: str) -> str:
+        return f"{style}{text}{RESET}" if self.color and text else text
 
     def _emit(self, text: str, *, flush: bool = False) -> None:
         self.stream.write(text.translate(_ASCII) if self._ascii else text)
         self.lines += text.count("\n")
         if flush or self.tty:  # Steps and questions show at once; a pipe buffers the rest.
             self.stream.flush()
-
-    def pending(self, text: str) -> None:
-        """What is under way, on a line a terminal erases once something follows."""
-        if self.live:
-            self._settle()
-            self._emit("\r\033[K" + self.paint(clean(text), SIGNAL_CYAN), flush=True)
-            self._waiting = True
 
     def _settle(self) -> None:
         """End a step's line in progress, leaving it shown, before what goes below it; erase
@@ -205,13 +185,6 @@ class Report:
             self._emit(shown + "\n", flush=True)
             self._open = None
 
-    def write(self, line: str = "") -> None:
-        self._settle()
-        self._emit(line + "\n")
-
-    def paint(self, text: str, style: str) -> str:
-        return f"{style}{text}{RESET}" if self.color and text else text
-
     def _painted(self, spans: Sequence[Span]) -> str:
         """Spans as one line, each run of one style painted once."""
         runs: list[Span] = []
@@ -222,7 +195,18 @@ class Report:
                 runs.append(span)
         return "".join(self.paint(run.text, run.style) if run.style else run.text for run in runs)
 
-    # Parts
+    def pending(self, text: str) -> None:
+        """What is under way, on a line a terminal erases once something follows."""
+        if self.live:
+            self._settle()
+            self._emit("\r\033[K" + self.paint(clean(text), SIGNAL_CYAN), flush=True)
+            self._waiting = True
+
+    def write(self, line: str = "") -> None:
+        self._settle()
+        self._emit(line + "\n")
+
+    """Parts"""
 
     def title(self, name: str) -> None:
         """``AlphaAvatar / <name>``, a blank line apart from the command line."""
@@ -244,10 +228,13 @@ class Report:
         self.write()
         self.write(" " * indent + self.paint(clean(title), GROUP))
 
-    @staticmethod
-    def column(labels: Sequence[str]) -> int:
-        """The value column for these labels."""
-        return max([LABEL, *map(len, labels)]) + GAP
+    def wrapped(self, text: str, *, indent: int, style: str | None = None) -> None:
+        """Text wrapped at spaces to the terminal; a word longer than a line, such as a
+        path, stays whole."""
+        width = max(self.width - indent, 24)
+        lines = textwrap.wrap(clean(text), width, break_long_words=False, break_on_hyphens=False)
+        for line in lines or [""]:
+            self.write(" " * indent + (self.paint(line, style) if style else line))
 
     def row(
         self,
@@ -292,14 +279,6 @@ class Report:
         for index, part in enumerate(wrapped or [[]]):
             lead = " " * start if below or index else " " * indent + label.ljust(column)
             self.write((lead + self._painted(part)).rstrip())
-
-    def wrapped(self, text: str, *, indent: int, style: str | None = None) -> None:
-        """Text wrapped at spaces to the terminal; a word longer than a line, such as a
-        path, stays whole."""
-        width = max(self.width - indent, 24)
-        lines = textwrap.wrap(clean(text), width, break_long_words=False, break_on_hyphens=False)
-        for line in lines or [""]:
-            self.write(" " * indent + (self.paint(line, style) if style else line))
 
     def item(self, lead: str, text: str, *, indent: int) -> None:
         """An option: its lead, such as ``1  Default bundle``, then its text, wrapped under
@@ -372,7 +351,7 @@ class Report:
             self.write(line(label, values))
         return True
 
-    # Setup steps
+    """Setup steps"""
 
     def _step(self, number: int, name: str, text: str) -> str:
         return f"{number:02d}  {name.ljust(STEP)}{text}".rstrip()
@@ -395,6 +374,7 @@ class Report:
             for line in lines or [""]:
                 self._emit(" " * 4 + line + "\n", flush=True)
             return
+
         line = self._step(*self._open, text)
         if len(line) >= self.width:
             line = line[: max(self.width - 2, 1)] + "…"
@@ -407,6 +387,7 @@ class Report:
             self._emit("\r\033[K" if self.live else "")
             self._open = None
         self._settle()
+
         hang, lines = 4 + STEP, [""]
         for part in clean(summary).split(" · "):
             joined = f"{lines[-1]} · {part}" if lines[-1] else part
@@ -414,6 +395,7 @@ class Report:
                 lines.append(part)
             else:
                 lines[-1] = joined
+
         self._emit(self._step(number, name, lines[0]) + "\n", flush=True)
         for line in lines[1:]:
             self._emit(" " * hang + line + "\n", flush=True)
@@ -444,22 +426,7 @@ class Report:
             self._emit("\n", flush=True)
             raise
 
-    def _numbered(self, question: str, options: Sequence[Option], default: int) -> Any:
-        """The options numbered, then the question: a number takes its option, as does text
-        only one option's label holds; Enter, the default."""
-        for index, option in enumerate(options, 1):
-            mark = "  (default)" if index - 1 == default else ""
-            self.item(f"{index:<3}", option.label + mark, indent=6)
-        while True:
-            answer = self.ask(f"{question} [{default + 1}]: ").strip()
-            if not answer:
-                return options[default].value
-            if answer.isdigit() and 1 <= int(answer) <= len(options):
-                return options[int(answer) - 1].value
-            held = [option for option in options if answer.casefold() in option.label.casefold()]
-            if len(held) == 1:
-                return held[0].value
-            self.wrapped(f"A number from 1 to {len(options)}, or text one option holds", indent=6)
+    """Choices"""
 
     def _fit(self, text: str, used: int) -> str:
         """Text cut to the terminal's width after ``used`` columns: a list redraws only lines it
@@ -471,6 +438,24 @@ class Report:
         # Unwritable, it stays as it is: what ended the list is what is reported.
         with contextlib.suppress(OSError, ValueError):
             self._emit("\033[?25h", flush=True)
+
+    def _numbered(self, question: str, options: Sequence[Option], default: int) -> Any:
+        """The options numbered, then the question: a number takes its option, as does text
+        only one option's label holds; Enter, the default."""
+        for index, option in enumerate(options, 1):
+            mark = "  (default)" if index - 1 == default else ""
+            self.item(f"{index:<3}", option.label + mark, indent=6)
+
+        while True:
+            answer = self.ask(f"{question} [{default + 1}]: ").strip()
+            if not answer:
+                return options[default].value
+            if answer.isdigit() and 1 <= int(answer) <= len(options):
+                return options[int(answer) - 1].value
+            held = [option for option in options if answer.casefold() in option.label.casefold()]
+            if len(held) == 1:
+                return held[0].value
+            self.wrapped(f"A number from 1 to {len(options)}, or text one option holds", indent=6)
 
     def _listed(self, question: str, options: Sequence[Option], default: int) -> Any:
         """The options under the question, one marked: the arrows move the mark, typing

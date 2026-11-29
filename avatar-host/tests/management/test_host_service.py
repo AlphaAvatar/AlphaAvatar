@@ -58,11 +58,11 @@ def host(paths, *, bound=False, load=None, origins=(), runtimes=None) -> HostSer
 async def serving(service: HostService, owned: set) -> AsyncIterator[asyncio.Task[int]]:
     """The Host running, its two addresses this test's to reach."""
     running = asyncio.create_task(service.run())
-    while service.url is None and not running.done():
+    while service.listen is None and not running.done():
         await asyncio.sleep(0.01)
-    if service.url is not None:
+    if service.listen is not None:
         owned.add(service.socket_path)
-        owned.add(("127.0.0.1", int(service.url.rsplit(":", 1)[1])))
+        owned.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
     try:
         yield running
     finally:
@@ -82,7 +82,7 @@ class Channels:
 
     async def call(self, channel: str, method: str, path: str, *, body=None, headers=None):
         session = self.local if channel == "local" else self.network
-        base = "http://localhost" if channel == "local" else self.service.url
+        base = "http://localhost" if channel == "local" else self.service.listen
         async with session.request(method, base + path, json=body, headers=headers) as response:
             return response.status, await response.json()
 
@@ -222,11 +222,13 @@ async def test_a_browser_origin_is_answered_only_when_listed(paths, owned_addres
     async with serving(service, owned_addresses):
         async with aiohttp.ClientSession() as session:
             headers = {"Origin": "https://app.example", "Access-Control-Request-Method": "GET"}
-            async with session.options(service.url + "/v1/configs", headers=headers) as preflight:
+            async with session.options(
+                service.listen + "/v1/configs", headers=headers
+            ) as preflight:
                 assert preflight.status == 204
                 assert preflight.headers["Access-Control-Allow-Origin"] == "https://app.example"
             other = {"Origin": "https://elsewhere.example"}
-            async with session.get(service.url + "/v1/host", headers=other) as response:
+            async with session.get(service.listen + "/v1/host", headers=other) as response:
                 assert "Access-Control-Allow-Origin" not in response.headers
 
 
@@ -235,3 +237,102 @@ def test_a_network_bind_off_loopback_needs_tls():
         ManagementConfig(bind="0.0.0.0")
     assert ManagementConfig(bind="::1").loopback
     assert not ManagementConfig(bind="0.0.0.0", tls={"certificate": "c", "key": "k"}).loopback
+
+
+async def test_a_relative_file_or_another_run_is_refused_by_its_code(channels):
+    status, refused = await channels.call(
+        "local", "POST", "/v1/avatar/start", body={"target": "./avatar.yaml"}
+    )
+    assert status == 400 and "absolute path" in refused["error"]["message"]
+    for path in ("/v1/configs/check", "/v1/doctor"):
+        assert (await channels.call("local", "POST", path, body={"target": "a.yaml"}))[0] == 400
+
+    status, started = await channels.call("local", "POST", "/v1/avatar/start", body={})
+    run = started["operation"]["target"]["run"]
+    await channels.settle(started["operation"])
+    status, refused = await channels.call("local", "POST", "/v1/avatar/stop", body={"run": "other"})
+    assert status == 409 and refused["error"]["code"] == "avatar_changed"
+    status, stopped = await channels.call("local", "POST", "/v1/avatar/stop", body={"run": run})
+    assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
+
+
+async def test_a_run_file_a_killed_host_left_is_never_taken_for_the_next(
+    paths, owned_addresses, socket_root
+):
+    import fcntl
+    import json
+    import os
+    import subprocess
+    import sys
+
+    from alphaavatar.host.service.management.client import HostUnavailable
+
+    gone = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True
+    )
+    stale = {"pid": int(gone.stdout), "socket": str(paths.root / "gone.sock")}
+    paths.run_dir.mkdir(parents=True)
+    (paths.run_dir / RUN_FILE).write_text(json.dumps(stale))
+
+    # A Host starting holds the lock, but has not named its socket yet.
+    descriptor = os.open(paths.run_dir / "host.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(HostUnavailable):
+            running_host(paths, wait=0.3)
+    finally:
+        os.close(descriptor)
+
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        assert running_host(paths)["socket"] == service.socket_path  # Its own, the old gone
+
+
+async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_listens(
+    paths, tmp_path, owned_addresses, socket_root
+):
+    import subprocess
+
+    named = HostService(
+        paths, ManagementConfig(port=0, url="https://host.example:8443"), environ={}
+    )
+    async with serving(named, owned_addresses):
+        assert named.identity()["url"] == "https://host.example:8443"
+        assert named.listen.startswith("http://127.0.0.1:")
+
+    certificate, key = tmp_path / "host.crt", tmp_path / "host.key"
+    made = subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=host",
+            "-keyout",
+            str(key),
+            "-out",
+            str(certificate),
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if made.returncode != 0:
+        pytest.skip("openssl cannot make a test certificate here")
+    tls = {"certificate": str(certificate), "key": str(key)}
+    every = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0, tls=tls), environ={})
+    running = asyncio.create_task(every.run())
+    try:
+        while every.listen is None and not running.done():
+            await asyncio.sleep(0.01)
+        assert every.listen.startswith("https://0.0.0.0:")
+        assert every.identity()["url"] is None  # No client reaches 0.0.0.0: unknown
+        code, _ = await every.devices.new_code()
+        assert code
+    finally:
+        every.request_stop()
+        await running

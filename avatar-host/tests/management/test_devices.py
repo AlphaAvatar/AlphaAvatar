@@ -15,8 +15,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import stat
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -39,7 +41,7 @@ async def devices(tmp_path: Path) -> Devices:
 
 
 async def test_an_approved_device_gets_its_token_once_and_the_code_is_consumed(devices, tmp_path):
-    code, generation = devices.new_code()
+    code, generation = await devices.new_code()
     request = devices.request(
         code.lower().replace("-", " "), device_name="Phone", device_key=KEY, scopes=["manage"]
     )
@@ -68,7 +70,7 @@ async def test_an_approved_device_gets_its_token_once_and_the_code_is_consumed(d
 
 
 async def test_a_request_needs_the_device_key_it_was_made_with(devices):
-    code, _ = devices.new_code()
+    code, _ = await devices.new_code()
     request = devices.request(code, device_name="Phone", device_key=KEY, scopes=[])
     with pytest.raises(ManagementError, match="No such"):
         devices.poll(request.id, "someone else's key here")
@@ -76,7 +78,7 @@ async def test_a_request_needs_the_device_key_it_was_made_with(devices):
 
 
 async def test_rejecting_invalidates_the_code_and_every_request_made_with_it(devices):
-    code, generation = devices.new_code()
+    code, generation = await devices.new_code()
     first = devices.request(code, device_name="A", device_key=KEY, scopes=[])
     second = devices.request(code, device_name="B", device_key=KEY + "2", scopes=[])
     await devices.reject(first.id)
@@ -91,9 +93,9 @@ async def test_rejecting_invalidates_the_code_and_every_request_made_with_it(dev
 
 
 async def test_a_new_code_invalidates_the_last_and_its_undecided_requests(devices):
-    old, _ = devices.new_code()
+    old, _ = await devices.new_code()
     pending = devices.request(old, device_name="A", device_key=KEY, scopes=[])
-    devices.new_code()
+    await devices.new_code()
     assert devices.poll(pending.id, KEY)["state"] == "invalidated"
     with pytest.raises(ManagementError) as refused:
         devices.request(old, device_name="A", device_key=KEY, scopes=[])
@@ -101,13 +103,13 @@ async def test_a_new_code_invalidates_the_last_and_its_undecided_requests(device
 
 
 async def test_wrong_codes_invalidate_the_code_and_expired_ones_lapse(devices):
-    _, generation = devices.new_code()
+    _, generation = await devices.new_code()
     for _ in range(pairing.CODE_FAILURES):
         with pytest.raises(ManagementError):
             devices.request("WRONG-CODE", device_name="A", device_key=KEY, scopes=[])
     assert generation.state == PairingCodeState.INVALIDATED
 
-    code, generation = devices.new_code()
+    code, generation = await devices.new_code()
     request = devices.request(code, device_name="A", device_key=KEY, scopes=[])
     with mock.patch("time.time", return_value=generation.expires_at + 1):
         assert devices.poll(request.id, KEY)["state"] == "expired"
@@ -118,7 +120,7 @@ async def test_wrong_codes_invalidate_the_code_and_expired_ones_lapse(devices):
 
 
 async def test_unknown_scopes_and_bad_device_details_are_refused(devices):
-    code, _ = devices.new_code()
+    code, _ = await devices.new_code()
     for details in (
         {"device_name": "A", "device_key": KEY, "scopes": ["everything"]},
         {"device_name": "", "device_key": KEY, "scopes": []},
@@ -127,3 +129,51 @@ async def test_unknown_scopes_and_bad_device_details_are_refused(devices):
         with pytest.raises(ManagementError) as refused:
             devices.request(code, **details)
         assert refused.value.code == "invalid_request"
+
+
+async def test_a_new_code_waits_for_an_approval_being_kept_and_leaves_it_valid(
+    devices, monkeypatch
+):
+    code, first = await devices.new_code()
+    request = devices.request(code, device_name="Phone", device_key=KEY, scopes=[])
+    writing, release = threading.Event(), threading.Event()
+    real = devices._write
+
+    def slow(kept):
+        writing.set()
+        release.wait(10)
+        real(kept)
+
+    monkeypatch.setattr(devices, "_write", slow)
+    approving = asyncio.create_task(devices.approve(request.id))
+    await asyncio.to_thread(writing.wait, 10)
+    replacing = asyncio.create_task(devices.new_code())  # During the approval's write
+    await asyncio.sleep(0.05)
+    assert not replacing.done()  # It waits for the decision
+    release.set()
+    device = await approving
+    _, second = await replacing
+
+    assert first.state == PairingCodeState.CONSUMED and second.state == PairingCodeState.ACTIVE
+    assert devices.authorize(devices.poll(request.id, KEY)["token"]) is device
+
+
+async def test_an_approval_its_code_lost_while_it_was_kept_is_refused(devices, monkeypatch):
+    code, generation = await devices.new_code()
+    request = devices.request(code, device_name="Phone", device_key=KEY, scopes=[])
+    real = devices._write
+    calls = []
+
+    def wrong_codes_meanwhile(kept):
+        calls.append(len(kept))
+        if len(calls) == 1:  # As the device is kept, wrong codes invalidate the code.
+            generation.state = PairingCodeState.INVALIDATED
+            devices._invalidate(generation)
+        real(kept)
+
+    monkeypatch.setattr(devices, "_write", wrong_codes_meanwhile)
+    with pytest.raises(ManagementError) as refused:
+        await devices.approve(request.id)
+    assert refused.value.code == "pairing_decided"
+    assert calls == [1, 0] and devices.devices() == []  # Written, then taken back
+    assert "token" not in devices.poll(request.id, KEY)

@@ -27,6 +27,31 @@ from alphaavatar.agents.utils import credential
 from alphaavatar.core.env.schemas import DeviceId
 
 
+def _check_access(url: str, agent_device_id: DeviceId, api_key: str, api_secret: str) -> None:
+    """Refuse a LiveKit URL with credentials, a query or a bad port, a remote one without TLS,
+    and a missing Agent identity or service credential."""
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in ("ws", "wss", "http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(c.isspace() for c in url)
+    ):
+        raise ValueError("Character requires a LiveKit URL without credentials or query")
+
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise ValueError("Character LiveKit URL has an invalid port") from None
+    if parsed.scheme in ("http", "ws") and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("Remote Character connections require TLS")
+    if not all(isinstance(v, str) and v.strip() for v in (agent_device_id, api_key, api_secret)):
+        raise ValueError("Character requires Agent identity and LiveKit service credentials")
+
+
 class LiveKitCharacterTransport(CharacterTransport):
     """Authenticate renderer readiness in one room; never own media generation or the room."""
 
@@ -39,46 +64,27 @@ class LiveKitCharacterTransport(CharacterTransport):
         api_key: str | None = None,
         api_secret: str | None = None,
     ) -> None:
+        # The room, the Agent it publishes for, and the server and credentials it mints from.
         self._room, self._agent_device_id = room, agent_device_id
         self._url = livekit_url if livekit_url is not None else credential("LIVEKIT_URL") or ""
         self._api_key = api_key if api_key is not None else credential("LIVEKIT_API_KEY") or ""
         self._api_secret = (
             api_secret if api_secret is not None else credential("LIVEKIT_API_SECRET") or ""
         )
-        parsed = urlsplit(self._url)
-        if (
-            parsed.scheme not in ("ws", "wss", "http", "https")
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.query
-            or parsed.fragment
-            or any(c.isspace() for c in self._url)
-        ):
-            raise ValueError("Character requires a LiveKit URL without credentials or query")
+        _check_access(self._url, agent_device_id, self._api_key, self._api_secret)
 
-        try:
-            _ = parsed.port
-        except ValueError:
-            raise ValueError("Character LiveKit URL has an invalid port") from None
-        if parsed.scheme in ("http", "ws") and parsed.hostname not in (
-            "localhost",
-            "127.0.0.1",
-            "::1",
-        ):
-            raise ValueError("Remote Character connections require TLS")
-        if not all(
-            isinstance(v, str) and v.strip()
-            for v in (agent_device_id, self._api_key, self._api_secret)
-        ):
-            raise ValueError("Character requires Agent identity and LiveKit service credentials")
-
+        # The renderer's identity and the connection handed to it.
         self._device_id = f"alphaavatar-character-{uuid4().hex}"
         self._connection: CharacterConnection | None = None
+
+        # Readiness: its room callbacks, its change and failure signals, and what it has seen.
         self._callbacks: list[tuple[str, Callable]] = []
         self._changed, self._failed = asyncio.Event(), asyncio.Event()
         self._failure: RuntimeError | None = None
-        self._ready_seen = self._started = self._closed = False
+        self._ready_seen = False
+
+        # Lifecycle: whether it has started and whether it has closed.
+        self._started = self._closed = False
 
     @property
     def device_id(self) -> DeviceId:
@@ -150,6 +156,23 @@ class LiveKitCharacterTransport(CharacterTransport):
             return False
         return any(p.kind == rtc.TrackKind.KIND_VIDEO for p in publications)
 
+    async def wait_ready(self) -> None:
+        while True:
+            if self._closed or not self._started:
+                raise RuntimeError("Character transport is not open")
+            if self._failure is not None:
+                raise self._failure
+            if self._ready_seen and self._has_video():
+                return
+            if self._failure is not None:
+                raise self._failure
+            self._changed.clear()
+            await self._changed.wait()
+
+    async def wait_failed(self) -> None:
+        await self._failed.wait()
+        raise RuntimeError("Character transport failed") from self._failure
+
     async def on_start(self) -> None:
         if self._closed:
             raise RuntimeError("Character transport is closed")
@@ -157,6 +180,7 @@ class LiveKitCharacterTransport(CharacterTransport):
             return
         if not self._room.isconnected():
             raise RuntimeError("Character requires a connected room")
+
         for event, callback in (
             ("data_received", self._on_data),
             ("track_published", self._on_track),
@@ -167,6 +191,7 @@ class LiveKitCharacterTransport(CharacterTransport):
         ):
             self._room.on(event, callback)
             self._callbacks.append((event, callback))
+
         token = (
             api.AccessToken(self._api_key, self._api_secret)
             .with_kind("agent")
@@ -185,6 +210,7 @@ class LiveKitCharacterTransport(CharacterTransport):
             .with_attributes({"lk.publish_on_behalf": self._agent_device_id})
             .to_jwt()
         )
+
         self._connection = CharacterConnection(
             transport="livekit",
             url=self._url,
@@ -195,29 +221,13 @@ class LiveKitCharacterTransport(CharacterTransport):
         self._api_key = self._api_secret = ""
         self._started = True
 
-    async def wait_ready(self) -> None:
-        while True:
-            if self._closed or not self._started:
-                raise RuntimeError("Character transport is not open")
-            if self._failure is not None:
-                raise self._failure
-            if self._ready_seen and self._has_video():
-                return
-            if self._failure is not None:
-                raise self._failure
-            self._changed.clear()
-            await self._changed.wait()
-
-    async def wait_failed(self) -> None:
-        await self._failed.wait()
-        raise RuntimeError("Character transport failed") from self._failure
-
     async def on_stop(self) -> None:
         if self._closed:
             return
         self._closed = True
         self._connection = None
         self._api_key = self._api_secret = ""
+
         errors: list[Exception] = []
         for event, callback in self._callbacks:
             try:
@@ -226,5 +236,6 @@ class LiveKitCharacterTransport(CharacterTransport):
                 errors.append(RuntimeError(f"Character callback removal failed: {event}"))
         self._callbacks.clear()
         self._changed.set()
+
         if errors:
             raise ExceptionGroup("Character transport cleanup failed", errors)

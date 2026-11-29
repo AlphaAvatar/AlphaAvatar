@@ -39,7 +39,7 @@ from alphaavatar.host.configs.credentials import (
     stored_credentials,
 )
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.service.sessions.livekit.config import LiveKitCredentials
+from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitCredentials
 from alphaavatar.host.workspace import ApplicationPaths
 
 # Quotes, backslashes, dollar interpolation and spaces survive as written.
@@ -653,7 +653,7 @@ def test_unsafe_credentials_are_refused_before_anything_changes(
 KILLED = """
 import os, signal, sys
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.service.sessions.livekit.config import LiveKitCredentials
+from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitCredentials
 from alphaavatar.host.workspace import ApplicationPaths
 
 replace = os.replace
@@ -800,7 +800,7 @@ import sys
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.configs import application_paths, credentials
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.service.sessions.livekit.config import LiveKitCredentials
+from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitCredentials
 
 load = credentials.load_environment
 
