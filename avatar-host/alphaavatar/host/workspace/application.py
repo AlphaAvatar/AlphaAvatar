@@ -47,6 +47,8 @@ class ApplicationPaths:
     settings_file: Path
     cache: CachePaths
     avatars_dir: Path
+    # The running Host's lock and the file naming its local socket; nothing kept across runs.
+    run_dir: Path
 
     @classmethod
     def from_root(
@@ -70,6 +72,7 @@ class ApplicationPaths:
                 cache / "avatars",
             ),
             avatars_dir=root / "avatars",
+            run_dir=root / "run",
         )
 
     def workspace(self, avatar_id: str) -> WorkspacePaths:

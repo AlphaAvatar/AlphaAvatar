@@ -10,7 +10,9 @@
 | [`alphaavatar config init`](config.md#config-init) | 创建参考 bundle 及其 profile |
 | [`alphaavatar config check`](config.md#config-check) | 校验配置，不启动任何东西 |
 | [`alphaavatar doctor`](doctor.md) | 诊断安装和配置：先进行静态检查，再进行运行时诊断，其语音场景分轮进行 |
-| [`alphaavatar start`](start.md) | 将 Host 作为长期运行的服务运行 |
+| [`alphaavatar start`](start.md) | 在正在运行的 Host 上启动 Avatar，或在一个随它结束的自有 Host 上启动 |
+| [`alphaavatar stop`](host.md#host-status-host-stop-and-stop) | 停止正在运行的 Host 上的 Avatar；Host 继续运行 |
+| [`alphaavatar host`](host.md) | 运行 Host 管理服务；查看、停止正在运行的 Host，或为它配对设备 |
 | [`alphaavatar dev`](dev.md) | 为开发运行 Host |
 | [`alphaavatar test`](test.md) | 计划中，尚不可用；是否提供尚未决定：场景与基准测试 |
 

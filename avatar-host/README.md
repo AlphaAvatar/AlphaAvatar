@@ -10,11 +10,12 @@ do not depend on Host. The App is not required to run the service.
 alphaavatar/host/
 ├── main.py             # Public alphaavatar command.
 ├── version.py
-├── cli/                # Commands (dev/start, config, setup, upgrade, cleanup, doctor), arguments and rendering.
+├── cli/                # Commands (dev/start/stop, host, config, setup, upgrade, cleanup, doctor), arguments and rendering.
 ├── configs/            # Strict Host/Avatar configuration loading.
 ├── workspace/          # Application, config and cache paths; Workspace continuity.
 ├── log/                # Console, JSONL, previews and optional event diagnostics.
 ├── service/            # The running Host.
+│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, the management API.
 │   ├── application/    # Bootstrap, shared services, health and signals.
 │   ├── execution/      # Hosted execution ownership and end policies.
 │   ├── processes/      # Execution subprocesses, IPC and bounded cleanup.
@@ -42,10 +43,12 @@ alphaavatar --help
 alphaavatar --version
 ENV_FILE=.env.dev alphaavatar dev examples/agent_configs/mm/pipeline_openai_tools.yaml
 alphaavatar start examples/agent_configs/mm/pipeline_openai_tools.yaml
+alphaavatar host start   # The management service alone, for an App to connect, configure and start
 ```
 
 `dev` defaults to DEBUG and an available health port; it does not watch or reload code.
-`start` defaults to INFO and port 8081. Help/version do not start models or require RTC
+`start` defaults to INFO and port 8081, and reuses a Host `host start` runs for the same home
+([host](../docs/cli/host.md)). Help/version do not start models or require RTC
 credentials. Each command takes a bundle name, a YAML/JSON file, or nothing for the default
 bundle; configuration overrides use `key=value` after it.
 

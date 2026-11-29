@@ -12,7 +12,9 @@ In a source checkout it is the command of the `alpha-avatar-host` package.
 | [`alphaavatar config init`](config.md#config-init) | Create the reference bundle and its profiles |
 | [`alphaavatar config check`](config.md#config-check) | Validate a configuration without starting anything |
 | [`alphaavatar doctor`](doctor.md) | Diagnose the installation and a configuration: static checks, then the runtime diagnosis, its spoken scenario in rounds |
-| [`alphaavatar start`](start.md) | Run the Host as a long-running service |
+| [`alphaavatar start`](start.md) | Start an Avatar on the running Host, or on a Host of its own that ends with it |
+| [`alphaavatar stop`](host.md#host-status-host-stop-and-stop) | Stop the running Host's Avatar; the Host keeps running |
+| [`alphaavatar host`](host.md) | Run the Host management service; show, stop or pair devices with the running Host |
 | [`alphaavatar dev`](dev.md) | Run the Host for development |
 | [`alphaavatar test`](test.md) | Planned, not available; whether to offer it is undecided: scenarios and benchmarks |
 

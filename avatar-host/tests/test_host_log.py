@@ -21,6 +21,7 @@ import logging
 import os
 import select
 import threading
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -156,3 +157,29 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
     ):
         assert kept in output
     assert "RuntimeError" in output and 'model="gpt-test"' in output
+
+
+def test_activating_again_replaces_the_settings_and_file_and_keeps_one_banner(
+    tmp_path: Path, socket_root: Path, owned_addresses: set[object]
+) -> None:
+    # As a Host does when it runs one Avatar, then another: each run's file in its workspace.
+    stream = io.StringIO()
+    logs = HostLog(devmode=False, stream=stream)
+    owned_addresses.add(json.loads(os.environ[LOG_CLIENT_ENV])["path"])
+    logs.activate(LogConfig(shutdown_timeout=1.0), workspace=str(tmp_path / "first"))
+    first = logs.file_path
+    logs.activate(LogConfig(shutdown_timeout=1.0), workspace=str(tmp_path / "second"))
+    second = logs.file_path
+    logging.getLogger("alphaavatar.test").warning("after the second")
+    deadline = time.monotonic() + HANG_GUARD  # Written by the writer thread, in its time.
+    while not (second.exists() and "after the second" in second.read_text()):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    logs.activate(LogConfig(file=False, shutdown_timeout=1.0))
+    assert logs.file_path is None
+    logs.close()
+
+    assert first is not None and second is not None and first.parent != second.parent
+    assert "after the second" in second.read_text() and "after the second" not in first.read_text()
+    assert stream.getvalue().count("AlphaAvatar") == 1  # The banner, once
+    assert list(socket_root.iterdir()) == []

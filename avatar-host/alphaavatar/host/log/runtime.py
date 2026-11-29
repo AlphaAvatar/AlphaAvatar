@@ -61,6 +61,33 @@ class _FileSink(RotatingFileHandler):
         self.failures += 1
 
 
+def _file_sink(config: LogConfig, workspace: str | None) -> tuple[_FileSink | None, Path | None]:
+    """The file ``config`` writes in ``workspace``, created empty and private, if any."""
+    if not config.file or workspace is None:
+        return None, None
+    root = (
+        Path(config.directory).expanduser()
+        if config.directory
+        else Path(workspace) / ".logs" / "host"
+    )
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    path = root / f"alphaavatar-{stamp}-{os.getpid()}.jsonl"
+    # Unique, private file; only this Host writer rotates it. No shared multi-process file.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
+    sink = _FileSink(
+        path,
+        maxBytes=config.rotate_bytes,
+        backupCount=config.backup_count,
+        encoding="utf-8",
+        delay=True,
+    )
+    sink.setFormatter(logging.Formatter("%(message)s"))
+    return sink, path
+
+
 class HostLog:
     """One private datagram receiver and one writer; never write files on the realtime loop."""
 
@@ -146,32 +173,13 @@ class HostLog:
         self._client.refresh()
 
     def activate(self, config: LogConfig | None = None, *, workspace: str | None = None) -> None:
-        if self._active:
-            return
+        """Write records as ``config`` says, its file in ``workspace``. Activated again, as a
+        Host is when it starts another Avatar, these settings and file replace the last, whose
+        file closes; the banner and the records kept from before stay the first's."""
         config = config or LogConfig(file=False)
-        sink = None
-        if config.file and workspace is not None:
-            root = (
-                Path(config.directory).expanduser()
-                if config.directory
-                else Path(workspace) / ".logs" / "host"
-            )
-            root = root.resolve()
-            root.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-            self.file_path = root / f"alphaavatar-{stamp}-{os.getpid()}.jsonl"
-            # Unique, private file; only this Host writer rotates it. No shared multi-process file.
-            fd = os.open(self.file_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            os.close(fd)
-            sink = _FileSink(
-                self.file_path,
-                maxBytes=config.rotate_bytes,
-                backupCount=config.backup_count,
-                encoding="utf-8",
-                delay=True,
-            )
-            sink.setFormatter(logging.Formatter("%(message)s"))
+        sink, self.file_path = _file_sink(config, workspace)
         with self._lock:
+            first, previous = not self._active, self._file
             self._config, self._file = config, sink
             self._color = use_color(config.color, self._stream)
             self._export()
@@ -181,7 +189,7 @@ class HostLog:
                 third_party_level=getattr(logging, config.third_party_level),
                 conversation=self._conversation(),
             )
-            if config.banner:
+            if first and config.banner:
                 encoding = getattr(self._stream, "encoding", "utf-8") or "utf-8"
                 try:
                     "█".encode(encoding)
@@ -204,12 +212,14 @@ class HostLog:
                 self._stream.write(banner)
                 self._stream.flush()
             self._active = True
-            if self._early_dropped:
+            if first and self._early_dropped:
                 text = f"Startup log buffer dropped {self._early_dropped} records"
                 self._write(self._notice(text))
             for entry in self._early:
                 self._write(entry)
             self._early.clear()
+        if previous is not None and previous is not sink:
+            previous.close()
         if self.file_path is not None:
             logging.getLogger(__name__).info("Diagnostic log file=%s", str(self.file_path))
         if config.conversation.enabled:

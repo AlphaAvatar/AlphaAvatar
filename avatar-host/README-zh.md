@@ -10,11 +10,12 @@
 alphaavatar/host/
 ├── main.py             # Public alphaavatar command.
 ├── version.py
-├── cli/                # Commands (dev/start, config, setup, upgrade, cleanup, doctor), arguments and rendering.
+├── cli/                # Commands (dev/start/stop, host, config, setup, upgrade, cleanup, doctor), arguments and rendering.
 ├── configs/            # Strict Host/Avatar configuration loading.
 ├── workspace/          # Application, config and cache paths; Workspace continuity.
 ├── log/                # Console, JSONL, previews and optional event diagnostics.
 ├── service/            # The running Host.
+│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, the management API.
 │   ├── application/    # Bootstrap, shared services, health and signals.
 │   ├── execution/      # Hosted execution ownership and end policies.
 │   ├── processes/      # Execution subprocesses, IPC and bounded cleanup.
@@ -42,10 +43,11 @@ alphaavatar --help
 alphaavatar --version
 ENV_FILE=.env.dev alphaavatar dev examples/agent_configs/mm/pipeline_openai_tools.yaml
 alphaavatar start examples/agent_configs/mm/pipeline_openai_tools.yaml
+alphaavatar host start   # 只运行管理服务，供 App 连接、配置和启动
 ```
 
 `dev` 默认使用 DEBUG 和一个可用的健康检查端口；它不监视也不重新加载代码。
-`start` 默认使用 INFO 和 8081 端口。
+`start` 默认使用 INFO 和 8081 端口；同一主目录已有 `host start` 运行的 Host 时会复用它（[host](../docs/cli/host-zh.md)）。
 帮助／版本命令不会启动模型，也不需要 RTC 凭据。
 每个命令接受一个 bundle 名称、一个 YAML／JSON 文件，或不带参数以使用默认 bundle；配置覆盖在其后以 `key=value` 形式给出。
 

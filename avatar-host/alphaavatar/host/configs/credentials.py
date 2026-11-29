@@ -272,6 +272,21 @@ def fill_configured(names: Iterable[str], settings: Settings) -> None:
     _hide(names)
 
 
+def env_file_values(environ: Mapping[str, str]) -> dict[str, str]:
+    """The .env file's values as ``load_env_file`` reads them in ``environ``, which nothing
+    here changes: the file ``ENV_FILE`` names (default ``.env``), the values another command
+    read (``FILE_VALUES``) in its place, or none when python-dotenv is disabled."""
+    from dotenv.main import DotEnv
+
+    if (given := environ.get(FILE_VALUES)) is not None:
+        return json.loads(given)
+    if environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in _DISABLED:
+        return {}
+    # ``${NAME}`` in the file reads the process environment, as loading does.
+    dotenv = DotEnv(environ.get("ENV_FILE", ".env"), encoding="utf-8", override=False)
+    return {name: value for name, value in dotenv.dict().items() if value is not None}
+
+
 def load_env_file() -> dict[str, str]:
     """Load the .env file ``ENV_FILE`` names (default ``.env``) as python-dotenv loads it, parsed
     once: a variable the environment sets stays, empty too, and ``${NAME}`` reads the
@@ -279,15 +294,7 @@ def load_env_file() -> dict[str, str]:
     ALPHAAVATAR_HOME, which chooses the home that stores them, is filled here: an empty or blank
     one takes the file's. A missing file sets nothing. Given the values another command read
     (``FILE_VALUES``), they load in its place, and no file is read."""
-    from dotenv.main import DotEnv
-
-    if (given := os.environ.get(FILE_VALUES)) is not None:
-        values = json.loads(given)
-    elif os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in _DISABLED:
-        values = {}
-    else:
-        dotenv = DotEnv(os.environ.get("ENV_FILE", ".env"), encoding="utf-8", override=False)
-        values = {name: value for name, value in dotenv.dict().items() if value is not None}
+    values = env_file_values(os.environ)
     for name, value in values.items():
         os.environ.setdefault(name, value)  # As load_dotenv sets them: one set stays, empty too.
     fill_credentials(os.environ, ("ALPHAAVATAR_HOME",), values)
@@ -303,8 +310,11 @@ def load_environment(overrides: Sequence[str] = ()) -> Settings:
     return load_credentials(application_paths(overrides), file)
 
 
-def write_credentials(paths: ApplicationPaths, values: Mapping[str, str]) -> Path:
-    """The stored credentials merged with values, in a new private file nothing names yet.
+def write_credentials(
+    paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str] = ()
+) -> Path:
+    """The stored credentials merged with values, without those named in ``remove``, in a new
+    private file nothing names yet.
 
     Other stored names keep their values. Call it under the settings lock, then name the
     file in the settings replacement, or remove it.
@@ -314,7 +324,13 @@ def write_credentials(paths: ApplicationPaths, values: Mapping[str, str]) -> Pat
             raise ValueError(f"Invalid credential {name}")
         if any(character in value for character in "\r\n\x00"):
             raise ValueError(f"{name} holds a line break")
-    stored = stored_credentials(paths) | dict(values)
+    stored = stored_credentials(paths)
+    if missing := sorted(set(remove) - set(stored)):
+        raise ValueError(f"Not stored, so not removed: {', '.join(missing)}")
+    if both := sorted(set(remove) & set(values)):
+        raise ValueError(f"Both stored and removed: {', '.join(both)}")
+    stored = {name: value for name, value in stored.items() if name not in set(remove)}
+    stored |= dict(values)
     text = "".join(f"{name}={_quoted(value)}\n" for name, value in sorted(stored.items()))
     path = paths.settings_dir / f"credentials-{secrets.token_hex(8)}.env"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

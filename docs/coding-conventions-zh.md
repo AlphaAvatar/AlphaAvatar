@@ -37,6 +37,17 @@ class PerceptionRuntime:
     def capture_cutoff(self) -> PerceptionCutoff: ...
 ```
 
+## 数据类型和枚举
+
+包里的数据类型和枚举与使用它们的代码分开存放：
+
+- 承载数据而非行为的类，放在包的 `schemas/` 子包中，每个主题一个模块（`schemas/report.py`、`schemas/session.py`）：dataclass、`NamedTuple`、表示记录或消息的 pydantic 模型。只读取或转换自身数据的方法（如 `to_dict`）不改变这一点。
+- 枚举（`Enum`、`StrEnum`、`IntEnum`）以同样方式放在包的 `enums/` 子包中。固定的一组状态或种类用枚举表示，而不是字符串的 `Literal`。
+- 每个子包的 `__init__.py` 用 `__all__` 重新导出其中的名称，其他模块从子包导入：`from .schemas import Report`、`from ..enums import CheckStatus`。
+- 有行为的类和异常留在拥有它们的模块中；配置模型放在其所有者的 `config.py` 中。
+
+`alphaavatar.core.session` 和 `alphaavatar.host.tools.doctor` 就是这样组织的。
+
 ## 构造函数字段
 
 设置较多字段的 `__init__` 按用途对字段分组：借用的服务和设置、身份、预算、正在处理的状态、生命周期。

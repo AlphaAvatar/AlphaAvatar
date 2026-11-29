@@ -1,0 +1,237 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""One Host per home, over its two channels: the local user's socket and paired devices."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import threading
+import time
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import aiohttp
+import pytest
+from management_doubles import StandIn, configured
+from pydantic import ValidationError
+
+from alphaavatar.host.configs.bundles import ConfigReferenceError
+from alphaavatar.host.service.management.avatar import AvatarLoadError
+from alphaavatar.host.service.management.client import RUN_FILE, running_host
+from alphaavatar.host.service.management.config import ManagementConfig
+from alphaavatar.host.service.management.service import HostRunning, HostService
+from alphaavatar.host.workspace import ApplicationPaths
+
+KEY = "device-key-of-sixteen-or-more"
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> ApplicationPaths:
+    return ApplicationPaths.from_root(tmp_path / "home")
+
+
+def host(paths, *, bound=False, load=None, origins=(), runtimes=None) -> HostService:
+    pending = list(runtimes) if runtimes is not None else None
+    return HostService(
+        paths,
+        ManagementConfig(port=0, origins=list(origins)),
+        environ={},
+        bound=bound,
+        load=load or (lambda target, overrides: configured(paths, target or "demo")),
+        launch=lambda config: pending.pop(0) if pending else StandIn(),
+    )
+
+
+@contextlib.asynccontextmanager
+async def serving(service: HostService, owned: set) -> AsyncIterator[asyncio.Task[int]]:
+    """The Host running, its two addresses this test's to reach."""
+    running = asyncio.create_task(service.run())
+    while service.url is None and not running.done():
+        await asyncio.sleep(0.01)
+    if service.url is not None:
+        owned.add(service.socket_path)
+        owned.add(("127.0.0.1", int(service.url.rsplit(":", 1)[1])))
+    try:
+        yield running
+    finally:
+        service.request_stop()
+        await running
+
+
+class Channels:
+    """The Host's local socket and its network listener, as clients reach them."""
+
+    def __init__(self, service: HostService) -> None:
+        self.service = service
+        self.local = aiohttp.ClientSession(
+            connector=aiohttp.UnixConnector(path=service.socket_path)
+        )
+        self.network = aiohttp.ClientSession()
+
+    async def call(self, channel: str, method: str, path: str, *, body=None, headers=None):
+        session = self.local if channel == "local" else self.network
+        base = "http://localhost" if channel == "local" else self.service.url
+        async with session.request(method, base + path, json=body, headers=headers) as response:
+            return response.status, await response.json()
+
+    async def settle(self, operation: dict) -> dict:
+        while operation["state"] not in ("succeeded", "failed", "canceled"):
+            path = f"/v1/operations/{operation['id']}?wait=5&after={operation['revision']}"
+            operation = (await self.call("local", "GET", path))[1]["operation"]
+        return operation
+
+    async def close(self) -> None:
+        await self.local.close()
+        await self.network.close()
+
+
+@pytest.fixture
+async def channels(paths, owned_addresses, socket_root) -> AsyncIterator[Channels]:
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        try:
+            yield reached
+        finally:
+            await reached.close()
+
+
+async def test_with_no_configuration_the_host_answers_its_user_and_shows_strangers_only_itself(
+    channels, paths
+):
+    status, identity = await channels.call("network", "GET", "/v1/host")
+    assert status == 200 and identity["api"] == 1 and "home" not in identity
+    assert (await channels.call("network", "GET", "/v1/configs"))[0] == 401
+    status, listed = await channels.call("local", "GET", "/v1/configs")
+    assert status == 200 and listed["bundles"] == [] and listed["default_bundle"] is None
+    status, found = await channels.call("local", "GET", "/v1/host/status")
+    assert found["avatar"]["state"] == "stopped" and found["home"] == str(paths.root)
+    assert running_host(paths)["socket"] == channels.service.socket_path
+
+
+async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(channels):
+    status, code = await channels.call("local", "POST", "/v1/pairing/codes")
+    assert status == 201 and code["host_fingerprint"] == channels.service.devices.host_fingerprint
+    asked = {"code": code["code"], "device_name": "Phone", "device_key": KEY, "scopes": ["manage"]}
+    status, request = await channels.call("network", "POST", "/v1/pairing/requests", body=asked)
+    assert status == 201 and request["state"] == "pending"
+    assert (
+        await channels.call("network", "POST", f"/v1/pairing/requests/{request['id']}/approve")
+    )[0] == 401
+    assert (await channels.call("local", "POST", f"/v1/pairing/requests/{request['id']}/approve"))[
+        0
+    ] == 200
+
+    polled = await channels.call(
+        "network", "GET", f"/v1/pairing/requests/{request['id']}", headers={"X-Device-Key": KEY}
+    )
+    bearer = {"Authorization": f"Bearer {polled[1]['token']}"}
+    assert (await channels.call("network", "GET", "/v1/configs", headers=bearer))[0] == 200
+    status, refused = await channels.call("network", "POST", "/v1/pairing/codes", headers=bearer)
+    assert status == 403 and refused["error"]["code"] == "forbidden"  # manage is not pair
+    assert (await channels.call("network", "POST", "/v1/host/stop", headers=bearer))[0] == 403
+
+    device = polled[1]["device_id"]
+    assert (await channels.call("local", "DELETE", f"/v1/devices/{device}"))[0] == 200
+    assert (await channels.call("network", "GET", "/v1/configs", headers=bearer))[0] == 401
+
+
+async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
+    status, started = await channels.call(
+        "local", "POST", "/v1/avatar/start", body={"target": "demo"}
+    )
+    assert status == 202
+    assert (await channels.settle(started["operation"]))["state"] == "succeeded"
+    status, refused = await channels.call("local", "POST", "/v1/avatar/start", body={})
+    assert status == 409 and refused["error"]["code"] == "avatar_running"
+    status, refused = await channels.call(
+        "local", "POST", "/v1/avatar/start", body={"overrides": ["x"]}
+    )
+    assert status == 400 and refused["error"]["code"] == "invalid_request"
+    status, stopped = await channels.call("local", "POST", "/v1/avatar/stop")
+    assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
+    status, refused = await channels.call("local", "POST", "/v1/avatar/stop")
+    assert status == 409 and refused["error"]["code"] == "avatar_not_running"
+    assert (await channels.call("local", "GET", "/v1/operations/unknown"))[0] == 404
+
+
+async def test_the_api_answers_while_a_start_loads(paths, owned_addresses, socket_root):
+    release = threading.Event()
+
+    def slow(target, overrides):
+        release.wait(10)
+        return configured(paths)
+
+    service = host(paths, load=slow)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        try:
+            await reached.call("local", "POST", "/v1/avatar/start", body={})
+            began = time.monotonic()
+            status, avatar = await reached.call("local", "GET", "/v1/avatar")
+            assert status == 200 and avatar["state"] == "starting"
+            assert time.monotonic() - began < 0.5
+        finally:
+            release.set()
+            await reached.close()
+
+
+async def test_one_host_runs_per_home(paths, owned_addresses, socket_root):
+    first = host(paths)
+    async with serving(first, owned_addresses):
+        with pytest.raises(HostRunning) as refused:
+            await host(paths).run()
+        assert refused.value.found["pid"] > 0
+    assert not (paths.run_dir / RUN_FILE).exists() and running_host(paths) is None
+    async with serving(host(paths), owned_addresses) as running:  # The home free again.
+        assert not running.done()
+
+
+async def test_a_host_start_began_ends_with_its_avatar_and_answers_starts_code(paths, socket_root):
+    def broken(target, overrides):
+        error = ConfigReferenceError("Bundle 'demo' does not exist")
+        raise AvatarLoadError("select application configuration", error, None)
+
+    assert await host(paths, bound=True, load=broken).run(("demo", [])) == 2
+    failing = [StandIn(fail_after=0.1)]
+    assert await host(paths, bound=True, runtimes=failing).run(("demo", [])) == 1
+
+    service = host(paths, bound=True)
+    running = asyncio.create_task(service.run(("demo", [])))
+    while service.avatar.run is None or service.avatar.run.state != "running":
+        await asyncio.sleep(0.01)
+    service.avatar.stop()  # As a device would: the Avatar stops, and this Host with it.
+    assert await asyncio.wait_for(running, 10) == 0
+    assert running_host(paths) is None
+
+
+async def test_a_browser_origin_is_answered_only_when_listed(paths, owned_addresses, socket_root):
+    service = host(paths, origins=["https://app.example"])
+    async with serving(service, owned_addresses):
+        async with aiohttp.ClientSession() as session:
+            headers = {"Origin": "https://app.example", "Access-Control-Request-Method": "GET"}
+            async with session.options(service.url + "/v1/configs", headers=headers) as preflight:
+                assert preflight.status == 204
+                assert preflight.headers["Access-Control-Allow-Origin"] == "https://app.example"
+            other = {"Origin": "https://elsewhere.example"}
+            async with session.get(service.url + "/v1/host", headers=other) as response:
+                assert "Access-Control-Allow-Origin" not in response.headers
+
+
+def test_a_network_bind_off_loopback_needs_tls():
+    with pytest.raises(ValidationError, match="not loopback"):
+        ManagementConfig(bind="0.0.0.0")
+    assert ManagementConfig(bind="::1").loopback
+    assert not ManagementConfig(bind="0.0.0.0", tls={"certificate": "c", "key": "k"}).loopback

@@ -274,3 +274,9 @@
 | 真实仓库（`cfe6f8e4` 的 clone，改 `avatar-rtc` 的版本文件，用 uv 0.10.0 构建 wheel） | 示例在前：运行时 0.6.9，wheel 0.6.8；`cfe6f8e4` 的 `check` 以 0 退出，只恢复唯一性和新工具都以 1 退出。字符串里的版本行是唯一一行：运行时 0.6.9，wheel 0.6.8；`cfe6f8e4` 和只恢复唯一性的 `check` 都以 0 退出，只有新工具以 1 退出 |
 | 本仓库检查 | 版本检查、`sync` 无改动、`check_workspace`、`uv lock --check`、ruff、`git diff --check`、`check_docs`（99 份文档，0 个问题）均通过；版本工具与 Doctor 包检查测试 32 项通过；对改动文件运行 pre-commit，全部通过 |
 | 文档站本地构建（本轮全部改动，在 clone 中提交） | 通过：74 项测试，`check-export` 检查 774 个地址 |
+
+## 9. 收尾
+
+- 第四轮由用户提交为 `ba087560`，review 通过；远端 CI 全绿（Quality、Linux package、Docs site）。
+- 统一版本管理（CFG-02）的后端部分到此收尾：Python 包、CLI、Linux 安装包和发布流程都以根目录 `VERSION` 为唯一来源，由 `scripts/maintenance/version.py` 同步和检查。
+- Web／App 的版本展示随 App 开发进行（WEB-09、APP-01），Roadmap 中 CFG-02 仍为 in-progress。

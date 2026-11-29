@@ -63,7 +63,7 @@ Python 工作区包含四个基础包和十二个插件包。
 | `avatar-core/` | 与传输无关的媒体、事件、时钟、生命周期和运行时契约。 | [Core README](avatar-core/README.md)。 |
 | `avatar-agents/` | Engine、Agent 契约、运行时组合、能力和推理。 | [Agents README](avatar-agents/README.md)。 |
 | `avatar-rtc/` | 使用 Core 契约的传输适配器。 | [RTC README](avatar-rtc/README.md)。 |
-| `avatar-host/` | CLI、应用启动、配置、进程、会话、setup 和 Doctor。 | [Host README](avatar-host/README.md)。 |
+| `avatar-host/` | CLI、管理服务、应用启动、配置、进程、会话、setup 和 Doctor。 | [Host README](avatar-host/README.md)。 |
 | `avatar-plugins/foundation/` | Context、Loop、Provider 和 Voice 的实现。 | [插件边界](avatar-plugins/README.md)。 |
 | `avatar-plugins/perception/` | Router、Memory、Persona、Character 和 Status。 | [插件目录](README.md#alphaavatar-plugins)。 |
 | `avatar-plugins/tools/` | DeepResearch、MCP 和 RAG。 | [插件边界](avatar-plugins/README.md)。 |
@@ -104,6 +104,7 @@ Ruff 明确禁止导入这一已移除的 SDK API。
 
 | 所属组件 | 管理内容 | 实现入口 |
 | --- | --- | --- |
+| Host management | Host 的最外层：每个主目录一个，负责它的操作、它启停的 Avatar 运行、配对与设备，以及管理 API。 | [service/management/](avatar-host/alphaavatar/host/service/management/)。 |
 | Host application | 共享服务、执行监督、健康状态和信号。 | [service/application/](avatar-host/alphaavatar/host/service/application/)。 |
 | Host execution | 子执行实例的 Engine 和 AvatarRuntime 生命周期。 | [service/execution/](avatar-host/alphaavatar/host/service/execution/)。 |
 | Session attachment | 输入／输出适配器、订阅和连接附着。 | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/)。 |
@@ -485,6 +486,7 @@ InferenceExecutor 拥有客户端连接，Host 负责监督服务。
 6. 功能分区可使用 `"""Input event operations"""` 这样的独立字符串。
 7. 每个分区内，私有辅助方法放在公共入口前。
 8. 生命周期实现放在生命周期入口前，生命周期方法放在最后。
+9. 数据类型放在包的 `schemas/` 中，枚举放在 `enums/` 中；配置模型放在 `config.py` 中。
 
 命名与异步所有权：
 
@@ -595,6 +597,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 未来的 App 展示 | App 设计与实现 → Core/RTC 交付契约 → 前端检查。 |
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
 | 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
+| 管理 API、配对或 Avatar 生命周期 | Host `service/management/`（server → service、avatar、configs、devices、operations）→ `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。
@@ -629,6 +632,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | [cli/doctor.md](docs/cli/doctor.md) | 静态与运行时诊断、外部服务控制、报告、证据和计时指标。 |
 | [cli/dev.md](docs/cli/dev.md) | 开发模式启动、默认值、日志和支持的选项。 |
 | [cli/start.md](docs/cli/start.md) | 服务模式启动、配置覆盖和运行行为。 |
+| [cli/host.md](docs/cli/host.md) | Host 管理服务：谁启动、停止什么，设置，设备配对和管理 API。 |
 | [cli/test.md](docs/cli/test.md) | 能力测试命令的方案；尚不可用，是否提供未定（路线图 QA-06）。 |
 | [cli/cli.html](docs/cli/cli.html) | 已记录的 CLI 展示图集；属于示例输出，不是实时服务或基准测试证据。 |
 | [cli/cli-output.json](docs/cli/cli-output.json) | 两种语言的 CLI 输出页共用的录制屏幕、各语言文字及 4 位颜色码的配色（文档站也使用），两页都由它生成；文档中的 `terminal NAME` 代码块显示面板 NAME（`scripts/docs/cli_preview.py`）。 |

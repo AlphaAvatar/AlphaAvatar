@@ -1,0 +1,411 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""``alphaavatar host``, ``alphaavatar start`` on a running Host, and ``alphaavatar stop``.
+
+``host start`` runs the Host management service in the foreground, with no Avatar until one is
+asked for; Ctrl+C or SIGTERM stops it, and its Avatar with it. ``start`` reuses the Host that
+runs for the home: it asks it for the Avatar, follows it in the foreground, and on Ctrl+C or
+SIGTERM stops that Avatar, never the Host. ``stop`` stops the Avatar; ``host stop`` the Host.
+The other commands talk to the running Host through its local socket.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import time
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
+
+from alphaavatar.host.cli.render import Report
+
+if TYPE_CHECKING:
+    from alphaavatar.host.service.management.client import HostClient
+    from alphaavatar.host.workspace import ApplicationPaths
+
+# Exit codes beside start's: no Host runs for the home, or another already does.
+NO_HOST = 1
+HOST_RUNNING = 3
+
+
+class _Interrupted(Exception):
+    """Ctrl+C or SIGTERM while following an Avatar."""
+
+
+def _home() -> ApplicationPaths:
+    """The application home, chosen as start chooses it, the process environment left as it
+    was: the Host's own start reads the .env file again."""
+    from alphaavatar.host.configs import application_paths
+    from alphaavatar.host.configs.credentials import load_env_file
+
+    saved = dict(os.environ)
+    try:
+        load_env_file()  # ALPHAAVATAR_HOME may come from the .env file.
+        return application_paths()
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def _client(report: Report) -> HostClient | None:
+    """A client of the running Host, or None, said so."""
+    from alphaavatar.host.service.management.client import HostClient
+
+    client = HostClient.for_home(_home())
+    if client is None:
+        report.status("ERROR", "No Host runs for this application home")
+        report.write()
+        report.command("alphaavatar host start")
+        report.write()
+    return client
+
+
+def _refused(report: Report, answer: dict[str, Any]) -> None:
+    error = answer.get("error", {})
+    report.status("ERROR", error.get("message", "The Host refused the request"))
+    report.write()
+
+
+def _failure(report: Report, failure: dict[str, Any] | None) -> None:
+    """A run's failure: its stage and diagnostic, and for a configuration, the next step."""
+    if not failure:
+        return
+    report.status("ERROR", f"Cannot {failure['stage']}")
+    report.write()
+    report.verbatim(failure.get("message", ""))
+    if action := (failure.get("problems") or {}).get("action"):
+        report.write()
+        report.wrapped(action, indent=2)
+    report.write()
+
+
+def _phases(report: Report) -> Callable[[dict[str, Any]], None]:
+    """What shows an operation's phase as it changes, until it ends."""
+
+    def changed(operation: dict[str, Any]) -> None:
+        if operation["state"] not in ("succeeded", "failed", "canceled"):
+            report.pending(f"{operation['phase'].capitalize()}…")
+
+    return changed
+
+
+def _interrupt(signum: int, frame: Any) -> None:
+    raise _Interrupted
+
+
+def _settled_avatar(
+    client: HostClient, report: Report, operation: dict[str, Any]
+) -> tuple[int, dict[str, Any]]:
+    """The start's operation once ended, and the Avatar then: start's exit code for it."""
+    operation = client.settle(operation, on_change=_phases(report))
+    _, avatar = client.call("GET", "/v1/avatar")
+    run = avatar.get("run") or {}
+    if operation["state"] == "succeeded":
+        return 0, avatar
+    if operation["state"] == "canceled":
+        return 0, avatar
+    _failure(report, run.get("failure"))
+    code = 2 if (run.get("failure") or {}).get("code") == "configuration" else 1
+    return code, avatar
+
+
+def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> int:
+    """``start`` on a running Host: the Avatar started there and followed until it ends; Ctrl+C
+    or SIGTERM stops it, and the Host keeps running."""
+    report = Report()
+    report.title("Start")
+    status, answer = client.call(
+        "POST", "/v1/avatar/start", {"target": target, "overrides": list(overrides)}
+    )
+    if status != 202:
+        _refused(report, answer)
+        return 1
+    operation = answer["operation"]
+    previous = {s: signal.signal(s, _interrupt) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        try:
+            report.pending("Starting on the running Host…")
+            code, avatar = _settled_avatar(client, report, operation)
+        except _Interrupted:
+            client.call("POST", f"/v1/operations/{operation['id']}/cancel")
+            report.status("OK", "Start canceled")
+            report.write()
+            return 0
+        run = avatar.get("run") or {}
+        if code or avatar["state"] != "running":
+            return code
+        name = (run.get("source") or {}).get("bundle") or (run.get("source") or {}).get("file")
+        report.status("OK", f"Avatar {run.get('avatar_id')} running ({name})")
+        report.write()
+        report.wrapped("Ctrl+C stops this Avatar; the Host keeps running.", indent=2)
+        report.write()
+
+        # Followed until it ends, or this command is interrupted.
+        try:
+            while True:
+                time.sleep(1.0)
+                _, now = client.call("GET", "/v1/avatar")
+                current = now.get("run") or {}
+                if current.get("id") != run["id"] or now["state"] != "running":
+                    break
+        except _Interrupted:
+            status, answer = client.call("POST", "/v1/avatar/stop")
+            if status == 202:
+                report.pending("Stopping…")
+                client.settle(answer["operation"])
+            report.status("OK", "Avatar stopped")
+            report.write()
+            return 0
+        failed = current.get("failure") if current.get("id") == run["id"] else None
+        _failure(report, failed)
+        return 1 if failed else 0
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def stop() -> int:
+    """``alphaavatar stop``: the running Host's Avatar, until it has released what it owns."""
+    report = Report()
+    report.title("Stop")
+    if (client := _client(report)) is None:
+        return NO_HOST
+    status, answer = client.call("POST", "/v1/avatar/stop")
+    if status != 202:
+        _refused(report, answer)
+        return 1
+    report.pending("Stopping…")
+    operation = client.settle(answer["operation"])
+    if operation["state"] != "succeeded":
+        report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
+        report.write()
+        return 1
+    report.status("OK", "Avatar stopped; the Host keeps running")
+    report.write()
+    return 0
+
+
+"""Host commands"""
+
+
+def serve(bind: str | None, port: int | None) -> int:
+    """``alphaavatar host start``: the management service in the foreground, no Avatar yet."""
+    import asyncio
+
+    from alphaavatar.core.log.diagnostics import format_error
+    from alphaavatar.host.log.runtime import HostLog
+    from alphaavatar.host.service.application.signals import shutdown_signals
+    from alphaavatar.host.service.management.client import running_host
+    from alphaavatar.host.service.management.operations import ManagementError
+    from alphaavatar.host.service.management.service import (
+        HostRunning,
+        HostService,
+        management_config,
+    )
+
+    environ = dict(os.environ)  # Before the .env file and any credentials fill it.
+    paths = _home()
+    if (found := running_host(paths)) is not None:  # Said before any banner.
+        where = found.get("url") or found.get("socket")
+        print(
+            f"A Host already runs for this application home (pid {found['pid']}); it answers at {where}",
+            file=sys.stderr,
+        )
+        return HOST_RUNNING
+    logs = HostLog(devmode=False)
+    try:
+        logs.activate()
+        try:
+            config = management_config(paths, bind=bind, port=port)
+            service = HostService(paths, config, environ=environ, logs=logs)
+        except ManagementError as error:
+            print(f"Cannot start the Host: {error.message}", file=sys.stderr)
+            return 2
+
+        async def run() -> int:
+            with shutdown_signals(service.request_stop):
+                return await service.run()
+
+        try:
+            return asyncio.run(run())
+        except HostRunning as error:
+            found = error.found or {}
+            print(
+                f"{error}; it answers at {found.get('url') or found.get('socket')}", file=sys.stderr
+            )
+            return HOST_RUNNING
+        except OSError as error:
+            print(f"Cannot start the Host:\n{format_error(error)}", file=sys.stderr)
+            return 2
+        except Exception as error:
+            print(f"The Host failed:\n{format_error(error)}", file=sys.stderr)
+            return 1
+    finally:
+        logs.close()
+
+
+def status(*, as_json: bool) -> int:
+    """``alphaavatar host status``: the running Host, its Avatar and, failed, why."""
+    report = Report()
+    if (client := _client(report)) is None:
+        return NO_HOST
+    _, found = client.call("GET", "/v1/host/status")
+    if as_json:
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+    report.title("Host")
+    avatar = found["avatar"]
+    run = avatar.get("run") or {}
+    report.status("OK", f"Host {found['host_id'][:8]} runs (pid {found['pid']})")
+    report.write()
+    facts = {
+        "version": found["version"],
+        "home": found["home"],
+        "network": found["url"] or "unavailable",
+        "fingerprint": found["fingerprint"],
+        "avatar": avatar["state"] + (f"  ({run.get('avatar_id')})" if run.get("avatar_id") else ""),
+    }
+    if avatar.get("restart_required"):
+        facts["restart"] = "required: " + ", ".join(avatar["changed_files"])
+    if found["operations"]:
+        facts["running"] = ", ".join(f"{o['kind']} ({o['phase']})" for o in found["operations"])
+    column = report.column(list(facts))
+    for label, value in facts.items():
+        report.row(label, value, column=column)
+    report.write()
+    _failure(report, run.get("failure") if avatar["state"] == "failed" else None)
+    return 0
+
+
+def shutdown() -> int:
+    """``alphaavatar host stop``: the Host and its Avatar, until its lock is released."""
+    from alphaavatar.host.service.management.client import running_host
+
+    report = Report()
+    report.title("Host stop")
+    if (client := _client(report)) is None:
+        return NO_HOST
+    client.call("POST", "/v1/host/stop")
+    report.pending("Stopping the Host…")
+    paths = _home()
+    deadline = time.monotonic() + 120
+    while running_host(paths, wait=0) is not None:
+        if time.monotonic() > deadline:
+            report.status("ERROR", "The Host has not stopped yet")
+            report.write()
+            return 1
+        time.sleep(0.2)
+    report.status("OK", "Host stopped")
+    report.write()
+    return 0
+
+
+def pair(*, approve: str | None, reject: str | None) -> int:
+    """``alphaavatar host pair``: a pairing code, then each request decided at the terminal;
+    or one request decided by its ID."""
+    report = Report()
+    report.title("Host pair")
+    if (client := _client(report)) is None:
+        return NO_HOST
+    if approve or reject:
+        path = f"/v1/pairing/requests/{approve or reject}/{'approve' if approve else 'reject'}"
+        status, answer = client.call("POST", path)
+        if status != 200:
+            _refused(report, answer)
+            return 1
+        report.status("OK", "Approved" if approve else "Rejected")
+        report.write()
+        return 0
+
+    status, code = client.call("POST", "/v1/pairing/codes")
+    if status != 201:
+        _refused(report, code)
+        return 1
+    facts = {
+        "code": code["code"],
+        "url": code["url"] or "unavailable: no network listener",
+        "fingerprint": code["host_fingerprint"],
+        "expires": code["expires_at"],
+    }
+    column = report.column(list(facts))
+    for label, value in facts.items():
+        report.row(label, value, column=column)
+    report.write()
+    if not sys.stdin.isatty():
+        report.wrapped(
+            "Decide a request with alphaavatar host pair --approve ID (or --reject).", indent=2
+        )
+        report.write()
+        return 0
+
+    report.pending("Waiting for a device to send the code…")
+    seen: set[str] = set()
+    try:
+        while True:
+            _, pairing = client.call("GET", "/v1/pairing")
+            current = pairing.get("code") or {}
+            if current.get("generation") != code["generation"] or current["state"] != "active":
+                report.status("ERROR", f"The code is {current.get('state', 'gone')}")
+                report.write()
+                return 1
+            for request in pairing["requests"]:
+                if request["id"] in seen or request["state"] != "pending":
+                    continue
+                seen.add(request["id"])
+                report.write()
+                report.row("device", request["device_name"])
+                report.row("fingerprint", request["fingerprint"] + "  (compare with the device)")
+                report.row("scopes", ", ".join(request["scopes"]))
+                yes = report.ask("Approve this device? [y/N]: ").strip().lower().startswith("y")
+                decision = "approve" if yes else "reject"
+                status, answer = client.call(
+                    "POST", f"/v1/pairing/requests/{request['id']}/{decision}"
+                )
+                if status != 200:
+                    _refused(report, answer)
+                    return 1
+                report.status("OK" if yes else "ERROR", "Device paired" if yes else "Rejected")
+                report.write()
+                return 0 if yes else 1
+            time.sleep(1.0)
+    except (KeyboardInterrupt, EOFError):
+        return 130
+
+
+def devices(*, revoke: str | None) -> int:
+    """``alphaavatar host devices``: the paired devices, or one revoked."""
+    report = Report()
+    report.title("Host devices")
+    if (client := _client(report)) is None:
+        return NO_HOST
+    if revoke is not None:
+        status, answer = client.call("DELETE", f"/v1/devices/{revoke}")
+        if status != 200:
+            _refused(report, answer)
+            return 1
+        report.status("OK", f"Revoked {answer['device']['name']}")
+        report.write()
+        return 0
+    _, found = client.call("GET", "/v1/devices")
+    if not found["devices"]:
+        report.row("No device is paired")
+    for device in found["devices"]:
+        report.row(
+            device["id"],
+            f"{device['name']}  {', '.join(device['scopes'])}  {device['fingerprint']}",
+        )
+    report.write()
+    return 0

@@ -1,0 +1,169 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The Avatar a Host runs: started, stopped and failing, while the Host stays."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from management_doubles import StandIn, configured
+
+from alphaavatar.host.configs.bundles import ConfigReferenceError
+from alphaavatar.host.service.management.avatar import AvatarLoadError, AvatarService
+from alphaavatar.host.service.management.enums import AvatarState, OperationState
+from alphaavatar.host.service.management.operations import ManagementError, Operations
+from alphaavatar.host.workspace import ApplicationPaths
+
+
+@pytest.fixture
+def paths(tmp_path: Path) -> ApplicationPaths:
+    return ApplicationPaths.from_root(tmp_path / "home")
+
+
+def service(paths, *, load=None, runtimes=None) -> tuple[AvatarService, Operations, list]:
+    operations, built = Operations(), []
+
+    def launch(config):
+        runtime = (runtimes or [StandIn()]).pop(0) if runtimes is not None else StandIn()
+        built.append(runtime)
+        return runtime
+
+    avatar = AvatarService(
+        paths,
+        operations,
+        environ={},
+        load=load or (lambda target, overrides: configured(paths, target or "demo")),
+        launch=launch,
+    )
+    return avatar, operations, built
+
+
+async def test_a_started_avatar_runs_until_stopped_and_conflicts_say_so(paths):
+    avatar, operations, built = service(paths)
+    started = await operations.settled(avatar.start("demo", ["host.log.file=false"]))
+    assert started.state == OperationState.SUCCEEDED
+    assert started.result["state"] == "running"
+    assert started.target == {"target": "demo", "override_keys": ["host.log.file"]}
+
+    view = await avatar.describe()
+    assert view["state"] == "running" and view["status"]["active_executions"] == 0
+    assert view["run"]["files"] == {"bundles/demo": view["run"]["files"]["bundles/demo"]}
+    with pytest.raises(ManagementError) as refused:
+        avatar.start("demo", [])
+    assert refused.value.code == "avatar_running"
+
+    stopped = await operations.settled(avatar.stop())
+    assert stopped.state == OperationState.SUCCEEDED
+    assert avatar.run.state == AvatarState.STOPPED and built[0].closed
+    with pytest.raises(ManagementError) as refused:
+        avatar.stop()
+    assert refused.value.code == "avatar_not_running"
+
+
+async def test_a_configuration_that_does_not_load_fails_the_run_and_a_retry_starts(paths):
+    calls = []
+
+    def load(target, overrides):
+        calls.append(target)
+        if target == "broken":
+            error = ConfigReferenceError("Bundle 'broken' does not exist")
+            raise AvatarLoadError("select application configuration", error, None)
+        return configured(paths, target)
+
+    avatar, operations, _ = service(paths, load=load)
+    failed = await operations.settled(avatar.start("broken", []))
+    assert failed.state == OperationState.FAILED
+    assert failed.error["code"] == "avatar_configuration"
+    view = await avatar.describe()
+    failure = view["run"]["failure"]
+    assert view["state"] == "failed" and failure["stage"] == "select application configuration"
+    assert failure["code"] == "configuration" and "does not exist" in failure["message"]
+    assert failure["problems"]["type"] == "ConfigReferenceError"  # As config check says it
+
+    retried = await operations.settled(avatar.start("demo", []))  # The cause fixed: a retry.
+    assert retried.state == OperationState.SUCCEEDED and calls == ["broken", "demo"]
+    await operations.settled(avatar.stop())
+
+
+async def test_a_run_that_fails_while_running_keeps_its_reason_and_starts_again(paths):
+    avatar, operations, built = service(paths, runtimes=[StandIn(fail_after=0.1), StandIn()])
+    await operations.settled(avatar.start("demo", []))
+    await asyncio.wait_for(avatar.ended.wait(), 5)
+    view = await avatar.describe()
+    assert view["state"] == "failed"
+    assert view["run"]["failure"]["stage"] == "run Host"
+    assert view["run"]["failure"]["code"] == "runtime"
+
+    again = await operations.settled(avatar.start("demo", []))
+    assert again.state == OperationState.SUCCEEDED and len(built) == 2
+    await operations.settled(avatar.stop())
+
+
+async def test_a_start_canceled_before_ready_stops_its_runtime(paths):
+    avatar, operations, built = service(paths, runtimes=[StandIn(ready_after=30)])
+    starting = avatar.start("demo", [])
+    while not built:
+        await asyncio.sleep(0.01)
+    operations.cancel(starting.id)
+    await operations.settled(starting)
+    assert starting.state == OperationState.CANCELED
+    assert built[0].stop_event.is_set() and built[0].closed
+    assert avatar.run.state == AvatarState.STOPPED and avatar.run.failure is None
+
+
+async def test_the_service_answers_while_a_start_loads(paths):
+    release = threading.Event()
+
+    def slow(target, overrides):
+        release.wait(10)  # Off the loop, as loading a configuration is.
+        return configured(paths)
+
+    avatar, operations, _ = service(paths, load=slow)
+    starting = avatar.start("demo", [])
+    began = time.monotonic()
+    view = await asyncio.wait_for(avatar.describe(), 1)
+    assert time.monotonic() - began < 0.5
+    assert view["state"] == "starting" and view["operation"] == starting.id
+    with pytest.raises(ManagementError) as refused:
+        avatar.stop()
+    assert refused.value.code == "operation_in_progress"
+    release.set()
+    await operations.settled(starting)
+    await operations.settled(avatar.stop())
+
+
+async def test_a_saved_file_marks_the_running_avatar_restart_required(paths):
+    avatar, operations, _ = service(paths)
+    await operations.settled(avatar.start("demo", []))
+    assert (await avatar.describe())["restart_required"] is False
+    (paths.configs.bundles_dir / "demo.yaml").write_text("avatar:\n  id: demo\n# saved\n")
+    view = await avatar.describe()
+    assert view["restart_required"] is True and view["changed_files"] == ["bundles/demo"]
+    await operations.settled(avatar.stop())
+
+
+async def test_stopping_the_avatar_leaves_the_home_and_workspace_as_they_were(paths):
+    avatar, operations, _ = service(paths)
+    workspace = paths.avatars_dir / "demo"
+    workspace.mkdir(parents=True)
+    (workspace / "memory.db").write_text("kept")
+    await operations.settled(avatar.start("demo", []))
+    before = sorted(str(p) for p in paths.root.rglob("*"))
+    await operations.settled(avatar.stop())
+    assert sorted(str(p) for p in paths.root.rglob("*")) == before
+    assert (workspace / "memory.db").read_text() == "kept"

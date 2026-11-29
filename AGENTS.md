@@ -63,7 +63,7 @@ Each distribution owns its runtime dependency metadata and resources.
 | `avatar-core/` | Transport-independent media, events, clocks, lifecycle and runtime contracts. | [Core README](avatar-core/README.md). |
 | `avatar-agents/` | Engine, Agent contracts, runtime composition, capabilities and inference. | [Agents README](avatar-agents/README.md). |
 | `avatar-rtc/` | Transport adapters that consume Core contracts. | [RTC README](avatar-rtc/README.md). |
-| `avatar-host/` | CLI, application startup, configuration, processes, sessions, setup and Doctor. | [Host README](avatar-host/README.md). |
+| `avatar-host/` | CLI, the management service, application startup, configuration, processes, sessions, setup and Doctor. | [Host README](avatar-host/README.md). |
 | `avatar-plugins/foundation/` | Context, Loop, Provider and Voice implementations. | [Plugin boundaries](avatar-plugins/README.md). |
 | `avatar-plugins/perception/` | Router, Memory, Persona, Character and Status. | [Plugin catalog](README.md#alphaavatar-plugins). |
 | `avatar-plugins/tools/` | DeepResearch, MCP and RAG. | [Plugin boundaries](avatar-plugins/README.md). |
@@ -104,6 +104,7 @@ Find the owner before adding state, a background task or a close operation.
 
 | Owner | What it owns | Implementation entry |
 | --- | --- | --- |
+| Host management | The Host's outermost layer: one per home, its operations, the Avatar run it starts and stops, pairing and devices, the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
 | Host application | Shared services, execution supervision, health and signals. | [service/application/](avatar-host/alphaavatar/host/service/application/). |
 | Host execution | A child execution's Engine and AvatarRuntime lifecycle. | [service/execution/](avatar-host/alphaavatar/host/service/execution/). |
 | Session attachment | Input/output adapters, subscriptions and connection attachment. | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/). |
@@ -485,6 +486,7 @@ Module/class organization:
 6. Functional areas may use standalone strings such as `"""Input event operations"""`.
 7. Within each area, keep private helpers before public entry points.
 8. Lifecycle implementations before lifecycle entry points, with lifecycle at the end.
+9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models in `config.py`.
 
 Naming and async ownership:
 
@@ -595,6 +597,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Future App presentation | App design/implementation → Core/RTC delivery contract → frontend checks. |
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
+| Management API, pairing or Avatar lifecycle | Host `service/management/` (server → service, avatar, configs, devices, operations) → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.
@@ -629,6 +632,7 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [cli/doctor.md](docs/cli/doctor.md) | Static/runtime diagnosis, external-service controls, reports, evidence and timing metrics. |
 | [cli/dev.md](docs/cli/dev.md) | Development-mode startup, defaults, logging and supported options. |
 | [cli/start.md](docs/cli/start.md) | Service-mode startup, configuration overrides and operating behavior. |
+| [cli/host.md](docs/cli/host.md) | The Host management service: who starts and stops what, settings, pairing devices and the management API. |
 | [cli/test.md](docs/cli/test.md) | Proposed capability-test command; not available, and whether to offer it is undecided (Roadmap QA-06). |
 | [cli/cli.html](docs/cli/cli.html) | Recorded CLI display gallery; illustrative output, not live service or benchmark evidence. |
 | [cli/cli-output.json](docs/cli/cli-output.json) | The recorded screens both CLI output pages are generated from, with their text in each language and the colors of the 4-bit codes (the docs site uses them too); a `terminal NAME` code block in a document shows panel NAME (`scripts/docs/cli_preview.py`). |

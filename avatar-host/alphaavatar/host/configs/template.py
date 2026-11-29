@@ -265,6 +265,55 @@ def _directory(path: Path, created: list[Path]) -> None:
         created.append(directory)
 
 
+def _settings_lock(paths: ApplicationPaths, created: list[Path]) -> Path:
+    """The settings directory, made when missing, refusing a lock reached through a link."""
+    target = paths.settings_file
+    _directory(target.parent, created)
+    lock = target.parent / ".write.lock"
+    if lock.is_symlink():
+        # Opening the lock truncates whatever a linked lock file points to.
+        raise ConfigReferenceError(f"Refusing to lock settings through a symbolic link: {lock}")
+    return target.parent
+
+
+def _replace_settings_locked(
+    paths: ApplicationPaths,
+    settings: Mapping[str, Any],
+    changes: Mapping[str, str],
+    staged: list[Path],
+) -> None:
+    """Replace the settings, read as ``settings`` under their lock, with ``changes`` set."""
+    import yaml
+
+    target = paths.settings_file
+    try:
+        text, mode = target.read_text(encoding="utf-8"), target.stat().st_mode
+    except FileNotFoundError:
+        text, mode = "", None
+    expected = dict(settings) | dict(changes)
+
+    # Appending keeps every other setting and its comments, when the result still holds the
+    # same values; otherwise the values are written again without comments.
+    text += "\n" if text and not text.endswith("\n") else ""
+    text += "".join(f"{key}: {value}\n" for key, value in changes.items())
+    try:
+        appended = not changes.keys() & settings.keys() and yaml.safe_load(text) == expected
+    except yaml.YAMLError:
+        appended = False
+    if not appended:
+        text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True)
+
+    temporary = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
+    with temporary.open("x", encoding="utf-8", newline="\n") as stream:
+        staged.append(temporary)
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if mode is not None:
+        temporary.chmod(mode)
+    os.replace(temporary, target)
+
+
 def _set_default(
     paths: ApplicationPaths,
     name: str,
@@ -275,57 +324,56 @@ def _set_default(
 ) -> str:
     """Set the default, unless one is set and not ``replace``; replacing the file commits it
     and the stored credentials, with ``credentials`` merged in, together."""
-    import yaml
-
     from alphaavatar.agents.utils.files.atomic import locked_directory
 
     from .credentials import prune_credentials, write_credentials
 
     if (default := read_settings(paths).get("default_bundle")) is not None and not replace:
         return default
-    target = paths.settings_file
-    _directory(target.parent, created)
-    lock = target.parent / ".write.lock"
-    if lock.is_symlink():
-        # Opening the lock truncates whatever a linked lock file points to.
-        raise ConfigReferenceError(f"Refusing to lock settings through a symbolic link: {lock}")
+    directory = _settings_lock(paths, created)
     # Read, decide and replace under one lock: concurrent inits never both become default.
-    with locked_directory(target.parent):
+    with locked_directory(directory):
         settings = read_settings(paths)
         if (default := settings.get("default_bundle")) is not None and not replace:
             return default
-        try:
-            text, mode = target.read_text(encoding="utf-8"), target.stat().st_mode
-        except FileNotFoundError:
-            text, mode = "", None
         changes = {"default_bundle": name}
         if credentials:
             stored = write_credentials(paths, credentials)
             created.append(stored)  # Named by the replacement below, or removed.
             changes["credentials"] = stored.name
-        expected = settings | changes
-        # Appending keeps every other setting and its comments, when the result still holds
-        # the same values; otherwise the values are written again without comments.
-        text += "\n" if text and not text.endswith("\n") else ""
-        text += "".join(f"{key}: {value}\n" for key, value in changes.items())
-        try:
-            appended = not changes.keys() & settings.keys() and yaml.safe_load(text) == expected
-        except yaml.YAMLError:
-            appended = False
-        if not appended:
-            text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True)
-        temporary = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
-        with temporary.open("x", encoding="utf-8", newline="\n") as stream:
-            staged.append(temporary)
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if mode is not None:
-            temporary.chmod(mode)
-        os.replace(temporary, target)
+        _replace_settings_locked(paths, settings, changes, staged)
         if credentials:
             prune_credentials(paths)  # Those it replaced, and any a killed run wrote.
     return name
+
+
+def store_credentials(
+    paths: ApplicationPaths, values: Mapping[str, str], remove: Sequence[str] = ()
+) -> None:
+    """Store ``values`` and remove ``remove`` from the stored credentials, the others kept: a
+    new file, named by one replacement of the settings under their lock. Before it commits, a
+    failure leaves the settings and the credentials they name as they were."""
+    from alphaavatar.agents.utils.files.atomic import locked_directory
+
+    from .credentials import prune_credentials, write_credentials
+
+    created: list[Path] = []
+    staged: list[Path] = []
+    try:
+        with locked_directory(_settings_lock(paths, created)):
+            settings = read_settings(paths)
+            stored = write_credentials(paths, values, remove)
+            created.append(stored)
+            _replace_settings_locked(paths, settings, {"credentials": stored.name}, staged)
+            prune_credentials(paths)
+    except BaseException:
+        if not staged or staged[0].exists():  # Not committed: what it wrote goes.
+            for path in reversed([*created, *staged]):
+                try:
+                    path.rmdir() if path.is_dir() else path.unlink()
+                except OSError:
+                    continue
+        raise
 
 
 def set_default_bundle(paths: ApplicationPaths, name: str) -> None:

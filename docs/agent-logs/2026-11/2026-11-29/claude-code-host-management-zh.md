@@ -1,0 +1,188 @@
+# Host 管理基础 — Claude Code 日志
+
+- 基线：
+  - 主仓库远端 `dev/v0.7.0` 的 `ba087560`；开始时工作区干净；远端 CI（Quality、Linux package、Docs site）全绿。
+  - 日期为 CST，2026-11-29 起。
+- 目标：App 在没有有效 Avatar 配置、Avatar 未启动或启动失败时，仍能连接 Host，完成配置、凭据管理、Doctor、启动和故障修复。复用现有的配置、CLI、Doctor 和进程管理，统一调用入口、状态和操作进度。
+- 范围：本阶段只做后端接入基础，App 页面随后开发。改动留在工作区，供用户 review。
+
+## 1. 现状
+
+- **一次命令即一个进程：** `alphaavatar start` 在一个进程里依次完成以下步骤（`cli/commands/run.py`）：
+  - 读取 `.env` 和已存凭据，写入进程环境变量；
+  - 选择并加载配置，校验插件和已安装能力；
+  - 准备应用目录和 Avatar 工作区；
+  - 按配置启用日志；
+  - 构造 `AvatarHost` 并运行到收到信号。
+
+  配置错误时进程以 2 退出，没有任何入口可供修复。
+- **`AvatarHost` 的所有权：**
+  - 会话后端、`ExecutionManager`、`ProcessSupervisor`（执行子进程）和共享的 `InferenceRuntime` 都归 `AvatarHost` 所有；
+  - 只读的 `HealthServer` 提供 `/live`、`/ready`、`/status`，默认监听 `127.0.0.1:8081`，无鉴权；
+  - `AvatarHost` 只能运行一次，Host 的配置（`host` 段）来自 Avatar 配置本身。
+- **进程级状态：**
+  - 凭据通过 `load_environment` 和 `fill_configured` 写入 `os.environ`，从不覆盖已有值；执行子进程和推理进程以 spawn 方式继承环境变量；
+  - `HostLog` 一个进程只启用一次，文件日志写在 Avatar 工作区。
+- **配置与凭据：**
+  - bundle 和 profile 是应用目录下的 YAML 文件；默认 bundle 和凭据文件由 `settings/settings.yaml` 指向；
+  - 改写设置时先取锁，凭据每次写成新文件，再由一次设置替换提交（`configs/template.py`、`configs/credentials.py`）；
+  - 可以新增或合并凭据，但不能删除单个凭据。
+- **检查与诊断：** `config check --json` 输出配置摘要或带定位的问题列表；`doctor --json` 输出完整报告（`Report.to_dict()`）。外部服务的授权要么由终端里的人确认，要么由配置项 `host.doctor.external_services` 给出。
+- **Figma 设计（文件 `WuFvjjtdGfjuVLSPXl6Rfr`，APP 页）：** 交接说明中与后端相关的部分：
+  - H00–H08：首次使用与 Host 管理、接口依赖 C01–C11、配对 H05、服务控制 H07；
+  - C20–C28：Doctor 报告、指标、可用性、目录、保存与凭据、操作诊断、状态转换。
+
+  设计明确声明其中的接口名都是"待开发确认的提议"。
+
+## 2. 缺口
+
+- **没有常驻入口：** 没有有效配置时，Host 根本起不来；Avatar 失败后进程退出，失败原因只在终端里。
+- **没有远程管理入口：** 只读的健康检查服务没有鉴权，也没有写操作；没有设备配对和授权。
+- **配置、凭据只能在本机操作：**
+  - 配置要手工编辑文件，或运行 `config init`／setup；
+  - 凭据只能新增，不能删除单个；
+  - 也没有不返回值的凭据状态视图。
+- **长操作没有统一记录：** Doctor、配置检查和启动都只是一次命令，没有操作 ID、进度、取消和终态。
+
+## 3. 生命周期与接口决定
+
+- **管理服务在 Host 进程内、最外层：** 按要求不新增独立的管理进程。
+  - `HostService` 持有操作注册表、`AvatarService`（同一时间最多一次 Avatar 运行）、设备与配对、HTTP 接口；
+  - `AvatarHost` 仍由 `AvatarService` 在同一进程、同一事件循环中运行，会话、执行子进程和共享推理的所有权不变。
+- **耗时操作不阻塞事件循环：**
+  - 加载配置放进工作线程；
+  - 配置检查和 Doctor 作为子进程运行 CLI 命令本身（`config check --json`、`doctor --json`），与 CLI 共用同一套实现；
+  - 子进程使用 Host 启动时的环境变量，因此会读到最新的 `.env` 和已存凭据，而不会继承上一次 Avatar 运行填入的值；
+  - 子进程运行在独立的会话中，取消时先发 SIGINT（这两个命令收到后会输出已完成的部分），宽限期过后再对整个进程组发 SIGKILL。
+- **进程级状态：**
+  - 每次启动 Avatar 前，先把进程环境变量恢复到 Host 启动时的样子，再按 start 的方式加载，避免已删除或已替换的凭据残留；
+  - 替换环境变量与整体读取环境变量（构造 `Redactor`）共用一把锁；
+  - `HostLog` 支持再次启用：每次 Avatar 运行使用自己的日志配置和工作区日志文件，两次运行之间恢复为管理服务的默认设置；横幅只输出一次。
+- **每个应用主目录一个 Host：**
+  - 运行中的 Host 一直独占 `run/host.lock`，并把本地 socket 写进 `run/host.json`；
+  - 判断是否有 Host 在运行以锁为准，不看运行文件；锁文件从不删除（删除会让两个 Host 同时运行）。
+- **CLI 归属：**
+  - `host start`：只启动管理服务，一直运行到被停止；
+  - `start`：已有 Host 时请求它启动 Avatar 并在前台跟随，Ctrl+C 或 SIGTERM 只停止这个 Avatar；没有 Host 时在本进程起一个 Host，随其 Avatar 结束，并沿用 start 的退出码（0、1、2、130）；
+  - `stop`：停止 Avatar，Host 继续运行；
+  - `host stop`：停止 Host；
+  - `dev`：保持原样，只运行运行时，不带管理服务；
+  - 一个 Host 已在运行时再执行 `host start`，以 3 退出并指出正在运行的那个。
+- **访问与授权：**
+  - 本地 Unix socket 位于私有目录，访问者即本机用户，拥有全部权限；
+  - 网络监听默认 `127.0.0.1:8091`，不需要令牌的只有 Host 身份查询和配对；其余需要配对设备的令牌，并具备路由要求的权限（`manage` 或 `pair`）；
+  - Host 自身的停止只允许本机用户；
+  - 监听非回环地址时必须配置 TLS；
+  - 由 `start` 启动的 Host 打不开网络端口时只告警，继续以本地 socket 运行，保持 start 原有的启动条件。
+- **配对（对应 Figma H05）：**
+  - 一次性配对码 10 分钟内有效，新建会使上一个及其未决请求失效，连续输错 10 次也会失效；
+  - 设备用自己的密钥发起请求，两端显示指纹供核对；
+  - 批准与拒绝在同一把锁下原子完成，过期后批准会失败；
+  - 批准后令牌只交付一次，持久化时只存哈希，文件权限 0600；
+  - `host pair` 是无界面服务器的首台设备入口。
+- **配置与凭据（对应 C24／C25）：**
+  - 文件按原文读写，版本号为 SHA-256，保存时必须带上读取时的版本号，冲突返回 409 和当前版本号；
+  - 保存只检查是否为 YAML 映射，有效与否以 `config check` 为准；
+  - 正在运行的 Avatar 记录它读取的每个文件的版本号，文件保存过新版本时标记 `restart_required`（已保存不等于正在运行）；
+  - 凭据从不返回值，只给出来源（environment、env_file、stored，与加载顺序一致）；
+  - 保存与删除凭据在同一次提交中完成：写新的凭据文件，再替换一次设置，失败时什么都不改；
+  - 含有已存凭据值的配置文件，显示时遮蔽该值，且不能通过 API 保存。
+- **操作（对应 C20／C26／C27）：**
+  - 状态为 queued → running →（cancel_requested）→ succeeded、failed 或 canceled；请求取消后，要等工作真正结束才算 canceled；
+  - 每次变化递增 revision，可以用 `?wait=` 长轮询；
+  - 支持 `Idempotency-Key`；
+  - 同一时间只允许一次 Avatar 启停、一次 Doctor；
+  - 已结束的操作按结束时间保留最近 64 个；
+  - Doctor 结果是现有的完整报告（`Report.to_dict()`），附带读取的配置文件版本号；被取消时保留已完成部分；外部服务的授权由 App 传入 `authorize`。
+
+## 4. 实现
+
+- **新增 `avatar-host/alphaavatar/host/service/management/`：**
+  - `operations.py`：操作注册表和 `ManagementError`；
+  - `commands.py`：子进程执行器、配置检查与 Doctor 操作；
+  - `avatar.py`：`load_avatar`（start 的加载步骤，`dev` 也复用它）和 `AvatarService`；
+  - `configs.py`：配置文件、凭据和遮蔽；
+  - `devices.py`：配对与设备；
+  - `config.py`：`management` 设置；
+  - `server.py`：v1 路由、访问控制、错误映射、CORS；
+  - `service.py`：`HostService`；
+  - `client.py`：CLI 通过本地 socket 访问 Host；
+  - 数据类放在 `schemas/`（operation、command、avatar、pairing），枚举放在 `enums/`（operation、avatar、pairing），遵循新补入编码规范的这一条。
+- **新增 `cli/commands/host.py`**：`host start|status|stop|pair|devices`、`stop`，以及已有 Host 时的 `start`（`attach`）。
+- **修改：**
+  - `cli/app.py`：新命令；帮助中的命令顺序为 dev、start、stop、host……
+  - `cli/commands/run.py`：拆成 `_start` 和 `_develop`，加载步骤改用 `load_avatar`；
+  - `log/runtime.py`：支持再次启用；
+  - `configs/credentials.py`：新增 `env_file_values`，`write_credentials` 支持 `remove`；
+  - `configs/template.py`：抽出 `_settings_lock` 和 `_replace_settings_locked`，新增 `store_credentials`；
+  - `workspace/application.py`：新增 `run_dir`。
+- **编码规范：**
+  - 用户要求"数据类型放 `schemas/`、枚举放 `enums/`"，原文档没有写，已补入 `docs/coding-conventions.md`（中英两份）和 AGENTS §18 第 9 条；
+  - 已写的代码按规范调整了顺序（私有在前、被调用者在前、`__init__` 分组注释、分区字符串），例如 `operations.py`、`commands.py`、`devices.py`、`server.py`。
+- **文档（中英两份）：**
+  - 新增 `docs/cli/host*.md`；
+  - 更新 `start`、`dev`、CLI 索引、应用主目录布局（`run/`、`settings/management.json`）、Host README、AGENTS §3／§5／§21／§22、`docs/manifest.yaml`；
+  - Roadmap 中 CFG-01、APP-02 改为 in-progress，只写已完成的 Host 侧部分。
+- **测试中发现并修正的问题：**
+  - 已结束的操作原来按创建顺序清理，长时间运行的 Doctor 刚结束就可能被清掉，客户端取结果会得到 404；现在按结束时间清理；
+  - Host 停止时被取消的子进程命令原来会落为 failed，现在落为 canceled；
+  - `host start` 重复启动原来会先打印横幅再报错，现在先检查。
+
+## 5. 验证
+
+### 5.1 验收重点
+
+| 验收点 | 证据 |
+| --- | --- |
+| 空配置或错误配置时，管理服务仍可用 | `test_with_no_configuration_…`：空主目录下两个通道都能应答，网络上未鉴权只能看到身份。CLI 子进程测试：在没有任何配置的主目录里运行 `host start`，`host status` 正常 |
+| 保存配置、检查凭据、执行 Doctor、启动 Avatar 的完整路径 | 对真实 Host 进程手动走一遍（临时主目录）：经 API 新建 bundle → 读取 → 用过期版本号保存得到 409 → 保存成功 → 无效 YAML 得到 422（给出行列）→ `config check` 操作成功（带文件快照）→ 保存凭据，响应只含来源 → 删除未存的凭据得到 422 → Doctor 操作成功、报告完整 → 启动 Avatar 失败，阶段为 construct Host（本机没有 LiveKit 服务）→ 改用另一个 bundle 重试，失败阶段为 select application configuration。凭据值在任何响应和 Host 日志中出现 0 次。替身运行时的单元测试覆盖启动成功、运行和停止 |
+| 重复启动不会创建重复 Host，冲突有明确结果 | `test_one_host_runs_per_home`（`HostRunning`，旧 Host 退出后可以再启动）；CLI 测试中第二次 `host start` 以 3 退出并给出 pid；重复启动 Avatar 得到 409 `avatar_running`，Avatar 未运行时 stop 得到 409 `avatar_not_running`，启动进行中得到 `operation_in_progress` |
+| Avatar 启动失败或运行中退出后，仍可查询原因并重试 | 加载失败（`configuration`，含 `problems` 和下一步）、运行中失败（`run Host`，`runtime`）、运行时意外结束，三种情况都可以查询原因并成功重试；CLI 测试：在已有 Host 上 `start demo` 以 1 退出并显示 "Cannot construct Host"，之后 `host status` 仍然可以查到这个失败 |
+| 停止 Avatar 不会结束管理服务，也不会误清理无关资源和持久工作区 | `test_stopping_the_avatar_leaves_the_home_and_workspace_as_they_were`：停止前后主目录的文件列表一致，工作区数据保留；只停止 Avatar 时 Host 继续运行；Host 停止后 `socket_root` 中不留下 socket 目录 |
+| 长操作期间管理接口仍然响应，成功、失败、取消都有明确终态 | `test_the_api_answers_while_a_start_loads` 和服务层同名测试：加载阻塞时，`GET /v1/avatar` 在 0.5 秒内返回 `starting`；操作测试覆盖 succeeded、failed、canceled，以及取消前的 `cancel_requested`；子进程收到 SIGINT 后保留输出，不响应时被 SIGKILL；启动前取消会停止运行时 |
+| 远程管理入口落实授权，凭据不出现在响应或日志中 | 网络通道未鉴权返回 401，只有 `manage` 的设备访问 `pair` 路由返回 403，设备访问 Host 停止返回 403，吊销后返回 401；令牌只交付一次，文件中只存哈希且权限为 0600；配置文件中嵌入的凭据值会被遮蔽且不可保存 |
+
+### 5.2 测试与检查
+
+- **新增测试（43 项）：**
+  - `tests/management/`：operations 7 项、avatar_service 7 项、devices 6 项、configs 11 项、host_service 8 项；
+  - `tests/cli/test_host.py` 3 项（真实 CLI 子进程）；
+  - `tests/test_host_log.py` 新增 1 项（再次启用日志）。
+- **变异测试：** 去掉网络通道的鉴权、让令牌可重复交付、让由 `start` 启动的 Host 总是以 0 退出，三处改坏后都有测试失败；按创建顺序清理已结束操作的旧逻辑，也会使对应测试失败。
+- **`avatar-host` 全部测试：** 修改 `test_entrypoint` 的期望之前，755 项中只有它失败。原因是 `start` 现在会创建 `run/`，帮助里也多了新命令。已改为新的期望，并在应用主目录文档中写明 `run/`。
+- **完整离线测试**（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1294 项通过，414 秒。之后又补了 CLI 辅助函数的类型标注和 docstring，不改变行为，并重跑管理服务、host CLI 和日志测试，46 项通过。
+- **仓库检查：** 版本检查、`check_workspace`、`uv lock --check`、ruff（829 个文件）、`git diff --check`、`check_docs`（101 份文档，0 个问题），以及对改动文件运行 pre-commit，全部通过。
+- **文档站：** 用包含本轮全部改动的固定快照（在本地 clone 中提交）构建 AlphaAvatar-docs：74 项测试通过，`check-export` 检查了 786 个地址。
+
+## 6. 与 Figma 交接说明的对应，以及尚未覆盖的部分
+
+| 设计中的依赖 | 本阶段 |
+| --- | --- |
+| C01 Host 身份与能力 | 部分：ID、API 与 AlphaAvatar 版本、URL、TLS、指纹、是否开放配对；构建、主目录、Avatar 和运行中的操作需要 `manage`。平台、架构、功能和角色列表尚未提供 |
+| C02 桌面安装桥 | 未做（属于 App／平台交付） |
+| C03 配对与鉴权（H05） | 已做：配对码的生成、过期与失效，待决请求，原子的批准与拒绝，双方指纹，权限范围，无界面服务器用 `host pair` 完成首台设备配对，吊销。尚未做：按 IP 限流、`last_seen` 持久化、设备改名 |
+| C04 目录与 schema（C24） | 未做：字段 schema、provider／model／位置目录、依赖关系、来源映射。目前只能按原文编辑文件 |
+| C05 带版本号的保存与凭据（C25） | 已做：`base_revision` 和冲突、凭据的保留／替换／删除在一次提交中完成、已保存与正在运行的区分（`restart_required`）。尚未做：保存前对未保存草稿做校验，配置保存的幂等键 |
+| C06 Doctor 报告（C20–C23） | 部分：完整报告即现有的 `Report.to_dict()`，附带配置文件版本号；可取消并保留已完成部分。尚未做：报告与尝试的 ID 关联、单项重试、报告持久化 |
+| C07 操作诊断（C26） | 部分：操作 ID、类型、阶段、错误码、可取消、终态。尚未做：下载、校验、安装等按阶段的记录和恢复动作 |
+| H07 服务控制 | 已做：停止 Avatar 与停止 Host 分开，停止 Host 只允许本地用户。没有独立的控制器，所以 Host 停止后无法远程再启动 |
+| C08–C11 | 未做：会话运行时信号、RTC 与客户端媒体、远程更新与恢复（`upgrade`／`cleanup` 尚未开放为 API）、任务／审批／文件 |
+
+## 7. 后续（App／平台交付）
+
+- **App 页面：** 连接、配对、配置表单、凭据、Doctor 报告、启停和故障修复的界面（APP-01、APP-02、UI-01）。目录与 schema（C04）完成前，App 只能按原文编辑文件。
+- **平台：**
+  - 桌面安装桥（C02）；
+  - 服务单元或系统控制器：Host 停止后远程再启动（H07）需要一个独立于运行时的控制器；
+  - TLS 证书的签发与分发；
+  - 局域网发现。
+- **后端仍缺：**
+  - 目录与 schema（C04）、保存前的草稿校验；
+  - Doctor 报告的持久化、ID 关联和单项重试；
+  - 把升级和清理开放为操作（C10）；
+  - 事件流（目前用长轮询）；
+  - 按 IP 限流，设备 `last_seen` 持久化；
+  - Doctor 的 `test_stores` 同意尚未开放（目前只开放 `authorize`）。
+- **需要真实服务才能做的验证：**
+  - 在真实 LiveKit 服务上走一遍启动 → 运行 → 会话 → 停止；
+  - 在 Linux 安装包中运行 `host start` 并配对一台真实设备。

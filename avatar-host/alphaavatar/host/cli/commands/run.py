@@ -11,17 +11,23 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from __future__ import annotations
+"""``alphaavatar start`` and ``alphaavatar dev``.
+
+start reuses the Host that runs for the application home (``host.attach``); without one, it
+runs a Host of its own in the foreground, management service included, which ends with its
+Avatar and answers with start's exit code. dev runs the runtime alone, as it always has.
+"""
 
 import asyncio
 import logging
+import os
 import sys
 from collections.abc import Sequence
 
 from alphaavatar.core.log.diagnostics import format_error
 
 
-def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
+def _develop(target: str | None, overrides: Sequence[str]) -> int:
     describe = format_error
     logs = None
     stage = "configure Host logging"
@@ -29,42 +35,17 @@ def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
     try:
         from alphaavatar.host.log.runtime import HostLog
 
-        logs = HostLog(devmode=devmode)
+        logs = HostLog(devmode=True)
         stage = "import configuration loader"
-        from alphaavatar.host.configs import (
-            check_application_paths,
-            check_capabilities,
-            format_failure,
-            load_application,
-            select_configuration,
-            validate_plugin_settings,
-        )
-        from alphaavatar.host.configs.credentials import load_environment
+        from alphaavatar.host.configs import format_failure
+        from alphaavatar.host.service.management.avatar import AvatarLoadError, load_avatar
 
         describe = format_failure
-
-        stage = "load environment"
-        # The .env file, then the credentials setup stored, from one read of the settings.
-        settings = load_environment(overrides)
-        logs.refresh_secrets()
-
-        stage = "select application configuration"
-        source = select_configuration(target, overrides, settings)  # The same read's default.
-        stage = "load application configuration"
-        config = load_application(source, overrides, settings)  # And the credentials it names.
-        logs.refresh_secrets()
-        stage = "validate plugin settings"
-        validate_plugin_settings(config)
-        stage = "check the installed capabilities"
-        check_capabilities(config)  # Before anything starts: downloads belong to setup.
-
-        stage = "prepare application paths"
-        from alphaavatar.agents.workspace import prepare_workspace
-        from alphaavatar.host.workspace import prepare_application
-
-        check_application_paths(config)
-        prepare_application(config.paths)
-        prepare_workspace(config.workspace)
+        try:
+            config, _ = load_avatar(target, overrides, logs=logs)
+        except AvatarLoadError as error:
+            stage = error.stage
+            raise error.error from None
 
         stage = "activate Host logging"
         logs.activate(config.host.log, workspace=str(config.workspace.root))
@@ -77,7 +58,7 @@ def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
             from alphaavatar.host.service.application.signals import shutdown_signals
 
             stage = "construct Host"
-            host = AvatarHost(config, devmode=devmode)
+            host = AvatarHost(config, devmode=True)
 
             stage = "run Host"
             with shutdown_signals(host.stop_event.set):
@@ -90,7 +71,7 @@ def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
     except KeyboardInterrupt:
         result = 130
     except Exception as error:
-        diagnostic = describe(error, details=devmode)
+        diagnostic = describe(error, details=True)
         try:
             if logs is None:
                 raise RuntimeError("Host logging is unavailable")
@@ -109,3 +90,91 @@ def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
                 if result == 0:
                     result = 1
     return result
+
+
+def _start(target: str | None, overrides: Sequence[str]) -> int:
+    environ = dict(os.environ)  # Before the .env file and any credentials fill it.
+    logs = None
+    result = 2
+    try:
+        from alphaavatar.host.cli.commands.host import attach
+        from alphaavatar.host.configs import application_paths
+        from alphaavatar.host.configs.credentials import load_env_file
+        from alphaavatar.host.log.runtime import HostLog
+        from alphaavatar.host.service.application.signals import shutdown_signals
+        from alphaavatar.host.service.management.client import HostClient
+        from alphaavatar.host.service.management.operations import ManagementError
+        from alphaavatar.host.service.management.service import (
+            HostRunning,
+            HostService,
+            management_config,
+        )
+
+        # The home, as loading chooses it: the .env file may name it.
+        try:
+            load_env_file()
+            paths = application_paths(overrides)
+        finally:
+            os.environ.clear()
+            os.environ.update(environ)
+
+        if (client := HostClient.for_home(paths)) is not None:
+            return attach(client, target, overrides)
+
+        logs = HostLog(devmode=False)
+        try:
+            service = HostService(
+                paths, management_config(paths), environ=environ, logs=logs, bound=True
+            )
+        except ManagementError as error:
+            logs.activate()
+            logging.getLogger(__name__).error("Cannot start the Host: %s", error.message)
+            return 2
+
+        async def serve() -> int:
+            with shutdown_signals(service.request_stop):
+                return await service.run((target, overrides))
+
+        try:
+            result = asyncio.run(serve())
+        except HostRunning:  # One started meanwhile: start there.
+            if (client := HostClient.for_home(paths)) is not None:
+                logs.close()
+                logs = None
+                return attach(client, target, overrides)
+            raise
+
+        run = service.avatar.run
+        failure = run.failure if run is not None else None
+        if failure is not None:
+            if not logs.active:
+                logs.activate()
+            logging.getLogger(__name__).error("Cannot %s\n%s", failure["stage"], failure["message"])
+        else:
+            logging.getLogger(__name__).info("Host stopped; owned resources settled")
+    except KeyboardInterrupt:
+        result = 130
+    except Exception as error:
+        message = f"Cannot start the Host:\n{format_error(error)}"
+        try:
+            if logs is None:
+                raise RuntimeError("Host logging is unavailable")
+            if not logs.active:
+                logs.activate()
+            logging.getLogger(__name__).error(message)
+        except Exception:
+            print(message, file=sys.stderr)
+        result = 2
+    finally:
+        if logs is not None:
+            try:
+                logs.close()
+            except Exception as error:
+                print(f"Cannot close Host logging:\n{format_error(error)}", file=sys.stderr)
+                if result == 0:
+                    result = 1
+    return result
+
+
+def run(target: str | None, overrides: Sequence[str], *, devmode: bool) -> int:
+    return _develop(target, overrides) if devmode else _start(target, overrides)

@@ -37,6 +37,17 @@ class PerceptionRuntime:
     def capture_cutoff(self) -> PerceptionCutoff: ...
 ```
 
+## Data types and enums
+
+A package keeps its data types and enums apart from the code that works with them:
+
+- A class that carries data rather than behavior goes in the package's `schemas/` subpackage, one module per topic (`schemas/report.py`, `schemas/session.py`): a dataclass, a `NamedTuple`, a pydantic model of a record or message. A method that only reads or converts its own data, such as `to_dict`, does not change that.
+- An enum (`Enum`, `StrEnum`, `IntEnum`) goes in the package's `enums/` subpackage the same way. A fixed set of states or kinds is an enum, not a `Literal` of strings.
+- Each subpackage's `__init__.py` re-exports its names with `__all__`, and other modules import them from the subpackage: `from .schemas import Report`, `from ..enums import CheckStatus`.
+- A class with behavior and an exception stay in the module that owns them; configuration models stay in the owner's `config.py`.
+
+`alphaavatar.core.session` and `alphaavatar.host.tools.doctor` are laid out this way.
+
 ## Constructor fields
 
 An `__init__` that sets more than a handful of fields groups them by purpose: borrowed services and settings, identity, budgets, the state being worked on, lifecycle. Each group is preceded by a blank line and a one-line comment naming what the group holds. The first group follows the signature directly, without a blank line. A field built from another comes after it, in the groups and within each. For example, `LoopExecution` in the Loop plugin:

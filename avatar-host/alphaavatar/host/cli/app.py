@@ -15,11 +15,34 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from collections.abc import Sequence
 
 from alphaavatar.host.version import __version__
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?")  # As install.sh takes one
+
+
+def _host(args: argparse.Namespace) -> int:
+    from alphaavatar.host.service.management.client import HostUnavailable
+
+    from .commands import host
+
+    try:
+        if args.command == "stop":
+            return host.stop()
+        if args.action == "start":
+            return host.serve(args.bind, args.port)
+        if args.action == "status":
+            return host.status(as_json=args.json)
+        if args.action == "stop":
+            return host.shutdown()
+        if args.action == "pair":
+            return host.pair(approve=args.approve, reject=args.reject)
+        return host.devices(revoke=args.revoke)
+    except HostUnavailable as error:
+        print(f"The Host does not answer: {error}", file=sys.stderr)
+        return host.NO_HOST
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -39,10 +62,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         if json_output:
             command.add_argument("--json", action="store_true", help="Print JSON for tools")
 
-    for command in ("dev", "start"):
-        configured(
-            commands.add_parser(command, help=f"Run the Host in {command} mode"), json_output=False
-        )
+    configured(
+        commands.add_parser("dev", help="Run the runtime alone in development mode"),
+        json_output=False,
+    )
+    configured(
+        commands.add_parser(
+            "start",
+            help="Start an Avatar on the Host running for this home, or on a Host of its own that "
+            "ends with it; Ctrl+C stops the Avatar",
+        ),
+        json_output=False,
+    )
+    commands.add_parser("stop", help="Stop the Avatar of the running Host; the Host keeps running")
+    host = commands.add_parser(
+        "host", help="Run the Host management service, or manage the running Host"
+    )
+    host_actions = host.add_subparsers(dest="action", required=True)
+    serve = host_actions.add_parser(
+        "start", help="Run the Host management service in the foreground, no Avatar until asked"
+    )
+    serve.add_argument("--bind", help="The network listener's address (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, help="The network listener's port (default 8091)")
+    host_status = host_actions.add_parser("status", help="Show the running Host and its Avatar")
+    host_status.add_argument("--json", action="store_true", help="Print JSON for tools")
+    host_actions.add_parser("stop", help="Stop the running Host and its Avatar")
+    pair = host_actions.add_parser(
+        "pair", help="Create a pairing code and decide the requests made with it"
+    )
+    decision = pair.add_mutually_exclusive_group()
+    decision.add_argument("--approve", metavar="REQUEST", help="Approve one pairing request")
+    decision.add_argument("--reject", metavar="REQUEST", help="Reject one pairing request")
+    paired = host_actions.add_parser("devices", help="List the paired devices")
+    paired.add_argument("--revoke", metavar="DEVICE", help="Stop authorizing one device")
     config = commands.add_parser("config", help="Create or check application configuration")
     actions = config.add_subparsers(dest="action", required=True)
     init = actions.add_parser("init", help="Create a minimal bundle and its profiles")
@@ -160,6 +212,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .commands.run import run
 
         return run(args.config, args.overrides, devmode=args.command == "dev")
+    if args.command in ("stop", "host"):
+        if args.command == "host" and args.action == "start" and args.port is not None:
+            if not 0 <= args.port <= 65535:
+                parser.error("--port takes 0 to 65535")
+        return _host(args)
     if args.command == "doctor":
         if args.list and (args.config is not None or args.overrides):
             parser.error("--list takes no configuration")

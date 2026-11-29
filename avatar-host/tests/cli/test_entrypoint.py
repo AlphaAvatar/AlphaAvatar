@@ -215,11 +215,13 @@ def test_console_commands_run_without_the_host_log_socket(tmp_path: Path) -> Non
     started = run("start", "console", "persona.plugin=custom")
     assert started.returncode == 2
     assert "persona.plugin: no installed package provides persona 'custom'" in started.stderr
-    assert sorted(path.name for path in home.iterdir()) == ["configs", "settings"]
+    # No Avatar data: only the Host's own lock directory, which start's Host took.
+    assert sorted(path.name for path in home.iterdir()) == ["configs", "run", "settings"]
     # Only the converged commands exist; the removed entry points are usage errors.
     assert run("check", "console").returncode == 2
     assert run("config", "show", "console").returncode == 2
     helped = run("--help")
     assert helped.returncode == 0, helped.stderr
-    assert "{dev,start,config,setup,upgrade,cleanup,doctor}" in helped.stdout  # No top-level check.
+    commands = "{dev,start,stop,host,config,setup,upgrade,cleanup,doctor}"
+    assert commands in helped.stdout  # No top-level check.
     assert "{init,check}" in run("config", "--help").stdout

@@ -53,8 +53,10 @@ sets `application.home`, it must name that same home. See
 │   ├── bundles/<name>.yaml        # Startable configurations.
 │   └── profiles/<name>.yaml       # Sections that bundles share; a name may have / parts.
 ├── settings/
-│   ├── settings.yaml              # default_bundle and the name of the stored credentials.
-│   └── credentials-<id>.env       # Credentials setup stored, readable only by you.
+│   ├── settings.yaml              # default_bundle, the stored credentials' name, management.
+│   ├── credentials-<id>.env       # Credentials setup stored, readable only by you.
+│   └── management.json            # The Host's identity and paired devices, readable only by you.
+├── run/                           # The running Host's lock and run file; readable only by you.
 ├── cache/                         # The application cache, unless application.cache_root moves it.
 │   ├── models/                    # Downloaded model files.
 │   ├── downloads/                 # Reserved.
@@ -74,6 +76,9 @@ identifier, and the filesystem-safe form of the Avatar ID.
   `config init` and setup write it. A credentials file exists only once you agreed in setup to
   store what you typed; [credentials](../cli/config.md#credentials) says where else a command
   finds them.
+- **The Host** ([host](../cli/host.md)): `management.json` holds its identity and the devices
+  paired with it, each with its token's hash; `run/` holds the lock one running Host takes and the
+  file naming its local socket, removed when it stops. The lock file stays.
 - **The cache** keeps model files under `models/`; it can be cleared and downloaded again, unlike
   the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing
   it.
