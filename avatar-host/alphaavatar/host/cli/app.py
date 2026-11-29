@@ -16,9 +16,12 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from alphaavatar.host.version import __version__
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?")  # As install.sh takes one
 

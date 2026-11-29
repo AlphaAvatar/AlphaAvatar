@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from alphaavatar.core.cleanup import wait_for_cleanup
-from alphaavatar.core.lifecycle import LifecycleComponent
 from alphaavatar.host.service.execution.enums import ExecutionState
 from alphaavatar.host.service.processes.enums import ProcessOutcome
 from alphaavatar.host.service.sessions.attachment import SessionAttachment
@@ -28,9 +27,11 @@ from alphaavatar.host.service.sessions.mode import resolve_session_mode, resolve
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
 from .connection import LiveKitConnection
+from .enums import ConnectionMode
 from .livekit_config import LiveKitConfig, LiveKitCredentials
 
 if TYPE_CHECKING:
+    from alphaavatar.core.lifecycle import LifecycleComponent
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
@@ -260,7 +261,7 @@ class LiveKitBackend(SessionBackend):
         self._manager = manager
         credentials = self._credentials
 
-        if self._config.connection_mode == "dispatch":
+        if self._config.connection_mode == ConnectionMode.DISPATCH:
             from .dispatch import LiveKitDispatch
 
             self._dispatch = LiveKitDispatch(

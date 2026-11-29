@@ -13,19 +13,19 @@
 # limitations under the License.
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
+
+from .enums import ExecutionAction
 
 
 class ExecutionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    on_session_end: Literal["finish_execution"] = "finish_execution"
-    on_control_loss: Literal["finish_execution"] = "finish_execution"
+    on_session_end: ExecutionAction = ExecutionAction.FINISH_EXECUTION
+    on_control_loss: ExecutionAction = ExecutionAction.FINISH_EXECUTION
     max_session_seconds: int = Field(default=1800, strict=True, ge=0)
     reservation_timeout: float = Field(default=15.0, strict=True, gt=0)
     ledger_capacity: int = Field(default=10000, strict=True, ge=1)
 
     def ends_execution(self) -> bool:
-        return self.on_session_end == "finish_execution"
+        return self.on_session_end == ExecutionAction.FINISH_EXECUTION

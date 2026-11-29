@@ -14,14 +14,17 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
-from alphaavatar.host.service.sessions.schemas import SessionRequest
 
 from .group import ProcessGroup
 from .process import ExecutionProcess
-from .process_config import ProcessConfig
+
+if TYPE_CHECKING:
+    from alphaavatar.host.service.sessions.schemas import SessionRequest
+
+    from .process_config import ProcessConfig
 
 
 class ProcessSupervisor:

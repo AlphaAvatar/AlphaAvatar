@@ -14,9 +14,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from alphaavatar.core.env.schemas import DeviceId
+if TYPE_CHECKING:
+    from alphaavatar.core.env.schemas import DeviceId
 
 
 @dataclass(frozen=True, slots=True)

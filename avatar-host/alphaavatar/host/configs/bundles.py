@@ -33,18 +33,20 @@ import errno
 import os
 import re
 import stat
-from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.diagnostics import format_error
 from alphaavatar.core.log.records import Redactor
-from alphaavatar.host.workspace import ApplicationPaths
 
 from .paths import platform_application_root, resolve_application_paths
 from .schemas import ConfigSource
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
     from .schemas import Settings
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")

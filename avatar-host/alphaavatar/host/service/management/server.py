@@ -35,9 +35,9 @@ from aiohttp import web
 from . import home
 from .enums import Scope
 from .operations import ManagementError
-from .schemas import Device, Operation
 
 if TYPE_CHECKING:
+    from .schemas import Device, Operation
     from .service import HostService
 
 logger = logging.getLogger(__name__)

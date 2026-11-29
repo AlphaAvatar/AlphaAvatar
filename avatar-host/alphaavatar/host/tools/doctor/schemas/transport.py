@@ -14,9 +14,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ..enums import FrameKind
+if TYPE_CHECKING:
+    from ..enums import FrameKind
 
 
 @dataclass(slots=True)

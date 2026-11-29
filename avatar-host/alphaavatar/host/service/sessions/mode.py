@@ -13,10 +13,13 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from .enums import SessionType
 from .schemas import SessionMode
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 def resolve_session_type(participant_metadata: Mapping[str, object]) -> SessionType:

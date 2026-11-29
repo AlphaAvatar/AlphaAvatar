@@ -30,10 +30,9 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.records import Redactor
 from alphaavatar.host.configs.bundles import (
@@ -46,9 +45,13 @@ from alphaavatar.host.configs.bundles import (
     profile_path,
     read_settings,
 )
-from alphaavatar.host.workspace import ApplicationPaths
 
 from .operations import ManagementError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+    from alphaavatar.host.workspace import ApplicationPaths
 
 KINDS = ("bundles", "profiles")
 MAX_TEXT = 256 * 1024  # A configuration file's bytes, far above any real one
@@ -356,7 +359,7 @@ def create_bundle(paths: ApplicationPaths, name: str, avatar_id: str) -> dict[st
 
 
 def set_default(paths: ApplicationPaths, name: str) -> dict[str, str]:
-    from alphaavatar.host.configs.template import set_default_bundle
+    from alphaavatar.host.configs.settings import set_default_bundle
 
     try:
         set_default_bundle(paths, check_bundle_name(name))
@@ -415,7 +418,7 @@ def update_credentials(
     paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str]
 ) -> None:
     """Store ``values`` and remove ``remove`` from the stored credentials in one commit."""
-    from alphaavatar.host.configs.template import store_credentials
+    from alphaavatar.host.configs.settings import store_credentials
 
     remove = list(remove)
     if not values and not remove:

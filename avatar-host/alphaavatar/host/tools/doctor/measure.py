@@ -37,8 +37,7 @@ and says why. RTC transport and client playback come after the output boundary, 
 from __future__ import annotations
 
 import statistics
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import samples
 from .enums import (
@@ -61,6 +60,9 @@ from .schemas import (
     ScenarioSummary,
     TurnObservation,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _EXCERPT = 200
 _EVIDENCE = 64

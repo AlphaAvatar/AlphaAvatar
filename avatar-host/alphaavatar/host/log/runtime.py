@@ -37,6 +37,7 @@ from alphaavatar.core.log.records import LOG_CLIENT_ENV, MAX_PACKET_BYTES, LogEn
 from alphaavatar.host.version import __version__
 
 from .banner import render_banner
+from .enums import ConversationContent, LogLevel
 from .format import console_lines, use_color
 from .log_config import LogConfig
 
@@ -173,12 +174,13 @@ class HostLog:
         config = self._config.conversation
         return {
             "enabled": config.enabled,
-            "content": config.content == "all" or (config.content == "dev" and self._devmode),
+            "content": config.content == ConversationContent.ALL
+            or (config.content == ConversationContent.DEV and self._devmode),
             "max_chars": config.max_chars,
         }
 
     def _export(self) -> None:
-        level = self._config.level or ("DEBUG" if self._devmode else "INFO")
+        level = self._config.level or (LogLevel.DEBUG if self._devmode else LogLevel.INFO)
         self._client_env = json.dumps(
             {
                 "path": self._path,
@@ -316,7 +318,9 @@ class HostLog:
             self._export()
             assert self._client is not None
             self._client.refresh(
-                level=getattr(logging, config.level or ("DEBUG" if self._devmode else "INFO")),
+                level=getattr(
+                    logging, config.level or (LogLevel.DEBUG if self._devmode else LogLevel.INFO)
+                ),
                 third_party_level=getattr(logging, config.third_party_level),
                 conversation=self._conversation(),
             )

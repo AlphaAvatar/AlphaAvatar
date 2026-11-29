@@ -47,13 +47,15 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
-from .schemas import Artifact, Plan
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+    from .schemas import Artifact, Plan
 
 RELEASES = "https://github.com/AlphaAvatar/AlphaAvatar/releases/download"
 LAUNCHER = """\

@@ -13,15 +13,15 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ..enums import CheckStatus, EvidenceSource, ScenarioOutcome, TurnEnd
-from .transport import AudioQueue, LogRecord, OutputRecord, SourceTimeline
-
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..enums import CheckStatus, EvidenceSource, ScenarioOutcome, TurnEnd
     from ..samples import Task
+    from .transport import AudioQueue, LogRecord, OutputRecord, SourceTimeline
 
 
 @dataclass(frozen=True, slots=True)

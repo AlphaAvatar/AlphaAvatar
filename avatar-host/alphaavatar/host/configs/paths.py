@@ -14,10 +14,13 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from alphaavatar.host.workspace import ApplicationPaths
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 def resolve_application_paths(

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -24,19 +23,21 @@ from zoneinfo import ZoneInfo
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.host.service.execution.execution import HostExecution
-from alphaavatar.host.service.execution.stop import ExecutionStop
 from alphaavatar.host.service.sessions.factory import create_session_backend
 from alphaavatar.host.service.sessions.manager import SessionManager
 from alphaavatar.host.service.sessions.mode import resolve_session_mode, resolve_session_type
-from alphaavatar.host.service.sessions.schemas import SessionContext, SessionEnd, SessionRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.runtime import AvatarRuntime, StateRuntime
     from alphaavatar.agents.workspace import SessionPath, WorkspacePaths
     from alphaavatar.core.session import SessionRuntime
     from alphaavatar.host.configs.application_config import ApplicationConfig
+    from alphaavatar.host.service.execution.stop import ExecutionStop
     from alphaavatar.host.service.sessions.attachment import SessionAttachment
+    from alphaavatar.host.service.sessions.schemas import SessionContext, SessionEnd, SessionRequest
 
 
 async def create_avatar_runtime(

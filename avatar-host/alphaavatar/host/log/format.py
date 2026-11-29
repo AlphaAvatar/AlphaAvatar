@@ -21,6 +21,8 @@ from typing import TextIO
 from alphaavatar.core.log.events import render_event
 from alphaavatar.core.log.records import LogEntry, clean
 
+from .enums import ColorMode
+
 BRAND_BLUE = "\033[38;2;96;165;250m"  # Figma --color-logo-accent-primary, #60a5fa.
 SIGNAL_CYAN = "\033[38;2;34;211;238m"  # Figma --alphaavatar-signal, #22d3ee.
 DIM = "\033[90m"
@@ -32,10 +34,10 @@ BOLD = "\033[1m"
 _LEVEL_COLORS = {10: DIM, 20: GREEN, 23: SIGNAL_CYAN, 30: YELLOW, 40: RED, 50: BOLD + RED}
 
 
-def use_color(mode: str, stream: TextIO) -> bool:
-    if "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb" or mode == "never":
+def use_color(mode: ColorMode, stream: TextIO) -> bool:
+    if "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb" or mode == ColorMode.NEVER:
         return False
-    return mode == "always" or bool(getattr(stream, "isatty", lambda: False)())
+    return mode == ColorMode.ALWAYS or bool(getattr(stream, "isatty", lambda: False)())
 
 
 def console_lines(entry: LogEntry, *, color: bool) -> str:

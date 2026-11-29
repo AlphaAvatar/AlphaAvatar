@@ -17,16 +17,15 @@ import asyncio
 import secrets
 import signal
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.lifecycle import LifecycleComponent
-from alphaavatar.host.service.sessions.schemas import SessionRequest
+from alphaavatar.host.log.enums import LogLevel
 
 from .channel import receive, send
 from .enums import ProcessMessageKind, ProcessOutcome
 from .group import ProcessGroup
-from .process_config import ProcessConfig
 from .schemas import (
     MAX_LAUNCH_BYTES,
     MAX_MESSAGE_BYTES,
@@ -34,6 +33,11 @@ from .schemas import (
     ProcessMessage,
     ProcessResult,
 )
+
+if TYPE_CHECKING:
+    from alphaavatar.host.service.sessions.schemas import SessionRequest
+
+    from .process_config import ProcessConfig
 
 
 def _interpreter() -> tuple[str, ...]:
@@ -409,7 +413,7 @@ class ExecutionProcess(LifecycleComponent):
                     ticket=self._ticket,
                     application=self._application,
                     request=self._request,
-                    log_level="DEBUG" if self._devmode else "INFO",
+                    log_level=LogLevel.DEBUG if self._devmode else LogLevel.INFO,
                     ipc_timeout=self._config.ipc_timeout,
                 )
                 .model_dump_json()

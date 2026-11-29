@@ -41,8 +41,8 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from alphaavatar.host.tools.setup.environment import (
     INSTALL_MARK,
@@ -59,6 +59,9 @@ from alphaavatar.host.tools.setup.environment import (
 )
 
 from .schemas import Entry, Survey
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 _BUILD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")  # A build's ID, as install.sh takes one.
 

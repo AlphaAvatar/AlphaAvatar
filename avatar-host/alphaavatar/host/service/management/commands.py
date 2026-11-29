@@ -30,13 +30,15 @@ import os
 import signal
 import sys
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 
 from .operations import ManagementError, Progress
 from .schemas import Finished
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
 
 # What one command may print, a report being far smaller; what of its stderr is kept.
 MAX_OUTPUT = 32 * 1024 * 1024

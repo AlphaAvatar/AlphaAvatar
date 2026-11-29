@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from .policy import ExecutionAction
 from .state import TERMINAL_STATES, ExecutionState
 
-__all__ = ["TERMINAL_STATES", "ExecutionState"]
+__all__ = ["TERMINAL_STATES", "ExecutionAction", "ExecutionState"]

@@ -35,7 +35,6 @@ import pickle
 import shutil
 import signal
 import tempfile
-from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -46,6 +45,7 @@ from .enums import CheckStatus, ServiceKind
 from .schemas import Budget, Check, Plan
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from multiprocessing.connection import Connection
 
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource

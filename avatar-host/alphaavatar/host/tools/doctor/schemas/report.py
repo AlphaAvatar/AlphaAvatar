@@ -14,10 +14,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..enums import CheckReach, CheckStatus
-from .session import Metric, RunnerResult, ScenarioResult, ScenarioSummary, ServiceResult
+
+if TYPE_CHECKING:
+    from .session import Metric, RunnerResult, ScenarioResult, ScenarioSummary, ServiceResult
 
 
 @dataclass(frozen=True, slots=True)

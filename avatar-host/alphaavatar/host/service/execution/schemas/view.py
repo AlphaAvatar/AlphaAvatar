@@ -14,8 +14,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ..enums import ExecutionState
+if TYPE_CHECKING:
+    from ..enums import ExecutionState
 
 
 @dataclass(frozen=True, slots=True)

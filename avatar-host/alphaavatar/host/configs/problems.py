@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +31,8 @@ from .bundles import ConfigReferenceError, format_failure
 from .schemas import Problem
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from .schemas import ConfigSource
 
 # Keys and paths as they are shown; any other spelling, which data might hold, is not.

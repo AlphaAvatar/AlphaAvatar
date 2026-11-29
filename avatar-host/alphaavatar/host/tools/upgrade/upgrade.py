@@ -53,7 +53,6 @@ import subprocess
 import tarfile
 import tempfile
 import zlib
-from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -84,6 +83,8 @@ from .enums import Verdict
 from .schemas import Source, Upgraded
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from alphaavatar.host.workspace import ApplicationPaths
 
 LATEST = "https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"

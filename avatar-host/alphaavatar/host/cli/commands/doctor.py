@@ -25,12 +25,16 @@ import asyncio
 import json
 import shlex
 import sys
-from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import STATUS, Report
 from alphaavatar.host.tools.doctor import CheckStatus, ScenarioOutcome
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # Text groups only; JSON keeps the flat list and the stable check IDs.
 GROUPS = {
@@ -47,9 +51,9 @@ GROUPS = {
     "Media devices": ("devices.media",),
 }
 _OUTCOMES = {
-    ScenarioOutcome.PASSED: "PASS",
-    ScenarioOutcome.FAILED: "FAIL",
-    ScenarioOutcome.INTERRUPTED: "WARN",
+    ScenarioOutcome.PASSED: ReportStatus.PASS,
+    ScenarioOutcome.FAILED: ReportStatus.FAIL,
+    ScenarioOutcome.INTERRUPTED: ReportStatus.WARN,
 }  # Any other outcome was not run: SKIP.
 # The measured figures, in milliseconds as the session times them, all from the last voiced
 # sample. End to end first, as the session's output boundary saw it.
@@ -245,12 +249,12 @@ def _covers(result) -> str:
     return next((task.covers for task in tasks if task.name == result.name), result.summary)
 
 
-def _worst(group) -> str:
+def _worst(group) -> ReportStatus:
     statuses = {check.status for check in group}
     for status in (CheckStatus.FAIL, CheckStatus.WARN, CheckStatus.PASS):
         if status in statuses:
-            return str(status)
-    return "SKIP"
+            return ReportStatus(status)
+    return ReportStatus.SKIP
 
 
 def _started(runner) -> str:
@@ -301,7 +305,9 @@ def _explained(out: Report, check, *, indent: int, summary: bool = True) -> None
 
 def _check(out: Report, check, column: int) -> None:
     """A check that did not pass, under its group: its summary, details and next step."""
-    out.row(check.id, check.summary, status=str(check.status), indent=2 + STATUS, column=column)
+    out.row(
+        check.id, check.summary, status=ReportStatus(check.status), indent=2 + STATUS, column=column
+    )
     _explained(out, check, indent=2 + 2 * STATUS, summary=False)
 
 
@@ -314,9 +320,15 @@ def _summary_row(out: Report, summary, results, column: int) -> None:
         r for r in results if r.outcome not in (ScenarioOutcome.PASSED, ScenarioOutcome.FAILED)
     ]
 
-    status = "FAIL" if failed else "PASS" if summary.passed == summary.rounds else "WARN"
+    status = (
+        ReportStatus.FAIL
+        if failed
+        else ReportStatus.PASS
+        if summary.passed == summary.rounds
+        else ReportStatus.WARN
+    )
     if not summary.passed and not failed:
-        status = "SKIP"
+        status = ReportStatus.SKIP
     stopped = ", ".join(f"{n} at {stage}" for stage, n in summary.stopped_at.items())
     head = f"{summary.passed}/{summary.rounds} passed"
     covers = _covers(results[0]) if summary.passed == summary.rounds else f"stopped: {stopped}"
@@ -453,9 +465,11 @@ def _text(
         if counts[status] or status == CheckStatus.PASS
     )
     if interrupted:  # What ran is reported; the rest did not run.
-        out.status("WARN", f"Interrupted · {tally}")
+        out.status(ReportStatus.WARN, f"Interrupted · {tally}")
     else:
-        status = "OK" if report.status == CheckStatus.PASS else str(report.status)
+        status = (
+            ReportStatus.OK if report.status == CheckStatus.PASS else ReportStatus(report.status)
+        )
         out.status(status, f"Diagnostics completed · {tally}" if ran else tally)
 
     groups = {title: [checks[i] for i in ids] for title, ids in GROUPS.items()}
@@ -481,7 +495,7 @@ def _text(
         out.heading("Not verified")
         for title, group in skipped.items():
             cause = group[0]  # What the rest of the group follows from.
-            out.row(title, status="SKIP")
+            out.row(title, status=ReportStatus.SKIP)
             _explained(out, cause, indent=2 + STATUS)
     out.write()
     out.note(LEGEND, indent=2)
@@ -503,7 +517,7 @@ def _text(
                     _summary_row(out, by[result.name], found, column)
                 continue
 
-            status = _OUTCOMES.get(result.outcome, "SKIP")
+            status = _OUTCOMES.get(result.outcome, ReportStatus.SKIP)
             out.row(result.name, result.summary, status=status, column=column)
         for summary in summaries:  # What the rounds ran with, and the recording they heard.
             out.wrapped(f"With {summary.configuration}", indent=2)
@@ -564,7 +578,7 @@ def _text(
         width = out.column([runner.method for runner in runners])
         for runner in runners:
             shown = _started(runner)
-            out.row(runner.method, shown, status=str(runner.status), column=width)
+            out.row(runner.method, shown, status=ReportStatus(runner.status), column=width)
             if runner.status != CheckStatus.PASS:
                 for line in runner.details:
                     out.note(line, indent=2 + STATUS)

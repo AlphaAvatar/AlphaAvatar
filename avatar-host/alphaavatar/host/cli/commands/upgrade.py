@@ -25,14 +25,17 @@ previous build leaves.
 
 from __future__ import annotations
 
-import argparse
 import os
 import shlex
 import signal
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import STATUS, Report, home_relative
+
+if TYPE_CHECKING:
+    import argparse
 
 
 def _interrupt(signum: int, frame: Any) -> None:
@@ -80,9 +83,15 @@ def _check(args: argparse.Namespace, installation, out: Report) -> int:
 
     out.status(
         *{
-            Verdict.CURRENT: ("OK", f"The target is current already: AlphaAvatar {current['id']}"),
-            Verdict.UPGRADE: ("OK", f"Upgradable to AlphaAvatar {target['id']}"),
-            Verdict.OLDER: ("WARN", f"Not an upgrade: AlphaAvatar {target['version']} is older"),
+            Verdict.CURRENT: (
+                ReportStatus.OK,
+                f"The target is current already: AlphaAvatar {current['id']}",
+            ),
+            Verdict.UPGRADE: (ReportStatus.OK, f"Upgradable to AlphaAvatar {target['id']}"),
+            Verdict.OLDER: (
+                ReportStatus.WARN,
+                f"Not an upgrade: AlphaAvatar {target['version']} is older",
+            ),
         }[verdict]
     )
 
@@ -162,31 +171,33 @@ def _upgrade(args: argparse.Namespace) -> int:
     except (KeyboardInterrupt, SystemExit) as stop:
         _apart(out, started)
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
-        errors.status("WARN", f"{stopped}; {_outcome(installation, before)}")
+        errors.status(ReportStatus.WARN, f"{stopped}; {_outcome(installation, before)}")
         errors.write()
         if isinstance(stop, KeyboardInterrupt):
             return 130
         return stop.code if isinstance(stop.code, int) else 1
     except (SetupError, PlanError) as error:
         _apart(out, started)
-        errors.status("FAIL", f"{failed}; {_outcome(installation, before)}")
+        errors.status(ReportStatus.FAIL, f"{failed}; {_outcome(installation, before)}")
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
         return 1
     except Exception as error:
         _apart(out, started)
-        errors.status("FAIL", f"{failed}; {_outcome(installation, before)}")
+        errors.status(ReportStatus.FAIL, f"{failed}; {_outcome(installation, before)}")
         errors.verbatim(format_failure(error))
         errors.write()
         return 2
 
     if result.current == result.previous:
-        out.status("OK", f"AlphaAvatar {result.current} is current already; nothing to do")
+        out.status(
+            ReportStatus.OK, f"AlphaAvatar {result.current} is current already; nothing to do"
+        )
         out.write()
         return 0
 
     out.write()
-    out.status("OK", f"Upgraded to AlphaAvatar {result.current}")
+    out.status(ReportStatus.OK, f"Upgraded to AlphaAvatar {result.current}")
     bundle = result.bundle
     facts = {"Previous": result.previous, "Current": home_relative(result.path)}
     if bundle is not None:

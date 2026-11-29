@@ -31,10 +31,8 @@ import shutil
 import socket
 import stat
 import sys
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from importlib import metadata
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from alphaavatar.host.version import DISTRIBUTION as HOST
@@ -43,6 +41,9 @@ from .enums import CheckReach, CheckStatus, ServiceKind
 from .schemas import Check, CheckSpec, Evidence, Report
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
+
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
     from alphaavatar.host.configs.schemas import Settings
     from alphaavatar.host.workspace import ApplicationPaths

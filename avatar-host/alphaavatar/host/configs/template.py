@@ -24,24 +24,18 @@ import errno
 import json
 import os
 import re
-import secrets
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.host.workspace import ApplicationPaths
-
-from .bundles import (
-    LAYERS,
-    ConfigReferenceError,
-    bundle_path,
-    check_bundle_name,
-    check_inside,
-    read_settings,
-)
+from .bundles import LAYERS, bundle_path, check_bundle_name, check_inside, read_settings
 from .schemas import CreatedBundle
+from .settings import commit_default, create_directories
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
     from .schemas import Change
 
 # Credentials stay in the environment (or the .env file named by ENV_FILE), never in the files.
@@ -251,146 +245,6 @@ def render_bundle(
     return texts
 
 
-def _directory(path: Path, created: list[Path]) -> None:
-    missing = []
-    while not path.exists():
-        missing.append(path)
-        path = path.parent
-    for directory in reversed(missing):
-        directory.mkdir()
-        created.append(directory)
-
-
-def _settings_lock(paths: ApplicationPaths, created: list[Path]) -> Path:
-    """The settings directory, made when missing, refusing a lock reached through a link."""
-    target = paths.settings_file
-    _directory(target.parent, created)
-    lock = target.parent / ".write.lock"
-    if lock.is_symlink():
-        # Opening the lock truncates whatever a linked lock file points to.
-        raise ConfigReferenceError(f"Refusing to lock settings through a symbolic link: {lock}")
-    return target.parent
-
-
-def _replace_settings_locked(
-    paths: ApplicationPaths,
-    settings: Mapping[str, Any],
-    changes: Mapping[str, str],
-    staged: list[Path],
-) -> None:
-    """Replace the settings, read as ``settings`` under their lock, with ``changes`` set."""
-    import yaml
-
-    target = paths.settings_file
-    try:
-        text, mode = target.read_text(encoding="utf-8"), target.stat().st_mode
-    except FileNotFoundError:
-        text, mode = "", None
-    expected = dict(settings) | dict(changes)
-
-    # Appending keeps every other setting and its comments, when the result still holds the
-    # same values; otherwise the values are written again without comments.
-    text += "\n" if text and not text.endswith("\n") else ""
-    text += "".join(f"{key}: {value}\n" for key, value in changes.items())
-    try:
-        appended = not changes.keys() & settings.keys() and yaml.safe_load(text) == expected
-    except yaml.YAMLError:
-        appended = False
-    if not appended:
-        text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True)
-
-    temporary = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
-    with temporary.open("x", encoding="utf-8", newline="\n") as stream:
-        staged.append(temporary)
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    if mode is not None:
-        temporary.chmod(mode)
-    os.replace(temporary, target)
-
-
-def _set_default(
-    paths: ApplicationPaths,
-    name: str,
-    created: list[Path],
-    staged: list[Path],
-    replace: bool,
-    credentials: Mapping[str, str] | None = None,
-) -> str:
-    """Set the default, unless one is set and not ``replace``; replacing the file commits it
-    and the stored credentials, with ``credentials`` merged in, together."""
-    from alphaavatar.agents.utils.files.atomic import locked_directory
-
-    from .credentials import prune_credentials_locked, write_credentials_locked
-
-    if (default := read_settings(paths).get("default_bundle")) is not None and not replace:
-        return default
-
-    directory = _settings_lock(paths, created)
-    # Read, decide and replace under one lock: concurrent inits never both become default.
-    with locked_directory(directory):
-        settings = read_settings(paths)
-        if (default := settings.get("default_bundle")) is not None and not replace:
-            return default
-
-        changes = {"default_bundle": name}
-        if credentials:
-            stored = write_credentials_locked(paths, credentials)
-            created.append(stored)  # Named by the replacement below, or removed.
-            changes["credentials"] = stored.name
-        _replace_settings_locked(paths, settings, changes, staged)
-        if credentials:
-            prune_credentials_locked(paths)  # Those it replaced, and any a killed run wrote.
-    return name
-
-
-def store_credentials(
-    paths: ApplicationPaths, values: Mapping[str, str], remove: Sequence[str] = ()
-) -> None:
-    """Store ``values`` and remove ``remove`` from the stored credentials, the others kept: a
-    new file, named by one replacement of the settings under their lock. Before it commits, a
-    failure leaves the settings and the credentials they name as they were."""
-    from alphaavatar.agents.utils.files.atomic import locked_directory
-
-    from .credentials import prune_credentials_locked, write_credentials_locked
-
-    created: list[Path] = []
-    staged: list[Path] = []
-    try:
-        with locked_directory(_settings_lock(paths, created)):
-            settings = read_settings(paths)
-            stored = write_credentials_locked(paths, values, remove)
-            created.append(stored)
-            _replace_settings_locked(paths, settings, {"credentials": stored.name}, staged)
-            prune_credentials_locked(paths)
-    except BaseException:
-        if not staged or staged[0].exists():  # Not committed: what it wrote goes.
-            for path in reversed([*created, *staged]):
-                try:
-                    path.rmdir() if path.is_dir() else path.unlink()
-                except OSError:
-                    continue
-        raise
-
-
-def set_default_bundle(paths: ApplicationPaths, name: str) -> None:
-    """Make an existing bundle the default: one replacement of the settings, under their lock.
-    Before it commits, a failure leaves the settings as they were."""
-    path = bundle_path(paths, name)
-    if not path.is_file():
-        raise ConfigReferenceError(f"Bundle {name!r} does not exist: {path}")
-
-    created: list[Path] = []
-    staged: list[Path] = []
-    try:
-        _set_default(paths, name, created, staged, True)
-    except BaseException:
-        for temporary in staged:
-            temporary.unlink(missing_ok=True)  # Gone once the replacement committed.
-        raise
-
-
 def taken(paths: ApplicationPaths, name: str) -> Path | None:
     """What a new bundle named ``name`` would be written over, which ``create_bundle`` refuses:
     its bundle file, or its profiles' directory, which another bundle may name as well."""
@@ -444,11 +298,13 @@ def create_bundle(
     staged: list[Path] = []  # The settings replacement: once it is gone, it committed.
     try:
         for target, text in targets.items():
-            _directory(target.parent, created)
+            create_directories(target.parent, created)
             with target.open("x", encoding="utf-8", newline="\n") as stream:
                 created.append(target)
                 stream.write(text)
-        default = _set_default(paths, name, created, staged, make_default, credentials)
+        default = commit_default(
+            paths, name, created, staged, replace=make_default, credentials=credentials
+        )
     except BaseException:
         if not staged or staged[0].exists():
             for path in reversed([*created, *staged]):

@@ -30,11 +30,11 @@ import os
 import re
 import sys
 import textwrap
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from alphaavatar.core.log.records import Redactor, clean
+from alphaavatar.host.log.enums import ColorMode
 from alphaavatar.host.log.format import (
     BOLD,
     BRAND_BLUE,
@@ -47,9 +47,20 @@ from alphaavatar.host.log.format import (
     use_color,
 )
 
+from .enums import ReportStatus
 from .schemas import Line, Option, Span
 
-STATUSES = {"OK": GREEN, "PASS": GREEN, "WARN": YELLOW, "FAIL": RED, "ERROR": RED, "SKIP": DIM}
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+STATUSES = {
+    ReportStatus.OK: GREEN,
+    ReportStatus.PASS: GREEN,
+    ReportStatus.WARN: YELLOW,
+    ReportStatus.FAIL: RED,
+    ReportStatus.ERROR: RED,
+    ReportStatus.SKIP: DIM,
+}
 GROUP = BOLD + SIGNAL_CYAN  # A group of rows' title.
 ATTENTION = YELLOW  # A state worth noticing that is no fault, as a part off by default.
 COMMAND = SIGNAL_CYAN  # A command to copy.
@@ -139,7 +150,7 @@ class Report:
     def __init__(self, stream: TextIO | None = None, *, width: int | None = None) -> None:
         # The stream, and how it takes text: in color, updated in place, its width, ASCII or not.
         self.stream = stream if stream is not None else sys.stdout
-        self.color = use_color("auto", self.stream)
+        self.color = use_color(ColorMode.AUTO, self.stream)
         # A terminal updates a step's line in place; a pipe or log gets each line.
         tty = bool(getattr(self.stream, "isatty", lambda: False)())
         # NO_COLOR and TERM=dumb ask for plain lines: none erased or redrawn either.
@@ -214,10 +225,10 @@ class Report:
         self.write()
         self.write(self.paint(f"AlphaAvatar / {name}", BRAND_BLUE))
 
-    def label(self, status: str) -> str:
+    def label(self, status: ReportStatus) -> str:
         return self.paint(status, STATUSES[status]) + " " * (STATUS - len(status))
 
-    def status(self, status: str, message: str) -> None:
+    def status(self, status: ReportStatus, message: str) -> None:
         self.write(self.label(status) + clean(message))
 
     def heading(self, text: str) -> None:
@@ -242,7 +253,7 @@ class Report:
         label: str,
         value: str = "",
         *,
-        status: str | None = None,
+        status: ReportStatus | None = None,
         indent: int = 2,
         column: int | None = None,
     ) -> None:

@@ -33,7 +33,6 @@ import json
 import multiprocessing as mp
 import statistics
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -58,6 +57,8 @@ from .schemas import (
 from .transport import DiagnosticSink, DiagnosticSource, LogTimings
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
+
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
 
 SESSION_SECONDS = 180.0  # Runners from the cache, or a session's plugins and readiness

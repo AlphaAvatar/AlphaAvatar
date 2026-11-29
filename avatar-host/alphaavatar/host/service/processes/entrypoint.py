@@ -20,6 +20,7 @@ import sys
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.log import configure_from_env, format_error
+from alphaavatar.host.log.enums import LogLevel
 from alphaavatar.host.service.application.signals import shutdown_signals
 from alphaavatar.host.service.execution.stop import ExecutionStop
 
@@ -91,7 +92,7 @@ async def _run(launch: ProcessLaunch) -> int:
             logger.error(
                 "Invalid execution control execution_id=%s\n%s",
                 launch.execution_id,
-                format_error(error, details=launch.log_level == "DEBUG"),
+                format_error(error, details=launch.log_level == LogLevel.DEBUG),
             )
             stop.request("parent_control_invalid")
 
@@ -141,7 +142,7 @@ async def _run(launch: ProcessLaunch) -> int:
                     "Execution failed execution_id=%s stage=%s\n%s",
                     launch.execution_id,
                     stage,
-                    format_error(error, details=launch.log_level == "DEBUG"),
+                    format_error(error, details=launch.log_level == LogLevel.DEBUG),
                 )
                 outcome, reason = ProcessOutcome.FAILED, "execution_failed"
 
@@ -195,7 +196,7 @@ def main() -> int:
         logger.error(
             "Execution child stopped stage=%s\n%s",
             stage,
-            format_error(error, details=launch is not None and launch.log_level == "DEBUG"),
+            format_error(error, details=launch is not None and launch.log_level == LogLevel.DEBUG),
         )
         return 1
     finally:

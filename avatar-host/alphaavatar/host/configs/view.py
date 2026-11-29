@@ -23,15 +23,17 @@ from __future__ import annotations
 import json
 import re
 import typing
-from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
 from alphaavatar.core.log.records import Redactor
 
-from .application_config import ApplicationConfig
-from .schemas import ConfigSource
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from .application_config import ApplicationConfig
+    from .schemas import ConfigSource
 
 HIDDEN = "[hidden]"
 REDACTED = "[redacted]"

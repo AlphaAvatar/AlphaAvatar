@@ -34,7 +34,6 @@ import shutil
 import ssl
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,6 +55,8 @@ from .schemas import Operation, stamp
 from .server import ManagementAPI
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
     from alphaavatar.host.log.log_config import LogConfig
     from alphaavatar.host.log.runtime import HostLog

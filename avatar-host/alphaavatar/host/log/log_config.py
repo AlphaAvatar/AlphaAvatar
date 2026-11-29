@@ -13,16 +13,16 @@
 # limitations under the License.
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
+
+from .enums import ColorMode, ConversationContent, LogLevel
 
 
 class ConversationLogConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    content: Literal["off", "dev", "all"] = "dev"
+    content: ConversationContent = ConversationContent.DEV
     max_chars: int = Field(default=2048, strict=True, ge=128, le=4096)
     file_content: bool = False
 
@@ -30,9 +30,9 @@ class ConversationLogConfig(BaseModel):
 class LogConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None
-    third_party_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
-    color: Literal["auto", "always", "never"] = "auto"
+    level: LogLevel | None = None
+    third_party_level: LogLevel = LogLevel.INFO
+    color: ColorMode = ColorMode.AUTO
     banner: bool = True
     events: bool = False
     conversation: ConversationLogConfig = Field(default_factory=ConversationLogConfig)

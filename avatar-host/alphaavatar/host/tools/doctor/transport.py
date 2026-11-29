@@ -29,12 +29,12 @@ import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import numpy as np
-
 from .enums import FrameKind
 from .schemas import AudioQueue, Frame, LogRecord, OutputRecord, SourceTimeline
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from alphaavatar.core.env.schemas import DeviceId
     from alphaavatar.core.output import OutputRuntime
     from alphaavatar.core.perception import PerceptionRuntime

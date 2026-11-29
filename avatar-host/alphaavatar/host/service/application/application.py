@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import multiprocessing as mp
-from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +27,8 @@ from alphaavatar.host.service.sessions.factory import create_session_backend
 from .health import HealthServer
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from alphaavatar.agents.runtime.inference import InferenceRuntime
     from alphaavatar.host.configs.application_config import ApplicationConfig
 

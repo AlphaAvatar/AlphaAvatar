@@ -24,18 +24,21 @@ checked. Nothing here starts a session, runner or model.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import signal
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.records import clean
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import ATTENTION, STATUS, Report, home_relative
 from alphaavatar.host.cli.schemas import Line, Option, Span
+
+if TYPE_CHECKING:
+    import argparse
 
 LOCAL_SERVER = "http://localhost:8000/v1"
 # How the speech implementations are offered.
@@ -592,7 +595,8 @@ def _setup(args: argparse.Namespace) -> int:
         load_environment,
         stored_credentials,
     )
-    from alphaavatar.host.configs.template import create_bundle, render_bundle, set_default_bundle
+    from alphaavatar.host.configs.settings import set_default_bundle
+    from alphaavatar.host.configs.template import create_bundle, render_bundle
     from alphaavatar.host.tools.setup import choices
     from alphaavatar.host.tools.setup.environment import (
         Installation,
@@ -728,7 +732,7 @@ def _setup(args: argparse.Namespace) -> int:
             )
             if not _yes(out, "Install and enable?"):
                 out.write()
-                errors.status("WARN", "Cancelled; nothing was enabled")
+                errors.status(ReportStatus.WARN, "Cancelled; nothing was enabled")
                 errors.write()
                 return 1
 
@@ -790,7 +794,7 @@ def _setup(args: argparse.Namespace) -> int:
         done = f"bundle {enabled[0]} was enabled first" if enabled else "nothing was enabled"
         _apart(out, started)
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
-        errors.status("WARN", f"{stopped}; {done}")
+        errors.status(ReportStatus.WARN, f"{stopped}; {done}")
         errors.write()
         if isinstance(stop, KeyboardInterrupt):
             return 130
@@ -798,19 +802,19 @@ def _setup(args: argparse.Namespace) -> int:
     except EOFError:
         # The input ended at a question: nothing chosen is kept.
         _apart(out, started)
-        errors.status("WARN", "The input ended; nothing was enabled")
+        errors.status(ReportStatus.WARN, "The input ended; nothing was enabled")
         errors.write()
         return 1
     except (SetupError, PlanError) as error:
         _apart(out, started)
-        errors.status("FAIL", "Setup failed; nothing was enabled")
+        errors.status(ReportStatus.FAIL, "Setup failed; nothing was enabled")
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
         _refused(args, str(error))
         return 1
     except Exception as error:
         _apart(out, started)
-        errors.status("FAIL", "Setup failed; nothing was enabled")
+        errors.status(ReportStatus.FAIL, "Setup failed; nothing was enabled")
         errors.verbatim(format_failure(error))
         errors.write()
         _refused(args, format_failure(error))
@@ -818,7 +822,7 @@ def _setup(args: argparse.Namespace) -> int:
 
     found_stored = stored_credentials(paths)
     out.write()
-    out.status("OK", "Bundle enabled")
+    out.status(ReportStatus.OK, "Bundle enabled")
     facts = {"Default": name, "Environment": home_relative(target)}
     column = out.column(list(facts))
     for key, value in facts.items():

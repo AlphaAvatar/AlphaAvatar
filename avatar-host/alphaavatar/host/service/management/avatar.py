@@ -28,7 +28,6 @@ import contextlib
 import os
 import secrets
 import time
-from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -40,6 +39,8 @@ from .operations import ManagementError, Operations, Progress
 from .schemas import AvatarRun, LoadedAvatar, Operation
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
     from alphaavatar.host.log.log_config import LogConfig
     from alphaavatar.host.log.runtime import HostLog

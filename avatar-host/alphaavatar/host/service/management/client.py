@@ -29,11 +29,12 @@ import json
 import os
 import socket
 import time
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from alphaavatar.host.workspace import ApplicationPaths
 
 RUN_FILE = "host.json"

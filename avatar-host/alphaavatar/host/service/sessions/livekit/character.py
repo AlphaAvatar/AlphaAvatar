@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -24,7 +24,11 @@ from livekit import api, rtc
 
 from alphaavatar.agents.character import CharacterConnection, CharacterTransport
 from alphaavatar.agents.utils import credential
-from alphaavatar.core.env.schemas import DeviceId
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from alphaavatar.core.env.schemas import DeviceId
 
 
 def _check_access(url: str, agent_device_id: DeviceId, api_key: str, api_secret: str) -> None:

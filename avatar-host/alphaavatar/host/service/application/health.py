@@ -13,14 +13,16 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
 from alphaavatar.core.lifecycle import LifecycleComponent
 
-from .host_config import HealthConfig
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .host_config import HealthConfig
 
 
 class HealthServer(LifecycleComponent):

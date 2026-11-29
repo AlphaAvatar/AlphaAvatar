@@ -17,6 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.host.log.enums import LogLevel
 from alphaavatar.host.service.sessions.schemas import SessionRequest
 
 from ..enums import ProcessMessageKind, ProcessOutcome
@@ -35,7 +36,7 @@ class ProcessLaunch(BaseModel):
     ticket: str = Field(min_length=32, max_length=256, repr=False)
     application: str = Field(repr=False)
     request: SessionRequest
-    log_level: Literal["INFO", "DEBUG"] = "INFO"
+    log_level: Literal[LogLevel.INFO, LogLevel.DEBUG] = LogLevel.INFO
     ipc_timeout: float = Field(default=5.0, strict=True, gt=0, allow_inf_nan=False)
 
 

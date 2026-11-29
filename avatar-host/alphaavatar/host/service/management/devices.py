@@ -31,7 +31,6 @@ import hmac
 import json
 import secrets
 import time
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from .enums import PairingCodeState, PairingRequestState, Scope
@@ -39,6 +38,8 @@ from .operations import ManagementError
 from .schemas import Device, PairingCode, PairingRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from alphaavatar.host.workspace import ApplicationPaths
 
 STORE = "management.json"

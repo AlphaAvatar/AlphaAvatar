@@ -364,3 +364,47 @@
 - **全局修改：** 用一个只看 AST 的脚本（放在仓库外）找出所有"守卫后直接接着非守卫语句"的位置，共加了 274 个空行：`avatar-host/alphaavatar/host` 237 处（49 个文件），`avatar-host/tests` 37 处（17 个文件）。改动只有空行：与 `7d8f5afb` 比较时用 `git diff --ignore-blank-lines` 忽略空行，剩下的只有本轮 review 修复和 `home.py` 改名涉及的文件。`ruff format --check` 通过。
 - **验证：** 完整离线测试 1320 项全部通过；仓库检查（workspace、锁文件、ruff、`git diff --check`、文档检查、pre-commit）全部通过；文档站用与工作区完全一致的快照构建，74 项测试通过，检查了 786 个地址。
 - **其他包：** core、agents、plugins、rtc 按同一规则还有 1058 处（257 个文件），未改动：本轮范围是 avatar-host，其他包由用户自行维护。
+
+## 12. 第五轮：独立小批整理（基于 `bffd73e9`，2026-11-30）
+
+`bffd73e9` 的 review 通过，三处 P2 关闭。review 采纳了剩下的两项整理建议，作为独立小批完成，对外的字符串格式不变。
+
+### 12.1 设置写入移入 `configs/settings.py`
+
+- **新模块 `configs/settings.py`：** 设置文件的写入都在这里。`commit_default` 原为 `template.py` 的私有函数 `_set_default`，由 bundle 创建和 `set_default_bundle` 共用，所以改为公开，`replace` 改用关键字参数传入。`store_credentials`、`set_default_bundle`，以及私有的 `_settings_lock`、`_replace_settings_locked` 也移到这里。`create_directories`（原 `_directory`）同样在这里，bundle 创建也调用它。
+- **`template.py`：** 只保留默认 profile 模板、profile 修改，以及 bundle 的渲染与创建（`taken`、`create_bundle`）。读取设置仍由 `bundles.read_settings` 负责。
+- **调用方：** `cli/commands/setup.py` 和 `service/management/home.py` 改为从 `configs.settings` 导入。
+- **行为不变：** `test_concurrent_inits_never_both_become_the_default` 原来只替换 `template.read_settings`。现在创建 bundle 时，第二次读取发生在 `settings` 模块，所以测试两处都替换。去掉后一处替换，测试失败（已确认）。
+
+### 12.2 固定状态与策略改为枚举
+
+| 位置 | 原来 | 现在 |
+| --- | --- | --- |
+| `cli/render.py` 的 `STATUSES` | 以 `"OK"`、`"PASS"` 等字符串为键 | 以 `ReportStatus`（`cli/enums/report.py`）为键；`label`、`status`、`row` 的参数也用它 |
+| 六个命令中的状态 | 56 处字符串：doctor 12、host 19、upgrade 8、setup 6、cleanup 6、config 5 | `ReportStatus` 成员；Doctor 的 `CheckStatus` 用 `ReportStatus(...)` 转换 |
+| `log/log_config.py` | `level`、`third_party_level`、`color`、`conversation.content` 为字符串 `Literal` | `LogLevel`、`ColorMode`、`ConversationContent`（`log/enums/output.py`）；`use_color` 与日志运行时的比较也改用它们 |
+| `service/execution/execution_config.py` | `on_session_end`、`on_control_loss` 为 `Literal["finish_execution"]` | `ExecutionAction`（`service/execution/enums/policy.py`） |
+| `service/sessions/livekit/livekit_config.py` | `connection_mode` 为 `Literal["dispatch", "direct"]` | `ConnectionMode`（`service/sessions/livekit/enums/connection.py`） |
+| `service/processes/schemas/ipc.py` | `log_level` 为 `Literal["INFO", "DEBUG"]` | `Literal[LogLevel.INFO, LogLevel.DEBUG]`，与 `ProcessResult.outcome` 的写法一致 |
+
+- **未改：** setup 第 5 步摘要里的 `PASS` 是摘要文字，不进状态列，保持字符串；provider 名等可扩展标识按 review 建议保留字符串；`management/home.py` 的 `KINDS = ("bundles", "profiles")` 属于种类（也是 API 路径的一部分），不在这次点名的状态与策略之内，列为待定。
+- **对外格式核对：** 用一个放在仓库外的脚本，分别在 `bffd73e9` 的 Host 包副本和工作区上运行，比较以下输出：
+  - 两组 Host 设置（默认值、各项都设置）的启动 payload、`describe_application`、`describe_summary`；
+  - 八种非法设置的 `describe_error`，以及 `config check` 的文本和 `--json` 输出（包括退出码）；
+  - 进程启动消息的 JSON。
+
+  以上全部逐字节一致。不同之处都在不对外的文本中：pydantic 原始异常字符串里的错误类型从 `literal_error` 变为 `enum`（提示语本身相同）；模型的 `repr`；进程启动消息收到非法 `log_level` 时的报错文字（列出枚举成员）。
+
+### 12.3 只用于类型标注的导入移入 `TYPE_CHECKING`
+
+- **方法：** 用 ruff 的 TC 规则（TC001 应用、TC002 第三方、TC003 标准库，并把 `pydantic.BaseModel` 设为运行时求值的基类），在 `avatar-host/alphaavatar` 中找出 60 个文件里只用于类型标注的 135 处导入。用 ruff 的修复把它们移入 `if TYPE_CHECKING:`，再排序、格式化。`view.py` 原来写的是 `typing.TYPE_CHECKING`，统一为 `from typing import TYPE_CHECKING`。
+- **只在检查时临时启用：** 这些规则没有写进 ruff 配置。
+- **验证：** 导入 Host 的全部 156 个模块，16 个 pydantic 模型都能完整解析（`__pydantic_complete__`），没有模型因为类型被移走而缺定义。
+- **范围：** 只改包代码，tests 中的 44 处未改。
+
+### 12.4 验证
+
+- **测试：** 完整离线测试 1320 项全部通过。
+- **仓库检查：** workspace、锁文件、ruff、`git diff --check`、文档检查（101 份文档，0 个问题）全部通过。对本轮改动的文件运行 pre-commit，全部通过。
+- **pre-commit 全量运行：** `--all-files` 时，end-of-file-fixer 会给 `.github/banner_dark.svg` 和 `banner_light.svg` 补上文件末尾的换行。这两个文件自 `d0176b74` 起就缺少结尾换行，与本轮无关；已恢复原样，留给用户决定。
+- **清理：** 检查脚本写下的字节码已删除，暂存区为空。本轮没有改动会发布的文档，所以没有构建文档站。

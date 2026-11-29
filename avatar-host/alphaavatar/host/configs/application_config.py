@@ -14,15 +14,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from alphaavatar.agents.workspace import WorkspacePaths
-from alphaavatar.host.service.application.host_config import HostConfig
-from alphaavatar.host.workspace import ApplicationPaths
-
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.workspace import WorkspacePaths
+    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.workspace import ApplicationPaths
 
     from .schemas import ConfigSource
 

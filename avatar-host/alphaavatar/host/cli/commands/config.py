@@ -22,13 +22,16 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.records import clean
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import ATTENTION, Report, home_relative
 from alphaavatar.host.cli.schemas import Span
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SCOPE = "Configuration and read-only path checks"
 
@@ -173,7 +176,7 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
 
         report = Report(sys.stderr)
         report.title("Config check")
-        report.status("ERROR", f"{SCOPE} failed")
+        report.status(ReportStatus.ERROR, f"{SCOPE} failed")
         report.write()
         if isinstance(error, ConfigProblems) and error.items:
             # Each setting at fault on its line, its parts apart on a narrow terminal.
@@ -193,7 +196,7 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
     layers = _lines(summary)  # Complete before printing anything.
     report = Report()
     report.title("Config check")
-    report.status("OK", f"{SCOPE} passed")
+    report.status(ReportStatus.OK, f"{SCOPE} passed")
 
     # Values share one column; the selection, then the facts of each profile layer. A long
     # value goes on under its start, as the router's switches do.
@@ -221,13 +224,15 @@ def init(name: str, *, avatar_id: str) -> int:
     except FileExistsError as error:
         report = Report(sys.stderr)
         report.title("Config init")
-        report.status("ERROR", f"Refusing to overwrite an existing file: {error.filename}")
+        report.status(
+            ReportStatus.ERROR, f"Refusing to overwrite an existing file: {error.filename}"
+        )
         report.write()
         return 2
     except Exception as error:
         report = Report(sys.stderr)
         report.title("Config init")
-        report.status("ERROR", "Cannot create the configuration")
+        report.status(ReportStatus.ERROR, "Cannot create the configuration")
         report.write()
         report.verbatim(format_failure(error))
         report.write()
@@ -240,7 +245,7 @@ def init(name: str, *, avatar_id: str) -> int:
 
     report = Report()
     report.title("Config init")
-    report.status("OK", "Bundle created")
+    report.status(ReportStatus.OK, "Bundle created")
     report.heading("Configuration")
     facts = {"Bundle": name, "Profiles": home_relative(root), "Default": default}
     column = report.column(list(facts))

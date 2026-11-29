@@ -22,13 +22,18 @@ installations out, not a running Host: `alphaavatar start` of this installation 
 
 from __future__ import annotations
 
-import argparse
 import signal
 import sys
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import STATUS, Report, home_relative
+
+if TYPE_CHECKING:
+    import argparse
+    from pathlib import Path
+
+    from alphaavatar.host.tools.cleanup.schemas import Entry, Survey
 
 
 def _interrupt(signum: int, frame: Any) -> None:
@@ -65,7 +70,6 @@ def _cleanup(args: argparse.Namespace) -> int:
     from alphaavatar.host.configs import application_paths, format_failure
     from alphaavatar.host.configs.credentials import load_env_file
     from alphaavatar.host.tools.cleanup.cleanup import cleanup, survey
-    from alphaavatar.host.tools.cleanup.schemas import Entry, Survey
     from alphaavatar.host.tools.setup.environment import SetupError, megabytes
 
     out, errors = Report(), Report(sys.stderr)
@@ -109,7 +113,7 @@ def _cleanup(args: argparse.Namespace) -> int:
     except (KeyboardInterrupt, SystemExit) as stop:
         _apart(out, started)
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
-        errors.status("WARN", f"{stopped}; {done()}")
+        errors.status(ReportStatus.WARN, f"{stopped}; {done()}")
         if not args.dry_run:
             errors.note(
                 "What was being removed is in a marked stage of envs/ or versions/; the next "
@@ -122,13 +126,13 @@ def _cleanup(args: argparse.Namespace) -> int:
         return stop.code if isinstance(stop.code, int) else 1
     except SetupError as error:
         _apart(out, started)
-        errors.status("FAIL", f"Cleanup failed; {done()}")
+        errors.status(ReportStatus.FAIL, f"Cleanup failed; {done()}")
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
         return 1
     except Exception as error:
         _apart(out, started)
-        errors.status("FAIL", f"Cleanup failed; {done()}")
+        errors.status(ReportStatus.FAIL, f"Cleanup failed; {done()}")
         errors.verbatim(format_failure(error))
         errors.write()
         return 2
@@ -154,14 +158,14 @@ def _cleanup(args: argparse.Namespace) -> int:
 
     size = megabytes(found.size)
     if not found.removable:
-        out.status("OK", "Nothing to remove")
+        out.status(ReportStatus.OK, "Nothing to remove")
     elif args.dry_run:
-        out.status("OK", f"Would free {size}; nothing was removed")
+        out.status(ReportStatus.OK, f"Would free {size}; nothing was removed")
         out.heading("Next")
         out.note("With every `alphaavatar start` of this installation stopped:", indent=2)
         out.command("alphaavatar cleanup")
     else:
-        out.status("OK", f"Freed {size}")
+        out.status(ReportStatus.OK, f"Freed {size}")
     out.write()
     return 0
 

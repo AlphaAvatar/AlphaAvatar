@@ -27,13 +27,15 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import Report
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from alphaavatar.host.service.management.client import HostClient
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -67,7 +69,7 @@ def _client(report: Report) -> HostClient | None:
 
     client = HostClient.for_home(_home())
     if client is None:
-        report.status("ERROR", "No Host runs for this application home")
+        report.status(ReportStatus.ERROR, "No Host runs for this application home")
         report.write()
         report.command("alphaavatar host start")
         report.write()
@@ -76,7 +78,7 @@ def _client(report: Report) -> HostClient | None:
 
 def _refused(report: Report, answer: dict[str, Any]) -> None:
     error = answer.get("error", {})
-    report.status("ERROR", error.get("message", "The Host refused the request"))
+    report.status(ReportStatus.ERROR, error.get("message", "The Host refused the request"))
     report.write()
 
 
@@ -85,7 +87,7 @@ def _failure(report: Report, failure: dict[str, Any] | None) -> None:
     if not failure:
         return
 
-    report.status("ERROR", f"Cannot {failure['stage']}")
+    report.status(ReportStatus.ERROR, f"Cannot {failure['stage']}")
     report.write()
     report.verbatim(failure.get("message", ""))
     if action := (failure.get("problems") or {}).get("action"):
@@ -115,15 +117,19 @@ def _stop_run(client: HostClient, report: Report, run_id: str) -> int:
         report.pending("Stopping…")
         operation = client.settle(answer["operation"])
         if operation["state"] == "succeeded":
-            report.status("OK", "Avatar stopped; the Host keeps running")
+            report.status(ReportStatus.OK, "Avatar stopped; the Host keeps running")
             report.write()
             return 0
 
-        report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
+        report.status(
+            ReportStatus.ERROR, (operation.get("error") or {}).get("message", "Not stopped")
+        )
         report.write()
         return 1
     if answer.get("error", {}).get("code") in ("avatar_changed", "avatar_not_running"):
-        report.status("OK", "The Avatar this command started no longer runs; nothing stopped")
+        report.status(
+            ReportStatus.OK, "The Avatar this command started no longer runs; nothing stopped"
+        )
         report.write()
         return 0
 
@@ -140,7 +146,9 @@ def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id
     run = avatar.get("run") or {}
     failure = run.get("failure") if run.get("id") == run_id else None
     if failure is None:
-        report.status("ERROR", (operation.get("error") or {}).get("message", "Not started"))
+        report.status(
+            ReportStatus.ERROR, (operation.get("error") or {}).get("message", "Not started")
+        )
         report.write()
         return 1
 
@@ -185,7 +193,7 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
             if operation["state"] == "succeeded":  # Ready before the cancel arrived
                 return _stop_run(client, report, run_id)
             if operation["state"] == "canceled":
-                report.status("OK", "Start canceled")
+                report.status(ReportStatus.OK, "Start canceled")
                 report.write()
                 return 0
             return _ended(client, report, operation, run_id)
@@ -194,7 +202,7 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
 
         run = operation["result"]
         name = (run.get("source") or {}).get("bundle") or (run.get("source") or {}).get("file")
-        report.status("OK", f"Avatar {run.get('avatar_id')} running ({name})")
+        report.status(ReportStatus.OK, f"Avatar {run.get('avatar_id')} running ({name})")
         report.write()
         report.wrapped("Ctrl+C stops this Avatar; the Host keeps running.", indent=2)
         report.write()
@@ -234,11 +242,13 @@ def stop() -> int:
     report.pending("Stopping…")
     operation = client.settle(answer["operation"])
     if operation["state"] != "succeeded":
-        report.status("ERROR", (operation.get("error") or {}).get("message", "Not stopped"))
+        report.status(
+            ReportStatus.ERROR, (operation.get("error") or {}).get("message", "Not stopped")
+        )
         report.write()
         return 1
 
-    report.status("OK", "Avatar stopped; the Host keeps running")
+    report.status(ReportStatus.OK, "Avatar stopped; the Host keeps running")
     report.write()
     return 0
 
@@ -317,7 +327,7 @@ def status(*, as_json: bool) -> int:
     report.title("Host")
     avatar = found["avatar"]
     run = avatar.get("run") or {}
-    report.status("OK", f"Host {found['host_id'][:8]} runs (pid {found['pid']})")
+    report.status(ReportStatus.OK, f"Host {found['host_id'][:8]} runs (pid {found['pid']})")
     report.write()
     facts = {
         "version": found["version"],
@@ -359,12 +369,12 @@ def shutdown() -> int:
         except HostUnavailable:
             pass  # Its lock still held as it closes, its run file gone: still stopping.
         if time.monotonic() > deadline:
-            report.status("ERROR", "The Host has not stopped yet")
+            report.status(ReportStatus.ERROR, "The Host has not stopped yet")
             report.write()
             return 1
 
         time.sleep(0.2)
-    report.status("OK", "Host stopped")
+    report.status(ReportStatus.OK, "Host stopped")
     report.write()
     return 0
 
@@ -383,7 +393,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
             _refused(report, answer)
             return 1
 
-        report.status("OK", "Approved" if approve else "Rejected")
+        report.status(ReportStatus.OK, "Approved" if approve else "Rejected")
         report.write()
         return 0
 
@@ -416,7 +426,7 @@ def pair(*, approve: str | None, reject: str | None) -> int:
             _, pairing = client.call("GET", "/v1/pairing")
             current = pairing.get("code") or {}
             if current.get("generation") != code["generation"] or current["state"] != "active":
-                report.status("ERROR", f"The code is {current.get('state', 'gone')}")
+                report.status(ReportStatus.ERROR, f"The code is {current.get('state', 'gone')}")
                 report.write()
                 return 1
 
@@ -438,7 +448,10 @@ def pair(*, approve: str | None, reject: str | None) -> int:
                     _refused(report, answer)
                     return 1
 
-                report.status("OK" if yes else "ERROR", "Device paired" if yes else "Rejected")
+                report.status(
+                    ReportStatus.OK if yes else ReportStatus.ERROR,
+                    "Device paired" if yes else "Rejected",
+                )
                 report.write()
                 return 0 if yes else 1
             time.sleep(1.0)
@@ -458,7 +471,7 @@ def devices(*, revoke: str | None) -> int:
             _refused(report, answer)
             return 1
 
-        report.status("OK", f"Revoked {answer['device']['name']}")
+        report.status(ReportStatus.OK, f"Revoked {answer['device']['name']}")
         report.write()
         return 0
 

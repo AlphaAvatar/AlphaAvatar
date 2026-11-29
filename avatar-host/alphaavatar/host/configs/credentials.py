@@ -35,12 +35,13 @@ import re
 import secrets
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.host.workspace import ApplicationPaths
-
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
     from .schemas import Settings
 
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")

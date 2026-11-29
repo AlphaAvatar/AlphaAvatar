@@ -14,20 +14,24 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from alphaavatar.agents.utils import credential
 
+from .enums import ConnectionMode
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 
 class LiveKitConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    connection_mode: Literal["dispatch", "direct"] = "dispatch"
+    connection_mode: ConnectionMode = ConnectionMode.DISPATCH
     room_name: str | None = Field(default=None, min_length=1, max_length=256)
     device_id: str | None = Field(default=None, min_length=1, max_length=256)
     connect_timeout: float = Field(default=30.0, strict=True, gt=0)
@@ -41,7 +45,7 @@ class LiveKitConfig(BaseModel):
 
     @model_validator(mode="after")
     def check_mode(self) -> LiveKitConfig:
-        if (self.connection_mode == "direct") != (self.room_name is not None):
+        if (self.connection_mode == ConnectionMode.DIRECT) != (self.room_name is not None):
             raise ValueError("room_name is required only in direct connection mode")
         if self.pong_timeout <= self.ping_interval:
             raise ValueError("pong_timeout must exceed ping_interval")

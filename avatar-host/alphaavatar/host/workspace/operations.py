@@ -13,12 +13,15 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Iterable
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from alphaavatar.agents.workspace import WorkspaceMigrationRequired, WorkspacePaths
 
-from .schemas import ApplicationPaths
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+    from .schemas import ApplicationPaths
 
 
 def check_workspace_continuity(paths: WorkspacePaths, previous_roots: Iterable[Path]) -> None:

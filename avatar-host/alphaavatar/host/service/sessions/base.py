@@ -18,14 +18,13 @@ from typing import TYPE_CHECKING
 
 from alphaavatar.core.lifecycle import LifecycleComponent
 
-from .schemas import SessionContext, SessionEnd, SessionRequest
-
 if TYPE_CHECKING:
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 
     from .attachment import SessionAttachment
+    from .schemas import SessionContext, SessionEnd, SessionRequest
 
 
 class SessionConnection(LifecycleComponent):

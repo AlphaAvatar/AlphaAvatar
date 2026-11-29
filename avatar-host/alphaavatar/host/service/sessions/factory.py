@@ -13,13 +13,13 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from .session_config import SessionConfig
-
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from .base import SessionBackend
+    from .session_config import SessionConfig
 
 
 def validate_session_config(config: SessionConfig) -> None:

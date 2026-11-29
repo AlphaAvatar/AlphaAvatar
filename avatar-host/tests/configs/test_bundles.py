@@ -632,6 +632,8 @@ def test_cancelling_init_after_the_settings_commit_keeps_the_bundle_it_made_defa
 
 
 def test_concurrent_inits_never_both_become_the_default(home: Path) -> None:
+    from alphaavatar.host.configs import settings as writes
+
     paths, read, replace = application_paths(), template.read_settings, os.replace
     reads, results, failures = [], {}, []
     beta_read = threading.Event()
@@ -659,7 +661,11 @@ def test_concurrent_inits_never_both_become_the_default(home: Path) -> None:
             assert beta_read.wait(HANG_GUARD)
         replace(*args)
 
-    with mock.patch.object(template, "read_settings", counted):
+    # Creating validates the settings, then the settings writes look for a default.
+    with (
+        mock.patch.object(template, "read_settings", counted),
+        mock.patch.object(writes, "read_settings", counted),
+    ):
         with mock.patch.object(os, "replace", racing):
             results["alpha"] = create_bundle(paths, "alpha", avatar_id="alpha").default_bundle
         beta.join(HANG_GUARD)

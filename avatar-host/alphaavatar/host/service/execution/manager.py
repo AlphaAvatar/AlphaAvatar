@@ -16,21 +16,25 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.host.service.processes.enums import ProcessOutcome
-from alphaavatar.host.service.processes.process import ExecutionProcess
 from alphaavatar.host.service.processes.schemas import ProcessResult
-from alphaavatar.host.service.processes.supervisor import ProcessSupervisor
-from alphaavatar.host.service.sessions.schemas import SessionRequest
 
-from .enums import TERMINAL_STATES, ExecutionState
-from .execution_config import ExecutionPolicy
+from .enums import TERMINAL_STATES, ExecutionAction, ExecutionState
 from .schemas import ExecutionReservation, ExecutionView
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from alphaavatar.host.service.processes.process import ExecutionProcess
+    from alphaavatar.host.service.processes.supervisor import ProcessSupervisor
+    from alphaavatar.host.service.sessions.schemas import SessionRequest
+
+    from .execution_config import ExecutionPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +277,7 @@ class ExecutionManager:
     async def control_lost(
         self, reservations: Sequence[ExecutionReservation], *, reason: str
     ) -> None:
-        if self._policy.on_control_loss != "finish_execution":
+        if self._policy.on_control_loss != ExecutionAction.FINISH_EXECUTION:
             raise RuntimeError("Unsupported control-loss policy")
 
         pending = []
