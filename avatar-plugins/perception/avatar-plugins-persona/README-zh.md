@@ -66,9 +66,7 @@ persona:
 
 ## 安装与开发
 
-```bash
-pip install "alpha-avatar-plugins-persona[face,speaker]"
-```
+Bundle 选中它时，`alphaavatar setup` 会安装它及所选实现需要的 extras；从源码开发时，`uv sync --all-packages --locked` 随整个工作区一起安装它（[安装](../../../README-zh.md)）。AlphaAvatar 的包不发布到 PyPI。
 
 `face` 和 `speaker` extra 安装默认配置所选的人脸和说话人模型运行时。
 

@@ -88,8 +88,6 @@ During normal shutdown, Engine settles Loop producers before Memory drains commi
 
 ## Installation and examples
 
-```bash
-pip install alpha-avatar-plugins-memory
-```
+`alphaavatar setup` installs it when the bundle selects it, with the extras the selected implementations need; from source, `uv sync --all-packages --locked` installs it with the whole workspace ([installation](../../../README.md)). AlphaAvatar's packages are not published to PyPI.
 
 Select the plugin and configure provider gateways in [complete examples](../../../examples/README.md). Memory/Persona structured gateways borrow the runtime's ProviderService; they do not have to use the same backend/model as the foreground Loop.

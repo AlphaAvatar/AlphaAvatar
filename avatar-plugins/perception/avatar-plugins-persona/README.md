@@ -66,9 +66,7 @@ This fragment illustrates independent enablement. Complete examples also configu
 
 ## Installation and development
 
-```bash
-pip install "alpha-avatar-plugins-persona[face,speaker]"
-```
+`alphaavatar setup` installs it when the bundle selects it, with the extras the selected implementations need; from source, `uv sync --all-packages --locked` installs it with the whole workspace ([installation](../../../README.md)). AlphaAvatar's packages are not published to PyPI.
 
 The `face` and `speaker` extras install the face and speaker model runtimes the default configuration selects.
 

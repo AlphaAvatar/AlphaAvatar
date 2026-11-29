@@ -31,8 +31,12 @@ jobs:
         id: quality_tools
         run: uv sync --locked --only-group lint --no-install-workspace
       - name: Check workspace and hooks
+        env:
+          # Called by release.yml for a vX.Y.Z tag: VERSION must be the version it releases.
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           uv run --no-sync python scripts/quality/check_workspace.py
+          uv run --no-sync python scripts/maintenance/version.py check ${TAG:+--tag "$TAG"}
           uv run --no-sync pre-commit validate-config
           bash -n packaging/linux/build.sh packaging/linux/install.sh
       - name: Ruff lint

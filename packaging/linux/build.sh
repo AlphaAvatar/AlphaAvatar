@@ -61,8 +61,8 @@ done
 
 cd "$root"
 commit="$(git rev-parse HEAD)"
-version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' avatar-host/alphaavatar/host/version.py)"
-[[ -n "$version" ]] || die "Cannot read the Host version"
+# AlphaAvatar's release version, which every package copies: checked once a Python is here.
+version="$(<VERSION)"
 id="$version-${commit:0:12}"
 if [[ -n "$(git status --porcelain)" ]]; then
   # Untracked files count: wheels include whatever their package directories hold.
@@ -71,7 +71,6 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 name="alphaavatar-$id-linux-x86_64"
 if [[ -n "$release" ]]; then
-  [[ "$release" == "v$version" ]] || die "Tag $release does not match the Host version $version"
   [[ "$(git rev-parse "$release^{commit}")" == "$commit" ]] || die "$release is not HEAD"
   name="alphaavatar-$version-linux-x86_64"
 fi
@@ -88,6 +87,8 @@ echo "==> Python $PYTHON_VERSION"
 UV_PYTHON_INSTALL_DIR="$work/pythons" uv python install --no-bin "$PYTHON_VERSION"
 cp -a "$work/pythons/cpython-$PYTHON_VERSION-linux-x86_64-gnu" "$tree/python"
 py="$tree/python/bin/python3"
+"$py" -I scripts/maintenance/version.py check ${release:+--tag "$release"} \
+  || die "VERSION, the packages' versions and the tag must agree: scripts/maintenance/version.py"
 uv export --locked --only-group build --no-emit-workspace --no-hashes \
   --output-file "$work/build-constraints.txt" > /dev/null
 
@@ -160,15 +161,23 @@ echo "==> Catalog and manifest"
 "$py" -I "$here/catalog.py" write "$root" "$wheels" "$tree/share/alphaavatar/catalog.json" \
   --version "$version" --glibc "${built_floor:-$base_floor}" --cpu "llama-cpp-python=$LLAMA_CPU"
 "$py" -I - "$tree" "$id" "$version" "$commit" "$release" "$base_floor" "$IMPORTS" \
-  "$PYTHON_VERSION" "$UV_VERSION" "$(sha256sum < uv.lock | cut -d' ' -f1)" <<'PY'
+  "$PYTHON_VERSION" "$UV_VERSION" "$(sha256sum < uv.lock | cut -d' ' -f1)" "$name.tar.gz" \
+  "$wheels" "${#members[@]}" <<'PY'
 import json, sys
 from importlib import metadata
 from pathlib import Path
-tree, id, version, commit, release, glibc, imports, python, uv, lock = sys.argv[1:]
+tree, id, version, commit, release, glibc, imports, python, uv, lock, archive, wheels, count = (
+    sys.argv[1:]
+)
 site = sorted((Path(tree) / "python" / "lib").glob("python3.*/site-packages"))
 packages = {d.metadata["Name"]: d.version for d in metadata.distributions(path=[str(site[0])])}
+# Each AlphaAvatar package this build made, and each the base holds, is VERSION's.
+made = {w.name.split("-")[0]: w.name.split("-")[1] for w in Path(wheels).glob("alpha_avatar_*.whl")}
+held = {n: v for n, v in packages.items() if n.startswith("alpha-avatar-")}
+other = {n: v for n, v in {**made, **held}.items() if v != version}
+assert len(made) == int(count) and held and not other, (version, made, held)
 manifest = {
-    "id": id, "version": version, "commit": commit, "release": release or None,
+    "id": id, "version": version, "commit": commit, "release": release or None, "archive": archive,
     "platform": "linux-x86_64", "glibc": glibc, "cpu": [], "imports": imports.split(),
     "python": python, "uv": uv, "uv_lock_sha256": lock,
     "packages": dict(sorted(packages.items(), key=lambda item: item[0].lower())),

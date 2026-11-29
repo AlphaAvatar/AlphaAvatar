@@ -1,0 +1,136 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""``scripts/maintenance/version.py``: VERSION, and each package's copy of it."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "maintenance" / "version.py"
+spec = importlib.util.spec_from_file_location("release_version", SCRIPT)
+version = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(version)
+
+# A member's version file: a copy of VERSION's, among lines the tool leaves as they are.
+COPY = '# A header.\n__version__ = "{}"\nDISTRIBUTION = "alpha-avatar-{}"\n'
+
+
+def workspace(root: Path, release: str = "0.6.9", copies: dict[str, str] | None = None) -> Path:
+    """A workspace as the repository lays one out: VERSION, and members under two patterns."""
+    copies = copies or {"core": release, "plugins/memory": release}
+    members = '["core", "plugins/*"]'
+    (root / "pyproject.toml").write_text(f"[tool.uv.workspace]\nmembers = {members}\n")
+    (root / "VERSION").write_text(f"{release}\n")
+    for member, held in copies.items():
+        name = member.rsplit("/", 1)[-1]
+        package = root / member / "alphaavatar" / name
+        package.mkdir(parents=True)
+        (package / "version.py").write_text(COPY.format(held, name))
+        hatch = f'[tool.hatch.version]\npath = "alphaavatar/{name}/version.py"\n'
+        (root / member / "pyproject.toml").write_text(hatch)
+    return root
+
+
+def test_the_repository_holds_one_release_version():
+    assert version.problems(ROOT) == []
+    assert version.release(ROOT) == (ROOT / "VERSION").read_text().strip()
+
+
+def test_a_copy_that_differs_fails_the_check_by_name_and_sync_writes_its_line_alone(tmp_path):
+    root = workspace(tmp_path, copies={"core": "0.6.9", "plugins/memory": "0.6.8"})
+    assert version.problems(root) == [
+        "plugins/memory/alphaavatar/memory/version.py: __version__ '0.6.8', not '0.6.9'"
+    ]
+
+    assert version.sync(root) == ["plugins/memory/alphaavatar/memory/version.py: 0.6.8 -> 0.6.9"]
+    written = root / "plugins/memory/alphaavatar/memory/version.py"
+    assert written.read_text() == COPY.format("0.6.9", "memory")
+    assert version.problems(root) == []
+    assert version.sync(root) == []
+
+
+def test_set_writes_the_version_file_and_every_copy(tmp_path):
+    root = workspace(tmp_path)
+    assert version.set_release("0.7.0", root) == [
+        "VERSION",
+        "core/alphaavatar/core/version.py: 0.6.9 -> 0.7.0",
+        "plugins/memory/alphaavatar/memory/version.py: 0.6.9 -> 0.7.0",
+    ]
+    assert (root / "VERSION").read_text() == "0.7.0\n"
+    assert version.problems(root) == []
+
+
+@pytest.mark.parametrize("given", ["0.7", "v0.7.0", "0.07.0", "0.7.0rc1", "0.7.0 ", ""])
+def test_only_a_release_x_y_z_is_set_or_read(tmp_path, given):
+    root = workspace(tmp_path)
+    with pytest.raises(version.VersionError):
+        version.set_release(given, root)
+    assert (root / "VERSION").read_text() == "0.6.9\n"
+
+    (root / "VERSION").write_text(f"{given}\n")
+    assert version.problems(root) == [
+        f"VERSION: expected one line X.Y.Z, found {given + chr(10)!r}"
+    ]
+
+
+@pytest.mark.parametrize("text", ["0.6.9", "0.6.9\n\n", "0.6.9\r\n"])
+def test_the_version_file_is_one_line(tmp_path, text):
+    root = workspace(tmp_path)
+    (root / "VERSION").write_text(text, newline="")
+    assert version.problems(root) == [f"VERSION: expected one line X.Y.Z, found {text!r}"]
+
+
+def test_a_tag_releases_the_version_file_s_version_alone(tmp_path):
+    root = workspace(tmp_path)
+    assert version.problems(root, "v0.6.9") == []
+    assert version.problems(root, "v0.7.0") == ["tag v0.7.0: VERSION is 0.6.9, released by v0.6.9"]
+    assert version.problems(root, "0.6.9") == ["tag 0.6.9: VERSION is 0.6.9, released by v0.6.9"]
+
+
+def test_a_copy_sync_cannot_write_is_said_not_rewritten(tmp_path):
+    root = workspace(tmp_path)
+    copy = root / "core/alphaavatar/core/version.py"
+    copy.write_text("__version__ = '0.6.9'\n")  # Not the one form sync writes.
+    assert version.problems(root) == []
+    with pytest.raises(version.VersionError, match="no single `__version__ = "):
+        version.sync(root)
+    assert copy.read_text() == "__version__ = '0.6.9'\n"
+    # Nor does set write anything: VERSION and every other copy stay as they were.
+    with pytest.raises(version.VersionError, match="no single `__version__ = "):
+        version.set_release("0.7.0", root)
+    assert (root / "VERSION").read_text() == "0.6.9\n"
+    assert version.problems(root) == []
+
+    copy.write_text('VERSION = "0.6.9"\n')
+    assert version.problems(root) == [
+        "core/alphaavatar/core/version.py: __version__ missing, not '0.6.9'"
+    ]
+
+
+def test_the_command_exits_1_naming_what_differs():
+    run = [sys.executable, "-I", str(SCRIPT), "check"]
+    done = subprocess.run(run, capture_output=True, text=True, check=False)
+    assert done.returncode == 0
+    release, count = version.release(ROOT), len(version._members(ROOT))
+    assert done.stdout == f"Version {release}: VERSION and {count} packages agree.\n"
+
+    done = subprocess.run([*run, "--tag", "v0.0.1"], capture_output=True, text=True, check=False)
+    assert done.returncode == 1
+    assert done.stderr == f"tag v0.0.1: VERSION is {release}, released by v{release}\n"

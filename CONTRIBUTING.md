@@ -150,7 +150,9 @@ Each distribution includes its own copy of the root Apache-2.0 `LICENSE`, README
 `pyproject.toml`, namespace source and existing package resources. License copies are
 checked for drift. `--no-sources` verifies that building does not depend on uv's editable
 workspace overrides; it does not prove that all runtime dependencies can be installed.
-Use a clean output directory when reviewing a release's artifacts.
+`uv build` builds each wheel from that package's sdist, so a package builds from what its
+sdist holds alone, its version file included. Use a clean output directory when reviewing a
+release's artifacts.
 
 ### Network and installation failures
 
@@ -181,7 +183,7 @@ Keep public namespaces under `alphaavatar.plugins.<plugin>`. Do not encode layer
 
 Consumers own their tasks, streams, and request state; `FoundationRuntime` owns shared service components. Plugin registration must not initialize models. Select inference runners from the active configuration and resolve model files inside runner initialization.
 
-Package changes must keep workspace membership, `[tool.uv.sources]`, `scripts/maintenance/release.sh`, dependency metadata, and `uv.lock` consistent. Review lockfile changes before committing, then verify:
+Package changes must keep workspace membership, `[tool.uv.sources]`, dependency metadata, and `uv.lock` consistent; a new member's version file holds `VERSION`'s value ([Versions](#versions)). Review lockfile changes before committing, then verify:
 
 ```bash
 uv lock --check
@@ -194,12 +196,52 @@ Update the root plugin catalog with a concise capability description and accurat
 
 Follow [Coding conventions](docs/coding-conventions.md): how modules and classes are ordered, and the names they use.
 
+## Versions
+
+`VERSION`, at the repository root, is AlphaAvatar's release version: the one version a
+`vX.Y.Z` tag releases. What else carries it is derived from it and checked against it:
+
+| Carried by | Where | How |
+| --- | --- | --- |
+| Each package (its component version) | `__version__` in its version file (`[tool.hatch.version] path`), which Hatchling writes into its wheel and sdist metadata | copied by `scripts/maintenance/version.py sync`; inside the package, so its sdist builds alone |
+| The CLI | `alphaavatar --version`: `AlphaAvatar X.Y.Z`, the Host package's | the same copy; one line, which `install.sh` and installed Hosts' `upgrade` compare exactly |
+| A Linux package build | `share/alphaavatar/manifest.json`, published beside the package too: `version`, the build ID `id` (`<version>-<commit, 12>`, then `-dirty.<UTC time>` for uncommitted changes), `commit`, `release` (the tag, or none), `archive`, every package's version | `packaging/linux/build.sh` reads `VERSION`, runs the check, and fails unless every package it built and holds carries it |
+| A release | the `vX.Y.Z` tag | `v` + `VERSION`: `make release`, the Quality checks of a tag and `build.sh --release` refuse any other |
+
+`alphaavatar doctor` (`packages.alphaavatar`) says the release its AlphaAvatar packages come
+from, warns when they come from several, and names the package build it runs from.
+
+Other numbers are not release versions, and change only with what they describe:
+
+- **Protocol and format versions** change when that format changes incompatibly: the Host's
+  process messages (`IPC_VERSION`), setup's plans and catalog (`FORMAT`), the Memory database
+  (`SCHEMA_VERSION`), `docs/manifest.yaml`'s `schema`. Compatibility checks for plugin
+  packages, provider integrations, configuration and runtime protocols are Roadmap RUN-22.
+- **The documentation site** (AlphaAvatar-docs) names documentation versions such as
+  `v0.7.0` after the release line they describe; its `build.json` names the exact commit of
+  this repository each one was built from (the content snapshot) and `deployment`, Vercel's ID
+  of the site's build. Neither is a release of AlphaAvatar.
+
+Between releases `VERSION` keeps the last release's version; a build of a later commit is told
+apart by its build ID. Release preparation sets the next version, and CI checks it:
+
+```bash
+uv run --no-sync python scripts/maintenance/version.py set 0.7.0   # VERSION, then every copy
+uv run --no-sync python scripts/maintenance/version.py check       # --tag vX.Y.Z for a tag
+```
+
+`check` names each file whose copy differs from `VERSION`, a `VERSION` that is not one
+`X.Y.Z` line, and a `--tag` naming another version. The Quality workflow runs it on every push,
+with the tag when the Release workflow calls it. Edit `VERSION`, never a copy: `sync` writes
+`VERSION`'s value into each.
+
 ---
 
 ## 🧩 Release Process
 
-GitHub Releases and Python package index uploads are **independent** operations.
-Pushing a production `vX.Y.Z` tag runs this pipeline:
+A release is a GitHub Release carrying the Linux package. AlphaAvatar's Python packages
+are not published to a package index; those published to PyPI before stay as they were.
+Pushing a `vX.Y.Z` tag runs this pipeline:
 
 ```text
 push v* tag
@@ -216,84 +258,44 @@ Create GitHub Release (after both)
   draft and check names, sizes and SHA-256s → publish
 ```
 
-The Linux package job builds only when the tag names the Host version (`v` +
-`avatar-host`'s `__version__`) and points at the commit being built. A published
-Release keeps its files: a re-run changes nothing once it is public.
-
-`.github/workflows/release.yml` does not upload anything to PyPI or TestPyPI.
-A passing source build does not prove that a particular distribution is available
-on either package index.
+Quality refuses a tag other than `v` + `VERSION`, or packages that do not all carry
+`VERSION`; the Linux package job builds only a tag that points at the commit being built. A
+published Release keeps its files: a re-run changes nothing once it is public.
 
 ### 1. Prepare the release on `main`
 
-Use CPython 3.13 and the committed lockfile. Ensure `main` is up-to-date and clean.
-Confirm all packages have matching `__version__` values and that the quality
-workflow passes. Prepare human-written notes before pushing the tag:
+Use CPython 3.13 and the committed lockfile. Ensure `main` is up-to-date and clean and
+that the quality workflow passes. Set the version and prepare human-written notes before
+pushing the tag:
 
 ```bash
 git switch main
 git pull --ff-only origin main
-make prepare-release VERSION=0.6.9
-# Edit docs/releases/v0.6.9.md and update README.md as needed.
-git add docs/releases/v0.6.9.md README.md
-git commit -m "docs: prepare v0.6.9 release notes"
-make release VERSION=0.6.9 TYPE=prod
+uv run --no-sync python scripts/maintenance/version.py set 0.7.0
+make prepare-release
+# Edit docs/releases/v0.7.0.md and update README.md as needed.
+git add VERSION docs/releases/v0.7.0.md README.md
+git add -u  # each package's version file
+git commit -m "release: prepare v0.7.0"
+make release
 ```
 
-The final `make release` pushes the `v0.6.9` tag; GitHub Actions runs the
-quality, Linux package, notes, and Release stages shown above.
-`make release` neither changes versions nor builds anything itself. Alternatively, push an existing
-local `vX.Y.Z` tag after checking that it points to the intended source commit.
+`make release` releases `VERSION`'s version: it checks that every package carries it and
+that `v0.7.0` exists neither locally nor on `origin`, then pushes the branch and the tag;
+GitHub Actions runs the quality, Linux package, notes, and Release stages shown above.
+`make release` neither changes versions nor builds anything itself. Alternatively, push an
+existing local `vX.Y.Z` tag after checking that it points to the intended source commit.
 The workflow combines `docs/releases/vX.Y.Z.md` (if present) with GitHub's
 configured PR changelog (`.github/release.yml`). Re-running the release job
 will preserve an existing GitHub Release rather than overwrite its notes.
 
-Do not create a `test-v*` tag to trigger TestPyPI: those tags no longer have
-an automatic publishing workflow.
-
-### 2. Optional, manual PyPI / TestPyPI publishing
-
-If a specific Python distribution should be uploaded, open GitHub **Actions**
-→ **Publish Package to PyPI (manual)** → **Run workflow** on `main`.
-Select the existing `vX.Y.Z` **tag**, the **single package** to publish, and
-`testpypi` or `pypi` (TestPyPI is the default). Required repository secrets:
-
-* `TEST_PYPI_API_TOKEN` for TestPyPI.
-* `PYPI_API_TOKEN` for PyPI.
-
-The manual job validates that the tag exists on the `main` history, that the
-selected package belongs to the workspace, and that its packaged version
-matches the tag. It builds and checks only the selected distribution before
-uploading. It does **not** retag, rewrite package versions, or release the
-other workspace packages. Existing successfully uploaded artifacts are not
-removed when another package fails.
-
-For CLI users with repository write access, a corresponding manual invocation
-is:
-
-```bash
-gh workflow run publish-pypi.yml --ref main \
-  -f tag=v0.6.9 \
-  -f package=alpha-avatar-core \
-  -f repository=testpypi
-```
-
-**Availability warning:** the source workspace currently contains 16 Python
-packages, but a GitHub Release does **not** guarantee that all 16 packages,
-or their matching version, exist on PyPI or TestPyPI. Check the exact package
-and version in the index before documenting a `pip install` command. For a
-complete matched installation, use the release-tag source checkout and its
-committed `uv.lock`, as described in the main README.
-
-### 3. Verify the result
+### 2. Verify the result
 
 Verify that GitHub Actions completed the four release stages and that
 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` contains
 the expected manual and generated notes and the Linux package files
 (`install.sh`, the package and its `.sha256`, the manifest, the wheels and
-`SHA256SUMS`). Verify PyPI separately, **only**
-for a package that was deliberately published.
+`SHA256SUMS`), and that the manifest's `version` and `release` name this release.
 
 Changing `.github/workflows/release.yml` on `main` does not retroactively fix
-old failed tag-triggered runs. A previously created GitHub Release and already
-uploaded PyPI distributions remain in place.
+old failed tag-triggered runs. A previously created GitHub Release remains in place.

@@ -137,6 +137,7 @@ wheel 构建成功不能代替 `twine check`。
 每个发行包都包含根目录 Apache-2.0 `LICENSE` 的副本，以及自己的 README、`pyproject.toml`、命名空间源码和现有的包资源。
 会检查许可证副本是否与原件偏离。
 `--no-sources` 用于验证构建不依赖 uv 的可编辑工作区覆盖；它不能证明所有运行时依赖都可以安装。
+`uv build` 从每个包的 sdist 构建它的 wheel，所以每个包只凭自己 sdist 里的内容构建，版本文件也在其中。
 审查发布产物时使用干净的输出目录。
 
 ### 网络与安装失败
@@ -171,7 +172,7 @@ wheel 构建成功不能代替 `twine check`。
 插件注册不得初始化模型。
 根据当前生效的配置选择推理 runner，并在 runner 初始化过程中解析模型文件。
 
-包的改动必须保持工作区成员、`[tool.uv.sources]`、`scripts/maintenance/release.sh`、依赖元数据和 `uv.lock` 一致。
+包的改动必须保持工作区成员、`[tool.uv.sources]`、依赖元数据和 `uv.lock` 一致；新成员的版本文件写入 `VERSION` 的值（见[版本](#版本)）。
 提交前审查锁文件的变化，然后验证：
 
 ```bash
@@ -186,12 +187,44 @@ uv sync --all-packages --locked
 
 遵循[编码约定](docs/coding-conventions.md)：模块和类的排列顺序，以及它们使用的命名。
 
+## 版本
+
+仓库根目录的 `VERSION` 是 AlphaAvatar 的发布版本，即一个 `vX.Y.Z` 标签所发布的版本。
+其他带有版本号的地方都由它派生，并和它核对：
+
+| 载体 | 位置 | 方式 |
+| --- | --- | --- |
+| 每个包（组件版本） | 版本文件（`[tool.hatch.version] path`）中的 `__version__`，由 Hatchling 写入 wheel 和 sdist 的元数据 | 由 `scripts/maintenance/version.py sync` 复制；文件在包内，所以 sdist 能单独构建 |
+| CLI | `alphaavatar --version` 输出 `AlphaAvatar X.Y.Z`，即 Host 包的版本 | 同一份副本；只有一行，`install.sh` 和已安装 Host 的 `upgrade` 会逐字比对 |
+| Linux 安装包的一次构建 | `share/alphaavatar/manifest.json`，发布时也放在安装包旁边：`version`；构建 ID `id`（`<版本>-<提交前 12 位>`，有未提交改动时再加 `-dirty.<UTC 时间>`）；`commit`；`release`（标签，没有则为空）；`archive`；每个包的版本 | `packaging/linux/build.sh` 读取 `VERSION` 并运行检查；它构建和装入的任何包不带这个版本，构建就失败 |
+| 一次发布 | `vX.Y.Z` 标签 | 必须是 `v` + `VERSION`：`make release`、标签的 Quality 检查和 `build.sh --release` 都拒绝其他标签 |
+
+`alphaavatar doctor` 的 `packages.alphaavatar` 会说明 AlphaAvatar 各包来自哪个发布版本，来自多个版本时给出警告，并给出当前运行的安装包构建。
+
+下面这些数字不是发布版本，只随各自描述的对象变化：
+
+- **协议和格式版本**：只在对应格式发生不兼容变化时改变。包括 Host 进程间消息（`IPC_VERSION`）、setup 的计划和 catalog（`FORMAT`）、Memory 数据库（`SCHEMA_VERSION`）、`docs/manifest.yaml` 的 `schema`。插件包、Provider 集成、配置和运行时协议的兼容检查属于 Roadmap RUN-22。
+- **文档站**（AlphaAvatar-docs）：文档版本（如 `v0.7.0`）以其描述的发布线命名；`build.json` 记录每个版本所用的本仓库确切提交（内容快照），`deployment` 是 Vercel 对这次网站构建的部署 ID。两者都不是 AlphaAvatar 的发布。
+
+两次发布之间，`VERSION` 保持上一个发布版本；之后提交的构建由构建 ID 区分。
+发布准备时设置下一个版本，CI 负责检查：
+
+```bash
+uv run --no-sync python scripts/maintenance/version.py set 0.7.0   # 先写 VERSION，再写每份副本
+uv run --no-sync python scripts/maintenance/version.py check       # 检查标签时加 --tag vX.Y.Z
+```
+
+`check` 会指出以下问题：与 `VERSION` 不一致的每份副本；不是一行 `X.Y.Z` 的 `VERSION`；`--tag` 给出的标签对应其他版本。
+Quality 工作流在每次推送时运行它；由 Release 工作流调用时，还会核对标签。
+只修改 `VERSION`，不要手工修改副本：`sync` 会把 `VERSION` 的值写入每一份。
+
 ---
 
 ## 🧩 发布流程
 
-GitHub Release 和 Python 包索引上传是**相互独立**的操作。
-推送正式的 `vX.Y.Z` 标签会运行以下流水线：
+一次发布就是一个带有 Linux 安装包的 GitHub Release。
+AlphaAvatar 的 Python 包不再发布到包索引；之前已发布到 PyPI 的保持原样。
+推送 `vX.Y.Z` 标签会运行以下流水线：
 
 ```text
 push v* tag
@@ -208,68 +241,36 @@ Create GitHub Release (after both)
   draft and check names, sizes and SHA-256s → publish
 ```
 
-只有当标签对应 Host 版本（`v` + `avatar-host` 的 `__version__`）并指向正在构建的提交时，Linux 包作业才会构建。
+Quality 拒绝不是 `v` + `VERSION` 的标签，也拒绝没有全部带上 `VERSION` 的包；只有当标签指向正在构建的提交时，Linux 包作业才会构建。
 已发布的 Release 会保留其文件：一旦公开，重新运行不会改变任何内容。
-
-`.github/workflows/release.yml` 不会向 PyPI 或 TestPyPI 上传任何内容。
-源码构建通过并不能证明某个发行包在这两个包索引中的任何一个上可用。
 
 ### 1. 在 `main` 上准备发布
 
 使用 CPython 3.13 和已提交的锁文件。
-确保 `main` 是最新且干净的。
-确认所有包的 `__version__` 值一致，且质量工作流通过。
-推送标签前准备好人工撰写的发布说明：
+确保 `main` 是最新且干净的，且质量工作流通过。
+推送标签前设置版本，并准备好人工撰写的发布说明：
 
 ```bash
 git switch main
 git pull --ff-only origin main
-make prepare-release VERSION=0.6.9
-# Edit docs/releases/v0.6.9.md and update README.md as needed.
-git add docs/releases/v0.6.9.md README.md
-git commit -m "docs: prepare v0.6.9 release notes"
-make release VERSION=0.6.9 TYPE=prod
+uv run --no-sync python scripts/maintenance/version.py set 0.7.0
+make prepare-release
+# Edit docs/releases/v0.7.0.md and update README.md as needed.
+git add VERSION docs/releases/v0.7.0.md README.md
+git add -u  # each package's version file
+git commit -m "release: prepare v0.7.0"
+make release
 ```
 
-最后的 `make release` 推送 `v0.6.9` 标签；GitHub Actions 运行上图所示的质量、Linux 包、发布说明和 Release 阶段。
+`make release` 发布 `VERSION` 中的版本。它先检查：每个包都带有这个版本，且 `v0.7.0` 在本地和 `origin` 上都不存在；然后推送分支和标签。之后 GitHub Actions 运行上图所示的质量、Linux 包、发布说明和 Release 阶段。
 `make release` 本身既不修改版本，也不构建任何内容。
 也可以在确认现有的本地 `vX.Y.Z` 标签指向预期的源码提交后推送该标签。
 工作流会把 `docs/releases/vX.Y.Z.md`（如果存在）与 GitHub 配置的 PR 变更日志（`.github/release.yml`）合并。
 重新运行发布作业会保留现有的 GitHub Release，而不会覆盖其说明。
 
-不要创建 `test-v*` 标签来触发 TestPyPI：这类标签已不再有自动发布工作流。
+### 2. 验证结果
 
-### 2. 可选：手动发布到 PyPI／TestPyPI
-
-如果需要上传某个特定的 Python 发行包，在 `main` 上打开 GitHub **Actions** → **Publish Package to PyPI (manual)** → **Run workflow**。
-选择现有的 `vX.Y.Z` **标签**、要发布的**单个包**，以及 `testpypi` 或 `pypi`（默认为 TestPyPI）。
-所需的仓库 secret：
-
-* `TEST_PYPI_API_TOKEN`，用于 TestPyPI。
-* `PYPI_API_TOKEN`，用于 PyPI。
-
-手动作业会校验：该标签存在于 `main` 的历史中，所选包属于工作区，且其打包版本与标签一致。
-上传前，它只构建并检查所选的发行包。
-它**不会**重新打标签、改写包版本，也不会发布工作区中的其他包。
-另一个包失败时，已成功上传的产物不会被删除。
-
-对于拥有仓库写权限的 CLI 用户，对应的手动调用方式是：
-
-```bash
-gh workflow run publish-pypi.yml --ref main \
-  -f tag=v0.6.9 \
-  -f package=alpha-avatar-core \
-  -f repository=testpypi
-```
-
-**可用性警告**：源码工作区目前包含 16 个 Python 包，但 GitHub Release **不**保证全部 16 个包或其对应版本都存在于 PyPI 或 TestPyPI 上。
-在文档中写入 `pip install` 命令之前，先在包索引中核实确切的包和版本。
-如需完整且版本匹配的安装，请使用发布标签对应的源码检出及其已提交的 `uv.lock`，如主 README 所述。
-
-### 3. 验证结果
-
-确认 GitHub Actions 完成了四个发布阶段，并且 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` 包含预期的人工撰写说明和生成的说明，以及 Linux 包文件（`install.sh`、包及其 `.sha256`、清单、wheel 和 `SHA256SUMS`）。
-**只**对有意发布的包单独验证 PyPI。
+确认 GitHub Actions 完成了四个发布阶段，并且 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` 包含预期的人工撰写说明和生成的说明，以及 Linux 包文件（`install.sh`、包及其 `.sha256`、清单、wheel 和 `SHA256SUMS`），并且清单的 `version` 和 `release` 指向这次发布。
 
 在 `main` 上修改 `.github/workflows/release.yml` 不会追溯修复旧的、由标签触发且已失败的运行。
-之前创建的 GitHub Release 和已上传到 PyPI 的发行包仍会保留。
+之前创建的 GitHub Release 仍会保留。

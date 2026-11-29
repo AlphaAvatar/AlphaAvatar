@@ -70,9 +70,7 @@ DeepResearch 专注于**获取并结构化外部知识**。索引留给下游工
 
 ## 安装
 
-```bash
-pip install alpha-avatar-plugins-deepresearch
-```
+Bundle 选中它时，`alphaavatar setup` 会安装它及所选实现需要的 extras；从源码开发时，`uv sync --all-packages --locked` 随整个工作区一起安装它（[安装](../../../README-zh.md)）。AlphaAvatar 的包不发布到 PyPI。
 
 除非设置 `tools.deepresearch.plugin: null`，否则本插件处于启用状态。它从 `TAVILY_API_KEY` 读取 Tavily 密钥，缺少该密钥时启动失败。`tools.deepresearch.init_config.timeout`（默认 30 s）限制每个 Tavily 请求的时长。把页面保存为 PDF 使用 WeasyPrint，它需要系统的 Pango 库。
 

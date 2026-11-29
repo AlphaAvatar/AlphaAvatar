@@ -551,12 +551,12 @@ PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1 \
 
 - 包布局变更会影响工作区成员、来源、依赖与发布包清单。
 - 保持 `uv.lock` 一致，并检查依赖变化。
-- 每个发行包负责自己的 README、版本、资源与 Apache 许可证副本。
+- 每个发行包负责自己的 README、资源与 Apache 许可证副本；版本是 `VERSION` 的副本。
 - 使用受锁文件约束的工作流构建，并用 Twine 检查生成的元数据。
 - `--no-sources` 用于检查构建是否独立于可编辑工作区覆盖。
 - 构建出 wheel 不代表完整安装或服务运行已经通过验证。
-- GitHub Release 不代表所有工作区包都已存在于 PyPI。
-- 由标签触发的 GitHub Release 创建，与手动向包索引发布，是不同的工作流。
+- `VERSION` 是发布版本；`scripts/maintenance/version.py` 同步并检查每个包的副本。
+- 一次发布是带有 Linux 安装包的 GitHub Release；各包不发布到 PyPI。
 - Linux 包的构建与安装，和可编辑的源码工作区不同。
 - 将已安装包的验证与源码树测试分开。
 
@@ -594,6 +594,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 新插件或包 | 插件边界指南 → 入口点与工厂 → 元数据、工作区与锁文件 → 目录与测试。 |
 | 未来的 App 展示 | App 设计与实现 → Core/RTC 交付契约 → 前端检查。 |
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
+| 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。

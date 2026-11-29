@@ -16,6 +16,8 @@ on:
       - ".github/workflows/linux-package.yml"
       - ".github/workflows/release.yml"
       - ".python-version"
+      - "VERSION"
+      - "scripts/maintenance/version.py"
       - "uv.lock"
       - "pyproject.toml"
       - "packaging/**"

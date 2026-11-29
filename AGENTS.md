@@ -551,12 +551,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing package or release autom
 
 - Package layout changes affect workspace membership, sources, dependencies and release package lists.
 - Keep `uv.lock` consistent and inspect dependency changes.
-- Each distribution owns its README, version, resources and Apache license copy.
+- Each distribution owns its README, resources and Apache license copy; its version is a copy of `VERSION`.
 - Build with the lock-constrained workflow; check produced metadata with Twine.
 - `--no-sources` checks build independence from editable workspace overrides.
 - A built wheel does not prove complete installation or service operation.
-- A GitHub Release does not prove that every workspace package exists on PyPI.
-- Tag-triggered GitHub Release creation and manual package-index publishing are separate workflows.
+- `VERSION` is the release version; `scripts/maintenance/version.py` syncs and checks every package's copy.
+- A release is a GitHub Release with the Linux package; packages are not published to PyPI.
 - Linux package building/installing is separate from an editable source checkout.
 - Keep installed-package validation separate from source-tree tests.
 
@@ -594,6 +594,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | New plugin/package | Plugin boundary guide → entry points/factory → metadata/workspace/lock → catalog/tests. |
 | Future App presentation | App design/implementation → Core/RTC delivery contract → frontend checks. |
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
+| Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.

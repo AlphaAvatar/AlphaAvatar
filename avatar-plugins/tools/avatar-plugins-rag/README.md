@@ -94,9 +94,7 @@ for embeddings.
 
 ## Installation
 
-```bash
-pip install alpha-avatar-plugins-rag
-```
+`alphaavatar setup` installs it when the bundle selects it, with the extras the selected implementations need; from source, `uv sync --all-packages --locked` installs it with the whole workspace ([installation](../../../README.md)). AlphaAvatar's packages are not published to PyPI.
 
 ---
 

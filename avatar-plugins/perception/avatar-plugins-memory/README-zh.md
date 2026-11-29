@@ -88,8 +88,6 @@ MemoryRuntime 暴露 `on_start()` / `on_stop()`。存储和处理器的初始化
 
 ## 安装与示例
 
-```bash
-pip install alpha-avatar-plugins-memory
-```
+Bundle 选中它时，`alphaavatar setup` 会安装它及所选实现需要的 extras；从源码开发时，`uv sync --all-packages --locked` 随整个工作区一起安装它（[安装](../../../README-zh.md)）。AlphaAvatar 的包不发布到 PyPI。
 
 在[完整示例](../../../examples/README.md)中选择插件并配置 Provider 网关。Memory／Persona 的结构化网关借用运行时的 ProviderService；它们不必与前台 Loop 使用相同的后端／模型。

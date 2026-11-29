@@ -73,9 +73,7 @@ It exposes **four core operations (op)** that can be composed into a research pi
 
 ## Installation
 
-```bash
-pip install alpha-avatar-plugins-deepresearch
-```
+`alphaavatar setup` installs it when the bundle selects it, with the extras the selected implementations need; from source, `uv sync --all-packages --locked` installs it with the whole workspace ([installation](../../../README.md)). AlphaAvatar's packages are not published to PyPI.
 
 The plugin is enabled unless `tools.deepresearch.plugin: null`. It reads the Tavily key from
 `TAVILY_API_KEY` and fails at startup without it. `tools.deepresearch.init_config.timeout`

@@ -523,6 +523,19 @@ def _python() -> Check:
     return Check("python.version", CheckStatus.PASS, f"{found}; supported ({supported or 'any'})")
 
 
+def _build() -> str:
+    """The package build this Host runs from, as its manifest names it; '' outside one (a
+    checkout, or packages installed otherwise)."""
+    from alphaavatar.host.tools.setup.environment import Installation, SetupError
+
+    try:
+        manifest = Installation.running().manifest
+    except (SetupError, OSError, ValueError, KeyError):
+        return ""
+    release = f" ({manifest['release']})" if manifest.get("release") else ""
+    return f"; build {manifest['id']}{release}"
+
+
 def _packages(source: ConfigSource | None) -> Check:
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
@@ -535,12 +548,13 @@ def _packages(source: ConfigSource | None) -> Check:
         if name.startswith("alpha-avatar-"):
             releases.setdefault(distribution.version, []).append(name)
     count = sum(map(len, releases.values()))
+    build = _build()
     problems = unmet(Requirement(HOST), set())
     if problems:
         return Check(
             "packages.alphaavatar",
             CheckStatus.FAIL,
-            "The Host's requirements are not all installed",
+            f"The Host's requirements are not all installed{build}",
             tuple(problems),
             _install(f"'{HOST}'", source, needs_bundle=False),
         )
@@ -548,7 +562,7 @@ def _packages(source: ConfigSource | None) -> Check:
         return Check(
             "packages.alphaavatar",
             CheckStatus.WARN,
-            f"{count} AlphaAvatar packages from {len(releases)} releases",
+            f"{count} AlphaAvatar packages from {len(releases)} releases{build}",
             tuple(f"{version}: {', '.join(sorted(names))}" for version, names in releases.items()),
             "Install every AlphaAvatar package from the same release",
         )
@@ -556,7 +570,7 @@ def _packages(source: ConfigSource | None) -> Check:
     return Check(
         "packages.alphaavatar",
         CheckStatus.PASS,
-        f"{count} AlphaAvatar packages, release {release}; Host requirements installed",
+        f"{count} AlphaAvatar packages, release {release}{build}; Host requirements installed",
     )
 
 

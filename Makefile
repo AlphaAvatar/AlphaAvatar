@@ -4,23 +4,19 @@
 #
 # Usage:
 #   make prepare-release-config
-#   make prepare-release VERSION=0.6.1
-#   make release VERSION=0.6.9 TYPE=prod
-#   Publish package: Actions -> Publish Package to PyPI (manual)
+#   make prepare-release    # docs/releases/vX.Y.Z.md for VERSION's release
+#   make release            # on main: tag vX.Y.Z, which release.yml checks, builds and publishes
 #
 # Notes:
 #   - This Makefile uses ".RECIPEPREFIX := >" to avoid Tab-related Makefile errors.
-#   - For prod releases, docs/releases/vX.Y.Z.md must be committed.
-#   - Production tags trigger GitHub Release only; PyPI is separate and opt-in.
+#   - The file VERSION is the release version; change it, and every package's copy, with
+#     `python scripts/maintenance/version.py set X.Y.Z` (CONTRIBUTING.md, "Versions").
+#   - A release needs docs/releases/vX.Y.Z.md committed.
+#   - The tag starts GitHub Release only (.github/workflows/release.yml).
 
 .RECIPEPREFIX := >
 
-VERSION ?= 0.1.0
-TYPE ?= prod
-
-PYTHON ?= python3
-
-RELEASE_SCRIPT := scripts/maintenance/release.sh
+VERSION := $(shell cat VERSION)
 
 TAG := v$(VERSION)
 RELEASE_NOTES := docs/releases/$(TAG).md
@@ -33,14 +29,6 @@ setup:
 > @echo "🚀 Setting up development environment..."
 > uv venv .venv
 > . .venv/bin/activate && uv sync --all-packages
-
-# -------------------------------
-# Local build check without pushing
-# -------------------------------
-.PHONY: dry-run
-dry-run:
-> @echo "🔍 Dry-run build for version $(VERSION)"
-> DRY=1 $(RELEASE_SCRIPT) $(VERSION)
 
 # -------------------------------
 # Prepare GitHub release note config
@@ -126,7 +114,7 @@ prepare-release:
 > @echo "  1. Edit $(RELEASE_NOTES)"
 > @echo "  2. Update README.md Latest News"
 > @echo "  3. Commit docs"
-> @echo "  4. Run: make release VERSION=$(VERSION) TYPE=prod"
+> @echo "  4. On main, run: make release"
 
 # -------------------------------
 # Check release preconditions
@@ -134,16 +122,17 @@ prepare-release:
 .PHONY: check-release
 check-release:
 > @echo "🔎 Checking release preconditions for $(TAG)..."
-> @if [ "$(TYPE)" = "prod" ] && [ "$$(git branch --show-current)" != "main" ]; then \
+> @uv run --no-sync python scripts/maintenance/version.py check --tag "$(TAG)"
+> @if [ "$$(git branch --show-current)" != "main" ]; then \
 >   echo "Release tags must be created from main."; \
 >   exit 1; \
 > fi
-> @if [ "$(TYPE)" = "prod" ] && [ ! -f "$(RELEASE_NOTES)" ]; then \
+> @if [ ! -f "$(RELEASE_NOTES)" ]; then \
 >   echo "❌ Missing release notes: $(RELEASE_NOTES)"; \
->   echo "Run: make prepare-release VERSION=$(VERSION)"; \
+>   echo "Run: make prepare-release"; \
 >   exit 1; \
 > fi
-> @if [ "$(TYPE)" = "prod" ] && [ ! -f "$(RELEASE_CONFIG)" ]; then \
+> @if [ ! -f "$(RELEASE_CONFIG)" ]; then \
 >   echo "❌ Missing GitHub release config: $(RELEASE_CONFIG)"; \
 >   echo "Run: make prepare-release-config"; \
 >   exit 1; \
@@ -153,11 +142,11 @@ check-release:
 >   git status --short; \
 >   exit 1; \
 > fi
-> @if [ "$(TYPE)" = "prod" ] && git rev-parse "$(TAG)" >/dev/null 2>&1; then \
+> @if git rev-parse "$(TAG)" >/dev/null 2>&1; then \
 >   echo "❌ Local tag $(TAG) already exists."; \
 >   exit 1; \
 > fi
-> @if [ "$(TYPE)" = "prod" ] && git ls-remote --tags origin "$(TAG)" | grep -q "$(TAG)"; then \
+> @if git ls-remote --tags origin "$(TAG)" | grep -q "$(TAG)"; then \
 >   echo "❌ Remote tag $(TAG) already exists."; \
 >   exit 1; \
 > fi
@@ -177,34 +166,10 @@ push-branch:
 > git push origin "$$CURRENT_BRANCH"
 
 # -------------------------------
-# PyPI publishing is deliberately separate and manual.
-# -------------------------------
-.PHONY: release-test
-release-test:
-> @echo "TestPyPI is no longer triggered by a test-v* tag."
-> @echo "Use Actions -> Publish Package to PyPI (manual), selecting testpypi."
-> @exit 1
-
-# -------------------------------
-# GitHub-only production release tag
-# -------------------------------
-.PHONY: release-prod
-release-prod: check-release push-branch
-> @echo "Pushing GitHub Release trigger tag $(TAG) (no automatic PyPI upload)"
-> git tag "$(TAG)"
-> git push origin "$(TAG)"
-> @echo "GitHub Actions will run Quality checks, generate notes and create the Release."
-
-# -------------------------------
-# Release entrypoint
+# GitHub Release tag
 # -------------------------------
 .PHONY: release
-release:
-> @if [ "$(TYPE)" = "test" ]; then \
->   $(MAKE) release-test; \
-> elif [ "$(TYPE)" = "prod" ]; then \
->   $(MAKE) release-prod VERSION=$(VERSION) TYPE=prod; \
-> else \
->   echo "Unknown TYPE=$(TYPE). Use TYPE=prod for GitHub Release; PyPI uses Actions."; \
->   exit 1; \
-> fi
+release: check-release push-branch
+> @echo "Pushing release tag $(TAG): release.yml checks, builds and publishes the GitHub Release"
+> git tag "$(TAG)"
+> git push origin "$(TAG)"

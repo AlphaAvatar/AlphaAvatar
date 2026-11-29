@@ -108,8 +108,6 @@ Router does not own database persistence, transport-specific types, Provider cli
 
 ## 📦 Installation
 
-```bash
-pip install "alpha-avatar-plugins-router[semantic,turn-taking]"
-```
+`alphaavatar setup` installs it when the bundle selects it, with the extras the selected implementations need; from source, `uv sync --all-packages --locked` installs it with the whole workspace ([installation](../../../README.md)). AlphaAvatar's packages are not published to PyPI.
 
 The plugin is selected through Agent configuration. The `semantic` and `turn-taking` extras install the local Semantic Addressing and Smart Turn runtimes the default configuration selects.

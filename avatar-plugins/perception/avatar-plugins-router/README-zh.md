@@ -108,8 +108,6 @@ Router 不拥有数据库持久化、传输专属类型、Provider 客户端实�
 
 ## 📦 安装
 
-```bash
-pip install "alpha-avatar-plugins-router[semantic,turn-taking]"
-```
+Bundle 选中它时，`alphaavatar setup` 会安装它及所选实现需要的 extras；从源码开发时，`uv sync --all-packages --locked` 随整个工作区一起安装它（[安装](../../../README-zh.md)）。AlphaAvatar 的包不发布到 PyPI。
 
 本插件通过 Agent 配置选择。`semantic` 和 `turn-taking` extras 安装默认配置所选的本地 Semantic Addressing 与 Smart Turn 运行时。

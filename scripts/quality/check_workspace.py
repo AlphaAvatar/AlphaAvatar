@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import re
 import sys
 import tomllib
@@ -24,7 +23,6 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
-from packaging.version import InvalidVersion, Version
 
 ROOT = Path(__file__).resolve().parents[2]  # scripts/quality/ in the repository root
 PYTHON_RANGE = SpecifierSet(">=3.13,<3.14")
@@ -138,6 +136,7 @@ def check(root: Path, *, metadata_only: bool = False) -> tuple[list[str], int]:
             f"{label}: incomplete sdist manifest",
         )
         if not metadata_only:
+            # The version file holds VERSION's value: scripts/maintenance/version.py check.
             relative_paths = [project["readme"], data["tool"]["hatch"]["version"]["path"]]
             for relative in relative_paths:
                 target = (directory / relative).resolve()
@@ -150,24 +149,6 @@ def check(root: Path, *, metadata_only: bool = False) -> tuple[list[str], int]:
                 not (directory / "alphaavatar/__init__.py").exists(),
                 f"{label}: shared namespace initializer",
             )
-            version_path = directory / relative_paths[1]
-            if version_path.is_file():
-                tree = ast.parse(version_path.read_text(encoding="utf-8"))
-                versions_found = [
-                    ast.literal_eval(node.value)
-                    for node in tree.body
-                    if isinstance(node, ast.Assign)
-                    and any(
-                        isinstance(target, ast.Name) and target.id == "__version__"
-                        for target in node.targets
-                    )
-                ]
-                try:
-                    require(len(versions_found) == 1, f"{label}: expected one __version__")
-                    for version in versions_found:
-                        Version(version)
-                except (InvalidVersion, TypeError):
-                    errors.append(f"{label}: invalid package version")
             entry_tables = [project.get("scripts", {}), *project.get("entry-points", {}).values()]
             for entries in entry_tables:
                 for value in entries.values():
@@ -284,6 +265,8 @@ def check(root: Path, *, metadata_only: bool = False) -> tuple[list[str], int]:
         ".github/workflows/linux-package.yml",
         ".github/workflows/release.yml",
         ".python-version",
+        "VERSION",
+        "scripts/maintenance/version.py",
         "uv.lock",
         "pyproject.toml",
         *(
