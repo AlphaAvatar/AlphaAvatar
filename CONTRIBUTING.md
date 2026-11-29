@@ -84,6 +84,9 @@ The existing E501 and B904 exceptions are retained; do not add blanket F/I/B/UP 
 to conceal migration failures. Vendored `third_party` code, generated environments and
 workspace data are excluded, but `.github` is not blanket-excluded. TID251 rejects static
 `livekit.agents` imports; dependency/lock checks also reject the removed Agents SDK.
+TC keeps imports for typing alone under `TYPE_CHECKING`, so far in the Host's package code
+(`avatar-host/alphaavatar`) only; Pydantic reads its model fields' types at run time, so
+their imports stay.
 This is not a security analysis of dynamic import strings or arbitrary third-party code.
 
 The repository's `/tests/` directory is currently local-only. Run maintained local tests

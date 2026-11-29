@@ -408,3 +408,20 @@
 - **仓库检查：** workspace、锁文件、ruff、`git diff --check`、文档检查（101 份文档，0 个问题）全部通过。对本轮改动的文件运行 pre-commit，全部通过。
 - **pre-commit 全量运行：** `--all-files` 时，end-of-file-fixer 会给 `.github/banner_dark.svg` 和 `banner_light.svg` 补上文件末尾的换行。这两个文件自 `d0176b74` 起就缺少结尾换行，与本轮无关；已恢复原样，留给用户决定。
 - **清理：** 检查脚本写下的字节码已删除，暂存区为空。本轮没有改动会发布的文档，所以没有构建文档站。
+
+## 13. 收尾：TC 检查与两个 SVG（基于 `a12816ea`，2026-11-30）
+
+`a12816ea` 的 review 通过，未发现阻塞问题。review 对 §12 留下的三个待定项给了建议，按建议处理如下。
+
+- **TC 检查只在 avatar-host 启用：**
+  - 根目录 `pyproject.toml` 的 ruff `select` 加入 `TC`，并用 `per-file-ignores = { "!avatar-host/alphaavatar/**" = ["TC"] }` 只对 Host 的包代码生效。Host 的 tests 和其他包不检查，tests 中的 44 处和其他包都保持原样。
+  - `pydantic.BaseModel` 设为运行时求值的基类，模型字段用到的类型保留运行时导入。
+  - 用标准输入喂示例代码核对：放在 Host 包路径下，TC001（只用于标注却在运行时导入）和 TC004（放进 `TYPE_CHECKING` 却在运行时使用）都会报出；放在 Host tests 或 core 路径下不报；pydantic 字段用到的 `Path` 不报。
+  - `CONTRIBUTING.md` 与 `CONTRIBUTING-zh.md` 在 TID251 之后各补一句 TC 的说明。
+- **`KINDS` 保留元组：** 按 review 意见，它目前作为路径白名单即可，未改。
+- **两个 SVG：** 用 end-of-file-fixer 给 `.github/banner_dark.svg`、`banner_light.svg` 补上结尾换行，改动只有这一处。它与本阶段的代码无关，可以单独提交。
+- **验证：**
+  - `ruff check .`、`ruff format --check .`、workspace、锁文件、`git diff --check`、文档检查（101 份文档，0 个问题）全部通过。
+  - `pre-commit run --all-files` 退出码为 0，不再改动任何文件。
+  - 本轮没有改动代码，未复跑完整测试。
+  - CONTRIBUTING 会发布到文档站，所以用与工作区一致的快照构建了一次：74 项测试通过，检查了 786 个地址。构建时要用 `PYTHON` 指定项目的 Python 3.13，本机的 `python3` 是 3.6，不支持 `:=`，第一次构建因此在文档检查一步失败。

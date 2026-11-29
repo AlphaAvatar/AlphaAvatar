@@ -91,9 +91,15 @@ force-exclude = true
 extend-exclude = ["**/third_party/**", ".alphaavatar_workspace", ".venv*"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "C4", "UP", "TID251"]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "TID251", "TC"]
 # Long prompts/URLs may exceed the formatter width; retain the existing exception-chain policy.
 ignore = ["E501", "B904"]
+# Imports for typing alone go under TYPE_CHECKING: checked in the Host's package code so far.
+per-file-ignores = { "!avatar-host/alphaavatar/**" = ["TC"] }
+
+[tool.ruff.lint.flake8-type-checking]
+# Pydantic reads its field annotations at run time: their imports stay.
+runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

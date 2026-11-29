@@ -75,6 +75,7 @@ git diff
 保留现有的 E501 和 B904 例外；不要添加整体的 F/I/B/UP 排除来掩盖迁移失败。
 vendored 的 `third_party` 代码、生成的环境和工作区数据被排除在外，但 `.github` 没有被整体排除。
 TID251 拒绝静态导入 `livekit.agents`；依赖／锁文件检查也会拒绝已移除的 Agents SDK。
+TC 要求仅用于类型标注的导入放在 `TYPE_CHECKING` 下，目前只检查 Host 的包代码（`avatar-host/alphaavatar`）；Pydantic 在运行时读取模型字段的类型，这些导入保留在运行时。
 这并不是对动态导入字符串或任意第三方代码的安全分析。
 
 仓库的 `/tests/` 目录目前仅保存在本地。
