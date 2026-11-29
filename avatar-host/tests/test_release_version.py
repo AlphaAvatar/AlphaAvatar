@@ -115,7 +115,16 @@ UNWRITABLE = {
     "augmented too": ('__version__ = "0.6.8"\n__version__ += ".post1"\n', NOT_ONE_LINE),
     # hatchling reads the package's version from the first of these lines.
     "another version line first": ('VERSION = "0.6.8"\n__version__ = "0.6.8"\n', NOT_ONE_LINE),
-    "its line in a string": (
+    # A string's line like it, before the assignment (which hatchling then reads) or after.
+    "an example before it": (
+        '"""Version assignment example:\n__version__ = "0.6.8"\n"""\n__version__ = "0.6.8"\n',
+        NOT_ONE_LINE,
+    ),
+    "an example after it": (
+        '__version__ = "0.6.8"\n"""Version assignment example:\n__version__ = "0.6.8"\n"""\n',
+        NOT_ONE_LINE,
+    ),
+    "its line in a string alone": (
         "'''\n__version__ = \"0.6.8\"\n'''\n__version__ = (\"0.6.8\")\n",
         NOT_ONE_LINE,
     ),
@@ -142,9 +151,23 @@ def test_nothing_is_written_unless_every_copy_can_be(tmp_path, text, said):
     assert re.search(said, memory) and memory.startswith("plugins/memory")
 
 
-def test_the_check_names_a_copy_only_its_form_keeps_set_from_writing(tmp_path):
+# Copies whose __version__ is VERSION's, in a form the check names all the same.
+HOLDING = {
+    "single quotes": "__version__ = '0.6.9'\n",  # set could not write it
+    # The package's version is the example's, 0.6.8, though it runs as 0.6.9.
+    "an example before it": (
+        '"""Version assignment example:\n__version__ = "0.6.8"\n"""\n__version__ = "0.6.9"\n'
+    ),
+    "its line in a string alone": (
+        '"""Version assignment example:\n__version__ = "0.6.8"\n"""\n__version__ = ("0.6.9")\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("text", HOLDING.values(), ids=HOLDING)
+def test_the_check_names_a_copy_in_another_form_though_it_runs_as_version(tmp_path, text):
     root = workspace(tmp_path)
-    (root / "core/alphaavatar/core/version.py").write_text("__version__ = '0.6.9'\n")
+    (root / "core/alphaavatar/core/version.py").write_text(text)
     [found] = version.problems(root)
     assert found.startswith(f"core/alphaavatar/core/version.py: {NOT_ONE_LINE}")
 
