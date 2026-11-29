@@ -195,3 +195,44 @@
 - **文档站第三项验收：** 通过，见 §0 和文档站日志。本机 Vercel CLI 已登出。
 - **PyPI secret：** review 建议清理。`dev/v0.7.0` 上已没有工作流引用它们；`main` 上的 `publish-pypi.yml` 仍引用，但只能手动触发。我删除这两个 secret 的操作被权限拦下，留给用户处理。PyPI 上的 token 本身仍然有效，需要在 PyPI 账户中撤销。
 - **开发版本：** 继续沿用现有约定。
+
+## 7. 第三轮：review 修复（基于 `9d38ea74`）
+
+用户已提交第二轮（`9d38ea74`）。本轮的改动留在工作区，供用户 review。
+
+### 7.1 Roadmap 的新链接让文档站构建失败
+
+- **问题：** 第二轮在中英 DOC-01 的说明里链接了 `https://docs.alphaavatar.io`。根地址按语言 307 跳转，而文档站要求站内链接直接返回 200，所以 Vercel 构建失败，线上仍停在 `a674cad6`。`9d38ea74` 的 Docs site 运行 46249447880 一直停在"等待线上提供"这一步。
+- **原因：** 第二轮我只跑了本仓库的 `check_docs.py`。它不做文档站导出后的地址检查，我也没有在本地构建文档站。
+- **修复：** 链接改为 `https://docs.alphaavatar.io/en/v0.7.0` 和 `https://docs.alphaavatar.io/zh-CN/v0.7.0`。
+- **验证：** 用 `ALPHAAVATAR_SOURCE` 指向本地 clone，在 AlphaAvatar-docs 中运行 `pnpm build`：
+  - 在 `9d38ea74` 上以 1 退出，报错与 Vercel 一致：`/ leads to /en/v0.7.0 by 307, and 2 file(s) name it`；
+  - 叠加本轮改动并在 clone 中提交后通过：74 项测试，`check-export` 检查 774 个地址。
+- **以后：** 改到会发布的文档时，交付前都在本地构建一次文档站，链接到文档站的改动尤其如此。
+
+### 7.2 版本赋值校验漏掉的其他形式
+
+- **review 复现：** 标准版本行后再加一行 `__version__: str = "0.6.8"` 或 `__version__ += ".post1"`，`set 0.7.0` 和随后的 `check` 都成功，实际运行版本却是 `0.6.8` 或 `0.7.0.post1`。原因是 `_held` 只统计 `ast.Assign`。
+- **我另外发现的同类漏洞：** Hatchling 默认从版本文件中第一处匹配 `(?i)^(__version__|VERSION) *= *(['"])v?(.+?)\2` 的地方读包版本，见 hatchling 1.32.4 `version/core.py`。如果 `__version__` 那一行前面有一行 `VERSION = "0.6.8"`：
+  - 旧工具的 `set 0.7.0` 和 `check` 都成功，运行时版本是 0.7.0；
+  - 构建出的 wheel 却是 `alpha_avatar_rtc-0.6.8`。
+- **修复（`scripts/maintenance/version.py`）：** 一份副本只有同时满足以下三条才可写入，写入前对全部副本逐一检查：
+  - 代码中只出现一次 `__version__` 这个名字（`_named`，用 tokenize 统计）。带注解、增量、解包、import、写在代码块里的赋值，以及对它的读取，都会让次数超过一次；
+  - Hatchling 默认模式的第一处匹配（`HATCH`，与 hatchling 的 `DEFAULT_PATTERN` 逐字相同）就是那一行 `__version__ = "…"`；
+  - 替换结果中 `__version__` 只被赋值一次，值就是目标版本（上一轮已有）。
+- **删掉的条件：** 上一轮的"恰有一行 `__version__ = "…"`"现在已被前两条推出，所以删掉。
+- **局限：** 这是静态检查，`globals()`、`setattr`、`exec` 这类动态赋值查不到。
+- **测试（共 23 项）：** `UNWRITABLE` 新增三种情况：带注解、增量、另一行版本在前。原来的"版本行在字符串里"改成 `__version__ = ("0.6.8")`，让它只被替换结果检查拦下。
+- **文档：** 中英 CONTRIBUTING 的"版本"一节写明了完整的形式要求。
+
+### 7.3 验证
+
+| 项 | 结果 |
+| --- | --- |
+| 改动前的工具（`9d38ea74`） | 带注解、增量、另一行版本在前三种情况都报 `DID NOT RAISE`，即旧工具照样写入；其余失败只是错误信息的措辞变了 |
+| 变异测试：不要求只出现一次 `__version__` | 2 项失败（带注解、增量） |
+| 变异测试：不要求 Hatchling 读的就是这一行 | 1 项失败（另一行版本在前） |
+| 变异测试：去掉替换结果检查 | 1 项失败（版本行在字符串里） |
+| 真实仓库（`9d38ea74` 的 clone，改 `avatar-rtc` 的版本文件） | 旧工具：三种情况下 `set 0.7.0` 和 `check` 都以 0 退出，运行版本分别为 0.6.8、0.7.0.post1、0.7.0，第三种的 wheel 为 0.6.8。新工具：三种情况都以 1 退出，其他文件都没被改动 |
+| 本仓库检查 | 版本检查、`sync` 无改动、`check_workspace`、`uv lock --check`、ruff、`git diff --check`、`check_docs`（99 份文档，0 个问题）均通过；版本工具与 Doctor 包检查测试 28 项通过；对改动文件运行 pre-commit，全部通过 |
+| 文档站本地构建（本轮全部改动） | 见 §7.1 |

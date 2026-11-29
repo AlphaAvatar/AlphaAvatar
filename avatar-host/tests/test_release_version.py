@@ -106,15 +106,18 @@ def test_a_tag_releases_the_version_file_s_version_alone(tmp_path):
 
 
 # Version files sync cannot write, and what says so. Each holds 0.6.8, which sync and set rewrite.
+NOT_ONE_LINE = "not one `__version__ = "
 UNWRITABLE = {
-    "single quotes": ("__version__ = '0.6.8'\n", "no single `__version__ = "),
-    "two assignments": (
-        "__version__ = \"0.6.8\"\n__version__ = '0.6.8'\n",
-        "no single `__version__ = ",
-    ),
+    "single quotes": ("__version__ = '0.6.8'\n", NOT_ONE_LINE),
+    "two assignments": ("__version__ = \"0.6.8\"\n__version__ = '0.6.8'\n", NOT_ONE_LINE),
+    # The version the package then runs as is not what its metadata says.
+    "annotated too": ('__version__ = "0.6.8"\n__version__: str = "0.6.8"\n', NOT_ONE_LINE),
+    "augmented too": ('__version__ = "0.6.8"\n__version__ += ".post1"\n', NOT_ONE_LINE),
+    # hatchling reads the package's version from the first of these lines.
+    "another version line first": ('VERSION = "0.6.8"\n__version__ = "0.6.8"\n', NOT_ONE_LINE),
     "its line in a string": (
-        "'''\n__version__ = \"0.6.8\"\n'''\n__version__ = '0.6.8'\n",
-        "no single `__version__ = ",
+        "'''\n__version__ = \"0.6.8\"\n'''\n__version__ = (\"0.6.8\")\n",
+        NOT_ONE_LINE,
     ),
     "a syntax error": ('__version__ = "0.6.8"\ndef (\n', r"version unreadable \(SyntaxError\)"),
     "no version": ('VERSION = "0.6.8"\n', "__version__ missing"),
@@ -142,9 +145,8 @@ def test_nothing_is_written_unless_every_copy_can_be(tmp_path, text, said):
 def test_the_check_names_a_copy_only_its_form_keeps_set_from_writing(tmp_path):
     root = workspace(tmp_path)
     (root / "core/alphaavatar/core/version.py").write_text("__version__ = '0.6.9'\n")
-    assert version.problems(root) == [
-        'core/alphaavatar/core/version.py: no single `__version__ = "…"` line, the form sync writes'
-    ]
+    [found] = version.problems(root)
+    assert found.startswith(f"core/alphaavatar/core/version.py: {NOT_ONE_LINE}")
 
 
 def test_the_command_exits_1_naming_what_differs():

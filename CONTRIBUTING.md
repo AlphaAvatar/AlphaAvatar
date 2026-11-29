@@ -231,8 +231,9 @@ uv run --no-sync python scripts/maintenance/version.py check       # --tag vX.Y.
 ```
 
 `check` names each file whose copy differs from `VERSION` or is not in the form `sync`
-writes (one `__version__ = "X.Y.Z"` line), a `VERSION` that is not one `X.Y.Z` line, and a
-`--tag` naming another version. `set` and `sync` check every copy before writing any, so one
+writes: one `__version__ = "X.Y.Z"` line, the file's only mention of `__version__` and the line
+Hatchling reads the package's version from (its default pattern's first match). It also names a
+`VERSION` that is not one `X.Y.Z` line, and a `--tag` naming another version. `set` and `sync` check every copy before writing any, so one
 they cannot write leaves every file as it was. The Quality workflow runs `check` on every push,
 with the tag when the Release workflow calls it.
 

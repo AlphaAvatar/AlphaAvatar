@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import io
 import re
 import sys
+import tokenize
 import tomllib
 from pathlib import Path
 
@@ -40,6 +42,9 @@ ROOT = Path(__file__).resolve().parents[2]  # scripts/maintenance/ in the reposi
 # leading zeros, so that one tag names it.
 RELEASE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 ASSIGNMENT = re.compile(r'^__version__ = "[^"\n]*"$', re.MULTILINE)
+# hatchling's default [tool.hatch.version] pattern, as it is: a package's version is its first
+# match in the version file.
+HATCH = re.compile(r'(?i)^(__version__|VERSION) *= *([\'"])v?(?P<version>.+?)\2', re.MULTILINE)
 
 
 class VersionError(Exception):
@@ -67,27 +72,40 @@ def _held(text: str) -> list[object]:
     ]
 
 
+def _named(text: str) -> int:
+    """How often the module ``text``'s code names ``__version__``: once only where one statement
+    alone binds it, however any other would (annotated, augmented, unpacked, imported, in a
+    block) or read it."""
+    tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+    return sum(token.type == tokenize.NAME and token.string == "__version__" for token in tokens)
+
+
 def _copy(root: Path, member: Path, version: str) -> tuple[Path, str, str, str]:
     """The member's version file (as hatch reads its version from it), its text, the version it
     holds and its text holding ``version`` instead; a VersionError where sync could not write it.
-    It can where the file holds one ``__version__ = "…"`` line, and that line, written, makes
-    ``version`` the file's one ``__version__``."""
+    It can where one ``__version__ = "…"`` line alone sets ``__version__`` and is the line
+    hatchling reads the package's version from, so that written it sets both to ``version``."""
     try:
         with (member / "pyproject.toml").open("rb") as stream:
             path = member / tomllib.load(stream)["tool"]["hatch"]["version"]["path"]
         text = path.read_text(encoding="utf-8")
-        held = _held(text)
+        held, named = _held(text), _named(text)
+        line, read = ASSIGNMENT.search(text), HATCH.search(text)
         written = ASSIGNMENT.sub(f'__version__ = "{version}"', text)
-        writable = len(ASSIGNMENT.findall(text)) == 1 and _held(written) == [version]
+        writable = named == 1 and line is not None and read is not None
+        writable = writable and read.start() == line.start() and _held(written) == [version]
     except (OSError, KeyError, SyntaxError, ValueError) as error:
         name = type(error).__name__
         raise VersionError(f"{member.relative_to(root)}: version unreadable ({name})") from error
 
     label = path.relative_to(root)
-    if not held:
+    if not named:
         raise VersionError(f"{label}: __version__ missing")
     if not writable:
-        raise VersionError(f'{label}: no single `__version__ = "…"` line, the form sync writes')
+        raise VersionError(
+            f'{label}: not one `__version__ = "…"` line alone setting __version__ and the '
+            "package's version, the form sync writes"
+        )
     return path, text, held[0], written
 
 
