@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.agents.runtime.inference import InferenceRunner
-from alphaavatar.agents.utils.vdb.config import vdb_backend
+from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
 from .config import DefaultPersonaConfig
 

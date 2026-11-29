@@ -22,7 +22,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import Provid
 from alphaavatar.agents.persona.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.utils.vdb import lancedb
-from alphaavatar.agents.utils.vdb.config import lancedb_directory, vdb_embeddings, vdb_requirement
+from alphaavatar.agents.utils.vdb.backend import lancedb_directory, vdb_embeddings, vdb_requirement
 from alphaavatar.agents.utils.vdb.probe import probe_dimension
 from alphaavatar.agents.utils.vdb.space import EmbeddingSpace
 from alphaavatar.agents.workspace import WorkspacePaths

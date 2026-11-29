@@ -589,7 +589,7 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
     qdrant, tools, mcp, or custom for a plugin whose reach is unknown.
     """
     from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugins
-    from alphaavatar.agents.utils.vdb.config import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
     avatar = config.avatar
     services = []

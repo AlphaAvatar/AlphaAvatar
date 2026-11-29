@@ -336,3 +336,31 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
     finally:
         every.request_stop()
         await running
+
+
+async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
+    paths, tmp_path, monkeypatch
+):
+    from alphaavatar.host.service.management import commands, configs
+
+    configs.create_bundle(paths, "demo", "demo")
+    profile = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
+    file = tmp_path / "avatar.yaml"
+    file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/plugins/foundation/voice\n")
+
+    async def checked(target, overrides, **_):
+        profile.write_text(profile.read_text() + "# saved as the check ran\n")
+        return {"exit_code": 0, "check": {"valid": True}}
+
+    monkeypatch.setattr(commands, "check_configuration", checked)
+    service = host(paths)
+    operation = await service.operations.settled(service.check_config(str(file), []))
+    assert operation.result["files_changed"] is True and operation.result["files"] is None
+
+    async def unchanged(target, overrides, **_):
+        return {"exit_code": 0, "check": {"valid": True}}
+
+    monkeypatch.setattr(commands, "check_configuration", unchanged)
+    operation = await service.operations.settled(service.check_config(str(file), []))
+    assert operation.result["files_changed"] is False
+    assert set(operation.result["files"]) == {str(file), "profiles/demo/plugins/foundation/voice"}

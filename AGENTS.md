@@ -486,7 +486,7 @@ Module/class organization:
 6. Functional areas may use standalone strings such as `"""Input event operations"""`.
 7. Within each area, keep private helpers before public entry points.
 8. Lifecycle implementations before lifecycle entry points, with lifecycle at the end.
-9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models and objects never in `schemas/`: a directory's own in its `config.py`, one composed or told apart from others in a `<topic>_config.py`.
+9. Data types in the package's `schemas/`, enums in its `enums/`; configuration models and objects never in `schemas/`: a directory's own in its `config.py`, one composed or told apart from others in a `<topic>_config.py`; a config-named module defines configuration and holds only the logic processing it, no other operations.
 
 Naming and async ownership:
 

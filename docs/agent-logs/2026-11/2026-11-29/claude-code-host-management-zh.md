@@ -282,7 +282,13 @@
 - 私有的可变工作记录 `_Execution`、`_Offer`。
 - 带校验逻辑或会形成循环依赖、因而保留原处的类：setup 的 `Model`／`Transcription`／`Synthesis`／`Selection`、`Sources`，Doctor 的 `Speech`／`Task`。
 - 检查项 ID、场景名、provider 名做成枚举。
-- agents 和各插件包中的 `config.py`（由用户维护）。
+- agents 和各插件包中的 `config.py`：按规则核对，插件中的配置都只服务本插件或本 processor 目录，外部引用只有测试，不需要改名。
+
+### 9.4a 以 config 命名的模块只放配置定义
+
+- **规范补充（用户要求，中英两份规范与 AGENTS §18）：** 以 `config.py` 或 `<主题>_config.py` 命名的模块定义配置，除此之外只放处理这些配置的逻辑；其他处理操作不放进去，包含这类操作、或不定义任何配置的模块，按它做的事情命名。
+- **`avatar-agents/alphaavatar/agents/utils/vdb/config.py` 改名为 `backend.py`：** 用户指出这个文件不是配置文件：它不定义任何配置，而且除了补全配置的 `snapshot_vdb_config`，还包含与配置无关的处理，即后端选择 `vdb_backend`、依赖包名 `vdb_requirement`、嵌入来源 `vdb_embeddings`、LanceDB 目录 `lancedb_directory`。agents、Host、memory／persona／mcp 插件中的 17 处引用随之迁移，`docs/bugs-zh.md` 中的两处路径也一并更新。
+- **Host 的配置模块都定义了配置：** 例如 `livekit_config.py` 定义 `LiveKitConfig` 和 `LiveKitCredentials`，同时包含处理它们的 `websocket_url()`、`from_env()`，符合规范，不需要改。我一度按"只放定义"的理解把后两者拆了出去，用户更正规则后已撤回，文件与 `1f927190` 一致。
 
 ### 9.5 验证
 
@@ -299,3 +305,18 @@
   - `git diff --check`、`check_docs`（101 份文档，0 个问题）；
   - 对全部改动文件运行 pre-commit。
 - **文档站：** 用与工作区完全一致的快照构建（在本地 clone 中同步了改动和删除，文件列表与工作区逐一比对一致）。74 项测试通过，`check-export` 检查了 786 个地址。
+
+## 10. 第三轮：review 修复（基于 `1f927190`）
+
+用户已提交 §8、§9 的改动（`1f927190`）。review 确认上一轮的八项修复有效，规范整理也没有引入实质回归；另指出两处 P2 未修完整。本轮修复如下，改动留在工作区。
+
+| 问题 | 修复 | 回归测试 |
+| --- | --- | --- |
+| 内联凭据仍可能明文返回：上一轮用解析后的值在原文中做字符串替换，值写成转义（`-`）或多行块（`\|-`、`>`）时匹配不到 | `configs/view.py` 新增 `masked_credentials`，取代 `written_secrets`：<br>- 用 `yaml.compose` 取得每个值在原文中的起止位置，按位置遮蔽整个值；<br>- 遮蔽对象：敏感键下的值，以及解析后含有已知凭据的任意值；<br>- 已知凭据在注释等处的字面副本照旧替换；<br>- 原文不是 YAML 时，按行遮蔽敏感键的值；<br>- 遮蔽后仍是合法 YAML。<br>管理侧拆出 `known_secrets`，`read_config` 改为接收已知凭据的列表。 | `test_a_credential_is_masked_where_it_is_written_however_it_is_written`：参数化转义、`\|-`、`>` 和 Bearer 头四种写法，确认遮蔽后其他设置原样保留；`test_a_known_credential_is_masked_under_any_key_and_in_a_text_that_is_not_yaml` |
+| 文件型配置的检查和 Doctor 快照漏掉 profile | `snapshot` 对文件参数与 bundle 一样，读取 YAML 或 JSON 中的 `profiles` 引用并合并 `profiles.<节>=` 覆盖项 | `test_a_configuration_file_s_snapshot_holds_the_profiles_it_names`（YAML 与 JSON）；`test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs`（检查运行期间修改 profile，`files_changed` 为 true） |
+
+- **变异测试：** 去掉按位置遮蔽，6 项失败；让文件型快照只记录主文件，3 项失败。
+- **完整离线测试：** 1315 项全部通过（420 秒），包含 §9.4a 的 vdb 改名。
+- **仓库检查：** 全部通过。
+- **文档站：** 用与工作区完全一致的快照构建，74 项测试通过，检查了 786 个地址。
+- **review 对待定规范项的建议：** 固定的状态与策略适合做成枚举；provider 名等可扩展标识保留字符串；纯类型依赖放入 `TYPE_CHECKING`；带行为或校验逻辑的类按职责放置，不必机械搬迁。已记录，留待用户决定。

@@ -35,7 +35,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import Provid
 from alphaavatar.agents.memory.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.utils.vdb import qdrant
-from alphaavatar.agents.utils.vdb.config import vdb_embeddings, vdb_requirement
+from alphaavatar.agents.utils.vdb.backend import vdb_embeddings, vdb_requirement
 from alphaavatar.agents.utils.vdb.probe import probe_dimension
 from alphaavatar.agents.utils.vdb.space import EmbeddingSpace
 

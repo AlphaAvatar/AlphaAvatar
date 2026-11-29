@@ -15,11 +15,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 
 # Imported first, as loading the reference bundle imports them: their import sets variables
 # (Qt's, the library path) the environment guard would otherwise see a test change.
@@ -43,7 +45,7 @@ def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
     listed = configs.list_configs(paths)
     assert listed["default_bundle"] == "demo" and [b["name"] for b in listed["bundles"]] == ["demo"]
 
-    read = configs.read_config(paths, "profiles", "demo/host/host", str)
+    read = configs.read_config(paths, "profiles", "demo/host/host", [])
     saved = configs.write_config(
         paths, "profiles", "demo/host/host", read["text"] + "# saved\n", read["revision"]
     )
@@ -92,9 +94,7 @@ def test_a_credential_held_inline_is_masked_and_the_file_not_editable(paths):
     path = paths.configs.bundles_dir / "inline.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(f"loop:\n  api_key: {SECRET}\n")
-    read = configs.read_config(
-        paths, "bundles", "inline", configs.scrubber(paths, {}, patterns=False)
-    )
+    read = configs.read_config(paths, "bundles", "inline", configs.known_secrets(paths, {}))
     assert SECRET not in read["text"] and configs.MASK in read["text"]
     assert read["editable"] is False and read["problem"]
 
@@ -149,9 +149,7 @@ def test_a_credential_written_only_in_the_file_is_masked_too(paths):
         "init_config:\n  api_key: sk-only-written-here\n  api_key_env: OPENAI_API_KEY\n"
         "servers:\n  gh:\n    headers:\n      Authorization: Bearer <GITHUB_PAT>\n"
     )
-    read = configs.read_config(
-        paths, "profiles", "demo/loop", configs.scrubber(paths, {}, patterns=False)
-    )
+    read = configs.read_config(paths, "profiles", "demo/loop", configs.known_secrets(paths, {}))
     assert "sk-only-written-here" not in read["text"] and read["editable"] is False
     assert "OPENAI_API_KEY" in read["text"] and "<GITHUB_PAT>" in read["text"]  # Names stay
 
@@ -160,7 +158,7 @@ def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
     path = paths.configs.bundles_dir / "crlf.yaml"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"avatar:\r\n  id: crlf\r\n")
-    read = configs.read_config(paths, "bundles", "crlf", str)
+    read = configs.read_config(paths, "bundles", "crlf", [])
     assert read["revision"] == configs.revision(path.read_bytes()) and "\r\n" in read["text"]
     assert configs.current_files(paths, {"bundles/crlf": read["revision"]}) == {
         "bundles/crlf": read["revision"]  # Unchanged: no restart required
@@ -191,3 +189,51 @@ def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
         (paths.configs.bundles_dir / "demo.yaml").read_bytes()
     )
     assert configs.snapshot(paths, "demo", overrides) == read  # As a command would read it now
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        'api_key: "sk-review\\u002dinline-secret"\n',  # Escaped: its text is not its value
+        "private_key: |-\n  sk-review-inline-\n  secret-second-line\n",  # A block over lines
+        "api_key: >\n  sk-review-inline-secret\n",
+        "headers:\n  Authorization: 'Bearer sk-review-inline-secret'\n",
+    ],
+)
+def test_a_credential_is_masked_where_it_is_written_however_it_is_written(paths, written):
+    path = paths.configs.profiles_dir / "demo" / "loop.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"model: gpt\n{written}timeout: 5\n")
+    read = configs.read_config(paths, "profiles", "demo/loop", [])
+    shown = yaml.safe_load(read["text"])  # Still YAML: the other settings as they were
+    assert shown["model"] == "gpt" and shown["timeout"] == 5
+    assert "sk-review" not in read["text"] and "secret-second-line" not in read["text"]
+    assert "sk-review" not in str(shown) and read["editable"] is False
+
+
+def test_a_known_credential_is_masked_under_any_key_and_in_a_text_that_is_not_yaml(paths):
+    configs.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
+    known = configs.known_secrets(paths, {})
+    path = paths.configs.bundles_dir / "escaped.yaml"
+    path.parent.mkdir(parents=True)
+    escaped = SECRET.replace("-", "\\u002d")
+    path.write_text(f'note: "{escaped}"  # {SECRET}\n')
+    read = configs.read_config(paths, "bundles", "escaped", known)
+    assert SECRET not in str(yaml.safe_load(read["text"])) and SECRET not in read["text"]
+
+    broken = paths.configs.bundles_dir / "broken.yaml"
+    broken.write_text("loop: [\n  api_key: sk-in-a-broken-file\n")
+    read = configs.read_config(paths, "bundles", "broken", known)
+    assert "sk-in-a-broken-file" not in read["text"] and read["editable"] is False
+
+
+@pytest.mark.parametrize("suffix", [".yaml", ".json"])
+def test_a_configuration_file_s_snapshot_holds_the_profiles_it_names(paths, tmp_path, suffix):
+    configs.create_bundle(paths, "demo", "demo")
+    voice, other = "demo/plugins/foundation/voice", "demo/plugins/foundation/loop"
+    file = tmp_path / f"avatar{suffix}"
+    document = {"avatar": {"id": "demo"}, "profiles": {"voice": voice}}
+    file.write_text(json.dumps(document) if suffix == ".json" else yaml.safe_dump(document))
+
+    files = configs.snapshot(paths, str(file), ["profiles.loop=" + other])
+    assert set(files) == {str(file), f"profiles/{voice}", f"profiles/{other}"}

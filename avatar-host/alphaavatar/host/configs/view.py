@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from pydantic import BaseModel
@@ -38,6 +38,8 @@ REDACTED = "[redacted]"
 _SENSITIVE = re.compile(r"(?i)token|secret|passw|api[_-]?key|auth|credential|cookie|private")
 _SCHEME = re.compile(r"(?i)^(?:Bearer|Basic)\s+")
 _PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*>")  # An MCP server's credential, by its variable
+# A ``key: value`` line, as a text that is not YAML is read for its credentials.
+_LINE = re.compile(r"(?m)^(\s*(?:-\s+)?[\"']?([\w.-]+)[\"']?\s*:[ \t]*)(\S[^\n]*)$")
 
 
 def _opaque(annotation: Any) -> bool:
@@ -91,30 +93,63 @@ def _secrets(value: Any, key: str = "") -> set[str]:
     return set()
 
 
-def _written(value: Any, key: str = "") -> set[str]:
-    if isinstance(value, dict):
-        return {
-            secret
-            for name, item in value.items()
-            if not str(name).endswith("_env")
-            for secret in _written(item, str(name))
-        }
-    if isinstance(value, list):
-        return {secret for item in value for secret in _written(item, key)}
-    if (
-        isinstance(value, str)
-        and "${" not in value
-        and not _PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip())
-    ):
-        return _secrets(value, key)
-    return set()
-
-
-def written_secrets(document: Any) -> set[str]:
-    """Credential values a configuration file holds as written, under sensitive keys (as
-    ``_secrets`` finds them in a launch payload): not an interpolation, which reads a variable,
+def _written(key: str, value: str) -> bool:
+    """Whether ``value``, written under ``key``, is a credential's: under a sensitive key, as
+    ``_secrets`` finds them in a launch payload; not an interpolation, which reads a variable,
     nor a ``*_env`` setting or a ``<NAME>`` placeholder, which name one."""
-    return _written(document)
+    bare = _SCHEME.sub("", value).strip()
+    return (
+        bool(_SENSITIVE.search(key))
+        and not key.endswith("_env")
+        and "${" not in value
+        and not _PLACEHOLDER.fullmatch(bare)
+        and len(bare) >= 4
+    )
+
+
+def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:
+    """Where in the text each credential value of ``node`` is written: a scalar under a
+    sensitive key, or one holding a ``known`` value; a sequence's items under its key."""
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        return [
+            span
+            for name, item in node.value
+            for span in _spans(item, str(getattr(name, "value", "")), known)
+        ]
+    if isinstance(node, yaml.SequenceNode):
+        return [span for item in node.value for span in _spans(item, key, known)]
+    if isinstance(node, yaml.ScalarNode):
+        value = str(node.value)
+        if _written(key, value) or any(secret in value for secret in known):
+            return [(node.start_mark.index, node.end_mark.index)]
+    return []
+
+
+def masked_credentials(text: str, known: Sequence[str] = ()) -> str:
+    """A configuration file's text with each credential value masked where it is written, by
+    its place in the YAML: a value under a sensitive key, however written (quoted, escaped, a
+    block over several lines), and any value holding one of the ``known`` credentials, whose
+    literal copies are masked elsewhere too, such as in a comment. A text that is not YAML has
+    each line's value under a sensitive key masked."""
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        masked = _LINE.sub(
+            lambda line: line[1] + REDACTED if _written(line[2], line[3]) else line[0], text
+        )
+    else:
+        masked = text
+        spans = _spans(root, "", known) if root is not None else []
+        for start, end in sorted(set(spans), reverse=True):
+            kept = "\n" if masked[start:end].endswith("\n") else ""  # A block's line end
+            masked = f"{masked[:start]}'{REDACTED}'{kept}{masked[end:]}"
+    for secret in sorted(known, key=len, reverse=True):
+        masked = masked.replace(secret, REDACTED)
+    return masked
 
 
 def output_scrubber(config: ApplicationConfig | None = None) -> Callable[[Any], Any]:
@@ -168,7 +203,7 @@ def describe_summary(
     never service URLs or other plugin-defined settings.
     """
     from alphaavatar.agents.runtime.inference import plan_inference_runners
-    from alphaavatar.agents.utils.vdb.config import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
     from .loader import validate_plugin_settings
 

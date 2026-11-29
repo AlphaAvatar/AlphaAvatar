@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 from alphaavatar.agents.runtime.plugin import plugin_requirement
 from alphaavatar.agents.utils.env_utils import server_key
-from alphaavatar.agents.utils.vdb.config import vdb_requirement
+from alphaavatar.agents.utils.vdb.backend import vdb_requirement
 
 from .enums import VectorStore
 from .schemas import Credential, Part, Shown
@@ -411,7 +411,7 @@ def bundle_requirements(
     a bare base plans with this before any of them is installed.
     """
     from alphaavatar.agents.runtime.plugin import AvatarModule
-    from alphaavatar.agents.utils.vdb.config import vdb_backend, vdb_embeddings
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend, vdb_embeddings
     from alphaavatar.host.configs.capabilities import with_extra
     from alphaavatar.host.version import DISTRIBUTION
 
@@ -627,7 +627,7 @@ def bundle_shown(avatar: Any, needs: Mapping[str, str]) -> Shown:
     Nothing is imported from the plugins: what a default leaves to them is their schema's
     (``PROCESSORS``), and what another implementation chooses is said not to be told."""
     from alphaavatar.agents.configs.plugins.foundation.voice_config import TTSConfig
-    from alphaavatar.agents.utils.vdb.config import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
     settings = avatar.model_dump()
     local = ("router", "semantic"), ("router", "turn-taking"), ("persona", "speaker")

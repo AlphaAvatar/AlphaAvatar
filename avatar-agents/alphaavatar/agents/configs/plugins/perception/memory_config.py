@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from alphaavatar.agents.memory import MemoryBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.config import snapshot_vdb_config
+from alphaavatar.agents.utils.vdb.backend import snapshot_vdb_config
 
 
 class MemoryConfig(BaseModel):

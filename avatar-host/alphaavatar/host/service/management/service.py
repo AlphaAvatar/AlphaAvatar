@@ -220,11 +220,9 @@ class HostService:
     def request_stop(self) -> None:
         self._stop.set()
 
-    async def scrubber(self, *, patterns: bool = True) -> Callable[[str], str]:
+    async def scrubber(self) -> Callable[[str], str]:
         """What masks the credentials this Host knows of now, read off the event loop."""
-        return await asyncio.to_thread(
-            partial(configs.scrubber, self.paths, self.environ, patterns=patterns)
-        )
+        return await asyncio.to_thread(partial(configs.scrubber, self.paths, self.environ))
 
     """Operations"""
 

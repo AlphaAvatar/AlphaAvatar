@@ -150,7 +150,7 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
     assert "fields: tools.mcp.token" in output.err and "leak" not in output.out + output.err
     # A remote store without a port fails the inference plan at startup; loading reports it.
     assert main(["config", "check", str(config), "persona.vdb_config.host=vectors.invalid"]) == 2
-    assert "caused by: ValueError\n    at alphaavatar.agents.utils.vdb.config" in (
+    assert "caused by: ValueError\n    at alphaavatar.agents.utils.vdb.backend" in (
         capsys.readouterr().err
     )
     assert main(["config", "check", str(config), "avatar.timezone=Not/AZone", "--json"]) == 2

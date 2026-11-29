@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import re
 import threading
@@ -134,13 +135,9 @@ def revision(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def scrubber(
-    paths: ApplicationPaths, environ: Mapping[str, str], *, patterns: bool = True
-) -> Callable[[str], str]:
-    """What masks every credential value this Host knows of in a text: the stored ones, and
-    those the environment and the .env file hold under a credential's name. ``patterns`` adds
-    the Host log's own (URL credentials, authorization headers), which a configuration file's
-    text is shown without, as they would change its other values too."""
+def known_secrets(paths: ApplicationPaths, environ: Mapping[str, str]) -> list[str]:
+    """Every credential value this Host knows of, the longest first: the stored ones, and those
+    the environment and the .env file hold under a credential's name."""
     from alphaavatar.host.configs.credentials import (
         DEFAULT_CREDENTIALS,
         env_file_values,
@@ -152,25 +149,27 @@ def scrubber(
         file = env_file_values(environ)
     except (OSError, ValueError):
         file = {}
-    sources = [environ, file, stored]
     names = {*DEFAULT_CREDENTIALS, *stored}
     values = {
         value
-        for source in sources
+        for source in (environ, file, stored)
         for name, value in source.items()
         if (name in names or _SECRET_NAME.search(name)) and 4 <= len(value) <= 4096
     }
-    ordered = sorted(values, key=len, reverse=True)
-    if patterns:
-        with ENVIRONMENT:
-            redact = Redactor()  # Reads the process environment's secrets.
-    else:
-        redact = None
+    return sorted(values, key=len, reverse=True)
+
+
+def scrubber(paths: ApplicationPaths, environ: Mapping[str, str]) -> Callable[[str], str]:
+    """What masks, in a command's output, every credential value this Host knows of, and what
+    the Host log masks (URL credentials, authorization headers)."""
+    known = known_secrets(paths, environ)
+    with ENVIRONMENT:
+        redact = Redactor()  # Reads the process environment's secrets.
 
     def scrub(text: str) -> str:
-        for value in ordered:
+        for value in known:
             text = text.replace(value, MASK)
-        return redact(text, limit=None) if redact is not None else text
+        return redact(text, limit=None)
 
     return scrub
 
@@ -194,8 +193,9 @@ def snapshot(
     paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
 ) -> dict[str, str]:
     """The revision of each file the configuration ``target`` and its overrides read, as start
-    would choose them, now: the file or bundle, and the profiles the bundle or a
-    ``profiles.<section>=<name>`` override names. Empty when it names nothing readable."""
+    would choose them, now: the file or bundle, and the profiles it or a
+    ``profiles.<section>=<name>`` override names, as loading composes them for either. Empty
+    when it names nothing readable."""
     import yaml
 
     from alphaavatar.host.configs.bundles import is_file_argument
@@ -203,24 +203,31 @@ def snapshot(
     try:
         if target is not None and is_file_argument(target):
             path = Path(target).expanduser().absolute()
-            return {str(path): revision(_read(path))}
-        name = target if target is not None else read_settings(paths).get("default_bundle")
-        if name is None:
-            return {}
-        data = _read(bundle_path(paths, name))
+            key = str(path)
+        else:
+            name = target if target is not None else read_settings(paths).get("default_bundle")
+            if name is None:
+                return {}
+            path, key = bundle_path(paths, name), f"bundles/{name}"
+        data = _read(path)
     except (ConfigReferenceError, OSError):
         return {}
 
-    files = {f"bundles/{name}": revision(data)}
+    # The profiles it names, as a YAML or JSON file names them, then those overrides choose.
+    files = {key: revision(data)}
     try:
-        written = yaml.safe_load(data.decode("utf-8")) or {}
+        text = data.decode("utf-8")
+        written = (
+            json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
+        ) or {}
         references = dict(written.get("profiles") or {})
     except (yaml.YAMLError, UnicodeDecodeError, AttributeError, TypeError, ValueError):
-        return files
+        references = {}
     for item in overrides:
-        key, _, value = item.partition("=")
-        if key.startswith("profiles."):
-            references[key.removeprefix("profiles.")] = value
+        section, _, value = item.partition("=")
+        if section.startswith("profiles."):
+            references[section.removeprefix("profiles.")] = value
+
     for profile in references.values():
         if isinstance(profile, str) and PROFILE.fullmatch(profile):
             try:
@@ -263,15 +270,13 @@ def list_configs(paths: ApplicationPaths) -> dict[str, Any]:
 
 
 def read_config(
-    paths: ApplicationPaths, kind: str, name: str, scrub: Callable[[str], str]
+    paths: ApplicationPaths, kind: str, name: str, known: Sequence[str]
 ) -> dict[str, Any]:
     """A configuration file as written, its revision that of its bytes, line endings and all.
-    A credential value it holds is masked: one written in it (``written_secrets``), and one this
-    Host knows of elsewhere (``scrub``); ``editable`` is false then, as saving the masked text
-    would replace that value."""
-    import yaml
-
-    from alphaavatar.host.configs.view import written_secrets
+    A credential value it holds is masked where it is written (``masked_credentials``): one
+    under a credential's key, and one this Host knows of (``known``); ``editable`` is false
+    then, as saving the masked text would replace that value."""
+    from alphaavatar.host.configs.view import masked_credentials
 
     path = _path(paths, kind, name)
     try:
@@ -282,13 +287,7 @@ def read_config(
     except (OSError, UnicodeDecodeError):
         raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
 
-    shown = scrub(text)
-    try:
-        inline = written_secrets(yaml.safe_load(text))
-    except yaml.YAMLError:
-        inline = set()  # Not YAML: a save refuses it anyway; its known values stay masked.
-    for secret in sorted(inline, key=len, reverse=True):
-        shown = shown.replace(secret, MASK)
+    shown = masked_credentials(text, known)
     return {
         "kind": kind,
         "name": name,

@@ -258,11 +258,10 @@ class ManagementAPI:
 
     async def _read_config(self, request: web.Request) -> web.Response:
         kind, name = request.match_info["kind"], request.match_info["name"]
-        scrub = await self._service.scrubber(patterns=False)
+        paths, environ = self._service.paths, self._service.environ
+        known = await asyncio.to_thread(configs.known_secrets, paths, environ)
         read = configs.read_config
-        return web.json_response(
-            await asyncio.to_thread(read, self._service.paths, kind, name, scrub)
-        )
+        return web.json_response(await asyncio.to_thread(read, paths, kind, name, known))
 
     async def _write_config(self, request: web.Request) -> web.Response:
         body = await _body(request)

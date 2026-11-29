@@ -293,7 +293,7 @@ def recorded_conflicts(
     """
     from alphaavatar.agents.runtime.plugin.schemas.resolved_plugin import ResolvedPlugin
 
-    from .config import lancedb_directory, vdb_backend
+    from .backend import lancedb_directory, vdb_backend
 
     def sections(value: Any, path: tuple[str, ...] = ()):
         # Each section selecting a plugin beside its store settings, by its path: tools.mcp.

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alphaavatar.agents.persona import PersonaBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.config import snapshot_vdb_config
+from alphaavatar.agents.utils.vdb.backend import snapshot_vdb_config
 
 
 class PersonaConfig(BaseModel):

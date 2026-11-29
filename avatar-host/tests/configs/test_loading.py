@@ -31,7 +31,7 @@ import alphaavatar.plugins.mcp  # noqa: F401
 # Loading a configuration afterwards must leave the environment unchanged.
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.runtime.inference import snapshot_inference_config
-from alphaavatar.agents.utils.vdb.config import vdb_backend
+from alphaavatar.agents.utils.vdb.backend import vdb_backend
 from alphaavatar.host.configs import paths as application_paths
 from alphaavatar.host.configs.loader import load_application, restore_application
 

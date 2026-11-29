@@ -157,7 +157,7 @@ def _stores(config: ApplicationConfig) -> list[tuple[str, str, dict[str, Any]]]:
 
 def remote_stores(config: ApplicationConfig) -> list[str]:
     """The remote vector stores the configuration names: Doctor cannot move them."""
-    from alphaavatar.agents.utils.vdb.config import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
     return [
         f"{name}'s Qdrant store" for name, _, vdb in _stores(config) if vdb_backend(vdb) == "qdrant"
@@ -173,7 +173,7 @@ def unisolated(config: ApplicationConfig) -> list[str]:
 def isolate(config: ApplicationConfig, workspace: str) -> tuple[ApplicationConfig, tuple[str, ...]]:
     """The snapshot on Doctor's storage: ``workspace`` as the Avatar workspace, and each
     explicit local vector store path moved inside it, where the default would be."""
-    from alphaavatar.agents.utils.vdb.config import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import vdb_backend
     from alphaavatar.agents.workspace import WorkspacePaths
 
     changes: dict[str, object] = {"avatar.workspace_root": workspace}

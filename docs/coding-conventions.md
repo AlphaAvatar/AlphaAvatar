@@ -46,6 +46,7 @@ A package keeps its data types and enums apart from the code that works with the
 - Each subpackage's `__init__.py` re-exports its names with `__all__`, and other modules import them from the subpackage: `from .schemas import Report`, `from ..enums import CheckStatus`.
 - A class with behavior and an exception stay in the module that owns them.
 - Configuration is not a schema: configuration models, and the configuration objects built from them such as `ApplicationConfig`, stay with their owner. A configuration that serves only its own directory, such as a processor's, is that directory's `config.py`. One that other configuration composes, or that has to be told apart from others, is named for what it configures, `<topic>_config.py`: `avatar_config.py` and `runtime_config.py` in `alphaavatar.agents.configs`, `host_config.py` beside the Host application.
+- A module named `config.py` or `<topic>_config.py` defines configuration, and holds besides only the logic that processes what it defines, such as reading or normalizing its values. Other operations do not belong in it: a module that holds them, or defines no configuration, is named for what it does. `utils/vdb/backend.py` (a vector store's backend, the package it needs, its embeddings and its directory) is an example, not `utils/vdb/config.py`.
 
 `alphaavatar.core.session` and `alphaavatar.host.tools.doctor` are laid out this way.
 
