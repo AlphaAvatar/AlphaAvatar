@@ -32,7 +32,7 @@ function answering(name: string): HostClient {
     async send(request) {
       expect(request.method).toBe(recorded.method);
       expect(request.url.endsWith(recorded.path)).toBe(true);
-      return { status: recorded.status, text: JSON.stringify(recorded.body) };
+      return { status: recorded.status, text: JSON.stringify(recorded.body), tls: null };
     },
   };
   return new HostClient({

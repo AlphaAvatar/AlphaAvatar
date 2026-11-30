@@ -23,11 +23,15 @@ export interface LocalAnswer {
 
 export interface RunningHost {
   readonly home: string;
-  /** The network listener, as a device reaches it. */
+  /** The network listener, as a device reaches it; the same across `halt` and `resume`. */
   readonly url: string;
   /** A call as the Host's own user, through its local socket. */
   local(method: string, path: string, body?: unknown): Promise<LocalAnswer>;
-  /** Stop the Host (as `alphaavatar host stop` does) and remove its home. */
+  /** Stop the Host process (as `alphaavatar host stop` does), keeping its home. */
+  halt(): Promise<void>;
+  /** Start it again on its home and port: the same Host, its devices kept, restarted. */
+  resume(): Promise<void>;
+  /** Stop the Host and remove its home. */
   stop(): Promise<void>;
 }
 
@@ -66,15 +70,14 @@ function socketCall(socket: string, method: string, path: string, body?: unknown
   });
 }
 
-export async function startHost(): Promise<RunningHost> {
-  if (!existsSync(HOST_BIN)) {
-    throw new Error(
-      `No Host at ${HOST_BIN}: run \`uv sync --all-packages --locked\` in the repository, ` +
-        "or set ALPHAAVATAR_BIN",
-    );
-  }
+interface Launched {
+  readonly child: ChildProcess;
+  readonly url: string;
+  readonly socket: string;
+}
 
-  const home = await mkdtemp(join(tmpdir(), "alphaavatar-app-it-"));
+/** `alphaavatar host start` on `home`, on `port` (0: any free one), once it is listening. */
+async function launch(home: string, port: number): Promise<Launched> {
   // Only what the Host needs: no credentials from the caller's environment, and its working
   // directory is the home, so no .env file of the repository is read.
   const environment: NodeJS.ProcessEnv = {
@@ -86,7 +89,9 @@ export async function startHost(): Promise<RunningHost> {
     PYTHONDONTWRITEBYTECODE: "1",
     NO_COLOR: "1",
   };
-  const child = spawn(HOST_BIN, ["host", "start", "--port", "0"], {
+  const runFile = join(home, "run", "host.json");
+  await rm(runFile, { force: true });
+  const child = spawn(HOST_BIN, ["host", "start", "--port", String(port)], {
     cwd: home,
     env: environment,
     stdio: ["ignore", "ignore", "pipe"],
@@ -95,7 +100,6 @@ export async function startHost(): Promise<RunningHost> {
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => (errors = (errors + chunk).slice(-4000)));
 
-  const runFile = join(home, "run", "host.json");
   let found: { url: string; socket: string } | undefined;
   for (let waited = 0; waited < 60_000 && found === undefined; waited += 100) {
     if (child.exitCode !== null) break;
@@ -110,23 +114,49 @@ export async function startHost(): Promise<RunningHost> {
   }
   if (found === undefined) {
     child.kill("SIGKILL");
-    await rm(home, { recursive: true, force: true });
     throw new Error(`The Host did not start:\n${errors}`);
   }
+  return { child, url: found.url, socket: found.socket };
+}
 
-  const { url, socket } = found;
+async function halt(launched: Launched): Promise<void> {
+  if (launched.child.exitCode !== null) return;
+  await socketCall(launched.socket, "POST", "/v1/host/stop").catch(() => undefined);
+  if (!(await exited(launched.child, 30_000))) {
+    launched.child.kill("SIGKILL");
+    await exited(launched.child, 5_000);
+  }
+}
+
+export async function startHost(): Promise<RunningHost> {
+  if (!existsSync(HOST_BIN)) {
+    throw new Error(
+      `No Host at ${HOST_BIN}: run \`uv sync --all-packages --locked\` in the repository, ` +
+        "or set ALPHAAVATAR_BIN",
+    );
+  }
+
+  const home = await mkdtemp(join(tmpdir(), "alphaavatar-app-it-"));
+  let running: Launched;
+  try {
+    running = await launch(home, 0);
+  } catch (error) {
+    await rm(home, { recursive: true, force: true });
+    throw error;
+  }
+  const { url } = running;
+  const port = Number(new URL(url).port);
   return {
     home,
     url,
-    local: (method, path, body) => socketCall(socket, method, path, body),
+    local: (method, path, body) => socketCall(running.socket, method, path, body),
+    halt: () => halt(running),
+    async resume() {
+      running = await launch(home, port);
+      if (running.url !== url) throw new Error(`The Host came back at ${running.url}, not ${url}`);
+    },
     async stop() {
-      if (child.exitCode === null) {
-        await socketCall(socket, "POST", "/v1/host/stop").catch(() => undefined);
-        if (!(await exited(child, 30_000))) {
-          child.kill("SIGKILL");
-          await exited(child, 5_000);
-        }
-      }
+      await halt(running);
       await rm(home, { recursive: true, force: true });
     },
   };

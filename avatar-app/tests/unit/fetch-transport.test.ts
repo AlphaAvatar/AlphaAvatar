@@ -30,8 +30,16 @@ describe("fetchTransport", () => {
     const fake = jest.fn(async () => new Response('{"ok":true}', { status: 201 }));
     const answer = await fetchTransport(fake as unknown as typeof fetch).send(REQUEST);
 
-    expect(answer).toEqual({ status: 201, text: '{"ok":true}' });
+    expect(answer).toEqual({ status: 201, text: '{"ok":true}', tls: null });
     expect(fake).toHaveBeenCalledTimes(1);
+  });
+
+  it("says an answer over HTTPS came over a certificate fetch validated, and one over HTTP not", async () => {
+    const fake = jest.fn(async () => new Response("{}", { status: 200 }));
+    const transport = fetchTransport(fake as unknown as typeof fetch);
+
+    expect((await transport.send({ ...REQUEST, url: "https://host.example/v1/host" })).tls).toBe("system");
+    expect((await transport.send({ ...REQUEST, url: "http://127.0.0.1:8091/v1/host" })).tls).toBeNull();
   });
 
   it("ends a request that takes too long as a timeout", async () => {

@@ -16,9 +16,15 @@ export interface HttpRequest {
   readonly timeoutMs: number;
 }
 
+/** How the TLS endpoint that answered was trusted: `system` (a certificate the system or
+ * browser validated), `pinned` (a native transport matched a confirmed SPKI pin), or null for
+ * plain HTTP. */
+export type TlsTrust = "system" | "pinned";
+
 export interface HttpResponse {
   readonly status: number;
   readonly text: string;
+  readonly tls: TlsTrust | null;
 }
 
 /** No usable HTTP answer: `network` (refused, unreachable, TLS, in a browser also CORS),

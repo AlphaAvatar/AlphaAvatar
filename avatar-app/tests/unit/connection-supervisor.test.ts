@@ -1,0 +1,631 @@
+/**
+ * Supervision of the chosen Host's connection, on a clock and a network the tests control:
+ * the order of every check (nothing secret before the Host is known), one check at a time,
+ * the cadence and backoff, cancellation when the Host, the App's activity or the record
+ * changes, and what each refusal does. Every Host, token and identity here is synthetic.
+ */
+import { beforeEach, describe, expect, it } from "@jest/globals";
+import { act, renderHook } from "@testing-library/react-native";
+
+import { DeviceToken } from "../../src/clients";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
+import { configurationOf, type ConnectionView } from "../../src/services/connection-view";
+import { HostRegistry, type HostEntry } from "../../src/services/host-registry";
+import { useConnection } from "../../src/state/connection";
+import { FakeClock, settle } from "../support/clock";
+import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+
+const A = "http://127.0.0.1:8091";
+const B = "http://127.0.0.1:8092";
+const HOST_A = "a".repeat(32);
+const HOST_B = "b".repeat(32);
+const TOKEN_A = "synthetic-token-for-host-a-0123456789";
+const TOKEN_B = "synthetic-token-for-host-b-0123456789";
+
+let clock: FakeClock;
+let network: FakeNetwork;
+let secrets: MemorySecrets;
+let registry: HostRegistry;
+let activity: FakeActivity;
+let supervisor: ConnectionSupervisor;
+let lock = 0;
+
+/** A Host on the network, saved in the registry with its identity and token, as pairing will
+ * leave it. */
+async function pairedHost(url: string, hostId: string, token: string): Promise<{ host: FakeHost; entry: HostEntry }> {
+  const host = new FakeHost(hostId);
+  host.accepted.add(token);
+  network.hosts.set(url, host);
+  const entry = await registry.add({ name: `Host at ${url}`, address: url });
+  await registry.confirmIdentity(entry.id, { hostId, fingerprint: "F" });
+  await registry.storeToken(entry.id, {
+    token: new DeviceToken(token),
+    deviceId: `device-of-${hostId.slice(0, 4)}`,
+    scopes: ["manage"],
+    hostId,
+    persistence: "session",
+  });
+  return { host, entry };
+}
+
+function supervise(random = () => 1, transport: FakeNetwork | null = network): ConnectionSupervisor {
+  supervisor = new ConnectionSupervisor({ registry, transport, clock, activity, random });
+  return supervisor;
+}
+
+const view = (): ConnectionView => supervisor.snapshot();
+const delay = () => (view().link.nextCheckAt ?? Number.NaN) - clock.now();
+const value = <T,>(observed: { freshness: string; value?: T }) => observed.value as T;
+
+beforeEach(async () => {
+  clock = new FakeClock();
+  network = new FakeNetwork(clock);
+  secrets = new MemorySecrets();
+  lock += 1;
+  let ids = 0;
+  registry = new HostRegistry({
+    records: new MemoryRecords(),
+    secrets,
+    newId: () => `id-${(ids += 1)}`,
+    now: () => new Date(clock.now()),
+    lock: runtimeLock(`supervisor-${lock}`),
+  });
+  await registry.load();
+  activity = new FakeActivity();
+});
+
+describe("a check", () => {
+  it("asks who answers without a token, then reads status and configurations with it, at once", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    const statusHeld = network.hold("/v1/host/status");
+    const configsHeld = network.hold("/v1/configs");
+    supervise().start();
+    await settle();
+
+    expect(network.received.map((request) => [request.path, request.token])).toEqual([
+      ["/v1/host", null],
+      ["/v1/host/status", TOKEN_A],
+      ["/v1/configs", TOKEN_A],
+    ]);
+    expect(network.inFlight).toBe(2); // Both reads at once: neither depends on the other.
+    statusHeld();
+    configsHeld();
+    await settle();
+
+    const seen = view();
+    expect(seen).toMatchObject({ supervision: "active", entryId: entry.id, checking: false });
+    expect(seen.link).toMatchObject({ state: "reachable", failures: 0 });
+    expect(value(seen.transport)).toBe("plain_loopback");
+    expect(value(seen.identity)).toMatchObject({ state: "matches", recordedHostId: HOST_A, observedHostId: HOST_A });
+    expect(value(seen.compatibility)).toMatchObject({ state: "compatible", api: 1 });
+    expect(value(seen.authorization)).toMatchObject({ state: "authorized", scopes: ["manage"] });
+    expect(seen.avatar).toMatchObject({ freshness: "current", value: { state: "stopped" } });
+    expect(seen.configs.freshness).toBe("current");
+    expect(JSON.stringify(seen)).not.toContain(TOKEN_A);
+  });
+
+  it("runs one at a time: asked again during one, it runs one more after it, not one per ask", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    const release = network.hold("/v1/host/status");
+    supervise().start();
+    await settle();
+    supervisor.refresh();
+    supervisor.refresh();
+    supervisor.refresh();
+    await settle();
+    expect(network.count("/v1/host")).toBe(1);
+
+    release();
+    await settle();
+    expect(network.count("/v1/host")).toBe(2);
+    expect(network.count("/v1/host/status")).toBe(2);
+    expect(network.inFlight).toBe(0);
+  });
+
+  it("checks each second while the Avatar starts, then slows from 5 s to 30 s while nothing changes", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    expect(delay()).toBe(5_000);
+
+    const waits = [];
+    for (let check = 0; check < 6; check += 1) {
+      await clock.advance(delay());
+      waits.push(delay());
+    }
+    expect(waits).toEqual([7_500, 11_250, 16_875, 25_313, 30_000, 30_000]);
+
+    host.avatar = { ...host.avatar, state: "starting" };
+    await clock.advance(delay());
+    expect(delay()).toBe(1_000);
+    host.avatar = { ...host.avatar, state: "running" };
+    await clock.advance(delay());
+    expect(delay()).toBe(5_000);
+  });
+
+  it("does nothing where the platform has no Host transport yet (iOS before step 5)", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise(() => 1, null).start();
+    await settle();
+
+    expect(view().link.state).toBe("unsupported");
+    expect(clock.pending).toBe(0);
+    expect(network.received).toEqual([]);
+  });
+});
+
+describe("a Host that does not answer", () => {
+  it("is retried after 1 s, doubling to 60 s with jitter, its facts kept as last seen", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const reachedAt = view().link.lastReachableAt;
+    network.hosts.delete(A);
+
+    const waits = [];
+    await clock.advance(delay());
+    for (let failure = 0; failure < 8; failure += 1) {
+      waits.push(delay());
+      await clock.advance(delay());
+    }
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]);
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "network", lastReachableAt: reachedAt });
+    expect(view().avatar).toMatchObject({ freshness: "last_seen", value: { state: "stopped" } });
+    expect(view().identity.freshness).toBe("last_seen");
+    expect(view().authorization.freshness).toBe("last_seen");
+  });
+
+  it("spreads retries: a wait is between half and all of its ceiling", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    network.hosts.delete(A);
+    supervise(() => 0).start();
+    await settle();
+    expect(delay()).toBe(500);
+    await clock.advance(delay());
+    expect(delay()).toBe(1_000);
+  });
+
+  it("times out after 5 s, ending the request, and is back as soon as it answers", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    const release = network.hold("/v1/host");
+    supervise().start();
+    await settle();
+    await clock.advance(5_000);
+
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "timeout", failures: 1 });
+    expect(network.inFlight).toBe(0);
+    release();
+    await clock.advance(delay());
+    expect(view().link).toMatchObject({ state: "reachable", failures: 0 });
+    expect(view().avatar.freshness).toBe("current");
+  });
+
+  it("says when the address redirects, never following it, and waits for the user", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    network.fail("/v1/host", "redirected");
+    supervise().start();
+    await settle();
+
+    expect(view().link.state).toBe("redirected");
+    expect(delay()).toBe(60_000);
+    expect(network.received.map((request) => request.origin)).toEqual([A]);
+  });
+
+  it("says when the Host answers that it is shutting down", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    network.fail("/v1/host", { status: 503, code: "host_stopping" });
+    supervise().start();
+    await settle();
+
+    expect(view().link.state).toBe("stopping");
+    expect(delay()).toBe(1_000);
+  });
+});
+
+describe("what changes the Host supervised", () => {
+  it("ends the requests of the Host it leaves, and never sends a Host another's token", async () => {
+    const a = await pairedHost(A, HOST_A, TOKEN_A);
+    const b = await pairedHost(B, HOST_B, TOKEN_B);
+    await registry.select(a.entry.id);
+    const release = network.hold("/v1/host/status");
+    supervise().start();
+    await settle();
+
+    await registry.select(b.entry.id);
+    await settle();
+    expect(network.aborted).toBeGreaterThan(0); // Host A's read was ended when B was chosen.
+    release();
+    await settle();
+
+    expect(view().entryId).toBe(b.entry.id);
+    expect(network.authenticated(A).every((request) => request.token === TOKEN_A)).toBe(true);
+    expect(network.authenticated(B).every((request) => request.token === TOKEN_B)).toBe(true);
+    expect(network.authenticated(B).length).toBeGreaterThan(0);
+  });
+
+  it("drops an answer of the Host it left that arrives anyway, late", async () => {
+    const a = await pairedHost(A, HOST_A, TOKEN_A);
+    const b = await pairedHost(B, HOST_B, TOKEN_B);
+    a.host.avatar = { ...a.host.avatar, state: "running" };
+    network.honoursAborts = false;
+    await registry.select(a.entry.id);
+    const release = network.hold("/v1/host/status");
+    supervise().start();
+    await settle();
+    await registry.select(b.entry.id);
+    await settle();
+    expect(value<{ hostId: string }>(view().host).hostId).toBe(HOST_B);
+
+    release(); // Host A's status arrives now, while Host B is supervised.
+    await settle();
+
+    expect(view().entryId).toBe(b.entry.id);
+    expect(value<{ hostId: string }>(view().host).hostId).toBe(HOST_B);
+    expect(view().avatar).toMatchObject({ value: { state: "stopped" } });
+    expect(value(view().identity)).toMatchObject({ observedHostId: HOST_B });
+  });
+
+  it("pauses in the background, ending its requests and timer, and checks at once on return", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const release = network.hold("/v1/host");
+    await clock.advance(delay());
+    activity.set(false);
+    await settle();
+
+    expect(view().supervision).toBe("paused");
+    expect(view().avatar.freshness).toBe("last_seen");
+    expect(network.inFlight).toBe(0);
+    expect(clock.pending).toBe(0);
+    release();
+    await clock.advance(10 * 60_000);
+    const asked = network.received.length;
+    expect(network.count("/v1/host")).toBe(2); // Nothing while in the background.
+
+    activity.set(true);
+    await settle();
+    expect(network.received.length).toBeGreaterThan(asked);
+    expect(view()).toMatchObject({ supervision: "active", avatar: { freshness: "current" } });
+  });
+
+  it("leaves no request or timer behind after rapid switching, pausing and stopping", async () => {
+    const a = await pairedHost(A, HOST_A, TOKEN_A);
+    const b = await pairedHost(B, HOST_B, TOKEN_B);
+    await registry.select(a.entry.id);
+    supervise().start();
+    for (let round = 0; round < 10; round += 1) {
+      activity.set(round % 2 === 0);
+      await registry.select(round % 3 === 0 ? b.entry.id : a.entry.id);
+      if (round % 4 === 0) {
+        supervisor.stop();
+        supervisor.start();
+      }
+    }
+    activity.set(true);
+    await settle();
+    expect(network.inFlight).toBe(0);
+    expect(clock.pending).toBe(1); // Only the next check's.
+
+    supervisor.stop();
+    await settle();
+    expect(clock.pending).toBe(0);
+    expect(network.inFlight).toBe(0);
+    expect(activity.listeners).toBe(0);
+    const asked = network.received.length;
+    await clock.advance(10 * 60_000);
+    expect(network.received.length).toBe(asked);
+  });
+
+  it("stops nothing on the Host, and never replays a change: every request is a read", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    network.hosts.delete(A);
+    await clock.advance(10_000);
+    network.hosts.set(A, host);
+    await clock.advance(60_000);
+    supervisor.stop();
+
+    expect(network.received.length).toBeGreaterThan(4);
+    expect(network.received.every((request) => request.method === "GET")).toBe(true);
+  });
+});
+
+describe("the token", () => {
+  it("is withheld from another Host identity at the recorded address", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const sent = network.authenticated().length;
+    host.hostId = HOST_B;
+    await clock.advance(delay());
+
+    expect(value(view().identity)).toMatchObject({ state: "changed", recordedHostId: HOST_A, observedHostId: HOST_B });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "identity" });
+    expect(view().avatar.freshness).toBe("last_seen");
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+  });
+
+  it("is sent nothing more once another Host answers the read that follows the identity check", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const release = network.hold("/v1/host/status");
+    await clock.advance(delay()); // Identity checked; the status read waits.
+    host.hostId = HOST_B; // Another Host answers it.
+    release();
+    await settle();
+
+    expect(value(view().identity)).toMatchObject({ state: "changed", observedHostId: HOST_B });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "identity" });
+    expect(view().avatar.freshness).toBe("last_seen");
+    const sent = network.authenticated().length;
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+  });
+
+  it("is not sent to a new address until the user confirms the Host there, whatever it claims", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    network.hosts.set(B, host); // The same Host, or one claiming its public host_id.
+    await registry.changeAddress(entry.id, B);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().identity)).toMatchObject({ state: "moved", observedHostId: HOST_A });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "identity" });
+    expect(network.authenticated()).toEqual([]);
+  });
+
+  it("is not sent over plain HTTP to another machine, whose answer proves nothing", async () => {
+    const { entry } = await pairedHost("http://192.0.2.10:8091", HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().transport)).toBe("untrusted");
+    expect(value(view().identity)).toMatchObject({ state: "unverified", recordedHostId: HOST_A, observedHostId: null });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "transport" });
+    expect(network.authenticated()).toEqual([]);
+  });
+
+  it("is sent over a certificate the system trusts", async () => {
+    const { entry } = await pairedHost("https://host.example", HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().transport)).toBe("system_trusted");
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+  });
+
+  it("is not sent to a Host of another API version", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    host.api = 2;
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().compatibility)).toMatchObject({ state: "incompatible", api: 2, where: "identity" });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "compatibility" });
+    expect(network.authenticated()).toEqual([]);
+  });
+
+  it("that cannot be read is a storage problem: not unpaired, and no other token is sent", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    secrets.faults.fail("get", 100);
+    supervise().start();
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "storage_failed", storage: "read_failed" });
+    expect(network.authenticated()).toEqual([]);
+  });
+
+  it("refused (401) stops every authenticated read, and only the refused token is removed", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    host.accepted.clear(); // Revoked on the Host.
+    await clock.advance(delay());
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "rejected", cleanup: "cleared" });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+    const sent = network.authenticated().length;
+    await clock.advance(10 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+    expect(network.count("/v1/host")).toBeGreaterThan(3); // Still watched, without a token.
+    expect(value(view().authorization)).toMatchObject({ state: "rejected" });
+  });
+
+  it("refused, and not removable, is still never sent again", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    host.accepted.clear();
+    secrets.faults.fail("delete", 100);
+    await clock.advance(delay());
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "rejected", cleanup: "unchanged" });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("held");
+    const sent = network.authenticated().length;
+    supervisor.refresh(); // Even when the user asks again.
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+  });
+
+  it("stored while a refusal is on its way is kept, and used", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    const release = network.hold("/v1/host/status");
+    supervise().start();
+    await settle();
+    host.accepted.clear();
+    host.accepted.add(TOKEN_B);
+    await registry.storeToken(entry.id, {
+      token: new DeviceToken(TOKEN_B),
+      deviceId: "device-2",
+      scopes: ["manage"],
+      hostId: HOST_A,
+      persistence: "session",
+    });
+    release(); // The answer to the old token's read, late.
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect((await registry.token(entry.id))?.reveal()).toBe(TOKEN_B);
+  });
+
+  it("lacking the scope (403) is kept: insufficient, no new pairing, no retry until asked", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    host.accepted.delete(TOKEN_A);
+    host.limited.add(TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "insufficient", scopes: ["manage"] });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("held");
+    const sent = network.authenticated().length;
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+    supervisor.refresh();
+    await settle();
+    expect(network.authenticated().length).toBeGreaterThan(sent);
+  });
+});
+
+describe("the Host's facts", () => {
+  it("are read again when the same Host restarted, which is not an identity change", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const configsRead = network.count("/v1/configs");
+    host.startedAt = "2026-12-01T00:05:00Z";
+    host.configs = { ...host.configs, default_bundle: "demo", bundles: [{ name: "demo", revision: "r1" }] };
+    await clock.advance(delay());
+    await settle();
+
+    expect(view().restarts.count).toBe(1);
+    expect(value(view().identity)).toMatchObject({ state: "matches" });
+    expect(network.count("/v1/configs")).toBeGreaterThan(configsRead);
+    expect(view().configs).toMatchObject({ freshness: "current", value: { default_bundle: "demo" } });
+  });
+
+  it("that are no API v1 answer stop the reads: incompatible, at the status", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    network.fail("/v1/host/status", { status: 200, body: { host_id: HOST_A } });
+    supervise().start();
+    await settle();
+
+    expect(value(view().compatibility)).toMatchObject({ state: "incompatible", where: "status" });
+    const sent = network.authenticated().length;
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+  });
+});
+
+describe("useConnection", () => {
+  it("renders the connection again as it changes, with the configuration as facts", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise();
+    const { result } = await renderHook(() => useConnection(supervisor));
+    expect(result.current).toMatchObject({ supervision: "stopped", configuration: { freshness: "unknown" } });
+
+    await act(async () => {
+      supervisor.start();
+      await settle();
+    });
+    expect(result.current.authorization).toMatchObject({ value: { state: "authorized" } });
+    expect(result.current.configuration).toMatchObject({ freshness: "current", bundleCount: 0 });
+    await act(async () => supervisor.stop());
+  });
+});
+
+describe("the configuration, as facts", () => {
+  const run = {
+    id: "run-1",
+    target: "/srv/avatar.yaml",
+    override_keys: [],
+    source: { bundle: null, file: "/srv/avatar.yaml", default: false },
+    avatar_id: "demo",
+    files: {},
+    state: "running" as const,
+    phase: "ready",
+    stop_requested: false,
+    failure: null,
+    requested_at: "2026-12-01T00:00:00Z",
+    ready_at: "2026-12-01T00:00:05Z",
+    ended_at: null,
+  };
+  const avatar = (state: "running" | "stopped" | "failed", more = {}) => ({
+    freshness: "current" as const,
+    at: 0,
+    value: { state, run: { ...run, state, ...more }, operation: null, status: null, restart_required: false, changed_files: [] },
+  });
+  const configs = (defaultBundle: string | null, bundles: string[]) => ({
+    freshness: "current" as const,
+    at: 0,
+    value: { default_bundle: defaultBundle, settings_problem: null, bundles: bundles.map((name) => ({ name, revision: "r" })), profiles: [] },
+  });
+
+  it("show a run from a file without a default bundle as such, never as unconfigured", () => {
+    const facts = configurationOf({ avatar: avatar("running"), configs: configs(null, []) });
+    expect(facts).toMatchObject({
+      avatarState: "running",
+      source: { file: "/srv/avatar.yaml", bundle: null },
+      bundleCount: 0,
+      defaultBundle: { set: false, name: null },
+    });
+    expect(Object.keys(facts)).not.toContain("configured");
+  });
+
+  it("show a stopped Avatar's default bundle as saved, not as valid", () => {
+    const facts = configurationOf({ avatar: avatar("stopped"), configs: configs("demo", ["demo"]) });
+    expect(facts).toMatchObject({ avatarState: "stopped", bundleCount: 1, defaultBundle: { set: true, name: "demo" } });
+  });
+
+  it("show the last failure and the restart a saved file needs", () => {
+    const failure = { stage: "select application configuration", code: "configuration", message: "No such bundle" };
+    const failed = configurationOf({ avatar: avatar("failed", { failure }), configs: configs(null, []) });
+    expect(failed.lastFailure).toMatchObject(failure);
+    const running = avatar("running");
+    const restart = configurationOf({ avatar: { ...running, value: { ...running.value, restart_required: true } }, configs: configs(null, []) });
+    expect(restart.restartRequired).toBe(true);
+  });
+
+  it("keep what was never read unknown, and what was read before as last seen", () => {
+    expect(configurationOf({ avatar: { freshness: "unknown" }, configs: { freshness: "unknown" } })).toMatchObject({
+      freshness: "unknown",
+      bundleCount: null,
+      defaultBundle: null,
+      restartRequired: null,
+    });
+    const seen = configurationOf({ avatar: { ...avatar("running"), freshness: "last_seen" }, configs: configs(null, []) });
+    expect(seen.freshness).toBe("last_seen");
+  });
+});

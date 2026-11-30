@@ -1,9 +1,9 @@
 # AlphaAvatar App
 
 连接并管理 AlphaAvatar Host 的客户端，用同一套 TypeScript + React Native（Expo）代码覆盖 Web 和
-iOS。目前仍在开发中：已有 App 的基础框架、Host 管理 API 的客户端，以及已保存的 Host 列表和 App
-为它们保存的秘密；入口页面只显示 App 的版本，连接 Host、配对和状态页面在后续步骤中加入。尚未发布
-可安装的 App。
+iOS。目前仍在开发中：已有 App 的基础框架、Host 管理 API 的客户端、已保存的 Host 列表和 App 为它们
+保存的秘密，以及对所选 Host 的连接监督；入口页面只显示 App 的版本，配对和状态页面在后续步骤中加入。
+尚未发布可安装的 App。
 
 ## 📦 包结构
 
@@ -17,9 +17,9 @@ avatar-app/
 │   ├── features/        # 页面及其视图逻辑，不做 I/O
 │   ├── protocol/        # Host 管理 API v1：类型、应答校验、错误
 │   ├── clients/         # 管理面客户端，以及它不外泄的设备令牌和设备密钥
-│   ├── services/        # 已保存的 Host（HostRegistry）：记录、秘密、忘记
-│   ├── state/           # 页面读取的状态：已保存的 Host，各条状态分开
-│   └── platform/        # 平台边界：HTTP（fetch）、存储、随机 ID、App 自身的信息
+│   ├── services/        # 已保存的 Host（HostRegistry）；连接监督
+│   ├── state/           # 页面读取的状态：已保存的 Host、连接，各条状态分开
+│   └── platform/        # 平台边界：HTTP、存储、时钟、前后台、App 自身的信息
 └── tests/
     ├── unit/、ui/       # 不联网，也不启动 Host
     ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
@@ -53,7 +53,19 @@ App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内�
 
 修改 Host 的地址后，它的令牌会被扣留，直到在新地址上确认是同一个 Host 身份。忘记 Host 只从这台设备上删除它的记录和秘密：在 Host 上吊销之前，这台设备仍处于已配对状态，Avatar 也继续运行。
 
-`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：在临时应用目录中执行
+## 与所选 Host 的连接
+
+连接监督跟随列表中选中的 Host。每次检查先在不带令牌的情况下询问是谁在应答，再带上令牌读取 Host 的状态和配置：
+
+1. 地址是否可达，传输是否可信：系统或浏览器信任的 HTTPS，或者只在本机上的明文 HTTP。
+2. 是否是记录中的 Host（`host_id` 是公开的标识，比对一致也不显示为"已验证"），是否使用本 App 的 API 版本。
+3. 只有这时才读取并发送设备令牌。
+
+App 分别显示以上各项，以及 Avatar 的状态和作为事实的配置情况（运行中配置的来源、bundle、默认 bundle、最近一次失败、是否需要重启）。从未读取的保持未知；连接断开前读取的标为"上次看到"。
+
+401 会停止需要鉴权的读取，并删除被拒绝的令牌；403 表示令牌缺少相应的权限，令牌保留。地址上换成了别的 Host、Host 尚未在当前地址上得到确认、或者经明文 HTTP 连接另一台机器时，令牌一律扣留。没有变化时检查逐渐放缓，Host 不应答时按退避重试，App 在后台时暂停。App 只读取：重连不会重发启动、停止或保存，断开连接也不会停止 Host 上的任何东西。iOS 上的 Host 调用要等 App 的原生传输层。
+
+`pnpm test:integration` 让管理面客户端和连接监督对着真实的 Host 运行：在临时应用目录中执行
 `alphaavatar host start`，使用仓库的 `.venv`（或 `ALPHAAVATAR_BIN` 指定的命令）。它不需要
 Avatar 配置、模型或付费服务。设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 时，会重新记录 Host 的应答，
 供契约测试使用。

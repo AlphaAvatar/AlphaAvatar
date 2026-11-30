@@ -26,7 +26,7 @@ function scripted(answer: (request: HttpRequest) => { status: number; body: unkn
       const reply = answer(request);
       if (reply instanceof Error) throw reply;
       const text = typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
-      return { status: reply.status, text };
+      return { status: reply.status, text, tls: null };
     },
   };
   return { transport, sent };

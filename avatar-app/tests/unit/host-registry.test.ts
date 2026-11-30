@@ -616,6 +616,17 @@ describe("storage that fails", () => {
     expect(reloaded.snapshot().hosts).toEqual([]);
   });
 
+  it("clears only the token that was refused, never one stored since", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    await hosts.storeToken(host.id, token(TOKEN_B, HOST_A));
+
+    const kept = await hosts.clearToken(host.id, new DeviceToken(TOKEN_A));
+    expect(kept.token.state).toBe("held");
+    expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_B);
+    expect((await hosts.clearToken(host.id, new DeviceToken(TOKEN_B))).token.state).toBe("none");
+  });
+
   it("says a cleared token is gone even when its record could not follow", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);

@@ -109,7 +109,9 @@ export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
 
         // The body is part of the answer: it is read under the same deadline and cancellation.
         const text = await untilAborted(response.text(), controller.signal);
-        return { status: response.status, text };
+        // fetch answers over HTTPS only when the browser (or Node) validated the certificate.
+        const tls = request.url.toLowerCase().startsWith("https:") ? "system" : null;
+        return { status: response.status, text, tls };
       } catch (error) {
         if (error instanceof TransportError) throw error;
         if (timedOut) {

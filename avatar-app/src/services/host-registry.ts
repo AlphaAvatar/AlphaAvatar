@@ -973,11 +973,19 @@ export class HostRegistry {
     });
   }
 
-  /** Drop the device token, when the Host no longer accepts it (a 401), say. */
-  clearToken(id: string): Promise<HostEntry> {
+  /**
+   * Drop the device token, when the Host no longer accepts it (a 401), say. Given `rejected`,
+   * only if the token held is still that one: one stored since (a new pairing) is kept, and
+   * the entry returned still holds it.
+   */
+  clearToken(id: string, rejected?: DeviceToken): Promise<HostEntry> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
       if (record.credential === null) return this.#entry(record);
+      if (rejected !== undefined) {
+        const held = await this.#tokenSecret(record);
+        if (held !== null && held.token !== rejected.reveal()) return this.#entry(record);
+      }
 
       const { left, error } = await this.#remove(tokenName(id, record.credential.secret));
       this.#hold(id, { token: left });

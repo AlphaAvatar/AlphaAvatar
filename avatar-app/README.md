@@ -2,9 +2,10 @@
 
 The client that connects to and manages AlphaAvatar Hosts, for the Web and iOS from one
 TypeScript + React Native (Expo) code base. It is under development: today it holds the
-App's framework, its client for the Host management API, and the list of saved Hosts with the
-secrets the App keeps for them. Its entry screen shows the App's version only; connecting to a
-Host, pairing and status pages come next. No installable App is released yet.
+App's framework, its client for the Host management API, the list of saved Hosts with the
+secrets the App keeps for them, and the supervision of the connection to the chosen Host. Its
+entry screen shows the App's version only; pairing and the status pages come next. No
+installable App is released yet.
 
 ## 📦 Package structure
 
@@ -18,9 +19,9 @@ avatar-app/
 │   ├── features/        # Screens and their view logic, no I/O
 │   ├── protocol/        # Host management API v1: types, answer validation, errors
 │   ├── clients/         # The management client, and the device token and key it keeps secret
-│   ├── services/        # The saved Hosts (HostRegistry): records, secrets, forget
-│   ├── state/           # What screens read: the saved Hosts, each axis apart
-│   └── platform/        # Platform boundaries: HTTP (fetch), storage, random IDs, App information
+│   ├── services/        # The saved Hosts (HostRegistry); the connection's supervision
+│   ├── state/           # What screens read: the saved Hosts, the connection, each axis apart
+│   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
 └── tests/
     ├── unit/, ui/       # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
@@ -61,15 +62,40 @@ and address it was given for, and kept only in the platform's secret store:
 Every change to the saved Hosts runs under one exclusive lock (Web Locks across the browser's
 tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot
 bring it back. A browser without Web Locks keeps no saved Hosts, rather than ones another tab
-could overwrite. A token is replaced together with its details, never mixed with the old ones. A failed
-change says whether it changed nothing, part of it, or an unknown amount until the next load.
+could overwrite. A token is replaced together with its details, never mixed with the old ones.
+A failed change says whether it changed nothing, part of it, or an unknown amount until the
+next load.
 
 Changing a Host's address withholds its token until the same Host identity is confirmed at
 the new one. Forgetting a Host removes its record and secrets from this device only: the device
 stays paired on the Host until revoked there, and the Avatar keeps running.
 
-`pnpm test:integration` runs the management client against a real Host: `alphaavatar host
-start` in a temporary application home, using the repository's `.venv` (or `ALPHAAVATAR_BIN`).
+## Connection to the chosen Host
+
+The connection supervisor follows the Host chosen in the list. Each check asks who answers,
+without a token, then reads the Host's status and configurations with it:
+
+1. Is the address reachable, and is its transport trusted: HTTPS the system or browser
+   trusts, or plain HTTP on this machine only.
+2. Is it the recorded Host (`host_id`, a public identifier: matching it is not shown as
+   "verified"), and does it speak this App's API version.
+3. Only then is the device token read and sent.
+
+The App shows each of these apart, with the Avatar's state and the configuration as facts (a
+running configuration's source, the bundles, the default bundle, the last failure, a needed
+restart). What was never read is unknown; what was read before the connection was lost is
+marked as last seen.
+
+A 401 stops authenticated reads and removes the refused token; a 403 means the token lacks a
+scope, and it is kept. Another Host at the address, an address the Host has not been confirmed
+at, or plain HTTP to another machine withholds the token. Checks slow down while nothing
+changes, back off when the Host does not answer, and pause while the App is in the background.
+The App only reads: reconnecting never repeats a start, stop or save, and disconnecting stops
+nothing on the Host. On iOS, Host calls wait for the App's native transport.
+
+`pnpm test:integration` runs the management client and the connection's supervision against
+real Hosts: `alphaavatar host start` in temporary application homes, using the repository's
+`.venv` (or `ALPHAAVATAR_BIN`).
 It needs no Avatar configuration, model or paid service. With
 `ALPHAAVATAR_RECORD_FIXTURES=1` it records the Host's answers again for the contract tests.
 

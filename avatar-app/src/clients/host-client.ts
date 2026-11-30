@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { TransportError, type HttpMethod, type HttpTransport } from "../platform/http";
+import { TransportError, type HttpMethod, type HttpTransport, type TlsTrust } from "../platform/http";
 import {
   API_VERSION,
   avatarViewSchema,
@@ -51,6 +51,12 @@ export interface PairingInput {
   readonly deviceName: string;
   readonly deviceKey: DeviceKey;
   readonly scopes: readonly Scope[];
+}
+
+/** What `GET /v1/host` answered, and how the TLS endpoint that answered was trusted. */
+export interface IdentityProbe {
+  readonly identity: HostIdentity;
+  readonly tls: TlsTrust | null;
 }
 
 export interface PairingProgress {
@@ -129,13 +135,13 @@ export class HostClient {
     return { baseUrl: this.baseUrl, authenticated: this.authenticated };
   }
 
-  async #call<T extends z.ZodType>(
+  async #exchange<T extends z.ZodType>(
     method: HttpMethod,
     path: string,
     schema: T,
     timeoutMs: number,
     options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
-  ): Promise<z.infer<T>> {
+  ): Promise<{ value: z.infer<T>; tls: TlsTrust | null }> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.auth) {
       if (this.#token === undefined) {
@@ -195,18 +201,38 @@ export class HostClient {
         details: issues,
       });
     }
-    return checked.data;
+    return { value: checked.data, tls: response.tls };
   }
 
-  /** `GET /v1/host`: who the Host is. Refuses a Host speaking another API version. */
-  async identity(options: CallOptions = {}): Promise<HostIdentity> {
-    const identity = await this.#call(
+  async #call<T extends z.ZodType>(
+    method: HttpMethod,
+    path: string,
+    schema: T,
+    timeoutMs: number,
+    options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
+  ): Promise<z.infer<T>> {
+    return (await this.#exchange(method, path, schema, timeoutMs, options)).value;
+  }
+
+  /**
+   * `GET /v1/host`, never with a token: who answers at the address, and how its transport was
+   * trusted. Whether its API version is this App's is the caller's to judge, so a Host of
+   * another version still says who it is.
+   */
+  async probe(options: CallOptions = {}): Promise<IdentityProbe> {
+    const { value, tls } = await this.#exchange(
       "GET",
       "/v1/host",
       hostIdentitySchema,
       this.#timeouts.identity,
       options,
     );
+    return { identity: value, tls };
+  }
+
+  /** `GET /v1/host`: who the Host is. Refuses a Host speaking another API version. */
+  async identity(options: CallOptions = {}): Promise<HostIdentity> {
+    const { identity } = await this.probe(options);
     if (identity.api !== API_VERSION) {
       throw new HostError(
         "incompatible",

@@ -67,7 +67,7 @@ Each distribution owns its runtime dependency metadata and resources.
 | `avatar-plugins/foundation/` | Context, Loop, Provider and Voice implementations. | [Plugin boundaries](avatar-plugins/README.md). |
 | `avatar-plugins/perception/` | Router, Memory, Persona, Character and Status. | [Plugin catalog](README.md#alphaavatar-plugins). |
 | `avatar-plugins/tools/` | DeepResearch, MCP and RAG. | [Plugin boundaries](avatar-plugins/README.md). |
-| `avatar-app/` | Web and iOS client (TypeScript, React Native/Expo): its framework, Host management client and saved Hosts with secure storage so far; no installable App yet. | [App README](avatar-app/README.md). |
+| `avatar-app/` | Web and iOS client (TypeScript, React Native/Expo): its framework, Host management client, saved Hosts with secure storage and connection supervision so far; no installable App yet. | [App README](avatar-app/README.md). |
 | `examples/` | Complete configuration examples and supporting examples. | [Examples README](examples/README.md). |
 | `tests/fixtures/` | Shared small samples and opt-in large-sample manifest. | `conftest.py` and the sample manifest. |
 | `packaging/linux/` | Linux package construction, installation and capability wheels. | [Setup guide](docs/cli/setup.md), [upgrade guide](docs/cli/upgrade.md), [cleanup guide](docs/cli/cleanup.md). |
