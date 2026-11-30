@@ -4,21 +4,35 @@
  * the device token and the pairing device key go only to the secret store, each bound to the
  * Host identity and address it was given for.
  *
- * Every operation runs after the one before it, so a late write cannot undo a forget, and
- * each resolves only once storage has done it: a failure rejects and leaves the registry as
- * storage has it. Nothing here calls a Host: forgetting a Host is local only (it neither
- * revokes the device on the Host nor stops its Avatar), and whether a Host answers is the
- * connection's to say (plan §13.10), not this list's.
+ * Every registry on the device, in every tab, shares what storage holds:
+ *
+ * - Each operation runs under one storage lock (Web Locks across tabs; the runtime's own lock
+ *   on iOS), and starts from what storage holds then, not from what this registry last saw: a
+ *   late operation finds a Host another registry forgot gone, and is refused.
+ * - The records carry a revision, checked before each write: a write that is not the next one
+ *   after what it read (a writer outside the lock) is refused as `conflict`.
+ * - A forgotten Host's ID stays listed as forgotten, so every registry refuses it by name.
+ * - A secret is written under a new name each time, and the record names the one in use: a
+ *   token and its device ID and scopes are switched together by one record write, and a
+ *   secret no record names is never used, and is removed at the next load.
+ *
+ * Each operation resolves only once storage has done it. A failure says what it left behind
+ * (`outcome`): nothing changed, part of it done, or unknown until the Hosts are loaded again.
+ * Nothing here calls a Host: forgetting a Host is local only (it neither revokes the device on
+ * the Host nor stops its Avatar), and whether a Host answers is the connection's to say (plan
+ * §13.10), not this list's.
  */
 import { z } from "zod";
 
 import { DeviceKey, DeviceToken, HostAddressError, normalizeHostAddress } from "../clients";
+import { runtimeLock, type StorageLock } from "../platform/storage/lock";
 import {
   StorageError,
   type KeyValueStore,
   type SecretPersistence,
   type SecretStore,
   type StorageFailure,
+  type StorageOutcome,
 } from "../platform/storage/types";
 import { scopeSchema, type Scope } from "../protocol";
 
@@ -26,6 +40,7 @@ const RECORDS = "alphaavatar.hosts";
 const TOKEN = "alphaavatar.token.";
 const PAIRING = "alphaavatar.pairing.";
 const NAME_LIMIT = 64;
+const FORGOTTEN_LIMIT = 200;
 
 const timestamp = z.string().min(1);
 
@@ -47,6 +62,8 @@ const identitySchema = z.object({
 });
 
 const credentialSchema = z.object({
+  /** Which secret holds the token: the last part of its name. */
+  secret: z.string().min(1),
   hostId: z.string().min(1),
   address: z.string(),
   deviceId: z.string(),
@@ -55,7 +72,11 @@ const credentialSchema = z.object({
   storedAt: timestamp,
 });
 
-const pairingSchema = z.object({ address: z.string(), startedAt: timestamp });
+const pairingSchema = z.object({
+  secret: z.string().min(1),
+  address: z.string(),
+  startedAt: timestamp,
+});
 
 const recordSchema = z.object({
   id: z.string().min(1),
@@ -72,12 +93,16 @@ type HostRecord = z.infer<typeof recordSchema>;
 
 const recordsSchema = z.object({
   version: z.literal(1),
+  /** Changed by every write; empty before the first. */
+  revision: z.string(),
   hosts: z.array(recordSchema),
   selected: z.string().nullable(),
+  /** The IDs of Hosts this device forgot, latest last. */
+  forgotten: z.array(z.string()),
 });
 type Records = z.infer<typeof recordsSchema>;
 
-const EMPTY: Records = { version: 1, hosts: [], selected: null };
+const EMPTY: Records = { version: 1, revision: "", hosts: [], selected: null, forgotten: [] };
 
 // Secret payloads: what each secret was given for travels with it.
 const tokenSecretSchema = z.object({
@@ -93,6 +118,16 @@ const pairingSecretSchema = z.object({
   address: z.string(),
 });
 
+/** Whether a secret is in the secret store, and how; `unknown` when it could not be read. */
+type Presence = SecretPersistence | null | "unknown";
+
+interface Held {
+  readonly token: Presence;
+  readonly pairing: Presence;
+}
+
+const NOTHING: Held = { token: null, pairing: null };
+
 /**
  * - `unconfirmed`: no Host identity has been confirmed for it.
  * - `confirmed`: confirmed at its current address.
@@ -105,8 +140,9 @@ export type IdentityState = "unconfirmed" | "confirmed" | "confirmed_elsewhere";
  * - `held`: one, usable: for the identity confirmed at the current address.
  * - `withheld`: one, kept but not used: it was given for another address or another Host
  *   identity, until the identity it was given for is confirmed at the current address.
+ * - `unknown`: the record names one, but the secret store could not say whether it is there.
  */
-export type TokenState = "none" | "held" | "withheld";
+export type TokenState = "none" | "held" | "withheld" | "unknown";
 
 /** A saved Host as the App shows it. It holds no secret. */
 export interface HostEntry {
@@ -129,7 +165,7 @@ export interface HostEntry {
     readonly scopes: readonly Scope[];
   };
   /** Whether a pairing in progress keeps its device key here (step 5). */
-  readonly pairing: boolean;
+  readonly pairing: "none" | "kept" | "unknown";
 }
 
 export interface RegistrySnapshot {
@@ -145,8 +181,8 @@ export interface RegistrySnapshot {
  * - `exists`: another saved Host has that address.
  * - `invalid`: a name or address that cannot be used.
  * - `identity_unconfirmed`: a token needs the Host identity confirmed at the current address.
- * - `storage`: storage failed; nothing was changed.
- * - `incomplete`: a forget removed the Host's secrets but could not remove its record.
+ * - `conflict`: the saved Hosts were changed elsewhere meanwhile; try again.
+ * - `storage`: storage failed; `outcome` says what was left.
  */
 export type HostRegistryFailure =
   | "not_ready"
@@ -155,16 +191,18 @@ export type HostRegistryFailure =
   | "exists"
   | "invalid"
   | "identity_unconfirmed"
-  | "storage"
-  | "incomplete";
+  | "conflict"
+  | "storage";
 
 export class HostRegistryError extends Error {
   override readonly name = "HostRegistryError";
 
+  /** `outcome`, for `storage` and `conflict`: what the failed operation left behind. */
   constructor(
     readonly kind: HostRegistryFailure,
     message: string,
     readonly storage: StorageFailure | null = null,
+    readonly outcome: StorageOutcome | null = null,
   ) {
     super(message);
   }
@@ -175,6 +213,8 @@ export interface HostRegistryOptions {
   readonly secrets: SecretStore;
   readonly newId: () => string;
   readonly now?: () => Date;
+  /** Shared by every registry over the same storage: by default, this runtime's. */
+  readonly lock?: StorageLock;
 }
 
 export interface TokenInput {
@@ -193,9 +233,48 @@ export interface PairingSecret {
   readonly requestId: string | null;
 }
 
-function storageError(error: unknown, doing: string): HostRegistryError {
-  const failure = error instanceof StorageError ? error.failure : "write_failed";
-  return new HostRegistryError("storage", `${doing} failed; nothing was changed`, failure);
+function failureOf(error: unknown, fallback: StorageFailure): StorageFailure {
+  if (error instanceof StorageError) return error.failure;
+  if (error instanceof HostRegistryError && error.storage !== null) return error.storage;
+  return fallback;
+}
+
+function outcomeOf(error: unknown): StorageOutcome {
+  if (error instanceof StorageError || error instanceof HostRegistryError) {
+    return error.outcome ?? "unchanged";
+  }
+  return "unknown";
+}
+
+function storageError(
+  error: unknown,
+  doing: string,
+  outcome: StorageOutcome,
+  fallback: StorageFailure = "write_failed",
+): HostRegistryError {
+  const left =
+    outcome === "unchanged"
+      ? "nothing was changed"
+      : "whether it was saved is unknown until the Hosts are loaded again";
+  return new HostRegistryError("storage", `${doing} failed; ${left}`, failureOf(error, fallback), outcome);
+}
+
+function tokenName(id: string, secret: string): string {
+  return `${TOKEN}${id}.${secret}`;
+}
+
+function pairingName(id: string, secret: string): string {
+  return `${PAIRING}${id}.${secret}`;
+}
+
+/** The names of the secrets the records refer to: every other one of ours is unused. */
+function namesInUse(data: Records): Set<string> {
+  const names = new Set<string>();
+  for (const host of data.hosts) {
+    if (host.credential !== null) names.add(tokenName(host.id, host.credential.secret));
+    if (host.pairing !== null) names.add(pairingName(host.id, host.pairing.secret));
+  }
+  return names;
 }
 
 function identityState(record: HostRecord): IdentityState {
@@ -203,17 +282,26 @@ function identityState(record: HostRecord): IdentityState {
   return record.identity.address === record.address ? "confirmed" : "confirmed_elsewhere";
 }
 
-function tokenState(record: HostRecord): TokenState {
+/** Whether the record's token is for the identity confirmed at its current address. */
+function usable(record: HostRecord): boolean {
   const { credential, identity } = record;
-  if (credential === null) return "none";
-  const usable =
+  return (
+    credential !== null &&
     identityState(record) === "confirmed" &&
     identity?.hostId === credential.hostId &&
-    credential.address === record.address;
-  return usable ? "held" : "withheld";
+    credential.address === record.address
+  );
 }
 
-function entry(record: HostRecord): HostEntry {
+function tokenState(record: HostRecord, presence: Presence): TokenState {
+  if (record.credential === null || presence === null) return "none";
+  if (presence === "unknown") return "unknown";
+  return usable(record) ? "held" : "withheld";
+}
+
+function entry(record: HostRecord, held: Held): HostEntry {
+  const token = tokenState(record, held.token);
+  const credential = token === "none" ? null : record.credential;
   return {
     id: record.id,
     name: record.name,
@@ -228,12 +316,17 @@ function entry(record: HostRecord): HostEntry {
     },
     transport: record.transport,
     token: {
-      state: tokenState(record),
-      persistence: record.credential?.persistence ?? null,
-      deviceId: record.credential?.deviceId ?? null,
-      scopes: record.credential?.scopes ?? [],
+      state: token,
+      persistence: held.token === "unknown" ? null : held.token,
+      deviceId: credential?.deviceId ?? null,
+      scopes: credential?.scopes ?? [],
     },
-    pairing: record.pairing !== null,
+    pairing:
+      record.pairing === null || held.pairing === null
+        ? "none"
+        : held.pairing === "unknown"
+          ? "unknown"
+          : "kept",
   };
 }
 
@@ -255,6 +348,10 @@ function checkAddress(address: string): string {
   }
 }
 
+function replace(data: Records, record: HostRecord): Records {
+  return { ...data, hosts: data.hosts.map((host) => (host.id === record.id ? record : host)) };
+}
+
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
 
 export class HostRegistry {
@@ -262,24 +359,28 @@ export class HostRegistry {
   readonly #secrets: SecretStore;
   readonly #newId: () => string;
   readonly #now: () => Date;
+  readonly #lock: StorageLock;
 
-  // What storage holds, as last read or written, and how loading went.
+  // What storage held when last read or written, which secrets were there, and how loading went.
   #data: Records = EMPTY;
+  #held = new Map<string, Held>();
   #state: RegistrySnapshot["state"] = "idle";
   #failure: StorageFailure | null = null;
-  #snapshot: RegistrySnapshot;
 
-  // Listeners, the one queue every operation runs in, and what this device forgot.
+  // The snapshot listeners read, and the listeners.
+  #snapshot: RegistrySnapshot;
+  #printed: string;
   readonly #listeners = new Set<() => void>();
-  #queue: Promise<unknown> = Promise.resolve();
-  readonly #forgotten = new Set<string>();
 
   constructor(options: HostRegistryOptions) {
     this.#records = options.records;
     this.#secrets = options.secrets;
     this.#newId = options.newId;
     this.#now = options.now ?? (() => new Date());
+    this.#lock = options.lock ?? runtimeLock(RECORDS);
+
     this.#snapshot = this.#build();
+    this.#printed = JSON.stringify(this.#snapshot);
   }
 
   /** For `useSyncExternalStore`: called after every change. */
@@ -301,51 +402,49 @@ export class HostRegistry {
     return {
       state: this.#state,
       failure: this.#failure,
-      hosts: this.#data.hosts.map(entry),
+      hosts: this.#data.hosts.map((host) => entry(host, this.#heldOf(host.id))),
       selectedId: this.#data.selected,
     };
   }
 
   #publish(): void {
-    this.#snapshot = this.#build();
+    const next = this.#build();
+    const printed = JSON.stringify(next);
+    if (printed === this.#printed) return;
+    this.#snapshot = next;
+    this.#printed = printed;
     this.#listeners.forEach((listener) => listener());
   }
 
-  #serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.#queue.then(work);
-    this.#queue = next.catch(() => undefined);
-    return next;
+  #heldOf(id: string): Held {
+    return this.#held.get(id) ?? NOTHING;
   }
 
-  #record(id: string): HostRecord {
-    if (this.#state !== "ready") {
-      throw new HostRegistryError("not_ready", "The Host list has not been loaded");
-    }
-    const found = this.#data.hosts.find((host) => host.id === id);
-    if (found !== undefined) return found;
-    if (this.#forgotten.has(id)) {
-      throw new HostRegistryError("forgotten", "This Host was forgotten on this device");
-    }
-    throw new HostRegistryError("not_found", "No such Host on this device");
+  #hold(id: string, change: Partial<Held>): void {
+    this.#held.set(id, { ...this.#heldOf(id), ...change });
+  }
+
+  #entry(record: HostRecord): HostEntry {
+    return entry(record, this.#heldOf(record.id));
   }
 
   #stamp(): string {
     return this.#now().toISOString();
   }
 
-  #replace(record: HostRecord, data: Records = this.#data): Records {
-    return { ...data, hosts: data.hosts.map((host) => (host.id === record.id ? record : host)) };
+  #find(data: Records, id: string): HostRecord {
+    const found = data.hosts.find((host) => host.id === id);
+    if (found !== undefined) return found;
+    if (data.forgotten.includes(id)) {
+      throw new HostRegistryError("forgotten", "This Host was forgotten on this device");
+    }
+    throw new HostRegistryError("not_found", "No such Host on this device");
   }
 
-  /** Write `next`, then make it the registry's: never the other way round. */
-  async #save(next: Records, doing: string): Promise<void> {
-    try {
-      await this.#records.set(RECORDS, JSON.stringify(next));
-    } catch (error) {
-      throw storageError(error, doing);
-    }
-    this.#data = next;
-    this.#publish();
+  #kept(persistence: SecretPersistence): SecretPersistence {
+    return this.#secrets.persistences.includes(persistence)
+      ? persistence
+      : this.#secrets.persistences[0]!;
   }
 
   async #readRecords(): Promise<Records> {
@@ -364,55 +463,165 @@ export class HostRegistry {
     return checked.data;
   }
 
+  async #presence(name: string): Promise<Presence> {
+    try {
+      return await this.#secrets.persistenceOf(name);
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /** Read what storage holds now, and which of the secrets named are there. */
+  async #refresh(): Promise<Records> {
+    let data: Records;
+    try {
+      data = await this.#readRecords();
+    } catch (error) {
+      throw new HostRegistryError(
+        "storage",
+        "Reading the saved Hosts failed; nothing was changed",
+        failureOf(error, "read_failed"),
+        "unchanged",
+      );
+    }
+
+    const held = new Map<string, Held>();
+    for (const host of data.hosts) {
+      held.set(host.id, {
+        token: host.credential && (await this.#presence(tokenName(host.id, host.credential.secret))),
+        pairing: host.pairing && (await this.#presence(pairingName(host.id, host.pairing.secret))),
+      });
+    }
+    this.#data = data;
+    this.#held = held;
+    this.#publish();
+    return data;
+  }
+
+  /** After a write that failed: whether it was written all the same, or not, or cannot be told. */
+  async #wasWritten(revision: string, before: string): Promise<"written" | StorageOutcome> {
+    try {
+      const stored = await this.#readRecords();
+      if (stored.revision === revision) return "written";
+      return stored.revision === before ? "unchanged" : "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /**
+   * Write `next`, made from `base`, as the records; then it is the registry's. Refused as
+   * `conflict` when storage no longer holds `base`.
+   */
+  async #commit(base: Records, next: Records, doing: string): Promise<void> {
+    const written: Records = { ...next, revision: this.#newId() };
+    let current: Records;
+    try {
+      current = await this.#readRecords();
+    } catch (error) {
+      throw storageError(error, doing, "unchanged", "read_failed");
+    }
+    if (current.revision !== base.revision) {
+      await this.#refresh().catch(() => undefined);
+      throw new HostRegistryError(
+        "conflict",
+        `${doing} was refused: the saved Hosts were changed elsewhere meanwhile; nothing was changed`,
+        null,
+        "unchanged",
+      );
+    }
+
+    try {
+      await this.#records.set(RECORDS, JSON.stringify(written));
+    } catch (error) {
+      const outcome =
+        outcomeOf(error) === "unchanged"
+          ? "unchanged"
+          : await this.#wasWritten(written.revision, base.revision);
+      if (outcome !== "written") throw storageError(error, doing, outcome);
+    }
+    this.#data = written;
+    this.#publish();
+  }
+
+  /** Remove a secret; after a failure, read back whether it is still there. */
+  async #remove(name: string): Promise<{ readonly left: Presence; readonly error: unknown }> {
+    try {
+      await this.#secrets.delete(name);
+      return { left: null, error: null };
+    } catch (error) {
+      return { left: await this.#presence(name), error };
+    }
+  }
+
+  /** Remove a secret no record names, and say whether it is gone; if not, the next load
+   * removes it. */
+  async #discard(name: string): Promise<boolean> {
+    try {
+      await this.#secrets.delete(name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** `error`, for an operation whose new secret is not used: saying so when it stays. */
+  async #unused(name: string, error: HostRegistryError): Promise<HostRegistryError> {
+    if (await this.#discard(name)) return error;
+    return new HostRegistryError(
+      error.kind,
+      `${error.message}. Its new secret could not be removed: no record names it, so it is ` +
+        "never used, and the next load removes it",
+      error.storage,
+      error.outcome,
+    );
+  }
+
+  /** Run `work` under the storage lock, from what storage holds now. */
+  #run<T>(work: (data: Records) => Promise<T>): Promise<T> {
+    return this.#lock(async () => {
+      if (this.#state !== "ready") {
+        throw new HostRegistryError("not_ready", "The Host list has not been loaded");
+      }
+      return work(await this.#refresh());
+    });
+  }
+
   // Loading
+
+  /** Remove our secrets no record names: left by a failure, or by an app installed again. */
+  async #sweep(data: Records, only?: string): Promise<void> {
+    try {
+      const inUse = namesInUse(data);
+      for (const name of await this.#secrets.names()) {
+        const prefixes = only === undefined ? [TOKEN, PAIRING] : [`${TOKEN}${only}.`, `${PAIRING}${only}.`];
+        const ours = prefixes.some((prefix) => name.startsWith(prefix));
+        if (ours && !inUse.has(name)) await this.#secrets.delete(name);
+      }
+    } catch {
+      // A secret left over stays unused: no record names it. The next load tries again.
+    }
+  }
 
   /**
    * Read the saved Hosts. A token or pairing key whose secret is gone (a browser session that
-   * ended, say) is no longer held; a secret no record refers to (left by a crash, or by an app
-   * removed and installed again) is removed.
+   * ended, say) is no longer held; a secret no record names is removed.
    */
   load(): Promise<void> {
-    return this.#serial(async () => {
+    return this.#lock(async () => {
       this.#state = "loading";
       this.#publish();
       let data: Records;
       try {
-        data = await this.#readRecords();
-        const hosts: HostRecord[] = [];
-        for (const host of data.hosts) {
-          const token = host.credential && (await this.#secrets.persistenceOf(TOKEN + host.id));
-          const pairing = host.pairing && (await this.#secrets.persistenceOf(PAIRING + host.id));
-          hosts.push({
-            ...host,
-            credential: token ? { ...host.credential!, persistence: token } : null,
-            pairing: pairing ? host.pairing : null,
-          });
-        }
-        data = { ...data, hosts };
+        data = await this.#refresh();
       } catch (error) {
         this.#state = "failed";
-        this.#failure = error instanceof StorageError ? error.failure : "read_failed";
+        this.#failure = failureOf(error, "read_failed");
         this.#publish();
-        throw new HostRegistryError("storage", "The saved Hosts could not be read", this.#failure);
+        throw new HostRegistryError("storage", "The saved Hosts could not be read", this.#failure, "unchanged");
       }
+      await this.#sweep(data);
 
-      // Housekeeping: tried again at the next load when it fails.
-      try {
-        for (const name of await this.#secrets.names()) {
-          const [prefix, field] = name.startsWith(TOKEN)
-            ? [TOKEN, "credential" as const]
-            : name.startsWith(PAIRING)
-              ? [PAIRING, "pairing" as const]
-              : [null, null];
-          if (prefix === null) continue;
-          const owner = data.hosts.find((host) => host.id === name.slice(prefix.length));
-          if (owner === undefined || owner[field] === null) await this.#secrets.delete(name);
-        }
-      } catch {
-        // A secret left over stays unused: nothing refers to it.
-      }
-
-      this.#data = data;
       this.#state = "ready";
       this.#failure = null;
       this.#publish();
@@ -423,13 +632,10 @@ export class HostRegistry {
 
   /** Save a new Host by its name and management address. */
   add(input: { readonly name: string; readonly address: string }): Promise<HostEntry> {
-    return this.#serial(async () => {
-      if (this.#state !== "ready") {
-        throw new HostRegistryError("not_ready", "The Host list has not been loaded");
-      }
+    return this.#run(async (data) => {
       const name = checkName(input.name);
       const address = checkAddress(input.address);
-      if (this.#data.hosts.some((host) => host.address === address)) {
+      if (data.hosts.some((host) => host.address === address)) {
         throw new HostRegistryError("exists", "A saved Host already has this address");
       }
 
@@ -445,16 +651,16 @@ export class HostRegistry {
         credential: null,
         pairing: null,
       };
-      await this.#save({ ...this.#data, hosts: [...this.#data.hosts, record] }, "Saving the Host");
-      return entry(record);
+      await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
+      return this.#entry(record);
     });
   }
 
   rename(id: string, name: string): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = { ...this.#record(id), name: checkName(name), updatedAt: this.#stamp() };
-      await this.#save(this.#replace(record), "Renaming the Host");
-      return entry(record);
+    return this.#run(async (data) => {
+      const record = { ...this.#find(data, id), name: checkName(name), updatedAt: this.#stamp() };
+      await this.#commit(data, replace(data, record), "Renaming the Host");
+      return this.#entry(record);
     });
   }
 
@@ -464,81 +670,94 @@ export class HostRegistry {
    * at the new one (`confirmIdentity`). Transport trust belongs to an endpoint and is cleared.
    */
   changeAddress(id: string, address: string): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
       const changed = checkAddress(address);
-      if (changed === record.address) return entry(record);
-      if (this.#data.hosts.some((host) => host.id !== id && host.address === changed)) {
+      if (changed === record.address) return this.#entry(record);
+      if (data.hosts.some((host) => host.id !== id && host.address === changed)) {
         throw new HostRegistryError("exists", "A saved Host already has this address");
       }
 
       const next = { ...record, address: changed, transport: null, updatedAt: this.#stamp() };
-      await this.#save(this.#replace(next), "Changing the Host's address");
-      return entry(next);
+      await this.#commit(data, replace(data, next), "Changing the Host's address");
+      return this.#entry(next);
     });
   }
 
   /** Choose the Host the App works with, or none. */
   select(id: string | null): Promise<void> {
-    return this.#serial(async () => {
-      if (id !== null) this.#record(id);
-      else if (this.#state !== "ready") {
-        throw new HostRegistryError("not_ready", "The Host list has not been loaded");
-      }
-      if (this.#data.selected === id) return;
-      await this.#save({ ...this.#data, selected: id }, "Choosing the Host");
+    return this.#run(async (data) => {
+      if (id !== null) this.#find(data, id);
+      if (data.selected === id) return;
+      await this.#commit(data, { ...data, selected: id }, "Choosing the Host");
     });
   }
 
   /**
    * Forget a Host on this device: its token, pairing key, identity, trust and record, and the
-   * choice of it. Its secrets go first, so a record that stays can be forgotten again. This is
-   * local: the device stays paired on the Host until revoked there, and its Avatar keeps running.
+   * choice of it. Its secrets go first, so a record that stays can be forgotten again; its ID
+   * stays listed as forgotten. This is local: the device stays paired on the Host until revoked
+   * there, and its Avatar keeps running.
    */
   forget(id: string): Promise<void> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
 
-      let kept = record;
-      try {
-        await this.#secrets.delete(TOKEN + id);
-        kept = { ...kept, credential: null };
-        await this.#secrets.delete(PAIRING + id);
-        kept = { ...kept, pairing: null };
-      } catch (error) {
-        if (kept !== record) {
-          this.#data = this.#replace(kept);
-          this.#publish();
+      const { credential, pairing } = record;
+      const secrets = [
+        { field: "token", what: "token", name: credential && tokenName(id, credential.secret) },
+        { field: "pairing", what: "pairing key", name: pairing && pairingName(id, pairing.secret) },
+      ] as const;
+      let removed: string | null = null;
+      for (const { field, what, name } of secrets) {
+        if (name === null) continue;
+        const { left, error } = await this.#remove(name);
+        this.#hold(id, field === "token" ? { token: left } : { pairing: left });
+        if (left === null) {
+          removed ??= what;
+          continue;
         }
-        const removed = kept.credential === null && record.credential !== null;
+        this.#publish();
+        const done = removed === null ? "" : ` Its ${removed} was removed.`;
+        if (left === "unknown") {
+          throw new HostRegistryError(
+            "storage",
+            `Forgetting the Host failed: whether its ${what} is still on this device is unknown.${done} It is still saved here: forget it again`,
+            failureOf(error, "write_failed"),
+            removed === null ? "unknown" : "partial",
+          );
+        }
         throw new HostRegistryError(
           "storage",
-          removed
-            ? "Forgetting the Host failed: it is still saved here, without its token"
-            : "Forgetting the Host failed: it is still saved here",
-          error instanceof StorageError ? error.failure : "write_failed",
+          `Forgetting the Host failed: its ${what} could not be removed.${done} It is still saved here${removed === null ? ", unchanged" : ""}: forget it again`,
+          failureOf(error, "write_failed"),
+          removed === null ? "unchanged" : "partial",
         );
       }
+      await this.#sweep(data, id);
 
       const next: Records = {
-        ...this.#data,
-        hosts: this.#data.hosts.filter((host) => host.id !== id),
-        selected: this.#data.selected === id ? null : this.#data.selected,
+        ...data,
+        hosts: data.hosts.filter((host) => host.id !== id),
+        selected: data.selected === id ? null : data.selected,
+        forgotten: [...data.forgotten.filter((gone) => gone !== id), id].slice(-FORGOTTEN_LIMIT),
       };
       try {
-        await this.#records.set(RECORDS, JSON.stringify(next));
+        await this.#commit(data, next, "Forgetting the Host");
       } catch (error) {
-        // Its secrets are gone; its record stays, to be forgotten again.
-        this.#data = this.#replace(kept);
         this.#publish();
+        if (removed === null || !(error instanceof HostRegistryError)) throw error;
+        const unknown = error.outcome === "unknown";
         throw new HostRegistryError(
-          "incomplete",
-          "The Host's token and keys were removed, but its record could not be: forget it again",
-          error instanceof StorageError ? error.failure : "write_failed",
+          error.kind,
+          unknown
+            ? "The Host's token and keys were removed; whether its record was too is unknown until the Hosts are loaded again"
+            : "The Host's token and keys were removed, but its record could not be: forget it again",
+          error.storage,
+          unknown ? "unknown" : "partial",
         );
       }
-      this.#forgotten.add(id);
-      this.#data = next;
+      this.#held.delete(id);
       this.#publish();
     });
   }
@@ -554,32 +773,36 @@ export class HostRegistry {
     id: string,
     identity: { readonly hostId: string; readonly fingerprint: string },
   ): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
       if (identity.hostId.length === 0) {
         throw new HostRegistryError("invalid", "A Host identity is not empty");
       }
 
       let credential = record.credential;
+      let moved: string | null = null;
       if (
         credential !== null &&
         credential.hostId === identity.hostId &&
         credential.address !== record.address
       ) {
         const secret = await this.#tokenSecret(record);
-        if (secret === null) {
+        if (secret === null || secret.hostId !== credential.hostId) {
           credential = null;
         } else {
+          const generation = this.#newId();
+          moved = tokenName(id, generation);
           try {
             await this.#secrets.set(
-              TOKEN + id,
+              moved,
               JSON.stringify({ ...secret, address: record.address }),
               credential.persistence,
             );
           } catch (error) {
-            throw storageError(error, "Moving the token to the Host's new address");
+            const failed = storageError(error, "Moving the token to the Host's new address", "unchanged");
+            throw await this.#unused(moved, failed);
           }
-          credential = { ...credential, address: record.address };
+          credential = { ...credential, secret: generation, address: record.address };
         }
       }
 
@@ -589,8 +812,20 @@ export class HostRegistry {
         credential,
         updatedAt: this.#stamp(),
       };
-      await this.#save(this.#replace(next), "Saving the Host's identity");
-      return entry(next);
+      try {
+        await this.#commit(data, replace(data, next), "Saving the Host's identity");
+      } catch (error) {
+        if (moved === null || outcomeOf(error) === "unknown") throw error;
+        if (!(error instanceof HostRegistryError)) throw error;
+        throw await this.#unused(moved, error);
+      }
+      if (record.credential !== null && credential?.secret !== record.credential.secret) {
+        await this.#discard(tokenName(id, record.credential.secret));
+      }
+      if (moved !== null) this.#hold(id, { token: credential!.persistence });
+      else if (credential === null) this.#hold(id, { token: null });
+      this.#publish();
+      return this.#entry(next);
     });
   }
 
@@ -599,8 +834,8 @@ export class HostRegistry {
     id: string,
     trust: { readonly kind: TransportTrust["kind"]; readonly spki: string | null } | null,
   ): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
       if (trust !== null) {
         if ((trust.kind === "pinned") !== (trust.spki !== null && trust.spki.length > 0)) {
           throw new HostRegistryError("invalid", "A pinned endpoint, and only one, has a key");
@@ -615,19 +850,20 @@ export class HostRegistry {
         transport: trust === null ? null : { ...trust, confirmedAt: this.#stamp() },
         updatedAt: this.#stamp(),
       };
-      await this.#save(this.#replace(next), "Saving the Host's transport trust");
-      return entry(next);
+      await this.#commit(data, replace(data, next), "Saving the Host's transport trust");
+      return this.#entry(next);
     });
   }
 
   // Secrets
 
   async #tokenSecret(record: HostRecord): Promise<z.infer<typeof tokenSecretSchema> | null> {
+    if (record.credential === null) return null;
     let text: string | null;
     try {
-      text = await this.#secrets.get(TOKEN + record.id);
+      text = await this.#secrets.get(tokenName(record.id, record.credential.secret));
     } catch (error) {
-      throw storageError(error, "Reading the Host's token");
+      throw storageError(error, "Reading the Host's token", "unchanged", "read_failed");
     }
     if (text === null) return null;
     try {
@@ -641,10 +877,14 @@ export class HostRegistry {
   /**
    * Keep the device token a Host gave this device. Only for the identity confirmed at the
    * Host's current address: a token is never saved for an address it was not given for.
+   *
+   * The token goes to a new secret, which one record write then names with its device ID and
+   * scopes; only after that is the token it replaced removed. Until then, the token it had and
+   * its details stay in use together: a failure never leaves a mix of the two.
    */
   storeToken(id: string, input: TokenInput): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
       if (identityState(record) !== "confirmed" || record.identity?.hostId !== input.hostId) {
         throw new HostRegistryError(
           "identity_unconfirmed",
@@ -652,9 +892,9 @@ export class HostRegistry {
         );
       }
 
-      const persistence = this.#secrets.persistences.includes(input.persistence)
-        ? input.persistence
-        : this.#secrets.persistences[0]!;
+      const persistence = this.#kept(input.persistence);
+      const generation = this.#newId();
+      const name = tokenName(id, generation);
       const payload = {
         version: 1,
         token: input.token.reveal(),
@@ -662,14 +902,15 @@ export class HostRegistry {
         address: record.address,
       };
       try {
-        await this.#secrets.set(TOKEN + id, JSON.stringify(payload), persistence);
+        await this.#secrets.set(name, JSON.stringify(payload), persistence);
       } catch (error) {
-        throw storageError(error, "Saving the Host's token");
+        throw await this.#unused(name, storageError(error, "Saving the Host's token", "unchanged"));
       }
 
       const next: HostRecord = {
         ...record,
         credential: {
+          secret: generation,
           hostId: input.hostId,
           address: record.address,
           deviceId: input.deviceId,
@@ -680,33 +921,36 @@ export class HostRegistry {
         updatedAt: this.#stamp(),
       };
       try {
-        await this.#save(this.#replace(next), "Saving the Host's token");
+        await this.#commit(data, replace(data, next), "Saving the Host's token");
       } catch (error) {
-        // The record does not name it: the token is not kept. One it replaced is gone too.
-        await this.#secrets.delete(TOKEN + id).catch(() => undefined);
-        if (record.credential === null) throw error;
-        this.#data = this.#replace({ ...record, credential: null });
-        this.#publish();
+        if (!(error instanceof HostRegistryError)) throw error;
+        // Unless the record may name it after all, the new token is never used: take it back.
+        if (error.outcome !== "unknown") throw await this.#unused(name, error);
         throw new HostRegistryError(
-          "storage",
-          "Saving the Host's token failed; the token it replaced was removed as well",
-          error instanceof HostRegistryError ? error.storage : "write_failed",
+          error.kind,
+          "Saving the Host's token failed; until the Hosts are loaded again it is unknown whether " +
+            "the new token or the one it had is kept, each with its own details",
+          error.storage,
+          "unknown",
         );
       }
-      return entry(next);
+      if (record.credential !== null) await this.#discard(tokenName(id, record.credential.secret));
+      this.#hold(id, { token: persistence });
+      this.#publish();
+      return this.#entry(next);
     });
   }
 
   /** The Host's device token, when it is held for its current address and identity. */
   token(id: string): Promise<DeviceToken | null> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
-      if (tokenState(record) !== "held") return null;
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      if (!usable(record) || this.#heldOf(id).token === null) return null;
 
       const secret = await this.#tokenSecret(record);
       if (secret === null) {
         // Gone from the secret store: no longer held.
-        this.#data = this.#replace({ ...record, credential: null });
+        this.#hold(id, { token: null });
         this.#publish();
         return null;
       }
@@ -717,37 +961,41 @@ export class HostRegistry {
 
   /** Drop the device token, when the Host no longer accepts it (a 401), say. */
   clearToken(id: string): Promise<HostEntry> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
-      try {
-        await this.#secrets.delete(TOKEN + id);
-      } catch (error) {
-        throw storageError(error, "Removing the Host's token");
-      }
-      // The secret is gone, whether or not the record follows: show that.
-      const next = { ...record, credential: null, updatedAt: this.#stamp() };
-      this.#data = this.#replace(next);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      if (record.credential === null) return this.#entry(record);
+
+      const { left, error } = await this.#remove(tokenName(id, record.credential.secret));
+      this.#hold(id, { token: left });
       this.#publish();
+      if (left !== null) {
+        throw storageError(error, "Removing the Host's token", left === "unknown" ? "unknown" : "unchanged");
+      }
+
+      const next = { ...record, credential: null, updatedAt: this.#stamp() };
       try {
-        await this.#records.set(RECORDS, JSON.stringify(this.#data));
+        await this.#commit(data, replace(data, next), "Removing the Host's token");
       } catch (error) {
+        if (!(error instanceof HostRegistryError)) throw error;
         throw new HostRegistryError(
-          "incomplete",
-          "The token was removed; its record could not be updated, which the next load does",
-          error instanceof StorageError ? error.failure : "write_failed",
+          error.kind,
+          "The token was removed, but updating the Host's record failed: it may still name " +
+            "the token, which is gone, so it shows none",
+          error.storage,
+          "partial",
         );
       }
-      return entry(next);
+      return this.#entry(next);
     });
   }
 
   /** Keep the key a pairing in progress was made with, for the Host's current address. */
   storePairing(id: string, pairing: PairingSecret, persistence: SecretPersistence): Promise<void> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
-      const kept = this.#secrets.persistences.includes(persistence)
-        ? persistence
-        : this.#secrets.persistences[0]!;
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      const kept = this.#kept(persistence);
+      const generation = this.#newId();
+      const name = pairingName(id, generation);
       const payload = {
         version: 1,
         deviceKey: pairing.deviceKey.reveal(),
@@ -755,32 +1003,38 @@ export class HostRegistry {
         address: record.address,
       };
       try {
-        await this.#secrets.set(PAIRING + id, JSON.stringify(payload), kept);
+        await this.#secrets.set(name, JSON.stringify(payload), kept);
       } catch (error) {
-        throw storageError(error, "Saving the pairing key");
+        throw await this.#unused(name, storageError(error, "Saving the pairing key", "unchanged"));
       }
 
-      const next = { ...record, pairing: { address: record.address, startedAt: this.#stamp() } };
+      const next = {
+        ...record,
+        pairing: { secret: generation, address: record.address, startedAt: this.#stamp() },
+      };
       try {
-        await this.#save(this.#replace(next), "Saving the pairing key");
+        await this.#commit(data, replace(data, next), "Saving the pairing key");
       } catch (error) {
-        await this.#secrets.delete(PAIRING + id).catch(() => undefined);
-        throw error;
+        if (!(error instanceof HostRegistryError) || error.outcome === "unknown") throw error;
+        throw await this.#unused(name, error);
       }
+      if (record.pairing !== null) await this.#discard(pairingName(id, record.pairing.secret));
+      this.#hold(id, { pairing: kept });
+      this.#publish();
     });
   }
 
   /** The pairing in progress for the Host's current address, if one is kept. */
   pairing(id: string): Promise<PairingSecret | null> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
       if (record.pairing === null || record.pairing.address !== record.address) return null;
 
       let text: string | null;
       try {
-        text = await this.#secrets.get(PAIRING + id);
+        text = await this.#secrets.get(pairingName(id, record.pairing.secret));
       } catch (error) {
-        throw storageError(error, "Reading the pairing key");
+        throw storageError(error, "Reading the pairing key", "unchanged", "read_failed");
       }
       if (text === null) return null;
       try {
@@ -797,14 +1051,28 @@ export class HostRegistry {
   }
 
   clearPairing(id: string): Promise<void> {
-    return this.#serial(async () => {
-      const record = this.#record(id);
-      try {
-        await this.#secrets.delete(PAIRING + id);
-      } catch (error) {
-        throw storageError(error, "Removing the pairing key");
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      if (record.pairing === null) return;
+
+      const { left, error } = await this.#remove(pairingName(id, record.pairing.secret));
+      this.#hold(id, { pairing: left });
+      this.#publish();
+      if (left !== null) {
+        throw storageError(error, "Removing the pairing key", left === "unknown" ? "unknown" : "unchanged");
       }
-      await this.#save(this.#replace({ ...record, pairing: null }), "Removing the pairing key");
+      try {
+        await this.#commit(data, replace(data, { ...record, pairing: null }), "Removing the pairing key");
+      } catch (error) {
+        if (!(error instanceof HostRegistryError)) throw error;
+        throw new HostRegistryError(
+          error.kind,
+          "The pairing key was removed, but updating the Host's record failed: it may still " +
+            "name the key, which is gone, so it shows none",
+          error.storage,
+          "partial",
+        );
+      }
     });
   }
 }

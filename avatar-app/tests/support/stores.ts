@@ -1,24 +1,36 @@
 /**
  * In-memory stores for registry tests, with synthetic data only. Each can fail its next
- * operation of a kind, or hold a write until the test lets it go, to test failures and
- * interleavings; each exposes what it holds, to check what was written where.
+ * operations of a kind (having done them or not, saying so or not), or hold one until the
+ * test lets it go, to test failures and interleavings; each exposes what it holds, to check
+ * what was written where. Two registries over the same stores are two tabs of one browser.
  */
 import {
   StorageError,
   type KeyValueStore,
   type SecretPersistence,
   type SecretStore,
+  type StorageOutcome,
 } from "../../src/platform/storage/types";
 
 type Operation = "get" | "set" | "delete" | "names" | "persistenceOf";
 
+interface Fault {
+  /** Whether the operation was done before it failed. */
+  readonly done: boolean;
+  /** What the failure says it left. */
+  readonly outcome: StorageOutcome;
+}
+
 class Faults {
-  readonly #failing = new Map<Operation, number>();
+  readonly #failing = new Map<Operation, (Fault | null)[]>();
   readonly #holding = new Map<Operation, Promise<void>[]>();
 
-  /** The next `times` calls of `operation` fail. */
-  fail(operation: Operation, times = 1): void {
-    this.#failing.set(operation, times);
+  /** After `skip` calls of `operation` that pass, the next `times` fail: by default undone,
+   * and saying so. */
+  fail(operation: Operation, times = 1, { skip = 0, ...fault }: Partial<Fault> & { skip?: number } = {}): void {
+    const made: Fault = { done: false, outcome: "unchanged", ...fault };
+    const planned = [...Array<null>(skip).fill(null), ...Array<Fault>(times).fill(made)];
+    this.#failing.set(operation, [...(this.#failing.get(operation) ?? []), ...planned]);
   }
 
   /** The next call of `operation` waits until the returned function is called. */
@@ -29,15 +41,17 @@ class Faults {
     return release;
   }
 
-  async check(operation: Operation): Promise<void> {
+  /** Run `work` as `operation`, with the fault planned for it. */
+  async run<T>(operation: Operation, work: () => T): Promise<T> {
     const held = this.#holding.get(operation)?.shift();
     if (held !== undefined) await held;
-    const left = this.#failing.get(operation) ?? 0;
-    if (left > 0) {
-      this.#failing.set(operation, left - 1);
-      const failure = operation === "get" || operation === "names" ? "read_failed" : "write_failed";
-      throw new StorageError(failure, `Synthetic ${operation} failure`);
-    }
+    const fault = this.#failing.get(operation)?.shift();
+    if (fault === undefined || fault === null) return work();
+    if (fault.done) work();
+    const failure = operation === "get" || operation === "names" || operation === "persistenceOf"
+      ? "read_failed"
+      : "write_failed";
+    throw new StorageError(failure, `Synthetic ${operation} failure`, fault.outcome);
   }
 }
 
@@ -45,19 +59,16 @@ export class MemoryRecords implements KeyValueStore {
   readonly values = new Map<string, string>();
   readonly faults = new Faults();
 
-  async get(key: string) {
-    await this.faults.check("get");
-    return this.values.get(key) ?? null;
+  get(key: string) {
+    return this.faults.run("get", () => this.values.get(key) ?? null);
   }
 
   async set(key: string, value: string) {
-    await this.faults.check("set");
-    this.values.set(key, value);
+    await this.faults.run("set", () => void this.values.set(key, value));
   }
 
   async delete(key: string) {
-    await this.faults.check("delete");
-    this.values.delete(key);
+    await this.faults.run("delete", () => void this.values.delete(key));
   }
 }
 
@@ -67,29 +78,30 @@ export class MemorySecrets implements SecretStore {
 
   constructor(readonly persistences: readonly SecretPersistence[] = ["session", "remembered"]) {}
 
-  async get(name: string) {
-    await this.faults.check("get");
-    return this.values.get(name)?.value ?? null;
+  get(name: string) {
+    return this.faults.run("get", () => this.values.get(name)?.value ?? null);
   }
 
-  async persistenceOf(name: string) {
-    await this.faults.check("persistenceOf");
-    return this.values.get(name)?.persistence ?? null;
+  persistenceOf(name: string) {
+    return this.faults.run("persistenceOf", () => this.values.get(name)?.persistence ?? null);
   }
 
   async set(name: string, value: string, persistence: SecretPersistence) {
-    await this.faults.check("set");
-    this.values.set(name, { value, persistence });
+    const kept = this.persistences.includes(persistence) ? persistence : this.persistences[0]!;
+    await this.faults.run("set", () => void this.values.set(name, { value, persistence: kept }));
   }
 
   async delete(name: string) {
-    await this.faults.check("delete");
-    this.values.delete(name);
+    await this.faults.run("delete", () => void this.values.delete(name));
   }
 
-  async names() {
-    await this.faults.check("names");
-    return [...this.values.keys()].sort();
+  names() {
+    return this.faults.run("names", () => [...this.values.keys()].sort());
+  }
+
+  /** The secrets' values, in the order of their names. */
+  secretValues(): string[] {
+    return [...this.values.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, kept]) => kept.value);
   }
 
   /** A new browser session: what was kept for the last one is gone. */

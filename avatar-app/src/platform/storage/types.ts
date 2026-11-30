@@ -15,6 +15,13 @@ export type SecretPersistence = "session" | "remembered";
  * without IndexedDB or WebCrypto, for instance); nothing falls back to a weaker one. */
 export type StorageFailure = "unavailable" | "read_failed" | "write_failed" | "corrupt";
 
+/**
+ * What a failed operation left behind: `unchanged`, nothing it was asked to change; `partial`,
+ * some of it (the message says what); `unknown`, the platform cannot say, and the caller reads
+ * back what is there before it relies on it.
+ */
+export type StorageOutcome = "unchanged" | "partial" | "unknown";
+
 export class StorageError extends Error {
   override readonly name = "StorageError";
 
@@ -22,6 +29,7 @@ export class StorageError extends Error {
   constructor(
     readonly failure: StorageFailure,
     message: string,
+    readonly outcome: StorageOutcome = "unchanged",
   ) {
     super(message);
   }

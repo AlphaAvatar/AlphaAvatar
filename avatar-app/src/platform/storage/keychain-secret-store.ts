@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 
-import { StorageError, secretName, type SecretStore } from "./types";
+import { StorageError, secretName, type SecretStore, type StorageOutcome } from "./types";
 
 /** The calls of expo-secure-store this store uses: a test can give its own. */
 export interface SecureStoreModule {
@@ -20,7 +20,12 @@ const INDEX = "alphaavatar.secrets.index";
  * backup. Every secret is kept remembered: the Keychain has no browser session.
  *
  * The index is written before a secret and cleared after it, so it always lists every secret
- * there is (and at worst a name whose secret is already gone).
+ * there is, and at worst a name whose secret is already gone: a delete that removed the secret
+ * succeeds even when clearing its name fails.
+ *
+ * Failures: expo-secure-store writes an item with one `SecItemAdd` or `SecItemUpdate`, so a
+ * failed write changed nothing; it deletes an item under three aliases, so a failed delete may
+ * have removed it or not (`unknown`).
  */
 export function keychainSecretStore(store: SecureStoreModule = SecureStore): SecretStore {
   const options: SecureStore.SecureStoreOptions = {
@@ -30,12 +35,21 @@ export function keychainSecretStore(store: SecureStoreModule = SecureStore): Sec
   // Index updates are read-modify-write: one at a time.
   let indexing: Promise<unknown> = Promise.resolve();
 
-  async function call<T>(failure: "read_failed" | "write_failed", work: () => Promise<T>) {
+  async function call<T>(
+    failure: "read_failed" | "write_failed",
+    work: () => Promise<T>,
+    outcome: StorageOutcome = "unchanged",
+  ) {
     try {
       return await work();
     } catch {
-      const verb = failure === "read_failed" ? "Reading" : "Writing";
-      throw new StorageError(failure, `${verb} a secret in the Keychain failed`);
+      const message =
+        failure === "read_failed"
+          ? "Reading a secret in the Keychain failed"
+          : outcome === "unknown"
+            ? "Removing a secret from the Keychain failed; whether it is still there is unknown"
+            : "Writing a secret in the Keychain failed; nothing was changed";
+      throw new StorageError(failure, message, outcome);
     }
   }
 
@@ -86,8 +100,9 @@ export function keychainSecretStore(store: SecureStoreModule = SecureStore): Sec
 
     async delete(name) {
       secretName(name);
-      await call("write_failed", () => store.deleteItemAsync(name, options));
-      await updateIndex((names) => names.delete(name));
+      await call("write_failed", () => store.deleteItemAsync(name, options), "unknown");
+      // The secret is gone; a name left listed is removed again when the list is next cleaned.
+      await updateIndex((names) => names.delete(name)).catch(() => undefined);
     },
 
     async names() {

@@ -54,9 +54,14 @@ and address it was given for, and kept only in the platform's secret store:
 
 - **iOS:** the Keychain, readable after first unlock and on this device only, never
   synchronized through iCloud.
-- **Web:** sealed with AES-GCM under non-extractable WebCrypto keys kept in IndexedDB. A token
-  lasts the browser session by default; the user can choose to have this browser remember it.
-  A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
+- **Web:** sealed with AES-GCM under one non-extractable WebCrypto key kept in IndexedDB. A
+  token lasts the browser session by default; the user can choose to have this browser
+  remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
+
+Every change to the saved Hosts runs under one lock (Web Locks across the browser's tabs) and
+starts from what storage holds, so a tab that still shows a forgotten Host cannot bring it
+back. A token is replaced together with its details, never mixed with the old ones. A failed
+change says whether it changed nothing, part of it, or an unknown amount until the next load.
 
 Changing a Host's address withholds its token until the same Host identity is confirmed at
 the new one. Forgetting a Host removes its record and secrets from this device only: the device

@@ -11,7 +11,9 @@ export interface AsyncStorageLike {
 
 /**
  * Ordinary records in AsyncStorage: the app's own storage on iOS, `localStorage` on the Web.
- * Never for secrets (see `SecretStore`). A failure rejects; nothing is reported as saved.
+ * Never for secrets (see `SecretStore`). A failure rejects; nothing is reported as saved. A
+ * write or removal that failed may or may not have been done (AsyncStorage does not say), so
+ * its outcome is `unknown`: the caller reads back what is there.
  */
 export function asyncStorageStore(storage: AsyncStorageLike = AsyncStorage): KeyValueStore {
   return {
@@ -26,14 +28,14 @@ export function asyncStorageStore(storage: AsyncStorageLike = AsyncStorage): Key
       try {
         await storage.setItem(key, value);
       } catch {
-        throw new StorageError("write_failed", `Writing ${key} failed`);
+        throw new StorageError("write_failed", `Writing ${key} failed`, "unknown");
       }
     },
     async delete(key) {
       try {
         await storage.removeItem(key);
       } catch {
-        throw new StorageError("write_failed", `Removing ${key} failed`);
+        throw new StorageError("write_failed", `Removing ${key} failed`, "unknown");
       }
     },
   };

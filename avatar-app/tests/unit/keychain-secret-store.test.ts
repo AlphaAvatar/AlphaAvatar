@@ -10,7 +10,11 @@ import {
   keychainSecretStore,
   type SecureStoreModule,
 } from "../../src/platform/storage/keychain-secret-store";
+import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
+import { HostRegistry } from "../../src/services/host-registry";
+import { DeviceToken } from "../../src/clients";
+import { MemoryRecords } from "../support/stores";
 
 const SECRET = "synthetic-device-token-0123456789-abcdef";
 const THIS_DEVICE_ONLY = 4 as SecureStoreModule["AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY"];
@@ -108,8 +112,62 @@ describe("the Keychain store", () => {
     const error = await store.set("alphaavatar.token.h1", SECRET, "remembered").catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(StorageError);
-    expect(error).toMatchObject({ failure: "write_failed" });
+    // One SecItemAdd or SecItemUpdate: a failed write changed nothing.
+    expect(error).toMatchObject({ failure: "write_failed", outcome: "unchanged" });
     expect((error as Error).message).not.toContain(SECRET);
     expect(keychain.items.has("alphaavatar.token.h1")).toBe(false);
+  });
+
+  it("says a failed delete may or may not have removed the secret: it deletes three aliases", async () => {
+    const keychain = standIn();
+    const store = keychainSecretStore(keychain.module);
+    await store.set("alphaavatar.token.h1", SECRET, "remembered");
+    keychain.failNext("delete");
+
+    const error = await store.delete("alphaavatar.token.h1").catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ failure: "write_failed", outcome: "unknown" });
+  });
+
+  it("reports a secret removed when only clearing its name from the list failed", async () => {
+    const keychain = standIn();
+    const store = keychainSecretStore(keychain.module);
+    await store.set("alphaavatar.token.h1", SECRET, "remembered");
+    keychain.failNext("set"); // The list's update, after the secret is gone.
+
+    await store.delete("alphaavatar.token.h1");
+    expect(await store.get("alphaavatar.token.h1")).toBeNull();
+    expect(await store.persistenceOf("alphaavatar.token.h1")).toBeNull();
+    // Still listed, which is allowed: the next clean-up removes the name.
+    expect(await store.names()).toEqual(["alphaavatar.token.h1"]);
+    await store.delete("alphaavatar.token.h1");
+    expect(await store.names()).toEqual([]);
+  });
+
+  it("lets the registry forget a Host whose token went though its name stayed listed", async () => {
+    const keychain = standIn();
+    const records = new MemoryRecords();
+    const secrets = keychainSecretStore(keychain.module);
+    let ids = 0;
+    const open = () =>
+      new HostRegistry({ records, secrets, newId: () => `id-${(ids += 1)}`, lock: runtimeLock("keychain") });
+    const hosts = open();
+    await hosts.load();
+    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
+    await hosts.confirmIdentity(host.id, { hostId: "a".repeat(32), fingerprint: "F" });
+    await hosts.storeToken(host.id, {
+      token: new DeviceToken(SECRET),
+      deviceId: "device-1",
+      scopes: ["manage"],
+      hostId: "a".repeat(32),
+      persistence: "remembered",
+    });
+    keychain.failNext("set"); // Clearing the token's name from the list, once it is removed.
+
+    await hosts.forget(host.id);
+    expect(hosts.snapshot().hosts).toEqual([]);
+    expect([...keychain.items.keys()]).toEqual(["alphaavatar.secrets.index"]);
+
+    await open().load(); // Its clean-up removes the name left listed.
+    expect(await secrets.names()).toEqual([]);
   });
 });

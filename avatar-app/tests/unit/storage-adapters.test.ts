@@ -1,9 +1,10 @@
-/** The ordinary-record adapter, and the state interface over the registry. */
+/** The ordinary-record adapter, the storage lock, and the state interface over the registry. */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, renderHook } from "@testing-library/react-native";
 
 import { HostRegistry } from "../../src/services/host-registry";
 import { asyncStorageStore, type AsyncStorageLike } from "../../src/platform/storage/key-value-store";
+import { runtimeLock, storageLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
 import { useHostRegistry } from "../../src/state/hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -36,11 +37,64 @@ describe("the AsyncStorage adapter", () => {
     expect(await store.get("alphaavatar.hosts")).toBe("synthetic-value");
 
     failing = true;
+    const outcomes = [];
     for (const call of [store.get("k"), store.set("k", "v"), store.delete("k")]) {
       const error = await call.catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(StorageError);
       expect((error as Error).message).not.toContain("synthetic-value");
+      outcomes.push((error as StorageError).outcome);
     }
+    // AsyncStorage does not say whether a failed write was done: the caller reads back.
+    expect(outcomes).toEqual(["unchanged", "unknown", "unknown"]);
+  });
+});
+
+describe("the storage lock", () => {
+  it("runs work under one name one at a time, and goes on after a failure", async () => {
+    const lock = runtimeLock("test-lock");
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((done) => (release = done));
+
+    const first = lock(async () => {
+      order.push("first in");
+      await gate;
+      order.push("first out");
+    });
+    const second = lock(async () => {
+      order.push("second");
+      throw new Error("synthetic");
+    });
+    const third = lock(async () => void order.push("third"));
+    release();
+
+    await first;
+    await expect(second).rejects.toThrow("synthetic");
+    await third;
+    expect(order).toEqual(["first in", "first out", "second", "third"]);
+  });
+
+  it("uses the browser's Web Locks, shared by its tabs, where there are some", async () => {
+    const requested: string[] = [];
+    const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        locks: {
+          request: (name: string, work: () => Promise<unknown>) => {
+            requested.push(name);
+            return work();
+          },
+        },
+      },
+    });
+    try {
+      expect(await storageLock("alphaavatar.hosts")(async () => "done")).toBe("done");
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(globalThis, "navigator");
+      else Object.defineProperty(globalThis, "navigator", original);
+    }
+    expect(requested).toEqual(["alphaavatar.hosts"]);
   });
 });
 
