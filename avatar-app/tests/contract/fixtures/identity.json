@@ -1,0 +1,16 @@
+{
+  "method": "GET",
+  "path": "/v1/host",
+  "status": 200,
+  "body": {
+    "host_id": "0123456789abcdef0123456789abcdef",
+    "api": 1,
+    "version": "0.6.9",
+    "url": "http://127.0.0.1:8091",
+    "tls": false,
+    "fingerprint": "79CC-80D5-EC05-CD23",
+    "pairing": {
+      "active": false
+    }
+  }
+}

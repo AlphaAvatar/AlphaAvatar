@@ -1,0 +1,78 @@
+import { describe, expect, it, jest } from "@jest/globals";
+
+import { fetchTransport, TransportError, type HttpRequest } from "../../src/platform/http";
+
+const REQUEST: HttpRequest = {
+  method: "GET",
+  url: "http://127.0.0.1:8091/v1/host",
+  headers: { Accept: "application/json" },
+  timeoutMs: 50,
+};
+
+/** A fetch that never answers until its signal aborts, as a stalled connection. */
+const stalled = ((_url: unknown, init?: RequestInit) =>
+  new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+  })) as unknown as typeof fetch;
+
+async function failure(call: Promise<unknown>): Promise<TransportError> {
+  try {
+    await call;
+  } catch (error) {
+    if (error instanceof TransportError) return error;
+    throw error;
+  }
+  throw new Error("The request succeeded");
+}
+
+describe("fetchTransport", () => {
+  it("gives the status and the body", async () => {
+    const fake = jest.fn(async () => new Response('{"ok":true}', { status: 201 }));
+    const answer = await fetchTransport(fake as unknown as typeof fetch).send(REQUEST);
+
+    expect(answer).toEqual({ status: 201, text: '{"ok":true}' });
+    expect(fake).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a request that takes too long as a timeout", async () => {
+    const error = await failure(fetchTransport(stalled).send(REQUEST));
+    expect(error.failure).toBe("timeout");
+  });
+
+  it("reads the body under the same deadline, even when the body ignores the abort", async () => {
+    const neverBody = (async () => ({
+      status: 200,
+      text: () => new Promise(() => undefined),
+    })) as unknown as typeof fetch;
+    const error = await failure(fetchTransport(neverBody).send(REQUEST));
+
+    expect(error.failure).toBe("timeout");
+  });
+
+  it("ends as aborted when the caller cancels, and sends nothing already canceled", async () => {
+    const canceled = new AbortController();
+    setTimeout(() => canceled.abort(), 10);
+    const during = await failure(
+      fetchTransport(stalled).send({ ...REQUEST, timeoutMs: 5_000, signal: canceled.signal }),
+    );
+    expect(during.failure).toBe("aborted");
+
+    const fake = jest.fn(stalled);
+    const before = await failure(
+      fetchTransport(fake as unknown as typeof fetch).send({ ...REQUEST, signal: canceled.signal }),
+    );
+    expect(before.failure).toBe("aborted");
+    expect(fake).not.toHaveBeenCalled();
+  });
+
+  it("calls an unreachable Host a network failure, without quoting the request", async () => {
+    const refused = (async () => {
+      throw new TypeError(`fetch failed: ${REQUEST.url}?secret=leak`);
+    }) as unknown as typeof fetch;
+    const error = await failure(fetchTransport(refused).send(REQUEST));
+
+    expect(error.failure).toBe("network");
+    expect(error.message).not.toContain("secret");
+    expect(error.message).not.toContain("8091");
+  });
+});

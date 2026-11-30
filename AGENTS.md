@@ -67,14 +67,14 @@ Each distribution owns its runtime dependency metadata and resources.
 | `avatar-plugins/foundation/` | Context, Loop, Provider and Voice implementations. | [Plugin boundaries](avatar-plugins/README.md). |
 | `avatar-plugins/perception/` | Router, Memory, Persona, Character and Status. | [Plugin catalog](README.md#alphaavatar-plugins). |
 | `avatar-plugins/tools/` | DeepResearch, MCP and RAG. | [Plugin boundaries](avatar-plugins/README.md). |
-| `avatar-app/` | Reserved client/App scope; no installable App is supplied yet. | [App README](avatar-app/README.md). |
+| `avatar-app/` | Web and iOS client (TypeScript, React Native/Expo): its framework and Host management client so far; no installable App yet. | [App README](avatar-app/README.md). |
 | `examples/` | Complete configuration examples and supporting examples. | [Examples README](examples/README.md). |
 | `tests/fixtures/` | Shared small samples and opt-in large-sample manifest. | `conftest.py` and the sample manifest. |
 | `packaging/linux/` | Linux package construction, installation and capability wheels. | [Setup guide](docs/cli/setup.md), [upgrade guide](docs/cli/upgrade.md), [cleanup guide](docs/cli/cleanup.md). |
 | `scripts/` | Quality, documentation, maintenance and release utilities. | [Task routing](#21-common-change-routes). |
 | `docs/` | Guides, CLI reference, roadmap, deployment, release history and agent records. | [Documentation index](#22-documentation-index). |
 
-`avatar-app` is not a Python uv workspace member.
+`avatar-app` is not a Python uv workspace member; it is a pnpm project with its own lockfile and [checks](CONTRIBUTING.md#app-development).
 Plugin layer directories organize the repository; they do not add Python namespace segments.
 Keep the shared `alphaavatar` namespace package; do not add a namespace-root `__init__.py`.
 
@@ -598,6 +598,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
 | Management API, pairing or Avatar lifecycle | Host `service/management/` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
+| App screens or its Host connection | `avatar-app/src` (`protocol` → `clients` → `features`) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.

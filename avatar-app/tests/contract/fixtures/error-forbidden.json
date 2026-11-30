@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/v1/devices",
+  "status": 403,
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "This route needs pair",
+      "details": null
+    }
+  }
+}

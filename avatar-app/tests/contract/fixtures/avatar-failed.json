@@ -1,0 +1,39 @@
+{
+  "method": "GET",
+  "path": "/v1/avatar",
+  "status": 200,
+  "body": {
+    "state": "failed",
+    "run": {
+      "run": "82fd7c014233e0e0",
+      "target": "missing",
+      "override_keys": [],
+      "id": "82fd7c014233e0e0",
+      "source": null,
+      "avatar_id": null,
+      "files": {},
+      "state": "failed",
+      "phase": "failed",
+      "stop_requested": false,
+      "failure": {
+        "stage": "select application configuration",
+        "code": "configuration",
+        "message": "error: ConfigReferenceError\n    Bundle 'missing' does not exist: /home/user/.local/share/alphaavatar/configs/bundles/missing.yaml",
+        "problems": {
+          "type": "ConfigReferenceError",
+          "fields": [],
+          "diagnostic": "  error: ConfigReferenceError\n    Bundle 'missing' does not exist: /home/user/.local/share/alphaavatar/configs/bundles/missing.yaml",
+          "problems": [],
+          "action": "Fix the reported field or reference, then check again"
+        }
+      },
+      "requested_at": "2026-11-30T10:01:11.433020+00:00",
+      "ready_at": null,
+      "ended_at": "2026-11-30T10:01:11.434664+00:00"
+    },
+    "operation": null,
+    "status": null,
+    "restart_required": false,
+    "changed_files": []
+  }
+}

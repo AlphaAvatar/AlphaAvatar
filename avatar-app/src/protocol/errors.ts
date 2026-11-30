@@ -1,0 +1,94 @@
+import { errorEnvelopeSchema } from "./v1";
+
+/**
+ * Why a call to a Host did not give its answer. Callers decide what to do with each; the client
+ * that raises them never retries.
+ *
+ * - `unreachable`: no HTTP answer at all: connection refused, no route, name not found, TLS
+ *   failure. A stopped Host looks the same as an unreachable one. In a browser a refused
+ *   cross-origin request is also this: browsers do not tell the two apart.
+ * - `timeout`, `aborted`: no answer in time; the caller canceled.
+ * - `unauthorized` (401): no device token, or one the Host no longer accepts (revoked).
+ * - `forbidden` (403): the device lacks the route's scope; also a wrong pairing code
+ *   (`pairing_refused`).
+ * - `not_found` (404), `conflict` (409), `invalid_request` (400, 422): the Host refused the call.
+ * - `host_stopping` (503): the Host is shutting down.
+ * - `incompatible`: the Host speaks another API version, or answered what this protocol cannot
+ *   read.
+ * - `server`: another server failure.
+ */
+export type HostErrorKind =
+  | "unreachable"
+  | "timeout"
+  | "aborted"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "invalid_request"
+  | "host_stopping"
+  | "incompatible"
+  | "server";
+
+/** What the Host said, when it answered. Never a request header, token or device key. */
+export interface HostErrorDetail {
+  readonly status?: number;
+  readonly code?: string;
+  readonly details?: unknown;
+}
+
+export class HostError extends Error {
+  override readonly name = "HostError";
+
+  constructor(
+    readonly kind: HostErrorKind,
+    message: string,
+    readonly detail: HostErrorDetail = {},
+  ) {
+    super(message);
+  }
+
+  /** No answer came from the Host: the connection, not the Host's decision. */
+  get transport(): boolean {
+    return this.kind === "unreachable" || this.kind === "timeout" || this.kind === "aborted";
+  }
+}
+
+function kindOf(status: number, code: string | undefined): HostErrorKind {
+  if (status === 503 && code === "host_stopping") return "host_stopping";
+  switch (status) {
+    case 400:
+    case 422:
+      return "invalid_request";
+    case 401:
+      return "unauthorized";
+    case 403:
+      return "forbidden";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
+    default:
+      return "server";
+  }
+}
+
+/** The error a Host's refusal (a status other than 2xx) stands for. */
+export function refusal(status: number, text: string): HostError {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+
+  const envelope = errorEnvelopeSchema.safeParse(body);
+  if (!envelope.success) {
+    // Not a management API refusal: a proxy, or something else answering at this address.
+    const kind = status >= 500 ? "server" : "incompatible";
+    return new HostError(kind, `Unexpected answer (HTTP ${status})`, { status });
+  }
+
+  const { code, message, details } = envelope.data.error;
+  return new HostError(kindOf(status, code), message, { status, code, details });
+}

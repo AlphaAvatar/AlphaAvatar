@@ -1,0 +1,10 @@
+{
+  "method": "GET",
+  "path": "/v1/pairing/requests/e5da2683a4849261",
+  "status": 200,
+  "body": {
+    "id": "e5da2683a4849261",
+    "state": "pending",
+    "device_id": null
+  }
+}

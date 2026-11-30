@@ -33,8 +33,15 @@ spec.loader.exec_module(version)
 COPY = '# A header.\n__version__ = "{}"\nDISTRIBUTION = "alpha-avatar-{}"\n'
 
 
-def workspace(root: Path, release: str = "0.6.9", copies: dict[str, str] | None = None) -> Path:
-    """A workspace as the repository lays one out: VERSION, and members under two patterns."""
+# The App's package.json as npm and pnpm write it: its version among keys the tool leaves alone.
+APP = '{{\n  "name": "alphaavatar-app",\n  "version": "{}",\n  "dependencies": {{\n    "zod": "~4.6.7"\n  }}\n}}\n'
+
+
+def workspace(
+    root: Path, release: str = "0.6.9", copies: dict[str, str] | None = None, app: str | None = None
+) -> Path:
+    """A workspace as the repository lays one out: VERSION, members under two patterns, and
+    the App's package.json when ``app`` gives its text."""
     copies = copies or {"core": release, "plugins/memory": release}
     members = '["core", "plugins/*"]'
     (root / "pyproject.toml").write_text(f"[tool.uv.workspace]\nmembers = {members}\n")
@@ -46,12 +53,17 @@ def workspace(root: Path, release: str = "0.6.9", copies: dict[str, str] | None 
         (package / "version.py").write_text(COPY.format(held, name))
         hatch = f'[tool.hatch.version]\npath = "alphaavatar/{name}/version.py"\n'
         (root / member / "pyproject.toml").write_text(hatch)
+    if app is not None:
+        (root / "avatar-app").mkdir()
+        (root / "avatar-app" / "package.json").write_text(app)
     return root
 
 
 def test_the_repository_holds_one_release_version():
     assert version.problems(ROOT) == []
     assert version.release(ROOT) == (ROOT / "VERSION").read_text().strip()
+    # The App's copy is one of them.
+    assert version._app_copy(ROOT, version.release(ROOT))[2] == version.release(ROOT)
 
 
 def test_a_copy_that_differs_fails_the_check_by_name_and_sync_writes_its_line_alone(tmp_path):
@@ -177,8 +189,58 @@ def test_the_command_exits_1_naming_what_differs():
     done = subprocess.run(run, capture_output=True, text=True, check=False)
     assert done.returncode == 0
     release, count = version.release(ROOT), len(version._members(ROOT))
-    assert done.stdout == f"Version {release}: VERSION and {count} packages agree.\n"
+    assert done.stdout == f"Version {release}: VERSION, {count} packages and the App agree.\n"
 
     done = subprocess.run([*run, "--tag", "v0.0.1"], capture_output=True, text=True, check=False)
     assert done.returncode == 1
     assert done.stderr == f"tag v0.0.1: VERSION is {release}, released by v{release}\n"
+
+
+def test_the_app_copy_is_checked_and_sync_writes_its_version_line_alone(tmp_path):
+    root = workspace(tmp_path, app=APP.format("0.6.8"))
+    assert version.problems(root) == ["avatar-app/package.json: version '0.6.8', not '0.6.9'"]
+
+    assert version.sync(root) == ["avatar-app/package.json: 0.6.8 -> 0.6.9"]
+    assert (root / "avatar-app" / "package.json").read_text() == APP.format("0.6.9")
+    assert version.problems(root) == []
+
+    assert version.set_release("0.7.0", root)[-1] == "avatar-app/package.json: 0.6.9 -> 0.7.0"
+    assert (root / "avatar-app" / "package.json").read_text() == APP.format("0.7.0")
+
+
+# App package.json files sync cannot write, and what says so. Each holds 0.6.8.
+APP_UNWRITABLE = {
+    "not JSON": ('{"version": "0.6.8",\n', r"version unreadable \(JSONDecodeError\)"),
+    "no version": ('{\n  "name": "alphaavatar-app"\n}\n', "not one top-level"),
+    "a number": ('{\n  "version": 6,\n  "name": "x"\n}\n', "not one top-level"),
+    "on one line": ('{"name": "x", "version": "0.6.8"}\n', "not one top-level"),
+    # A nested "version" written at the top level's indentation, beside the real one.
+    "two version lines": (
+        '{\n  "version": "0.6.8",\n  "engines": {\n  "version": "0.6.8"\n  }\n}\n',
+        "not one top-level",
+    ),
+    "a nested version alone": (
+        '{\n  "name": "x",\n  "engines": {\n  "version": "0.6.8"\n  }\n}\n',
+        "not one top-level",
+    ),
+}
+
+
+@pytest.mark.parametrize(("text", "said"), APP_UNWRITABLE.values(), ids=APP_UNWRITABLE)
+def test_nothing_is_written_unless_the_app_copy_can_be_too(tmp_path, text, said):
+    # The packages' copies differ as well: sync and set would otherwise have written them first.
+    root = workspace(tmp_path, copies={"core": "0.6.8", "plugins/memory": "0.6.8"}, app=text)
+    files = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    for change in (lambda: version.sync(root), lambda: version.set_release("0.7.0", root)):
+        with pytest.raises(version.VersionError, match=said):
+            change()
+        assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == files
+
+    assert re.search(said, version.problems(root)[-1])
+
+
+def test_a_workspace_without_the_app_has_no_app_copy(tmp_path):
+    root = workspace(tmp_path)
+    assert version._app_copy(root, "0.6.9") is None
+    assert version.problems(root) == []

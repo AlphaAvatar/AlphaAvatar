@@ -1,0 +1,41 @@
+/**
+ * The App's HTTP boundary. Each platform supplies one: `fetch` here; on iOS later a Swift
+ * module that applies the certificate trust policy (plan §13.10). Nothing above it calls
+ * `fetch` directly.
+ */
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export interface HttpRequest {
+  readonly method: HttpMethod;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body?: string;
+  /** The caller's cancellation; the request ends as `aborted`. */
+  readonly signal?: AbortSignal;
+  /** The whole exchange, answer body included, ends as `timeout` after this long. */
+  readonly timeoutMs: number;
+}
+
+export interface HttpResponse {
+  readonly status: number;
+  readonly text: string;
+}
+
+/** No HTTP answer: `network` (refused, unreachable, TLS, in a browser also CORS), `timeout`,
+ * or `aborted` by the caller. */
+export type TransportFailure = "network" | "timeout" | "aborted";
+
+export class TransportError extends Error {
+  override readonly name = "TransportError";
+
+  constructor(
+    readonly failure: TransportFailure,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface HttpTransport {
+  send(request: HttpRequest): Promise<HttpResponse>;
+}

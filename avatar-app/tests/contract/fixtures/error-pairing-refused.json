@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/v1/pairing/requests",
+  "status": 403,
+  "body": {
+    "error": {
+      "code": "pairing_refused",
+      "message": "That is not this Host's pairing code",
+      "details": null
+    }
+  }
+}

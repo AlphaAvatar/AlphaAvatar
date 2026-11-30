@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/v1/configs",
+  "status": 200,
+  "body": {
+    "default_bundle": null,
+    "settings_problem": null,
+    "bundles": [],
+    "profiles": []
+  }
+}

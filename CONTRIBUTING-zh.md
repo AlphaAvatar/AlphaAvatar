@@ -184,6 +184,21 @@ uv sync --all-packages --locked
 在根目录的插件目录中更新简明的能力描述和准确的状态。
 已有插件链接到其 README；计划中的插件不得使用占位链接，也不得暗示已有实现可用。
 
+## App 开发
+
+`avatar-app/` 是 Web 和 iOS 客户端：TypeScript + React Native（Expo），是一个独立的 pnpm 项目，`pnpm-lock.yaml` 随代码提交。它不是 uv 工作区成员。
+
+```bash
+corepack enable                # 按 avatar-app/package.json 中写明的版本提供 pnpm
+cd avatar-app
+pnpm install --frozen-lockfile
+pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
+```
+
+Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：Host 来自本仓库的 `.venv`，运行在临时应用目录中；它不需要配置、模型或付费服务。Host API 有变化时，设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 运行它，重新记录契约测试所用的应答，并检查这些样本的改动。
+
+构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交）并运行开发构建；Expo Go 无法加载 App 自己的原生模块。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式，并让 iPhone、Mac 和 Host 处于同一网络。TestFlight、App Store 分发和 iOS CI 尚未建立。
+
 ## 代码约定
 
 遵循[编码约定](docs/coding-conventions.md)：模块和类的排列顺序，以及它们使用的命名。
@@ -197,6 +212,7 @@ uv sync --all-packages --locked
 | --- | --- | --- |
 | 每个包（组件版本） | 版本文件（`[tool.hatch.version] path`）中的 `__version__`，由 Hatchling 写入 wheel 和 sdist 的元数据 | 由 `scripts/maintenance/version.py sync` 复制；文件在包内，所以 sdist 能单独构建 |
 | CLI | `alphaavatar --version` 输出 `AlphaAvatar X.Y.Z`，即 Host 包的版本 | 同一份副本；只有一行，`install.sh` 和已安装 Host 的 `upgrade` 会逐字比对 |
+| App | `avatar-app/package.json` 顶层的 `version`，由 `app.config.ts` 交给 App（iOS 版本号和 Web 构建） | 与各包的副本一样，由 `scripts/maintenance/version.py sync` 写入，并一同检查 |
 | Linux 安装包的一次构建 | `share/alphaavatar/manifest.json`，发布时也放在安装包旁边：`version`；构建 ID `id`（`<版本>-<提交前 12 位>`，有未提交改动时再加 `-dirty.<UTC 时间>`）；`commit`；`release`（标签，没有则为空）；`archive`；每个包的版本 | `packaging/linux/build.sh` 读取 `VERSION` 并运行检查；它构建和装入的任何包不带这个版本，构建就失败 |
 | 一次发布 | `vX.Y.Z` 标签 | 必须是 `v` + `VERSION`：`make release`、标签的 Quality 检查和 `build.sh --release` 都拒绝其他标签 |
 

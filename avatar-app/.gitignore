@@ -1,0 +1,11 @@
+# Dependencies and generated output, never committed.
+node_modules/
+.expo/
+dist/
+coverage/
+*.tsbuildinfo
+expo-env.d.ts
+
+# Native projects are generated from app.config.ts (expo prebuild), not committed.
+ios/
+android/

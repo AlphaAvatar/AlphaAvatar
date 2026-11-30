@@ -1,0 +1,13 @@
+{
+  "method": "GET",
+  "path": "/v1/avatar",
+  "status": 200,
+  "body": {
+    "state": "stopped",
+    "run": null,
+    "operation": null,
+    "status": null,
+    "restart_required": false,
+    "changed_files": []
+  }
+}

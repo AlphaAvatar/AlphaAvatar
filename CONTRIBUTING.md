@@ -195,6 +195,31 @@ uv sync --all-packages --locked
 
 Update the root plugin catalog with a concise capability description and accurate status. Existing plugins link to their README; planned plugins must not use placeholder links or imply that an implementation is available.
 
+## App development
+
+`avatar-app/` is the Web and iOS client: TypeScript + React Native (Expo), a pnpm project of
+its own with a committed `pnpm-lock.yaml`. It is not a uv workspace member.
+
+```bash
+corepack enable                # pnpm as avatar-app/package.json names it
+cd avatar-app
+pnpm install --frozen-lockfile
+pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
+```
+
+The Quality workflow's `app` job runs the same. `pnpm test:integration` runs the management
+client against a real Host from this repository's `.venv`, in a temporary application home; it
+needs no configuration, model or paid service. After a Host API change, run it with
+`ALPHAAVATAR_RECORD_FIXTURES=1` to record the contract tests' answers again, and review the
+fixtures' diff.
+
+iOS builds need a Mac with the Xcode version the App's Expo SDK supports, CocoaPods, Node and
+pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed)
+and runs a development build; Expo Go cannot load the App's own native modules. Sign with a
+Personal Team or a paid Apple Developer account. On a device, turn on Developer Mode and keep
+the iPhone, the Mac and the Host on one network. TestFlight, App Store distribution and iOS CI
+are not set up yet.
+
 ## Code conventions
 
 Follow [Coding conventions](docs/coding-conventions.md): how modules and classes are ordered, and the names they use.
@@ -208,6 +233,7 @@ Follow [Coding conventions](docs/coding-conventions.md): how modules and classes
 | --- | --- | --- |
 | Each package (its component version) | `__version__` in its version file (`[tool.hatch.version] path`), which Hatchling writes into its wheel and sdist metadata | copied by `scripts/maintenance/version.py sync`; inside the package, so its sdist builds alone |
 | The CLI | `alphaavatar --version`: `AlphaAvatar X.Y.Z`, the Host package's | the same copy; one line, which `install.sh` and installed Hosts' `upgrade` compare exactly |
+| The App | the top-level `version` of `avatar-app/package.json`, which `app.config.ts` gives the App (its iOS version and Web build) | copied by `scripts/maintenance/version.py sync` like the packages' copies, and checked with them |
 | A Linux package build | `share/alphaavatar/manifest.json`, published beside the package too: `version`, the build ID `id` (`<version>-<commit, 12>`, then `-dirty.<UTC time>` for uncommitted changes), `commit`, `release` (the tag, or none), `archive`, every package's version | `packaging/linux/build.sh` reads `VERSION`, runs the check, and fails unless every package it built and holds carries it |
 | A release | the `vX.Y.Z` tag | `v` + `VERSION`: `make release`, the Quality checks of a tag and `build.sh --release` refuse any other |
 

@@ -49,6 +49,34 @@ jobs:
         if: ${{ !cancelled() && steps.quality_tools.outcome == 'success' }}
         run: git diff --exit-code
 
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    defaults:
+      run:
+        working-directory: avatar-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Enable the pnpm that package.json names
+        run: corepack enable
+      - name: Install from the lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Type check
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Unit, contract and UI tests
+        run: pnpm test --ci
+      - name: Build the Web version
+        run: pnpm build:web
+      - name: Verify checks left the checkout unchanged
+        run: git diff --exit-code
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -16,7 +16,8 @@
 ``VERSION`` holds the one version a ``vX.Y.Z`` tag releases, the Linux package is built as and
 every AlphaAvatar package carries. Each workspace member holds a copy, as ``__version__`` in
 its version file (its pyproject's ``[tool.hatch.version] path``): inside the package, so that
-its sdist builds alone. Nothing else holds the version.
+its sdist builds alone. The App holds one too, as the top-level ``"version"`` of
+``avatar-app/package.json``, which its Expo configuration reads. Nothing else holds the version.
 
     python scripts/maintenance/version.py check [--tag vX.Y.Z]
         every copy is VERSION's (and the tag names it); exit 1 naming each one that is not
@@ -31,6 +32,7 @@ from __future__ import annotations
 import argparse
 import ast
 import io
+import json
 import re
 import sys
 import tokenize
@@ -45,6 +47,9 @@ ASSIGNMENT = re.compile(r'^__version__ = "[^"\n]*"$', re.MULTILINE)
 # hatchling's default [tool.hatch.version] pattern, as it is: a package's version is its first
 # match in the version file.
 HATCH = re.compile(r'(?i)^(__version__|VERSION) *= *([\'"])v?(?P<version>.+?)\2', re.MULTILINE)
+# The App's copy: package.json's top-level "version" line, as npm and pnpm write the file.
+APP = Path("avatar-app") / "package.json"
+APP_VERSION = re.compile(r'^  "version": "([^"\\\n]*)",?$', re.MULTILINE)
 
 
 class VersionError(Exception):
@@ -114,6 +119,32 @@ def _copy(root: Path, member: Path, version: str) -> tuple[Path, str, str, str]:
     return path, text, held[0], ASSIGNMENT.sub(f'__version__ = "{version}"', text)
 
 
+def _app_copy(root: Path, version: str) -> tuple[Path, str, str, str] | None:
+    """The App's package.json, its text, the version it holds and its text holding ``version``
+    instead; None where the repository has no App. A VersionError where sync could not write
+    it: it can where one top-level line sets ``"version"`` to that string, and changing that line
+    alone changes the version and nothing else of the file."""
+    path, label = root / APP, APP.as_posix()
+    if not path.exists():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+    except (OSError, ValueError) as error:
+        raise VersionError(f"{label}: version unreadable ({type(error).__name__})") from error
+
+    held = data.get("version") if isinstance(data, dict) else None
+    lines = list(APP_VERSION.finditer(text))
+    if not isinstance(held, str) or len(lines) != 1 or lines[0][1] != held:
+        raise VersionError(
+            f'{label}: not one top-level `"version": "…"` line, the form sync writes'
+        )
+    written = text[: lines[0].start(1)] + version + text[lines[0].end(1) :]
+    if json.loads(written) != data | {"version": version}:
+        raise VersionError(f"{label}: changing its version line would change more than the version")
+    return path, text, held, written
+
+
 def release(root: Path = ROOT) -> str:
     """VERSION's version: one line, a release's ``X.Y.Z``."""
     text = (root / "VERSION").read_bytes().decode("utf-8")  # As a shell reads it: \r and all
@@ -140,6 +171,13 @@ def problems(root: Path = ROOT, tag: str | None = None) -> list[str]:
             continue
         if held != version:
             found.append(f"{path.relative_to(root)}: __version__ {held!r}, not {version!r}")
+    try:
+        app = _app_copy(root, version)
+    except VersionError as error:
+        found.append(str(error))
+    else:
+        if app is not None and app[2] != version:
+            found.append(f"{APP.as_posix()}: version {app[2]!r}, not {version!r}")
     return found
 
 
@@ -151,6 +189,9 @@ def _plan(root: Path, version: str) -> list[tuple[Path, str, str]]:
         path, text, held, written = _copy(root, member, version)
         if written != text:
             plan.append((path, held, written))
+    app = _app_copy(root, version)
+    if app is not None and app[3] != app[1]:
+        plan.append((app[0], app[2], app[3]))
     return plan
 
 
@@ -193,7 +234,11 @@ def main(argv: list[str] | None = None) -> int:
         if found:
             return 1
         tag = f", tag {args.tag}" if args.tag else ""
-        print(f"Version {release(ROOT)}: VERSION and {len(_members(ROOT))} packages agree{tag}.")
+        count = len(_members(ROOT))
+        copies = (
+            f", {count} packages and the App" if (ROOT / APP).exists() else f" and {count} packages"
+        )
+        print(f"Version {release(ROOT)}: VERSION{copies} agree{tag}.")
         return 0
     try:
         changed = sync(ROOT) if args.command == "sync" else set_release(args.version, ROOT)

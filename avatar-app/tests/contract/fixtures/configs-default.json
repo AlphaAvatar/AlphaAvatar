@@ -1,0 +1,65 @@
+{
+  "method": "GET",
+  "path": "/v1/configs",
+  "status": 200,
+  "body": {
+    "default_bundle": "demo",
+    "settings_problem": null,
+    "bundles": [
+      {
+        "name": "demo",
+        "revision": "sha256:e41ac42a7a7ad3b2925cd81620b48a09b1f33a79afe63bb3ec9d52e76ab40dc5"
+      }
+    ],
+    "profiles": [
+      {
+        "name": "demo/agent/runtime",
+        "revision": "sha256:96e35991e178fbef2814ecf5a95d6a76528f64a69e4a6e8bd940f685f3382616"
+      },
+      {
+        "name": "demo/host/host",
+        "revision": "sha256:152fdcbd91a6a389c59b6c9cb3cfb17e6d280cd05dc42a5e251f086943560683"
+      },
+      {
+        "name": "demo/plugins/foundation/context",
+        "revision": "sha256:0e0162252ad2356551561a337ba26d5283adac7195db1f2d8a04c263e79c25e4"
+      },
+      {
+        "name": "demo/plugins/foundation/loop",
+        "revision": "sha256:0e6df04165d72d217b9e4e8497a134e377953710faba4d9d2353a9251551928a"
+      },
+      {
+        "name": "demo/plugins/foundation/vision",
+        "revision": "sha256:1d2952a2ed0b97f4d4cfbd0a915c55a2acd4815e8c17c1dfcdd9cd5d9fdbdcc5"
+      },
+      {
+        "name": "demo/plugins/foundation/voice",
+        "revision": "sha256:d9e6d6d2b09f04ffd399e0184282e6d0c27ac585b72301679c165d2517b12d35"
+      },
+      {
+        "name": "demo/plugins/perception/character",
+        "revision": "sha256:54153a758f18f09a5264616f4dfc25dcb1800ae50e4b2638daacd2edf7f853ad"
+      },
+      {
+        "name": "demo/plugins/perception/memory",
+        "revision": "sha256:455f71a6831f3ee8a3ffb96ba4c0eae847684b7e37c3156da71890cfb9ed8325"
+      },
+      {
+        "name": "demo/plugins/perception/persona",
+        "revision": "sha256:abe637a0aa1c18af27b253adf8a1c5ca5364257e71d0ebb959b85e27b07a44de"
+      },
+      {
+        "name": "demo/plugins/perception/router",
+        "revision": "sha256:8c4c212e3f53a16bc99f1a5ef7e58e4df19cd848718316495b140f738b11f83f"
+      },
+      {
+        "name": "demo/plugins/perception/status",
+        "revision": "sha256:02470ecc359747a738a31cedbdc98d5a108b2c15a92b1be94258f80e52305832"
+      },
+      {
+        "name": "demo/plugins/tools/tools",
+        "revision": "sha256:ed6010b0f63d2e8c38aa883882e4df8157b93646460bbb0e31f9b7970e8d2aa2"
+      }
+    ]
+  }
+}
