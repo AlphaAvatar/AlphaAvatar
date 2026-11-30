@@ -21,6 +21,7 @@ avatar-app/
 │   └── platform/        # Platform boundaries: HTTP (fetch), the App's own information
 └── tests/
     ├── unit/, ui/       # No network and no Host
+    ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
@@ -37,6 +38,10 @@ pnpm web                 # The Web version in a development server
 pnpm typecheck && pnpm lint && pnpm test
 pnpm build:web           # The Web version as static files in dist/
 ```
+
+The App never follows a redirect from a Host's address, so nothing meant for that Host reaches
+another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
+iOS Host calls wait for the App's native transport; `fetchTransport()` refuses to be made there.
 
 `pnpm test:integration` runs the management client against a real Host: `alphaavatar host
 start` in a temporary application home, using the repository's `.venv` (or `ALPHAAVATAR_BIN`).

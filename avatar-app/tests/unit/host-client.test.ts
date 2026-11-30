@@ -169,6 +169,7 @@ describe("refusals and failures, by kind", () => {
     ["network", "unreachable"],
     ["timeout", "timeout"],
     ["aborted", "aborted"],
+    ["redirected", "redirected"],
   ] as const)("a %s failure is %s, from the connection", async (failed, kind) => {
     const { transport, sent } = scripted(() => new TransportError(failed, "no answer"));
     const error = await failure(client(transport).identity());

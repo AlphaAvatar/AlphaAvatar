@@ -75,4 +75,42 @@ describe("fetchTransport", () => {
     expect(error.message).not.toContain("secret");
     expect(error.message).not.toContain("8091");
   });
+
+  it("asks fetch not to follow redirects", async () => {
+    const fake = jest.fn(async (_url: string, _init?: RequestInit) => new Response("{}"));
+    await fetchTransport(fake as unknown as typeof fetch).send(REQUEST);
+
+    expect(fake.mock.calls[0]?.[1]?.redirect).toBe("manual");
+  });
+
+  it.each([
+    ["a browser's opaque redirect", { type: "opaqueredirect", status: 0 }],
+    ["a fetch that followed one anyway", { type: "basic", status: 200, redirected: true }],
+  ])("ends %s as redirected", async (_label, shape) => {
+    const answered = (async () => ({
+      ...shape,
+      headers: new Headers(),
+      body: null,
+      text: async () => "{}",
+    })) as unknown as typeof fetch;
+    const error = await failure(fetchTransport(answered).send(REQUEST));
+
+    expect(error.failure).toBe("redirected");
+  });
+
+  it("is not made over React Native's own fetch, which follows redirects itself", () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      value: { product: "ReactNative" },
+      configurable: true,
+    });
+    try {
+      expect(() => fetchTransport()).toThrow(/native transport/);
+      // A fetch given explicitly is the caller's choice, as in these tests.
+      expect(() => fetchTransport(stalled)).not.toThrow();
+    } finally {
+      if (saved === undefined) Reflect.deleteProperty(globalThis, "navigator");
+      else Object.defineProperty(globalThis, "navigator", saved);
+    }
+  });
 });

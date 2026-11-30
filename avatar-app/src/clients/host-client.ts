@@ -82,7 +82,12 @@ function normalizeBaseUrl(value: string): string {
   return `${scheme.toLowerCase()}://${authority}${path.replace(/\/+$/, "")}`;
 }
 
-const TRANSPORT_KINDS = { network: "unreachable", timeout: "timeout", aborted: "aborted" } as const;
+const TRANSPORT_KINDS = {
+  network: "unreachable",
+  timeout: "timeout",
+  aborted: "aborted",
+  redirected: "redirected",
+} as const;
 
 /**
  * One Host's management API v1. Each method is one HTTP exchange through the platform's

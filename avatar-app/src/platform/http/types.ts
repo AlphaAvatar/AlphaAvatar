@@ -21,9 +21,10 @@ export interface HttpResponse {
   readonly text: string;
 }
 
-/** No HTTP answer: `network` (refused, unreachable, TLS, in a browser also CORS), `timeout`,
- * or `aborted` by the caller. */
-export type TransportFailure = "network" | "timeout" | "aborted";
+/** No usable HTTP answer: `network` (refused, unreachable, TLS, in a browser also CORS),
+ * `timeout`, `aborted` by the caller, or `redirected`: the address answered with a redirect,
+ * which a transport never follows. */
+export type TransportFailure = "network" | "timeout" | "aborted" | "redirected";
 
 export class TransportError extends Error {
   override readonly name = "TransportError";

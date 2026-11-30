@@ -1,9 +1,8 @@
 /**
  * The management client against a real Host: no Avatar configuration, no model, no paid
- * service. Each test continues from the one before, as one device's use of one Host.
+ * service. Each test continues from the one before, as one device's use of one Host. Timeouts,
+ * cancellation and redirects over real HTTP, which need no Host, are in tests/http.
  */
-import { createServer, type Server, type Socket } from "node:net";
-
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { DeviceKey, DeviceToken, HostClient } from "../../src/clients";
@@ -182,48 +181,5 @@ describe("a real Host with no configuration", () => {
 
     expect(error.kind).toBe("unreachable");
     expect(error.transport).toBe(true);
-  });
-});
-
-describe("a Host that never answers", () => {
-  let silent: Server;
-  let url: string;
-  const connections = new Set<Socket>();
-
-  beforeAll(async () => {
-    // Accepts connections and never answers, as a stalled Host or network would.
-    silent = createServer((connection) => {
-      connections.add(connection);
-      connection.on("close", () => connections.delete(connection));
-    });
-    await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
-    const address = silent.address();
-    url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
-  });
-
-  afterAll(async () => {
-    // A canceled request may leave its connection open; closing waits for none.
-    connections.forEach((connection) => connection.destroy());
-    await new Promise((done) => silent.close(done));
-  });
-
-  it("times out", async () => {
-    const client = new HostClient({
-      baseUrl: url,
-      transport: fetchTransport(),
-      timeouts: { identity: 300 },
-    });
-    const error = await failure(client.identity());
-
-    expect(error.kind).toBe("timeout");
-  });
-
-  it("stops waiting when the caller cancels", async () => {
-    const client = new HostClient({ baseUrl: url, transport: fetchTransport() });
-    const canceled = new AbortController();
-    setTimeout(() => canceled.abort(), 100);
-    const error = await failure(client.identity({ signal: canceled.signal }));
-
-    expect(error.kind).toBe("aborted");
   });
 });

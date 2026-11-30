@@ -19,6 +19,7 @@ avatar-app/
 │   └── platform/        # 平台边界：HTTP（fetch）、App 自身的信息
 └── tests/
     ├── unit/、ui/       # 不联网，也不启动 Host
+    ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
     ├── contract/        # 从真实 Host 记录的应答
     └── integration/     # 对着本仓库启动的真实 Host
 ```
@@ -34,6 +35,8 @@ pnpm web                 # 在开发服务器中运行 Web 版本
 pnpm typecheck && pnpm lint && pnpm test
 pnpm build:web           # 把 Web 版本构建为 dist/ 中的静态文件
 ```
+
+App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用要等 App 的原生传输层；`fetchTransport()` 在那里拒绝创建。
 
 `pnpm test:integration` 让管理面客户端对着真实的 Host 运行：在临时应用目录中执行
 `alphaavatar host start`，使用仓库的 `.venv`（或 `ALPHAAVATAR_BIN` 指定的命令）。它不需要

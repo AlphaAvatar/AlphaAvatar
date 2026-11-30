@@ -208,19 +208,18 @@ def test_the_app_copy_is_checked_and_sync_writes_its_version_line_alone(tmp_path
     assert (root / "avatar-app" / "package.json").read_text() == APP.format("0.7.0")
 
 
-# App package.json files sync cannot write, and what says so. Each holds 0.6.8.
+# App package.json files sync cannot write, and what says so. Each holds 0.6.8 or none.
 APP_UNWRITABLE = {
     "not JSON": ('{"version": "0.6.8",\n', r"version unreadable \(JSONDecodeError\)"),
+    "not an object": ('["0.6.8"]\n', "not one top-level"),
     "no version": ('{\n  "name": "alphaavatar-app"\n}\n', "not one top-level"),
     "a number": ('{\n  "version": 6,\n  "name": "x"\n}\n', "not one top-level"),
-    "on one line": ('{"name": "x", "version": "0.6.8"}\n', "not one top-level"),
-    # A nested "version" written at the top level's indentation, beside the real one.
-    "two version lines": (
-        '{\n  "version": "0.6.8",\n  "engines": {\n  "version": "0.6.8"\n  }\n}\n',
-        "not one top-level",
-    ),
     "a nested version alone": (
         '{\n  "name": "x",\n  "engines": {\n  "version": "0.6.8"\n  }\n}\n',
+        "not one top-level",
+    ),
+    "two top-level versions": (
+        '{\n  "version": "0.6.8",\n  "version": "0.6.8"\n}\n',
         "not one top-level",
     ),
 }
@@ -244,3 +243,51 @@ def test_a_workspace_without_the_app_has_no_app_copy(tmp_path):
     root = workspace(tmp_path)
     assert version._app_copy(root, "0.6.9") is None
     assert version.problems(root) == []
+
+
+# Layouts sync writes all the same: the top-level member is found by the JSON's structure, and
+# its value is the only text changed. Each pair holds 0.6.8, then 0.6.9.
+NESTED_AT_THE_TOP_INDENT = (
+    '{{\n  "name": "x", "version": "{}",\n  "engines": {{\n  "version": "{}"\n  }}\n}}\n'
+)
+APP_WRITABLE = {
+    "on one line": ('{"name": "x", "version": "0.6.8"}\n', '{"name": "x", "version": "0.6.9"}\n'),
+    "a nested version first": (
+        '{\n  "engines": {"version": "0.6.8"},\n  "version": "0.6.8"\n}\n',
+        '{\n  "engines": {"version": "0.6.8"},\n  "version": "0.6.9"\n}\n',
+    ),
+    "a nested version at the top level's indentation": (
+        NESTED_AT_THE_TOP_INDENT.format("0.6.8", "0.6.8"),
+        NESTED_AT_THE_TOP_INDENT.format("0.6.9", "0.6.8"),
+    ),
+    "an escaped value": ('{\n  "version": "0.6\\u002e8"\n}\n', '{\n  "version": "0.6.9"\n}\n'),
+}
+
+
+@pytest.mark.parametrize(("held", "written"), APP_WRITABLE.values(), ids=APP_WRITABLE)
+def test_the_app_copy_is_found_by_the_json_structure_not_its_layout(tmp_path, held, written):
+    root = workspace(tmp_path, app=held)
+    assert version.problems(root) == ["avatar-app/package.json: version '0.6.8', not '0.6.9'"]
+
+    assert version.sync(root) == ["avatar-app/package.json: 0.6.8 -> 0.6.9"]
+    assert (root / "avatar-app" / "package.json").read_text() == written
+    assert version.problems(root) == []
+
+
+def test_a_nested_version_equal_to_the_release_does_not_stand_for_the_top_level_one(tmp_path):
+    # Review of f20e8dc: the check passed and sync wrote nothing, as the nested member matched;
+    # only set failed. The top-level member is the copy, wherever its line is.
+    root = workspace(tmp_path, app=NESTED_AT_THE_TOP_INDENT.format("0.6.9", "0.6.9"))
+    assert version.problems(root) == []
+    assert version.sync(root) == []
+
+    assert version.set_release("0.7.0", root)[-1] == "avatar-app/package.json: 0.6.9 -> 0.7.0"
+    written = (root / "avatar-app" / "package.json").read_text()
+    assert written == NESTED_AT_THE_TOP_INDENT.format("0.7.0", "0.6.9")
+    assert version.problems(root) == []
+
+    # And a top-level version that differs is named, though a nested one matches.
+    (root / "avatar-app" / "package.json").write_text(
+        NESTED_AT_THE_TOP_INDENT.format("0.6.9", "0.7.0")
+    )
+    assert version.problems(root) == ["avatar-app/package.json: version '0.6.9', not '0.7.0'"]

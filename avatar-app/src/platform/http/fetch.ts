@@ -1,8 +1,14 @@
 import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport } from "./types";
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+// scheme://authority at the start of an absolute URL; the authority without user information.
+const ORIGIN = /^(https?):\/\/(?:[^/?#@\s]*@)?([^/?#\s]+)/i;
+
 /** `work`, or a rejection as soon as `signal` aborts: a fetch whose body ignores the abort
- * still ends at the deadline. */
+ * still ends at the deadline. `work` may still reject after the abort, as a body read does:
+ * that rejection is handled here, so it is never reported as unhandled. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  work.catch(() => undefined);
   if (signal.aborted) return Promise.reject(new Error("aborted"));
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(new Error("aborted"));
@@ -20,11 +26,39 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** Where a redirect points, as scheme://authority only: never its path or query. */
+function redirectOrigin(location: string | null, from: string): string | null {
+  if (location === null) return null;
+  const target = location.startsWith("/") && !location.startsWith("//") ? from : location;
+  const found = ORIGIN.exec(target);
+  return found === null ? null : `${found[1]?.toLowerCase()}://${found[2]}`;
+}
+
+/** React Native's fetch (XMLHttpRequest underneath) follows redirects itself, before the App
+ * sees them, whatever the request's redirect mode. */
+function reactNative(): boolean {
+  return typeof navigator !== "undefined" && navigator.product === "ReactNative";
+}
+
 /**
- * An `HttpTransport` over `fetch`: the browser's on the Web, React Native's on iOS until the
- * Swift transport replaces it there, Node's in tests. One request at a time per call, no retry.
+ * An `HttpTransport` over `fetch`: the browser's on the Web, Node's in tests. One request per
+ * call, no retry.
+ *
+ * It never follows a redirect: what a request carries for the chosen Host (its device key,
+ * pairing code, token or body) must not reach whatever address the Host's address points to.
+ * A redirect ends the request as `redirected` before anything is sent there. React Native's
+ * fetch cannot promise that, so on iOS Host calls go through the native transport instead
+ * (plan §13.14 step 5); this one refuses to be made there without an explicit `fetch`.
  */
-export function fetchTransport(fetchImpl: typeof fetch = globalThis.fetch): HttpTransport {
+export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
+  if (fetchImpl === undefined && reactNative()) {
+    throw new Error(
+      "React Native's fetch follows redirects before they can be refused; Host calls on this " +
+        "platform need the native transport",
+    );
+  }
+  const fetching = fetchImpl ?? globalThis.fetch;
+
   return {
     async send(request: HttpRequest): Promise<HttpResponse> {
       if (request.signal?.aborted) {
@@ -42,18 +76,38 @@ export function fetchTransport(fetchImpl: typeof fetch = globalThis.fetch): Http
 
       try {
         const response = await untilAborted(
-          fetchImpl(request.url, {
+          fetching(request.url, {
             method: request.method,
             headers: request.headers,
             body: request.body,
+            redirect: "manual",
             signal: controller.signal,
           }),
           controller.signal,
         );
+
+        // A browser gives an opaque redirect, Node the 3xx itself; either way, not followed.
+        // A response that says it was redirected came from a fetch that ignored the mode.
+        if (
+          response.type === "opaqueredirect" ||
+          REDIRECTS.has(response.status) ||
+          response.redirected
+        ) {
+          response.body?.cancel().catch(() => undefined);
+          const to = redirectOrigin(response.headers?.get("Location") ?? null, request.url);
+          throw new TransportError(
+            "redirected",
+            to === null
+              ? "The address answers with a redirect, which is not followed"
+              : `The address redirects to ${to}, which is not followed`,
+          );
+        }
+
         // The body is part of the answer: it is read under the same deadline and cancellation.
         const text = await untilAborted(response.text(), controller.signal);
         return { status: response.status, text };
-      } catch {
+      } catch (error) {
+        if (error instanceof TransportError) throw error;
         if (timedOut) {
           throw new TransportError("timeout", `No answer within ${request.timeoutMs} ms`);
         }

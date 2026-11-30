@@ -47,9 +47,9 @@ ASSIGNMENT = re.compile(r'^__version__ = "[^"\n]*"$', re.MULTILINE)
 # hatchling's default [tool.hatch.version] pattern, as it is: a package's version is its first
 # match in the version file.
 HATCH = re.compile(r'(?i)^(__version__|VERSION) *= *([\'"])v?(?P<version>.+?)\2', re.MULTILINE)
-# The App's copy: package.json's top-level "version" line, as npm and pnpm write the file.
+# The App's copy: the top-level "version" of its package.json.
 APP = Path("avatar-app") / "package.json"
-APP_VERSION = re.compile(r'^  "version": "([^"\\\n]*)",?$', re.MULTILINE)
+JSON_SPACE = re.compile(r"[ \t\n\r]*")  # JSON's whitespace, as json.loads skips it
 
 
 class VersionError(Exception):
@@ -119,11 +119,30 @@ def _copy(root: Path, member: Path, version: str) -> tuple[Path, str, str, str]:
     return path, text, held[0], ASSIGNMENT.sub(f'__version__ = "{version}"', text)
 
 
+def _root_members(text: str) -> list[tuple[str, int, int, object]]:
+    """Each member of the JSON object ``text`` is: its key, where its value's text starts and
+    ends, and the value. Only the root object's members, wherever lines break; ``text`` is
+    JSON that ``json.loads`` has read as an object."""
+    decoder, members = json.JSONDecoder(), []
+    at = JSON_SPACE.match(text, 0).end() + 1  # past the root's "{"
+    at = JSON_SPACE.match(text, at).end()
+    while text[at] != "}":
+        key, at = decoder.raw_decode(text, at)
+        at = JSON_SPACE.match(text, at).end() + 1  # past ":"
+        start = JSON_SPACE.match(text, at).end()
+        value, at = decoder.raw_decode(text, start)
+        members.append((key, start, at, value))
+        at = JSON_SPACE.match(text, at).end()
+        if text[at] == ",":
+            at = JSON_SPACE.match(text, at + 1).end()
+    return members
+
+
 def _app_copy(root: Path, version: str) -> tuple[Path, str, str, str] | None:
     """The App's package.json, its text, the version it holds and its text holding ``version``
     instead; None where the repository has no App. A VersionError where sync could not write
-    it: it can where one top-level line sets ``"version"`` to that string, and changing that line
-    alone changes the version and nothing else of the file."""
+    it: it can where the root object has one ``"version"`` member, a string. That member's value
+    is found by the JSON's own structure, not by its layout, and is the only text replaced."""
     path, label = root / APP, APP.as_posix()
     if not path.exists():
         return None
@@ -133,15 +152,17 @@ def _app_copy(root: Path, version: str) -> tuple[Path, str, str, str] | None:
     except (OSError, ValueError) as error:
         raise VersionError(f"{label}: version unreadable ({type(error).__name__})") from error
 
-    held = data.get("version") if isinstance(data, dict) else None
-    lines = list(APP_VERSION.finditer(text))
-    if not isinstance(held, str) or len(lines) != 1 or lines[0][1] != held:
-        raise VersionError(
-            f'{label}: not one top-level `"version": "…"` line, the form sync writes'
-        )
-    written = text[: lines[0].start(1)] + version + text[lines[0].end(1) :]
+    found = (
+        [member for member in _root_members(text) if member[0] == "version"]
+        if isinstance(data, dict)
+        else []
+    )
+    if len(found) != 1 or not isinstance(found[0][3], str):
+        raise VersionError(f'{label}: not one top-level "version" string, the form sync writes')
+    _, start, end, held = found[0]
+    written = text[:start] + json.dumps(version) + text[end:]
     if json.loads(written) != data | {"version": version}:
-        raise VersionError(f"{label}: changing its version line would change more than the version")
+        raise VersionError(f"{label}: changing its version would change more than the version")
     return path, text, held, written
 
 

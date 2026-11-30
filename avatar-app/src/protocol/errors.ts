@@ -8,6 +8,8 @@ import { errorEnvelopeSchema } from "./v1";
  *   failure. A stopped Host looks the same as an unreachable one. In a browser a refused
  *   cross-origin request is also this: browsers do not tell the two apart.
  * - `timeout`, `aborted`: no answer in time; the caller canceled.
+ * - `redirected`: the address answered with a redirect, not followed, so nothing meant for the
+ *   chosen Host went elsewhere. The App asks for the address that answers itself.
  * - `unauthorized` (401): no device token, or one the Host no longer accepts (revoked).
  * - `forbidden` (403): the device lacks the route's scope; also a wrong pairing code
  *   (`pairing_refused`).
@@ -21,6 +23,7 @@ export type HostErrorKind =
   | "unreachable"
   | "timeout"
   | "aborted"
+  | "redirected"
   | "unauthorized"
   | "forbidden"
   | "not_found"
@@ -50,7 +53,12 @@ export class HostError extends Error {
 
   /** No answer came from the Host: the connection, not the Host's decision. */
   get transport(): boolean {
-    return this.kind === "unreachable" || this.kind === "timeout" || this.kind === "aborted";
+    return (
+      this.kind === "unreachable" ||
+      this.kind === "timeout" ||
+      this.kind === "aborted" ||
+      this.kind === "redirected"
+    );
   }
 }
 
