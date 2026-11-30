@@ -2,9 +2,9 @@
 
 The client that connects to and manages AlphaAvatar Hosts, for the Web and iOS from one
 TypeScript + React Native (Expo) code base. It is under development: today it holds the
-App's framework and its client for the Host management API. Its entry screen shows the App's
-version only; connecting to a Host, pairing and status pages come next. No installable App is
-released yet.
+App's framework, its client for the Host management API, and the list of saved Hosts with the
+secrets the App keeps for them. Its entry screen shows the App's version only; connecting to a
+Host, pairing and status pages come next. No installable App is released yet.
 
 ## 📦 Package structure
 
@@ -18,10 +18,13 @@ avatar-app/
 │   ├── features/        # Screens and their view logic, no I/O
 │   ├── protocol/        # Host management API v1: types, answer validation, errors
 │   ├── clients/         # The management client, and the device token and key it keeps secret
-│   └── platform/        # Platform boundaries: HTTP (fetch), the App's own information
+│   ├── services/        # The saved Hosts (HostRegistry): records, secrets, forget
+│   ├── state/           # What screens read: the saved Hosts, each axis apart
+│   └── platform/        # Platform boundaries: HTTP (fetch), storage, random IDs, App information
 └── tests/
     ├── unit/, ui/       # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
+    ├── storage/         # The Web secret store over IndexedDB and WebCrypto
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
@@ -42,6 +45,22 @@ pnpm build:web           # The Web version as static files in dist/
 The App never follows a redirect from a Host's address, so nothing meant for that Host reaches
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
 iOS Host calls wait for the App's native transport; `fetchTransport()` refuses to be made there.
+
+## Saved Hosts and their secrets
+
+A saved Host's name, address, confirmed identity and transport trust are ordinary records
+(AsyncStorage). Its device token and pairing key are secrets, each bound to the Host identity
+and address it was given for, and kept only in the platform's secret store:
+
+- **iOS:** the Keychain, readable after first unlock and on this device only, never
+  synchronized through iCloud.
+- **Web:** sealed with AES-GCM under non-extractable WebCrypto keys kept in IndexedDB. A token
+  lasts the browser session by default; the user can choose to have this browser remember it.
+  A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
+
+Changing a Host's address withholds its token until the same Host identity is confirmed at
+the new one. Forgetting a Host removes its record and secrets from this device only: the device
+stays paired on the Host until revoked there, and the Avatar keeps running.
 
 `pnpm test:integration` runs the management client against a real Host: `alphaavatar host
 start` in a temporary application home, using the repository's `.venv` (or `ALPHAAVATAR_BIN`).

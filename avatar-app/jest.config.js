@@ -1,5 +1,6 @@
 // `pnpm test`: no Host process. Unit, contract and UI tests run in React Native's test
-// environment; tests/http uses real local HTTP servers, in Node's.
+// environment; tests/http (real local HTTP servers) and tests/storage (IndexedDB and WebCrypto
+// as a browser has them) run in Node's.
 module.exports = {
   projects: [
     {
@@ -8,9 +9,9 @@ module.exports = {
       testMatch: ["<rootDir>/tests/{unit,contract,ui}/**/*.test.{ts,tsx}"],
     },
     {
-      displayName: "http",
+      displayName: "node",
       preset: "jest-expo/node",
-      testMatch: ["<rootDir>/tests/http/**/*.test.ts"],
+      testMatch: ["<rootDir>/tests/{http,storage}/**/*.test.ts"],
     },
   ],
 };

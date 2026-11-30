@@ -70,7 +70,9 @@ export class HostAddressError extends Error {
 // scheme://authority[/path], the authority without user information.
 const BASE_URL = /^(https?):\/\/([^/?#@\s]+)(\/[^?#\s]*)?$/i;
 
-function normalizeBaseUrl(value: string): string {
+/** A Host address as the App keeps and calls it: lowercase scheme, no trailing slash. Refuses
+ * what `HostAddressError` describes. */
+export function normalizeHostAddress(value: string): string {
   const found = BASE_URL.exec(value.trim());
   if (found === null) {
     throw new HostAddressError(
@@ -102,7 +104,7 @@ export class HostClient {
   readonly #timeouts: Timeouts;
 
   constructor(options: HostClientOptions) {
-    this.baseUrl = normalizeBaseUrl(options.baseUrl);
+    this.baseUrl = normalizeHostAddress(options.baseUrl);
     this.#transport = options.transport;
     this.#token = options.token;
     this.#timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };

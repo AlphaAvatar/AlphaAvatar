@@ -1,8 +1,9 @@
 # AlphaAvatar App
 
 连接并管理 AlphaAvatar Host 的客户端，用同一套 TypeScript + React Native（Expo）代码覆盖 Web 和
-iOS。目前仍在开发中：已有 App 的基础框架和 Host 管理 API 的客户端；入口页面只显示 App 的版本，
-连接 Host、配对和状态页面在后续步骤中加入。尚未发布可安装的 App。
+iOS。目前仍在开发中：已有 App 的基础框架、Host 管理 API 的客户端，以及已保存的 Host 列表和 App
+为它们保存的秘密；入口页面只显示 App 的版本，连接 Host、配对和状态页面在后续步骤中加入。尚未发布
+可安装的 App。
 
 ## 📦 包结构
 
@@ -16,10 +17,13 @@ avatar-app/
 │   ├── features/        # 页面及其视图逻辑，不做 I/O
 │   ├── protocol/        # Host 管理 API v1：类型、应答校验、错误
 │   ├── clients/         # 管理面客户端，以及它不外泄的设备令牌和设备密钥
-│   └── platform/        # 平台边界：HTTP（fetch）、App 自身的信息
+│   ├── services/        # 已保存的 Host（HostRegistry）：记录、秘密、忘记
+│   ├── state/           # 页面读取的状态：已保存的 Host，各条状态分开
+│   └── platform/        # 平台边界：HTTP（fetch）、存储、随机 ID、App 自身的信息
 └── tests/
     ├── unit/、ui/       # 不联网，也不启动 Host
     ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
+    ├── storage/         # 基于 IndexedDB 和 WebCrypto 的 Web 秘密存储
     ├── contract/        # 从真实 Host 记录的应答
     └── integration/     # 对着本仓库启动的真实 Host
 ```
@@ -37,6 +41,15 @@ pnpm build:web           # 把 Web 版本构建为 dist/ 中的静态文件
 ```
 
 App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用要等 App 的原生传输层；`fetchTransport()` 在那里拒绝创建。
+
+## 已保存的 Host 与秘密
+
+已保存 Host 的名称、地址、已确认的身份和传输信任是普通记录（AsyncStorage）。它的设备令牌和配对密钥是秘密，各自绑定到签发时的 Host 身份和地址，只保存在平台的秘密存储中：
+
+- **iOS：** 钥匙串，设备首次解锁后可读，只存在本机，不随 iCloud 同步。
+- **Web：** 用 IndexedDB 中不可导出的 WebCrypto 密钥以 AES-GCM 加密。令牌默认只保留到本次浏览器会话结束，用户可以选择让这个浏览器记住它。没有 IndexedDB 或 WebCrypto 的页面不保存秘密，而不是改存一份较弱的副本。
+
+修改 Host 的地址后，它的令牌会被扣留，直到在新地址上确认是同一个 Host 身份。忘记 Host 只从这台设备上删除它的记录和秘密：在 Host 上吊销之前，这台设备仍处于已配对状态，Avatar 也继续运行。
 
 `pnpm test:integration` 让管理面客户端对着真实的 Host 运行：在临时应用目录中执行
 `alphaavatar host start`，使用仓库的 `.venv`（或 `ALPHAAVATAR_BIN` 指定的命令）。它不需要
