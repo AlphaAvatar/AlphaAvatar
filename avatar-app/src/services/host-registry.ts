@@ -6,11 +6,12 @@
  *
  * Every registry on the device, in every tab, shares what storage holds:
  *
- * - Each operation runs under one storage lock (Web Locks across tabs; the runtime's own lock
- *   on iOS), and starts from what storage holds then, not from what this registry last saw: a
- *   late operation finds a Host another registry forgot gone, and is refused.
- * - The records carry a revision, checked before each write: a write that is not the next one
- *   after what it read (a writer outside the lock) is refused as `conflict`.
+ * - Each operation runs under one exclusive lock that every writer of this storage holds to
+ *   write it (Web Locks across a browser's tabs; the runtime's own on iOS), and starts from
+ *   what storage holds then, not from what this registry last saw: nothing else writes
+ *   between its read and its write, so a late operation finds a Host another registry forgot
+ *   gone, and is refused. Where no such lock can be had (a browser without Web Locks), the
+ *   registry does not load: it keeps no saved Hosts rather than ones another tab can undo.
  * - A forgotten Host's ID stays listed as forgotten, so every registry refuses it by name.
  * - A secret is written under a new name each time, and the record names the one in use: a
  *   token and its device ID and scopes are switched together by one record write, and a
@@ -25,7 +26,7 @@
 import { z } from "zod";
 
 import { DeviceKey, DeviceToken, HostAddressError, normalizeHostAddress } from "../clients";
-import { runtimeLock, type StorageLock } from "../platform/storage/lock";
+import type { StorageLock } from "../platform/storage/lock";
 import {
   StorageError,
   type KeyValueStore,
@@ -93,7 +94,8 @@ type HostRecord = z.infer<typeof recordSchema>;
 
 const recordsSchema = z.object({
   version: z.literal(1),
-  /** Changed by every write; empty before the first. */
+  /** Changed by every write, so that a write whose result storage could not tell can be read
+   * back; empty before the first. */
   revision: z.string(),
   hosts: z.array(recordSchema),
   selected: z.string().nullable(),
@@ -181,8 +183,8 @@ export interface RegistrySnapshot {
  * - `exists`: another saved Host has that address.
  * - `invalid`: a name or address that cannot be used.
  * - `identity_unconfirmed`: a token needs the Host identity confirmed at the current address.
- * - `conflict`: the saved Hosts were changed elsewhere meanwhile; try again.
- * - `storage`: storage failed; `outcome` says what was left.
+ * - `storage`: storage failed, or (`unavailable`) this context cannot keep saved Hosts safely;
+ *   `outcome` says what was left.
  */
 export type HostRegistryFailure =
   | "not_ready"
@@ -191,13 +193,12 @@ export type HostRegistryFailure =
   | "exists"
   | "invalid"
   | "identity_unconfirmed"
-  | "conflict"
   | "storage";
 
 export class HostRegistryError extends Error {
   override readonly name = "HostRegistryError";
 
-  /** `outcome`, for `storage` and `conflict`: what the failed operation left behind. */
+  /** `outcome`, for `storage`: what the failed operation left behind. */
   constructor(
     readonly kind: HostRegistryFailure,
     message: string,
@@ -213,8 +214,9 @@ export interface HostRegistryOptions {
   readonly secrets: SecretStore;
   readonly newId: () => string;
   readonly now?: () => Date;
-  /** Shared by every registry over the same storage: by default, this runtime's. */
-  readonly lock?: StorageLock;
+  /** The exclusive lock every writer of this storage holds (`storageLock` gives the
+   * platform's): what keeps a late write from undoing another's. */
+  readonly lock: StorageLock;
 }
 
 export interface TokenInput {
@@ -377,7 +379,7 @@ export class HostRegistry {
     this.#secrets = options.secrets;
     this.#newId = options.newId;
     this.#now = options.now ?? (() => new Date());
-    this.#lock = options.lock ?? runtimeLock(RECORDS);
+    this.#lock = options.lock;
 
     this.#snapshot = this.#build();
     this.#printed = JSON.stringify(this.#snapshot);
@@ -510,27 +512,11 @@ export class HostRegistry {
   }
 
   /**
-   * Write `next`, made from `base`, as the records; then it is the registry's. Refused as
-   * `conflict` when storage no longer holds `base`.
+   * Write `next`, made from `base` (read under the same hold of the lock), as the records; then
+   * it is the registry's.
    */
   async #commit(base: Records, next: Records, doing: string): Promise<void> {
     const written: Records = { ...next, revision: this.#newId() };
-    let current: Records;
-    try {
-      current = await this.#readRecords();
-    } catch (error) {
-      throw storageError(error, doing, "unchanged", "read_failed");
-    }
-    if (current.revision !== base.revision) {
-      await this.#refresh().catch(() => undefined);
-      throw new HostRegistryError(
-        "conflict",
-        `${doing} was refused: the saved Hosts were changed elsewhere meanwhile; nothing was changed`,
-        null,
-        "unchanged",
-      );
-    }
-
     try {
       await this.#records.set(RECORDS, JSON.stringify(written));
     } catch (error) {
@@ -577,9 +563,24 @@ export class HostRegistry {
     );
   }
 
+  /** Run `work` holding the storage lock. A lock that cannot be had fails as `unavailable`,
+   * having run nothing. */
+  async #locked<T>(work: () => Promise<T>): Promise<T> {
+    let started = false;
+    try {
+      return await this.#lock(() => {
+        started = true;
+        return work();
+      });
+    } catch (error) {
+      if (started || !(error instanceof StorageError)) throw error;
+      throw new HostRegistryError("storage", error.message, error.failure, "unchanged");
+    }
+  }
+
   /** Run `work` under the storage lock, from what storage holds now. */
   #run<T>(work: (data: Records) => Promise<T>): Promise<T> {
-    return this.#lock(async () => {
+    return this.#locked(async () => {
       if (this.#state !== "ready") {
         throw new HostRegistryError("not_ready", "The Host list has not been loaded");
       }
@@ -603,31 +604,44 @@ export class HostRegistry {
     }
   }
 
-  /**
-   * Read the saved Hosts. A token or pairing key whose secret is gone (a browser session that
-   * ended, say) is no longer held; a secret no record names is removed.
-   */
-  load(): Promise<void> {
-    return this.#lock(async () => {
-      this.#state = "loading";
+  async #load(): Promise<void> {
+    this.#state = "loading";
+    this.#publish();
+    let data: Records;
+    try {
+      data = await this.#refresh();
+    } catch (error) {
+      this.#state = "failed";
+      this.#failure = failureOf(error, "read_failed");
       this.#publish();
-      let data: Records;
-      try {
-        data = await this.#refresh();
-      } catch (error) {
-        this.#state = "failed";
-        this.#failure = failureOf(error, "read_failed");
-        this.#publish();
-        throw new HostRegistryError("storage", "The saved Hosts could not be read", this.#failure, "unchanged");
-      }
-      await this.#sweep(data);
+      throw new HostRegistryError("storage", "The saved Hosts could not be read", this.#failure, "unchanged");
+    }
+    await this.#sweep(data);
 
-      this.#state = "ready";
-      this.#failure = null;
-      this.#publish();
-    });
+    this.#state = "ready";
+    this.#failure = null;
+    this.#publish();
   }
 
+  /**
+   * Read the saved Hosts. A token or pairing key whose secret is gone (a browser session that
+   * ended, say) is no longer held; a secret no record names is removed. Without the storage
+   * lock (a browser without Web Locks), it fails as `unavailable` and nothing is read.
+   */
+  async load(): Promise<void> {
+    try {
+      await this.#locked(() => this.#load());
+    } catch (error) {
+      if (error instanceof HostRegistryError && error.storage === "unavailable") {
+        this.#state = "failed";
+        this.#failure = "unavailable";
+        this.#publish();
+      }
+      throw error;
+    }
+  }
+
+  // Records
   // Records
 
   /** Save a new Host by its name and management address. */

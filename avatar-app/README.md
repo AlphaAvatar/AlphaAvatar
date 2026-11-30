@@ -58,9 +58,10 @@ and address it was given for, and kept only in the platform's secret store:
   token lasts the browser session by default; the user can choose to have this browser
   remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
 
-Every change to the saved Hosts runs under one lock (Web Locks across the browser's tabs) and
-starts from what storage holds, so a tab that still shows a forgotten Host cannot bring it
-back. A token is replaced together with its details, never mixed with the old ones. A failed
+Every change to the saved Hosts runs under one exclusive lock (Web Locks across the browser's
+tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot
+bring it back. A browser without Web Locks keeps no saved Hosts, rather than ones another tab
+could overwrite. A token is replaced together with its details, never mixed with the old ones. A failed
 change says whether it changed nothing, part of it, or an unknown amount until the next load.
 
 Changing a Host's address withholds its token until the same Host identity is confirmed at

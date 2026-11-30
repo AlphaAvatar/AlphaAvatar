@@ -26,7 +26,9 @@ let records: MemoryRecords;
 let secrets: MemorySecrets;
 let ids: number;
 
-function registry(store: MemorySecrets = secrets, lock?: StorageLock): HostRegistry {
+/** Every registry here holds one lock, as a browser's tabs hold Web Locks (see
+ * tests/storage/host-registry-tabs.test.ts for them, and for a browser without). */
+function registry(store: MemorySecrets = secrets, lock: StorageLock = runtimeLock("hosts")): HostRegistry {
   return new HostRegistry({
     records,
     secrets: store,
@@ -385,38 +387,40 @@ describe("two registries over the same storage (two tabs)", () => {
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
 
-  it("without a shared lock: the revision check refuses a write made from what was forgotten meanwhile", async () => {
-    const tabA = await loaded(secrets, runtimeLock("tab-a"));
-    const host = await tabA.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await tabA.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
-    const tabB = await loaded(secrets, runtimeLock("tab-b"));
+  it("sharing the lock: a rename held at its very write finishes before a forget begins, never after it", async () => {
+    const tabA = await loaded();
+    const host = await paired(tabA, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const tabB = await loaded();
 
-    const release = secrets.faults.hold("set");
-    const storing = tabB.storeToken(host.id, token(TOKEN_B, HOST_A)); // Read the Host, then waits.
-    await tabA.forget(host.id);
+    const release = records.faults.hold("set"); // Tab A's rename, read and checked, about to write.
+    const renaming = tabA.rename(host.id, "Renamed late");
+    let forgot = false;
+    const forgetting = tabB.forget(host.id).then(() => (forgot = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(forgot).toBe(false); // Tab B waits on the lock tab A holds.
     release();
+    await renaming;
+    await forgetting;
 
-    const refused = await failure(storing);
-    expect(refused).toMatchObject({ kind: "conflict", outcome: "unchanged" });
-    expect(secrets.values.size).toBe(0); // Its new secret was taken back.
-    expect(tabB.snapshot().hosts).toEqual([]);
-    expect((await loaded()).snapshot().hosts).toEqual([]);
+    const fresh = await loaded();
+    expect(fresh.snapshot().hosts).toEqual([]);
+    expect(secrets.values.size).toBe(0);
+    expect((await failure(fresh.rename(host.id, "Back"))).kind).toBe("forgotten");
   });
 
-  it("without a shared lock: a second tab adding the same address meanwhile gets a conflict, not a duplicate", async () => {
-    const tabA = await loaded(secrets, runtimeLock("tab-a"));
-    const added = await tabA.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await tabA.confirmIdentity(added.id, { hostId: HOST_A, fingerprint: "F" });
-    const tabB = await loaded(secrets, runtimeLock("tab-b"));
+  it("sharing the lock: a forget held at its very write is never undone by a rename asked meanwhile", async () => {
+    const tabA = await loaded();
+    const host = await paired(tabA, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const tabB = await loaded();
 
-    const release = secrets.faults.hold("set");
-    const storing = tabB.storeToken(added.id, token(TOKEN_B, HOST_A));
-    await tabA.rename(added.id, "Renamed in tab A");
+    const release = records.faults.hold("set"); // Tab B's forget, secrets gone, about to write.
+    const forgetting = tabB.forget(host.id);
+    const renaming = tabA.rename(host.id, "Renamed late");
     release();
+    await forgetting;
 
-    expect((await failure(storing)).kind).toBe("conflict");
-    const fresh = await loaded();
-    expect(fresh.snapshot().hosts[0]).toMatchObject({ name: "Renamed in tab A", token: { state: "none" } });
+    expect((await failure(renaming)).kind).toBe("forgotten");
+    expect((await loaded()).snapshot().hosts).toEqual([]);
     expect(secrets.values.size).toBe(0);
   });
 });
@@ -478,8 +482,8 @@ describe("storage that fails", () => {
   it("says unknown when a write's result cannot be read back either", async () => {
     const hosts = await loaded();
     records.faults.fail("set", 1, { done: true, outcome: "unknown" });
-    // The refresh's read and the revision check's pass; reading back fails.
-    records.faults.fail("get", 1, { skip: 2 });
+    // The refresh's read passes; reading back after the write fails.
+    records.faults.fail("get", 1, { skip: 1 });
 
     const error = await failure(hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" }));
     expect(error).toMatchObject({ kind: "storage", outcome: "unknown" });

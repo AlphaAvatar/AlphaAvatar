@@ -4,7 +4,9 @@ import { act, renderHook } from "@testing-library/react-native";
 
 import { HostRegistry } from "../../src/services/host-registry";
 import { asyncStorageStore, type AsyncStorageLike } from "../../src/platform/storage/key-value-store";
-import { runtimeLock, storageLock } from "../../src/platform/storage/lock";
+import { runtimeLock, webLock, type WebLocks } from "../../src/platform/storage/lock";
+// The app project resolves platform files as iOS does: this is storage-lock.native.ts.
+import { storageLock } from "../../src/platform/storage/storage-lock";
 import { StorageError } from "../../src/platform/storage/types";
 import { useHostRegistry } from "../../src/state/hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -74,27 +76,34 @@ describe("the storage lock", () => {
     expect(order).toEqual(["first in", "first out", "second", "third"]);
   });
 
-  it("uses the browser's Web Locks, shared by its tabs, where there are some", async () => {
+  it("on the Web holds the browser's Web Locks, shared by its tabs", async () => {
     const requested: string[] = [];
-    const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-    Object.defineProperty(globalThis, "navigator", {
-      configurable: true,
-      value: {
-        locks: {
-          request: (name: string, work: () => Promise<unknown>) => {
-            requested.push(name);
-            return work();
-          },
-        },
+    const locks: WebLocks = {
+      request: (name, work) => {
+        requested.push(name);
+        return work();
       },
-    });
-    try {
-      expect(await storageLock("alphaavatar.hosts")(async () => "done")).toBe("done");
-    } finally {
-      if (original === undefined) Reflect.deleteProperty(globalThis, "navigator");
-      else Object.defineProperty(globalThis, "navigator", original);
-    }
+    };
+    expect(await webLock("alphaavatar.hosts", locks)(async () => "done")).toBe("done");
     expect(requested).toEqual(["alphaavatar.hosts"]);
+  });
+
+  it("on the Web without Web Locks runs nothing, and says why, rather than lock one tab only", async () => {
+    let ran = false;
+    const error = await webLock("alphaavatar.hosts", undefined)(async () => {
+      ran = true;
+    }).catch((caught: unknown) => caught);
+
+    expect(ran).toBe(false);
+    expect(error).toBeInstanceOf(StorageError);
+    expect(error).toMatchObject({ failure: "unavailable" });
+  });
+
+  it("on iOS is the runtime's own: one JavaScript runtime writes the App's storage", async () => {
+    const order: string[] = [];
+    const lock = storageLock("platform-test");
+    await Promise.all([lock(async () => void order.push("one")), lock(async () => void order.push("two"))]);
+    expect(order).toEqual(["one", "two"]);
   });
 });
 
@@ -105,6 +114,7 @@ describe("useHostRegistry", () => {
       records: new MemoryRecords(),
       secrets: new MemorySecrets(),
       newId: () => `host-${(ids += 1)}`,
+      lock: runtimeLock("hook-test"),
     });
     const { result } = await renderHook(() => useHostRegistry(registry));
     expect(result.current.state).toBe("idle");
