@@ -199,7 +199,7 @@ describe("secrets", () => {
     const next = await loaded();
 
     const [first, second] = next.snapshot().hosts;
-    expect(first?.token).toEqual({ state: "none", persistence: null, deviceId: null, scopes: [] });
+    expect(first?.token).toEqual({ state: "none", persistence: null, deviceId: null, scopes: [], credential: null });
     expect(second?.token).toMatchObject({ state: "held", persistence: "remembered" });
     expect((await next.token(remembered.id))?.reveal()).toBe(TOKEN_B);
   });

@@ -44,8 +44,10 @@ import {
   transportTrust,
   unverified,
   type AuthorizationValue,
+  type CompatibilityValue,
   type ConnectionView,
   type Link,
+  type Observed,
 } from "./connection-view";
 import { HostRegistryError, type HostEntry, type HostRegistry } from "./host-registry";
 
@@ -98,6 +100,7 @@ function targetKey(entry: HostEntry): string {
     entry.identity.hostId,
     entry.token.state,
     entry.token.deviceId,
+    entry.token.credential,
     entry.transport?.kind ?? null,
     entry.transport?.spki ?? null,
   ]);
@@ -128,16 +131,25 @@ const NOT_V1 = new Set([
   "invalid_request",
 ]);
 
-function reachable(now: number): Link {
+function reachable(now: number, failures: number): Link {
   return {
     state: "reachable",
     reason: null,
     detail: null,
     checkedAt: now,
     lastReachableAt: now,
-    failures: 0,
+    failures,
     nextCheckAt: null,
   };
+}
+
+/** What a failed authenticated read says, most telling first: a refused token, a missing
+ * scope, an answer no API v1 gives, then no answer. */
+function rank(error: unknown): number {
+  const kind = error instanceof HostError ? error.kind : null;
+  if (kind === "unauthorized") return 0;
+  if (kind === "forbidden") return 1;
+  return kind !== null && NOT_V1.has(kind) ? 2 : 3;
 }
 
 interface Rejection {
@@ -171,13 +183,20 @@ export class ConnectionSupervisor {
   #cycle: Promise<void> | null = null;
   #again = false;
   #reads = true;
+  #failing = false;
   #stableDelay: number;
   #configsDue = true;
   #configsAt: number | null = null;
 
-  // Per Host, beyond a generation: when it last started, and a token it refused.
+  // Checks failed in a row: reset only by a check that ends without a failure, not by its
+  // first answer alone, so a Host whose reads keep failing is asked less and less often.
+  #failures = 0;
+
+  // Per Host, beyond a generation: when it last started, a token it refused, and an answer
+  // to an authenticated read that was not API v1's, until that read is answered as v1's.
   readonly #starts = new Map<string, { readonly hostId: string; readonly startedAt: string }>();
   readonly #rejected = new Map<string, Rejection>();
+  readonly #incompatible = new Map<string, Observed<CompatibilityValue>>();
 
   constructor(options: ConnectionSupervisorOptions) {
     this.#registry = options.registry;
@@ -263,7 +282,8 @@ export class ConnectionSupervisor {
   #cycleDone(generation: number, delay: number | null): void {
     if (generation !== this.#generation) return;
     this.#cycle = null;
-    this.#update({ checking: false });
+    if (!this.#failing) this.#failures = 0;
+    this.#update({ checking: false, link: this.#link({ failures: this.#failures }) });
     if (this.#again) {
       this.#again = false;
       this.#runCycle();
@@ -282,11 +302,16 @@ export class ConnectionSupervisor {
     if (entry === null || controller === null) return;
 
     const generation = this.#generation;
+    this.#failing = false;
     this.#update({ checking: true, link: this.#link({ nextCheckAt: null }) });
     this.#cycle = this.#check(entry, generation, controller.signal).then(
       (delay) => this.#cycleDone(generation, delay),
       // Not a failure of the Host's (those are handled): try again later, as after one.
-      () => this.#cycleDone(generation, this.#backoff(this.#view.link.failures + 1)),
+      () => {
+        this.#failing = true;
+        this.#failures += 1;
+        this.#cycleDone(generation, this.#backoff(this.#failures));
+      },
     );
   }
 
@@ -324,6 +349,7 @@ export class ConnectionSupervisor {
     const active = this.#activity.active();
     if (switched) {
       this.#end();
+      this.#failures = 0;
       this.#update({ ...EMPTY_VIEW, supervision: "paused", entryId: entry.id, address: entry.address });
     } else if (changed) {
       // The same Host, its record changed (an address, an identity, a token): what was seen
@@ -349,36 +375,54 @@ export class ConnectionSupervisor {
 
   // Checks
 
+  /** An authenticated read answered as no API v1 answers: the token is not sent to it again
+   * until a check (asked for, or a new generation's) finds it answered as v1's. */
+  #incompatibleAt(entry: HostEntry, value: CompatibilityValue, now: number): number {
+    const found = current(value, now);
+    this.#reads = false;
+    this.#incompatible.set(entry.id, found);
+    this.#update({
+      ...this.#staled(),
+      compatibility: found,
+      authorization: current(notSent(entry, "compatibility"), now),
+    });
+    return this.#timing.waiting;
+  }
+
   /** A request that got no answer from the Host, or one no Host management API v1 gives. */
-  #failed(error: unknown, during: "identity" | "status" | "configs"): number | null {
+  #failed(entry: HostEntry, error: unknown, during: "identity" | "status" | "configs"): number | null {
     const now = this.#clock.now();
     const kind = error instanceof HostError ? error.kind : "unreachable";
 
     if (NOT_V1.has(kind)) {
-      this.#reads = during === "identity" ? this.#reads : false;
-      this.#update({
-        ...this.#staled(),
-        link: reachable(now),
-        compatibility: current({ state: "incompatible", api: null, version: null, where: during }, now),
-      });
+      const value = { state: "incompatible", api: null, version: null, where: during } as const;
+      this.#update({ link: reachable(now, this.#failures) });
+      if (during !== "identity") return this.#incompatibleAt(entry, value, now);
+      this.#update({ ...this.#staled(), compatibility: current(value, now) });
+      return this.#timing.waiting;
+    }
+    if (kind === "redirected") {
+      // Not a failure to retry: the address itself, for the user to change.
+      const detail = (error as HostError).message;
+      this.#update({ ...this.#staled(), link: this.#link({ state: "redirected", reason: null, detail, checkedAt: now }) });
       return this.#timing.waiting;
     }
 
-    const failures = this.#view.link.failures + 1;
+    this.#failing = true;
+    this.#failures += 1;
+    const failures = this.#failures;
     const link: Link =
-      kind === "redirected"
-        ? this.#link({ state: "redirected", reason: null, detail: (error as HostError).message })
-        : kind === "host_stopping"
-          ? this.#link({ state: "stopping", reason: null, detail: null })
-          : kind === "server"
-            ? this.#link({ state: "reachable", reason: "server", detail: null, lastReachableAt: now })
-            : this.#link({
-                state: "unreachable",
-                reason: kind === "timeout" ? "timeout" : "network",
-                detail: null,
-              });
+      kind === "host_stopping"
+        ? this.#link({ state: "stopping", reason: null, detail: null })
+        : kind === "server"
+          ? this.#link({ state: "reachable", reason: "server", detail: null, lastReachableAt: now })
+          : this.#link({
+              state: "unreachable",
+              reason: kind === "timeout" ? "timeout" : "network",
+              detail: null,
+            });
     this.#update({ ...this.#staled(), link: { ...link, checkedAt: now, failures } });
-    return kind === "redirected" ? this.#timing.waiting : this.#backoff(failures);
+    return this.#backoff(failures);
   }
 
   /** Remove the token the Host refused, and only that one; say what removing it did. */
@@ -394,6 +438,7 @@ export class ConnectionSupervisor {
     const rejected = this.#rejected.get(entryId);
     if (rejected?.token !== token) return;
     if (cleanup === "superseded") {
+      // Another token was stored meanwhile, which began a new generation that reads with it.
       this.#rejected.delete(entryId);
       return;
     }
@@ -417,13 +462,17 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
-  /** An authenticated read refused: by the token, its scope, or as no API v1 answer. */
+  /**
+   * The authenticated reads that failed, at once: the most telling decides. A 401 from either
+   * stops the token whatever the other did (a timeout, say); a 403 next; then an answer no API
+   * v1 gives; then no answer.
+   */
   #refused(
-    error: unknown,
+    failed: readonly { readonly error: unknown; readonly during: "status" | "configs" }[],
     entry: HostEntry,
     token: DeviceToken,
-    during: "status" | "configs",
   ): number | null {
+    const { error, during } = [...failed].sort((a, b) => rank(a.error) - rank(b.error))[0]!;
     const kind = error instanceof HostError ? error.kind : null;
     if (kind === "unauthorized") return this.#unauthorized(entry, token);
     if (kind === "forbidden") {
@@ -434,7 +483,7 @@ export class ConnectionSupervisor {
       });
       return this.#timing.waiting;
     }
-    return this.#failed(error, during);
+    return this.#failed(entry, error, during);
   }
 
   /** What the status and configuration answers say; the next check's delay. */
@@ -450,15 +499,13 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
     const compatibility = compatibilityOf(status, "status");
-    if (compatibility.state !== "compatible") {
-      this.#reads = false;
-      this.#update({
-        ...this.#staled(),
-        compatibility: current(compatibility, now),
-        authorization: current(notSent(entry, "compatibility"), now),
-      });
-      return this.#timing.waiting;
-    }
+    if (compatibility.state !== "compatible") return this.#incompatibleAt(entry, compatibility, now);
+
+    // Answered as v1's: what was found not to be, at the reads answered now, no longer holds.
+    const known = this.#incompatible.get(entry.id);
+    const where = known?.freshness === "unknown" ? null : known?.value.where;
+    if (where === "status" || (where === "configs" && configs !== null)) this.#incompatible.delete(entry.id);
+    const still = this.#incompatible.get(entry.id);
 
     // The same Host, started again: what it said before its restart no longer holds.
     const before = this.#starts.get(entry.id);
@@ -485,6 +532,7 @@ export class ConnectionSupervisor {
       JSON.stringify(view.host.value) === JSON.stringify(host) &&
       JSON.stringify(previous) === JSON.stringify(status.avatar);
     this.#update({
+      compatibility: still === undefined ? current(compatibility, now) : lastSeen(still),
       host: current(host, now),
       avatar: current(status.avatar, now),
       configs: configs === null || restarted ? lastSeen(view.configs) : current(configs, now),
@@ -521,11 +569,11 @@ export class ConnectionSupervisor {
     try {
       probe = await client.probe({ signal });
     } catch (error) {
-      return fresh() ? this.#failed(error, "identity") : null;
+      return fresh() ? this.#failed(entry, error, "identity") : null;
     }
     if (!fresh()) return null;
     let now = this.#clock.now();
-    this.#update({ link: reachable(now) });
+    this.#update({ link: reachable(now, this.#failures) });
 
     // 2. Over what. An answer over an untrusted transport is no evidence of who answered.
     const trust = transportTrust(entry.address, probe.tls);
@@ -540,12 +588,18 @@ export class ConnectionSupervisor {
     }
 
     // 3. Who, and in which API version: the recorded Host, speaking this App's.
+    // An authenticated read found not v1's stays so until that read is answered as v1's: the
+    // public identity answering v1's says nothing about it.
     const identity = identityOf(entry, probe.identity);
     const compatibility = compatibilityOf(probe.identity, "identity");
+    const known = this.#incompatible.get(entry.id);
     const checked = {
       transport: current(trust, now),
       identity: current(identity, now),
-      compatibility: current(compatibility, now),
+      compatibility:
+        compatibility.state === "compatible" && known !== undefined
+          ? lastSeen(known)
+          : current(compatibility, now),
     };
     if (identity.state !== "matches" || compatibility.state !== "compatible") {
       const because = identity.state !== "matches" ? "identity" : "compatibility";
@@ -556,6 +610,7 @@ export class ConnectionSupervisor {
     this.#update(checked);
 
     // 4. Its token, read only now. A refused one is never sent again; none is not "refused".
+    // Reads given up (a 401, a 403, an answer not v1's) wait for a refresh or a new generation.
     if (!this.#reads) return this.#timing.waiting;
     let token: DeviceToken | null;
     try {
@@ -599,8 +654,13 @@ export class ConnectionSupervisor {
     ]);
     if (!fresh()) return null;
     now = this.#clock.now();
-    if (status.status === "rejected") return this.#refused(status.reason, entry, token, "status");
-    if (configs.status === "rejected") return this.#refused(configs.reason, entry, token, "configs");
+    const failed = [
+      ...(status.status === "rejected" ? [{ error: status.reason, during: "status" as const }] : []),
+      ...(configs.status === "rejected" ? [{ error: configs.reason, during: "configs" as const }] : []),
+    ];
+    if (status.status === "rejected" || configs.status === "rejected") {
+      return this.#refused(failed, entry, token);
+    }
     return this.#read(entry, status.value, configs.value, now);
   }
 

@@ -165,6 +165,9 @@ export interface HostEntry {
     readonly persistence: SecretPersistence | null;
     readonly deviceId: string | null;
     readonly scopes: readonly Scope[];
+    /** Which stored token this is, not the token: it changes each time one is stored, even for
+     * the same device ID, so a replaced token can be told from the one before. */
+    readonly credential: string | null;
   };
   /** Whether a pairing in progress keeps its device key here (step 5). */
   readonly pairing: "none" | "kept" | "unknown";
@@ -322,6 +325,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
       persistence: held.token === "unknown" ? null : held.token,
       deviceId: credential?.deviceId ?? null,
       scopes: credential?.scopes ?? [],
+      credential: credential?.secret ?? null,
     },
     pairing:
       record.pairing === null || held.pairing === null

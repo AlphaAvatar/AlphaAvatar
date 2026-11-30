@@ -182,6 +182,27 @@ describe("a Host that does not answer", () => {
     expect(view().authorization.freshness).toBe("last_seen");
   });
 
+  it("backs off when its reads keep failing, though it answers who it is each time", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    network.fail("/v1/host/status", { status: 500, code: "internal" }, 6);
+
+    const waits = [];
+    await clock.advance(delay());
+    for (let failure = 0; failure < 5; failure += 1) {
+      waits.push(delay());
+      await clock.advance(delay());
+    }
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000]);
+    expect(view().link).toMatchObject({ state: "reachable", reason: "server", failures: 6 });
+
+    await clock.advance(delay()); // Answered at last: the count starts again.
+    expect(view().link.failures).toBe(0);
+    expect(delay()).toBe(7_500); // The stable cadence again: it says what it said before.
+  });
+
   it("spreads retries: a wait is between half and all of its ceiling", async () => {
     const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
     await registry.select(entry.id);
@@ -457,6 +478,23 @@ describe("the token", () => {
     expect(value(view().authorization)).toMatchObject({ state: "rejected" });
   });
 
+  it("refused (401) by one read is acted on even when the other read gets no answer", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    host.accepted.clear(); // Revoked: the configuration read is refused...
+    await registry.select(entry.id);
+    network.hold("/v1/host/status"); // ...while the status read gets no answer at all.
+    supervise().start();
+    await settle();
+    await clock.advance(10_000);
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "rejected", cleanup: "cleared" });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+    const sent = network.authenticated().length;
+    await clock.advance(10 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+  });
+
   it("refused, and not removable, is still never sent again", async () => {
     const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
     await registry.select(entry.id);
@@ -497,6 +535,40 @@ describe("the token", () => {
     expect((await registry.token(entry.id))?.reveal()).toBe(TOKEN_B);
   });
 
+  it("stored again under the same device ID is used at once; the old one's late refusal is dropped", async () => {
+    const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    await registry.select(entry.id);
+    network.honoursAborts = false; // The old token's answer arrives, however late.
+    supervise().start();
+    await settle();
+    const shown: string[] = [];
+    supervisor.subscribe(() => {
+      const authorization = view().authorization;
+      if (authorization.freshness !== "unknown") shown.push(authorization.value.state);
+    });
+    const release = network.hold("/v1/host/status");
+    await clock.advance(delay()); // A check with the old token waits for its status.
+
+    host.accepted.clear();
+    host.accepted.add(TOKEN_B);
+    await registry.storeToken(entry.id, {
+      token: new DeviceToken(TOKEN_B),
+      deviceId: "device-of-aaaa", // The same device, a new token.
+      scopes: ["manage"],
+      hostId: HOST_A,
+      persistence: "session",
+    });
+    await settle();
+    release(); // The old token's status read: refused, late.
+    await settle();
+    await clock.advance(120_000);
+
+    expect(shown).not.toContain("rejected");
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect((await registry.token(entry.id))?.reveal()).toBe(TOKEN_B);
+    expect(network.authenticated().slice(-1)[0]?.token).toBe(TOKEN_B);
+  });
+
   it("lacking the scope (403) is kept: insufficient, no new pairing, no retry until asked", async () => {
     const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
     host.accepted.delete(TOKEN_A);
@@ -534,17 +606,24 @@ describe("the Host's facts", () => {
     expect(view().configs).toMatchObject({ freshness: "current", value: { default_bundle: "demo" } });
   });
 
-  it("that are no API v1 answer stop the reads: incompatible, at the status", async () => {
+  it("that are no API v1 answer stop the reads, and stay incompatible until read again as v1's", async () => {
     const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
     await registry.select(entry.id);
     network.fail("/v1/host/status", { status: 200, body: { host_id: HOST_A } });
     supervise().start();
     await settle();
 
-    expect(value(view().compatibility)).toMatchObject({ state: "incompatible", where: "status" });
+    expect(view().compatibility).toMatchObject({ freshness: "current", value: { state: "incompatible", where: "status" } });
     const sent = network.authenticated().length;
-    await clock.advance(5 * 60_000);
+    await clock.advance(5 * 60_000); // Only the public identity is asked: it answers as v1's.
     expect(network.authenticated().length).toBe(sent);
+    expect(view().compatibility).toMatchObject({ freshness: "last_seen", value: { state: "incompatible", where: "status" } });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "compatibility" });
+
+    supervisor.refresh(); // Asked again: the status is read, and now answers as v1's.
+    await settle();
+    expect(view().compatibility).toMatchObject({ freshness: "current", value: { state: "compatible" } });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
   });
 });
 
