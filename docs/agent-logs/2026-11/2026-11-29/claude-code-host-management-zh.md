@@ -425,3 +425,43 @@
   - `pre-commit run --all-files` 退出码为 0，不再改动任何文件。
   - 本轮没有改动代码，未复跑完整测试。
   - CONTRIBUTING 会发布到文档站，所以用与工作区一致的快照构建了一次：74 项测试通过，检查了 786 个地址。构建时要用 `PYTHON` 指定项目的 Python 3.13，本机的 `python3` 是 3.6，不支持 `:=`，第一次构建因此在文档检查一步失败。
+
+## 14. 阶段收尾（2026-11-30）
+
+### 14.1 远端提交与 CI
+
+- **远端 `dev/v0.7.0`：** `21190a84b85a25f1bceabb49a7ebf5cbd8f4524f`（2026-11-30 03:20 CST，§13 的改动），与本地 HEAD 一致，开始本轮时工作区干净。
+- **本阶段的提交：** `806e57b3`、`1f927190`、`7d8f5afb`、`bffd73e9`、`a12816ea`、`21190a84`，基线为 `ba087560`。
+- **`21190a84` 的 CI（时间为 UTC），全部成功：**
+
+| 工作流 | 运行 | 任务与结果 | 时间 |
+| --- | --- | --- | --- |
+| Quality | [46300313412](https://github.com/AlphaAvatar/AlphaAvatar/actions/runs/46300313412) | lint、build、install 均成功；install 中的确定性离线测试 1320 项通过（11 分 55 秒） | 2026-11-29 19:20:14 → 19:37:19 |
+| Linux package | [46300313379](https://github.com/AlphaAvatar/AlphaAvatar/actions/runs/46300313379) | build、verify 均成功 | 19:20:14 → 19:24:52 |
+| Docs site | [46300313845](https://github.com/AlphaAvatar/AlphaAvatar/actions/runs/46300313845) | publish 成功 | 19:20:15 → 19:23:02 |
+
+### 14.2 完成情况
+
+- **已完成：**
+  - 本阶段的实现（§1–§7）；
+  - 三轮 review 修复（§8、§10、§11）：`806e57b3`、`1f927190`、`7d8f5afb` 的 review 问题均已修复；`bffd73e9`、`a12816ea` 的 review 通过，未发现阻塞问题；
+  - 代码整理（§9、§11.5、§12、§13）。
+- **Host 重构范围到此为止：** 后续 App 开发中发现的后端缺口，先列入 App 的计划报告，不直接改 Host。
+
+### 14.3 尚未完成的真实验收
+
+以下两项都没有做过，不能视为已通过：
+
+1. 在真实 LiveKit 服务上，通过管理服务启动 Avatar，建立会话，再停止。
+2. 用 Linux 安装包运行 `alphaavatar host start`，并与一台真实设备配对。
+
+§7 列出的后端缺口（目录与 schema C04、事件流、Doctor 报告持久化、远程再启动的控制器等）仍然有效，安排在 App 的后续批次中处理。
+
+### 14.4 Roadmap
+
+APP-02 的说明中补充了上面两项尚未完成的真实验收。各事项状态不变：
+
+- CFG-01、APP-02 仍为 `in-progress`：Host 侧已完成，App 侧尚未开始；
+- APP-01 仍为 `planned`。
+
+App 第一批的计划见 `docs/agent-logs/2026-11/2026-11-30/claude-code-avatar-app-zh.md`，review 通过之前不改 Roadmap 中 App 事项的状态。
