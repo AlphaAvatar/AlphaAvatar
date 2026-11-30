@@ -1,8 +1,6 @@
 import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport } from "./types";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-// scheme://authority at the start of an absolute URL; the authority without user information.
-const ORIGIN = /^(https?):\/\/(?:[^/?#@\s]*@)?([^/?#\s]+)/i;
 
 /** `work`, or a rejection as soon as `signal` aborts: a fetch whose body ignores the abort
  * still ends at the deadline. `work` may still reject after the abort, as a body read does:
@@ -26,12 +24,18 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Where a redirect points, as scheme://authority only: never its path or query. */
+/** Where a redirect points: its HTTP(S) origin, as URL parsing reads it, resolved against the
+ * request's URL. Never its path, query or user information; null when it names no such origin
+ * or does not parse. */
 function redirectOrigin(location: string | null, from: string): string | null {
   if (location === null) return null;
-  const target = location.startsWith("/") && !location.startsWith("//") ? from : location;
-  const found = ORIGIN.exec(target);
-  return found === null ? null : `${found[1]?.toLowerCase()}://${found[2]}`;
+  try {
+    const target = new URL(location, from);
+    if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+    return typeof target.origin === "string" && target.origin !== "null" ? target.origin : null;
+  } catch {
+    return null;
+  }
 }
 
 /** React Native's fetch (XMLHttpRequest underneath) follows redirects itself, before the App

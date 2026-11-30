@@ -107,3 +107,56 @@ describe("an address redirecting within itself", () => {
     expect(redirecting.received.map((request) => request.url)).toEqual(["/v1/host"]);
   });
 });
+
+describe("what a redirect's error says", () => {
+  let redirecting: Running;
+  let location: string | undefined;
+
+  beforeEach(async () => {
+    redirecting = await serve((_request, response) => {
+      response.writeHead(302, location === undefined ? {} : { Location: location }).end();
+    });
+  });
+
+  afterEach(async () => {
+    await redirecting.close();
+  });
+
+  async function said(given: string | undefined): Promise<string> {
+    location = given;
+    const client = new HostClient({ baseUrl: redirecting.url, transport: fetchTransport() });
+    const error = await failure(client.identity());
+    expect(error.kind).toBe("redirected");
+    return error.message;
+  }
+
+  const TO = (origin: string) => `The address redirects to ${origin}, which is not followed`;
+  const UNNAMED = "The address answers with a redirect, which is not followed";
+
+  it.each([
+    // A backslash ends the authority, as URL parsing reads it.
+    ["https://destination.test\\private-path-secret?query-secret=1", "https://destination.test"],
+    // User information, however many @ it holds, is never part of the origin.
+    ["https://user:pass@word@destination.test/path-secret", "https://destination.test"],
+    ["https://user-secret@destination.test:8443/x?y=secret", "https://destination.test:8443"],
+    ["HTTPS://Destination.Test:443/", "https://destination.test"],
+    ["//destination.test/path-secret", "http://destination.test"],
+  ])("Location %j names %s only", async (given, origin) => {
+    const message = await said(given);
+
+    expect(message).toBe(TO(origin));
+    expect(message).not.toMatch(/secret|user|pass|word|path|query/i);
+  });
+
+  it("names the address's own origin for a relative Location", async () => {
+    expect(await said("/elsewhere?token=secret")).toBe(TO(redirecting.url));
+  });
+
+  it.each([
+    ["no Location", undefined],
+    ["a scheme other than HTTP(S)", "ftp://destination.test/path-secret"],
+    ["one that does not parse", "http://[::1"],
+  ])("names no address for %s", async (_label, given) => {
+    expect(await said(given)).toBe(UNNAMED);
+  });
+});
