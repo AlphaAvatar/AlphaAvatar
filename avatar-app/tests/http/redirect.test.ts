@@ -5,9 +5,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, DeviceToken, HostClient } from "../../src/clients";
 import { fetchTransport } from "../../src/platform/http";
-import { HostError } from "../../src/protocol";
+import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { HostClient } from "../../src/services/hosts/host-client";
 import { serve, type Running } from "./support";
 
 const KEY = "redirect-test-device-key-0123456789";

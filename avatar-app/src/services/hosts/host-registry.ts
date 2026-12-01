@@ -25,8 +25,7 @@
  */
 import { z } from "zod";
 
-import { DeviceKey, DeviceToken, HostAddressError, normalizeHostAddress } from "../clients";
-import type { StorageLock } from "../platform/storage/lock";
+import type { StorageLock } from "../../platform/storage/lock";
 import {
   StorageError,
   type KeyValueStore,
@@ -34,8 +33,9 @@ import {
   type SecretStore,
   type StorageFailure,
   type StorageOutcome,
-} from "../platform/storage/types";
-import { scopeSchema, type Scope } from "../protocol";
+} from "../../platform/storage/types";
+import { DeviceKey, DeviceToken, HostAddressError, normalizeHostAddress } from "../../protocol";
+import { scopeSchema, type Scope } from "../../protocol";
 
 const RECORDS = "alphaavatar.hosts";
 const TOKEN = "alphaavatar.token.";
@@ -227,6 +227,20 @@ export interface HostRegistryOptions {
   /** The exclusive lock every writer of this storage holds (`storageLock` gives the
    * platform's): what keeps a late write from undoing another's. */
   readonly lock: StorageLock;
+}
+
+/**
+ * What one check found at one address: the Host identity that answered there and how that
+ * connection was trusted. Recorded as a whole, on the record at that address, or not at all.
+ */
+export interface ConfirmedTarget {
+  /** The address the check went to. */
+  readonly address: string;
+  readonly hostId: string;
+  readonly fingerprint: string;
+  readonly trust: { readonly kind: TransportTrust["kind"]; readonly spki: string | null };
+  /** The name of a record made for it, when none is at `address`. */
+  readonly name?: string;
 }
 
 export interface TokenInput {
@@ -727,7 +741,7 @@ export class HostRegistry {
   /**
    * Point a saved Host at another address. The identity confirmed and the token given at the
    * old address stay theirs: the token is withheld until the same Host identity is confirmed
-   * at the new one (`confirmIdentity`). Transport trust belongs to an address and is cleared.
+   * at the new one (`confirmTarget`). Transport trust belongs to an address and is cleared.
    */
   changeAddress(id: string, address: string): Promise<HostEntry> {
     return this.#run(async (data) => {
@@ -825,25 +839,47 @@ export class HostRegistry {
   // Identity and trust
 
   /**
-   * Record the Host identity confirmed at the Host's current address, over a trusted transport
-   * (the connection's check, step 4). A token given by this identity at another address
-   * follows it to this one; a token of another identity stays withheld.
+   * Record what one check found at one address, under the storage lock, in one write: the Host
+   * identity that answered there and how that connection was trusted, on the record at that
+   * address as storage holds it now (a new one when none is). What the check found is never put
+   * on a record that was pointed elsewhere meanwhile. A token given by this identity at another
+   * address follows it to this one; a token of another identity stays withheld.
    */
-  confirmIdentity(
-    id: string,
-    identity: { readonly hostId: string; readonly fingerprint: string },
-  ): Promise<HostEntry> {
+  confirmTarget(target: ConfirmedTarget): Promise<HostEntry> {
     return this.#run(async (data) => {
-      const record = this.#find(data, id);
-      if (identity.hostId.length === 0) {
+      const address = checkAddress(target.address);
+      const { trust } = target;
+      if (target.hostId.length === 0) {
         throw new HostRegistryError("invalid", "A Host identity is not empty");
       }
+      if ((trust.kind === "pinned") !== (trust.spki !== null && trust.spki.length > 0)) {
+        throw new HostRegistryError("invalid", "A pinned server, and only one, has a key");
+      }
+      if ((trust.kind === "loopback") !== LOOPBACK.test(address)) {
+        throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only, and only it");
+      }
 
+      const saved = data.hosts.find((host) => host.address === address);
+      const now = this.#stamp();
+      const record: HostRecord = saved ?? {
+        id: this.#newId(),
+        name: checkName(target.name ?? address),
+        address,
+        addedAt: now,
+        updatedAt: now,
+        identity: null,
+        transport: null,
+        credential: null,
+        pairing: null,
+      };
+
+      // A token given by this identity at another address (the record was moved) follows it.
+      const id = record.id;
       let credential = record.credential;
       let moved: string | null = null;
       if (
         credential !== null &&
-        credential.hostId === identity.hostId &&
+        credential.hostId === target.hostId &&
         credential.address !== record.address
       ) {
         const secret = await this.#tokenSecret(record);
@@ -868,12 +904,16 @@ export class HostRegistry {
 
       const next: HostRecord = {
         ...record,
-        identity: { ...identity, address: record.address, confirmedAt: this.#stamp() },
+        identity: { hostId: target.hostId, fingerprint: target.fingerprint, address, confirmedAt: now },
+        transport: { kind: trust.kind, spki: trust.spki, confirmedAt: now },
         credential,
-        updatedAt: this.#stamp(),
+        updatedAt: now,
       };
+      const hosts = data.hosts.some((host) => host.id === id)
+        ? data.hosts.map((host) => (host.id === id ? next : host))
+        : [...data.hosts, next];
       try {
-        await this.#commit(data, replace(data, next), "Saving the Host's identity");
+        await this.#commit(data, { ...data, hosts }, "Saving the Host's identity and transport trust");
       } catch (error) {
         if (moved === null || outcomeOf(error) === "unknown") throw error;
         if (!(error instanceof HostRegistryError)) throw error;
@@ -885,32 +925,6 @@ export class HostRegistry {
       if (moved !== null) this.#hold(id, { token: credential!.persistence });
       else if (credential === null) this.#hold(id, { token: null });
       this.#publish();
-      return this.#entry(next);
-    });
-  }
-
-  /** Record how the TLS server at the Host's current address is trusted, or clear it. */
-  setTransportTrust(
-    id: string,
-    trust: { readonly kind: TransportTrust["kind"]; readonly spki: string | null } | null,
-  ): Promise<HostEntry> {
-    return this.#run(async (data) => {
-      const record = this.#find(data, id);
-      if (trust !== null) {
-        if ((trust.kind === "pinned") !== (trust.spki !== null && trust.spki.length > 0)) {
-          throw new HostRegistryError("invalid", "A pinned server, and only one, has a key");
-        }
-        if (trust.kind === "loopback" && !LOOPBACK.test(record.address)) {
-          throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only");
-        }
-      }
-
-      const next: HostRecord = {
-        ...record,
-        transport: trust === null ? null : { ...trust, confirmedAt: this.#stamp() },
-        updatedAt: this.#stamp(),
-      };
-      await this.#commit(data, replace(data, next), "Saving the Host's transport trust");
       return this.#entry(next);
     });
   }

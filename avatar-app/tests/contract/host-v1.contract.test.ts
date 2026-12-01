@@ -8,9 +8,9 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, DeviceToken, HostClient } from "../../src/clients";
 import type { HttpTransport } from "../../src/platform/http";
-import { HostError } from "../../src/protocol";
+import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { HostClient } from "../../src/services/hosts/host-client";
 
 interface Fixture {
   readonly method: string;

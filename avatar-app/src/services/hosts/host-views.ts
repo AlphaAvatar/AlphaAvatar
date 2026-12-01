@@ -1,6 +1,4 @@
-import { useSyncExternalStore } from "react";
-
-import type { HostEntry, HostRegistry, RegistrySnapshot } from "../services/host-registry";
+import type { HostEntry, RegistrySnapshot } from "./host-registry";
 
 /**
  * Whether a saved Host answers now. Nothing asks yet: connection supervision is step 4 (plan
@@ -16,9 +14,4 @@ export interface HostView extends HostEntry {
 
 export function hostViews(snapshot: RegistrySnapshot): HostView[] {
   return snapshot.hosts.map((host) => ({ ...host, link: "unknown" }));
-}
-
-/** The registry's current list, for a component; it renders again on each change. */
-export function useHostRegistry(registry: HostRegistry): RegistrySnapshot {
-  return useSyncExternalStore(registry.subscribe, registry.snapshot, registry.snapshot);
 }

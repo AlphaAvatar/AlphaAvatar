@@ -8,7 +8,7 @@
  * there: the device still checks the transport, then compares the Host it finds with the one
  * named here. Nothing in it outlives the code: never a token or a credential.
  */
-import { HostAddressError, normalizeHostAddress } from "./host-client";
+import { HostAddressError, normalizeHostAddress } from "./address";
 
 export const INVITATION_VERSION = 1;
 

@@ -15,20 +15,23 @@ avatar-app/
 ├── modules/
 │   └── alphaavatar-transport/  # iOS：基于 URLSession 的 Host 传输层（Swift）
 ├── src/
-│   ├── app/             # 入口与路由（Expo Router）
-│   ├── features/        # 页面及其视图逻辑，不做 I/O
-│   ├── protocol/        # Host 管理 API v1：类型、应答校验、错误
-│   ├── clients/         # 管理面客户端，以及它不外泄的设备令牌和设备密钥
-│   ├── services/        # 已保存的 Host（HostRegistry）；连接监督；配对
-│   ├── state/           # 页面读取的状态：已保存的 Host、连接，各条状态分开
+│   ├── app/             # 路由（Expo Router）与页面组合；根布局创建各项服务
+│   ├── screens/         # 按功能组织的页面（onboarding/、pairing/），各自的专用组件放在 components/
+│   ├── components/      # 多个功能共用的界面组件
+│   ├── theme/           # 颜色、字号、间距
+│   ├── services/        # 已保存的 Host 与管理面客户端（hosts/）、连接监督（connection/）、
+│   │                    # 配对（pairing/）；react.tsx 把它们提供给页面
+│   ├── protocol/        # Host 管理 API v1、邀请、地址、秘密值：类型与校验
 │   └── platform/        # 平台边界：HTTP、存储、时钟、前后台、App 自身的信息
 └── tests/
-    ├── unit/、ui/       # 不联网，也不启动 Host
+    ├── unit/、screens/  # 不联网，也不启动 Host
     ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
     ├── storage/         # 基于 IndexedDB 和 WebCrypto 的 Web 秘密存储
     ├── contract/        # 从真实 Host 记录的应答
     └── integration/     # 对着本仓库启动的真实 Host
 ```
+
+各层之间的导入关系由 ESLint 检查（`eslint.config.js`）：页面和共享组件只能经 `services/react` 使用服务（其他服务模块只能导入类型），不能直接使用平台层；服务、协议、平台和视觉规范都不依赖页面；协议不依赖 App 的其他部分。
 
 ## 开发
 

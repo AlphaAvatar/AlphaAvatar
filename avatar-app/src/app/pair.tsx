@@ -2,9 +2,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo } from "react";
 import { Platform } from "react-native";
 
-import { PairingScreen } from "../features/pairing/PairingScreen";
-import { useConnection } from "../state/connection";
-import { usePairing, useServices } from "../state/services";
+import { PairingScreen } from "../screens/pairing/PairingScreen";
+import { useConnection, usePairing, useServices } from "../services/react";
 
 /** The invitation the App was opened with (alphaavatar://pair?…), rebuilt from the route's
  * query; none when the route was opened by hand. */

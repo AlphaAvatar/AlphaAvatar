@@ -5,15 +5,16 @@
  */
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, DeviceToken } from "../../src/clients";
 import { runtimeLock, type StorageLock } from "../../src/platform/storage/lock";
+import { DeviceKey, DeviceToken } from "../../src/protocol";
 import {
   HostRegistry,
   HostRegistryError,
+  type ConfirmedTarget,
   type HostEntry,
   type TokenInput,
-} from "../../src/services/host-registry";
-import { hostViews } from "../../src/state/hosts";
+} from "../../src/services/hosts/host-registry";
+import { hostViews } from "../../src/services/hosts/host-views";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const TOKEN_A = "synthetic-token-of-host-a-0123456789";
@@ -77,10 +78,16 @@ function pairing(host: HostEntry, requestId = "r1", persistence: "session" | "re
   };
 }
 
+/** What a check found at `address`, as pairing records it: the Host identity, and how the
+ * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned). */
+function found(address: string, hostId: string, pin: string | null = null): ConfirmedTarget {
+  const kind = pin !== null ? "pinned" : address.startsWith("http://") ? "loopback" : "system";
+  return { address, hostId, fingerprint: "79CC-80D5-EC05-CD23", trust: { kind, spki: pin } };
+}
+
 /** A Host saved, its identity confirmed and its token kept, as pairing will leave it. */
 async function paired(hosts: HostRegistry, address: string, hostId: string, value: string) {
-  const host = await hosts.add({ name: `Host at ${address}`, address });
-  await hosts.confirmIdentity(host.id, { hostId, fingerprint: "79CC-80D5-EC05-CD23" });
+  const host = await hosts.confirmTarget({ ...found(address, hostId), name: `Host at ${address}` });
   return keep(hosts, host.id, token(value, hostId));
 }
 
@@ -215,7 +222,7 @@ describe("secrets", () => {
     const hosts = await loaded();
     const session = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
     const remembered = await hosts.add({ name: "Remembered", address: "http://127.0.0.1:8092" });
-    await hosts.confirmIdentity(remembered.id, { hostId: HOST_B, fingerprint: "F" });
+    await hosts.confirmTarget(found(remembered.address, HOST_B));
     await keep(hosts, remembered.id, token(TOKEN_B, HOST_B, "remembered"));
 
     expect(session.token.persistence).toBe("session");
@@ -232,7 +239,7 @@ describe("secrets", () => {
     const keychain = new MemorySecrets(["remembered"]);
     const hosts = await loaded(keychain);
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.confirmTarget(found(host.address, HOST_A));
 
     const kept = await keep(hosts, host.id, token(TOKEN_A, HOST_A, "session"));
     expect(kept.token.persistence).toBe("remembered");
@@ -243,7 +250,7 @@ describe("secrets", () => {
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
 
     expect((await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)))).kind).toBe("identity_unconfirmed");
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.confirmTarget(found(host.address, HOST_A));
     expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_B)))).kind).toBe("identity_unconfirmed");
     expect(secrets.values.size).toBe(0);
   });
@@ -266,7 +273,6 @@ describe("a changed address", () => {
   beforeEach(async () => {
     hosts = await loaded();
     host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.setTransportTrust(host.id, { kind: "loopback", spki: null });
   });
 
   it("withholds the token until the same Host is confirmed there, then lets it follow", async () => {
@@ -276,7 +282,7 @@ describe("a changed address", () => {
     expect(moved.transport).toBeNull();
     expect(await hosts.token(host.id)).toBeNull();
 
-    const confirmed = await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    const confirmed = await hosts.confirmTarget(found("http://127.0.0.1:9000", HOST_A));
     expect(confirmed.token.state).toBe("held");
     expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_A);
     expect(tokenSecret(host.id)).toContain('"address":"http://127.0.0.1:9000"');
@@ -284,7 +290,7 @@ describe("a changed address", () => {
 
   it("never gives the token to another Host identity found there", async () => {
     await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    const other = await hosts.confirmIdentity(host.id, { hostId: HOST_B, fingerprint: "F" });
+    const other = await hosts.confirmTarget(found("http://127.0.0.1:9000", HOST_B));
 
     expect(other.token.state).toBe("withheld");
     expect(await hosts.token(host.id)).toBeNull();
@@ -305,18 +311,43 @@ describe("a changed address", () => {
   });
 });
 
-describe("transport trust", () => {
+describe("what a check found", () => {
   it("pins a key only for a pinned server, and trusts plain HTTP on loopback only", async () => {
     const hosts = await loaded();
-    const remote = await hosts.add({ name: "Remote", address: "https://host.example" });
-    const local = await hosts.add({ name: "Local", address: "http://127.0.0.1:8091" });
+    const remote = found("https://host.example", HOST_A);
 
-    expect((await failure(hosts.setTransportTrust(remote.id, { kind: "pinned", spki: null }))).kind).toBe("invalid");
-    expect((await failure(hosts.setTransportTrust(remote.id, { kind: "system", spki: "abc" }))).kind).toBe("invalid");
-    expect((await failure(hosts.setTransportTrust(remote.id, { kind: "loopback", spki: null }))).kind).toBe("invalid");
+    for (const trust of [
+      { kind: "pinned" as const, spki: null },
+      { kind: "system" as const, spki: "abc" },
+      { kind: "loopback" as const, spki: null },
+    ]) {
+      expect((await failure(hosts.confirmTarget({ ...remote, trust }))).kind).toBe("invalid");
+    }
+    // Plain HTTP: trusted only on loopback, and only as loopback.
+    const plain = found("http://127.0.0.1:8091", HOST_A);
+    expect((await failure(hosts.confirmTarget({ ...plain, trust: { kind: "system", spki: null } }))).kind).toBe("invalid");
+    expect((await failure(hosts.confirmTarget(found("http://192.0.2.10:8091", HOST_A)))).kind).toBe("invalid");
+    expect(hosts.snapshot().hosts).toEqual([]);
 
-    expect((await hosts.setTransportTrust(remote.id, { kind: "pinned", spki: "c3BraS1kaWdlc3Q=" })).transport?.spki).toBe("c3BraS1kaWdlc3Q=");
-    expect((await hosts.setTransportTrust(local.id, { kind: "loopback", spki: null })).transport?.kind).toBe("loopback");
+    const pinned = await hosts.confirmTarget({ ...remote, trust: { kind: "pinned", spki: "c3BraS1kaWdlc3Q=" } });
+    expect(pinned.transport?.spki).toBe("c3BraS1kaWdlc3Q=");
+    expect((await hosts.confirmTarget(found("http://127.0.0.1:8091", HOST_A))).transport?.kind).toBe("loopback");
+  });
+
+  it("is recorded on the record at the address checked, as storage holds it now, in one write", async () => {
+    const hosts = await loaded();
+    const saved = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
+    const otherTab = await loaded();
+    // Another tab points the record elsewhere after this tab's check of the first address.
+    await otherTab.changeAddress(saved.id, "https://192.168.1.30:8091");
+    const written = records.writes;
+
+    const entry = await hosts.confirmTarget({ ...found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)), name: "Checked" });
+    expect(records.writes).toBe(written + 1);
+    expect(entry.id).not.toBe(saved.id); // A record of its own for the address checked.
+    expect(entry).toMatchObject({ address: "https://192.168.1.20:8091", name: "Checked", identity: { hostId: HOST_A } });
+    const moved = hosts.snapshot().hosts.find((host) => host.id === saved.id);
+    expect(moved).toMatchObject({ address: "https://192.168.1.30:8091", identity: { state: "unconfirmed" }, transport: null });
   });
 });
 
@@ -351,7 +382,7 @@ describe("forgetting a Host", () => {
   it("runs after a token write already under way, which therefore does not outlive it", async () => {
     const hosts = await loaded();
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.confirmTarget(found(host.address, HOST_A));
 
     const release = secrets.faults.hold("set");
     const storing = keep(hosts, host.id, token(TOKEN_A, HOST_A));
@@ -397,7 +428,7 @@ describe("two registries over the same storage (two tabs)", () => {
   it("sharing the lock: a token write in one tab and a forget in the other run one after the other", async () => {
     const tabA = await loaded();
     const host = await tabA.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await tabA.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await tabA.confirmTarget(found(host.address, HOST_A));
     const tabB = await loaded();
 
     const release = secrets.faults.hold("delete");
@@ -519,7 +550,7 @@ describe("storage that fails", () => {
   it("never reports a token saved when the secret store fails, and keeps it nowhere else", async () => {
     const hosts = await loaded();
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.confirmTarget(found(host.address, HOST_A));
     secrets.faults.fail("set");
 
     const error = await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)));
@@ -642,9 +673,7 @@ describe("storage that fails", () => {
 
   it("keeps a token only for the address and pinned key it was asked for over, as the record has them now", async () => {
     const hosts = await loaded();
-    const host = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
-    await hosts.setTransportTrust(host.id, { kind: "pinned", spki: "k".repeat(43) });
+    const host = await hosts.confirmTarget(found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)));
     const given = { ...token(TOKEN_A, HOST_A), address: "https://192.168.1.20:8091", pin: "k".repeat(43) };
 
     for (const elsewhere of [
@@ -660,9 +689,7 @@ describe("storage that fails", () => {
 
   it("keeps a pairing with what its request was made to, how its token is to be kept, and when it ends", async () => {
     const hosts = await loaded();
-    const added = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
-    await hosts.confirmIdentity(added.id, { hostId: HOST_A, fingerprint: "F" });
-    const host = await hosts.setTransportTrust(added.id, { kind: "pinned", spki: "k".repeat(43) });
+    const host = await hosts.confirmTarget(found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)));
     await hosts.storePairing(host.id, { ...pairing(host, "r9", "remembered"), expiresAt: 1_234 });
 
     const kept = await (await loaded()).pairing(host.id);
@@ -695,16 +722,19 @@ describe("storage that fails", () => {
 
   it("never reads a kept pairing back as the record's when the record became another target", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "https://192.168.1.20:8091", HOST_A, TOKEN_A);
     await hosts.storePairing(host.id, pairing(host));
 
     // The same address, another Host identity confirmed there: the kept request is not its.
-    await hosts.confirmIdentity(host.id, { hostId: HOST_B, fingerprint: "F" });
+    await hosts.confirmTarget(found(host.address, HOST_B));
     expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
 
-    // Its key pinned to another certificate: refused too.
-    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
-    await hosts.setTransportTrust(host.id, { kind: "loopback", spki: null });
+    // The same identity over a connection pinned to a key: refused too.
+    await hosts.confirmTarget(found(host.address, HOST_A, "k".repeat(43)));
+    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
+
+    // As it was made to: read back.
+    await hosts.confirmTarget(found(host.address, HOST_A));
     expect((await hosts.pairing(host.id))?.hostId).toBe(HOST_A);
   });
 

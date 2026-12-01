@@ -5,6 +5,8 @@
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 
+import { colors, emphasis, font, radius, size, space } from "../theme";
+
 export function Screen({ children }: { readonly children: ReactNode }) {
   return (
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
@@ -122,23 +124,36 @@ export function Toggle({
 }
 
 const styles = StyleSheet.create({
-  screen: { padding: 24, gap: 16, maxWidth: 640, width: "100%", alignSelf: "center" },
-  heading: { gap: 6 },
-  eyebrow: { fontSize: 12, letterSpacing: 1, opacity: 0.6, textTransform: "uppercase" },
-  title: { fontSize: 22, fontWeight: "600" },
-  lead: { fontSize: 15, opacity: 0.8 },
-  fact: { gap: 4 },
-  label: { fontSize: 12, opacity: 0.6 },
-  value: { fontSize: 15 },
-  note: { fontSize: 13, opacity: 0.7 },
-  actions: { gap: 10, marginTop: 8 },
-  button: { minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
-  primary: { backgroundColor: "#2563eb" },
-  secondary: { borderWidth: 1, borderColor: "#94a3b8" },
-  disabled: { opacity: 0.5 },
-  primaryText: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
-  secondaryText: { fontSize: 15 },
-  input: { minHeight: 44, borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, paddingHorizontal: 12, fontSize: 15 },
-  multiline: { minHeight: 96, paddingVertical: 10, textAlignVertical: "top" },
+  screen: { padding: space.xxl, gap: space.xl, maxWidth: size.content, width: "100%", alignSelf: "center" },
+  heading: { gap: space.xs },
+  eyebrow: { fontSize: font.caption, letterSpacing: 1, opacity: emphasis.muted, textTransform: "uppercase" },
+  title: { fontSize: font.title, fontWeight: font.strong },
+  lead: { fontSize: font.body, opacity: emphasis.lead },
+  fact: { gap: space.xxs },
+  label: { fontSize: font.caption, opacity: emphasis.muted },
+  value: { fontSize: font.body },
+  note: { fontSize: font.note, opacity: emphasis.quiet },
+  actions: { gap: space.md, marginTop: space.sm },
+  button: {
+    minHeight: size.control,
+    borderRadius: radius.control,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: space.xl,
+  },
+  primary: { backgroundColor: colors.accent },
+  secondary: { borderWidth: 1, borderColor: colors.border },
+  disabled: { opacity: emphasis.disabled },
+  primaryText: { color: colors.onAccent, fontSize: font.body, fontWeight: font.strong },
+  secondaryText: { fontSize: font.body },
+  input: {
+    minHeight: size.control,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.field,
+    paddingHorizontal: space.lg,
+    fontSize: font.body,
+  },
+  multiline: { minHeight: size.multiline, paddingVertical: space.md, textAlignVertical: "top" },
   toggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
 });

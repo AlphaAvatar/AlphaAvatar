@@ -2,8 +2,8 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
-import { PairingScreen, type PairingActions } from "../../src/features/pairing/PairingScreen";
-import type { PairingStep, PairingTarget } from "../../src/services/pairing";
+import { PairingScreen, type PairingActions } from "../../src/screens/pairing/PairingScreen";
+import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
 const HOST = "0123456789abcdef0123456789abcdef";

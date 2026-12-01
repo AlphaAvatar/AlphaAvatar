@@ -7,12 +7,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, HostClient } from "../../src/clients";
 import { fetchTransport, type HttpTransport } from "../../src/platform/http";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
-import { configurationOf, type ConnectionView } from "../../src/services/connection-view";
-import { HostRegistry, type HostEntry } from "../../src/services/host-registry";
+import { DeviceKey } from "../../src/protocol";
+import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
+import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
+import { HostClient } from "../../src/services/hosts/host-client";
+import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -83,8 +84,13 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
   expect((await host.local("POST", `/v1/pairing/requests/${requested.id}/approve`)).status).toBe(200);
   const given = await client.pollPairing(requested.id, deviceKey);
 
-  const entry = await registry.add({ name, address: host.url });
-  await registry.confirmIdentity(entry.id, { hostId: identity.host_id, fingerprint: identity.fingerprint });
+  const entry = await registry.confirmTarget({
+    address: host.url,
+    name,
+    hostId: identity.host_id,
+    fingerprint: identity.fingerprint,
+    trust: { kind: "loopback", spki: null },
+  });
   await registry.storeToken(entry.id, {
     token: given.token!,
     deviceId: given.deviceId!,

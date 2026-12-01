@@ -8,11 +8,11 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
-import { parseInvitation } from "../../src/clients";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
-import { HostRegistry } from "../../src/services/host-registry";
-import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing";
+import { parseInvitation } from "../../src/protocol";
+import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
+import { HostRegistry } from "../../src/services/hosts/host-registry";
+import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -315,6 +315,76 @@ describe("waiting", () => {
   });
 });
 
+describe("the Host checked", () => {
+  const OTHER = "https://192.168.1.30:8091";
+
+  /** Another tab: a registry of its own over the same storage and lock. */
+  async function otherTab(): Promise<HostRegistry> {
+    const tab = new HostRegistry({
+      records,
+      secrets,
+      newId: () => `tab-${Math.random()}`,
+      now: () => new Date(clock.now()),
+      lock: runtimeLock(`pairing-${lock}`),
+    });
+    await tab.load();
+    return tab;
+  }
+
+  /** B: at another address, its own certificate trusted, reporting A's public ID. */
+  function hostB(): FakeHost {
+    const other = new FakeHost(HOST_ID);
+    other.certificate = { key: OWN_KEY, trusted: false, own: true };
+    other.code = CODE;
+    network.hosts.set(OTHER, other);
+    return other;
+  }
+
+  const toOther = () => network.received.filter((request) => request.origin === OTHER && request.path !== "/v1/host");
+
+  it("is asked for access, never the address its saved record points to after the check", async () => {
+    hostB();
+    const saved = await registry.add({ name: "Mac", address: HTTPS });
+    const service = pairing();
+    await service.begin(invited());
+    expect(step(service).step).toBe("confirm");
+
+    // After the check of A, another tab points the saved record at B.
+    await (await otherTab()).changeAddress(saved.id, OTHER);
+    await service.request();
+    await settle();
+
+    expect(posts().map((request) => request.origin)).toEqual([HTTPS]);
+    expect(toOther()).toEqual([]);
+    const [moved, checked] = registry.snapshot().hosts;
+    // What the check found is on a record at A; the record now at B has none of it.
+    expect(moved).toMatchObject({ id: saved.id, address: OTHER, identity: { state: "unconfirmed" }, transport: null });
+    expect(checked).toMatchObject({ address: HTTPS, identity: { state: "confirmed", hostId: HOST_ID } });
+  });
+
+  it("is what the request goes to even when the record is pointed elsewhere while it is recorded", async () => {
+    hostB();
+    const saved = await registry.add({ name: "Mac", address: HTTPS });
+    const service = pairing();
+    await service.begin(invited());
+    const tab = await otherTab();
+
+    const release = records.faults.hold("set"); // The one write of what the check found, held.
+    const requesting = service.request();
+    await settle();
+    const moving = tab.changeAddress(saved.id, OTHER); // Waits for the lock.
+    release();
+    await Promise.all([requesting, moving]);
+    await settle();
+
+    expect(posts().map((request) => request.origin)).toEqual([HTTPS]);
+    expect(toOther()).toEqual([]);
+    const record = registry.snapshot().hosts.find((host) => host.id === saved.id);
+    // Recorded at A, then moved: what was confirmed stays A's, B is not confirmed.
+    expect(record).toMatchObject({ address: OTHER, identity: { state: "confirmed_elsewhere" }, transport: null });
+  });
+});
+
 describe("what a request was made to", () => {
   it("binds its token: the record changed to another Host meanwhile never gets it, nor is it sent there", async () => {
     const OTHER = "https://192.168.1.30:8091";
@@ -327,8 +397,7 @@ describe("what a request was made to", () => {
 
     // While it waits, the same saved Host is pointed at B, B's key trusted and B confirmed.
     await registry.changeAddress(entryId, OTHER);
-    await registry.setTransportTrust(entryId, { kind: "pinned", spki: "o".repeat(43) });
-    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
     host.approve(host.lastRequest, TOKEN); // A approves.
     await clock.advance(2_000);
     await settle();
@@ -357,8 +426,7 @@ describe("what a request was made to", () => {
 
     const entryId = registry.snapshot().hosts[0]!.id;
     await registry.changeAddress(entryId, OTHER);
-    await registry.setTransportTrust(entryId, { kind: "pinned", spki: "o".repeat(43) });
-    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
     release(); // A answers now.
     await requesting;
     await settle();
@@ -379,8 +447,7 @@ describe("what a request was made to", () => {
     service.stopWaiting();
     const entryId = registry.snapshot().hosts[0]!.id;
     await registry.changeAddress(entryId, OTHER);
-    await registry.setTransportTrust(entryId, { kind: "system", spki: null });
-    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "system", spki: null } });
 
     const restarted = pairing();
     await restarted.resume(entryId);
@@ -393,8 +460,9 @@ describe("what a request was made to", () => {
   it("binds its token to the Host identity too: another one confirmed at the address never gets it", async () => {
     const service = pairing();
     await waitingFor(service);
-    const entryId = registry.snapshot().hosts[0]!.id;
-    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    const entry = registry.snapshot().hosts[0]!;
+    // Another identity confirmed at the same address, over the same pinned key.
+    await registry.confirmTarget({ address: entry.address, hostId: "b".repeat(32), fingerprint: "FB", trust: entry.transport! });
     host.approve(host.lastRequest, TOKEN);
     await clock.advance(2_000);
     await settle();

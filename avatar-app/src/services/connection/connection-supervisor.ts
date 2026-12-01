@@ -27,11 +27,12 @@
  * It only reads. It never sends a start, stop, save or any other change, so reconnecting never
  * replays one, and stopping supervision or switching Hosts stops nothing on a Host.
  */
-import { HostClient, type DeviceToken, type IdentityProbe, type Timeouts } from "../clients";
-import type { AppActivity } from "../platform/activity";
-import { systemClock, type Clock } from "../platform/clock";
-import type { HttpTransport } from "../platform/http";
-import { HostError, type Configs, type HostStatus } from "../protocol";
+import type { AppActivity } from "../../platform/activity";
+import { systemClock, type Clock } from "../../platform/clock";
+import type { HttpTransport } from "../../platform/http";
+import { type DeviceToken, HostError, type Configs, type HostStatus } from "../../protocol";
+import { HostClient, type IdentityProbe, type Timeouts } from "../hosts/host-client";
+import { HostRegistryError, type HostEntry, type HostRegistry } from "../hosts/host-registry";
 import {
   EMPTY_VIEW,
   NO_LINK,
@@ -49,7 +50,6 @@ import {
   type Link,
   type Observed,
 } from "./connection-view";
-import { HostRegistryError, type HostEntry, type HostRegistry } from "./host-registry";
 
 export interface SupervisorTiming {
   /** Between checks while the Avatar or an operation is between states. */

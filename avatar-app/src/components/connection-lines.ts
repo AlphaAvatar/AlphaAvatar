@@ -1,5 +1,4 @@
-import type { Observed } from "../../services/connection-view";
-import type { ConnectionState } from "../../state/connection";
+import type { Observed, ConnectionState } from "../services/connection/connection-view";
 
 export interface Line {
   readonly label: string;

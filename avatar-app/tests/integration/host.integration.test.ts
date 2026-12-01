@@ -5,11 +5,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, DeviceToken, HostClient } from "../../src/clients";
 import { fetchTransport } from "../../src/platform/http";
-import { HostError } from "../../src/protocol";
-import { startHost, type RunningHost } from "./support/host";
+import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { HostClient } from "../../src/services/hosts/host-client";
 import { Recorder } from "./support/fixtures";
+import { startHost, type RunningHost } from "./support/host";
 
 const DEVICE_KEY = new DeviceKey("integration-device-key-0123456789abcdef");
 

@@ -1,5 +1,5 @@
-import { randomId } from "../platform/random";
-import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
+import { randomId } from "../../platform/random";
+import { asyncStorageStore, createSecretStore, storageLock } from "../../platform/storage";
 import { HostRegistry } from "./host-registry";
 
 /** The registry over this platform's stores: AsyncStorage for records, the platform's secret

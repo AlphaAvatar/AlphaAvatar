@@ -9,12 +9,12 @@ import { connect } from "node:tls";
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
-import { parseInvitation } from "../../src/clients";
 import { fetchTransport } from "../../src/platform/http";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
-import { HostRegistry } from "../../src/services/host-registry";
-import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing";
+import { parseInvitation } from "../../src/protocol";
+import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
+import { HostRegistry } from "../../src/services/hosts/host-registry";
+import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
 import { pinOf } from "../support/spki";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";

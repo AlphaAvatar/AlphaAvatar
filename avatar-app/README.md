@@ -17,20 +17,26 @@ avatar-app/
 ├── modules/
 │   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
 ├── src/
-│   ├── app/             # Entry and routes (Expo Router)
-│   ├── features/        # Screens and their view logic, no I/O
-│   ├── protocol/        # Host management API v1: types, answer validation, errors
-│   ├── clients/         # The management client, and the device token and key it keeps secret
-│   ├── services/        # The saved Hosts (HostRegistry); supervision; pairing
-│   ├── state/           # What screens read: the saved Hosts, the connection, each axis apart
+│   ├── app/             # Routes (Expo Router), composing screens; the root layout makes the services
+│   ├── screens/         # Screens by function (onboarding/, pairing/), each with its own components/
+│   ├── components/      # Components more than one function shares
+│   ├── theme/           # Colors, text, spacing
+│   ├── services/        # Saved Hosts and the management client (hosts/), supervision (connection/),
+│   │                    # pairing/; react.tsx gives them to screens
+│   ├── protocol/        # Host management API v1, invitations, addresses, secret values: types, checks
 │   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
 └── tests/
-    ├── unit/, ui/       # No network and no Host
+    ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── storage/         # The Web secret store over IndexedDB and WebCrypto
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
+
+Who may import whom is checked by ESLint (`eslint.config.js`): screens and shared components
+reach services only through `services/react` (other service modules for their types only) and
+never the platform; services, the protocol, the platform and the theme never reach a screen; the
+protocol depends on nothing else of the App.
 
 ## Development
 

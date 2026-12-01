@@ -1,18 +1,21 @@
 import type { z } from "zod";
 
-import { TransportError, type HttpMethod, type HttpTransport, type TlsTrust } from "../platform/http";
+import { TransportError, type HttpMethod, type HttpTransport, type TlsTrust } from "../../platform/http";
 import {
   API_VERSION,
   avatarViewSchema,
   configsSchema,
+  DeviceToken,
   devicesSchema,
   hostIdentitySchema,
   hostStatusSchema,
   HostError,
+  normalizeHostAddress,
   pairingPollSchema,
   pairingRequestSchema,
   refusal,
   type AvatarView,
+  type DeviceKey,
   type Configs,
   type Device,
   type HostIdentity,
@@ -20,8 +23,7 @@ import {
   type PairingRequest,
   type PairingRequestState,
   type Scope,
-} from "../protocol";
-import { DeviceToken, type DeviceKey } from "./secrets";
+} from "../../protocol";
 
 /** How long each kind of call may take, the answer's body included (plan §13.10). */
 export interface Timeouts {
@@ -70,29 +72,6 @@ export interface PairingProgress {
   readonly deviceId: string | null;
   /** Given once, on the first poll after approval; `null` before and after. */
   readonly token: DeviceToken | null;
-}
-
-/** A Host address that cannot be used: not http(s), with a user name or password, a query or a
- * fragment. */
-export class HostAddressError extends Error {
-  override readonly name = "HostAddressError";
-}
-
-// scheme://authority[/path], the authority without user information.
-const BASE_URL = /^(https?):\/\/([^/?#@\s]+)(\/[^?#\s]*)?$/i;
-
-/** A Host address as the App keeps and calls it: lowercase scheme, no trailing slash. Refuses
- * what `HostAddressError` describes. */
-export function normalizeHostAddress(value: string): string {
-  const found = BASE_URL.exec(value.trim());
-  if (found === null) {
-    throw new HostAddressError(
-      "A Host address is an http:// or https:// URL without a user name, query or fragment",
-    );
-  }
-
-  const [, scheme = "", authority = "", path = ""] = found;
-  return `${scheme.toLowerCase()}://${authority}${path.replace(/\/+$/, "")}`;
 }
 
 const TRANSPORT_KINDS = {

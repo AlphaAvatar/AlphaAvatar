@@ -1,10 +1,10 @@
 import { appActivity } from "../platform/activity";
 import { platformTransport } from "../platform/http";
 import { randomKey, sha256Hex } from "../platform/random";
-import { ConnectionSupervisor } from "./connection-supervisor";
-import { createHostRegistry } from "./create-host-registry";
-import type { HostRegistry } from "./host-registry";
-import { PairingService } from "./pairing";
+import { ConnectionSupervisor } from "./connection/connection-supervisor";
+import { createHostRegistry } from "./hosts/create-host-registry";
+import type { HostRegistry } from "./hosts/host-registry";
+import { PairingService } from "./pairing/pairing";
 
 /** The App's services over this platform: one registry of saved Hosts, one Host transport
  * (the browser's fetch; on iOS the native one), the chosen Host's supervision and pairing. */

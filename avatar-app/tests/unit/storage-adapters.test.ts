@@ -2,13 +2,13 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, renderHook } from "@testing-library/react-native";
 
-import { HostRegistry } from "../../src/services/host-registry";
 import { asyncStorageStore, type AsyncStorageLike } from "../../src/platform/storage/key-value-store";
 import { runtimeLock, webLock, type WebLocks } from "../../src/platform/storage/lock";
+import { HostRegistry } from "../../src/services/hosts/host-registry";
 // The app project resolves platform files as iOS does: this is storage-lock.native.ts.
 import { storageLock } from "../../src/platform/storage/storage-lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { useHostRegistry } from "../../src/state/hosts";
+import { useHostRegistry } from "../../src/services/react";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 // The adapter's own module loads AsyncStorage's native module; these tests give it a store.

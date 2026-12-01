@@ -8,10 +8,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { InvitationError, parseInvitation, pinForPeople } from "../../clients";
-import { HostAddressError } from "../../clients/host-client";
-import type { PairingStep, PairingTarget } from "../../services/pairing";
-import { Actions, Button, Fact, Field, Heading, Screen, Toggle } from "../common/blocks";
+import { Actions, Button, Fact, Heading, Screen } from "../../components/blocks";
+import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../protocol";
+import type { PairingStep, PairingTarget } from "../../services/pairing/pairing";
+import { colors, radius, space } from "../../theme";
+import { PairingEntry } from "./components/PairingEntry";
 
 export interface PairingActions {
   begin(target: PairingTarget): Promise<void>;
@@ -51,87 +52,6 @@ function countdown(until: number | null, now: number): string {
   if (until === null) return "until the Host decides or it expires";
   const left = Math.max(0, Math.round((until - now) / 1000));
   return `Expires in ${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
-}
-
-/** Where to start: an invitation, or an address and code entered by hand. */
-function Entry({
-  web,
-  deviceName,
-  start,
-  problem,
-}: {
-  readonly web: boolean;
-  readonly deviceName: string;
-  readonly start: (target: Omit<PairingTarget, "persistence" | "deviceName">, deviceName: string, remember: boolean) => void;
-  readonly problem: string | null;
-}) {
-  const [mode, setMode] = useState<"invite" | "manual">("invite");
-  const [invitation, setInvitation] = useState("");
-  const [address, setAddress] = useState("");
-  const [code, setCode] = useState("");
-  const [name, setName] = useState(deviceName);
-  const [remember, setRemember] = useState(false);
-  const [invalid, setInvalid] = useState<string | null>(problem);
-
-  const openInvitation = () => {
-    try {
-      const read = parseInvitation(invitation);
-      const { url, code: given, ...expected } = read;
-      start({ address: url, code: given, expected }, name, remember);
-    } catch (error) {
-      if (!(error instanceof InvitationError)) throw error;
-      setInvalid(error.problem === "not_invitation" ? "This is not a connection invitation" : error.message);
-    }
-  };
-
-  const remembering = web ? (
-    <Toggle
-      label="Remember this browser"
-      value={remember}
-      onChange={setRemember}
-      note="Off: this browser keeps the connection for this session only. Browser storage does not defend against a compromised page."
-    />
-  ) : null;
-
-  if (invalid !== null) {
-    return (
-      <Screen>
-        <Heading eyebrow="Connection" title={invalid} lead="The code or link could not be read as a supported AlphaAvatar invitation." />
-        <Fact label="Nothing was sent" value="Scan the code shown by alphaavatar host pair" note="Do not take arbitrary links as trusted Host addresses." />
-        <Actions>
-          <Button primary title="Try again" onPress={() => setInvalid(null)} />
-          <Button title="Enter address & code" onPress={() => { setInvalid(null); setMode("manual"); }} />
-        </Actions>
-      </Screen>
-    );
-  }
-
-  return mode === "invite" ? (
-    <Screen>
-      <Heading eyebrow="Connection" title="Open a connection invitation" lead="Paste the invitation the computer shows, or scan its code with the camera. Treat it as temporary private information." />
-      <Field label="Invitation" value={invitation} onChange={setInvitation} placeholder="alphaavatar://pair?…" multiline />
-      <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
-      {remembering}
-      <Fact label="Check before connecting" value="An invitation supplies connection details." note="It does not make the address reachable or trusted: both are checked next." />
-      <Actions>
-        <Button primary title="Check invitation" onPress={openInvitation} disabled={invitation.trim() === ""} />
-        <Button title="Enter address & code" onPress={() => setMode("manual")} />
-      </Actions>
-    </Screen>
-  ) : (
-    <Screen>
-      <Heading eyebrow="Connection" title="Enter connection details" lead="Use this when you cannot scan or open the invitation." />
-      <Field label="Host address" value={address} onChange={setAddress} placeholder="https://my-mac.local:8091" note="The exact reachable HTTPS address shown on the computer." />
-      <Field label="Pairing code" value={code} onChange={setCode} placeholder="ABCD-EFGH" note="Temporary code from alphaavatar host pair." />
-      <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
-      {remembering}
-      <Fact label="No provider credentials" value="A device connection never asks for a model API key." note="A remote Host needs a secure address its owner provides." />
-      <Actions>
-        <Button primary title="Check connection" onPress={() => start({ address, code, expected: null }, name, remember)} disabled={address.trim() === "" || code.trim() === ""} />
-        <Button title="Open invitation" onPress={() => setMode("invite")} />
-      </Actions>
-    </Screen>
-  );
 }
 
 export function PairingScreen(props: PairingScreenProps) {
@@ -195,7 +115,7 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
   switch (step.step) {
     case "idle":
       return (
-        <Entry
+        <PairingEntry
           key={problem ?? given?.problem ?? "entry"}
           web={web}
           deviceName={deviceName}
@@ -492,5 +412,12 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
 }
 
 const styles = StyleSheet.create({
-  queued: { padding: 12, marginHorizontal: 24, marginTop: 16, borderRadius: 10, borderWidth: 1, borderColor: "#94a3b8" },
+  queued: {
+    padding: space.lg,
+    marginHorizontal: space.xxl,
+    marginTop: space.xl,
+    borderRadius: radius.field,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
 });

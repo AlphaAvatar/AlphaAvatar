@@ -1,10 +1,11 @@
 import { Slot } from "expo-router";
 
-import { AppServicesProvider } from "../state/services";
+import { createAppServices } from "../services/app-services";
+import { AppServicesProvider } from "../services/react";
 
 export default function RootLayout() {
   return (
-    <AppServicesProvider>
+    <AppServicesProvider make={createAppServices}>
       <Slot />
     </AppServicesProvider>
   );

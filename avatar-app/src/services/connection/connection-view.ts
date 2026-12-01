@@ -4,9 +4,8 @@
  * authorized one have no Avatar running. What was never asked is `unknown`; what was seen
  * before the connection was lost is `last_seen`, never shown as current.
  */
-import type { HostEntry } from "./host-registry";
-import type { TlsTrust } from "../platform/http";
-import type { StorageFailure, StorageOutcome } from "../platform/storage/types";
+import type { TlsTrust } from "../../platform/http";
+import type { StorageFailure, StorageOutcome } from "../../platform/storage/types";
 import {
   API_VERSION,
   type AvatarFailure,
@@ -17,7 +16,8 @@ import {
   type HostStatus,
   type OperationSummary,
   type Scope,
-} from "../protocol";
+} from "../../protocol";
+import type { HostEntry } from "../hosts/host-registry";
 
 /** A fact read from the Host: never read, read by the current check, or read before and not
  * since (the connection was lost, paused, or the fact no longer applies). */
@@ -316,4 +316,13 @@ export function configurationOf(view: Pick<ConnectionView, "avatar" | "configs">
     restartRequired: avatar.freshness === "unknown" ? null : avatar.value.restart_required,
     settingsProblem: list === null ? null : list.settings_problem,
   };
+}
+
+export interface ConnectionState extends ConnectionView {
+  /** The configuration as facts, from the Avatar's run and the configuration list. */
+  readonly configuration: ConfigurationFacts;
+}
+
+export function connectionState(view: ConnectionView): ConnectionState {
+  return { ...view, configuration: configurationOf(view) };
 }

@@ -12,8 +12,8 @@ import {
 } from "../../src/platform/storage/keychain-secret-store";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { HostRegistry } from "../../src/services/host-registry";
-import { DeviceToken } from "../../src/clients";
+import { DeviceToken } from "../../src/protocol";
+import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { MemoryRecords } from "../support/stores";
 
 const SECRET = "synthetic-device-token-0123456789-abcdef";
@@ -152,8 +152,13 @@ describe("the Keychain store", () => {
       new HostRegistry({ records, secrets, newId: () => `id-${(ids += 1)}`, lock: runtimeLock("keychain") });
     const hosts = open();
     await hosts.load();
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmIdentity(host.id, { hostId: "a".repeat(32), fingerprint: "F" });
+    const host = await hosts.confirmTarget({
+      address: "http://127.0.0.1:8091",
+      name: "Mac",
+      hostId: "a".repeat(32),
+      fingerprint: "F",
+      trust: { kind: "loopback", spki: null },
+    });
     await hosts.storeToken(host.id, {
       token: new DeviceToken(SECRET),
       deviceId: "device-1",

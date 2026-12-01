@@ -58,13 +58,18 @@ class Faults {
 export class MemoryRecords implements KeyValueStore {
   readonly values = new Map<string, string>();
   readonly faults = new Faults();
+  /** Writes that took effect. */
+  writes = 0;
 
   get(key: string) {
     return this.faults.run("get", () => this.values.get(key) ?? null);
   }
 
   async set(key: string, value: string) {
-    await this.faults.run("set", () => void this.values.set(key, value));
+    await this.faults.run("set", () => {
+      this.values.set(key, value);
+      this.writes += 1;
+    });
   }
 
   async delete(key: string) {

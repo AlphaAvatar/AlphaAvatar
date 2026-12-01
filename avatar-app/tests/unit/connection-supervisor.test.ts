@@ -7,12 +7,12 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
 import { act, renderHook } from "@testing-library/react-native";
 
-import { DeviceToken } from "../../src/clients";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
-import { configurationOf, type ConnectionView } from "../../src/services/connection-view";
-import { HostRegistry, type HostEntry } from "../../src/services/host-registry";
-import { useConnection } from "../../src/state/connection";
+import { DeviceToken } from "../../src/protocol";
+import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
+import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
+import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
+import { useConnection } from "../../src/services/react";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -38,8 +38,8 @@ async function pairedHost(url: string, hostId: string, token: string): Promise<{
   const host = new FakeHost(hostId);
   host.accepted.add(token);
   network.hosts.set(url, host);
-  const entry = await registry.add({ name: `Host at ${url}`, address: url });
-  await registry.confirmIdentity(entry.id, { hostId, fingerprint: "F" });
+  const trust = url.startsWith("http://") ? ("loopback" as const) : ("system" as const);
+  const entry = await registry.confirmTarget({ address: url, name: `Host at ${url}`, hostId, fingerprint: "F", trust: { kind: trust, spki: null } });
   await registry.storeToken(entry.id, {
     token: new DeviceToken(token),
     deviceId: `device-of-${hostId.slice(0, 4)}`,
@@ -418,7 +418,10 @@ describe("the token", () => {
   });
 
   it("is not sent over plain HTTP to another machine, whose answer proves nothing", async () => {
-    const { entry } = await pairedHost("http://192.0.2.10:8091", HOST_A, TOKEN_A);
+    const { host, entry } = await pairedHost("http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const far = "http://192.0.2.10:8091";
+    network.hosts.set(far, host);
+    await registry.changeAddress(entry.id, far);
     await registry.select(entry.id);
     supervise().start();
     await settle();
@@ -444,7 +447,7 @@ describe("the token", () => {
     const key = "k".repeat(43);
     const { host, entry } = await pairedHost(pinned, HOST_A, TOKEN_A);
     host.certificate = { key, trusted: false, own: true };
-    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: key });
+    await registry.confirmTarget({ address: pinned, hostId: HOST_A, fingerprint: "F", trust: { kind: "pinned", spki: key } });
     await registry.select(entry.id);
     supervise().start();
     await settle();
@@ -465,7 +468,7 @@ describe("the token", () => {
     await clock.advance(5 * 60_000);
     expect(network.authenticated().length).toBe(sent);
 
-    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: "n".repeat(43) }); // Confirmed.
+    await registry.confirmTarget({ address: pinned, hostId: HOST_A, fingerprint: "F", trust: { kind: "pinned", spki: "n".repeat(43) } }); // Confirmed.
     await settle();
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
   });
@@ -475,7 +478,7 @@ describe("the token", () => {
     const key = "k".repeat(43);
     const { host, entry } = await pairedHost(pinned, HOST_A, TOKEN_A);
     host.certificate = { key, trusted: false, own: true };
-    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: key });
+    await registry.confirmTarget({ address: pinned, hostId: HOST_A, fingerprint: "F", trust: { kind: "pinned", spki: key } });
     await registry.select(entry.id);
     supervise().start();
     await settle();

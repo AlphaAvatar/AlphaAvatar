@@ -1,7 +1,8 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { render, screen } from "@testing-library/react-native";
 
-import { StartScreen } from "../../src/features/onboarding/StartScreen";
+import { appVersion } from "../../src/platform/app-info";
+import { StartScreen } from "../../src/screens/onboarding/StartScreen";
 
 jest.mock("expo-constants", () => ({
   __esModule: true,
@@ -10,7 +11,7 @@ jest.mock("expo-constants", () => ({
 
 describe("the entry screen", () => {
   it("shows the product and the App's version, and no Host, Avatar or capability state", async () => {
-    await render(<StartScreen />);
+    await render(<StartScreen version={appVersion()} />);
 
     expect(screen.getByText("AlphaAvatar")).toBeTruthy();
     expect(screen.getByText("App 1.2.3")).toBeTruthy();

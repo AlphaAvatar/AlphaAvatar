@@ -7,9 +7,9 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
 import { locks } from "node:worker_threads";
 
-import { DeviceToken } from "../../src/clients";
 import { webLock, type WebLocks } from "../../src/platform/storage/lock";
-import { HostRegistry, HostRegistryError } from "../../src/services/host-registry";
+import { DeviceToken } from "../../src/protocol";
+import { HostRegistry, HostRegistryError } from "../../src/services/hosts/host-registry";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const TOKEN = "synthetic-token-of-host-a-0123456789";
@@ -52,8 +52,13 @@ beforeEach(() => {
 describe("two tabs holding Web Locks", () => {
   it("a rename held after all its reads, at its write, ends before the other tab's forget starts", async () => {
     const tabA = await tab();
-    const host = await tabA.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await tabA.confirmIdentity(host.id, { hostId: HOST_ID, fingerprint: "F" });
+    const host = await tabA.confirmTarget({
+      address: "http://127.0.0.1:8091",
+      name: "Mac",
+      hostId: HOST_ID,
+      fingerprint: "F",
+      trust: { kind: "loopback", spki: null },
+    });
     await tabA.storeToken(host.id, {
       token: new DeviceToken(TOKEN),
       deviceId: "device-1",

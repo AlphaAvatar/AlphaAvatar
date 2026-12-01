@@ -598,7 +598,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
 | Management API, pairing or Avatar lifecycle | Host `service/management/` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
-| App screens or its Host connection | `avatar-app/src` (`protocol` → `clients` → `services` → `features`; iOS transport in `avatar-app/modules`) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
+| App screens or its Host connection | `avatar-app/src` (`protocol` → `services` → `screens`/`components`, composed by `app`; layers in `eslint.config.js`; iOS transport in `avatar-app/modules`) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.

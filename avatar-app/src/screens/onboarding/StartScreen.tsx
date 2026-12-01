@@ -1,11 +1,13 @@
 import { StatusBar } from "expo-status-bar";
 import { StyleSheet, Text, View } from "react-native";
 
-import { appVersion } from "../../platform/app-info";
-import { Actions, Button, Fact } from "../common/blocks";
-import type { Line } from "../hosts/connection-lines";
+import { Actions, Button, Fact } from "../../components/blocks";
+import type { Line } from "../../components/connection-lines";
+import { emphasis, font, size, space } from "../../theme";
 
 export interface StartScreenProps {
+  /** The App's release version; null when the build does not say. */
+  readonly version: string | null;
   /** The chosen Host and its connection, axis by axis; none when no Host is chosen. */
   readonly host?: { readonly name: string; readonly address: string; readonly lines: readonly Line[] } | null;
   /** A pairing request kept from before, still waiting. */
@@ -17,8 +19,7 @@ export interface StartScreenProps {
  * The App's entry: the product and the App's own version; the way to connect to a computer's
  * Host; and the chosen Host's connection as it is read, never assumed.
  */
-export function StartScreen({ host = null, waiting = false, onPair }: StartScreenProps) {
-  const version = appVersion();
+export function StartScreen({ version, host = null, waiting = false, onPair }: StartScreenProps) {
   return (
     <View style={styles.screen}>
       <Text accessibilityRole="header" style={styles.title}>
@@ -44,8 +45,8 @@ export function StartScreen({ host = null, waiting = false, onPair }: StartScree
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 8 },
-  title: { fontSize: 24, fontWeight: "600" },
-  version: { fontSize: 14, opacity: 0.7 },
-  host: { alignSelf: "stretch", maxWidth: 640, gap: 8, marginTop: 16 },
+  screen: { flex: 1, alignItems: "center", justifyContent: "center", padding: space.xxl, gap: space.sm },
+  title: { fontSize: font.display, fontWeight: font.strong },
+  version: { fontSize: font.small, opacity: emphasis.quiet },
+  host: { alignSelf: "stretch", maxWidth: size.content, gap: space.sm, marginTop: space.xl },
 });

@@ -22,22 +22,15 @@
  * ends with it, and what an ended one still receives is dropped. Disconnecting or stopping
  * stops nothing on the Host.
  */
-import {
-  DeviceKey,
-  DeviceToken,
-  HostClient,
-  normalizeHostAddress,
-  type IdentityProbe,
-  type PairingProgress,
-  type Timeouts,
-} from "../clients";
-import type { AppActivity } from "../platform/activity";
-import { systemClock, type Clock } from "../platform/clock";
-import type { HttpTransport } from "../platform/http";
-import type { SecretPersistence, StorageFailure, StorageOutcome } from "../platform/storage/types";
-import { HostError, type PairingRequest, type Scope } from "../protocol";
-import { transportOf, type TransportValue } from "./connection-view";
-import { HostRegistryError, type HostEntry, type HostRegistry } from "./host-registry";
+import type { AppActivity } from "../../platform/activity";
+import { systemClock, type Clock } from "../../platform/clock";
+import type { HttpTransport } from "../../platform/http";
+import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../platform/storage/types";
+import { DeviceKey, DeviceToken, normalizeHostAddress } from "../../protocol";
+import { HostError, type PairingRequest, type Scope } from "../../protocol";
+import { transportOf, type TransportValue } from "../connection/connection-view";
+import { HostClient, type IdentityProbe, type PairingProgress, type Timeouts } from "../hosts/host-client";
+import { HostRegistryError, type HostEntry, type HostRegistry } from "../hosts/host-registry";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
@@ -410,19 +403,26 @@ export class PairingService {
 
   // Requesting
 
-  async #entry(found: Found): Promise<HostEntry> {
-    const registry = this.#registry;
+  /**
+   * What the check found, recorded in one locked write on the record at the address checked
+   * (made when none is there): never on a record pointed elsewhere since. The request then goes
+   * to that address, as checked, never to what a record says later.
+   */
+  #entry(found: Found): Promise<HostEntry> {
     const { target, probe, transport, pin } = found;
-    const saved = registry.snapshot().hosts.find((host) => host.address === target.address);
-    const entry = saved ?? (await registry.add({ name: nameOf(target.address), address: target.address }));
     const trust =
       transport.state === "pinned"
         ? { kind: "pinned" as const, spki: pin }
         : transport.state === "system_trusted"
           ? { kind: "system" as const, spki: null }
           : { kind: "loopback" as const, spki: null };
-    await registry.setTransportTrust(entry.id, trust);
-    return registry.confirmIdentity(entry.id, { hostId: probe.identity.host_id, fingerprint: probe.identity.fingerprint });
+    return this.#registry.confirmTarget({
+      address: target.address,
+      name: nameOf(target.address),
+      hostId: probe.identity.host_id,
+      fingerprint: probe.identity.fingerprint,
+      trust,
+    });
   }
 
   /** Ask the Host for access, once: from `confirm`. */
@@ -446,7 +446,7 @@ export class PairingService {
     if (!fresh()) return;
 
     const key = new DeviceKey(this.#newKey());
-    const client = this.#client(entry.address, found.pin);
+    const client = this.#client(target.address, found.pin);
     let made: PairingRequest;
     try {
       made = await client.requestPairing(

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { DeviceKey, DeviceToken, HostAddressError, HostClient } from "../../src/clients";
 import { TransportError, type HttpRequest, type HttpTransport } from "../../src/platform/http";
+import { DeviceKey, DeviceToken, HostAddressError } from "../../src/protocol";
 import { HostError, type HostErrorKind } from "../../src/protocol";
+import { HostClient } from "../../src/services/hosts/host-client";
 
 const TOKEN = "device-token-value-that-must-not-leak";
 const KEY = "device-key-value-that-must-not-leak";

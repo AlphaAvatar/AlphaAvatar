@@ -1,7 +1,7 @@
 /** Invitations as a Host makes them, read by the App: what it takes, and what it refuses. */
 import { describe, expect, it } from "@jest/globals";
 
-import { InvitationError, expired, parseInvitation, pinForPeople } from "../../src/clients";
+import { InvitationError, expired, parseInvitation, pinForPeople } from "../../src/protocol";
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
 const HOST = "0123456789abcdef0123456789abcdef";
