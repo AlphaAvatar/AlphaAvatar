@@ -68,7 +68,7 @@ management:
   tls:                   # PEM files, for clients that reach the Host over a network
     certificate: /path/to/host.crt
     key: /path/to/host.key
-  proxy_certificate: /path/to/proxy.crt  # A TLS proxy in front: the certificate it serves
+  proxy_certificate: /path/to/fullchain.pem  # Advanced, off by default: a TLS proxy you trust
   origins: []            # Web App origins a browser may call the API from
 ```
 
@@ -79,10 +79,16 @@ in `settings/management.key` (readable only by you), and a certificate for it,
 vouches for it, so devices trust it by its public key, which `host pair` shows as `tls key` and
 puts in its invitations, and which the Host's identity signs: a renewed certificate keeps the key,
 and a new key is followed by the App on a phone once the Host's identity signs it, without
-pairing again. With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback
-bind serves as well; its certificate is the one devices see, so name it in
-`proxy_certificate` (the PEM file the proxy serves, read each time the Host signs, so a renewal
-is followed): the App on a phone uses a Host only over a TLS key the Host's identity signs. `url` is the address `host pair` and
+pairing again. With `tls`, its certificate is served as it is (a `fullchain.pem` is read by its first
+certificate, the one served). A TLS proxy in front of a loopback bind serves as well; its
+certificate is the one devices see, and the App on a phone uses a Host only over a TLS key the
+Host's identity signs. `proxy_certificate` is an advanced setting, off by default, for a proxy
+you trust: it names the PEM file the proxy serves (its first certificate, read each time the
+Host signs, so a renewal is followed), and the Host signs that key as its own. That brings the
+proxy into what devices trust: it decrypts the management traffic passing through it, and the
+signature says the Host authorized the proxy's key, not that the traffic reaches the Host
+end-to-end. Remote access through the project's planned default relay passes TLS through to the
+Host, ending at it, and needs no certificate configured. `url` is the address `host pair` and
 the Host's signed routes give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
 unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops

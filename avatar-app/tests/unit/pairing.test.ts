@@ -264,7 +264,8 @@ describe("requesting", () => {
 
     const credential = (await kept())!.credential.reveal();
     const [put] = puts();
-    expect(network.received.slice(2, 4).map((request) => [request.method, request.path])).toEqual([
+    expect(network.received.slice(2, 5).map((request) => [request.method, request.path])).toEqual([
+      ["GET", "/api/host/identity"], // The Host as it is now, right before the step
       ["POST", "/api/host/challenge"],
       ["PUT", `/api/pairing/requests/${before!.requestId}`],
     ]);
@@ -564,6 +565,88 @@ describe("waiting", () => {
       service.cancel();
       await registry.forget(id);
     }
+  });
+
+  it("follows a TLS key the Host changed while it waited, once its identity signs it: approved, then confirmed, never paired again", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.approve(host.lastRequest); // Approved while this device is away...
+    host.certificate = { key: "n".repeat(43), trusted: false, own: true }; // ...and its key renewed.
+    host.sequence = 2;
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(restarted).step).toBe("saved");
+    expect(network.received.some((request) => request.observed && request.path === "/api/host/identity")).toBe(true);
+    expect(registry.snapshot().hosts[0]).toMatchObject({ transport: { kind: "pinned", pins: ["n".repeat(43)] }, identity: { sequence: 2 } });
+    const afterChange = network.received.slice(network.received.findIndex((request) => request.observed));
+    expect(afterChange.filter((request) => request.credential !== null).every((request) => request.pin === "n".repeat(43))).toBe(true);
+    expect(afterChange.some((request) => request.path === "/api/devices/self/confirm")).toBe(true);
+  });
+
+  it("confirms through a TLS key the Host changed after approving, once its identity signs it", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest);
+    network.fail("/api/devices/self/confirm", "network"); // Approved and kept so; confirming fails.
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "interrupted" });
+    expect((await kept())?.stage).toBe("approved");
+
+    host.certificate = { key: "n".repeat(43), trusted: false, own: true }; // Then its key renewed.
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted).step).toBe("saved");
+    expect([...host.devices.values()][0]?.confirmed).toBe(true);
+    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ pins: ["n".repeat(43)] });
+  });
+
+  it("withdraws through a TLS key the Host changed, once its identity signs it", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.certificate = { key: "n".repeat(43), trusted: false, own: true };
+    await service.withdraw(entryId());
+    await settle();
+
+    expect(step(service).step).toBe("withdrawn");
+    expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
+  });
+
+  it("takes only the poll's own 404 as the Host no longer having the request, not another request's", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    network.fail("/api/host/identity", { status: 404, code: "not_found" }); // A proxy's, say.
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: true });
+    expect(network.paths()).not.toContain("/api/devices/self/confirm");
+    expect((await kept())?.stage).toBe("sent");
+  });
+
+  it("keeps a pairing, sending nothing, over a key the Host's identity does not list (a TLS proxy in between)", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.approve(host.lastRequest);
+    host.certificate = { key: "y".repeat(43), trusted: false, own: false };
+    const sent = credentialed().length;
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await clock.advance(30_000);
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "waiting", interrupted: true });
+    expect(credentialed().length).toBe(sent);
+    expect((await kept())?.stage).toBe("sent");
+    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ pins: [OWN_KEY] });
   });
 
   it("never sends its credential to another identity that answers at the address", async () => {

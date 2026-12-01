@@ -22,13 +22,15 @@ invalid.
       tls:                 # PEM files, for clients that reach the Host over a network
         certificate: /path/to/host.crt
         key: /path/to/host.key
-      proxy_certificate: /path/to/proxy.crt  # A TLS proxy in front: the certificate it serves
+      proxy_certificate: /path/to/fullchain.pem  # Advanced, off by default: a trusted TLS proxy
       origins: []          # Web App origins a browser may call the API from
 
 Off loopback without ``tls``, the Host serves a certificate of its own (``security/tls.py``), which
 devices trust by its public key. The Host's identity signs the keys of the certificates its
-clients see as its own: the one its listener serves, and the proxy's, read from
-``proxy_certificate`` each time it signs (a renewed certificate is followed). The Host's own user reaches it through a local socket
+clients see as its own: the one its listener serves and, only when ``proxy_certificate`` names
+one, a TLS proxy's, read each time it signs (a renewed certificate is followed). That brings the
+proxy into what devices trust: it decrypts the management traffic passing through it, and the
+signature says the Host authorized its key, not that the traffic is end-to-end to the Host. The Host's own user reaches it through a local socket
 regardless; the network listener answers paired devices, and anyone only who the Host is and
 how to pair.
 """
@@ -62,9 +64,10 @@ class ManagementConfig(BaseModel):
     # it is the listening address, unless that is every address (0.0.0.0, ::): then unknown.
     url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
     tls: TLSConfig | None = None
-    # The certificate (PEM) a TLS proxy in front of the Host serves its clients: the Host signs
-    # its key as one of its own, so that a device that sees TLS keys (the App on a phone) binds
-    # its connection through the proxy to it.
+    # Advanced, off by default: the certificate (PEM; its first is the one served) a TLS proxy
+    # the user trusts serves in front of the Host. The Host signs its key as one of its own, so
+    # that a device that sees TLS keys (the App on a phone) binds its connection through the
+    # proxy to it; the proxy then sees the management traffic decrypted.
     proxy_certificate: str | None = Field(default=None, min_length=1)
     origins: list[str] = Field(default_factory=list)
 

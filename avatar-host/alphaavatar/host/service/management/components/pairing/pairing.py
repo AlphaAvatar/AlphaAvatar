@@ -110,6 +110,8 @@ class Pairing:
         code = self._code
         if code is None or code.generation != request.generation:
             raise ManagementError("pairing_decided", "The request's code was replaced")
+        if code.state != PairingCodeState.ACTIVE:
+            raise ManagementError("pairing_decided", f"The request's code is {code.state.value}")
         return request
 
     def _owned(self, request_id: str, credential: str) -> PairingRequest:
@@ -232,6 +234,21 @@ class Pairing:
             if request.device_id == device_id and request.state == PairingRequestState.APPROVED:
                 request.state = PairingRequestState.COMPLETED
 
+    def _held_off(self, request: PairingRequest) -> None:
+        """What was held off ``request`` while its approval was stored, applied once it is no
+        longer being approved: not approved after all (its store failed), it lapses if its time
+        is up, and is invalidated if its code was meanwhile (wrong codes)."""
+        if request.state != PairingRequestState.PENDING:
+            return
+        code = self._code
+        if (
+            code is None
+            or code.generation != request.generation
+            or code.state != PairingCodeState.ACTIVE
+        ):
+            request.state = PairingRequestState.INVALIDATED
+        self._expire()
+
     async def _approved(self, request: PairingRequest) -> Device:
         """The approval of ``request``, decided: its device stored, then the request approved
         and its code consumed. Storing is the commit: what fails before it changes nothing."""
@@ -266,6 +283,7 @@ class Pairing:
                 return device
             finally:
                 self._approving = None
+                self._held_off(request)
 
     async def reject(self, principal: Principal, request_id: str) -> PairingRequest:
         """Refuse the request; its code is invalidated with every request made with it."""

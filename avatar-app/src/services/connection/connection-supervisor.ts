@@ -44,7 +44,8 @@ import type { HttpTransport } from "../../platform/http";
 import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
 import { HostClient, type HelloProbe, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
-import { IdentityError, bound, keyed, observeIdentity, prove, verifyIdentity, type Verified } from "../hosts/verify";
+import { reach, recordReached, untrusted, type Reached } from "../hosts/reach";
+import { IdentityError, prove } from "../hosts/verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
@@ -631,36 +632,6 @@ export class ConnectionSupervisor {
     return this.#stableDelay;
   }
 
-  /**
-   * Record what the verified document says that the record does not: a newer sequence, the
-   * TLS keys it lists, how this connection is trusted. Recording another first pin changes the
-   * connection, which begins a new generation; a failure to record changes nothing here.
-   */
-  async #record(entry: HostEntry, verified: Verified, kind: "system" | "pinned" | "loopback"): Promise<void> {
-    const { document, spki } = verified;
-    const pins = kind === "pinned" && spki !== null ? [spki, ...document.tls_spki.filter((pin) => pin !== spki)] : [];
-    const same =
-      entry.identity.sequence === document.sequence &&
-      entry.transport?.kind === kind &&
-      JSON.stringify(entry.transport.pins) === JSON.stringify(pins);
-    if (same || entry.identity.fingerprint === null) return;
-    try {
-      await this.#registry.confirmIdentity({
-        address: entry.address,
-        record: entry.id,
-        identity: {
-          hostId: document.host_id,
-          identityKey: document.identity_key,
-          fingerprint: entry.identity.fingerprint,
-          sequence: document.sequence,
-        },
-        trust: { kind, pins },
-      });
-    } catch {
-      // Kept as it was: the next check records it again.
-    }
-  }
-
   /** One check; the delay until the next, or null for none. */
   async #check(entry: HostEntry, generation: number, signal: AbortSignal): Promise<number | null> {
     const fresh = () => generation === this.#generation;
@@ -676,18 +647,17 @@ export class ConnectionSupervisor {
       pin: pinOf(entry),
     });
 
-    // A certificate nothing vouches for (another key than the one pinned, say) is observed
+    // A certificate nothing vouches for (another key than the one held to, say) is observed
     // (native), for a Host whose identity is known: what it says counts only once signed.
     const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
-    const observable = (error: unknown) =>
-      error instanceof HostError && error.kind === "untrusted" && expected.identityKey !== null && this.#transport?.observe !== undefined;
+    const observe = expected.identityKey !== null && client.canObserve;
 
     // 1. The Host's version, asked with nothing secret: this App's, or nothing more is sent.
     let hello: HelloProbe | null = null;
     try {
       hello = await client.hello({ signal });
     } catch (error) {
-      if (!observable(error)) return fresh() ? this.#failed(entry, error, "hello") : null;
+      if (!(observe && untrusted(error))) return fresh() ? this.#failed(entry, error, "hello") : null;
     }
     if (!fresh()) return null;
     let now = this.#clock.now();
@@ -700,22 +670,15 @@ export class ConnectionSupervisor {
       this.#update({ link: reachable(now, this.#failures) });
     }
 
-    // 2. Who answers: the document its identity signed, asked with nothing secret.
-    let verified: Verified;
-    let observed = false;
+    // 2. Who answers: the document its identity signed, asked with nothing secret (`reach`).
+    let reached: Reached;
     try {
-      try {
-        if (hello === null) throw new HostError("untrusted", "Observed from the start");
-        verified = await verifyIdentity(client, expected, crypto, this.#clock.now(), { signal });
-      } catch (error) {
-        if (!observable(error) || !fresh()) throw error;
-        verified = await observeIdentity(client, expected, crypto, this.#clock.now(), { signal });
-        observed = true;
-      }
+      reached = await reach(client, expected, crypto, this.#clock.now(), { signal, observe, observeFirst: hello === null });
     } catch (error) {
       return fresh() ? this.#identityFailed(entry, error) : null;
     }
     if (!fresh()) return null;
+    const { verified } = reached;
     now = this.#clock.now();
     versions ??= { version: verified.document.version, protocol: verified.document.protocol };
     const compatibility = compatibilityOf(versions);
@@ -724,8 +687,7 @@ export class ConnectionSupervisor {
     // Over what. An answer over an untrusted transport is no evidence of who answered. Where
     // keys are seen (native), the connection is held to the key the document listed: pinned.
     const { document } = verified;
-    const keyHeld = observed || keyed(client);
-    const trust: TransportValue = keyHeld
+    const trust: TransportValue = reached.held
       ? { state: "pinned", key: verified.spki, listed: true }
       : transportOf(entry.address, verified, document.tls_spki);
     if (trust.state === "untrusted") {
@@ -755,12 +717,11 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
     this.#update(checked);
-    const kind = trust.state === "pinned" ? "pinned" : trust.state === "system_trusted" ? "system" : "loopback";
-    await this.#record(entry, verified, kind);
+    await recordReached(this.#registry, entry, reached);
     if (!fresh()) return null;
     // Every request from here on, the challenge and each with the credential, over the key the
     // document listed (native), or to the origin it reached (a browser).
-    const sending = bound(client, verified);
+    const { sending } = reached;
 
     // 3. Its credential, read only now, and used only once confirmed. A refused one is never
     // sent again; none is not "refused". Reads given up (a 401, a 403, an answer not this

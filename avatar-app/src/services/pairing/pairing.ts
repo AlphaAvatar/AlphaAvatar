@@ -55,7 +55,8 @@ import {
   type HeldCredential,
   type HostEntry,
 } from "../hosts/host-registry";
-import { IdentityError, keyed, observeIdentity, prove, verifyIdentity, type IdentityProblem, type Verified } from "../hosts/verify";
+import { reach, recordReached, untrusted, type Reached } from "../hosts/reach";
+import { IdentityError, prove, type IdentityProblem } from "../hosts/verify";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
@@ -223,18 +224,10 @@ function nameOf(address: string): string {
   return (host || "Host").slice(0, 64);
 }
 
-/** Where a kept pairing is reached: its saved Host's address, and the key pinned there. */
-interface Route {
-  readonly address: string;
-  readonly pin: string | null;
-}
-
 /** A request waited for: its own controller and timer, ended only when the pairing is left. */
 interface Waiting {
   readonly request: PendingRequest;
   readonly held: HeldCredential;
-  /** Where it is polled: its saved Host's address, read again before each poll. */
-  route: Route;
   readonly controller: AbortController;
   failures: number;
   polling: boolean;
@@ -358,15 +351,50 @@ export class PairingService {
     return { generation, signal: this.#controller.signal, fresh: () => generation === this.#generation };
   }
 
-  #client(route: Route, credential?: DeviceCredential): HostClient {
+  #client(address: string, pin: string | null): HostClient {
     if (this.#transport === null) throw new HostError("unreachable", "This platform has no Host transport yet");
-    return new HostClient({
-      baseUrl: route.address,
-      transport: this.#transport,
-      timeouts: this.#timeouts,
-      pin: route.pin,
-      ...(credential === undefined ? {} : { credential }),
-    });
+    return new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin });
+  }
+
+  /**
+   * The kept pairing's Host as it is now, right before a step of it (`reach`): at its saved
+   * Host's address, its identity (the one the credential was made for) shown by its signed
+   * document, a TLS key it changed followed once that identity lists it (observed, where the
+   * platform can) and recorded on the saved Host, which keeps its identity and the credential.
+   * `askHello`: its version asked first (`/hello`), as a wait does once. Returns the client the
+   * step's requests go over (held to the key, where keys are seen), and the Host's versions
+   * when asked: another's than this App's ends it there, nothing more sent.
+   */
+  async #reach(
+    entryId: string,
+    held: HeldCredential,
+    signal: AbortSignal,
+    askHello = false,
+  ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null }> {
+    const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+    if (entry === undefined) throw new HostRegistryError("not_found", "The saved Host is gone");
+    const pin = entry.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null;
+    const client = this.#client(entry.address, pin);
+
+    let observeFirst = false;
+    if (askHello) {
+      try {
+        const { hello } = await client.hello({ signal });
+        const compatibility = compatibilityOf(versionsOf(hello));
+        if (compatibility.state !== "compatible") return { sending: client, compatibility };
+      } catch (error) {
+        // Refused in the handshake: the key changed. The identity's document says whether to follow.
+        if (!(untrusted(error) && client.canObserve)) throw error;
+        observeFirst = true;
+      }
+    }
+    const expected = { identityKey: held.identityKey, sequence: entry.identity.sequence };
+    const reached = await reach(client, expected, this.#crypto!, this.#clock.now(), { signal, observe: true, observeFirst });
+    const { document } = reached.verified;
+    const compatibility = askHello ? compatibilityOf({ version: document.version, protocol: document.protocol }) : null;
+    if (compatibility !== null && compatibility.state !== "compatible") return { sending: client, compatibility };
+    await recordReached(this.#registry, entry, reached);
+    return { sending: reached.sending, compatibility };
   }
 
   /** Prove, right before a secret goes over `client`, that the identity answers there. */
@@ -384,11 +412,9 @@ export class PairingService {
     }
   }
 
-  async #routeOf(entryId: string): Promise<Route | null> {
-    const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
-    if (entry === undefined) return null;
-    const pin = entry.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null;
-    return { address: entry.address, pin };
+  /** Whether the saved Host `entryId` is still saved, as this tab last read it. */
+  #saved(entryId: string): boolean {
+    return this.#registry.snapshot().hosts.some((host) => host.id === entryId);
   }
 
   /** The step a kept pairing stays at when `error` is not the Host's refusal of it: a version
@@ -468,19 +494,15 @@ export class PairingService {
     }
     const expected = { identityKey: expectedKey, sequence: entry?.identity.sequence ?? 0 };
     const pin = target.expected?.spki ?? (entry?.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null);
-    const client = this.#client({ address: target.address, pin });
+    const client = this.#client(target.address, pin);
 
-    // A certificate nothing vouches for (or another key than the one pinned) is observed
-    // (native): trusted only if the identity's signed document lists the key it shows.
-    const observable = (error: unknown) =>
-      error instanceof HostError && error.kind === "untrusted" && this.#transport?.observe !== undefined;
-
-    // The Host's version, then its identity, asked with nothing secret.
+    // The Host's version, then its identity, asked with nothing secret. A certificate nothing
+    // vouches for (or another key than the one pinned) is observed (native): trusted only if
+    // the identity's signed document lists the key it shows (`reach`).
     let asked: "hello" | "identity" = "hello";
-    let verified: Verified | null = null;
-    let observed = false;
+    let reached: Reached;
+    let observeFirst = false;
     try {
-      let untrusted = false;
       try {
         const { hello } = await client.hello({ signal });
         if (!fresh()) return;
@@ -490,33 +512,22 @@ export class PairingService {
           return;
         }
       } catch (error) {
-        if (!observable(error)) throw error;
-        untrusted = true;
+        if (!(untrusted(error) && client.canObserve)) throw error;
+        observeFirst = true;
       }
       asked = "identity";
-      if (!untrusted) {
-        try {
-          verified = await verifyIdentity(client, expected, crypto, this.#clock.now(), { signal });
-        } catch (error) {
-          if (!observable(error)) throw error;
-          untrusted = true;
-        }
-      }
-      if (untrusted) {
-        if (!fresh()) return;
-        verified = await observeIdentity(client, expected, crypto, this.#clock.now(), { signal });
-        observed = true;
-      }
+      reached = await reach(client, expected, crypto, this.#clock.now(), { signal, observe: true, observeFirst });
     } catch (error) {
       if (fresh()) this.#show(this.#checkFailed(error, target, asked));
       return;
     }
-    if (!fresh() || verified === null) return;
+    if (!fresh()) return;
 
     // Observed, the version is the one the identity's document signs (an `/api/` request of
     // another version is refused before anything else).
+    const { verified } = reached;
     const { document } = verified;
-    if (observed) {
+    if (reached.observed) {
       const compatibility = compatibilityOf({ version: document.version, protocol: document.protocol });
       if (compatibility.state !== "compatible") {
         this.#show({ step: "incompatible", compatibility, target, entryId: null });
@@ -527,9 +538,7 @@ export class PairingService {
     // Over what: plain HTTP to another machine is never trusted, whatever answered. Where keys
     // are seen (native), the connection is held to the key the document listed from now on:
     // pinned, whoever vouched for its certificate.
-    const held = observed || keyed(client) || verified.tls === "pinned";
-    const kind = held ? "pinned" : verified.tls === "system" ? "system" : "loopback";
-    const transport: TransportValue = held
+    const transport: TransportValue = reached.held
       ? { state: "pinned", key: verified.spki, listed: true }
       : transportOf(target.address, { tls: verified.tls, spki: verified.spki }, document.tls_spki);
     if (transport.state === "untrusted") {
@@ -548,7 +557,7 @@ export class PairingService {
       record,
       identity: { hostId: document.host_id, identityKey: document.identity_key, fingerprint, sequence: document.sequence },
       // The key this connection showed first: the one the native transport pins.
-      trust: { kind, pins: kind === "pinned" && verified.spki !== null ? [verified.spki, ...document.tls_spki.filter((pin) => pin !== verified.spki)] : [] },
+      trust: { kind: reached.trust.kind, pins: [...reached.trust.pins] },
       transport,
     };
     this.#show({
@@ -586,14 +595,15 @@ export class PairingService {
   // Requesting
 
   /** Send the kept request, as it was made; its outcome decides what is kept. */
-  async #submit(entryId: string, held: HeldCredential, route: Route, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
-    const client = this.#client(route);
+  async #submit(entryId: string, held: HeldCredential, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
     let made;
     try {
-      await this.#prove(client, held, signal);
+      const { sending } = await this.#reach(entryId, held, signal);
+      if (!fresh()) return;
+      await this.#prove(sending, held, signal);
       if (!fresh()) return;
       const credentialSha256 = await this.#sha256(held.credential.reveal());
-      made = await client.submitPairing(
+      made = await sending.submitPairing(
         held.requestId,
         { code: held.code, deviceName: held.deviceName, scopes: held.scopes, credentialSha256 },
         { signal },
@@ -639,7 +649,7 @@ export class PairingService {
       deviceName: held.deviceName,
     };
     if (!fresh()) return;
-    this.#wait(this.#waiting(request, held, route));
+    this.#wait(this.#waiting(request, held));
   }
 
   /** Ask the Host for access, once: from `confirm`. */
@@ -699,8 +709,7 @@ export class PairingService {
       persistence: entry.credential.persistence ?? target.persistence,
       expiresAt: target.expected?.expiresAt ?? null,
     };
-    const route = { address: entry.address, pin: found.trust.kind === "pinned" ? (found.trust.pins[0] ?? null) : null };
-    await this.#submit(entry.id, held, route, target, signal, fresh);
+    await this.#submit(entry.id, held, target, signal, fresh);
   }
 
   // Waiting
@@ -775,32 +784,31 @@ export class PairingService {
       this.#gone(waiting);
       return;
     }
-    waiting.route = (await this.#routeOf(request.entryId)) ?? waiting.route;
     if (waiting.stopped || this.#pending !== waiting) return;
 
     waiting.polling = true;
     const signal = waiting.controller.signal;
-    const client = this.#client(waiting.route);
     let state: string | null = null;
     let deviceId: string | null = null;
     let differs: CompatibilityValue | null = null;
     let gone = false;
+    let asked = false;
     try {
-      if (!waiting.confirmed) {
-        const { hello } = await client.hello({ signal });
-        const found = compatibilityOf(versionsOf(hello));
-        if (found.state === "compatible") waiting.confirmed = true;
-        else differs = found;
-      }
+      // The Host as it is now: its identity, and a TLS key it changed followed.
+      const { sending, compatibility } = await this.#reach(request.entryId, held, signal, !waiting.confirmed);
+      if (compatibility?.state === "compatible") waiting.confirmed = true;
+      else if (compatibility !== null) differs = compatibility;
       if (differs === null) {
-        await this.#prove(client, held, signal);
-        const polled = await client.withCredential(held.credential).pollPairing(request.requestId, { signal });
+        await this.#prove(sending, held, signal);
+        asked = true;
+        const polled = await sending.withCredential(held.credential).pollPairing(request.requestId, { signal });
         state = polled.state;
         deviceId = polled.device_id;
       }
     } catch (error) {
       differs = versionProblem(error);
-      gone = error instanceof HostError && error.kind === "not_found";
+      // No such request, as the poll itself answers (a Host restarted): not any other 404.
+      gone = asked && error instanceof HostError && error.kind === "not_found";
       if (differs === null && !gone) {
         waiting.polling = false;
         if (this.#pending === waiting) this.#pollFailed(waiting);
@@ -826,7 +834,7 @@ export class PairingService {
     // confirms by its credential alone; not, it is refused.
     if (gone || state === "approved" || state === "completed") {
       this.#forget(waiting);
-      await this.#confirmDevice(request.entryId, held, waiting.route, deviceId);
+      await this.#confirmDevice(request.entryId, held, deviceId);
       return;
     }
     if (state !== "pending") {
@@ -841,11 +849,10 @@ export class PairingService {
     this.#later(waiting, POLL_MS);
   }
 
-  #waiting(request: PendingRequest, held: HeldCredential, route: Route): Waiting {
+  #waiting(request: PendingRequest, held: HeldCredential): Waiting {
     const waiting: Waiting = {
       request,
       held,
-      route,
       controller: new AbortController(),
       failures: 0,
       polling: false,
@@ -876,7 +883,7 @@ export class PairingService {
 
   /** Approved: kept so, then the device confirms it holds its credential, and the Host is
    * chosen. Not approved after all (the Host refuses the credential), it ends. */
-  async #confirmDevice(entryId: string, held: HeldCredential, route: Route, deviceId: string | null): Promise<void> {
+  async #confirmDevice(entryId: string, held: HeldCredential, deviceId: string | null): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#show({ step: "confirming", entryId });
     try {
@@ -886,11 +893,11 @@ export class PairingService {
       return;
     }
 
-    const client = this.#client(route);
     let device;
     try {
-      await this.#prove(client, held, signal);
-      device = await client.withCredential(held.credential).confirmSelf({ signal });
+      const { sending } = await this.#reach(entryId, held, signal);
+      await this.#prove(sending, held, signal);
+      device = await sending.withCredential(held.credential).confirmSelf({ signal });
     } catch (error) {
       if (!fresh()) return;
       if (error instanceof HostError && error.kind === "unauthorized") {
@@ -932,7 +939,7 @@ export class PairingService {
 
   /** Withdraw the request on the Host, or, approved, revoke the device; only once the Host
    * said so is the credential dropped here. Without an answer it stays kept, as `leaving`. */
-  async #leave(entryId: string, held: HeldCredential, route: Route): Promise<void> {
+  async #leave(entryId: string, held: HeldCredential): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#show({ step: "leaving", entryId, interrupted: false });
     try {
@@ -942,11 +949,11 @@ export class PairingService {
       return;
     }
 
-    const client = this.#client(route);
-    const authorized = client.withCredential(held.credential);
     let withdrawn = false;
     try {
-      await this.#prove(client, held, signal);
+      const { sending } = await this.#reach(entryId, held, signal);
+      const authorized = sending.withCredential(held.credential);
+      await this.#prove(sending, held, signal);
       try {
         const answer = await authorized.withdrawPairing(held.requestId, { signal });
         withdrawn = answer.state !== "approved" && answer.state !== "completed";
@@ -957,7 +964,7 @@ export class PairingService {
       }
       if (!withdrawn) {
         try {
-          await this.#prove(client, held, signal);
+          await this.#prove(sending, held, signal);
           await authorized.revokeSelf({ signal });
         } catch (error) {
           // A credential the Host does not know: no device to revoke, as after an answer lost.
@@ -1009,10 +1016,9 @@ export class PairingService {
     } catch {
       return;
     }
-    const route = await this.#routeOf(id);
-    if (held === null || route === null || held.stage === "confirmed") return;
+    if (held === null || !this.#saved(id) || held.stage === "confirmed") return;
     if (this.#transport === null || this.#crypto === null) return;
-    await this.#leave(id, held, route);
+    await this.#leave(id, held);
   }
 
   /**
@@ -1038,13 +1044,12 @@ export class PairingService {
       }
       return;
     }
-    const route = await this.#routeOf(entryId);
-    if (!fresh() || held === null || route === null) return;
+    if (!fresh() || held === null || !this.#saved(entryId)) return;
 
     switch (held.stage) {
       case "unsent":
         this.#show({ step: "requesting", target: null });
-        await this.#submit(entryId, held, route, null, signal, fresh);
+        await this.#submit(entryId, held, null, signal, fresh);
         return;
       case "sent": {
         const request: PendingRequest = {
@@ -1055,14 +1060,14 @@ export class PairingService {
           scopes: held.scopes,
           deviceName: held.deviceName,
         };
-        if (fresh()) this.#wait(this.#waiting(request, held, route));
+        if (fresh()) this.#wait(this.#waiting(request, held));
         return;
       }
       case "approved":
-        await this.#confirmDevice(entryId, held, route, held.deviceId);
+        await this.#confirmDevice(entryId, held, held.deviceId);
         return;
       case "leaving":
-        await this.#leave(entryId, held, route);
+        await this.#leave(entryId, held);
         return;
       default:
         return;

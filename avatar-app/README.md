@@ -196,13 +196,15 @@ Stopping the wait stops it on this device only; withdrawing asks the Host: a pen
 withdrawn, and one approved first stays approved while the device revokes itself. Without an
 answer, what leaving needs is kept, and it goes on later. Each step is kept before it is taken,
 so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for
-the identity the credential was made for. A new invitation that comes while a request is being
+the identity the credential was made for. Each step first reaches the Host as it is now, as
+supervision does (`services/hosts/reach.ts`): its signed document, and a TLS key it changed
+meanwhile followed once its identity lists it, so a pairing finishes without starting again. A new invitation that comes while a request is being
 sent or waited for waits until that ends; the App says so.
 
 On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its
 certificate: at first contact by the key the connection presented, once the document lists it
-(a certificate an authority issued, a TLS proxy's when the Host names it in
-`management.proxy_certificate`, or the Host's own), then pinned. Renewed with the same key, it
+(a certificate an authority issued, the Host's own, or, an advanced setting off by default, a
+TLS proxy's the Host's user trusts and names in `management.proxy_certificate`), then pinned. Renewed with the same key, it
 keeps connecting; another key is refused in the handshake, before anything is sent, even in a
 certificate the system trusts. The App then observes the Host's identity over an ephemeral
 connection that accepts any certificate only to read its key (`GET /hello` or

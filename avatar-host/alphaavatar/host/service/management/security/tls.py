@@ -29,7 +29,6 @@ import base64
 import datetime
 import hashlib
 import logging
-import ssl
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -59,6 +58,16 @@ class ServedCertificate:
     key: Path
     der: bytes
     spki: str
+
+
+def first_certificate(text: str) -> bytes:
+    """The first certificate of a PEM file, as DER: the one a server presents, the chain that
+    vouches for it after it (a `fullchain.pem`). ValueError when it holds none."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    first = x509.load_pem_x509_certificates(text.encode("ascii"))[0]
+    return first.public_bytes(serialization.Encoding.DER)
 
 
 def spki_pin(der: bytes) -> str:
@@ -146,7 +155,7 @@ def own_certificate(
                 )
             if renew:
                 write_text_atomic(certificate_path, _issue(key, now))
-            der = ssl.PEM_cert_to_DER_cert(certificate_path.read_text(encoding="ascii"))
+            der = first_certificate(certificate_path.read_text(encoding="ascii"))
     except (OSError, ValueError) as error:
         raise ManagementError(
             "invalid_settings", f"The Host's own certificate cannot be made: {error}"
@@ -155,25 +164,26 @@ def own_certificate(
 
 
 def certificate_pin(path: str) -> str | None:
-    """The pin of the certificate in a PEM file (its first: the one served), read now; None,
-    and a warning, when it cannot be read, so that nothing unread is signed as the Host's."""
+    """The pin of the certificate a PEM file holds first (the one served, its chain after it),
+    read now; None, and a warning, when it cannot be read, so that nothing unread is signed as
+    the Host's."""
     from pathlib import Path
 
     try:
         text = Path(path).expanduser().read_text(encoding="ascii")
-        return spki_pin(ssl.PEM_cert_to_DER_cert(text))
+        return spki_pin(first_certificate(text))
     except (OSError, ValueError, UnicodeDecodeError) as error:
         logger.warning("management.proxy_certificate cannot be read: %s", error)
         return None
 
 
 def configured_certificate(tls: TLSConfig) -> ServedCertificate:
-    """The certificate ``management.tls`` names, as it is."""
+    """The certificate ``management.tls`` names, as it is: its first, the chain after it."""
     from pathlib import Path
 
     certificate = Path(tls.certificate).expanduser()
     try:
-        der = ssl.PEM_cert_to_DER_cert(certificate.read_text(encoding="ascii"))
+        der = first_certificate(certificate.read_text(encoding="ascii"))
         pin = spki_pin(der)
     except (OSError, ValueError, UnicodeDecodeError) as error:
         raise ManagementError(

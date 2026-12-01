@@ -22,13 +22,16 @@ import stat
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import NameOID
 
 from alphaavatar.host.service.management.config import ManagementConfig, TLSConfig
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.tls import (
     RENEW_BEFORE,
     VALID,
+    certificate_pin,
     configured_certificate,
     own_certificate,
     pin_for_people,
@@ -45,6 +48,53 @@ def _pin_of(der: bytes) -> str:
         .public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     )
     return base64.urlsafe_b64encode(hashlib.sha256(spki).digest()).rstrip(b"=").decode()
+
+
+def _chain(tmp_path, authority_key) -> tuple[str, str]:
+    """A leaf certificate and the authority's that issued it, as a `fullchain.pem` holds them
+    (the leaf first), written to a file; and the leaf's pin."""
+
+    def made(name, key, issuer_key, issuer, ca):
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        return (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer or subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(NOW)
+            .not_valid_after(NOW + datetime.timedelta(days=90))
+            .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+            .sign(issuer_key, hashes.SHA256())
+        )
+
+    authority = made("Synthetic authority", authority_key, authority_key, None, True)
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    leaf = made("host.example", leaf_key, authority_key, authority.subject, False)
+    path = tmp_path / f"fullchain-{leaf.serial_number}.pem"
+    pem = serialization.Encoding.PEM
+    path.write_bytes(leaf.public_bytes(pem) + authority.public_bytes(pem))
+    return str(path), _pin_of(leaf.public_bytes(serialization.Encoding.DER))
+
+
+@pytest.mark.parametrize(
+    "authority_key",
+    [
+        ec.generate_private_key(ec.SECP384R1()),
+        rsa.generate_private_key(public_exponent=65537, key_size=2048),
+    ],
+    ids=["ec", "rsa"],
+)
+def test_a_certificate_chain_is_read_by_its_first_certificate_the_one_served(
+    tmp_path, authority_key
+):
+    path, leaf_pin = _chain(tmp_path, authority_key)
+    assert certificate_pin(path) == leaf_pin
+    served = configured_certificate(TLSConfig(certificate=path, key=str(tmp_path / "unused.key")))
+    assert served.spki == leaf_pin and _pin_of(served.der) == leaf_pin
+
+    (tmp_path / "empty.pem").write_text("no certificate here\n")
+    assert certificate_pin(str(tmp_path / "empty.pem")) is None
 
 
 def test_off_loopback_with_no_certificate_the_host_serves_its_own():

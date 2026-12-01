@@ -296,6 +296,38 @@ async def test_an_approval_begun_is_not_undone_by_wrong_codes_or_lapse_as_its_de
     assert reloaded(devices).authorize(CREDENTIAL) is not None  # As stored: the same decision
 
 
+async def test_an_approval_whose_store_fails_then_takes_what_was_held_off_and_is_not_approved_again(
+    devices, pairing, monkeypatch
+):
+    code, generation = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    writing, release = threading.Event(), threading.Event()
+
+    def failing(kept):
+        writing.set()
+        release.wait(10)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(devices, "_write", failing)
+    approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
+    await asyncio.to_thread(writing.wait, 10)
+    for _ in range(CODE_FAILURES):  # Its code invalidated meanwhile: held off it, for now.
+        with pytest.raises(ManagementError):
+            submit(pairing, "WRONG-CODE", request_id="Zm9yLXRoZS10ZXN0LTk5OQ", credential=OTHER)
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.PENDING
+    release.set()
+    with pytest.raises(OSError):
+        await approving
+
+    # Not approved after all: what was held off applies, and it cannot be approved again.
+    assert generation.state == PairingCodeState.INVALIDATED
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.INVALIDATED
+    with pytest.raises(ManagementError) as refused:
+        await pairing.approve(OWNER, REQUEST)
+    assert refused.value.code == "pairing_decided"
+    assert devices.authorize(CREDENTIAL) is None and reloaded(devices).authorize(CREDENTIAL) is None
+
+
 async def test_an_approval_whose_caller_is_cancelled_finishes_before_anything_else_decides(
     devices, pairing, monkeypatch
 ):

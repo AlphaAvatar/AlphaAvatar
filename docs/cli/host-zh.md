@@ -56,11 +56,11 @@ management:
   tls:                   # PEM 文件，供通过网络访问 Host 的客户端使用
     certificate: /path/to/host.crt
     key: /path/to/host.key
-  proxy_certificate: /path/to/proxy.crt  # 前面有 TLS 代理时：代理使用的证书
+  proxy_certificate: /path/to/fullchain.pem  # 高级设置，默认不启用：你信任的 TLS 代理
   origins: []            # 允许浏览器从哪些 Web App 来源调用 API
 ```
 
-网络监听不在回环地址上时总是使用 TLS：设备凭据和服务凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，写进邀请，并由 Host 的身份签名；续签的证书公钥不变，换了密钥时，手机上的 App 在 Host 的身份对新公钥签名后跟随它，无需重新配对。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书，所以要在 `proxy_certificate` 中指明它（代理使用的 PEM 文件，Host 每次签名时读取，续签后自动跟随）：手机上的 App 只通过 Host 身份签名过的 TLS 公钥使用 Host。`url` 是 `host pair` 和 Host 签名的路由告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
+网络监听不在回环地址上时总是使用 TLS：设备凭据和服务凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，写进邀请，并由 Host 的身份签名；续签的证书公钥不变，换了密钥时，手机上的 App 在 Host 的身份对新公钥签名后跟随它，无需重新配对。设置了 `tls` 时，按原样使用其中的证书（`fullchain.pem` 取其中第一张证书，即实际使用的那张）。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书，而手机上的 App 只通过 Host 身份签名过的 TLS 公钥使用 Host。`proxy_certificate` 是高级设置，默认不启用，只用于你信任的代理：它指明代理使用的 PEM 文件（取第一张证书，Host 每次签名时读取，续签后自动跟随），Host 把这把公钥签为自己的。这会把代理纳入设备信任的范围：经过它的管理流量会在代理处解密；签名证明的是 Host 授权了代理的公钥，而不是流量端到端到达 Host。通过项目计划中的默认中继远程访问时，TLS 透传到 Host、在 Host 处结束，不需要配置任何证书。`url` 是 `host pair` 和 Host 签名的路由告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
 
 ## `host status`、`host stop` 和 `stop`
 

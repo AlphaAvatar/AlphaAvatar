@@ -125,6 +125,11 @@ export class HostClient {
     return this.#transport.seesKeys;
   }
 
+  /** Whether an observing connection can be made (native). */
+  get canObserve(): boolean {
+    return this.#transport.observe !== undefined;
+  }
+
   /** The key every request of this client is held to, if any. */
   get pin(): string | null {
     return this.#pin;
