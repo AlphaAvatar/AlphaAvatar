@@ -160,7 +160,9 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
                 ? "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent."
                 : step.reason === "timeout"
                   ? "No answer came in time."
-                  : "Nothing answered at this address."
+                  : step.reason === "server"
+                    ? "It answered with an error: the Host may be failing or restarting. Nothing was sent; check again."
+                    : "Nothing answered at this address."
             }
           />
           <Fact

@@ -247,15 +247,31 @@ describe("the bootstrap", () => {
     expect(sent[0]?.headers[PROTOCOL_HEADER]).toBeUndefined();
   });
 
-  it("calls a missing or unreadable /hello unconfirmed, and a transport failure what it is", async () => {
+  it("calls only a missing /hello, or a success it cannot read, unconfirmed", async () => {
     for (const answer of [
       { status: 404, body: "404: Not Found" },
+      { status: 404, body: { error: { code: "not_found", message: "x", details: null } } },
+      { status: 410, body: "Gone" },
       { status: 200, body: { product: "something else", version: "1.0.0", protocol: "x", build: null } },
       { status: 200, body: "<html>proxy</html>" },
-      { status: 500, body: { error: { code: "internal", message: "x", details: null } } },
     ]) {
       const { transport } = scripted(() => answer);
       expect((await failure(client(transport).hello())).kind).toBe("unconfirmed");
+    }
+  });
+
+  it("keeps a server error, the Host stopping or a proxy's refusal at /hello what it is: a failure to retry", async () => {
+    const cases: [{ status: number; body: unknown }, HostErrorKind][] = [
+      [{ status: 500, body: { error: { code: "internal", message: "x", details: null } } }, "server"],
+      [{ status: 502, body: "<html>Bad Gateway</html>" }, "server"], // A proxy while the Host restarts
+      [{ status: 503, body: "Service Unavailable" }, "server"],
+      [{ status: 503, body: { error: { code: "host_stopping", message: "x", details: null } } }, "host_stopping"],
+      [{ status: 429, body: "Too Many Requests" }, "incompatible"], // Not a Host's: still not its version
+    ];
+    for (const [answer, kind] of cases) {
+      const { transport } = scripted(() => answer);
+      const error = await failure(client(transport).hello());
+      expect([error.kind, error.detail.status]).toEqual([kind, answer.status]);
     }
     const { transport } = scripted(() => new TransportError("timeout", "Synthetic"));
     expect((await failure(client(transport).hello())).kind).toBe("timeout");

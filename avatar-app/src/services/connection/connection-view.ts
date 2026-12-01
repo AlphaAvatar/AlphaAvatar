@@ -10,6 +10,7 @@ import {
   APP_VERSIONS,
   HostError,
   relation,
+  type HostErrorKind,
   type AvatarFailure,
   type AvatarView,
   type ConfigList,
@@ -269,6 +270,17 @@ export function compatibilityOf(host: Versions): CompatibilityValue {
     where: found === "same" ? null : "hello",
   };
 }
+
+/** Answers to a public request under `/api/` that are not this protocol's, from a Host whose
+ * version matched this App's: a Host of this protocol gives none of them to that request. */
+export const NOT_THIS_PROTOCOL: ReadonlySet<HostErrorKind> = new Set<HostErrorKind>([
+  "incompatible",
+  "not_found",
+  "unauthorized",
+  "forbidden",
+  "conflict",
+  "invalid_request",
+]);
 
 /** A Host whose version cannot be read: no `/hello`, or one this App cannot read. */
 export const UNCONFIRMED: CompatibilityValue = {

@@ -37,6 +37,7 @@ import { HostClient, type HelloProbe, type IdentityProbe, type Timeouts } from "
 import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
 import {
   EMPTY_VIEW,
+  NOT_THIS_PROTOCOL,
   NO_LINK,
   compatibilityOf,
   current,
@@ -128,17 +129,6 @@ function notSent(entry: HostEntry, because: AuthorizationValue["because"]): Auth
     ? authorization("unpaired", entry)
     : authorization("withheld", entry, { because });
 }
-
-// Answers to a request under `/api/` that are not this protocol's, from a Host whose version
-// matched this App's: a Host of this protocol gives none of them to that request.
-const NOT_THIS_PROTOCOL = new Set([
-  "incompatible",
-  "not_found",
-  "unauthorized",
-  "forbidden",
-  "conflict",
-  "invalid_request",
-]);
 
 function reachable(now: number, failures: number): Link {
   return {
@@ -449,13 +439,16 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
 
+    // A failure to retry, with backoff. One the Host or something before it answered (a server
+    // error, a proxy refusing while the Host restarts, at /hello too) leaves it reachable.
     this.#failing = true;
     this.#failures += 1;
     const failures = this.#failures;
+    const answered = error instanceof HostError && error.detail.status !== undefined;
     const link: Link =
       kind === "host_stopping"
         ? this.#link({ state: "stopping", reason: null, detail: null })
-        : kind === "server"
+        : kind === "server" || answered
           ? this.#link({ state: "reachable", reason: "server", detail: null, lastReachableAt: now })
           : this.#link({
               state: "unreachable",

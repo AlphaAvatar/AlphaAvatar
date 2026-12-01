@@ -1099,4 +1099,42 @@ describe("the Host's version", () => {
     expect(keysSent()).toBe(sent);
     expect(registry.snapshot().hosts).toHaveLength(1); // Kept, to wait for again.
   });
+
+  it("says a server error while checking is one, sends nothing, and checks again when asked", async () => {
+    network.fail("/hello", { status: 502, body: "<html>Bad Gateway</html>" });
+    const service = pairing();
+    await service.begin(invited());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "server" });
+
+    network.fail("/api/host", { status: 500, code: "internal" });
+    await service.begin(invited());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "server" });
+    expect(posts()).toEqual([]);
+    expect(network.received.every((request) => request.deviceKey === null && request.token === null)).toBe(true);
+
+    await service.begin(invited());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "confirm" });
+  });
+
+  it("resumed while the Host fails at /hello, waits, sending no key until it answers", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    network.fail("/hello", { status: 503, body: "Service Unavailable" });
+
+    const restarted = pairing();
+    const sent = keysSent();
+    await restarted.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "waiting", interrupted: true, compatibility: null });
+    expect(keysSent()).toBe(sent);
+
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(30_000);
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "saved" });
+  });
 });

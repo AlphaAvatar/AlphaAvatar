@@ -225,18 +225,23 @@ export class HostClient {
 
   /**
    * `GET /hello`, with no credential and no version: the Host's release version and protocol
-   * revision, for the caller to compare with this App's before sending anything else. A Host
-   * without it, or whose answer this App cannot read, is `unconfirmed`: nothing older is tried.
+   * revision, for the caller to compare with this App's before sending anything else.
+   *
+   * `unconfirmed` is only a Host without it (404, 410: one from before it) or a success this
+   * App cannot read: nothing older is tried. Any other answer keeps its kind, as for any
+   * request: a server error, the Host stopping, a proxy refusing while the Host restarts is a
+   * failure to retry, never taken for the Host's version.
    */
   async hello(options: CallOptions = {}): Promise<HelloProbe> {
     try {
       const { value, tls, spki } = await this.#exchange("GET", HELLO_PATH, helloSchema, this.#timeouts.identity, options);
       return { hello: value, tls, spki };
     } catch (error) {
-      if (error instanceof HostError && !error.transport) {
-        throw new HostError("unconfirmed", "The Host does not say its version in a way this App can read", {
-          ...(error.detail.status === undefined ? {} : { status: error.detail.status }),
-        });
+      const status = error instanceof HostError ? error.detail.status : undefined;
+      const missing = status === 404 || status === 410;
+      const unreadable = status !== undefined && status >= 200 && status < 300;
+      if (missing || unreadable) {
+        throw new HostError("unconfirmed", "The Host does not say its version in a way this App can read", { status });
       }
       throw error;
     }

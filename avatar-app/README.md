@@ -141,7 +141,9 @@ another protocol revision is a mismatch of development builds, to rebuild with t
 version and protocol; a Host whose version cannot be read (no `/hello`, or one the App cannot
 read) cannot be confirmed compatible, and nothing older is tried. In each case the token is kept,
 never sent, and not taken as refused; only `/hello` is asked again, so an upgraded Host is found
-by itself.
+by itself. A server error answering `/hello` (the Host failing or restarting, a proxy before it)
+says nothing of its version: it is a failure like any other, retried with backoff, and nothing
+secret is sent until the Host answers.
 
 The App shows each of these apart, with the Avatar's state and the configuration as facts (a
 running configuration's source, the bundles, the default bundle, the last failure, a needed

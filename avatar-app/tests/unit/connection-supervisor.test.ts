@@ -872,4 +872,50 @@ describe("the Host's version", () => {
     expect(value(view().compatibility)).toMatchObject({ state: "compatible" });
     supervisor.stop();
   });
+
+  it("retries a server error at /hello with backoff, never taking it for a version, sending nothing secret", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    network.fail("/hello", { status: 500, code: "internal" });
+    network.fail("/hello", { status: 502, body: "<html>Bad Gateway</html>" }); // A proxy while it restarts
+    network.fail("/hello", { status: 503, body: "Service Unavailable" });
+    network.fail("/hello", { status: 429, body: "Too Many Requests" }); // Not the Host's own answer
+    await registry.select(entry.id);
+    supervise().start(); // Jitter at its top: each delay is its ceiling.
+    await settle();
+
+    for (const wait of [1_000, 2_000, 4_000, 8_000]) {
+      expect(view().link).toMatchObject({ state: "reachable", reason: "server" });
+      expect(view().compatibility.freshness).toBe("unknown"); // No version read: never "unconfirmed"
+      expect(view().authorization.freshness).toBe("unknown");
+      expect(delay()).toBe(wait);
+      expect(network.authenticated()).toEqual([]);
+      expect(paths().every((path) => path === "/hello")).toBe(true);
+      await clock.advance(delay());
+      await settle();
+    }
+
+    // It answers again: compatible, the token sent at last, the failures forgotten.
+    expect(value(view().compatibility)).toMatchObject({ state: "compatible" });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().link).toMatchObject({ state: "reachable", failures: 0 });
+    expect(network.authenticated(A).length).toBeGreaterThan(0);
+    supervisor.stop();
+  });
+
+  it("says a Host stopping at /hello is stopping, and asks again with backoff", async () => {
+    const { entry } = await pairedHost(A, HOST_A, TOKEN_A);
+    network.fail("/hello", { status: 503, code: "host_stopping" });
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(view().link).toMatchObject({ state: "stopping", failures: 1 });
+    expect(view().compatibility.freshness).toBe("unknown");
+    expect(delay()).toBe(1_000);
+    expect(network.authenticated()).toEqual([]);
+    await clock.advance(delay());
+    await settle();
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    supervisor.stop();
+  });
 });

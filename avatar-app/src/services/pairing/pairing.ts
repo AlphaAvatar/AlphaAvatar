@@ -32,6 +32,7 @@ import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../pl
 import { DeviceKey, DeviceToken, normalizeHostAddress } from "../../protocol";
 import { HostError, type MadeRequest, type Scope, versionsOf } from "../../protocol";
 import {
+  NOT_THIS_PROTOCOL,
   compatibilityOf,
   transportOf,
   unreadable,
@@ -93,8 +94,10 @@ export type PairingStep =
   | { readonly step: "invitation_expired"; readonly target: PairingTarget }
   | {
       readonly step: "unreachable";
-      /** `unsupported`: this build of the App has no Host transport (iOS without its module). */
-      readonly reason: "network" | "timeout" | "unsupported";
+      /** `server`: something answered, with an error (the Host failing or restarting, a proxy
+       * before it): nothing was sent, and checking again may find it. `unsupported`: this build
+       * of the App has no Host transport (iOS without its module). */
+      readonly reason: "network" | "timeout" | "server" | "unsupported";
       readonly target: PairingTarget;
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
@@ -413,6 +416,7 @@ export class PairingService {
     // check before its identity is asked and before any code or key is sent.
     const client = this.#client(target.address, pin);
     let probe: IdentityProbe;
+    let asked: "hello" | "identity" = "hello";
     try {
       const { hello } = await client.hello({ signal });
       if (!fresh()) return;
@@ -421,10 +425,12 @@ export class PairingService {
         this.#show({ step: "incompatible", compatibility, target });
         return;
       }
+      asked = "identity";
       probe = await client.probe({ signal });
     } catch (error) {
       if (!fresh()) return;
       const kind = error instanceof HostError ? error.kind : "unreachable";
+      const answered = error instanceof HostError && error.detail.status !== undefined;
       const versions = versionProblem(error);
       if (versions !== null) {
         this.#show({ step: "incompatible", compatibility: versions, target });
@@ -433,10 +439,13 @@ export class PairingService {
         this.#show({ step: "untrusted", shown, expected: target.expected?.spki ?? null, target });
       } else if (kind === "redirected") {
         this.#show({ step: "redirected", detail: (error as HostError).message, target });
-      } else if (error instanceof HostError && !error.transport) {
+      } else if (asked === "identity" && NOT_THIS_PROTOCOL.has(kind)) {
+        // The versions matched, but its identity is not an answer this protocol gives.
         this.#show({ step: "incompatible", compatibility: unreadable("identity"), target });
       } else {
-        this.#show({ step: "unreachable", reason: kind === "timeout" ? "timeout" : "network", target });
+        // A failure to retry: no answer, or an error answered (the Host failing or restarting).
+        const reason = kind === "timeout" ? "timeout" : answered ? "server" : "network";
+        this.#show({ step: "unreachable", reason, target });
       }
       return;
     }
