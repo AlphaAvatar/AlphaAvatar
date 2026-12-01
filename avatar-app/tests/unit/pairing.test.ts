@@ -370,6 +370,50 @@ describe("the Host checked", () => {
     expect(registry.snapshot().hosts.map((host) => host.address)).toEqual([OTHER, HTTPS]);
   });
 
+  it("is made for the Host saved as storage holds it, not as this tab last read it", async () => {
+    // This tab loaded an empty list; another tab then saves H.
+    expect(registry.snapshot().hosts).toEqual([]);
+    const tab = await otherTab();
+    const saved = await tab.add({ name: "Mac", address: HTTPS });
+    expect(registry.snapshot().hosts).toEqual([]); // This tab's copy is still empty.
+
+    const service = pairing();
+    await service.begin(invited()); // Made for H, read from storage.
+    expect(step(service).step).toBe("confirm");
+    await tab.forget(saved.id); // The other tab forgets H.
+    await service.request();
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "saved_changed" });
+    expect(posts()).toEqual([]);
+    expect(registry.snapshot().hosts).toEqual([]);
+    expect((await otherTab()).snapshot().hosts).toEqual([]);
+  });
+
+  it("checks nothing when what is saved at the address cannot be read: a failed read is not none", async () => {
+    const service = pairing();
+    records.faults.fail("get");
+    await service.begin(invited());
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "storage" });
+    expect(network.received).toEqual([]);
+  });
+
+  it("checks nothing once left while what is saved at the address is being read", async () => {
+    const service = pairing();
+    const release = records.faults.hold("get");
+    const checking = service.begin(invited());
+    await settle();
+    await service.cancel();
+    release();
+    await checking;
+    await settle();
+
+    expect(step(service)).toEqual({ step: "idle" });
+    expect(network.received).toEqual([]);
+  });
+
   it("never brings back a saved Host forgotten in another tab before its check is recorded", async () => {
     const saved = await registry.add({ name: "Mac", address: HTTPS });
     const service = pairing();

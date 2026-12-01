@@ -315,9 +315,6 @@ export class PairingService {
   async #check(target: PairingTarget, pin: string | null): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#found = null;
-    // The check is made for the Host saved at the address now, if one is: what it finds is
-    // that record's, or it ends (forgotten or pointed elsewhere meanwhile).
-    const record = this.#registry.snapshot().hosts.find((host) => host.address === target.address)?.id ?? null;
     // A new pairing leaves a request waited for: it stays kept, to be waited for again.
     if (this.#pending !== null) this.#forget(this.#pending);
     if (target.expected !== null && this.#clock.now() >= target.expected.expiresAt) {
@@ -329,6 +326,21 @@ export class PairingService {
       return;
     }
     this.#show({ step: "checking", target });
+
+    // The check is made for the Host saved at the address now, as storage holds it (read under
+    // the storage lock, not this tab's copy), or for none: what it finds goes on that record
+    // or nowhere. A failed read is not "none", and nothing is checked after it.
+    let record: string | null;
+    try {
+      record = await this.#registry.recordAt(target.address);
+    } catch {
+      if (fresh()) {
+        this.#show({ step: "not_requested", reason: "storage", target });
+        this.#next();
+      }
+      return;
+    }
+    if (!fresh()) return;
 
     let probe: IdentityProbe;
     try {

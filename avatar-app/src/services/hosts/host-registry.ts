@@ -710,6 +710,18 @@ export class HostRegistry {
   // Records
   // Records
 
+  /**
+   * The ID of the Host saved at `address` as storage holds it now, read under the storage lock
+   * (another tab's changes included, unlike `snapshot()`); null when none is. Fails as any read
+   * does: a failure is never "none".
+   */
+  recordAt(address: string): Promise<string | null> {
+    return this.#run(async (data) => {
+      const checked = checkAddress(address);
+      return data.hosts.find((host) => host.address === checked)?.id ?? null;
+    });
+  }
+
   /** Save a new Host by its name and management address. */
   add(input: { readonly name: string; readonly address: string }): Promise<HostEntry> {
     return this.#run(async (data) => {
