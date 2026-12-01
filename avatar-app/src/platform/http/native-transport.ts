@@ -53,6 +53,12 @@ export function nativeTransport(module: NativeTransportModule): HttpTransport {
         if (!outcome.ok) {
           throw new TransportError(outcome.failure ?? "network", outcome.message ?? "No answer", outcome.spki);
         }
+        // The pin is enforced natively, in the handshake, before anything is sent. An answer to a
+        // pinned request that says otherwise is dropped all the same.
+        const pin = request.pin ?? null;
+        if (pin !== null && (outcome.tls !== "pinned" || outcome.spki !== pin)) {
+          throw new TransportError("untrusted", "The answer did not come over the pinned key", outcome.spki);
+        }
         return { status: outcome.status, text: outcome.text, tls: outcome.tls, spki: outcome.spki };
       } catch (error) {
         if (error instanceof TransportError) throw error;

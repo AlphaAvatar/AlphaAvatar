@@ -45,10 +45,10 @@ const FORGOTTEN_LIMIT = 200;
 
 const timestamp = z.string().min(1);
 
-/** How the App trusts the TLS endpoint at a Host's address (plan §13.10). */
+/** How the App trusts the TLS server at a Host's address (plan §13.10). */
 const transportTrustSchema = z.object({
   kind: z.enum(["system", "pinned", "loopback"]),
-  /** The SHA-256 of the endpoint's public key (SPKI), for `pinned` only. */
+  /** The SHA-256 of the server's public key (SPKI), for `pinned` only. */
   spki: z.string().min(1).nullable(),
   confirmedAt: timestamp,
 });
@@ -246,12 +246,14 @@ export interface TokenInput {
 
 /**
  * A pairing request this device made and waits for, kept so that a restart can wait again: its
- * key and ID, and what it was made to (the Host identity and the certificate key its connection
- * was pinned to, at the address the record had), with how its token is to be kept.
+ * key and ID, and what it was made to (the address, the Host identity confirmed there and the
+ * certificate key its connection was pinned to), with how its token is to be kept. It is kept,
+ * and read back, only while the record still is that target: never taken as the current one's.
  */
 export interface PairingSecret {
   readonly deviceKey: DeviceKey;
   readonly requestId: string;
+  readonly address: string;
   readonly hostId: string;
   readonly pin: string | null;
   readonly persistence: SecretPersistence;
@@ -301,6 +303,25 @@ function namesInUse(data: Records): Set<string> {
     if (host.pairing !== null) names.add(pairingName(host.id, host.pairing.secret));
   }
   return names;
+}
+
+/** The certificate key a record pins its Host's TLS server to; null when it pins none. */
+function pinnedKey(record: HostRecord): string | null {
+  return record.transport?.kind === "pinned" ? record.transport.spki : null;
+}
+
+/** Whether the record still is what a request was made to: the same address, pinned certificate
+ * key (or none) and Host identity confirmed there. */
+function sameTarget(
+  record: HostRecord,
+  target: { readonly address: string; readonly hostId: string; readonly pin: string | null },
+): boolean {
+  return (
+    record.address === target.address &&
+    pinnedKey(record) === target.pin &&
+    record.identity?.address === record.address &&
+    record.identity.hostId === target.hostId
+  );
 }
 
 function identityState(record: HostRecord): IdentityState {
@@ -706,7 +727,7 @@ export class HostRegistry {
   /**
    * Point a saved Host at another address. The identity confirmed and the token given at the
    * old address stay theirs: the token is withheld until the same Host identity is confirmed
-   * at the new one (`confirmIdentity`). Transport trust belongs to an endpoint and is cleared.
+   * at the new one (`confirmIdentity`). Transport trust belongs to an address and is cleared.
    */
   changeAddress(id: string, address: string): Promise<HostEntry> {
     return this.#run(async (data) => {
@@ -868,7 +889,7 @@ export class HostRegistry {
     });
   }
 
-  /** Record how the TLS endpoint at the Host's current address is trusted, or clear it. */
+  /** Record how the TLS server at the Host's current address is trusted, or clear it. */
   setTransportTrust(
     id: string,
     trust: { readonly kind: TransportTrust["kind"]; readonly spki: string | null } | null,
@@ -877,7 +898,7 @@ export class HostRegistry {
       const record = this.#find(data, id);
       if (trust !== null) {
         if ((trust.kind === "pinned") !== (trust.spki !== null && trust.spki.length > 0)) {
-          throw new HostRegistryError("invalid", "A pinned endpoint, and only one, has a key");
+          throw new HostRegistryError("invalid", "A pinned server, and only one, has a key");
         }
         if (trust.kind === "loopback" && !LOOPBACK.test(record.address)) {
           throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only");
@@ -925,8 +946,7 @@ export class HostRegistry {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
       // Checked here, under the storage lock, against the record as storage holds it now.
-      const pinned = record.transport?.kind === "pinned" ? record.transport.spki : null;
-      if (record.address !== input.address || pinned !== input.pin) {
+      if (record.address !== input.address || pinnedKey(record) !== input.pin) {
         throw new HostRegistryError(
           "target_changed",
           "The Host's address or certificate key changed since this token was asked for: it is not kept",
@@ -1049,6 +1069,14 @@ export class HostRegistry {
   storePairing(id: string, pairing: PairingSecret): Promise<void> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
+      // Under the storage lock: kept only for the target it was made to, as the record has it
+      // now (an answer can come after the record was pointed elsewhere).
+      if (!sameTarget(record, pairing)) {
+        throw new HostRegistryError(
+          "target_changed",
+          "The Host's address, identity or certificate key changed since this request was made: it is not kept",
+        );
+      }
       const kept = this.#kept(pairing.persistence);
       const generation = this.#newId();
       const name = pairingName(id, generation);
@@ -1056,7 +1084,7 @@ export class HostRegistry {
         version: 1,
         deviceKey: pairing.deviceKey.reveal(),
         requestId: pairing.requestId,
-        address: record.address,
+        address: pairing.address,
         hostId: pairing.hostId,
         pin: pairing.pin,
         persistence: pairing.persistence,
@@ -1085,10 +1113,15 @@ export class HostRegistry {
   }
 
   /** The pairing in progress for the Host's current address, if one is kept. */
+  /**
+   * The pairing in progress, if one is kept: read back only for the target it was made to.
+   * When the record is no longer that target (another address, identity or pinned key), it is
+   * refused as `target_changed`: its key is never sent to what the record is now.
+   */
   pairing(id: string): Promise<PairingSecret | null> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
-      if (record.pairing === null || record.pairing.address !== record.address) return null;
+      if (record.pairing === null) return null;
 
       let text: string | null;
       try {
@@ -1097,14 +1130,21 @@ export class HostRegistry {
         throw storageError(error, "Reading the pairing key", "unchanged", "read_failed");
       }
       if (text === null) return null;
+      let checked: ReturnType<typeof pairingSecretSchema.safeParse>;
       try {
-        const checked = pairingSecretSchema.safeParse(JSON.parse(text));
-        if (!checked.success || checked.data.address !== record.address) return null;
-        const { deviceKey, requestId, hostId, pin, persistence, expiresAt } = checked.data;
-        return { deviceKey: new DeviceKey(deviceKey), requestId, hostId, pin, persistence, expiresAt };
+        checked = pairingSecretSchema.safeParse(JSON.parse(text));
       } catch {
         return null;
       }
+      if (!checked.success) return null;
+      if (record.pairing.address !== record.address || !sameTarget(record, checked.data)) {
+        throw new HostRegistryError(
+          "target_changed",
+          "The Host's address, identity or certificate key changed since this request was made",
+        );
+      }
+      const { deviceKey, requestId, address, hostId, pin, persistence, expiresAt } = checked.data;
+      return { deviceKey: new DeviceKey(deviceKey), requestId, address, hostId, pin, persistence, expiresAt };
     });
   }
 

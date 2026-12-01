@@ -6,6 +6,7 @@
  * or the request not made or not approved. Nothing here sends a request on its own.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 
 import { InvitationError, parseInvitation, pinForPeople } from "../../clients";
 import { HostAddressError } from "../../clients/host-client";
@@ -24,6 +25,8 @@ export interface PairingActions {
 
 export interface PairingScreenProps {
   readonly step: PairingStep;
+  /** A new invitation that waits for this pairing to end (the service decides). */
+  readonly queued: boolean;
   readonly actions: PairingActions;
   /** An invitation the App was opened with (a scanned code, a link). */
   readonly invitation?: string;
@@ -38,8 +41,6 @@ export interface PairingScreenProps {
 
 const MANAGE = "Manage this Host";
 
-/** Steps with a request or a token in hand, which a new invitation does not interrupt. */
-const BUSY = new Set<PairingStep["step"]>(["requesting", "waiting", "saving", "save_failed"]);
 const MANAGE_NOTE = "May change configuration, credentials and Avatar state. Does not approve other devices or join media sessions.";
 
 function hostOf(address: string): string {
@@ -133,7 +134,21 @@ function Entry({
   );
 }
 
-export function PairingScreen({ step, actions, invitation, web, deviceName, now, avatar, onDone }: PairingScreenProps) {
+export function PairingScreen(props: PairingScreenProps) {
+  const notice = props.queued ? (
+    <View style={styles.queued}>
+      <Text>A new invitation is waiting: it is checked once this pairing ends.</Text>
+    </View>
+  ) : null;
+  return (
+    <>
+      {notice}
+      <Steps {...props} />
+    </>
+  );
+}
+
+function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone }: PairingScreenProps) {
   // The invitation link last acted on: a new one (another code, a new key) is acted on too.
   const handled = useRef<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -153,12 +168,12 @@ export function PairingScreen({ step, actions, invitation, web, deviceName, now,
   }, [invitation]);
   useEffect(() => {
     if (invitation === undefined || given?.read == null || handled.current === invitation) return;
-    // Not while a request or a token is in hand: once that ends, the new one is acted on.
-    if (BUSY.has(step.step)) return;
+    // Each new one goes to the pairing service, which begins it, or queues it while the pairing
+    // under way still holds a request or a token.
     handled.current = invitation;
     const { url, code, ...expected } = given.read;
     void actions.begin({ address: url, code, expected, deviceName, persistence: "session" });
-  }, [actions, deviceName, given, invitation, step.step]);
+  }, [actions, deviceName, given, invitation]);
 
   // The countdown while waiting.
   useEffect(() => {
@@ -475,3 +490,7 @@ export function PairingScreen({ step, actions, invitation, web, deviceName, now,
       );
   }
 }
+
+const styles = StyleSheet.create({
+  queued: { padding: 12, marginHorizontal: 24, marginTop: 16, borderRadius: 10, borderWidth: 1, borderColor: "#94a3b8" },
+});

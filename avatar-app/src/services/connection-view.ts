@@ -57,7 +57,7 @@ export interface Link {
 }
 
 /**
- * How the Host's TLS endpoint is trusted, by the last answer at its address:
+ * How the Host's TLS server is trusted, by the last answer at its address:
  * `plain_loopback` (HTTP on this machine only), `system_trusted` (a certificate the system or
  * browser trusts), `pinned` (a native transport matched the confirmed SPKI pin, step 5), or
  * `untrusted` (plain HTTP to another machine). Nothing secret is sent unless it is trusted.
@@ -65,7 +65,7 @@ export interface Link {
 export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned" | "untrusted";
 
 /**
- * The TLS endpoint that answered, apart from the Host application behind it: how it is trusted,
+ * The TLS server that answered, apart from the Host application behind it: how it is trusted,
  * the SPKI pin of its certificate when the transport sees it (native; for `untrusted`, the one
  * it showed, for the user to compare), and whether that certificate is the Host's own (its
  * pin is the Host's `tls_spki`) or another's, such as a TLS proxy's. Null when not known.

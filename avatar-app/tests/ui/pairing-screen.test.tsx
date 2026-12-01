@@ -30,10 +30,11 @@ function actions(): PairingActions & Record<string, jest.Mock> {
   } as unknown as PairingActions & Record<string, jest.Mock>;
 }
 
-async function show(step: PairingStep, given = actions(), more: { invitation?: string; web?: boolean } = {}) {
+async function show(step: PairingStep, given = actions(), more: { invitation?: string; web?: boolean; queued?: boolean } = {}) {
   await render(
     <PairingScreen
       step={step}
+      queued={more.queued ?? false}
       actions={given}
       invitation={more.invitation}
       web={more.web ?? false}
@@ -58,30 +59,33 @@ describe("the pairing screens", () => {
     });
   });
 
-  it("check each new invitation the same screen is given, once its last flow is left", async () => {
+  it("pass each new invitation the same screen is given to the service once, whatever the step", async () => {
     const given = actions();
     const NEXT = INVITATION.replace("ABCD-EFGH", "WXYZ-2345");
     const screenWith = (step: PairingStep, invitation: string) => (
-      <PairingScreen step={step} actions={given} invitation={invitation} web={false} deviceName="Phone" now={() => 0} avatar={null} onDone={() => undefined} />
+      <PairingScreen step={step} queued={false} actions={given} invitation={invitation} web={false} deviceName="Phone" now={() => 0} avatar={null} onDone={() => undefined} />
     );
     const shown = await render(screenWith({ step: "idle" }, INVITATION));
     expect(given.begin).toHaveBeenCalledTimes(1);
 
-    // A new code while waiting on the first: not acted on until that wait ends.
+    // A new code while waiting on the first: the service, not the screen, decides it waits.
     const waiting: PairingStep = {
       step: "waiting",
       interrupted: false,
       request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "Phone", resumable: true },
     };
     await shown.rerender(screenWith(waiting, NEXT));
-    expect(given.begin).toHaveBeenCalledTimes(1);
-    await shown.rerender(screenWith({ step: "idle" }, NEXT));
     expect(given.begin).toHaveBeenCalledTimes(2);
     expect(given.begin).toHaveBeenLastCalledWith(expect.objectContaining({ code: "WXYZ-2345" }));
 
-    // The same link again is not acted on twice.
+    // The same link again is not passed on twice.
     await shown.rerender(screenWith({ step: "idle" }, NEXT));
     expect(given.begin).toHaveBeenCalledTimes(2);
+  });
+
+  it("say when a new invitation waits for the pairing under way", async () => {
+    await show({ step: "stopped", request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "", resumable: true } }, actions(), { queued: true });
+    expect(screen.getByText(/new invitation is waiting/)).toBeTruthy();
   });
 
   it("check a new invitation at once from a step that holds nothing, such as an expired one", async () => {

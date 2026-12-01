@@ -100,12 +100,16 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate {
     let exchange = lock.withLock { exchanges[task.taskIdentifier] }
     let spki = leafPin(trust)
 
-    // As the system checks it (chain and host name); else only the public key confirmed.
+    // One policy per session, never both. With a pin, the key must be the pinned one, whatever
+    // the system thinks of the certificate: a certificate an authority vouches for, with another
+    // key, is refused (the same key renewed, or now vouched for, is accepted). Without a pin,
+    // the system's trust: chain and host name. Either way this happens in the handshake, before
+    // the request (its token, code, key or body) is sent.
     var trusted: Trust?
-    if SecTrustEvaluateWithError(trust, nil) {
+    if let pin {
+      if let spki, spki == pin { trusted = Trust(kind: "pinned", spki: spki) }
+    } else if SecTrustEvaluateWithError(trust, nil) {
       trusted = Trust(kind: "system", spki: spki)
-    } else if let pin, let spki, spki == pin {
-      trusted = Trust(kind: "pinned", spki: spki)
     }
     guard let trusted else {
       exchange?.refuse(spki)

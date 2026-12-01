@@ -56,7 +56,7 @@ export interface PairingInput {
   readonly scopes: readonly Scope[];
 }
 
-/** What `GET /v1/host` answered, and how the TLS endpoint that answered was trusted. */
+/** What `GET /v1/host` answered, and how the TLS server that answered was trusted. */
 export interface IdentityProbe {
   readonly identity: HostIdentity;
   readonly tls: TlsTrust | null;

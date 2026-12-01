@@ -470,6 +470,30 @@ describe("the token", () => {
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
   });
 
+  it("is sent to a pinned Host only over its key: the same key vouched for by an authority passes, another key never", async () => {
+    const pinned = "https://192.168.1.20:8091";
+    const key = "k".repeat(43);
+    const { host, entry } = await pairedHost(pinned, HOST_A, TOKEN_A);
+    host.certificate = { key, trusted: false, own: true };
+    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: key });
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    host.certificate = { key, trusted: true, own: true }; // The same key, now with an authority's certificate.
+    await clock.advance(delay());
+    expect(value(view().transport)).toMatchObject({ state: "pinned", key });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+
+    host.certificate = { key: "c".repeat(43), trusted: true, own: true }; // Another key, an authority's too.
+    const reached = network.received.length;
+    await clock.advance(delay());
+    expect(value(view().transport)).toMatchObject({ state: "untrusted", key: "c".repeat(43) });
+    expect(network.refused).toContain(pinned);
+    await clock.advance(5 * 60_000);
+    expect(network.received.length).toBe(reached); // Refused in the handshake: nothing reached it.
+  });
+
   it("is not sent to a Host of another API version", async () => {
     const { host, entry } = await pairedHost(A, HOST_A, TOKEN_A);
     host.api = 2;

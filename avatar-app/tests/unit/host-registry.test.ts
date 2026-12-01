@@ -63,8 +63,18 @@ function keep(hosts: HostRegistry, id: string, given: Given) {
   return hosts.storeToken(id, { ...given, address: entry?.address ?? "", pin });
 }
 
-function pairing(requestId = "r1", persistence: "session" | "remembered" = "session") {
-  return { deviceKey: new DeviceKey(KEY), requestId, hostId: HOST_A, pin: null, persistence, expiresAt: null };
+/** A pairing request made to `host` as the record has it (its address, Host and pin). */
+function pairing(host: HostEntry, requestId = "r1", persistence: "session" | "remembered" = "session") {
+  const pin = host.transport?.kind === "pinned" ? host.transport.spki : null;
+  return {
+    deviceKey: new DeviceKey(KEY),
+    requestId,
+    address: host.address,
+    hostId: host.identity.hostId ?? HOST_A,
+    pin,
+    persistence,
+    expiresAt: null,
+  };
 }
 
 /** A Host saved, its identity confirmed and its token kept, as pairing will leave it. */
@@ -177,7 +187,7 @@ describe("secrets", () => {
   it("never reach the records, the snapshot or anything printed", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing());
+    await hosts.storePairing(host.id, pairing(host));
     const refused = await failure(keep(hosts, "id-unknown", token(TOKEN_B, HOST_B)));
 
     const printed = [everythingPrinted(hosts), refused.message, String(await hosts.token(host.id))].join("\n");
@@ -287,16 +297,16 @@ describe("a changed address", () => {
   });
 
   it("leaves a pairing begun at the old address unused", async () => {
-    await hosts.storePairing(host.id, pairing());
+    await hosts.storePairing(host.id, pairing(host));
     expect((await hosts.pairing(host.id))?.requestId).toBe("r1");
 
     await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    expect(await hosts.pairing(host.id)).toBeNull();
+    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
   });
 });
 
 describe("transport trust", () => {
-  it("pins a key only for a pinned endpoint, and trusts plain HTTP on loopback only", async () => {
+  it("pins a key only for a pinned server, and trusts plain HTTP on loopback only", async () => {
     const hosts = await loaded();
     const remote = await hosts.add({ name: "Remote", address: "https://host.example" });
     const local = await hosts.add({ name: "Local", address: "http://127.0.0.1:8091" });
@@ -314,7 +324,7 @@ describe("forgetting a Host", () => {
   it("removes its record, token, pairing key, identity and trust, and the choice of it", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing("r1", "remembered"));
+    await hosts.storePairing(host.id, pairing(host, "r1", "remembered"));
     await hosts.select(host.id);
     // An earlier token's secret a failure left behind is the Host's too.
     await secrets.set(`alphaavatar.token.${host.id}.left-behind`, "{}", "remembered");
@@ -333,7 +343,7 @@ describe("forgetting a Host", () => {
     await hosts.forget(host.id);
 
     expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
-    expect((await failure(hosts.storePairing(host.id, pairing()))).kind).toBe("forgotten");
+    expect((await failure(hosts.storePairing(host.id, pairing(host)))).kind).toBe("forgotten");
     expect(secrets.values.size).toBe(0);
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
@@ -605,7 +615,7 @@ describe("storage that fails", () => {
   it("says a forget is partial when its token went and its pairing key stayed", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing());
+    await hosts.storePairing(host.id, pairing(host));
     secrets.faults.fail("delete", 1, { skip: 1 }); // The token's removal passes; the key's fails.
 
     const error = await failure(hosts.forget(host.id));
@@ -650,13 +660,52 @@ describe("storage that fails", () => {
 
   it("keeps a pairing with what its request was made to, how its token is to be kept, and when it ends", async () => {
     const hosts = await loaded();
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.storePairing(host.id, { ...pairing("r9", "remembered"), pin: "k".repeat(43), expiresAt: 1_234 });
+    const added = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
+    await hosts.confirmIdentity(added.id, { hostId: HOST_A, fingerprint: "F" });
+    const host = await hosts.setTransportTrust(added.id, { kind: "pinned", spki: "k".repeat(43) });
+    await hosts.storePairing(host.id, { ...pairing(host, "r9", "remembered"), expiresAt: 1_234 });
 
     const kept = await (await loaded()).pairing(host.id);
-    expect(kept).toMatchObject({ requestId: "r9", hostId: HOST_A, pin: "k".repeat(43), persistence: "remembered", expiresAt: 1_234 });
+    expect(kept).toMatchObject({
+      requestId: "r9",
+      address: "https://192.168.1.20:8091",
+      hostId: HOST_A,
+      pin: "k".repeat(43),
+      persistence: "remembered",
+      expiresAt: 1_234,
+    });
     expect(kept?.deviceKey.reveal()).toBe(KEY);
     expect([...secrets.values.values()][0]?.persistence).toBe("remembered");
+  });
+
+  it("keeps a pairing request only while the record is the target it was made to", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+
+    for (const elsewhere of [
+      { address: "http://127.0.0.1:9000" },
+      { hostId: HOST_B },
+      { pin: "k".repeat(43) },
+    ]) {
+      const error = await failure(hosts.storePairing(host.id, { ...pairing(host), ...elsewhere }));
+      expect(error.kind).toBe("target_changed");
+    }
+    expect(hosts.snapshot().hosts[0]?.pairing).toBe("none");
+  });
+
+  it("never reads a kept pairing back as the record's when the record became another target", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    await hosts.storePairing(host.id, pairing(host));
+
+    // The same address, another Host identity confirmed there: the kept request is not its.
+    await hosts.confirmIdentity(host.id, { hostId: HOST_B, fingerprint: "F" });
+    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
+
+    // Its key pinned to another certificate: refused too.
+    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.setTransportTrust(host.id, { kind: "loopback", spki: null });
+    expect((await hosts.pairing(host.id))?.hostId).toBe(HOST_A);
   });
 
   it("clears only the token that was refused, never one stored since", async () => {

@@ -344,6 +344,52 @@ describe("what a request was made to", () => {
     expect(network.received.filter((request) => request.token === TOKEN)).toEqual([]);
   });
 
+  it("keeps no request answered after its record was pointed elsewhere; a restart sends its key nowhere", async () => {
+    const OTHER = "https://192.168.1.30:8091";
+    const other = new FakeHost("b".repeat(32));
+    other.certificate = { key: "o".repeat(43), trusted: false, own: true };
+    network.hosts.set(OTHER, other);
+    const service = pairing();
+    await service.begin(invited());
+    const release = network.hold("/v1/pairing/requests"); // A's answer, held.
+    const requesting = service.request();
+    await settle();
+
+    const entryId = registry.snapshot().hosts[0]!.id;
+    await registry.changeAddress(entryId, OTHER);
+    await registry.setTransportTrust(entryId, { kind: "pinned", spki: "o".repeat(43) });
+    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    release(); // A answers now.
+    await requesting;
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "target_changed", entryId });
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+    const restarted = pairing();
+    await restarted.resume(entryId);
+    await clock.advance(60_000);
+    expect(network.received.filter((request) => request.origin === OTHER && request.deviceKey !== null)).toEqual([]);
+  });
+
+  it("never waits at the record's new target with a request kept for its old one", async () => {
+    const OTHER = "https://192.168.1.30:8091";
+    network.hosts.set(OTHER, new FakeHost("b".repeat(32)));
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    const entryId = registry.snapshot().hosts[0]!.id;
+    await registry.changeAddress(entryId, OTHER);
+    await registry.setTransportTrust(entryId, { kind: "system", spki: null });
+    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+
+    const restarted = pairing();
+    await restarted.resume(entryId);
+    await clock.advance(60_000);
+    expect(step(restarted)).toMatchObject({ step: "target_changed", entryId });
+    expect(network.received.filter((request) => request.origin === OTHER && request.deviceKey !== null)).toEqual([]);
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+  });
+
   it("binds its token to the Host identity too: another one confirmed at the address never gets it", async () => {
     const service = pairing();
     await waitingFor(service);
@@ -420,6 +466,72 @@ describe("polling", () => {
     release();
     await settle();
     expect(step(service).step).toBe("saved");
+  });
+});
+
+describe("a new invitation", () => {
+  const NEXT = "https://192.168.1.40:8091";
+
+  function nextHost(): PairingTarget {
+    const other = new FakeHost("c".repeat(32));
+    other.certificate = { key: "n".repeat(43), trusted: false, own: true };
+    other.code = "NEXT-CODE";
+    network.hosts.set(NEXT, other);
+    return {
+      address: NEXT,
+      code: "NEXT-CODE",
+      expected: { hostId: "c".repeat(32), fingerprint: "F", spki: "n".repeat(43), expiresAt: Date.parse("2026-12-01T00:10:00Z") },
+      deviceName: "Phone",
+      persistence: "session",
+    };
+  }
+
+  it("waits for a poll whose answer is on its way: its token is kept, then the new one begins", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    host.approve(host.lastRequest, TOKEN); // The approval's answer is produced...
+    const release = network.delay(path); // ...and arrives late.
+    await clock.advance(2_000);
+    service.stopWaiting();
+    await service.begin(nextHost());
+
+    expect(step(service).step).toBe("stopped");
+    expect(service.queued()?.address).toBe(NEXT);
+    expect(network.received.some((request) => request.origin === NEXT)).toBe(false);
+
+    release(); // The old answer comes back.
+    await settle();
+    expect((await registry.token(registry.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: NEXT } });
+    expect(service.queued()).toBeNull();
+  });
+
+  it("begins at once when the pairing under way holds nothing: waiting stopped, no poll out", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    await service.begin(nextHost());
+
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: NEXT } });
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("kept"); // The stopped one stays kept.
+  });
+
+  it("waits for a token not yet kept, until it is kept or left", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    secrets.faults.fail("set");
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service).step).toBe("save_failed");
+    await service.begin(nextHost());
+    expect(step(service).step).toBe("save_failed");
+
+    await service.retrySave();
+    await settle();
+    expect((await registry.token(registry.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: NEXT } });
   });
 });
 

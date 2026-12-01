@@ -20,7 +20,7 @@ export interface HttpRequest {
   readonly timeoutMs: number;
 }
 
-/** How the TLS endpoint that answered was trusted: `system` (a certificate the system or
+/** How the TLS server that answered was trusted: `system` (a certificate the system or
  * browser validated), `pinned` (a native transport matched a confirmed SPKI pin), or null for
  * plain HTTP. */
 export type TlsTrust = "system" | "pinned";

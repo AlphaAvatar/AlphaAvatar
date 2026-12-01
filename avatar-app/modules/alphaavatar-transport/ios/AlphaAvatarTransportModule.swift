@@ -1,10 +1,10 @@
 import ExpoModulesCore
 
 /// The App's HTTP transport to its Hosts on iOS (plan §13.10, §13.14 step 5). One exchange per
-/// `send`: a redirect is never followed, so nothing meant for the Host reaches another address;
-/// a certificate is trusted when the system trusts it, or when its public key is the one the
-/// user confirmed (the request's SPKI pin). The deadline covers the answer's body too, and a
-/// cancelled exchange resolves as `aborted`.
+/// `send`: a redirect is never followed, so nothing meant for the Host reaches another address.
+/// A request with an SPKI pin trusts only a certificate with that public key, whoever vouches
+/// for it; one without trusts what the system trusts. The deadline covers the answer's body too,
+/// and a cancelled exchange resolves as `aborted`.
 public final class AlphaAvatarTransportModule: Module {
   private let transport = PinningTransport()
 

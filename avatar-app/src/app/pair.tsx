@@ -21,7 +21,7 @@ export default function Pair() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { pairing, supervisor } = useServices();
-  const step = usePairing(pairing);
+  const { step, queued } = usePairing(pairing);
   const connection = useConnection(supervisor);
   const invitation = useMemo(() => invitationOf(params), [params]);
   const avatar =
@@ -30,6 +30,7 @@ export default function Pair() {
   return (
     <PairingScreen
       step={step}
+      queued={queued}
       actions={pairing}
       invitation={invitation}
       web={Platform.OS === "web"}

@@ -83,6 +83,13 @@ describe("the native transport", () => {
     expect(error).toMatchObject({ failure: "untrusted", spki: "x".repeat(43) });
   });
 
+  it("drops an answer to a pinned request that did not come over the pinned key", async () => {
+    for (const answered of [{ tls: "system" as const }, { tls: "pinned" as const, spki: "c".repeat(43) }]) {
+      const { module } = standIn(async () => ok(answered));
+      expect((await failure(nativeTransport(module).send(REQUEST))).failure).toBe("untrusted");
+    }
+  });
+
   it("cancels the exchange natively when aborted, and drops what it still answers", async () => {
     let finish: (outcome: NativeOutcome) => void = () => undefined;
     const { module, sent, cancelled } = standIn(() => new Promise((resolve) => (finish = resolve)));

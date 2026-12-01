@@ -44,7 +44,10 @@ export function useServices(): AppServices {
   return services;
 }
 
-/** The current pairing's step; rendered again when it changes. */
-export function usePairing(pairing: PairingService): PairingStep {
-  return useSyncExternalStore(pairing.subscribe, pairing.snapshot, pairing.snapshot);
+/** The current pairing's step, and whether a new one waits for it; rendered again when either
+ * changes. */
+export function usePairing(pairing: PairingService): { step: PairingStep; queued: boolean } {
+  const step = useSyncExternalStore(pairing.subscribe, pairing.snapshot, pairing.snapshot);
+  const queued = useSyncExternalStore(pairing.subscribe, pairing.queued, pairing.queued);
+  return { step, queued: queued !== null };
 }

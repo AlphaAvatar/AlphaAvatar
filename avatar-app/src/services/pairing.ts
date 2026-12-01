@@ -226,6 +226,7 @@ export class PairingService {
   #timer: unknown = null;
   #found: Found | null = null;
   #pending: Waiting | null = null;
+  #queued: PairingTarget | null = null;
   // A token given and not yet kept: held only in memory, for another try at keeping it.
   #given: {
     readonly token: DeviceToken;
@@ -254,6 +255,10 @@ export class PairingService {
 
   readonly snapshot = (): PairingStep => this.#step;
 
+  /** A new pairing asked for while the current one still holds a request or a token: it begins
+   * once that one ends. */
+  readonly queued = (): PairingTarget | null => this.#queued;
+
   toJSON(): PairingStep {
     return this.#step;
   }
@@ -263,6 +268,29 @@ export class PairingService {
   #show(step: PairingStep): void {
     this.#step = step;
     this.#listeners.forEach((listener) => listener());
+  }
+
+  /**
+   * Whether the current pairing still holds what a new one would lose: a request being made, a
+   * wait under way, a poll not yet answered (stopped waiting or not: its answer may be the token),
+   * or a token not yet kept.
+   */
+  #busy(): boolean {
+    const waiting = this.#pending;
+    return (
+      this.#given !== null ||
+      this.#step.step === "requesting" ||
+      this.#step.step === "saving" ||
+      (waiting !== null && (waiting.polling || !waiting.stopped))
+    );
+  }
+
+  /** Begin the pairing asked for meanwhile, once the current one holds nothing. */
+  #next(): void {
+    const queued = this.#queued;
+    if (queued === null || this.#busy()) return;
+    this.#queued = null;
+    void this.#check(queued, queued.expected?.spki ?? null);
   }
 
   /** End the current pairing's requests and timer; what they still receive is dropped. */
@@ -356,8 +384,15 @@ export class PairingService {
   /** Check `target`: the invitation's key pinned, or none for an address entered by hand.
    * Throws `HostAddressError` for an address that cannot be used. */
   begin(target: PairingTarget): Promise<void> {
-    const address = normalizeHostAddress(target.address);
-    return this.#check({ ...target, address }, target.expected?.spki ?? null);
+    const checked = { ...target, address: normalizeHostAddress(target.address) };
+    if (this.#busy()) {
+      // The pairing under way still holds a request or a token: this one waits for it to end.
+      this.#queued = checked;
+      this.#listeners.forEach((listener) => listener());
+      return Promise.resolve();
+    }
+    this.#queued = null;
+    return this.#check(checked, checked.expected?.spki ?? null);
   }
 
   /**
@@ -402,7 +437,10 @@ export class PairingService {
     try {
       entry = await this.#entry(found);
     } catch {
-      if (fresh()) this.#show({ step: "not_requested", reason: "storage", target });
+      if (fresh()) {
+        this.#show({ step: "not_requested", reason: "storage", target });
+        this.#next();
+      }
       return;
     }
     if (!fresh()) return;
@@ -427,14 +465,16 @@ export class PairingService {
               ? "refused"
               : "unknown";
       this.#show({ step: "not_requested", reason, target });
+      this.#next();
       return;
     }
     if (!fresh()) return;
 
-    // What it was made to, kept with it (and how its token is to be kept), so that a restart
-    // can wait for it again; without it, this run still can.
+    // What it was made to: the address it went to, the Host found there and the key that
+    // connection was pinned to. Kept with it (and how its token is to be kept), so that a
+    // restart can wait for it again; without it, this run still can.
     const binding: Binding = {
-      address: entry.address,
+      address: target.address,
       hostId: found.probe.identity.host_id,
       pin: found.transport.state === "pinned" ? found.pin : null,
     };
@@ -444,12 +484,19 @@ export class PairingService {
       await this.#registry.storePairing(entry.id, {
         deviceKey: key,
         requestId: made.id,
-        hostId: binding.hostId,
-        pin: binding.pin,
+        ...binding,
         persistence: target.persistence,
         expiresAt: Number.isNaN(expiresAt) ? null : expiresAt,
       });
-    } catch {
+    } catch (error) {
+      if (!fresh()) return;
+      if (error instanceof HostRegistryError && error.kind === "target_changed") {
+        // The record was pointed elsewhere while the answer came: the request is not this
+        // record's, and nothing is waited for with its key.
+        this.#show({ step: "target_changed", entryId: entry.id });
+        this.#next();
+        return;
+      }
       resumable = false;
     }
     if (!fresh()) return;
@@ -482,6 +529,7 @@ export class PairingService {
     this.#forget(waiting);
     this.#show({ step, entryId: waiting.request.entryId });
     await this.#registry.clearPairing(waiting.request.entryId).catch(() => undefined);
+    this.#next();
   }
 
   async #keep(): Promise<void> {
@@ -508,6 +556,7 @@ export class PairingService {
       await this.#registry.select(entryId).catch(() => undefined);
       if (fresh()) {
         this.#show({ step: "saved", entryId, scopes: saved.token.scopes, persistence: saved.token.persistence });
+        this.#next();
       }
     } catch (error) {
       if (!fresh()) return;
@@ -517,6 +566,7 @@ export class PairingService {
         this.#given = null;
         this.#show({ step: "target_changed", entryId });
         await this.#registry.clearPairing(entryId).catch(() => undefined);
+        this.#next();
         return;
       }
       this.#show({ step: "save_failed", entryId, storage: failed?.storage ?? null, outcome: failed?.outcome ?? null });
@@ -555,7 +605,10 @@ export class PairingService {
       }
       // A read: asked again, less often while the Host does not answer.
       waiting.failures += 1;
-      if (waiting.stopped) return;
+      if (waiting.stopped) {
+        this.#next();
+        return;
+      }
       this.#show({ step: "waiting", request, interrupted: true });
       this.#later(waiting, Math.min(POLL_MAX_MS, POLL_MS * 2 ** waiting.failures));
       return;
@@ -588,7 +641,10 @@ export class PairingService {
       await this.#ended(waiting, progress.state);
       return;
     }
-    if (waiting.stopped) return;
+    if (waiting.stopped) {
+      this.#next();
+      return;
+    }
     this.#show({ step: "waiting", request, interrupted: false });
     this.#later(waiting, POLL_MS);
   }
@@ -640,6 +696,7 @@ export class PairingService {
     if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
     waiting.timer = null;
     this.#show({ step: "stopped", request: waiting.request });
+    this.#next();
   }
 
   /** Wait again: for the request stopped, or for one kept for `entryId` (after a restart). */
@@ -652,7 +709,18 @@ export class PairingService {
     if (entryId === undefined) return;
     const { fresh } = this.#begin();
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
-    const kept = entry === undefined ? null : await this.#registry.pairing(entryId).catch(() => null);
+    let kept: Awaited<ReturnType<HostRegistry["pairing"]>> = null;
+    try {
+      kept = entry === undefined ? null : await this.#registry.pairing(entryId);
+    } catch (error) {
+      if (!fresh()) return;
+      if (error instanceof HostRegistryError && error.kind === "target_changed") {
+        // Kept for a target the record no longer is: never waited for at the record's address.
+        this.#show({ step: "target_changed", entryId });
+        await this.#registry.clearPairing(entryId).catch(() => undefined);
+      }
+      return;
+    }
     if (!fresh() || entry === undefined || kept === null || this.#transport === null) return;
     const request: PendingRequest = {
       entryId,
@@ -664,7 +732,7 @@ export class PairingService {
       resumable: true,
     };
     if (!fresh()) return;
-    const binding = { address: entry.address, hostId: kept.hostId, pin: kept.pin };
+    const binding = { address: kept.address, hostId: kept.hostId, pin: kept.pin };
     this.#wait(this.#waiting(request, kept.deviceKey, binding, kept.persistence));
   }
 
@@ -684,5 +752,6 @@ export class PairingService {
     this.#given = null;
     this.#show({ step: "idle" });
     if (waiting !== null) await this.#registry.clearPairing(waiting.request.entryId).catch(() => undefined);
+    this.#next();
   }
 }

@@ -154,6 +154,8 @@ export interface Received {
   readonly path: string;
   /** The token it carried, if any. */
   readonly token: string | null;
+  /** The pairing device key it carried, if any. */
+  readonly deviceKey: string | null;
 }
 
 type Fault = TransportFailure | { readonly status: number; readonly code: string } | { readonly status: number; readonly body: unknown };
@@ -167,6 +169,8 @@ export class FakeNetwork implements HttpTransport {
   readonly received: Received[] = [];
   inFlight = 0;
   aborted = 0;
+  /** Origins whose certificate was refused in the handshake: no request reached them. */
+  readonly refused: string[] = [];
   /** False: a transport that ignores cancellation, and delivers an answer however late. */
   honoursAborts = true;
   readonly #holds = new Map<string, Promise<void>[]>();
@@ -215,15 +219,8 @@ export class FakeNetwork implements HttpTransport {
 
     const host = this.hosts.get(origin);
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
-    // As a native transport judges a certificate: the system's trust, else the request's pin.
-    let tls: "system" | "pinned" | null = null;
-    let spki: string | null = null;
-    if (origin.startsWith("https:")) {
-      const { key, trusted } = host.certificate;
-      if (!trusted && key !== pin) throw new TransportError("untrusted", "Synthetic: untrusted", key);
-      tls = trusted ? "system" : "pinned";
-      spki = key;
-    }
+    const tls = this.#trust(origin, pin);
+    const spki = tls === null ? null : host.certificate.key;
     const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
     if (path === "/v1/host") return ok(host.identity(origin));
     if (path === "/v1/pairing/requests" && request.method === "POST") {
@@ -244,10 +241,33 @@ export class FakeNetwork implements HttpTransport {
     return { ...envelope(404, "not_found"), tls };
   }
 
+  /**
+   * How a native transport trusts the certificate at `origin`: with a pin, only that key (an
+   * authority vouching for another key changes nothing); without, only the system's trust.
+   * Throws `untrusted` otherwise. Null for plain HTTP.
+   */
+  #trust(origin: string, pin: string | null): "system" | "pinned" | null {
+    const host = this.hosts.get(origin);
+    if (!origin.startsWith("https:") || host === undefined) return null;
+    const { key, trusted } = host.certificate;
+    if (pin !== null ? key !== pin : !trusted) {
+      throw new TransportError("untrusted", "Synthetic: untrusted", key);
+    }
+    return pin !== null ? "pinned" : "system";
+  }
+
   async send(request: HttpRequest): Promise<HttpResponse> {
     const url = new URL(request.url);
+    try {
+      this.#trust(url.origin, request.pin ?? null);
+    } catch (error) {
+      // Refused in the handshake: the request itself is never sent.
+      this.refused.push(url.origin);
+      throw error;
+    }
     const token = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
-    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, token });
+    const deviceKey = request.headers["X-Device-Key"] ?? null;
+    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, token, deviceKey });
     if (request.signal?.aborted) {
       this.aborted += 1;
       throw new TransportError("aborted", "Canceled before it was sent");

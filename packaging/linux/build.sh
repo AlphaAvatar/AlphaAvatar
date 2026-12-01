@@ -19,7 +19,7 @@
 # setup downloads from where the lock records them.
 #
 # CI runs it in manylinux_2_28 (.github/workflows/linux-package.yml). It needs uv 0.10.0, git,
-# curl, unzip, a C/C++ compiler and binutils. Every input is pinned: uv.lock, torch-cpu.txt,
+# curl, unzip, setsid (util-linux), a C/C++ compiler and binutils. Every input is pinned: uv.lock, torch-cpu.txt,
 # and a CPython build uv verifies. A wheel built here needs glibc as new as the newest symbol
 # version its native code references, at most --max-glibc; llama-cpp-python also needs x86-64-v3.
 set -euo pipefail
@@ -78,7 +78,34 @@ fi
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+# The smoke check's Host, while one runs: its PID, which leads its own process group.
+host_pid=""
+# Ends that Host and every process of its group, asking first (TERM), then not (KILL), and
+# waits for it: it is this script's child. Fails if a process of the group is still there.
+reap_host() {
+  [[ -n "$host_pid" ]] || return 0
+  local pid="$host_pid"
+  host_pid=""
+  kill -TERM -- "-$pid" 2> /dev/null || true
+  for _ in $(seq 1 100); do kill -0 -- "-$pid" 2> /dev/null || break; sleep 0.1; done
+  kill -KILL -- "-$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  for _ in $(seq 1 20); do kill -0 -- "-$pid" 2> /dev/null || return 0; sleep 0.1; done
+  echo "Error: the smoke check's Host (process group $pid) did not end" >&2
+  return 1
+}
+cleanup() {
+  local status=$?
+  reap_host || status=1
+  rm -rf -- "$work"
+  exit "$status"
+}
+trap cleanup EXIT
+# Interrupted: exit, which runs the cleanup above (the Host is in its own process group, so a
+# terminal's Ctrl-C does not reach it).
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 tree="$work/$name" wheels="$work/wheels"
 mkdir -p "$tree/bin" "$tree/share/alphaavatar" "$wheels" "$out"
 [[ -z "$(ls -A "$out")" ]] || die "$out is not empty; a build's files belong together"
@@ -201,13 +228,26 @@ run() { (cd / && env ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env"
     && run "$tree/bin/alphaavatar" doctor --list > /dev/null
 } || die "The base does not run"
 # The management service runs bare too: a Host off loopback, serving its own certificate, and an
-# invitation for a device, before any setup.
-(run "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 > "$smoke/host.log" 2>&1 &)
-for _ in $(seq 1 300); do [[ -f "$smoke/home/run/host.json" ]] && break; sleep 0.2; done
+# invitation for a device, before any setup. The Host is this script's child, in its own process
+# group (setsid execs, the script has no job control): held, and reaped by cleanup however the
+# script ends.
+setsid env -C / ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env" \
+  "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 < /dev/null > "$smoke/host.log" 2>&1 &
+host_pid=$!
+for _ in $(seq 1 300); do
+  [[ -f "$smoke/home/run/host.json" ]] && break
+  kill -0 "$host_pid" 2> /dev/null || break
+  sleep 0.2
+done
 pairing="$(run "$tree/bin/alphaavatar" host pair --url https://host.example:8091 < /dev/null 2>&1)" \
   || true
 run "$tree/bin/alphaavatar" host stop > /dev/null 2>&1 \
   || { cat "$smoke/host.log" >&2; die "No Host ran from the base"; }
+# Stopped as asked: it ends by itself, its status is its own.
+for _ in $(seq 1 100); do kill -0 "$host_pid" 2> /dev/null || break; sleep 0.1; done
+kill -0 "$host_pid" 2> /dev/null && die "The base's Host did not end when stopped"
+wait "$host_pid" || { cat "$smoke/host.log" >&2; die "The base's Host ended with a failure"; }
+host_pid=""
 grep -q "alphaavatar://pair?v=1&url=https%3A%2F%2Fhost.example%3A8091" <<< "$pairing" \
   && grep -q "&spki=" <<< "$pairing" \
   || { echo "$pairing" >&2; die "The base's Host makes no invitation"; }

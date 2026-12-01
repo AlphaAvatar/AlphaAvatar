@@ -115,12 +115,17 @@ The token, given once, goes to the secret store, and only for the Host the reque
 if the saved Host's address, identity or certificate key changed meanwhile, it is not kept. If
 the store fails, saving is tried again while the token is still in memory. The Host is then chosen
 and supervised. A request waited for keeps, across a restart, what it was made to and whether its
-token is to be remembered.
+token is to be remembered, and is waited for only there: once the saved Host is another address,
+identity or certificate key, it is dropped, its key sent nowhere. A new invitation that comes while
+a request or a token is still in hand (an answer on its way included) waits until that ends; the
+App says so.
 
-On iOS, a certificate the system trusts is checked as usual (chain and host name); one it does
-not is trusted only by its public key (SPKI) as the invitation names it or the user confirmed it.
-A renewed certificate keeps its key and keeps connecting; a new key holds the token back until the
-user confirms it. The TLS endpoint's key and the Host's ID are shown apart: matching the public
+On iOS, a Host with a pinned key (the invitation's, or one the user confirmed) is trusted by that
+public key (SPKI) only, whoever vouches for its certificate: renewed with the same key, or now in a
+certificate an authority issued, it keeps connecting; another key is refused in the handshake,
+before anything is sent, even in a certificate the system trusts, and the token is held back
+until the user confirms it. A Host with no pinned key is checked as the system checks it (chain
+and host name). The certificate's key and the Host's ID are shown apart: matching the public
 `host_id` is no cryptographic proof. A browser trusts what it trusts: a Host's own certificate is
 unreachable there, and a remote Host needs a certificate the browser trusts.
 
