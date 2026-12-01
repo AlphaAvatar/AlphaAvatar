@@ -86,6 +86,7 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
 
   const entry = await registry.confirmTarget({
     address: host.url,
+    record: null,
     name,
     hostId: identity.host_id,
     fingerprint: identity.fingerprint,

@@ -27,11 +27,12 @@ avatar-app/
     ├── unit/、screens/  # 不联网，也不启动 Host
     ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
     ├── storage/         # 基于 IndexedDB 和 WebCrypto 的 Web 秘密存储
+    ├── lint/            # 各层之间的导入规则，按 ESLint 实际套用的方式检查
     ├── contract/        # 从真实 Host 记录的应答
     └── integration/     # 对着本仓库启动的真实 Host
 ```
 
-各层之间的导入关系由 ESLint 检查（`eslint.config.js`）：页面和共享组件只能经 `services/react` 使用服务（其他服务模块只能导入类型），不能直接使用平台层；服务、协议、平台和视觉规范都不依赖页面；协议不依赖 App 的其他部分。
+各层之间的导入关系由 ESLint 检查（`eslint.config.js`，每个目录一条完整的规则），并由 `tests/lint` 测试：路由负责组合，不受限制；页面和共享组件只能经 `services/react` 使用服务（其他服务模块只能导入类型），不能直接使用平台层；服务、平台和协议都不依赖页面、组件、路由或视觉规范；平台不依赖服务；协议和视觉规范不依赖 App 的其他部分。
 
 ## 开发
 

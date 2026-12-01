@@ -54,6 +54,7 @@ describe("two tabs holding Web Locks", () => {
     const tabA = await tab();
     const host = await tabA.confirmTarget({
       address: "http://127.0.0.1:8091",
+      record: null,
       name: "Mac",
       hostId: HOST_ID,
       fingerprint: "F",

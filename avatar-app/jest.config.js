@@ -11,7 +11,7 @@ module.exports = {
     {
       displayName: "node",
       preset: "jest-expo/node",
-      testMatch: ["<rootDir>/tests/{http,storage}/**/*.test.ts"],
+      testMatch: ["<rootDir>/tests/{http,storage,lint}/**/*.test.ts"],
     },
   ],
 };

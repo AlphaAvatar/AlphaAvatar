@@ -116,7 +116,7 @@ export type PairingStep =
       /** `wrong_code`, `no_code` (expired, used or replaced), `refused` (invalid), `storage`
        * (this device could not keep what the request needs: nothing was sent) or `unknown` (no
        * answer came: the request may exist; nothing is sent again on its own). */
-      readonly reason: "wrong_code" | "no_code" | "refused" | "storage" | "unknown";
+      readonly reason: "wrong_code" | "no_code" | "refused" | "storage" | "saved_changed" | "unknown";
       readonly target: PairingTarget;
     }
   | { readonly step: "waiting"; readonly request: PendingRequest; readonly interrupted: boolean }
@@ -194,6 +194,8 @@ interface Waiting {
 /** What a pairing knows of the Host it is with: kept between steps. */
 interface Found {
   readonly target: PairingTarget;
+  /** The saved record at the address when the check began; null when none was. */
+  readonly record: string | null;
   readonly probe: IdentityProbe;
   readonly transport: TransportValue;
   /** The key to pin: the invitation's, or the one the user confirmed. */
@@ -313,6 +315,9 @@ export class PairingService {
   async #check(target: PairingTarget, pin: string | null): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#found = null;
+    // The check is made for the Host saved at the address now, if one is: what it finds is
+    // that record's, or it ends (forgotten or pointed elsewhere meanwhile).
+    const record = this.#registry.snapshot().hosts.find((host) => host.address === target.address)?.id ?? null;
     // A new pairing leaves a request waited for: it stays kept, to be waited for again.
     if (this.#pending !== null) this.#forget(this.#pending);
     if (target.expected !== null && this.#clock.now() >= target.expected.expiresAt) {
@@ -360,7 +365,7 @@ export class PairingService {
       return;
     }
 
-    this.#found = { target, probe, transport, pin };
+    this.#found = { target, record, probe, transport, pin };
     this.#show({
       step: "confirm",
       target,
@@ -409,7 +414,7 @@ export class PairingService {
    * to that address, as checked, never to what a record says later.
    */
   #entry(found: Found): Promise<HostEntry> {
-    const { target, probe, transport, pin } = found;
+    const { target, record, probe, transport, pin } = found;
     const trust =
       transport.state === "pinned"
         ? { kind: "pinned" as const, spki: pin }
@@ -418,6 +423,7 @@ export class PairingService {
           : { kind: "loopback" as const, spki: null };
     return this.#registry.confirmTarget({
       address: target.address,
+      record,
       name: nameOf(target.address),
       hostId: probe.identity.host_id,
       fingerprint: probe.identity.fingerprint,
@@ -436,9 +442,12 @@ export class PairingService {
     let entry: HostEntry;
     try {
       entry = await this.#entry(found);
-    } catch {
+    } catch (error) {
       if (fresh()) {
-        this.#show({ step: "not_requested", reason: "storage", target });
+        // The saved Host it was checked for was forgotten or pointed elsewhere meanwhile: the
+        // check is not its any more, and nothing is sent. Checking again is the user's choice.
+        const changed = error instanceof HostRegistryError && ["forgotten", "not_found", "target_changed"].includes(error.kind);
+        this.#show({ step: "not_requested", reason: changed ? "saved_changed" : "storage", target });
         this.#next();
       }
       return;

@@ -154,6 +154,7 @@ describe("the Keychain store", () => {
     await hosts.load();
     const host = await hosts.confirmTarget({
       address: "http://127.0.0.1:8091",
+      record: null,
       name: "Mac",
       hostId: "a".repeat(32),
       fingerprint: "F",

@@ -282,6 +282,7 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
         no_code: ["No pairing code is active", "It expired, was used, or a new one replaced it. Create a new code on the computer."],
         refused: ["The Host refused the request", "Check the device name and try again."],
         storage: ["This device could not keep what pairing needs", "Nothing was sent. Check the device's storage and try again."],
+        saved_changed: ["The saved Host was forgotten or changed", "Nothing was sent: it was forgotten, or pointed at another address, after it was checked. Check it again to pair with it."],
         unknown: ["No answer came to the request", "It may have reached the Host: if so it stays pending until it expires. Ask again only if you mean to."],
       } as const;
       const [title, lead] = reasons[step.reason];

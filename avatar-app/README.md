@@ -29,14 +29,17 @@ avatar-app/
     ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── storage/         # The Web secret store over IndexedDB and WebCrypto
+    ├── lint/            # The import rules between the layers, as ESLint applies them
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
 
-Who may import whom is checked by ESLint (`eslint.config.js`): screens and shared components
-reach services only through `services/react` (other service modules for their types only) and
-never the platform; services, the protocol, the platform and the theme never reach a screen; the
-protocol depends on nothing else of the App.
+Who may import whom is checked by ESLint (`eslint.config.js`, one complete rule per directory,
+and `tests/lint`): routes compose freely; screens and shared components reach services only
+through `services/react` (other service modules for their types only) and never the platform;
+services, the platform and the protocol never reach a screen, a component, a route or the theme;
+the platform never reaches the services; the protocol and the theme depend on nothing else of the
+App.
 
 ## Development
 

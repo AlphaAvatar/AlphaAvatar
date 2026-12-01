@@ -79,10 +79,11 @@ function pairing(host: HostEntry, requestId = "r1", persistence: "session" | "re
 }
 
 /** What a check found at `address`, as pairing records it: the Host identity, and how the
- * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned). */
+ * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned).
+ * Made for no saved record: it goes on the record at the address, or a new one. */
 function found(address: string, hostId: string, pin: string | null = null): ConfirmedTarget {
   const kind = pin !== null ? "pinned" : address.startsWith("http://") ? "loopback" : "system";
-  return { address, hostId, fingerprint: "79CC-80D5-EC05-CD23", trust: { kind, spki: pin } };
+  return { address, record: null, hostId, fingerprint: "79CC-80D5-EC05-CD23", trust: { kind, spki: pin } };
 }
 
 /** A Host saved, its identity confirmed and its token kept, as pairing will leave it. */
@@ -332,6 +333,29 @@ describe("what a check found", () => {
     const pinned = await hosts.confirmTarget({ ...remote, trust: { kind: "pinned", spki: "c3BraS1kaWdlc3Q=" } });
     expect(pinned.transport?.spki).toBe("c3BraS1kaWdlc3Q=");
     expect((await hosts.confirmTarget(found("http://127.0.0.1:8091", HOST_A))).transport?.kind).toBe("loopback");
+  });
+
+  it("made for a saved record, goes on it only while storage holds it at that address", async () => {
+    const hosts = await loaded();
+    const kept = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
+    const forgotten = await hosts.add({ name: "Old", address: "https://192.168.1.21:8091" });
+    await hosts.forget(forgotten.id);
+    const written = records.writes;
+
+    const forgottenCheck = { ...found(forgotten.address, HOST_A), record: forgotten.id };
+    expect((await failure(hosts.confirmTarget(forgottenCheck))).kind).toBe("forgotten");
+    const unknownCheck = { ...found("https://192.168.1.22:8091", HOST_A), record: "never-saved" };
+    expect((await failure(hosts.confirmTarget(unknownCheck))).kind).toBe("not_found");
+    await hosts.changeAddress(kept.id, "https://192.168.1.30:8091");
+    const movedCheck = { ...found("https://192.168.1.20:8091", HOST_A), record: kept.id };
+    expect((await failure(hosts.confirmTarget(movedCheck))).kind).toBe("target_changed");
+
+    // Nothing written but the address change; no record made for any of them.
+    expect(records.writes).toBe(written + 1);
+    expect(hosts.snapshot().hosts.map((host) => host.address)).toEqual(["https://192.168.1.30:8091"]);
+
+    const confirmed = await hosts.confirmTarget({ ...found("https://192.168.1.30:8091", HOST_A), record: kept.id });
+    expect(confirmed).toMatchObject({ id: kept.id, identity: { state: "confirmed", hostId: HOST_A } });
   });
 
   it("is recorded on the record at the address checked, as storage holds it now, in one write", async () => {

@@ -236,6 +236,12 @@ export interface HostRegistryOptions {
 export interface ConfirmedTarget {
   /** The address the check went to. */
   readonly address: string;
+  /**
+   * The saved record the check was made for (the one at `address` when it began); null when
+   * none was. A check made for a record is that record's or nothing's: it never becomes a new
+   * record, so a late one cannot bring back a Host forgotten meanwhile.
+   */
+  readonly record: string | null;
   readonly hostId: string;
   readonly fingerprint: string;
   readonly trust: { readonly kind: TransportTrust["kind"]; readonly spki: string | null };
@@ -840,10 +846,14 @@ export class HostRegistry {
 
   /**
    * Record what one check found at one address, under the storage lock, in one write: the Host
-   * identity that answered there and how that connection was trusted, on the record at that
-   * address as storage holds it now (a new one when none is). What the check found is never put
-   * on a record that was pointed elsewhere meanwhile. A token given by this identity at another
-   * address follows it to this one; a token of another identity stays withheld.
+   * identity that answered there and how that connection was trusted.
+   *
+   * A check made for a saved record goes on that record only while storage still holds it at
+   * that address: forgotten since, it fails `forgotten`; pointed elsewhere, `target_changed`.
+   * A check made for no record goes on the record at that address now, or a new one. What a
+   * check found is never put on a record pointed elsewhere, and a forgotten record never comes
+   * back by it. A token given by this identity at another address follows it to this one; a
+   * token of another identity stays withheld.
    */
   confirmTarget(target: ConfirmedTarget): Promise<HostEntry> {
     return this.#run(async (data) => {
@@ -859,7 +869,15 @@ export class HostRegistry {
         throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only, and only it");
       }
 
-      const saved = data.hosts.find((host) => host.address === address);
+      let saved: HostRecord | undefined;
+      if (target.record !== null) {
+        saved = this.#find(data, target.record);
+        if (saved.address !== address) {
+          throw new HostRegistryError("target_changed", "The saved Host was pointed at another address since it was checked");
+        }
+      } else {
+        saved = data.hosts.find((host) => host.address === address);
+      }
       const now = this.#stamp();
       const record: HostRecord = saved ?? {
         id: this.#newId(),

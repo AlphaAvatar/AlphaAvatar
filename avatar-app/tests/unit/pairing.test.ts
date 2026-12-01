@@ -342,7 +342,7 @@ describe("the Host checked", () => {
 
   const toOther = () => network.received.filter((request) => request.origin === OTHER && request.path !== "/v1/host");
 
-  it("is asked for access, never the address its saved record points to after the check", async () => {
+  it("ends, sending nothing, when the saved Host it was made for is pointed elsewhere after it", async () => {
     hostB();
     const saved = await registry.add({ name: "Mac", address: HTTPS });
     const service = pairing();
@@ -354,12 +354,42 @@ describe("the Host checked", () => {
     await service.request();
     await settle();
 
-    expect(posts().map((request) => request.origin)).toEqual([HTTPS]);
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "saved_changed" });
+    expect(posts()).toEqual([]);
     expect(toOther()).toEqual([]);
-    const [moved, checked] = registry.snapshot().hosts;
-    // What the check found is on a record at A; the record now at B has none of it.
-    expect(moved).toMatchObject({ id: saved.id, address: OTHER, identity: { state: "unconfirmed" }, transport: null });
-    expect(checked).toMatchObject({ address: HTTPS, identity: { state: "confirmed", hostId: HOST_ID } });
+    // Nothing the check found went anywhere: not on the record now at B, not on a new one at A.
+    expect(registry.snapshot().hosts).toEqual([
+      expect.objectContaining({ id: saved.id, address: OTHER, identity: expect.objectContaining({ state: "unconfirmed" }), transport: null }),
+    ]);
+
+    // Checking A again is the user's choice: made for no saved record, it saves A anew.
+    await service.begin(invited());
+    await service.request();
+    await settle();
+    expect(posts().map((request) => request.origin)).toEqual([HTTPS]);
+    expect(registry.snapshot().hosts.map((host) => host.address)).toEqual([OTHER, HTTPS]);
+  });
+
+  it("never brings back a saved Host forgotten in another tab before its check is recorded", async () => {
+    const saved = await registry.add({ name: "Mac", address: HTTPS });
+    const service = pairing();
+    await service.begin(invited());
+    const tab = await otherTab();
+
+    // The other tab takes the lock first: its forget holds it, on its first secret removal.
+    await secrets.set(`alphaavatar.token.${saved.id}.held`, "{}", "session");
+    const release = secrets.faults.hold("delete");
+    const forgetting = tab.forget(saved.id);
+    await settle();
+    const requesting = service.request(); // Its check's one write waits for the lock.
+    await settle();
+    release();
+    await Promise.all([forgetting, requesting]);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "saved_changed" });
+    expect(posts()).toEqual([]);
+    expect((await otherTab()).snapshot().hosts).toEqual([]);
   });
 
   it("is what the request goes to even when the record is pointed elsewhere while it is recorded", async () => {
@@ -397,7 +427,7 @@ describe("what a request was made to", () => {
 
     // While it waits, the same saved Host is pointed at B, B's key trusted and B confirmed.
     await registry.changeAddress(entryId, OTHER);
-    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
+    await registry.confirmTarget({ address: OTHER, record: entryId, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
     host.approve(host.lastRequest, TOKEN); // A approves.
     await clock.advance(2_000);
     await settle();
@@ -426,7 +456,7 @@ describe("what a request was made to", () => {
 
     const entryId = registry.snapshot().hosts[0]!.id;
     await registry.changeAddress(entryId, OTHER);
-    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
+    await registry.confirmTarget({ address: OTHER, record: entryId, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "pinned", spki: "o".repeat(43) } });
     release(); // A answers now.
     await requesting;
     await settle();
@@ -447,7 +477,7 @@ describe("what a request was made to", () => {
     service.stopWaiting();
     const entryId = registry.snapshot().hosts[0]!.id;
     await registry.changeAddress(entryId, OTHER);
-    await registry.confirmTarget({ address: OTHER, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "system", spki: null } });
+    await registry.confirmTarget({ address: OTHER, record: entryId, hostId: "b".repeat(32), fingerprint: "FB", trust: { kind: "system", spki: null } });
 
     const restarted = pairing();
     await restarted.resume(entryId);
@@ -462,7 +492,7 @@ describe("what a request was made to", () => {
     await waitingFor(service);
     const entry = registry.snapshot().hosts[0]!;
     // Another identity confirmed at the same address, over the same pinned key.
-    await registry.confirmTarget({ address: entry.address, hostId: "b".repeat(32), fingerprint: "FB", trust: entry.transport! });
+    await registry.confirmTarget({ address: entry.address, record: entry.id, hostId: "b".repeat(32), fingerprint: "FB", trust: entry.transport! });
     host.approve(host.lastRequest, TOKEN);
     await clock.advance(2_000);
     await settle();
