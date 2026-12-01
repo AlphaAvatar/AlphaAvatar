@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { parseInvitation } from "../../src/protocol";
+import { DeviceToken, parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, TokenNotKeptError, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
@@ -669,6 +669,126 @@ describe("closing with a token not kept", () => {
     await next.resume(registry.snapshot().hosts[0]!.id);
     await settle();
     expect(step(next)).toMatchObject({ step: "token_lost" });
+  });
+});
+
+describe("closing after a save whose outcome is unknown", () => {
+  async function approvedOnItsWay(service: PairingService): Promise<() => void> {
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    const release = network.delay(`/v1/pairing/requests/${host.lastRequest}`);
+    await clock.advance(2_000);
+    return release;
+  }
+
+  /**
+   * The save, and closing's one more try, each write the record (`written`) or not, and say the
+   * outcome is unknown, their reading back failing; then closing reads this device's storage
+   * (`readable`) or cannot.
+   */
+  function saveOutcomeUnknown({ written, readable }: { written: boolean; readable: boolean }): void {
+    records.faults.fail("set", 2, { done: written, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 }); // The save: its first read passes, its reading back fails.
+    records.faults.fail("get", 1, { skip: 1 }); // Closing's one more try: the same.
+    if (!readable) records.faults.fail("get"); // Closing's check of this device.
+  }
+
+  const entryId = () => registry.snapshot().hosts[0]!.id;
+  const kept = async () => (await registry.token(entryId()))?.reveal() ?? null;
+
+  it("finds a token actually kept when this device can be read: the close is clean", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close();
+    await settle();
+    saveOutcomeUnknown({ written: true, readable: true });
+    release();
+
+    await expect(closing).resolves.toBeUndefined();
+    expect(step(service).step).toBe("saved");
+    expect(await kept()).toBe(TOKEN);
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+  });
+
+  it("reports it unknown, not lost, when this device cannot be read; the next run finds it kept", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: true, readable: false });
+    release();
+
+    expect(await closing).toMatchObject({ name: "TokenNotKeptError", outcome: "unknown" });
+    expect(step(service)).toMatchObject({ step: "save_unknown" });
+
+    // The next run: the Host says the token was given; this device holds that device's token.
+    const next = pairing();
+    await next.resume(entryId());
+    await settle();
+    expect(step(next).step).toBe("saved");
+    expect(await kept()).toBe(TOKEN);
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+  });
+
+  it("reports it unknown when this device cannot be read; the next run, finding it not kept, says it is lost", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: false, readable: false });
+    release();
+
+    expect(await closing).toMatchObject({ name: "TokenNotKeptError", outcome: "unknown" });
+    const next = pairing();
+    await next.resume(entryId());
+    await settle();
+    expect(step(next)).toMatchObject({ step: "token_lost" });
+    expect(await kept()).toBeNull();
+  });
+
+  it("does not take a token this device holds for another of its devices on the Host as this request's", async () => {
+    // Paired before, as another device: its token is held. The Host is paired with again.
+    const before = await registry.confirmTarget({ address: HTTPS, record: null, hostId: HOST_ID, fingerprint: "F", trust: { kind: "pinned", spki: OWN_KEY } });
+    await registry.storeToken(before.id, {
+      token: new DeviceToken("synthetic-token-of-another-device-0123"),
+      deviceId: "device-before",
+      scopes: ["manage"],
+      hostId: HOST_ID,
+      address: HTTPS,
+      pin: OWN_KEY,
+      persistence: "remembered",
+    });
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: false, readable: false });
+    release();
+    expect(await closing).toMatchObject({ outcome: "unknown" });
+
+    const next = pairing();
+    await next.resume(entryId());
+    await settle();
+    expect(step(next)).toMatchObject({ step: "token_lost" });
+  });
+
+  it("does not conclude, on resuming, while this device cannot be read: it asks again later", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: true, readable: false });
+    release();
+    await closing;
+
+    const next = pairing();
+    const resuming = next.resume(entryId());
+    records.faults.fail("get", 1, { skip: 1 }); // The resume reads the request; the check of this device fails.
+    await resuming;
+    await settle();
+    expect(step(next)).toMatchObject({ step: "waiting", interrupted: true });
+    await clock.advance(30_000); // Asked again: this time it is read.
+    expect(step(next).step).toBe("saved");
   });
 });
 

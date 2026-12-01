@@ -122,6 +122,9 @@ export type PairingStep =
   | { readonly step: "waiting"; readonly request: PendingRequest; readonly interrupted: boolean }
   | { readonly step: "stopped"; readonly request: PendingRequest }
   | { readonly step: "rejected" | "expired" | "invalidated" | "token_lost"; readonly entryId: string }
+  /** Closing could not confirm that the token given was kept (its save's outcome unknown, and
+   * this device's storage unreadable): the next run checks this device before deciding. */
+  | { readonly step: "save_unknown"; readonly entryId: string }
   | { readonly step: "saving"; readonly entryId: string }
   /** The saved Host was changed (another address, Host or key) while its request waited: the
    * token given for the old one is not kept for it. */
@@ -140,15 +143,24 @@ export type PairingStep =
     };
 
 /**
- * Closing lost a token the Host gave: it could not be kept (one more try included), and the Host
- * gives a token once. This device must pair again; until the Host's user revokes it there, the
- * Host lists it as paired. The request stays kept, so the next run shows it as `token_lost`.
+ * Closing could not keep a token the Host gave (one more try included), and the Host gives a
+ * token once. `lost`: it is not kept; this device must pair again (until the Host's user
+ * revokes it there, the Host lists it as paired). `unknown`: its save's outcome is unknown and
+ * this device's storage could not be read, so it may be kept after all. Either way the request
+ * stays kept: the next run asks the Host and checks this device before deciding.
  */
 export class TokenNotKeptError extends Error {
   override readonly name = "TokenNotKeptError";
 
-  constructor(readonly entryId: string) {
-    super("The token the Host gave could not be kept before closing: this device must pair again");
+  constructor(
+    readonly entryId: string,
+    readonly outcome: "lost" | "unknown",
+  ) {
+    super(
+      outcome === "lost"
+        ? "The token the Host gave could not be kept before closing: this device must pair again"
+        : "Whether the token the Host gave was kept before closing is unknown: the next start checks",
+    );
   }
 }
 
@@ -588,6 +600,30 @@ export class PairingService {
     this.#next();
   }
 
+  /**
+   * Whether this device holds, for `entryId`, the token of the Host's device `deviceId` (the
+   * device an approved request was given): read from storage under its lock. `unknown` when it
+   * cannot be read. A token given and kept, though its save said otherwise, is found here.
+   */
+  async #keptLocally(entryId: string, deviceId: string): Promise<"kept" | "not_kept" | "unknown"> {
+    try {
+      const token = await this.#registry.token(entryId);
+      const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+      return token !== null && entry?.token.deviceId === deviceId ? "kept" : "not_kept";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /** Kept after all (found by `#keptLocally`): what is kept for the request goes, the Host is
+   * chosen, as a save that succeeded leaves them. */
+  async #keptAfterAll(entryId: string): Promise<void> {
+    await this.#registry.clearPairing(entryId).catch(() => undefined);
+    await this.#registry.select(entryId).catch(() => undefined);
+    const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+    this.#show({ step: "saved", entryId, scopes: entry?.token.scopes ?? [], persistence: entry?.token.persistence ?? "session" });
+  }
+
   async #keep(): Promise<void> {
     const given = this.#given;
     if (given === null) return;
@@ -676,7 +712,22 @@ export class PairingService {
 
     if (progress.state === "approved") {
       if (progress.token === null || progress.deviceId === null) {
-        // Given once already (to a run of the App that did not keep it): pair again.
+        // Given once already. This device may hold it (a save whose outcome was unknown, a run
+        // that ended before it cleared the request): the Host's answer does not say it is lost.
+        const local = progress.deviceId === null ? "not_kept" : await this.#keptLocally(request.entryId, progress.deviceId);
+        if (this.#pending !== waiting) return;
+        if (local === "kept") {
+          this.#forget(waiting);
+          await this.#keptAfterAll(request.entryId);
+          this.#next();
+          return;
+        }
+        if (local === "unknown") {
+          // This device's storage not read: asked again later, not concluded.
+          this.#show({ step: "waiting", request, interrupted: true });
+          this.#later(waiting, POLL_MAX_MS);
+          return;
+        }
         await this.#ended(waiting, "token_lost");
         return;
       }
@@ -838,13 +889,21 @@ export class PairingService {
     this.#end();
     if (this.#pending !== null) this.#forget(this.#pending);
 
-    // Still not kept: it is lost with this service. No retry is offered: nothing could keep it.
-    const lost = this.#given;
-    if (lost !== null) {
-      this.#given = null;
-      this.#show({ step: "token_lost", entryId: lost.entryId });
-      throw new TokenNotKeptError(lost.entryId);
+    // Still not kept. A save whose outcome was unknown may have kept it: this device is checked.
+    // No retry is offered: nothing here could keep it any more.
+    const given = this.#given;
+    if (given === null) return;
+    this.#given = null;
+    const last = this.#step;
+    const unknown = last.step === "save_failed" && last.outcome === "unknown";
+    const local = unknown ? await this.#keptLocally(given.entryId, given.deviceId) : "not_kept";
+    if (local === "kept") {
+      await this.#keptAfterAll(given.entryId);
+      return;
     }
+    const outcome = local === "unknown" ? "unknown" : "lost";
+    this.#show({ step: outcome === "unknown" ? "save_unknown" : "token_lost", entryId: given.entryId });
+    throw new TokenNotKeptError(given.entryId, outcome);
   }
 
   /**

@@ -359,6 +359,20 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
       );
     }
 
+    case "save_unknown":
+      return (
+        <Screen>
+          <Heading
+            eyebrow="Pairing"
+            title="Whether the token was kept is not known"
+            lead="The App closed before it could confirm that this device kept the token the Host gave. When it starts again, it checks this device before asking you to pair again."
+          />
+          <Actions>
+            <Button primary title="Back" onPress={again} />
+          </Actions>
+        </Screen>
+      );
+
     case "target_changed":
       return (
         <Screen>

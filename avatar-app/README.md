@@ -71,8 +71,10 @@ services borrow what is shared and cannot close it; screens borrow the services 
 closes in reverse: pairing (a poll that may bring the one-time token, or a token being kept, is
 let end), supervision, the saved Hosts (operations admitted are let end), the transport (its
 exchanges end) and the secret store. A token not kept yet gets one more try while closing; one that
-still cannot be kept fails the close (the device must pair again, and the screen says so, with no
-retry). A start that fails ends what began; a close while starting stops it; closing twice is one
+still cannot be kept fails the close, with no retry offered. When its save's outcome is unknown it
+may be kept after all: the device's storage is checked for that token (by the device ID the Host
+gave) then, or on the next start before the user is asked to pair again; the Host saying the token
+was given does not mean it is lost. A start that fails ends what began; a close while starting stops it; closing twice is one
 close; a part that fails to close does not keep the others open. When Fast Refresh replaces the
 runtime in development, the next starts only once the replaced ones have closed, so a pairing is
 never waited for twice. Nothing the runtime does changes a Host: it never stops a Host or its
