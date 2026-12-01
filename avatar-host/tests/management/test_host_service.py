@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -27,9 +29,10 @@ import pytest
 from management_doubles import StandIn, configured
 
 from alphaavatar.host.configs.bundles import ConfigReferenceError
-from alphaavatar.host.service.management.avatar import AvatarLoadError
 from alphaavatar.host.service.management.client import RUN_FILE, running_host
+from alphaavatar.host.service.management.components.avatar import AvatarLoadError
 from alphaavatar.host.service.management.config import ManagementConfig
+from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.service.management.service import HostRunning, HostService
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -155,19 +158,19 @@ async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http
         )
         assert status == 400 and answer["error"]["code"] == "invalid_request"
     # A refused address leaves the code as it was.
-    assert channels.service.devices.pairing()["code"]["state"] == "active"
+    assert channels.service.pairing.view(OWNER)["code"]["state"] == "active"
 
 
 async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
     paths, owned_addresses, socket_root, monkeypatch
 ):
-    from alphaavatar.host.service.management import invitation
+    from alphaavatar.host.service.management.access import invitation
 
     monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
     service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
     async with serving(service, owned_addresses):
         owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
-        code, made = await service.devices.new_code()
+        code, made = await service.pairing.new_code(OWNER)
         invited = service.invite(code, made.to_dict()["expires_at"], None)
         port = service.listen.rsplit(":", 1)[1]
         assert invited["invitation_url"] == f"https://192.168.1.20:{port}"
@@ -182,7 +185,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
 ):
     import socket
 
-    from alphaavatar.host.service.management import invitation
+    from alphaavatar.host.service.management.access import invitation
 
     asked = []
 
@@ -194,7 +197,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
     service = HostService(paths, ManagementConfig(bind="::", port=0), environ={})
     async with serving(service, owned_addresses):
         port = service.listen.rsplit(":", 1)[1]
-        code, made = await service.devices.new_code()
+        code, made = await service.pairing.new_code(OWNER)
         invited = service.invite(code, made.to_dict()["expires_at"], None)
         assert invited["invitation_url"] == f"https://[2001:db8::5]:{port}"
         assert asked == [socket.AF_INET6]
@@ -207,7 +210,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
 
 async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(channels):
     status, code = await channels.call("local", "POST", "/v1/pairing/codes")
-    assert status == 201 and code["host_fingerprint"] == channels.service.devices.host_fingerprint
+    assert status == 201 and code["host_fingerprint"] == channels.service.fingerprint
     asked = {"code": code["code"], "device_name": "Phone", "device_key": KEY, "scopes": ["manage"]}
     status, request = await channels.call("network", "POST", "/v1/pairing/requests", body=asked)
     assert status == 201 and request["state"] == "pending"
@@ -250,7 +253,7 @@ async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
     assert status == 409 and refused["error"]["code"] == "avatar_not_running"
     assert (await channels.call("local", "GET", "/v1/operations/unknown"))[0] == 404
 
-    from alphaavatar.host.service.management import home
+    from alphaavatar.host.service.management.components.configuration import files as home
 
     broken = channels.service.paths.configs.bundles_dir / "broken.yaml"
     broken.write_text("private_key: |-\n  synthetic-secret\nbroken: [\n")
@@ -305,7 +308,7 @@ async def test_a_host_start_began_ends_with_its_avatar_and_answers_starts_code(p
     running = asyncio.create_task(service.run(("demo", [])))
     while service.avatar.run is None or service.avatar.run.state != "running":
         await asyncio.sleep(0.01)
-    service.avatar.stop()  # As a device would: the Avatar stops, and this Host with it.
+    service.avatar.stop(OWNER)  # As a device would: the Avatar stops, and this Host with it.
     assert await asyncio.wait_for(running, 10) == 0
     assert running_host(paths) is None
 
@@ -330,7 +333,7 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
 ):
     import ssl
 
-    from alphaavatar.host.service.management.tls import spki_pin
+    from alphaavatar.host.service.management.security.tls import spki_pin
 
     service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
     async with serving(service, owned_addresses):
@@ -450,7 +453,7 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
             await asyncio.sleep(0.01)
         assert every.listen.startswith("https://0.0.0.0:")
         assert every.identity()["url"] is None  # No client reaches 0.0.0.0: unknown
-        code, _ = await every.devices.new_code()
+        code, _ = await every.pairing.new_code(OWNER)
         assert code
     finally:
         every.request_stop()
@@ -460,7 +463,7 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
 async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
     paths, tmp_path, monkeypatch
 ):
-    from alphaavatar.host.service.management import commands, home
+    from alphaavatar.host.service.management.components.configuration import commands, files as home
 
     home.create_bundle(paths, "demo", "demo")
     profile = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
@@ -473,13 +476,56 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
 
     monkeypatch.setattr(commands, "check_configuration", checked)
     service = host(paths)
-    operation = await service.operations.settled(service.check_config(str(file), []))
+    operation = await service.operations.settled(service.configuration.check(OWNER, str(file), []))
     assert operation.result["files_changed"] is True and operation.result["files"] is None
 
     async def unchanged(target, overrides, **_):
         return {"exit_code": 0, "check": {"valid": True}}
 
     monkeypatch.setattr(commands, "check_configuration", unchanged)
-    operation = await service.operations.settled(service.check_config(str(file), []))
+    operation = await service.operations.settled(service.configuration.check(OWNER, str(file), []))
     assert operation.result["files_changed"] is False
     assert set(operation.result["files"]) == {str(file), "profiles/demo/plugins/foundation/voice"}
+
+
+async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_its_process(
+    paths, tmp_path, owned_addresses, socket_root, monkeypatch
+):
+    from alphaavatar.host.service.management.components.configuration import commands
+
+    # A check whose child process runs until stopped, writing its PID first.
+    pid_file = tmp_path / "child.pid"
+    script = (
+        f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
+    )
+
+    async def checked(target, overrides, *, environ, scrub, progress):
+        finished = await commands.run_command(
+            [sys.executable, "-c", script], environ=environ, scrub=scrub, progress=progress, grace=5
+        )
+        return {"exit_code": finished.code, "check": {}}
+
+    monkeypatch.setattr(commands, "check_configuration", checked)
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        try:
+            status, _ = await reached.call("local", "POST", "/v1/configs/check", body={})
+            assert status == 202
+            for _ in range(200):
+                if pid_file.exists() and pid_file.read_text():
+                    break
+                await asyncio.sleep(0.05)
+            pid = int(pid_file.read_text())
+
+            # The management API answers while the check's process runs.
+            began = time.monotonic()
+            status, answered = await reached.call("local", "GET", "/v1/host/status")
+            assert status == 200 and time.monotonic() - began < 1.0
+            assert [operation["kind"] for operation in answered["operations"]] == ["config.check"]
+        finally:
+            await reached.close()
+
+    # The Host stopped: the process its check ran is gone, reaped.
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

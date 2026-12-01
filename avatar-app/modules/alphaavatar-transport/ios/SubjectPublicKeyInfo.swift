@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// A certificate's SPKI pin: the SHA-256 of its DER SubjectPublicKeyInfo, base64url without
-/// padding, as the Host computes it (avatar-host management/tls.py `spki_pin`). The same key
+/// padding, as the Host computes it (avatar-host management/security/tls.py `spki_pin`). The same key
 /// in a renewed certificate gives the same pin; another key gives another.
 enum SubjectPublicKeyInfo {
   /// One DER element: its tag, where it starts, where its contents start, and where it ends.

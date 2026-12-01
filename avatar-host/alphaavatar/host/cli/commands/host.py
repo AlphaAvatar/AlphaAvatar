@@ -264,12 +264,9 @@ def serve(bind: str | None, port: int | None) -> int:
     from alphaavatar.host.log.runtime import HostLog
     from alphaavatar.host.service.application.signals import shutdown_signals
     from alphaavatar.host.service.management.client import running_host
-    from alphaavatar.host.service.management.operations import ManagementError
-    from alphaavatar.host.service.management.service import (
-        HostRunning,
-        HostService,
-        management_config,
-    )
+    from alphaavatar.host.service.management.config import management_config
+    from alphaavatar.host.service.management.errors import ManagementError
+    from alphaavatar.host.service.management.service import HostRunning, HostService
 
     environ = dict(os.environ)  # Before the .env file and any credentials fill it.
     paths = _home()
@@ -417,7 +414,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
         _refused(report, code)
         return 1
 
-    from alphaavatar.host.service.management.tls import pin_for_people
+    from alphaavatar.host.service.management.security.tls import pin_for_people
 
     pin = code.get("tls_spki")
     facts = {

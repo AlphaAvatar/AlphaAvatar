@@ -25,8 +25,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from alphaavatar.host.service.management.config import ManagementConfig, TLSConfig
-from alphaavatar.host.service.management.operations import ManagementError
-from alphaavatar.host.service.management.tls import (
+from alphaavatar.host.service.management.errors import ManagementError
+from alphaavatar.host.service.management.security.tls import (
     RENEW_BEFORE,
     VALID,
     configured_certificate,

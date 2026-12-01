@@ -24,7 +24,7 @@ invalid.
         key: /path/to/host.key
       origins: []          # Web App origins a browser may call the API from
 
-Off loopback without ``tls``, the Host serves a certificate of its own (``tls.py``), which
+Off loopback without ``tls``, the Host serves a certificate of its own (``security/tls.py``), which
 devices trust by its public key. The Host's own user reaches it through a local socket
 regardless; the network listener answers paired devices, and anyone only who the Host is and
 how to pair.
@@ -33,8 +33,14 @@ how to pair.
 from __future__ import annotations
 
 import ipaddress
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .errors import ManagementError
+
+if TYPE_CHECKING:
+    from alphaavatar.host.workspace import ApplicationPaths
 
 
 class TLSConfig(BaseModel):
@@ -76,3 +82,29 @@ class ManagementConfig(BaseModel):
         Device tokens and credentials cross that network, never in the clear; a TLS proxy in
         front keeps the bind on loopback."""
         return not self.loopback and self.tls is None
+
+
+def management_config(paths: ApplicationPaths, **changes: Any) -> ManagementConfig:
+    """The ``management`` settings of the home, with ``changes`` (such as the CLI's ``bind``
+    and ``port``) over them."""
+    from pydantic import ValidationError
+
+    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
+
+    try:
+        settings = read_settings(paths).get("management") or {}
+    except ConfigReferenceError as error:
+        raise ManagementError("invalid_settings", str(error)) from None
+    if not isinstance(settings, dict):
+        raise ManagementError("invalid_settings", "management in the settings is a mapping")
+
+    try:
+        return ManagementConfig.model_validate(
+            settings | {k: v for k, v in changes.items() if v is not None}
+        )
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(map(str, item['loc'])) or 'management'}: {item['msg']}"
+            for item in error.errors()
+        )
+        raise ManagementError("invalid_settings", f"management settings: {problems}") from None

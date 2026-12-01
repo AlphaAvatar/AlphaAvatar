@@ -108,6 +108,111 @@ and provider traces have separate retention. Review all logs for personal data b
 These logs preserve source stream identities and sequence numbers; they are not lossless
 records or a globally ordered replay log. Do not log raw media or credentials.
 
+## Start-up flow
+
+The order from a prepared configuration to an Avatar in a session:
+
+```mermaid
+flowchart TD
+    subgraph prepare["Prepare"]
+        setup["alphaavatar setup<br/>Linux package: installs what the bundle needs, checks it, makes it the default"]
+        init["alphaavatar config init<br/>Creates a bundle and its profiles, installs nothing"]
+        check["alphaavatar config check or doctor<br/>Optional: the same validation, nothing started"]
+    end
+
+    prepare --> dev["alphaavatar dev"]
+    prepare --> start["alphaavatar start"]
+    prepare --> hoststart["alphaavatar host start<br/>The management service alone"]
+
+    start -- A Host already runs --> socket["Asks it to start, over the local socket"]
+    start -- No Host runs --> own["Runs a Host and its management service in this process"]
+    hoststart --> app["A paired App asks to start, over the network"]
+    socket --> avatar["The management service's Avatar component<br/>One run at a time"]
+    own --> avatar
+    app --> avatar
+
+    avatar --> load
+    dev -- Without the management service --> load
+
+    subgraph load["Load the configuration"]
+        env["Environment, .env, credentials setup stored"] --> select["Choose the configuration: a file, a bundle or the default bundle"]
+        select --> parse["Read the host section and the Avatar configuration<br/>Validate host.rtc"]
+        parse --> plugins["Validate plugin settings"] --> caps["Check the installed capabilities"]
+        caps --> paths["Prepare the application home and the Avatar workspace"]
+    end
+
+    load --> host["Construct AvatarHost<br/>Its session backend from host.rtc"]
+    host --> serve["Health → shared inference → the session backend serves"]
+```
+
+- Starts from `start` and from the App both run through the management service's Avatar component; its progress is `loading`, `starting`, `starting inference`, `starting session`, `running`. `dev` does not use the management service.
+- A failed start names the stage that failed; the steps above, in order, are `load environment`, `select application configuration`, `load application configuration`, `validate plugin settings`, `check the installed capabilities`, `prepare application paths`, `construct Host`, `run Host`.
+
+### Choosing the RTC backend and joining a session
+
+```mermaid
+flowchart TD
+    rtc["host.rtc.backend<br/>livekit is the only one so far"] --> creds["Read LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET"]
+    creds --> mode{"host.rtc.init_config.connection_mode"}
+    mode -- "dispatch (default)" --> register["Register as avatar.name<br/>Keep accepting matching explicit dispatches"]
+    register --> job["Each assignment reserves an execution<br/>The assignment supplies the room"]
+    mode -- direct --> room["Join the room room_name names<br/>Run that one execution"]
+    job --> child
+    room --> child
+
+    subgraph child["Execution child process: one per session"]
+        connect["Connect and join the room"] --> type["Read session_type from the participant's metadata"]
+        type --> assemble["Assemble SessionRuntime, AvatarRuntime and AvatarEngine<br/>Use the shared inference over its socket"]
+        assemble --> attach["Create the input and output adapters for the session type"]
+        attach --> order["Start in order: output → Engine → input"]
+    end
+
+    child -- "direct: after the execution" --> ended["This Avatar run ends"]
+```
+
+- In dispatch mode the Host stays registered and runs up to `host.processes.capacity` executions at once (5 by default); it stays available after a session ends.
+- `host.rtc` is validated when the configuration loads; LiveKit's credentials are read as AvatarHost is constructed, and a missing one fails at `construct Host`.
+- `session_type` chooses input and output: `chat` and `agent` send and receive no audio, `audio` both, `video` (the default) adds video input.
+- Each session is assembled in its own execution child; the Host owns the shared inference, and the child only connects to it.
+
+## Host and RTC connections
+
+Each arrow points away from the side that opens the connection:
+
+```mermaid
+flowchart TD
+    subgraph device["The user's devices"]
+        manager["App or CLI"]
+        client["Interaction client<br/>such as a browser frontend"]
+    end
+
+    subgraph hostproc["Host process"]
+        mgmt["Management service"]
+        subgraph run["Avatar run"]
+            backend["Session backend"]
+            inference["Shared inference"]
+        end
+    end
+
+    child["Execution child process, one per session<br/>Room connection and input/output adapters"]
+    trusted["Trusted backend<br/>Issues room tokens, sends the dispatch"]
+    livekit["LiveKit server"]
+
+    manager -- "Host connection: local socket, or network with a paired device's token" --> mgmt
+    mgmt -- "Start, stop" --> run
+    backend -- "Control connection: WebSocket /agent, registers avatar.name" --> livekit
+    backend -- "One per assignment" --> child
+    child -- "socket" --> inference
+    child -- "RTC connection: joins the room as an agent" --> livekit
+    client -- "Asks for a room token" --> trusted
+    trusted -- "Dispatches avatar.name to the room" --> livekit
+    client -- "RTC connection: joins the same room with its token" --> livekit
+```
+
+- **Direction:** a Host connection goes from a device to the management service: the local socket, or the network listener (`127.0.0.1:8091` by default, TLS beyond loopback). On the RTC side, the Host opens both its control connection and its room connections to LiveKit, as the client does; the Host listens on no port for RTC.
+- **Independent:** a Host connection carries no media, and an RTC connection does not pass through the management service. A paired device's token serves the management API alone; an RTC participant's identity comes from its room token, and the two are not linked so far. The management API issues no room tokens and has no way to join a session. `dev` has no management service, only the RTC side.
+- **Lifecycle:** dropping a Host connection leaves the Avatar and its sessions running; stopping the Avatar over a Host connection ends its executions and sessions, and the Host keeps running. A client dropping its RTC connection releases that session's adapters; Host policy decides when its execution ends, and the room is not deleted. When the control connection is lost, the affected jobs end first, then the Host registers again, without replaying model or tool work.
+
 ## Runtime boundaries
 
 Host starts outputs before Engine and inputs. Detaching a session releases its adapters;

@@ -1,0 +1,222 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The application home's configuration and stored credentials as the management service
+offers them: listed, read, written and checked, every file read or written off the event loop
+(``files``); ``config check`` and Doctor as operations, each in a child process of its own
+(``commands``). Each entry point checks its caller against the policy first.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+from functools import partial
+from typing import TYPE_CHECKING, Any
+
+from ...errors import ManagementError
+from ...security.access import permit
+from ...security.enums import Action
+from . import commands, files
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
+    from ...security.schemas import Principal
+    from ..operations import Operations, Progress
+    from ..operations.schemas import Operation
+
+
+class ConfigurationService:
+    """The configuration and credentials of one application home, and its checks."""
+
+    def __init__(
+        self, paths: ApplicationPaths, operations: Operations, *, environ: Mapping[str, str]
+    ) -> None:
+        # The home, the operations checks run as, and the environment the Host began with (what
+        # a child process starts from, and which credentials it already names).
+        self._paths, self._operations = paths, operations
+        self._environ = environ
+
+    async def scrubber(self) -> Callable[[str], str]:
+        """What masks the credentials this Host knows of now, read off the event loop."""
+        return await asyncio.to_thread(partial(files.scrubber, self._paths, self._environ))
+
+    """Checks"""
+
+    async def _snapshotted(
+        self, target: str | None, overrides: Sequence[str], run: Callable[[], Any]
+    ) -> dict[str, Any]:
+        """What ``run`` (a command that loads the configuration in a process of its own)
+        returns, with the revision of each file it read: as they were before it ran, and
+        after; unknown (``files`` null, ``files_changed``) when they changed meanwhile, as the
+        command may have read either."""
+        before = await asyncio.to_thread(files.snapshot, self._paths, target, overrides)
+
+        async def read() -> dict[str, Any]:
+            after = await asyncio.to_thread(files.snapshot, self._paths, target, overrides)
+            return {"files": before if after == before else None, "files_changed": after != before}
+
+        try:
+            result = await run()
+        except ManagementError as error:
+            if isinstance(error.result, dict) and "report" in error.result:
+                error.result = error.result | await read()  # A canceled Doctor's report
+            raise
+        return result | await read()
+
+    async def _checked(
+        self, target: str | None, overrides: Sequence[str], progress: Progress
+    ) -> dict[str, Any]:
+        scrub = await self.scrubber()
+        check = partial(
+            commands.check_configuration,
+            target,
+            overrides,
+            environ=self._environ,
+            scrub=scrub,
+            progress=progress,
+        )
+        return await self._snapshotted(target, overrides, check)
+
+    async def _diagnosed(
+        self, target: str | None, overrides: Sequence[str], progress: Progress, **options: Any
+    ) -> dict[str, Any]:
+        scrub = await self.scrubber()
+        diagnose = partial(
+            commands.diagnose,
+            target,
+            overrides,
+            environ=self._environ,
+            scrub=scrub,
+            progress=progress,
+            **options,
+        )
+        return await self._snapshotted(target, overrides, diagnose)
+
+    """Configurations"""
+
+    async def listed(self, principal: Principal) -> dict[str, Any]:
+        """The bundles and profiles of the home, and its default bundle."""
+        permit(principal, Action.CONFIGS_READ)
+        return await asyncio.to_thread(files.list_configs, self._paths)
+
+    async def read(self, principal: Principal, kind: str, name: str) -> dict[str, Any]:
+        """A configuration file as it is written, the credentials it holds masked."""
+        permit(principal, Action.CONFIGS_READ)
+        known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
+        return await asyncio.to_thread(files.read_config, self._paths, kind, name, known)
+
+    async def write(
+        self, principal: Principal, kind: str, name: str, text: str, base: str | None
+    ) -> dict[str, Any]:
+        """Save a configuration file over the revision ``base`` (None: a new file)."""
+        permit(principal, Action.CONFIGS_WRITE)
+        write = files.write_config
+        return await asyncio.to_thread(write, self._paths, kind, name, text, base)
+
+    async def create_bundle(
+        self, principal: Principal, name: str, avatar_id: str
+    ) -> dict[str, Any]:
+        permit(principal, Action.CONFIGS_WRITE)
+        create = files.create_bundle
+        return await asyncio.to_thread(create, self._paths, name, avatar_id)
+
+    async def set_default(self, principal: Principal, name: str) -> dict[str, str]:
+        permit(principal, Action.CONFIGS_WRITE)
+        return await asyncio.to_thread(files.set_default, self._paths, name)
+
+    def check(
+        self,
+        principal: Principal,
+        target: str | None,
+        overrides: Sequence[str],
+        *,
+        key: str | None = None,
+    ) -> Operation:
+        """``config check`` of a configuration, as an operation: its answer is the result."""
+        permit(principal, Action.CONFIGS_CHECK)
+        work = partial(self._checked, target, list(overrides))
+        request = {"target": target, "override_keys": [o.partition("=")[0] for o in overrides]}
+        return self._operations.start("config.check", work, target=request, key=key)
+
+    """Credentials"""
+
+    async def credentials(self, principal: Principal) -> dict[str, Any]:
+        """The credentials the home knows of: names and where each comes from, no values."""
+        permit(principal, Action.CREDENTIALS_READ)
+        found = files.credentials
+        return await asyncio.to_thread(found, self._paths, self._environ)
+
+    async def update_credentials(
+        self, principal: Principal, values: Mapping[str, str], remove: Sequence[str]
+    ) -> dict[str, Any]:
+        """Store ``values`` and remove ``remove``; the credentials as they are then."""
+        permit(principal, Action.CREDENTIALS_WRITE)
+        update = files.update_credentials
+        await asyncio.to_thread(update, self._paths, values, remove)
+        found = files.credentials
+        return await asyncio.to_thread(found, self._paths, self._environ)
+
+    """Doctor"""
+
+    async def doctor_checks(self, principal: Principal) -> list[dict[str, Any]]:
+        """The checks Doctor runs."""
+        permit(principal, Action.DOCTOR_READ)
+
+        def listed() -> list[dict[str, Any]]:
+            from alphaavatar.host.tools.doctor import CHECKS
+
+            return [asdict(spec) for spec in CHECKS]
+
+        return await asyncio.to_thread(listed)
+
+    def diagnose(
+        self,
+        principal: Principal,
+        target: str | None,
+        overrides: Sequence[str],
+        *,
+        metrics: bool,
+        rounds: int,
+        authorize: bool,
+        key: str | None = None,
+    ) -> Operation:
+        """Doctor on a configuration, as an operation whose result is its report; one at a
+        time, as each starts a runtime of its own."""
+        permit(principal, Action.DOCTOR_RUN)
+        if key is not None and (known := self._operations.keyed("doctor", key)):
+            return known
+        if (running := self._operations.running("doctor")) is not None:
+            raise ManagementError(
+                "operation_in_progress", "Doctor is running", result={"operation": running.id}
+            )
+
+        work = partial(
+            self._diagnosed,
+            target,
+            list(overrides),
+            metrics=metrics,
+            rounds=rounds,
+            authorize=authorize,
+        )
+        request = {
+            "target": target,
+            "override_keys": [o.partition("=")[0] for o in overrides],
+            "metrics": metrics,
+            "rounds": rounds,
+            "authorize": authorize,
+        }
+        return self._operations.start("doctor", work, target=request, key=key)

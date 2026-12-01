@@ -20,8 +20,8 @@ import asyncio
 from types import SimpleNamespace
 
 from alphaavatar.host.configs.schemas import ConfigSource
-from alphaavatar.host.service.management.home import revision
-from alphaavatar.host.service.management.schemas import LoadedAvatar
+from alphaavatar.host.service.management.components.avatar.schemas import LoadedAvatar
+from alphaavatar.host.service.management.components.configuration.files import revision
 from alphaavatar.host.workspace import ApplicationPaths
 
 

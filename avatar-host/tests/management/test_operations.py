@@ -21,9 +21,11 @@ import sys
 
 import pytest
 
-from alphaavatar.host.service.management.commands import run_command
-from alphaavatar.host.service.management.enums import OperationState
-from alphaavatar.host.service.management.operations import ManagementError, Operations
+from alphaavatar.host.service.management.components.configuration.commands import run_command
+from alphaavatar.host.service.management.components.operations import Operations
+from alphaavatar.host.service.management.components.operations.enums import OperationState
+from alphaavatar.host.service.management.errors import ManagementError
+from alphaavatar.host.service.management.security.access import OWNER
 
 
 async def test_an_operation_succeeds_fails_or_is_canceled_and_says_which():
@@ -68,7 +70,7 @@ async def test_cancel_is_requested_until_the_work_settles_and_keeps_what_it_retu
 
     operation = operations.start("slow", slow)
     await asyncio.sleep(0)
-    operations.cancel(operation.id)
+    operations.cancel(OWNER, operation.id)
     assert operation.state == OperationState.CANCEL_REQUESTED and not operation.terminal
     released.set()
     await operations.settled(operation)
@@ -76,7 +78,7 @@ async def test_cancel_is_requested_until_the_work_settles_and_keeps_what_it_retu
     assert operation.result == {"kept": 1}
     assert operation.error == {"code": "canceled", "message": "canceled on request"}
     with pytest.raises(ManagementError, match="already canceled"):
-        operations.cancel(operation.id)
+        operations.cancel(OWNER, operation.id)
 
 
 async def test_closing_cancels_what_runs_as_the_host_stopping():
@@ -179,7 +181,7 @@ async def test_a_canceled_command_is_reaped_even_when_canceled_again_while_it_st
     while not marker.exists() or not marker.read_text():
         await asyncio.sleep(0.05)
     pid = int(marker.read_text())
-    operations.cancel(operation.id)
+    operations.cancel(OWNER, operation.id)
     await asyncio.sleep(0.2)  # Its SIGINT sent; it is still stopping
     await operations.aclose()  # The second cancellation
 

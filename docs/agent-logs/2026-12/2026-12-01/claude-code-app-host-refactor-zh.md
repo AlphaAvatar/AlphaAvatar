@@ -2,9 +2,10 @@
 
 - **范围：** App／Host 联合重构：计划，以及按批次（R1–R6）的实施。它起于 avatar-app 第一批第 5 步的 review，在第一批第 6 步之前进行；每个批次 review 通过后再进入下一批，各批次接着记录在本日志中。
 - **现行入口：**
-  - 计划：§31.2 是现行版本，取代 §30.3、§30.4 中的对应内容；§31.2.1 第 4 项中的那句结论由 §32.3 收窄；分批表在 §30.3.8；
+  - 计划：§31.2 是现行版本，取代 §30.3、§30.4 中的对应内容；§31.2.1 第 4 项中的那句结论由 §32.3 收窄；§30.3.4 的 Host 目录由 §39.2 取代；分批表在 §30.3.8；
   - R1（App 目录调整）：§31.3，review 修复 §32、§33，收尾 §34.1；
-  - R2（应用运行时，原生请求与会话的所有权）：§34，其中 Swift 检查 §34.4、Mac／iPhone 验证步骤 §34.7；R2 开始时的约束 §32.4；review 修复 §35–§38。
+  - R2（应用运行时，原生请求与会话的所有权）：§34，其中 Swift 检查 §34.4、Mac／iPhone 验证步骤 §34.7；R2 开始时的约束 §32.4；review 修复 §35–§38；收尾 §39.1；
+  - R3（Host 管理分层）：§39。
 - **各轮：**
   - §30：第十四轮。第 5 步 review 的四处修复，联合重构计划第一版，异地接入方案细化；
   - §31：第十五轮。配对目标的 P1 修复，计划修订，R1；
@@ -14,8 +15,9 @@
   - §35：第十九轮。R2 review 的两处 P2；
   - §36：第二十轮。"保存结果未知"被误判为"令牌丢失"；
   - §37：第二十一轮。未知结果被后续尝试覆盖，以及迟到的恢复收尾；
-  - §38：第二十二轮。取消时，已排队的 Host 选择仍会写入。
-- **下一批：** R3（Host 管理分层），review 通过后开始，接着记录在本日志。
+  - §38：第二十二轮。取消时，已排队的 Host 选择仍会写入；
+  - §39：第二十三轮。R2 收尾与 R3（Host 管理分层）。
+- **下一批：** R4（线上模型、导出与协议修订），R3 review 通过、CI 全绿后开始，接着记录在本日志。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -186,6 +188,8 @@ Host 的 Python 源码本轮没有改动。
 
 #### 30.3.4 Host 管理分层
 
+> 目录由 §39.2 取代：`domain/` 改为 `components/`，内部按功能分子目录。本节其余内容保留原样；其中属于 R4–R6 的文件（`identity.py`、`limits.py`、`relay.py`、`schemas/protocol.py`）在对应批次再建。
+
 目录：`avatar-host/alphaavatar/host/service/management/`。
 
 | 层 | 内容 | 不做的事 |
@@ -313,7 +317,7 @@ alphaavatar://pair?v=2&ik=<身份公钥>&code&expires&r=<路线1>[&r=<路线2>][
 | --- | --- | --- | --- |
 | R1 | App 目录调整与 `theme/` 提取，导入规则，同步 AGENTS 两份文件 | 无 | 全部现有测试；ESLint 层次规则；Web 构建 |
 | R2 | App 运行时与作用域；原生请求 ID 和 URLSession 归所有者；`close(owner)`；热重载回收 | 无（App 与原生模块之间） | 启动、停止、重复启停不留下计时器、订阅和请求；两个包装实例互不取消；停止时不发出修改 |
-| R3 | Host 管理分层（`domain`／`security`／`api`／`access`），行为不变 | 无 | Host 全部测试；App 集成测试 |
+| R3 | Host 管理分层（`components`／`security`／`api`／`access`，见 §39；原计划的 `domain` 已改名），行为不变 | 无 | Host 全部测试；App 集成测试 |
 | R4 | 线上模型、导出、TS 生成器、协议修订；`/hello`、`/api/`、426；App 的升级提示；版本同步覆盖 podspec 与构建标识 | **有**，App 与 Host 同批 | 生成检查；各种版本组合的提示；真实 Host 集成测试 |
 | R5 | Host 身份密钥与 Host 文档；配对 v2（客户端请求 ID、设备自生成凭据、确认、撤销自己）；邀请 v2；注册表按身份组织；删除单次交付与按地址绑定的旧路径 | **有** | 应答丢失、重复提交、重启、Host 重启、取消各阶段；身份不符的目标收不到任何秘密；TLS 换密钥自动跟随；变异检查 |
 | R6 | 多路线：快速探测、回退、网络切换（§30.4.4）；先支持局域网与手动路线，为中继预留 | 无（用 R5 的路线字段） | 局域网不可达时不等完整超时；修改请求只走一条路线 |
@@ -1230,3 +1234,193 @@ Host 的 Python 源码本轮没有改动。
 
 - **未改动：** 本轮没有改已发布的文档、Swift 和 Host 的 Python 源码。
 - **下一步：** review 通过、CI 全绿后进入 R3（Host 管理分层），接着记录在本日志中。
+
+
+## 39. 第二十三轮：R2 收尾与 R3（Host 管理分层）（2026-12-01）
+
+- **基线：** `44841628`，与远端 `dev/v0.7.0` 相同，开始时工作区干净；该提交的 Quality（运行 46641400962）成功。
+- **约束：** 改动留在工作区，没有暂存、提交、推送或部署；没有修改开发机的网络入口；没有进入 R4 和第 6 步。
+- **范围：** 只做 Host 管理分层。API、CLI、配对、权限、错误、配置和凭据的语义不变。内部接口直接修改，调用方一并迁移，旧模块删除，不保留旧路径的兼容入口。
+
+### 39.1 R2 收尾
+
+- R2（§34）及其各轮修复（§35–§38）已通过 review，`44841628` 的 CI 全绿。
+- 真实浏览器、Xcode、iPhone 仍**未验证**，验证步骤见 §34.7。Linux 上的 Swift 检查（§34.4）不能算作 iOS 验证。
+
+### 39.2 最终目录（取代 §30.3.4 的目录）
+
+根目录为 `avatar-host/alphaavatar/host/service/management/`：
+
+| 位置 | 内容 |
+| --- | --- |
+| `service.py` | `HostService`：组装各组件；持有家目录锁和运行文件，负责监听器的启停；Host 的身份、状态和停止 |
+| `config.py` | `ManagementConfig`、`TLSConfig`，以及读取它们的 `management_config`（原在 `service.py`） |
+| `errors.py` | `ManagementError`（原在 `operations.py`），各层共用 |
+| `timestamps.py` | `stamp`：时间转为 ISO 8601（原在 `schemas/operation.py`），各层共用 |
+| `client.py` | 本机 CLI 客户端（未改） |
+| `components/operations/` | `Operations`：长操作的执行、进度、取消和结果；另有 `enums/`、`schemas/` |
+| `components/avatar/` | `service.py`：`AvatarService`，Avatar 的启停、运行状态和生命周期；`loading.py`：加载配置（`load_avatar`、`AvatarLoadError`）；另有 `enums/`、`schemas/` |
+| `components/configuration/` | `service.py`：`ConfigurationService`，负责配置文件、凭据、配置检查和 Doctor；`files.py`（原 `home.py`）；`commands.py`：运行子进程命令；另有 `schemas/` |
+| `components/devices/` | `Devices`：已授权的设备、令牌哈希的存储和撤销；另有 `schemas/` |
+| `components/pairing/` | `Pairing`：配对码、配对请求、批准和拒绝；另有 `enums/`、`schemas/` |
+| `security/` | `access.py`：主体、权限策略、认证 `authenticate`、授权 `permit`；`tls.py`（原在根目录）；另有 `enums/`、`schemas/` |
+| `api/` | `routes.py`：`ManagementAPI`，包括路由表和处理函数；`middleware.py`：错误映射、CORS，以及认证与授权的守卫；`parsing.py`：请求解析；`responses.py`：应答和错误码映射 |
+| `access/` | `listeners.py`：本机 socket 和 TCP/TLS 监听器；`invitation.py`：局域网地址发现和邀请生成（原在根目录） |
+
+**删除：**
+
+- 模块：`avatar.py`、`commands.py`、`devices.py`、`home.py`、`invitation.py`、`operations.py`、`server.py`、`tls.py`；
+- 根目录的 `enums/`、`schemas/`。
+
+这些内容已按上表迁入各自的组件。
+
+**拆分 `devices.py`：** 原来一个类既管设备存储，也管配对。现在两者分开：
+
+- 设备组件只管已授权的设备和它们的存储；
+- 配对组件管配对码和请求；批准时通过 `Devices.admit(…, confirm=…)` 写入设备。
+
+**不预建：**
+
+- 不预建空目录或占位实现。§30.3.4 中属于后续批次的文件本轮都没有建立：`security/identity.py`、`security/limits.py`、`access/relay.py`、`schemas/protocol.py`（分属 R4、R5、R6）。
+- 地址发现和邀请生成留在 `access/invitation.py`，R6 加入路线时再决定是否拆分。
+
+**命名：** 每个组件的 `schemas/`、`enums/` 放在组件内部；只有多个层都用到的内容（`errors.py`、`timestamps.py`、`config.py`）放在根目录。配置文件的命名沿用现行规则：管理服务的配置模型仍在根目录的 `config.py`。
+
+### 39.3 依赖方向
+
+| 层 | 依赖 | 不依赖 |
+| --- | --- | --- |
+| `service.py` | 所有层，用于组装 | — |
+| `api/` | `components`（经 `HostService` 上的组件属性调用）、`security`、`access.invitation.checked_url`（校验请求中的地址） | 对 `service.py` 只有类型检查时的引用 |
+| `access/` | `security.enums`、`config`、`errors`，以及仅用于类型的 `security.tls` | `components`、`api`、`service` |
+| `components/*` | `security`、`errors`、`timestamps`；组件之间无环：`avatar` → `configuration`、`operations`，`configuration` → `operations`，`pairing` → `devices` | aiohttp、HTTP 类型、`api`、`access`、`service` |
+| `security/` | `errors`（`tls` 另有对 `config` 的类型引用） | `components`、`api`、`access`、`service` |
+
+- 跨层不使用其他层或组件的私有名称。
+- 以上几条由 `tests/management/test_layers.py` 在源码的导入上检查。
+
+### 39.4 认证与授权
+
+| 方面 | 做法 |
+| --- | --- |
+| 策略集中 | `security/access.py` 的 `POLICY` 写明每个 `Action` 需要什么：公开、仅 Host 本机用户，或某个权限范围。所有动作都在表中，由测试检查 |
+| 认证 | `authenticate(channel, Authorization, devices)` 得到 `Principal`：本机 socket 是所有者；网络上，有效的 Bearer 令牌对应它的设备；其他情况都是匿名 |
+| HTTP 入口 | 每条路由都绑定一个 `Action`，由 `api/middleware.guarded` 在处理函数读取请求之前完成认证和授权。错误的优先顺序与原来相同：先 401／403，再 400 |
+| 组件入口 | 每个对外方法的第一步都是 `permit(principal, Action.X)`，所以不经过 HTTP 的调用方（CLI 的 `run`、测试、以后的其他入口）也要满足同样的权限要求 |
+| 公开动作 | Host 身份、配对请求、配对轮询不需要主体，凭配对码和设备密钥自证 |
+| 本机启动 | `HostService.run` 以 `OWNER` 身份启动 Avatar |
+
+拒绝信息保持原样：
+
+- "This route needs a paired device"；
+- "This route needs manage"／"pair"／"owner"。
+
+### 39.5 资源所有权与生命周期
+
+| 资源 | 所有者 | 说明 |
+| --- | --- | --- |
+| 家目录锁、运行文件 | `HostService` | 与原来相同 |
+| 监听器（本机 socket、TCP/TLS） | `access.Listeners` 实现，`HostService` 启停 | 设施在 `access`，何时启停由 `service.py` 决定 |
+| 长操作的任务 | `Operations` | 取消、等待、关闭都在这里；子进程命令由 `commands.run_command` 在取消时先 SIGINT，超过宽限期再 kill，并回收进程 |
+| Avatar 运行时 | `AvatarService` | Avatar 会话、执行和推理资源仍归原来的所有者 |
+| 设备存储 | `Devices` | 写入由它自己的锁 `_writing` 串行化（批准写入与撤销互斥） |
+| 配对码与请求 | `Pairing` | 新配对码与批准、拒绝决定由它自己的锁 `_deciding` 互斥 |
+
+**锁的拆分：** 原来新配对码、批准、拒绝、撤销共用一把锁。现在拆成两把，各归各的组件：
+
+- 撤销与新配对码之间本来就没有共享状态，所以不再互斥；
+- 批准的设备写入与撤销仍然互斥。
+
+两把锁内部只有磁盘写入（放在线程中执行），没有网络等待，也不阻塞事件循环。
+
+**启动与停止：**
+
+- 启动顺序：家目录锁 → 自己的 TLS 证书 → 加载设备 → 监听器 → 运行文件。任何一步失败，都先关闭已经启动的部分，再抛出错误。
+- 停止顺序：Avatar → 长操作（包括它们的子进程）→ 再次确认 Avatar 已停止 → 删除运行文件 → 关闭监听器 → 释放锁。
+
+**生命周期边界不变：**
+
+- 管理连接断开，不会停止 Avatar；
+- Avatar 停止，不会停止 Host；
+- Host 停止时，回收它自己的任务和子进程。
+
+### 39.6 调用方迁移
+
+| 调用方 | 迁移 |
+| --- | --- |
+| `cli/commands/host.py` | `ManagementError` 改从 `errors` 导入，`management_config` 改从 `config` 导入，`pin_for_people` 改从 `security.tls` 导入 |
+| `cli/commands/run.py` | `AvatarLoadError`、`load_avatar` 改从 `components.avatar` 导入；`ManagementError`、`management_config` 同上 |
+| `cli/app.py` | 无需改动（只用 `client.HostUnavailable`） |
+| 测试 | `tests/management` 的 6 个文件和 `management_doubles.py` 改用新路径；组件方法加上主体参数（`OWNER`）；设备与配对的测试改为两个组件分别构造；`monkeypatch` 的目标改到新模块 |
+
+- 原来 `HostService` 上的 `check_config`、`describe` 等方法，改为直接调用 `service.configuration`、`service.avatar` 等组件。
+- 其他内部调用方没有引用被删除的模块（已用 `rg` 确认）。
+
+**说明：**
+
+- Doctor 和配置检查放在 `components/configuration/`：它们都通过子进程运行 CLI，并共用凭据掩码。
+- Host 的身份、状态和停止留在 `service.py`：它们只是把几个组件的结果组合起来，自身不含业务规则。
+- `ManagementAPI.routes()` 公开路由表，供测试核对"每条路由都有动作，每个动作都有路由"。
+
+### 39.7 测试
+
+**新增测试：**
+
+| 文件 | 内容 |
+| --- | --- |
+| `test_security.py`（26 项） | 策略覆盖所有动作；每个动作只对策略允许的主体开放（匿名 → 401，缺少权限范围 → 403，`HOST_STOP` 仅限所有者）；认证规则；每条路由都绑定动作，每个动作都有路由；不经过 HTTP 直接调用组件时同样被拒绝，策略允许的调用照常执行 |
+| `test_layers.py`（51 项） | 逐个源文件检查导入方向；组件不导入 aiohttp；跨层不取私有名称；组件之间无环 |
+| `test_host_service.py`（新增 1 项） | 配置检查运行一个真实的子进程期间，管理 API 在 1 秒内应答，状态中列出这项操作；Host 停止后，这个子进程已结束并被回收 |
+
+**原有回归场景全部保留：**
+
+- 空配置下可用；
+- 网络认证、本机 CLI 权限、配对与撤销；
+- 配置冲突、凭据掩码、存储失败；
+- Avatar 启停、操作取消与重复取消；
+- 长操作期间 API 仍然应答。
+
+**变异检查**（每次只做一处破坏，跑完即恢复）：
+
+| 破坏 | 失败的测试 |
+| --- | --- |
+| `AvatarService.start` 不检查权限 | `test_security` 中直接调用组件的测试 |
+| 组件在类型检查时导入 aiohttp | `test_layers`（`components/operations/operations.py`） |
+| `security` 导入组件 | `test_layers`（`security/access.py`） |
+| `operations` 反向依赖 `avatar`，形成环 | `test_layers` 的无环测试 |
+| `service.py` 取用 `access.listeners._url` | `test_layers`（`service.py`） |
+| 一条路由绑定了错误的动作 | `test_security` 的路由与动作对照 |
+| Host 停止时不关闭长操作 | 新增的子进程回收测试（子进程仍在运行） |
+
+### 39.8 验证
+
+| 类别 | 检查 | 结果 |
+| --- | --- | --- |
+| 源码检查 | 全仓库 `ruff check`、`ruff format --check` | 通过 |
+| 工作区 | `uv lock --check`、`check_workspace.py`、`version.py check` | 通过 |
+| 类型 | 对管理包运行 mypy（strict，CI 不运行） | 基线 58 个错误，现在 29 个。本轮引入的 2 处已改正；其余都是原有问题随代码搬了位置，或是缺少类型标记的导入，本轮不处理 |
+| 管理测试 | `avatar-host/tests/management` | 152 项通过（基线 74 项） |
+| Host 测试 | `avatar-host/tests` | 收集到 883 项（基线 805 项），全部通过 |
+| 全仓库 | `pytest` | 1422 项通过 |
+| 真实 Host（本机进程） | App 集成测试 | 21 项通过 |
+| 文档 | `check_docs.py`；AGENTS 两份文件有改动，在本地构建了文档站 | 101 篇文档无问题；文档站 74 项检查通过，导出检查通过 |
+| 源码检查 | `git diff --check`、改动文件的 pre-commit | 通过 |
+| 清理 | 字节码、子进程、构建用的克隆 | 无残留 |
+| 真实平台 | 真实浏览器、Xcode、iPhone | **未验证** |
+
+### 39.9 文档
+
+- AGENTS 两份文件中"管理 API、配对或 Avatar 生命周期"一行补充了分层的入口：`api/` 路由 → `components/` 业务规则，权限策略在 `security/`。
+- `docs/cli/host.md` 与 Host README 不涉及模块路径，没有改动。
+- App 有两处注释引用了 Host 的旧模块路径，已改为新路径：`src/protocol/invitation.ts` 中的 `access/invitation.py`，`SubjectPublicKeyInfo.swift` 中的 `security/tls.py`。除此之外，本轮没有改动 App、Swift 和协议。
+
+### 39.10 未验证与下一步
+
+**未验证：**
+
+- 真实浏览器、Xcode、iPhone；
+- 通过管理服务在真实 LiveKit 上启动 Avatar；
+- 从已安装的 Linux 包运行 `host start` 并与真实设备配对（Host 管理阶段遗留的两项）；
+- 本工作区对应的 CI（尚未提交）。
+
+**下一步：** R3 review 通过、CI 全绿后进入 R4（线上模型、导出、TS 生成器与协议修订），接着记录在本日志。

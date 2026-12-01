@@ -38,7 +38,10 @@ def _develop(target: str | None, overrides: Sequence[str]) -> int:
         logs = HostLog(devmode=True)
         stage = "import configuration loader"
         from alphaavatar.host.configs import format_failure
-        from alphaavatar.host.service.management.avatar import AvatarLoadError, load_avatar
+        from alphaavatar.host.service.management.components.avatar import (
+            AvatarLoadError,
+            load_avatar,
+        )
 
         describe = format_failure
         try:
@@ -104,12 +107,9 @@ def _start(target: str | None, overrides: Sequence[str]) -> int:
         from alphaavatar.host.log.runtime import HostLog
         from alphaavatar.host.service.application.signals import shutdown_signals
         from alphaavatar.host.service.management.client import HostClient
-        from alphaavatar.host.service.management.operations import ManagementError
-        from alphaavatar.host.service.management.service import (
-            HostRunning,
-            HostService,
-            management_config,
-        )
+        from alphaavatar.host.service.management.config import management_config
+        from alphaavatar.host.service.management.errors import ManagementError
+        from alphaavatar.host.service.management.service import HostRunning, HostService
 
         # The home, as loading chooses it: the .env file may name it.
         try:

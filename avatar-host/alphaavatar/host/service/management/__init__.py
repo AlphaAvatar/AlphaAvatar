@@ -12,4 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The Host management service: the Host's outermost layer, reached through its local socket by
-its own user and over the network by paired devices; see ``service``."""
+its own user and over the network by paired devices.
+
+``service`` assembles it and owns its lifecycle; ``components`` hold its business (the Avatar,
+pairing, devices, configuration, operations) without HTTP; ``security`` decides who calls and
+what each action needs; ``api`` adapts HTTP to the components; ``access`` holds the listeners and
+invitations; ``client`` is the local CLI's way in."""

@@ -1,6 +1,6 @@
 /**
- * Connection invitations, as a Host makes them (avatar-host management/invitation.py): one link
- * with what a device needs to reach the Host and ask to pair. Version 1:
+ * Connection invitations, as a Host makes them (avatar-host management/access/invitation.py):
+ * one link with what a device needs to reach the Host and ask to pair. Version 1:
  *
  *     alphaavatar://pair?v=1&url=URL&code=CODE&expires=TIME&host=HOST_ID&fp=FINGERPRINT[&spki=PIN]
  *

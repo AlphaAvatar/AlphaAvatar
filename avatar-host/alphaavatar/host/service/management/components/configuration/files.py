@@ -1,0 +1,431 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The application home's configuration and stored credentials, as the management service
+reads and writes them: the same files, names and commits as ``config init`` and setup.
+
+A configuration file is shown as it is written, with a ``revision`` (the SHA-256 of its bytes)
+that a save must name: a file someone changed meanwhile is never overwritten. Saving checks only
+that the text is a YAML mapping; whether the configuration is valid is ``config check``'s
+answer, and whether it runs is the Avatar's. Credentials are never returned: a name, where its
+value would come from, and when the stored ones last changed. Every function here does file
+I/O and runs off the event loop.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import re
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from alphaavatar.core.log.records import Redactor
+from alphaavatar.host.configs.bundles import (
+    NAME,
+    PROFILE,
+    ConfigReferenceError,
+    bundle_path,
+    check_bundle_name,
+    check_inside,
+    profile_path,
+    read_settings,
+)
+
+from ...errors import ManagementError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
+KINDS = ("bundles", "profiles")
+MAX_TEXT = 256 * 1024  # A configuration file's bytes, far above any real one
+MASK = "[redacted]"
+# Held while the process environment is replaced and filled for an Avatar's start, and while it
+# is read whole: a thread iterating it as another changes it would fail.
+ENVIRONMENT = threading.Lock()
+# The variables whose values count as secrets, beside the credentials named as such.
+_SECRET_NAME = re.compile(r"(?i)key|secret|token|passw|credential")
+
+
+def _directory(paths: ApplicationPaths, kind: str) -> Path:
+    return paths.configs.bundles_dir if kind == "bundles" else paths.configs.profiles_dir
+
+
+def _path(paths: ApplicationPaths, kind: str, name: str) -> Path:
+    """The file a configuration's kind and name select, refused outside its directory."""
+    if kind not in KINDS:
+        raise ManagementError("not_found", f"No configuration kind {kind!r}")
+
+    try:
+        if kind == "bundles":
+            path = bundle_path(paths, check_bundle_name(name))
+        elif PROFILE.fullmatch(name):
+            path = profile_path(paths, name)
+        else:
+            raise ConfigReferenceError(f"{name!r} is not a profile name")
+        check_inside(paths, path, _directory(paths, kind), f"{kind[:-1].capitalize()} {name!r}")
+    except ConfigReferenceError as error:
+        raise ManagementError("invalid_name", str(error)) from None
+    return path
+
+
+def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
+    directory = _directory(paths, kind)
+    if not directory.is_dir():
+        return []
+
+    found = []
+    files = directory.rglob("*.yaml") if kind == "profiles" else directory.glob("*.yaml")
+    for path in sorted(files):
+        name = path.relative_to(directory).with_suffix("").as_posix()
+        if (PROFILE if kind == "profiles" else NAME).fullmatch(name) and path.is_file():
+            found.append((name, path))
+    return found
+
+
+def _read(path: Path) -> bytes:
+    """A regular file's bytes as they are, refused before it can be waited on otherwise, such
+    as a pipe in its place."""
+    import stat
+
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with open(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return stream.read()
+
+
+def _check_text(text: str) -> None:
+    """A configuration file's text: a YAML mapping, or nothing; a syntax error by its place."""
+    import yaml
+
+    if len(text.encode("utf-8")) > MAX_TEXT:
+        raise ManagementError("invalid_config_text", f"Larger than {MAX_TEXT} bytes")
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.MarkedYAMLError as error:
+        # The problem and its place, never the line: it may hold a credential.
+        mark = error.problem_mark
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ManagementError(
+            "invalid_config_text", f"Not valid YAML{where}: {error.problem}"
+        ) from None
+    except yaml.YAMLError:
+        raise ManagementError("invalid_config_text", "Not valid YAML") from None
+    if data is not None and not isinstance(data, dict):
+        raise ManagementError("invalid_config_text", "A configuration file holds a mapping")
+
+
+def _stamp(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).isoformat()
+
+
+def revision(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def known_secrets(paths: ApplicationPaths, environ: Mapping[str, str]) -> list[str]:
+    """Every credential value this Host knows of, the longest first: the stored ones, and those
+    the environment and the .env file hold under a credential's name."""
+    from alphaavatar.host.configs.credentials import (
+        DEFAULT_CREDENTIALS,
+        env_file_values,
+        read_stored,
+    )
+
+    stored = dict(read_stored(paths).credentials)
+    try:
+        file = env_file_values(environ)
+    except (OSError, ValueError):
+        file = {}
+    names = {*DEFAULT_CREDENTIALS, *stored}
+    values = {
+        value
+        for source in (environ, file, stored)
+        for name, value in source.items()
+        if (name in names or _SECRET_NAME.search(name)) and 4 <= len(value) <= 4096
+    }
+    return sorted(values, key=len, reverse=True)
+
+
+def scrubber(paths: ApplicationPaths, environ: Mapping[str, str]) -> Callable[[str], str]:
+    """What masks, in a command's output, every credential value this Host knows of, and what
+    the Host log masks (URL credentials, authorization headers)."""
+    known = known_secrets(paths, environ)
+    with ENVIRONMENT:
+        redact = Redactor()  # Reads the process environment's secrets.
+
+    def scrub(text: str) -> str:
+        for value in known:
+            text = text.replace(value, MASK)
+        return redact(text, limit=None)
+
+    return scrub
+
+
+def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str, str]:
+    """The revision of each file a load read (``load_application(files=...)``), as it read it:
+    a bundle or profile by its name in the home (``bundles/<name>``, ``profiles/<name>``), any
+    other file by its path."""
+    named = {}
+    for path, data in files.items():
+        key = str(path)
+        for kind in KINDS:
+            directory = _directory(paths, kind).resolve()
+            if path.is_relative_to(directory) and path.suffix == ".yaml":
+                key = f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+        named[key] = revision(data)
+    return named
+
+
+def snapshot(
+    paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
+) -> dict[str, str]:
+    """The revision of each file the configuration ``target`` and its overrides read, as start
+    would choose them, now: the file or bundle, and the profiles it or a
+    ``profiles.<section>=<name>`` override names, as loading composes them for either. Empty
+    when it names nothing readable."""
+    import yaml
+    from omegaconf.errors import OmegaConfBaseException
+
+    from alphaavatar.host.configs.bundles import is_file_argument
+    from alphaavatar.host.configs.loader import profile_references
+
+    try:
+        if target is not None and is_file_argument(target):
+            path = Path(target).expanduser().absolute()
+            key = str(path)
+        else:
+            name = target if target is not None else read_settings(paths).get("default_bundle")
+            if name is None:
+                return {}
+
+            path, key = bundle_path(paths, name), f"bundles/{name}"
+        data = _read(path)
+    except (ConfigReferenceError, OSError):
+        return {}
+
+    # The profiles it names, as a YAML or JSON file names them, then those overrides choose.
+    files = {key: revision(data)}
+    try:
+        text = data.decode("utf-8")
+        written = (
+            json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
+        ) or {}
+        references = profile_references(written, overrides)
+    except (yaml.YAMLError, OmegaConfBaseException, AttributeError, TypeError, ValueError):
+        references = {}  # A load fails on it too, reading nothing more
+
+    for profile in references.values():
+        if isinstance(profile, str) and PROFILE.fullmatch(profile):
+            try:
+                files[f"profiles/{profile}"] = revision(_read(profile_path(paths, profile)))
+            except OSError:
+                files[f"profiles/{profile}"] = "missing"
+    return files
+
+
+def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str, str]:
+    """The revisions those files have now; ``missing`` for one gone."""
+    now = {}
+    for name in files:
+        kind, _, rest = name.partition("/")
+        path = Path(name) if kind not in KINDS else _directory(paths, kind) / f"{rest}.yaml"
+        try:
+            now[name] = revision(_read(path))
+        except OSError:
+            now[name] = "missing"
+    return now
+
+
+"""Configuration files"""
+
+
+def list_configs(paths: ApplicationPaths) -> dict[str, Any]:
+    """The bundles and profiles of the home, with their revisions, and the default bundle."""
+    try:
+        default, problem = read_settings(paths).get("default_bundle"), None
+    except ConfigReferenceError as error:
+        default, problem = None, str(error)
+    listed = {
+        kind: [
+            {"name": name, "revision": revision(path.read_bytes())}
+            for name, path in _names(paths, kind)
+        ]
+        for kind in KINDS
+    }
+    return {"default_bundle": default, "settings_problem": problem, **listed}
+
+
+def read_config(
+    paths: ApplicationPaths, kind: str, name: str, known: Sequence[str]
+) -> dict[str, Any]:
+    """A configuration file as written, its revision that of its bytes, line endings and all.
+    A credential value it holds is masked where it is written (``masked_credentials``): one
+    under a credential's key, and one this Host knows of (``known``); ``editable`` is false
+    then, as saving the masked text would replace that value."""
+    import yaml
+
+    from alphaavatar.host.configs.view import masked_credentials
+
+    path = _path(paths, kind, name)
+    try:
+        data = _read(path)
+        text = data.decode("utf-8")
+    except FileNotFoundError:
+        raise ManagementError("not_found", f"No {kind[:-1]} {name!r}") from None
+    except (OSError, UnicodeDecodeError):
+        raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
+
+    try:
+        shown = masked_credentials(text, known)
+    except yaml.YAMLError as error:
+        # Never shown unmasked: replacing it whole over its revision still works.
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ManagementError(
+            "config_not_yaml",
+            f"The {kind[:-1]} {name!r} is not valid YAML{where}, so the credentials it may hold "
+            "cannot be told apart and it is not shown: fix it on the Host, or save a "
+            "replacement over its revision",
+            result={"revision": revision(data)},
+        ) from None
+    return {
+        "kind": kind,
+        "name": name,
+        "revision": revision(data),
+        "text": shown,
+        "editable": shown == text,
+        "problem": None if shown == text else "It holds a credential's value: store it instead",
+    }
+
+
+def write_config(
+    paths: ApplicationPaths, kind: str, name: str, text: str, base_revision: str | None
+) -> dict[str, str]:
+    """Save a configuration file over the revision ``base_revision`` names, or create it when
+    that is None; refused, with the current revision, when the file is not that one."""
+    from alphaavatar.agents.utils.files.atomic import locked_directory, write_text_atomic
+
+    path = _path(paths, kind, name)
+    _check_text(text)
+    paths.configs.root.mkdir(parents=True, exist_ok=True)
+    with locked_directory(paths.configs.root):
+        try:
+            current = revision(path.read_bytes())
+        except FileNotFoundError:
+            current = None
+        if current != base_revision:
+            if base_revision is None:
+                raise ManagementError("exists", f"The {kind[:-1]} {name!r} exists", result=current)
+
+            message = f"The {kind[:-1]} {name!r} changed since {base_revision}"
+            raise ManagementError("revision_conflict", message, result=current)
+
+        write_text_atomic(path, text)
+    return {"kind": kind, "name": name, "revision": revision(text.encode("utf-8"))}
+
+
+def create_bundle(paths: ApplicationPaths, name: str, avatar_id: str) -> dict[str, Any]:
+    """A new bundle and its profiles, as ``config init`` creates them."""
+    from alphaavatar.host.configs import create_bundle as create
+
+    try:
+        created = create(paths, name, avatar_id=avatar_id)
+    except FileExistsError as error:
+        raise ManagementError("exists", f"Refusing to overwrite {error.filename}") from None
+    except (ConfigReferenceError, ValueError) as error:
+        raise ManagementError("invalid_request", str(error)) from None
+    directory = paths.configs.profiles_dir
+    profiles = [path.relative_to(directory).with_suffix("").as_posix() for path in created.profiles]
+    return {"bundle": name, "profiles": profiles, "default_bundle": created.default_bundle}
+
+
+def set_default(paths: ApplicationPaths, name: str) -> dict[str, str]:
+    from alphaavatar.host.configs.settings import set_default_bundle
+
+    try:
+        set_default_bundle(paths, check_bundle_name(name))
+    except ConfigReferenceError as error:
+        raise ManagementError("not_found", str(error)) from None
+    return {"default_bundle": name}
+
+
+"""Credentials"""
+
+
+def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str, Any]:
+    """Each credential this Host knows of, never its value: where a start would read it from
+    (the environment first, then the .env file, then the stored ones, as loading reads them),
+    whether it is stored, and when the stored ones changed."""
+    from alphaavatar.agents.utils import credential
+    from alphaavatar.host.configs.credentials import (
+        DEFAULT_CREDENTIALS,
+        credentials_path,
+        env_file_values,
+        read_stored,
+    )
+
+    settings = read_stored(paths)
+    stored = dict(settings.credentials)
+    try:
+        file = env_file_values(environ)
+    except (OSError, ValueError):
+        file = {}
+    try:
+        path = credentials_path(paths)
+        changed = _stamp(path.stat().st_mtime) if path is not None else None
+    except (ConfigReferenceError, OSError):
+        changed = None
+
+    items = []
+    for name in sorted({*DEFAULT_CREDENTIALS, *stored}):
+        source = next(
+            (
+                label
+                for label, values in (
+                    ("environment", environ),
+                    ("env_file", file),
+                    ("stored", stored),
+                )
+                if credential(name, values) is not None
+            ),
+            None,
+        )
+        items.append({"name": name, "source": source, "stored": name in stored})
+    problem = str(settings.error) if settings.error is not None else None
+    return {"credentials": items, "stored_changed_at": changed, "problem": problem}
+
+
+def update_credentials(
+    paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str]
+) -> None:
+    """Store ``values`` and remove ``remove`` from the stored credentials in one commit."""
+    from alphaavatar.host.configs.settings import store_credentials
+
+    remove = list(remove)
+    if not values and not remove:
+        raise ManagementError("invalid_request", "Nothing to store or remove")
+
+    try:
+        store_credentials(paths, dict(values), remove)
+    except (ConfigReferenceError, ValueError) as error:
+        # The messages name credentials, never their values.
+        raise ManagementError("invalid_credentials", str(error)) from None
