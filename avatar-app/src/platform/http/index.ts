@@ -7,6 +7,7 @@ export type {
   HttpRequest,
   HttpResponse,
   HttpTransport,
+  ObserveRequest,
   OwnedTransport,
   TlsTrust,
   TransportFailure,

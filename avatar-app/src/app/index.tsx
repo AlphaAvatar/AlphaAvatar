@@ -16,7 +16,7 @@ export default function Start() {
     <StartScreen
       version={appVersion()}
       host={chosen === null ? null : { name: chosen.name, address: chosen.address, lines: connectionLines(connection) }}
-      waiting={saved.hosts.some((host) => host.pairing === "kept")}
+      waiting={saved.hosts.some((host) => host.credential.state === "pairing")}
       onPair={() => router.push("/pair")}
     />
   );

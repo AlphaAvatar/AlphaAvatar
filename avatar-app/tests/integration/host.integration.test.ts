@@ -1,17 +1,23 @@
 /**
  * The management client against a real Host: no Avatar configuration, no model, no paid
  * service. Each test continues from the one before, as one device's use of one Host. Timeouts,
- * cancellation and redirects over real HTTP, which need no Host, are in tests/http.
+ * cancellation and redirects over real HTTP, which need no Host, are in tests/http. Every
+ * credential here is made by the test, synthetic.
  */
+import { createHash, randomBytes } from "node:crypto";
+
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostError, RELEASE_VERSION } from "../../src/protocol";
+import { DeviceCredential, HostError, RELEASE_VERSION, readChallenge, readDocument } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
+import { testCrypto } from "../support/fake-hosts";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
 
-const DEVICE_KEY = new DeviceKey("integration-device-key-0123456789abcdef");
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const requestId = () => randomBytes(16).toString("base64url");
+const credential = () => new DeviceCredential(randomBytes(32).toString("base64url"));
 
 async function failure(call: Promise<unknown>): Promise<HostError> {
   try {
@@ -28,8 +34,17 @@ describe("a real Host with no configuration", () => {
   let recorder: Recorder;
   let client: HostClient;
   let hostId: string;
-  let token: DeviceToken;
+  let identityKey: string;
+  let held: DeviceCredential;
   let deviceId: string;
+  const save = (name: string) => recorder.save(name, host, hostId, identityKey);
+
+  /** A pairing code, as its user makes one through the local socket. */
+  async function code(): Promise<string> {
+    const made = await host.local("POST", "/api/pairing/codes");
+    expect(made.status).toBe(201);
+    return (made.json as { code: string }).code;
+  }
 
   beforeAll(async () => {
     host = await startHost();
@@ -41,97 +56,101 @@ describe("a real Host with no configuration", () => {
     await host?.stop();
   });
 
-  it("tells who it is to anyone who reaches it", async () => {
-    const { identity } = await client.probe();
-    hostId = identity.host_id;
-    await recorder.save("identity", host, hostId);
+  it("tells who it is to anyone who reaches it: a document its identity key signed", async () => {
+    const { signed } = await client.identity();
+    identityKey = (JSON.parse(signed.document) as { identity_key: string }).identity_key;
+    const document = await readDocument(signed, { identityKey, sequence: 0, now: Date.now() }, testCrypto);
+    hostId = document.host_id;
+    await save("identity");
 
-    expect(identity.version).toBe(RELEASE_VERSION);
-    expect(identity.tls).toBe(false);
-    expect(identity.url).toBe(host.url);
-    expect(identity.pairing.active).toBe(false);
+    expect(document).toMatchObject({ v: 1, version: RELEASE_VERSION, tls_spki: [], routes: [host.url] });
+    expect(document.sequence).toBeGreaterThanOrEqual(1);
+    // Signed by its key only: the same text under another key, or changed, is refused.
+    await expect(readDocument({ ...signed, document: signed.document.replace(RELEASE_VERSION, "9.9.9") }, { identityKey, sequence: 0, now: Date.now() }, testCrypto)).rejects.toMatchObject({ problem: "signature" });
+  });
+
+  it("signs a fresh nonce bound to the origin it is reached at, and to no other", async () => {
+    const nonce = randomBytes(32).toString("base64url");
+    const { signed } = await client.challenge(nonce, new URL(host.url).origin);
+    await save("challenge");
+    const challenge = await readChallenge(signed, { identityKey, hostId, nonce, binding: { origin: new URL(host.url).origin } }, testCrypto);
+    expect(challenge).toMatchObject({ purpose: "alphaavatar.challenge", nonce, tls_spki: null });
+
+    const elsewhere = await client.challenge(nonce, "https://relay.example");
+    await expect(readChallenge(elsewhere.signed, { identityKey, hostId, nonce, binding: { origin: "https://relay.example" } }, testCrypto)).rejects.toMatchObject({ problem: "binding" });
   });
 
   it("refuses its status to a device it has not paired", async () => {
-    // A token it never issued: the Host refuses it, not the client.
-    const stranger = client.withToken(new DeviceToken("not-a-token-this-host-issued"));
-    const error = await failure(stranger.status());
-    await recorder.save("error-unauthorized", host, hostId);
+    const error = await failure(client.withCredential(credential()).status());
+    await save("error-unauthorized");
 
     expect(error.kind).toBe("unauthorized");
     expect(error.detail).toMatchObject({ status: 401, code: "unauthorized" });
   });
 
-  it("pairs a device: request, the Host user's approval, the token once", async () => {
-    const code = await host.local("POST", "/api/pairing/codes");
-    expect(code.status).toBe(201);
-    const { code: pairingCode } = code.json as { code: string };
+  it("pairs a device by its own request: the same request again finds it, other content under its ID is refused", async () => {
+    held = credential();
+    const id = requestId();
+    const body = { code: await code(), deviceName: "Integration test", scopes: ["manage" as const], credentialSha256: sha256(held.reveal()) };
 
-    const requested = await client.requestPairing({
-      code: pairingCode,
-      deviceName: "Integration test",
-      deviceKey: DEVICE_KEY,
-      scopes: ["manage"],
-    });
-    await recorder.save("pairing-request", host, hostId);
-    expect(requested.state).toBe("pending");
-    expect(requested.scopes).toEqual(["manage"]);
+    const made = await client.submitPairing(id, body);
+    await save("pairing-request");
+    expect(made).toMatchObject({ id, state: "pending", scopes: ["manage"] });
+    expect(await client.submitPairing(id, body)).toMatchObject({ id, state: "pending" }); // A retry: the same request.
+    const conflict = await failure(client.submitPairing(id, { ...body, deviceName: "Someone else" }));
+    await save("error-request-conflict");
+    expect(conflict.detail).toMatchObject({ status: 409, code: "request_conflict" });
+    expect(((await host.local("GET", "/api/pairing")).json as { requests: unknown[] }).requests).toHaveLength(1);
 
-    const pending = await client.pollPairing(requested.id, DEVICE_KEY);
-    await recorder.save("pairing-poll-pending", host, hostId);
-    expect(pending).toMatchObject({ state: "pending", token: null });
+    const mine = client.withCredential(held);
+    const pending = await mine.pollPairing(id);
+    await save("pairing-poll-pending");
+    expect(pending).toEqual({ id, state: "pending", device_id: null });
+    expect((await failure(client.withCredential(credential()).pollPairing(id))).kind).toBe("not_found"); // Not its credential.
 
-    const approved = await host.local("POST", `/api/pairing/requests/${requested.id}/approve`);
-    expect(approved.status).toBe(200);
+    expect((await host.local("POST", `/api/pairing/requests/${id}/approve`)).status).toBe(200);
+    const approved = await mine.pollPairing(id);
+    await save("pairing-poll-approved");
+    expect(approved.state).toBe("approved");
+    deviceId = approved.device_id!;
 
-    const given = await client.pollPairing(requested.id, DEVICE_KEY);
-    await recorder.save("pairing-poll-approved", host, hostId);
-    expect(given.state).toBe("approved");
-    expect(given.token).not.toBeNull();
-    expect(JSON.stringify(given)).not.toContain(given.token?.reveal());
-    token = given.token as DeviceToken;
-    deviceId = given.deviceId as string;
-
-    const again = await client.pollPairing(requested.id, DEVICE_KEY);
-    expect(again.token).toBeNull();
+    const confirmed = await mine.confirmSelf();
+    await save("device-confirmed");
+    expect(confirmed).toMatchObject({ id: deviceId, scopes: ["manage"] });
+    expect(confirmed.confirmed_at).not.toBeNull();
+    expect((await mine.pollPairing(id)).state).toBe("completed");
   });
 
   it("refuses a wrong code while one is active, as forbidden", async () => {
-    await host.local("POST", "/api/pairing/codes");
-    const error = await failure(
-      client.requestPairing({
-        code: "WRONG-CODE",
-        deviceName: "Someone else",
-        deviceKey: new DeviceKey("another-device-key-0123456789abcdef"),
-        scopes: ["manage"],
-      }),
-    );
-    await recorder.save("error-pairing-refused", host, hostId);
+    await code();
+    const error = await failure(client.submitPairing(requestId(), { code: "WRONG-CODE", deviceName: "Someone else", scopes: ["manage"], credentialSha256: sha256("x") }));
+    await save("error-pairing-refused");
 
     expect(error.kind).toBe("forbidden");
     expect(error.detail.code).toBe("pairing_refused");
   });
 
   it("answers the paired device: the Host, its stopped Avatar, no configuration", async () => {
-    const paired = client.withToken(token);
+    const paired = client.withCredential(held);
 
     const status = await paired.status();
-    await recorder.save("host-status", host, hostId);
+    await save("host-status");
     expect(status.host_id).toBe(hostId);
+    expect(status.identity_key).toBe(identityKey);
     expect(status.avatar.state).toBe("stopped");
 
     const avatar = await paired.avatar();
-    await recorder.save("avatar-stopped", host, hostId);
+    await save("avatar-stopped");
     expect(avatar).toMatchObject({ state: "stopped", run: null, restart_required: false });
 
     const configs = await paired.configs();
-    await recorder.save("configs-empty", host, hostId);
+    await save("configs-empty");
     expect(configs).toEqual({ default_bundle: null, settings_problem: null, bundles: [], profiles: [] });
   });
 
   it("is forbidden a route of a scope it was not given", async () => {
-    const error = await failure(client.withToken(token).devices());
-    await recorder.save("error-forbidden", host, hostId);
+    const error = await failure(client.withCredential(held).devices());
+    await save("error-forbidden");
 
     expect(error.kind).toBe("forbidden");
     expect(error.detail).toMatchObject({ status: 403, code: "forbidden" });
@@ -140,44 +159,64 @@ describe("a real Host with no configuration", () => {
   it("reads a start that failed, with its stage, while the Host stays up", async () => {
     const started = await host.local("POST", "/api/avatar/start", { target: "missing" });
     expect(started.status).toBe(202);
-    const paired = client.withToken(token);
+    const paired = client.withCredential(held);
     let avatar = await paired.avatar();
     for (let tries = 0; avatar.state !== "failed" && tries < 100; tries += 1) {
       await new Promise((done) => setTimeout(done, 100));
       avatar = await paired.avatar();
     }
-    await recorder.save("avatar-failed", host, hostId);
+    await save("avatar-failed");
 
     expect(avatar.state).toBe("failed");
     expect(avatar.run).toMatchObject({ target: "missing", source: null });
-    expect(avatar.run?.failure).toMatchObject({
-      stage: "select application configuration",
-      code: "configuration",
-    });
-    expect((await paired.probe()).identity.host_id).toBe(hostId);
+    expect(avatar.run?.failure).toMatchObject({ stage: "select application configuration", code: "configuration" });
   });
 
   it("lists a bundle and the default it became, as configuration facts", async () => {
     const created = await host.local("POST", "/api/configs/bundles", { name: "demo", avatar_id: "demo" });
     expect(created.status).toBe(201);
 
-    const configs = await client.withToken(token).configs();
-    await recorder.save("configs-default", host, hostId);
+    const configs = await client.withCredential(held).configs();
+    await save("configs-default");
     expect(configs.default_bundle).toBe("demo");
     expect(configs.bundles.map((file) => file.name)).toEqual(["demo"]);
+  });
+
+  it("withdraws a pending request; approved first, the approval stands and the device revokes itself", async () => {
+    const first = credential();
+    const pendingId = requestId();
+    await client.submitPairing(pendingId, { code: await code(), deviceName: "Withdrawn", scopes: ["manage"], credentialSha256: sha256(first.reveal()) });
+    const withdrawn = await client.withCredential(first).withdrawPairing(pendingId);
+    await save("pairing-withdrawn");
+    expect(withdrawn).toEqual({ id: pendingId, state: "withdrawn", device_id: null });
+    expect((await host.local("POST", `/api/pairing/requests/${pendingId}/approve`)).status).toBe(409); // Withdrawn first.
+
+    const second = credential();
+    const approvedId = requestId();
+    await client.submitPairing(approvedId, { code: await code(), deviceName: "Leaving", scopes: ["manage"], credentialSha256: sha256(second.reveal()) });
+    expect((await host.local("POST", `/api/pairing/requests/${approvedId}/approve`)).status).toBe(200);
+    const late = await failure(client.withCredential(second).withdrawPairing(approvedId));
+    await save("error-already-approved");
+    expect(late.detail).toMatchObject({ status: 409, code: "already_approved" });
+
+    const leaving = client.withCredential(second);
+    expect((await leaving.revokeSelf()).name).toBe("Leaving");
+    expect((await failure(leaving.status())).kind).toBe("unauthorized");
+    const devices = (await host.local("GET", "/api/devices")).json as { devices: { id: string }[] };
+    expect(devices.devices.map((device) => device.id)).toEqual([deviceId]);
   });
 
   it("no longer answers a device once it is revoked", async () => {
     const revoked = await host.local("DELETE", `/api/devices/${deviceId}`);
     expect(revoked.status).toBe(200);
 
-    const error = await failure(client.withToken(token).status());
+    const error = await failure(client.withCredential(held).status());
     expect(error.kind).toBe("unauthorized");
   });
 
   it("is unreachable once stopped: a stopped Host and an unreachable one look alike", async () => {
     await host.stop();
-    const error = await failure(client.probe());
+    const error = await failure(client.identity());
 
     expect(error.kind).toBe("unreachable");
     expect(error.transport).toBe(true);

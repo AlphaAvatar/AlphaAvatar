@@ -48,6 +48,8 @@ from ..security.enums import Action, Requirement, Scope
 from .schemas import (
     Approved,
     AvatarView,
+    Challenge,
+    ChallengeRequest,
     ChooseDefault,
     ConfigList,
     ConfigText,
@@ -61,24 +63,26 @@ from .schemas import (
     DoctorChecks,
     ErrorEnvelope,
     Hello,
-    HostIdentity,
+    HostDocument,
     HostStatus,
     IssuedCode,
-    MadeRequest,
     NewCode,
     OperationAnswer,
     OperationList,
     OperationsQuery,
     OperationWait,
     PairingPoll,
+    PairingRequest,
     PairingView,
     Rejected,
-    RequestPairing,
     RunDoctor,
     SaveConfig,
     SavedConfig,
+    SignedChallenge,
+    SignedDocument,
     StopAvatar,
     Stopping,
+    SubmitPairing,
     UpdateCredentials,
     VersionMismatch,
 )
@@ -107,6 +111,8 @@ ERRORS: dict[str, int] = {
     "not_found": 404,
     "exists": 409,
     "revision_conflict": 409,
+    "request_conflict": 409,
+    "already_approved": 409,
     "avatar_running": 409,
     "avatar_changed": 409,
     "avatar_not_running": 409,
@@ -125,6 +131,9 @@ ERRORS: dict[str, int] = {
 }
 # Refusals whose details have a shape of their own; every other code's are its own JSON.
 DETAILS: dict[str, type[BaseModel]] = {"version_mismatch": VersionMismatch}
+# What the Host signs, as the texts its signed answers carry: a client parses each after it
+# verified the signature over its bytes.
+SIGNED: dict[str, type[BaseModel]] = {"host_document": HostDocument, "challenge": Challenge}
 # The codes an operation's ``error`` holds when it fails or is canceled.
 OPERATION_ERRORS = (
     "canceled",
@@ -160,12 +169,21 @@ CANCELABLE: dict[str, Any] = {
 UNCANCELABLE: dict[str, Any] = {"endpoint": None, "refused": "not_cancellable"}
 
 _KEY = Header("Idempotency-Key", required=False)
-_DEVICE_KEY = Header("X-Device-Key", required=True)
+# A pairing request's own credential, before it is a device's: proof of who made the request.
+_CREDENTIAL = Header("Authorization", required=True)
 
 ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("hello", "GET", HELLO, Action.HELLO, Hello, versioned=False),
     # Host
-    Endpoint("host.identity", "GET", "/api/host", Action.HOST_IDENTITY, HostIdentity),
+    Endpoint("host.identity", "GET", "/api/host/identity", Action.HOST_IDENTITY, SignedDocument),
+    Endpoint(
+        "host.challenge",
+        "POST",
+        "/api/host/challenge",
+        Action.HOST_CHALLENGE,
+        SignedChallenge,
+        body=ChallengeRequest,
+    ),
     Endpoint("host.status", "GET", "/api/host/status", Action.HOST_STATUS, HostStatus),
     Endpoint("host.stop", "POST", "/api/host/stop", Action.HOST_STOP, Stopping, status=202),
     # Operations
@@ -312,14 +330,14 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     Endpoint("pairing.get", "GET", "/api/pairing", Action.PAIRING_READ, PairingView),
     Endpoint(
-        "pairing.request",
-        "POST",
-        "/api/pairing/requests",
-        Action.PAIRING_REQUEST,
-        MadeRequest,
-        status=201,
-        body=RequestPairing,
-        errors=("pairing_refused", "pairing_unavailable"),
+        "pairing.submit",
+        "PUT",
+        "/api/pairing/requests/{id}",
+        Action.PAIRING_SUBMIT,
+        PairingRequest,
+        body=SubmitPairing,
+        errors=("pairing_refused", "pairing_unavailable", "request_conflict"),
+        idempotency={"key": "request_id", "compares_body": True, "survives_restart": False},
     ),
     Endpoint(
         "pairing.poll",
@@ -327,8 +345,17 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/pairing/requests/{id}",
         Action.PAIRING_POLL,
         PairingPoll,
-        headers=(_DEVICE_KEY,),
+        headers=(_CREDENTIAL,),
         errors=("not_found",),
+    ),
+    Endpoint(
+        "pairing.withdraw",
+        "DELETE",
+        "/api/pairing/requests/{id}",
+        Action.PAIRING_WITHDRAW,
+        PairingPoll,
+        headers=(_CREDENTIAL,),
+        errors=("not_found", "already_approved"),
     ),
     Endpoint(
         "pairing.approve",
@@ -346,7 +373,23 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Rejected,
         errors=("not_found", "pairing_decided"),
     ),
-    # Devices
+    # Devices: a device's own before any device by ID, which "self" is not.
+    Endpoint(
+        "devices.confirm_self",
+        "POST",
+        "/api/devices/self/confirm",
+        Action.DEVICES_SELF,
+        DeviceAnswer,
+        errors=("not_found",),
+    ),
+    Endpoint(
+        "devices.revoke_self",
+        "DELETE",
+        "/api/devices/self",
+        Action.DEVICES_SELF,
+        DeviceAnswer,
+        errors=("not_found",),
+    ),
     Endpoint("devices.list", "GET", "/api/devices", Action.DEVICES_READ, DeviceList),
     Endpoint(
         "devices.revoke",
@@ -387,6 +430,8 @@ def _access(action: Action) -> dict[str, Any]:
         return {"requires": "anyone"}
     if needs == Requirement.OWNER:
         return {"requires": "owner"}
+    if needs == Requirement.DEVICE:
+        return {"requires": "device"}
     return {"requires": "scope", "scope": Scope(needs).value}
 
 
@@ -409,7 +454,7 @@ def _models() -> list[tuple[type[BaseModel], JsonSchemaMode]]:
     """Every model the contract names, in the mode it is read in: answers as serialized,
     request bodies and queries as validated."""
     found: dict[type[BaseModel], JsonSchemaMode] = {ErrorEnvelope: "serialization"}
-    for model in DETAILS.values():
+    for model in [*DETAILS.values(), *SIGNED.values()]:
         found[model] = "serialization"
     for endpoint in ENDPOINTS:
         found[endpoint.answer] = "serialization"
@@ -475,7 +520,7 @@ def document() -> dict[str, Any]:
         "headers": {"version": VERSION_HEADER, "protocol": PROTOCOL_HEADER},
         "principals": {
             "owner": "local_socket",
-            "device": "bearer_token_of_a_paired_device",
+            "device": "bearer_credential_of_a_paired_device",
             "anyone": "no_credential",
         },
         "errors": {
@@ -483,6 +528,7 @@ def document() -> dict[str, Any]:
             for code, status in ERRORS.items()
         },
         "refusal": ref(ErrorEnvelope, "serialization"),
+        "signed": {name: ref(model, "serialization") for name, model in SIGNED.items()},
         "operation_errors": list(OPERATION_ERRORS),
         "endpoints": endpoints,
         "schemas": schemas,

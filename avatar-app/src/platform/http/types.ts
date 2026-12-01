@@ -53,9 +53,30 @@ export class TransportError extends Error {
   }
 }
 
+/**
+ * An observing exchange (native only): one of the two public GETs a Host is identified by,
+ * over a connection that accepts whatever certificate is shown, only to read its key. It has
+ * no header or body to give: no credential can go with it, nothing but what names the request
+ * (the release version and protocol revision, which `/api/` requests carry). What it answers
+ * is evidence only once the Host's identity signature over it is checked; no other request
+ * ever goes over such a connection.
+ */
+export interface ObserveRequest {
+  /** The Host's address, as for any request. */
+  readonly origin: string;
+  readonly path: "/hello" | "/api/host/identity";
+  readonly version: string;
+  readonly protocol: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
 /** A transport as the services borrow it: they send through it, and never close it. */
 export interface HttpTransport {
   send(request: HttpRequest): Promise<HttpResponse>;
+  /** An observing exchange, where the platform can make one (native); absent on the Web, where
+   * a browser shows no certificate key. Its answer carries the key it saw (`spki`). */
+  observe?(request: ObserveRequest): Promise<HttpResponse>;
 }
 
 /**

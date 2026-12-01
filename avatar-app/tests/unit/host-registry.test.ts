@@ -1,28 +1,31 @@
 /**
- * The saved Hosts: records apart from secrets, tokens bound to their Host and address, forget,
- * registries in two tabs, failures that change nothing, part of it or an unknown amount, and
- * reloads after each. Every credential here is synthetic.
+ * The saved Hosts: records apart from secrets, a credential bound to its Host identity (not to
+ * an address), pairing stages kept before anything is sent, forget, registries in two tabs,
+ * failures that change nothing, part of it or an unknown amount, and reloads after each. Every
+ * credential and identity key here is synthetic.
  */
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock, type StorageLock } from "../../src/platform/storage/lock";
-import { DeviceKey, DeviceToken } from "../../src/protocol";
+import { DeviceCredential } from "../../src/protocol";
 import {
   HostRegistry,
   HostRegistryError,
-  type ConfirmedTarget,
+  type ConfirmedIdentity,
   type HostEntry,
-  type TokenInput,
+  type PairingInput,
 } from "../../src/services/hosts/host-registry";
 import { hostViews } from "../../src/services/hosts/host-views";
 import { settle } from "../support/clock";
+import { FakeIdentity } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
-const TOKEN_A = "synthetic-token-of-host-a-0123456789";
-const TOKEN_B = "synthetic-token-of-host-b-0123456789";
-const KEY = "synthetic-pairing-device-key-0123456789";
-const HOST_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const HOST_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const CRED_A = "synthetic-credential-of-host-a-0123456789";
+const CRED_B = "synthetic-credential-of-host-b-0123456789";
+const ID_A = new FakeIdentity();
+const ID_B = new FakeIdentity();
+const HOST_A = ID_A.hostId;
+const CODE = "SYNTHETIC-CODE";
 
 let records: MemoryRecords;
 let secrets: MemorySecrets;
@@ -46,51 +49,34 @@ async function loaded(store?: MemorySecrets, lock?: StorageLock): Promise<HostRe
   return made;
 }
 
-type Given = Omit<TokenInput, "address" | "pin">;
-
-function token(
-  value: string,
-  hostId: string,
-  persistence: TokenInput["persistence"] = "session",
-  deviceId = `device-of-${hostId.slice(0, 4)}`,
-): Given {
-  return { token: new DeviceToken(value), deviceId, scopes: ["manage"], hostId, persistence };
+/**
+ * What a check found at `address`, as pairing records it: the Host identity, and how the
+ * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned).
+ * Made for no saved record unless `record` is given.
+ */
+function found(address: string, identity: FakeIdentity, { pin = null as string | null, sequence = 1, record = null as string | null } = {}): ConfirmedIdentity {
+  const kind = pin !== null ? "pinned" : address.startsWith("http://") ? "loopback" : "system";
+  const { hostId, identityKey, fingerprint } = identity;
+  return { address, record, identity: { hostId, identityKey, fingerprint, sequence }, trust: { kind, pins: pin === null ? [] : [pin] } };
 }
 
-/** Keep a token as asked for at the Host's address and pinned key as the record has them now:
- * what pairing does when nothing changed meanwhile (see "a token asked for elsewhere"). */
-function keep(hosts: HostRegistry, id: string, given: Given) {
-  const entry = hosts.snapshot().hosts.find((host) => host.id === id);
-  const pin = entry?.transport?.kind === "pinned" ? entry.transport.spki : null;
-  return hosts.storeToken(id, { ...given, address: entry?.address ?? "", pin });
-}
-
-/** A pairing request made to `host` as the record has it (its address, Host and pin). */
-function pairing(host: HostEntry, requestId = "r1", persistence: "session" | "remembered" = "session") {
-  const pin = host.transport?.kind === "pinned" ? host.transport.spki : null;
+/** A pairing as this device begins it, with credential `value`. */
+function pairing(value: string, requestId = "request-0000000000001", persistence: PairingInput["persistence"] = "session"): PairingInput {
   return {
-    deviceKey: new DeviceKey(KEY),
     requestId,
-    address: host.address,
-    hostId: host.identity.hostId ?? HOST_A,
-    pin,
+    credential: new DeviceCredential(value),
+    code: CODE,
+    deviceName: "Synthetic phone",
+    scopes: ["manage"],
     persistence,
     expiresAt: null,
   };
 }
 
-/** What a check found at `address`, as pairing records it: the Host identity, and how the
- * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned).
- * Made for no saved record: it goes on the record at the address, or a new one. */
-function found(address: string, hostId: string, pin: string | null = null): ConfirmedTarget {
-  const kind = pin !== null ? "pinned" : address.startsWith("http://") ? "loopback" : "system";
-  return { address, record: null, hostId, fingerprint: "79CC-80D5-EC05-CD23", trust: { kind, spki: pin } };
-}
-
-/** A Host saved, its identity confirmed and its token kept, as pairing will leave it. */
-async function paired(hosts: HostRegistry, address: string, hostId: string, value: string) {
-  const host = await hosts.confirmTarget({ ...found(address, hostId), name: `Host at ${address}` });
-  return keep(hosts, host.id, token(value, hostId));
+/** A Host saved, its identity confirmed and its credential confirmed, as pairing leaves it. */
+async function paired(hosts: HostRegistry, address: string, identity: FakeIdentity, value: string, requestId = "request-0000000000001") {
+  const begun = await hosts.beginPairing({ ...found(address, identity), name: `Host at ${address}` }, pairing(value, requestId));
+  return hosts.advance(begun.id, requestId, { stage: "confirmed", deviceId: "device-1", scopes: ["manage"] });
 }
 
 async function failure(call: Promise<unknown>): Promise<HostRegistryError> {
@@ -107,23 +93,25 @@ function everythingPrinted(hosts: HostRegistry): string {
   return [JSON.stringify(hosts), JSON.stringify(hosts.snapshot()), ...records.values.values()].join("\n");
 }
 
-/** The names of a Host's token secrets in the store. */
-function tokenNames(id: string): string[] {
-  return [...secrets.values.keys()].filter((name) => name.startsWith(`alphaavatar.token.${id}.`));
+/** The names of a Host's credential secrets in the store. */
+function credentialNames(id: string): string[] {
+  return [...secrets.values.keys()].filter((name) => name.startsWith(`alphaavatar.credential.${id}.`));
 }
 
-/** The Host's one token secret, as stored. */
-function tokenSecret(id: string): string {
-  const names = tokenNames(id);
+/** The Host's one credential secret, as stored. */
+function credentialSecret(id: string): string {
+  const names = credentialNames(id);
   expect(names).toHaveLength(1);
   return secrets.values.get(names[0]!)!.value;
 }
 
-/** What a fresh registry reads: the token and its details always belong together. */
+const reveal = async (hosts: HostRegistry, id: string) => (await hosts.credential(id))?.credential.reveal() ?? null;
+
+/** What a fresh registry reads: the credential and its stage always belong together. */
 async function reloaded(id: string) {
   const hosts = await loaded();
   const host = hosts.snapshot().hosts.find((saved) => saved.id === id);
-  return { host, token: (await hosts.token(id).catch(() => null))?.reveal() ?? null };
+  return { host, credential: await reveal(hosts, id).catch(() => null) };
 }
 
 beforeEach(() => {
@@ -153,8 +141,7 @@ describe("saved Hosts", () => {
     const added = await hosts.add({ name: "Lab", address: "http://127.0.0.1:8091" });
 
     expect(added.identity.state).toBe("unconfirmed");
-    expect(added.token.state).toBe("none");
-    expect(added.pairing).toBe("none");
+    expect(added.credential).toMatchObject({ state: "none", stage: null });
     expect(hostViews(hosts.snapshot())[0]?.link).toBe("unknown");
   });
 
@@ -195,76 +182,120 @@ describe("saved Hosts", () => {
 describe("secrets", () => {
   it("never reach the records, the snapshot or anything printed", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing(host));
-    const refused = await failure(keep(hosts, "id-unknown", token(TOKEN_B, HOST_B)));
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
+    const refused = await failure(hosts.beginPairing(found("http://127.0.0.1:8091", ID_A), pairing(CRED_B, "request-0000000000002")));
 
-    const printed = [everythingPrinted(hosts), refused.message, String(await hosts.token(host.id))].join("\n");
-    expect(printed).not.toContain(TOKEN_A);
-    expect(printed).not.toContain(TOKEN_B);
-    expect(printed).not.toContain(KEY);
-    // Where they are: the secret store alone.
-    expect(secrets.secretValues().join()).toContain(TOKEN_A);
+    const printed = [everythingPrinted(hosts), refused.message, String(await hosts.credential(host.id))].join("\n");
+    expect(printed).not.toContain(CRED_A);
+    expect(printed).not.toContain(CRED_B);
+    expect(printed).not.toContain(CODE);
+    // Where they are: the secret store alone, the credential with what its request is made of.
+    expect(credentialSecret(host.id)).toContain(CRED_A);
+    expect(credentialSecret(host.id)).toContain(CODE);
   });
 
-  it("stay with their Host: one Host's token is never another's", async () => {
+  it("stay with their Host: one Host's credential is never another's", async () => {
     const hosts = await loaded();
-    const a = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    const b = await paired(hosts, "http://127.0.0.1:8092", HOST_B, TOKEN_B);
+    const a = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
+    const b = await paired(hosts, "http://127.0.0.1:8092", ID_B, CRED_B, "request-0000000000002");
 
-    expect((await hosts.token(a.id))?.reveal()).toBe(TOKEN_A);
-    expect((await hosts.token(b.id))?.reveal()).toBe(TOKEN_B);
+    expect(await reveal(hosts, a.id)).toBe(CRED_A);
+    expect(await reveal(hosts, b.id)).toBe(CRED_B);
 
     await hosts.forget(a.id);
-    expect((await hosts.token(b.id))?.reveal()).toBe(TOKEN_B);
-    expect([...secrets.values.keys()]).toEqual(tokenNames(b.id));
+    expect(await reveal(hosts, b.id)).toBe(CRED_B);
+    expect([...secrets.values.keys()]).toEqual(credentialNames(b.id));
   });
 
   it("are kept for this browser session unless the user chose to be remembered", async () => {
     const hosts = await loaded();
-    const session = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    const remembered = await hosts.add({ name: "Remembered", address: "http://127.0.0.1:8092" });
-    await hosts.confirmTarget(found(remembered.address, HOST_B));
-    await keep(hosts, remembered.id, token(TOKEN_B, HOST_B, "remembered"));
+    const session = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
+    const remembered = await hosts.beginPairing(
+      { ...found("http://127.0.0.1:8092", ID_B), name: "Remembered" },
+      pairing(CRED_B, "request-0000000000002", "remembered"),
+    );
 
-    expect(session.token.persistence).toBe("session");
+    expect(session.credential.persistence).toBe("session");
     secrets.endSession();
     const next = await loaded();
 
     const [first, second] = next.snapshot().hosts;
-    expect(first?.token).toEqual({ state: "none", persistence: null, deviceId: null, scopes: [], credential: null });
-    expect(second?.token).toMatchObject({ state: "held", persistence: "remembered" });
-    expect((await next.token(remembered.id))?.reveal()).toBe(TOKEN_B);
+    expect(first?.credential).toMatchObject({ state: "none", stage: null, persistence: null, generation: null });
+    expect(second?.credential).toMatchObject({ state: "pairing", stage: "unsent", persistence: "remembered" });
+    expect(await reveal(next, remembered.id)).toBe(CRED_B);
   });
 
   it("are all remembered where the platform keeps them one way (the Keychain)", async () => {
     const keychain = new MemorySecrets(["remembered"]);
     const hosts = await loaded(keychain);
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmTarget(found(host.address, HOST_A));
-
-    const kept = await keep(hosts, host.id, token(TOKEN_A, HOST_A, "session"));
-    expect(kept.token.persistence).toBe("remembered");
+    const begun = await hosts.beginPairing({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" }, pairing(CRED_A, undefined, "session"));
+    expect(begun.credential.persistence).toBe("remembered");
   });
 
-  it("are saved only for the identity confirmed at the current address", async () => {
+  it("are kept, with the identity, before any request carries them: unsent, then as far as pairing went", async () => {
     const hosts = await loaded();
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
+    const begun = await hosts.beginPairing({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" }, { ...pairing(CRED_A), expiresAt: 1_234 });
+    expect(begun).toMatchObject({
+      identity: { state: "confirmed", hostId: HOST_A, identityKey: ID_A.identityKey, fingerprint: ID_A.fingerprint },
+      credential: { state: "pairing", stage: "unsent", requestId: "request-0000000000001", expiresAt: 1_234 },
+    });
+    const kept = await (await loaded()).credential(begun.id);
+    expect(kept).toMatchObject({ stage: "unsent", requestId: "request-0000000000001", code: CODE, deviceName: "Synthetic phone", hostId: HOST_A });
 
-    expect((await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)))).kind).toBe("identity_unconfirmed");
-    await hosts.confirmTarget(found(host.address, HOST_A));
-    expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_B)))).kind).toBe("identity_unconfirmed");
-    expect(secrets.values.size).toBe(0);
+    for (const stage of ["sent", "approved"] as const) {
+      expect((await hosts.advance(begun.id, "request-0000000000001", { stage, deviceId: stage === "approved" ? "device-1" : null })).credential.stage).toBe(stage);
+    }
+    const approved = (await loaded()).snapshot().hosts[0]!;
+    expect(approved.credential).toMatchObject({ state: "pairing", stage: "approved", deviceId: "device-1", expiresAt: null });
+    const confirmed = await hosts.advance(begun.id, "request-0000000000001", { stage: "confirmed" });
+    expect(confirmed.credential).toMatchObject({ state: "held", stage: "confirmed", deviceId: "device-1" });
   });
 
-  it("are replaced whole: the new token with its details, the old one removed", async () => {
+  it("replace an unfinished pairing whole; one past approval is never replaced", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    const replaced = await keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const first = await hosts.beginPairing(target, pairing(CRED_A));
+    await hosts.advance(first.id, "request-0000000000001", { stage: "sent" });
+    const second = await hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002"));
+    expect(second.credential).toMatchObject({ stage: "unsent", requestId: "request-0000000000002" });
+    expect(credentialSecret(first.id)).toContain(CRED_B); // The first's secret went with it.
 
-    expect(replaced.token.deviceId).toBe("device-2");
-    expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_B);
-    expect(tokenSecret(host.id)).toContain(TOKEN_B);
+    await hosts.advance(second.id, "request-0000000000002", { stage: "approved", deviceId: "device-2" });
+    expect((await failure(hosts.beginPairing(target, pairing(CRED_A, "request-0000000000003")))).kind).toBe("paired");
+    expect(await reveal(hosts, second.id)).toBe(CRED_B);
+  });
+
+  it("move only the pairing they were made for: a request replaced since is not advanced", async () => {
+    const hosts = await loaded();
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const begun = await hosts.beginPairing(target, pairing(CRED_A));
+    await hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002"));
+
+    expect((await failure(hosts.advance(begun.id, "request-0000000000001", { stage: "sent" }))).kind).toBe("superseded");
+    expect(hosts.snapshot().hosts[0]?.credential.stage).toBe("unsent");
+    const written = records.writes;
+    await hosts.advance(begun.id, "request-0000000000002", { stage: "unsent" }); // Nothing changed: nothing written.
+    expect(records.writes).toBe(written);
+  });
+
+  it("go only to the identity they were made for, never another identity's at the record", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
+
+    // Another identity at the address: another Host, refused as such, nothing changed; checked
+    // for this very record too.
+    expect((await failure(hosts.confirmIdentity(found(host.address, ID_B)))).kind).toBe("identity_changed");
+    expect((await failure(hosts.confirmIdentity(found(host.address, ID_B, { record: host.id })))).kind).toBe("identity_changed");
+    expect((await failure(hosts.beginPairing(found(host.address, ID_B, { record: host.id }), pairing(CRED_B, "request-0000000000002")))).kind).toBe("identity_changed");
+    expect(hosts.snapshot().hosts[0]?.identity.identityKey).toBe(ID_A.identityKey);
+    expect((await failure(hosts.beginPairing(found(host.address, ID_B), pairing(CRED_B, "request-0000000000002")))).kind).toBe("identity_changed");
+    expect(await reveal(hosts, host.id)).toBe(CRED_A);
+
+    // A record whose identity changed under it (an earlier build, a hand-edited store) gives none.
+    const stored = JSON.parse(records.values.get("alphaavatar.hosts")!);
+    stored.hosts[0].identity.identityKey = ID_B.identityKey;
+    records.values.set("alphaavatar.hosts", JSON.stringify(stored));
+    expect((await failure((await loaded()).credential(host.id))).kind).toBe("identity_changed");
   });
 });
 
@@ -274,29 +305,18 @@ describe("a changed address", () => {
 
   beforeEach(async () => {
     hosts = await loaded();
-    host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
   });
 
-  it("withholds the token until the same Host is confirmed there, then lets it follow", async () => {
+  it("keeps the identity and the credential, which go where the identity proves itself; trust is set again", async () => {
     const moved = await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    expect(moved.identity.state).toBe("confirmed_elsewhere");
-    expect(moved.token.state).toBe("withheld");
+    expect(moved.identity).toMatchObject({ state: "confirmed", hostId: HOST_A });
+    expect(moved.credential).toMatchObject({ state: "held", stage: "confirmed" });
     expect(moved.transport).toBeNull();
-    expect(await hosts.token(host.id)).toBeNull();
 
-    const confirmed = await hosts.confirmTarget(found("http://127.0.0.1:9000", HOST_A));
-    expect(confirmed.token.state).toBe("held");
-    expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_A);
-    expect(tokenSecret(host.id)).toContain('"address":"http://127.0.0.1:9000"');
-  });
-
-  it("never gives the token to another Host identity found there", async () => {
-    await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    const other = await hosts.confirmTarget(found("http://127.0.0.1:9000", HOST_B));
-
-    expect(other.token.state).toBe("withheld");
-    expect(await hosts.token(host.id)).toBeNull();
-    expect(tokenSecret(host.id)).toContain('"address":"http://127.0.0.1:8091"');
+    const confirmed = await hosts.confirmIdentity(found("http://127.0.0.1:9000", ID_A, { record: host.id }));
+    expect(confirmed.transport).toMatchObject({ kind: "loopback" });
+    expect(await reveal(hosts, host.id)).toBe(CRED_A);
   });
 
   it("is refused when another saved Host has it", async () => {
@@ -304,12 +324,11 @@ describe("a changed address", () => {
     expect((await failure(hosts.changeAddress(host.id, "http://127.0.0.1:9000/"))).kind).toBe("exists");
   });
 
-  it("leaves a pairing begun at the old address unused", async () => {
-    await hosts.storePairing(host.id, pairing(host));
-    expect((await hosts.pairing(host.id))?.requestId).toBe("r1");
-
-    await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
+  it("is followed by a check made for no record that finds this identity elsewhere", async () => {
+    const elsewhere = await hosts.confirmIdentity({ ...found("http://127.0.0.1:9100", ID_A), name: "Found" });
+    expect(elsewhere.id).toBe(host.id); // The identity's record, at the address it was found.
+    expect(elsewhere.address).toBe("http://127.0.0.1:9100");
+    expect(elsewhere.credential.state).toBe("held");
   });
 });
 
@@ -355,26 +374,44 @@ describe("closing", () => {
 });
 
 describe("what a check found", () => {
-  it("pins a key only for a pinned server, and trusts plain HTTP on loopback only", async () => {
+  it("pins keys only for a pinned server, and trusts plain HTTP on loopback only", async () => {
     const hosts = await loaded();
-    const remote = found("https://host.example", HOST_A);
+    const remote = found("https://host.example", ID_A);
 
     for (const trust of [
-      { kind: "pinned" as const, spki: null },
-      { kind: "system" as const, spki: "abc" },
-      { kind: "loopback" as const, spki: null },
+      { kind: "pinned" as const, pins: [] },
+      { kind: "system" as const, pins: ["abc"] },
+      { kind: "loopback" as const, pins: [] },
     ]) {
-      expect((await failure(hosts.confirmTarget({ ...remote, trust }))).kind).toBe("invalid");
+      expect((await failure(hosts.confirmIdentity({ ...remote, trust }))).kind).toBe("invalid");
     }
     // Plain HTTP: trusted only on loopback, and only as loopback.
-    const plain = found("http://127.0.0.1:8091", HOST_A);
-    expect((await failure(hosts.confirmTarget({ ...plain, trust: { kind: "system", spki: null } }))).kind).toBe("invalid");
-    expect((await failure(hosts.confirmTarget(found("http://192.0.2.10:8091", HOST_A)))).kind).toBe("invalid");
+    const plain = found("http://127.0.0.1:8091", ID_A);
+    expect((await failure(hosts.confirmIdentity({ ...plain, trust: { kind: "system", pins: [] } }))).kind).toBe("invalid");
+    expect((await failure(hosts.confirmIdentity(found("http://192.0.2.10:8091", ID_A)))).kind).toBe("invalid");
     expect(hosts.snapshot().hosts).toEqual([]);
 
-    const pinned = await hosts.confirmTarget({ ...remote, trust: { kind: "pinned", spki: "c3BraS1kaWdlc3Q=" } });
-    expect(pinned.transport?.spki).toBe("c3BraS1kaWdlc3Q=");
-    expect((await hosts.confirmTarget(found("http://127.0.0.1:8091", HOST_A))).transport?.kind).toBe("loopback");
+    const pinned = await hosts.confirmIdentity({ ...remote, trust: { kind: "pinned", pins: ["c3BraS1kaWdlc3Q", "b3RoZXI"] } });
+    expect(pinned.transport?.pins).toEqual(["c3BraS1kaWdlc3Q", "b3RoZXI"]);
+  });
+
+  it("records a newer document's sequence, and refuses an older one as replayed", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A, { sequence: 4 }), name: "Mac" });
+    expect(host.identity.sequence).toBe(4);
+    expect((await hosts.confirmIdentity(found(host.address, ID_A, { sequence: 6, record: host.id }))).identity.sequence).toBe(6);
+
+    const error = await failure(hosts.confirmIdentity(found(host.address, ID_A, { sequence: 5, record: host.id })));
+    expect(error.kind).toBe("replayed");
+    expect((await loaded()).snapshot().hosts[0]?.identity.sequence).toBe(6);
+  });
+
+  it("writes nothing when nothing changed", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
+    const written = records.writes;
+    await hosts.confirmIdentity(found(host.address, ID_A, { record: host.id }));
+    expect(records.writes).toBe(written);
   });
 
   it("made for a saved record, goes on it only while storage holds it at that address", async () => {
@@ -384,19 +421,16 @@ describe("what a check found", () => {
     await hosts.forget(forgotten.id);
     const written = records.writes;
 
-    const forgottenCheck = { ...found(forgotten.address, HOST_A), record: forgotten.id };
-    expect((await failure(hosts.confirmTarget(forgottenCheck))).kind).toBe("forgotten");
-    const unknownCheck = { ...found("https://192.168.1.22:8091", HOST_A), record: "never-saved" };
-    expect((await failure(hosts.confirmTarget(unknownCheck))).kind).toBe("not_found");
+    expect((await failure(hosts.confirmIdentity(found(forgotten.address, ID_A, { record: forgotten.id })))).kind).toBe("forgotten");
+    expect((await failure(hosts.confirmIdentity(found("https://192.168.1.22:8091", ID_A, { record: "never-saved" })))).kind).toBe("not_found");
     await hosts.changeAddress(kept.id, "https://192.168.1.30:8091");
-    const movedCheck = { ...found("https://192.168.1.20:8091", HOST_A), record: kept.id };
-    expect((await failure(hosts.confirmTarget(movedCheck))).kind).toBe("target_changed");
+    expect((await failure(hosts.confirmIdentity(found("https://192.168.1.20:8091", ID_A, { record: kept.id })))).kind).toBe("target_changed");
 
     // Nothing written but the address change; no record made for any of them.
     expect(records.writes).toBe(written + 1);
     expect(hosts.snapshot().hosts.map((host) => host.address)).toEqual(["https://192.168.1.30:8091"]);
 
-    const confirmed = await hosts.confirmTarget({ ...found("https://192.168.1.30:8091", HOST_A), record: kept.id });
+    const confirmed = await hosts.confirmIdentity(found("https://192.168.1.30:8091", ID_A, { record: kept.id }));
     expect(confirmed).toMatchObject({ id: kept.id, identity: { state: "confirmed", hostId: HOST_A } });
   });
 
@@ -408,7 +442,7 @@ describe("what a check found", () => {
     await otherTab.changeAddress(saved.id, "https://192.168.1.30:8091");
     const written = records.writes;
 
-    const entry = await hosts.confirmTarget({ ...found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)), name: "Checked" });
+    const entry = await hosts.confirmIdentity({ ...found("https://192.168.1.20:8091", ID_A, { pin: "k".repeat(43) }), name: "Checked" });
     expect(records.writes).toBe(written + 1);
     expect(entry.id).not.toBe(saved.id); // A record of its own for the address checked.
     expect(entry).toMatchObject({ address: "https://192.168.1.20:8091", name: "Checked", identity: { hostId: HOST_A } });
@@ -418,13 +452,12 @@ describe("what a check found", () => {
 });
 
 describe("forgetting a Host", () => {
-  it("removes its record, token, pairing key, identity and trust, and the choice of it", async () => {
+  it("removes its record, credential, identity and trust, and the choice of it", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing(host, "r1", "remembered"));
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     await hosts.select(host.id);
-    // An earlier token's secret a failure left behind is the Host's too.
-    await secrets.set(`alphaavatar.token.${host.id}.left-behind`, "{}", "remembered");
+    // An earlier credential's secret a failure left behind is the Host's too.
+    await secrets.set(`alphaavatar.credential.${host.id}.left-behind`, "{}", "remembered");
 
     await hosts.forget(host.id);
 
@@ -434,24 +467,23 @@ describe("forgetting a Host", () => {
     expect((await failure(hosts.forget(host.id))).kind).toBe("forgotten");
   });
 
-  it("refuses a token or a pairing key arriving after it, so nothing comes back", async () => {
+  it("refuses a pairing or its progress arriving after it, so nothing comes back", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     await hosts.forget(host.id);
 
-    expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
-    expect((await failure(hosts.storePairing(host.id, pairing(host)))).kind).toBe("forgotten");
+    expect((await failure(hosts.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_B)))).kind).toBe("forgotten");
+    expect((await failure(hosts.advance(host.id, "request-0000000000001", { stage: "confirmed" }))).kind).toBe("forgotten");
     expect(secrets.values.size).toBe(0);
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
 
-  it("runs after a token write already under way, which therefore does not outlive it", async () => {
+  it("runs after a credential write already under way, which therefore does not outlive it", async () => {
     const hosts = await loaded();
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmTarget(found(host.address, HOST_A));
+    const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
 
     const release = secrets.faults.hold("set");
-    const storing = keep(hosts, host.id, token(TOKEN_A, HOST_A));
+    const storing = hosts.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_A));
     const forgetting = hosts.forget(host.id);
     release();
     await storing;
@@ -464,8 +496,8 @@ describe("forgetting a Host", () => {
 
   it("calls no Host: the registry holds no transport at all", () => {
     const hosts = registry();
-    // Forgetting is local: revoking the device on the Host, or stopping its Avatar, are other
-    // operations, on the Host, through the management API.
+    // Forgetting is local: leaving (revoking this device on the Host) is pairing's, through the
+    // management API.
     expect(Object.keys(hosts)).not.toContain("transport");
     expect(HostRegistry.prototype).not.toHaveProperty("revoke");
     expect(HostRegistry.prototype).not.toHaveProperty("stopAvatar");
@@ -473,33 +505,33 @@ describe("forgetting a Host", () => {
 });
 
 describe("two registries over the same storage (two tabs)", () => {
-  it("sharing the lock: a token stored late, from an old view, never brings a forgotten Host back", async () => {
+  it("sharing the lock: a pairing kept late, from an old view, never brings a forgotten Host back", async () => {
     const tabA = await loaded();
-    const host = await paired(tabA, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(tabA, "http://127.0.0.1:8091", ID_A, CRED_A);
     const tabB = await loaded();
-    expect(tabB.snapshot().hosts[0]?.token.state).toBe("held");
+    expect(tabB.snapshot().hosts[0]?.credential.state).toBe("held");
 
     await tabA.forget(host.id);
     // Tab B still shows the Host; what it asks for next starts from storage.
     expect(tabB.snapshot().hosts).toHaveLength(1);
-    expect((await failure(keep(tabB, host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
+    expect((await failure(tabB.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_B)))).kind).toBe("forgotten");
     expect((await failure(tabB.rename(host.id, "Back"))).kind).toBe("forgotten");
-    expect(await failure(tabB.token(host.id))).toMatchObject({ kind: "forgotten" });
+    expect(await failure(tabB.credential(host.id))).toMatchObject({ kind: "forgotten" });
 
     expect(tabB.snapshot().hosts).toEqual([]);
     expect(secrets.values.size).toBe(0);
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
 
-  it("sharing the lock: a token write in one tab and a forget in the other run one after the other", async () => {
+  it("sharing the lock: a pairing begun in one tab and a forget in the other run one after the other", async () => {
     const tabA = await loaded();
-    const host = await tabA.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await tabA.confirmTarget(found(host.address, HOST_A));
+    const host = await tabA.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
+    await tabA.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_A));
     const tabB = await loaded();
 
     const release = secrets.faults.hold("delete");
-    const forgetting = tabA.forget(host.id); // Waits on its first secret removal...
-    const storing = keep(tabB, host.id, token(TOKEN_B, HOST_A)); // ...and this on the lock.
+    const forgetting = tabA.forget(host.id); // Waits on its secret's removal...
+    const storing = tabB.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_B, "request-0000000000002")); // ...and this on the lock.
     release();
     await forgetting;
 
@@ -510,7 +542,7 @@ describe("two registries over the same storage (two tabs)", () => {
 
   it("sharing the lock: a rename held at its very write finishes before a forget begins, never after it", async () => {
     const tabA = await loaded();
-    const host = await paired(tabA, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(tabA, "http://127.0.0.1:8091", ID_A, CRED_A);
     const tabB = await loaded();
 
     const release = records.faults.hold("set"); // Tab A's rename, read and checked, about to write.
@@ -531,7 +563,7 @@ describe("two registries over the same storage (two tabs)", () => {
 
   it("sharing the lock: a forget held at its very write is never undone by a rename asked meanwhile", async () => {
     const tabA = await loaded();
-    const host = await paired(tabA, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(tabA, "http://127.0.0.1:8091", ID_A, CRED_A);
     const tabB = await loaded();
 
     const release = records.faults.hold("set"); // Tab B's forget, secrets gone, about to write.
@@ -613,70 +645,84 @@ describe("storage that fails", () => {
     expect((await loaded()).snapshot().hosts.map((host) => host.name)).toEqual(["Mac"]);
   });
 
-  it("never reports a token saved when the secret store fails, and keeps it nowhere else", async () => {
+  it("never reports a pairing kept when the secret store fails, and keeps it nowhere else", async () => {
     const hosts = await loaded();
-    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
-    await hosts.confirmTarget(found(host.address, HOST_A));
+    const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
     secrets.faults.fail("set");
 
-    const error = await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)));
+    const error = await failure(hosts.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_A)));
     expect(error).toMatchObject({ kind: "storage", outcome: "unchanged" });
-    expect(hosts.snapshot().hosts[0]?.token.state).toBe("none");
-    expect(everythingPrinted(hosts)).not.toContain(TOKEN_A);
+    expect(hosts.snapshot().hosts[0]?.credential.state).toBe("none");
+    expect(everythingPrinted(hosts)).not.toContain(CRED_A);
     expect(secrets.values.size).toBe(0);
   });
 
-  it("keeps the token it had, with its details, when the new one's record cannot be written", async () => {
+  it("keeps the pairing it had when the new one's record cannot be written, and takes the new secret back", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const host = await hosts.beginPairing(target, pairing(CRED_A));
     records.faults.fail("set");
 
-    const error = await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
+    const error = await failure(hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002")));
     expect(error.outcome).toBe("unchanged");
-    expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_A);
-    expect(hosts.snapshot().hosts[0]?.token.deviceId).toBe("device-of-aaaa");
-    expect(tokenSecret(host.id)).toContain(TOKEN_A);
-
+    expect(await reveal(hosts, host.id)).toBe(CRED_A);
+    expect(credentialSecret(host.id)).toContain(CRED_A);
     const after = await reloaded(host.id);
-    expect([after.token, after.host?.token.deviceId]).toEqual([TOKEN_A, "device-of-aaaa"]);
+    expect([after.credential, after.host?.credential.requestId]).toEqual([CRED_A, "request-0000000000001"]);
   });
 
-  it("never mixes a new token with old details when taking the new one back fails too", async () => {
+  it("never mixes a new credential with the old request when taking the new one back fails too", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const host = await hosts.beginPairing(target, pairing(CRED_A));
     records.faults.fail("set");
     secrets.faults.fail("delete");
 
-    const error = await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
+    const error = await failure(hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002")));
     expect(error.outcome).toBe("unchanged");
-    expect(error.message).toMatch(/new secret could not be removed.*never used.*next load removes it/);
-    expect(tokenNames(host.id)).toHaveLength(2); // The new one is left, named by nothing.
+    expect(credentialNames(host.id)).toHaveLength(2); // The new one is left, named by nothing.
 
     const after = await reloaded(host.id);
-    expect([after.token, after.host?.token.deviceId]).toEqual([TOKEN_A, "device-of-aaaa"]);
-    expect(tokenSecret(host.id)).toContain(TOKEN_A); // The load removed the unused one.
+    expect([after.credential, after.host?.credential.requestId]).toEqual([CRED_A, "request-0000000000001"]);
+    expect(credentialSecret(host.id)).toContain(CRED_A); // The load removed the unused one.
   });
 
-  it("keeps the new token, with its details, when its record was written after all", async () => {
+  it("says unknown, and sends nothing, when the new pairing's record may or may not be written", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
+    records.faults.fail("set", 1, { done: false, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 }); // Nor can it be read back.
+
+    const error = await failure(hosts.beginPairing(found(host.address, ID_A, { record: host.id }), pairing(CRED_A)));
+    expect(error).toMatchObject({ kind: "storage", outcome: "unknown" });
+    expect(error.message).toMatch(/nothing was sent/);
+    // Loaded again, it is known: not written, and the unused secret removed.
+    const after = await reloaded(host.id);
+    expect([after.credential, after.host?.credential.state]).toEqual([null, "none"]);
+    expect(secrets.values.size).toBe(0);
+  });
+
+  it("keeps the new pairing when its record was written after all", async () => {
+    const hosts = await loaded();
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const host = await hosts.beginPairing(target, pairing(CRED_A));
     records.faults.fail("set", 1, { done: true, outcome: "unknown" });
 
-    const stored = await keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
-    expect(stored.token.deviceId).toBe("device-2");
+    const kept = await hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002"));
+    expect(kept.credential.requestId).toBe("request-0000000000002");
     const after = await reloaded(host.id);
-    expect([after.token, after.host?.token.deviceId]).toEqual([TOKEN_B, "device-2"]);
-    expect(tokenSecret(host.id)).toContain(TOKEN_B);
+    expect([after.credential, after.host?.credential.requestId]).toEqual([CRED_B, "request-0000000000002"]);
+    expect(credentialSecret(host.id)).toContain(CRED_B);
   });
 
   it("keeps a Host it could not forget, to be forgotten again", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     secrets.faults.fail("delete");
 
     const error = await failure(hosts.forget(host.id));
     expect(error).toMatchObject({ kind: "storage", outcome: "unchanged" });
-    expect(hosts.snapshot().hosts[0]?.token.state).toBe("held");
+    expect(hosts.snapshot().hosts[0]?.credential.state).toBe("held");
     expect((await loaded()).snapshot().hosts).toHaveLength(1);
 
     await hosts.forget(host.id);
@@ -685,7 +731,7 @@ describe("storage that fails", () => {
 
   it("goes on forgetting when a removal that reported failure did remove the secret", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     secrets.faults.fail("delete", 1, { done: true, outcome: "unknown" });
 
     await hosts.forget(host.id);
@@ -693,136 +739,60 @@ describe("storage that fails", () => {
     expect(secrets.values.size).toBe(0);
   });
 
-  it("shows a token whose removal cannot be told as unknown, never as held", async () => {
+  it("shows a credential whose removal cannot be told as unknown, never as held", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     secrets.faults.fail("delete", 1, { done: true, outcome: "unknown" });
     // The refresh's check passes; reading back after the removal fails.
     secrets.faults.fail("persistenceOf", 1, { skip: 1 });
 
     const error = await failure(hosts.forget(host.id));
     expect(error.outcome).toBe("unknown");
-    expect(hosts.snapshot().hosts[0]?.token.state).toBe("unknown");
+    expect(hosts.snapshot().hosts[0]?.credential.state).toBe("unknown");
 
     // Reloaded, it is known again: gone.
     const after = await reloaded(host.id);
-    expect(after.host?.token.state).toBe("none");
+    expect(after.host?.credential.state).toBe("none");
   });
 
-  it("says a forget is partial when its token went and its pairing key stayed", async () => {
+  it("says a forget is partial when the credential went but the record stayed", async () => {
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing(host));
-    secrets.faults.fail("delete", 1, { skip: 1 }); // The token's removal passes; the key's fails.
-
-    const error = await failure(hosts.forget(host.id));
-    expect(error.outcome).toBe("partial");
-    expect(error.message).toMatch(/token was removed/);
-    expect(hosts.snapshot().hosts[0]).toMatchObject({ token: { state: "none" }, pairing: "kept" });
-    expect((await reloaded(host.id)).host).toMatchObject({ token: { state: "none" }, pairing: "kept" });
-  });
-
-  it("says a forget is partial when the secrets went but the record stayed", async () => {
-    const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     records.faults.fail("set");
 
     expect(await failure(hosts.forget(host.id))).toMatchObject({ kind: "storage", outcome: "partial" });
     expect(secrets.values.size).toBe(0);
-    expect(hosts.snapshot().hosts[0]?.token.state).toBe("none");
+    expect(hosts.snapshot().hosts[0]?.credential.state).toBe("none");
 
-    const reloaded = await loaded();
-    expect(reloaded.snapshot().hosts[0]?.token.state).toBe("none");
-    await reloaded.forget(host.id);
-    expect(reloaded.snapshot().hosts).toEqual([]);
+    const again = await loaded();
+    expect(again.snapshot().hosts[0]?.credential.state).toBe("none");
+    await again.forget(host.id);
+    expect(again.snapshot().hosts).toEqual([]);
   });
 
-  it("keeps a token only for the address and pinned key it was asked for over, as the record has them now", async () => {
+  it("clears only the credential of the request given, never one kept since", async () => {
     const hosts = await loaded();
-    const host = await hosts.confirmTarget(found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)));
-    const given = { ...token(TOKEN_A, HOST_A), address: "https://192.168.1.20:8091", pin: "k".repeat(43) };
+    const target = { ...found("http://127.0.0.1:8091", ID_A), name: "Mac" };
+    const host = await hosts.beginPairing(target, pairing(CRED_A));
+    await hosts.beginPairing(target, pairing(CRED_B, "request-0000000000002"));
 
-    for (const elsewhere of [
-      { address: "https://192.168.1.30:8091" },
-      { pin: "o".repeat(43) },
-      { pin: null },
-    ]) {
-      expect((await failure(hosts.storeToken(host.id, { ...given, ...elsewhere }))).kind).toBe("target_changed");
-    }
+    const kept = await hosts.clearCredential(host.id, "request-0000000000001");
+    expect(kept.credential.state).toBe("pairing");
+    expect(await reveal(hosts, host.id)).toBe(CRED_B);
+    expect((await hosts.clearCredential(host.id, "request-0000000000002")).credential.state).toBe("none");
     expect(secrets.values.size).toBe(0);
-    expect((await hosts.storeToken(host.id, given)).token.state).toBe("held");
+    // The identity stays: a Host this device knows, not paired.
+    expect(hosts.snapshot().hosts[0]?.identity.state).toBe("confirmed");
   });
 
-  it("keeps a pairing with what its request was made to, how its token is to be kept, and when it ends", async () => {
+  it("says a cleared credential is gone even when its record could not follow", async () => {
     const hosts = await loaded();
-    const host = await hosts.confirmTarget(found("https://192.168.1.20:8091", HOST_A, "k".repeat(43)));
-    await hosts.storePairing(host.id, { ...pairing(host, "r9", "remembered"), expiresAt: 1_234 });
-
-    const kept = await (await loaded()).pairing(host.id);
-    expect(kept).toMatchObject({
-      requestId: "r9",
-      address: "https://192.168.1.20:8091",
-      hostId: HOST_A,
-      pin: "k".repeat(43),
-      persistence: "remembered",
-      expiresAt: 1_234,
-    });
-    expect(kept?.deviceKey.reveal()).toBe(KEY);
-    expect([...secrets.values.values()][0]?.persistence).toBe("remembered");
-  });
-
-  it("keeps a pairing request only while the record is the target it was made to", async () => {
-    const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-
-    for (const elsewhere of [
-      { address: "http://127.0.0.1:9000" },
-      { hostId: HOST_B },
-      { pin: "k".repeat(43) },
-    ]) {
-      const error = await failure(hosts.storePairing(host.id, { ...pairing(host), ...elsewhere }));
-      expect(error.kind).toBe("target_changed");
-    }
-    expect(hosts.snapshot().hosts[0]?.pairing).toBe("none");
-  });
-
-  it("never reads a kept pairing back as the record's when the record became another target", async () => {
-    const hosts = await loaded();
-    const host = await paired(hosts, "https://192.168.1.20:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, pairing(host));
-
-    // The same address, another Host identity confirmed there: the kept request is not its.
-    await hosts.confirmTarget(found(host.address, HOST_B));
-    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
-
-    // The same identity over a connection pinned to a key: refused too.
-    await hosts.confirmTarget(found(host.address, HOST_A, "k".repeat(43)));
-    expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
-
-    // As it was made to: read back.
-    await hosts.confirmTarget(found(host.address, HOST_A));
-    expect((await hosts.pairing(host.id))?.hostId).toBe(HOST_A);
-  });
-
-  it("clears only the token that was refused, never one stored since", async () => {
-    const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await keep(hosts, host.id, token(TOKEN_B, HOST_A));
-
-    const kept = await hosts.clearToken(host.id, new DeviceToken(TOKEN_A));
-    expect(kept.token.state).toBe("held");
-    expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_B);
-    expect((await hosts.clearToken(host.id, new DeviceToken(TOKEN_B))).token.state).toBe("none");
-  });
-
-  it("says a cleared token is gone even when its record could not follow", async () => {
-    const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     records.faults.fail("set");
 
-    expect((await failure(hosts.clearToken(host.id))).outcome).toBe("partial");
-    expect(hosts.snapshot().hosts[0]?.token.state).toBe("none");
-    expect((await reloaded(host.id)).host?.token.state).toBe("none");
+    expect((await failure(hosts.clearCredential(host.id))).outcome).toBe("partial");
+    expect(hosts.snapshot().hosts[0]?.credential.state).toBe("none");
+    expect((await reloaded(host.id)).host?.credential.state).toBe("none");
   });
 
   it("fails loading as it fails, and refuses changes until a load succeeds", async () => {
@@ -834,7 +804,7 @@ describe("storage that fails", () => {
 
     records.values.set("alphaavatar.hosts", "{not json");
     expect((await failure(registry().load())).storage).toBe("corrupt");
-    records.values.set("alphaavatar.hosts", JSON.stringify({ version: 2, hosts: [] }));
+    records.values.set("alphaavatar.hosts", JSON.stringify({ version: 3, hosts: [] }));
     expect((await failure(registry().load())).storage).toBe("corrupt");
   });
 });
@@ -842,26 +812,40 @@ describe("storage that fails", () => {
 describe("loading", () => {
   it("removes secrets no saved Host refers to, and keeps those it does", async () => {
     const hosts = await loaded();
-    const kept = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    const kept = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     // Left by a crash, or by an app removed and installed again.
-    await secrets.set("alphaavatar.token.id-gone.1", "{}", "remembered");
-    await secrets.set("alphaavatar.pairing.id-gone.1", "{}", "remembered");
-    await secrets.set(`alphaavatar.pairing.${kept.id}.1`, "{}", "remembered"); // No pairing recorded.
-    await secrets.set(`alphaavatar.token.${kept.id}.old`, "{}", "remembered"); // Not the one in use.
+    await secrets.set("alphaavatar.credential.id-gone.1", "{}", "remembered");
+    await secrets.set(`alphaavatar.credential.${kept.id}.old`, "{}", "remembered"); // Not the one in use.
     await secrets.set("someone.elses", "kept", "remembered");
 
     await loaded();
-    expect([...secrets.values.keys()].sort()).toEqual([...tokenNames(kept.id), "someone.elses"]);
-    expect(tokenSecret(kept.id)).toContain(TOKEN_A);
+    expect([...secrets.values.keys()].sort()).toEqual([...credentialNames(kept.id), "someone.elses"]);
+    expect(credentialSecret(kept.id)).toContain(CRED_A);
   });
 
-  it("shows a token it could not check as unknown, and still loads", async () => {
+  it("reads an earlier build's list (tokens a Host gave) as none, and removes its secrets", async () => {
+    records.values.set(
+      "alphaavatar.hosts",
+      JSON.stringify({ version: 1, revision: "r", hosts: [{ id: "id-old", name: "Old", address: "http://127.0.0.1:8091" }], selected: "id-old", forgotten: [] }),
+    );
+    await secrets.set("alphaavatar.token.id-old.1", "{\"token\":\"synthetic-old-token\"}", "remembered");
+    await secrets.set("alphaavatar.pairing.id-old.1", "{}", "remembered");
+    await secrets.set("someone.elses", "kept", "remembered");
+
     const hosts = await loaded();
-    const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
+    expect(hosts.snapshot()).toMatchObject({ state: "ready", hosts: [], selectedId: null });
+    expect([...secrets.values.keys()]).toEqual(["someone.elses"]);
+    await hosts.add({ name: "New", address: "http://127.0.0.1:8092" }); // The next write replaces it.
+    expect(JSON.parse(records.values.get("alphaavatar.hosts")!).version).toBe(2);
+  });
+
+  it("shows a credential it could not check as unknown, and still loads", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     secrets.faults.fail("persistenceOf");
 
     const next = await loaded();
-    expect(next.snapshot().hosts[0]?.token).toMatchObject({ state: "unknown", persistence: null });
-    expect((await next.token(host.id))?.reveal()).toBe(TOKEN_A);
+    expect(next.snapshot().hosts[0]?.credential).toMatchObject({ state: "unknown", persistence: null });
+    expect(await reveal(next, host.id)).toBe(CRED_A);
   });
 });

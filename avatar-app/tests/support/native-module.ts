@@ -3,13 +3,17 @@
  * on its ownership rules (PinningTransport.swift): owners within JS runtimes; the first open
  * from a new runtime reclaims every other runtime's owners; an owner's close ends its exchanges
  * and invalidates its sessions; cancel touches only the owner's own exchange; an exchange that
- * ended resolves once, `aborted`, whatever comes for it later. It tests the JS side's use of
- * those rules; the Swift code itself runs on iOS only.
+ * ended resolves once, `aborted`, whatever comes for it later; an observing exchange is a GET of
+ * one of two paths over a session of its own, never the owner's. P-256 verification is Node's
+ * here, CryptoKit's there. It tests the JS side's use of those rules; the Swift code itself runs
+ * on iOS only.
  */
-import type { NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
+import { createPublicKey, verify } from "node:crypto";
+
+import type { NativeObserve, NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
 
 interface Running {
-  readonly request: NativeRequest;
+  readonly request: NativeRequest | NativeObserve;
   readonly resolve: (outcome: NativeOutcome) => void;
 }
 
@@ -46,6 +50,8 @@ export class FakeNativeModule implements NativeTransportModule {
   readonly #owners = new Map<string, Owner>();
   /** Every exchange sent, by ID, with its owner. */
   readonly sent: { owner: string; id: string; request: NativeRequest }[] = [];
+  /** Every observing exchange asked for, sent or refused. */
+  readonly observed: { owner: string; id: string; request: NativeObserve }[] = [];
   /** Sessions invalidated, by owner: what closing or reclaiming released. */
   readonly invalidated: { owner: string; sessions: number; why: "closed" | "reclaimed" }[] = [];
   readonly closes: string[] = [];
@@ -96,6 +102,26 @@ export class FakeNativeModule implements NativeTransportModule {
     if (owner.cancelledEarly.delete(id)) return Promise.resolve(ended("Canceled before it was sent"));
     owner.sessions.set(new URL(request.url).origin, request.pin);
     return new Promise((resolve) => owner.running.set(id, { request, resolve }));
+  }
+
+  observe(ownerId: string, id: string, request: NativeObserve): Promise<NativeOutcome> {
+    this.observed.push({ owner: ownerId, id, request });
+    const owner = this.#owners.get(ownerId);
+    if (owner === undefined) return Promise.resolve(ended("The transport was closed"));
+    const path = new URL(request.url).pathname;
+    if (path !== "/hello" && path !== "/api/host/identity") return Promise.resolve(ended("Only a Host's identity is observed"));
+    if (owner.cancelledEarly.delete(id)) return Promise.resolve(ended("Canceled before it was sent"));
+    // Its own ephemeral session: none of the owner's is made or used.
+    return new Promise((resolve) => owner.running.set(id, { request, resolve }));
+  }
+
+  async verifyP256(spki: string, signature: string, data: string): Promise<boolean> {
+    try {
+      const key = createPublicKey({ key: Buffer.from(spki, "base64url"), format: "der", type: "spki" });
+      return verify("sha256", Buffer.from(data, "base64url"), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url"));
+    } catch {
+      return false;
+    }
   }
 
   cancel(ownerId: string, id: string): void {

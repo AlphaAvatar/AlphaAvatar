@@ -1,22 +1,14 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { TransportError, type HttpRequest, type HttpTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostAddressError } from "../../src/protocol";
+import { DeviceCredential, HostAddressError } from "../../src/protocol";
 import { HostError, PROTOCOL, PROTOCOL_HEADER, RELEASE_VERSION, VERSION_HEADER, type HostErrorKind } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 
-const TOKEN = "device-token-value-that-must-not-leak";
-const KEY = "device-key-value-that-must-not-leak";
+const CREDENTIAL = "device-credential-value-that-must-not-leak";
 
-const IDENTITY = {
-  host_id: "0123456789abcdef0123456789abcdef",
-  version: "0.6.9",
-  url: "http://127.0.0.1:8091",
-  tls: false,
-  fingerprint: "79CC-80D5-EC05-CD23",
-  tls_spki: null,
-  pairing: { active: false },
-};
+/** A signed document as the Host answers it; the client reads its shape, verify.ts the rest. */
+const SIGNED = { document: '{"v":1}', signature: "c2lnbmF0dXJl" };
 
 /** A transport that records each request and answers from `answer`, or fails as told. */
 function scripted(answer: (request: HttpRequest) => { status: number; body: unknown } | Error) {
@@ -33,11 +25,11 @@ function scripted(answer: (request: HttpRequest) => { status: number; body: unkn
   return { transport, sent };
 }
 
-function client(transport: HttpTransport, token?: string) {
+function client(transport: HttpTransport, credential?: string) {
   return new HostClient({
     baseUrl: "http://127.0.0.1:8091",
     transport,
-    token: token === undefined ? undefined : new DeviceToken(token),
+    credential: credential === undefined ? undefined : new DeviceCredential(credential),
   });
 }
 
@@ -77,51 +69,51 @@ describe("a Host address", () => {
 });
 
 describe("answers", () => {
-  it("reads the identity without a token, carrying this App's release version and protocol", async () => {
-    const { transport, sent } = scripted(() => ({ status: 200, body: IDENTITY }));
-    const { identity } = await client(transport, TOKEN).probe();
+  it("reads the signed identity without a credential, carrying this App's release version and protocol", async () => {
+    const { transport, sent } = scripted(() => ({ status: 200, body: SIGNED }));
+    const { signed } = await client(transport, CREDENTIAL).identity();
 
-    expect(identity).toEqual(IDENTITY);
+    expect(signed).toEqual(SIGNED);
     expect(sent[0]?.headers.Authorization).toBeUndefined();
-    expect(sent[0]?.url).toBe("http://127.0.0.1:8091/api/host");
+    expect(sent[0]?.url).toBe("http://127.0.0.1:8091/api/host/identity");
     expect(sent[0]?.headers[VERSION_HEADER]).toBe(RELEASE_VERSION);
     expect(sent[0]?.headers[PROTOCOL_HEADER]).toBe(PROTOCOL);
   });
 
   it("refuses an answer holding a field its protocol revision does not have", async () => {
     // The revisions matched: a field this App does not know is another contract's, not news.
-    const { transport } = scripted(() => ({ status: 200, body: { ...IDENTITY, api: 2 } }));
-    const error = await failure(client(transport).probe());
+    const { transport } = scripted(() => ({ status: 200, body: { ...SIGNED, api: 2 } }));
+    const error = await failure(client(transport).identity());
 
     expect(error.kind).toBe("incompatible");
     expect(error.detail.details).toEqual([{ path: "", code: "unrecognized_keys" }]);
   });
 
   it("calls an answer it cannot read incompatible, naming where, never what", async () => {
-    const odd = { ...IDENTITY, host_id: 42, pairing: { active: "secret-looking-value" } };
+    const odd = { document: 42, signature: { value: "secret-looking-value" } };
     const { transport } = scripted(() => ({ status: 200, body: odd }));
-    const error = await failure(client(transport).probe());
+    const error = await failure(client(transport).identity());
 
     expect(error.kind).toBe("incompatible");
     expect(error.detail.details).toEqual([
-      { path: "host_id", code: "invalid_type" },
-      { path: "pairing.active", code: "invalid_type" },
+      { path: "document", code: "invalid_type" },
+      { path: "signature", code: "invalid_type" },
     ]);
     expect(JSON.stringify(error.detail)).not.toContain("secret-looking-value");
 
     const notJson = scripted(() => ({ status: 200, body: "<html>proxy</html>" }));
-    expect((await failure(client(notJson.transport).probe())).kind).toBe("incompatible");
+    expect((await failure(client(notJson.transport).identity())).kind).toBe("incompatible");
   });
 
-  it("sends the token only to the routes that need it, and none without one", async () => {
+  it("sends the credential only to the routes that need it, and none without one", async () => {
     const { transport, sent } = scripted(() => ({ status: 401, body: { error: { code: "unauthorized", message: "x", details: null } } }));
     const error = await failure(client(transport).status());
 
     expect(error.kind).toBe("unauthorized");
-    expect(sent).toHaveLength(0); // No token: nothing to ask.
+    expect(sent).toHaveLength(0); // No credential: nothing to ask.
 
-    await failure(client(transport, TOKEN).status());
-    expect(sent[0]?.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    await failure(client(transport, CREDENTIAL).status());
+    expect(sent[0]?.headers.Authorization).toBe(`Bearer ${CREDENTIAL}`);
   });
 });
 
@@ -143,6 +135,8 @@ describe("refusals and failures, by kind", () => {
     [409, "not_cancellable", "conflict"],
     [409, "pairing_decided", "conflict"],
     [409, "pairing_unavailable", "conflict"],
+    [409, "request_conflict", "conflict"],
+    [409, "already_approved", "conflict"],
     [422, "invalid_config_text", "invalid_request"],
     [422, "config_not_yaml", "invalid_request"],
     [422, "invalid_credentials", "invalid_request"],
@@ -153,7 +147,7 @@ describe("refusals and failures, by kind", () => {
   it.each(CASES)("HTTP %i %s is %s", async (status, code, kind) => {
     const details = { revision: "abc" };
     const { transport } = scripted(() => ({ status, body: { error: { code, message: "said", details } } }));
-    const error = await failure(client(transport, TOKEN).avatar());
+    const error = await failure(client(transport, CREDENTIAL).avatar());
 
     expect(error).toMatchObject({ kind, message: "said", detail: { status, code, details } });
     expect(error.transport).toBe(false);
@@ -161,10 +155,10 @@ describe("refusals and failures, by kind", () => {
 
   it("names an answer that is not the API's by its status", async () => {
     const gateway = scripted(() => ({ status: 502, body: "Bad gateway" }));
-    expect((await failure(client(gateway.transport, TOKEN).avatar())).kind).toBe("server");
+    expect((await failure(client(gateway.transport, CREDENTIAL).avatar())).kind).toBe("server");
 
     const elsewhere = scripted(() => ({ status: 404, body: "<html>Not here</html>" }));
-    expect((await failure(client(elsewhere.transport, TOKEN).avatar())).kind).toBe("incompatible");
+    expect((await failure(client(elsewhere.transport, CREDENTIAL).avatar())).kind).toBe("incompatible");
   });
 
   it.each([
@@ -174,7 +168,7 @@ describe("refusals and failures, by kind", () => {
     ["redirected", "redirected"],
   ] as const)("a %s failure is %s, from the connection", async (failed, kind) => {
     const { transport, sent } = scripted(() => new TransportError(failed, "no answer"));
-    const error = await failure(client(transport).probe());
+    const error = await failure(client(transport).identity());
 
     expect(error.kind).toBe(kind);
     expect(error.transport).toBe(true);
@@ -182,36 +176,101 @@ describe("refusals and failures, by kind", () => {
   });
 });
 
+describe("pairing v2", () => {
+  const PAIRING = {
+    id: "AAAAAAAAAAAAAAAAAAAAAA",
+    generation: "g1",
+    device_name: "Phone",
+    fingerprint: "AAAA-BBBB-CCCC-DDDD",
+    scopes: ["manage"],
+    state: "pending",
+    created_at: "2026-12-01T00:00:00Z",
+    expires_at: "2026-12-01T00:10:00Z",
+    decided_at: null,
+    device_id: null,
+  };
+  const DEVICE = { id: "d1", name: "Phone", fingerprint: "F", scopes: ["manage"], created_at: "t", confirmed_at: null, last_seen_at: null };
+
+  it("puts the request under the device's own ID with its credential's hash, never the credential", async () => {
+    const { transport, sent } = scripted(() => ({ status: 200, body: PAIRING }));
+    const credentialSha256 = "a".repeat(64);
+    await client(transport, CREDENTIAL).submitPairing(PAIRING.id, { code: "ABCD", deviceName: "Phone", scopes: ["manage"], credentialSha256 });
+
+    expect([sent[0]?.method, sent[0]?.url]).toEqual(["PUT", `http://127.0.0.1:8091/api/pairing/requests/${PAIRING.id}`]);
+    expect(JSON.parse(sent[0]!.body!)).toEqual({ code: "ABCD", device_name: "Phone", scopes: ["manage"], credential_sha256: credentialSha256 });
+    expect(sent[0]?.headers.Authorization).toBeUndefined();
+  });
+
+  it("polls, withdraws, confirms and revokes itself with its credential, each at its own route", async () => {
+    const { transport, sent } = scripted((request) =>
+      request.url.includes("/devices/self") ? { status: 200, body: { device: DEVICE } } : { status: 200, body: { id: PAIRING.id, state: "approved", device_id: "d1" } },
+    );
+    const paired = client(transport, CREDENTIAL);
+    expect(await paired.pollPairing(PAIRING.id)).toEqual({ id: PAIRING.id, state: "approved", device_id: "d1" });
+    await paired.withdrawPairing(PAIRING.id);
+    expect((await paired.confirmSelf()).id).toBe("d1");
+    await paired.revokeSelf();
+
+    expect(sent.map((request) => [request.method, request.url.replace("http://127.0.0.1:8091", "")])).toEqual([
+      ["GET", `/api/pairing/requests/${PAIRING.id}`],
+      ["DELETE", `/api/pairing/requests/${PAIRING.id}`],
+      ["POST", "/api/devices/self/confirm"],
+      ["DELETE", "/api/devices/self"],
+    ]);
+    expect(sent.every((request) => request.headers.Authorization === `Bearer ${CREDENTIAL}`)).toBe(true);
+  });
+
+  it("asks the Host to sign a nonce bound to the origin it reaches, with nothing secret", async () => {
+    const signed = { challenge: '{"v":1}', signature: "c2ln" };
+    const { transport, sent } = scripted(() => ({ status: 200, body: signed }));
+    const answer = await client(transport, CREDENTIAL).challenge("n".repeat(43), "http://127.0.0.1:8091");
+
+    expect(answer.signed).toEqual(signed);
+    expect(sent[0]?.headers.Authorization).toBeUndefined();
+    expect(JSON.parse(sent[0]!.body!)).toEqual({ nonce: "n".repeat(43), origin: "http://127.0.0.1:8091" });
+  });
+
+  it("observes the identity where the transport can (with nothing but the versions), and says so where it cannot", async () => {
+    const { transport } = scripted(() => new Error("unused"));
+    expect(await client(transport).observeIdentity()).toBeNull();
+
+    const observed: unknown[] = [];
+    const observing: HttpTransport = {
+      send: () => Promise.reject(new Error("unused")),
+      observe: async (request) => {
+        observed.push(request);
+        return { status: 200, text: JSON.stringify(SIGNED), tls: null, spki: "n".repeat(43) };
+      },
+    };
+    const answer = await client(observing, CREDENTIAL).observeIdentity();
+    expect(answer).toEqual({ signed: SIGNED, tls: null, spki: "n".repeat(43) });
+    expect(observed).toEqual([
+      { origin: "http://127.0.0.1:8091", path: "/api/host/identity", version: RELEASE_VERSION, protocol: PROTOCOL, timeoutMs: 5_000, signal: undefined },
+    ]);
+  });
+});
+
 describe("secrets", () => {
   it("never appear in what the client, its errors or its results print", async () => {
     const { transport, sent } = scripted((request) =>
       request.url.includes("/api/pairing/requests/r1")
-        ? { status: 200, body: { id: "r1", state: "approved", device_id: "d1", token: TOKEN } }
+        ? { status: 200, body: { id: "r1", state: "approved", device_id: "d1" } }
         : { status: 403, body: { error: { code: "forbidden", message: "This route needs pair", details: null } } },
     );
-    const paired = client(transport, TOKEN);
-    const progress = await paired.pollPairing("r1", new DeviceKey(KEY));
+    const paired = client(transport, CREDENTIAL);
+    const progress = await paired.pollPairing("r1");
     const error = await failure(paired.devices());
 
-    expect(sent[0]?.headers["X-Device-Key"]).toBe(KEY);
-    expect(progress.token?.reveal()).toBe(TOKEN);
-    for (const printed of [
-      JSON.stringify(paired),
-      JSON.stringify(progress),
-      String(progress.token),
-      JSON.stringify(error),
-      error.message,
-      String(new DeviceKey(KEY)),
-    ]) {
-      expect(printed).not.toContain(TOKEN);
-      expect(printed).not.toContain(KEY);
+    expect(sent[0]?.headers.Authorization).toBe(`Bearer ${CREDENTIAL}`);
+    for (const printed of [JSON.stringify(paired), JSON.stringify(progress), JSON.stringify(error), error.message, String(new DeviceCredential(CREDENTIAL))]) {
+      expect(printed).not.toContain(CREDENTIAL);
     }
   });
 
-  it("refuses device keys the Host would refuse", () => {
-    expect(() => new DeviceKey("short")).toThrow(RangeError);
-    expect(() => new DeviceKey("x".repeat(257))).toThrow(RangeError);
-    expect(() => new DeviceToken("")).toThrow(RangeError);
+  it("refuses credentials the Host would refuse", () => {
+    expect(() => new DeviceCredential("short")).toThrow(RangeError);
+    expect(() => new DeviceCredential("x".repeat(257))).toThrow(RangeError);
+    expect(() => new DeviceCredential("")).toThrow(RangeError);
   });
 });
 
@@ -222,7 +281,7 @@ describe("the client acts only when called", () => {
       if (request.signal?.aborted) return new TransportError("aborted", "Canceled");
       return { status: 200, body: { state: "running", run: null, operation: null, status: null, restart_required: false, changed_files: [] } };
     });
-    const paired = client(transport, TOKEN);
+    const paired = client(transport, CREDENTIAL);
     await paired.avatar();
     canceled.abort();
     await failure(paired.avatar({ signal: canceled.signal }));
@@ -235,10 +294,10 @@ describe("the client acts only when called", () => {
 });
 
 describe("the bootstrap", () => {
-  it("asks /hello with no token and no version, and reads what a newer Host adds to it", async () => {
+  it("asks /hello with no credential and no version, and reads what a newer Host adds to it", async () => {
     const hello = { product: "alphaavatar", version: "9.0.0", protocol: "f".repeat(16), build: { id: "b1", release: null, commit: "x" }, later: 1 };
     const { transport, sent } = scripted(() => ({ status: 200, body: hello }));
-    const found = await client(transport, TOKEN).hello();
+    const found = await client(transport, CREDENTIAL).hello();
 
     expect(found.hello).toMatchObject({ product: "alphaavatar", version: "9.0.0", protocol: "f".repeat(16) });
     expect(sent[0]?.url).toBe("http://127.0.0.1:8091/hello");
@@ -280,7 +339,7 @@ describe("the bootstrap", () => {
   it("reads a 426 as a version mismatch, with both sides' versions", async () => {
     const details = { host: { version: "0.0.1", protocol: "a".repeat(16) }, client: { version: RELEASE_VERSION, protocol: PROTOCOL } };
     const { transport } = scripted(() => ({ status: 426, body: { error: { code: "version_mismatch", message: "Upgrade the Host", details } } }));
-    const error = await failure(client(transport).probe());
+    const error = await failure(client(transport).identity());
 
     expect(error.kind).toBe("version_mismatch");
     expect(error.detail.versions).toEqual(details);

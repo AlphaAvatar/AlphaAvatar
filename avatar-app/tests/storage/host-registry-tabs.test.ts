@@ -8,12 +8,11 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 import { locks } from "node:worker_threads";
 
 import { webLock, type WebLocks } from "../../src/platform/storage/lock";
-import { DeviceToken } from "../../src/protocol";
 import { HostRegistry, HostRegistryError } from "../../src/services/hosts/host-registry";
+import { FakeHost, savePaired } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
-const TOKEN = "synthetic-token-of-host-a-0123456789";
-const HOST_ID = "a".repeat(32);
+const CREDENTIAL = "synthetic-credential-of-host-a-0123456789";
 
 let records: MemoryRecords;
 let secrets: MemorySecrets;
@@ -52,23 +51,7 @@ beforeEach(() => {
 describe("two tabs holding Web Locks", () => {
   it("a rename held after all its reads, at its write, ends before the other tab's forget starts", async () => {
     const tabA = await tab();
-    const host = await tabA.confirmTarget({
-      address: "http://127.0.0.1:8091",
-      record: null,
-      name: "Mac",
-      hostId: HOST_ID,
-      fingerprint: "F",
-      trust: { kind: "loopback", spki: null },
-    });
-    await tabA.storeToken(host.id, {
-      token: new DeviceToken(TOKEN),
-      deviceId: "device-1",
-      scopes: ["manage"],
-      hostId: HOST_ID,
-      address: "http://127.0.0.1:8091",
-      pin: null,
-      persistence: "remembered",
-    });
+    const host = await savePaired(tabA, new FakeHost(), "http://127.0.0.1:8091", CREDENTIAL, { persistence: "remembered" });
     const tabB = await tab();
 
     // The review's timing: tab A has read everything its rename needs, and is held at the write.

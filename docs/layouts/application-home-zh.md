@@ -40,7 +40,9 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 ├── settings/
 │   ├── settings.yaml              # default_bundle、已保存凭据的文件名，以及 management。
 │   ├── credentials-<id>.env       # setup 保存的凭据，仅你本人可读。
-│   ├── management.json            # Host 的标识和已配对的设备，仅你本人可读。
+│   ├── identity.key               # Host 的身份密钥：Host 本身。仅你本人可读。
+│   ├── identity.json              # 它签名的身份文档的序号。仅你本人可读。
+│   ├── management.json            # 已配对的设备，仅你本人可读。
 │   └── management.key、.crt       # 不在回环地址且未设置 tls 时，Host 自己的 TLS 密钥和证书。
 ├── run/                           # 正在运行的 Host 的锁和运行文件；仅你本人可读。
 ├── cache/                         # 应用缓存，除非 application.cache_root 将其移到别处。
@@ -57,7 +59,7 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 
 - **bundle 与 profile** 由 `alphaavatar config init` 和 `alphaavatar setup` 写入，也可以手动编辑；见 [config](../cli/config-zh.md#bundle-与-profile)。
 - **设置**：`settings.yaml` 指明默认 bundle 和已保存凭据所在的文件；`config init` 和 setup 会写入它。只有在 setup 中同意保存所输入的凭据后，才会有凭据文件；命令还会从哪里读取凭据，见[凭据](../cli/config-zh.md#凭据)。
-- **Host**（[host](../cli/host-zh.md)）：`management.json` 保存它的标识和与它配对的设备，每台设备只保存令牌的哈希；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（设备固定的是这把公钥：备份时与其他文件一起保留，否则需要重新配对）；`run/` 保存正在运行的 Host 持有的锁，以及指明其本地 socket 的文件，后者在 Host 停止时删除。锁文件会保留。
+- **Host**（[host](../cli/host-zh.md)）：`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备，每台设备只保存凭据的哈希；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）；`run/` 保存正在运行的 Host 持有的锁，以及指明其本地 socket 的文件，后者在 Host 停止时删除。锁文件会保留。
 - **缓存**把模型文件保存在 `models/` 下；与应用主目录的其他内容不同，它可以清除后重新下载。移动、复用和清理缓存见[模型与缓存](models-cache-zh.md)。
 - **Avatar 工作区**保存无法重新下载的私有数据；见 [Avatar 工作区](avatar-workspace-zh.md)。
 

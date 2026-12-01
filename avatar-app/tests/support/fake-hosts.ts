@@ -1,18 +1,97 @@
 /**
  * Hosts on a fake network, answering as the Host management API does (its bootstrap `/hello`,
- * and under `/api/` only requests of its own version and protocol), with synthetic data only. A test changes what a Host says (its identity, its Avatar, which tokens it accepts),
- * holds a request until it lets it go, or makes one fail; the network keeps every request it
- * received, honours each one's cancellation, and ends it at its timeout on the test's clock.
+ * and under `/api/` only requests of its own version and protocol), with synthetic data only.
+ * Each Host has its own P-256 identity key, made here, and signs its document and challenges
+ * with it as a Host does (log §42.2); pairing is v2: a device's own request ID and credential,
+ * of which the Host keeps the hash. A test changes what a Host says (its identity, its Avatar,
+ * which devices it accepts), holds a request until it lets it go, or makes one fail; the
+ * network keeps every request it received, honours each one's cancellation, and ends it at its
+ * timeout on the test's clock.
  */
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, webcrypto, type KeyObject } from "node:crypto";
 
-import { TransportError, type HttpRequest, type HttpResponse, type OwnedTransport, type TransportFailure } from "../../src/platform/http";
+import { webCrypto, type PlatformCrypto } from "../../src/platform/web-crypto";
+import {
+  TransportError,
+  type HttpRequest,
+  type HttpResponse,
+  type ObserveRequest,
+  type OwnedTransport,
+  type TransportFailure,
+} from "../../src/platform/http";
 import { Exchanges } from "../../src/platform/http/types";
-import { APP_VERSIONS, PROTOCOL_HEADER, VERSION_HEADER, type AvatarView, type ConfigList } from "../../src/protocol";
+import type { SecretPersistence } from "../../src/platform/storage/types";
+import { APP_VERSIONS, DeviceCredential, PROTOCOL_HEADER, VERSION_HEADER, type AvatarView, type ConfigList, type Scope } from "../../src/protocol";
+import type { HostEntry, HostRegistry } from "../../src/services/hosts/host-registry";
 import type { FakeClock } from "./clock";
 
+/** The platform's cryptography as tests run it: Node's WebCrypto. */
+export const testCrypto: PlatformCrypto = webCrypto(webcrypto.subtle as unknown as SubtleCrypto);
+
+export function sha256Hex(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** `bytes` bytes, base64url, made from a counter: distinct, and the same in every run. */
+export function counterKey(): (bytes: number) => string {
+  let made = 0;
+  return (bytes) => {
+    made += 1;
+    return createHash("sha256").update(`key-${made}`).digest().subarray(0, bytes).toString("base64url");
+  };
+}
+
+const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+function base32(bytes: Uint8Array): string {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += B32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function text(content: Record<string, unknown>): string {
+  const sorted = Object.fromEntries(Object.entries(content).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return JSON.stringify(sorted);
+}
+
+/** A P-256 identity, as a Host keeps one: its key, `identity_key`, `host_id`, fingerprint. */
+export class FakeIdentity {
+  readonly identityKey: string;
+  readonly hostId: string;
+  readonly fingerprint: string;
+  readonly #key: KeyObject;
+
+  constructor() {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    this.#key = privateKey;
+    const spki = publicKey.export({ type: "spki", format: "der" });
+    this.identityKey = spki.toString("base64url");
+    const digest = createHash("sha256").update(spki).digest();
+    this.hostId = base32(digest.subarray(0, 20));
+    const hex = digest.toString("hex").slice(0, 16).toUpperCase();
+    this.fingerprint = (hex.match(/.{4}/g) ?? []).join("-");
+  }
+
+  /** `content` as signed text, and its signature (P1363, base64url). */
+  signed(content: Record<string, unknown>): { readonly text: string; readonly signature: string } {
+    const written = text(content);
+    const signature = sign("sha256", Buffer.from(written), { key: this.#key, dsaEncoding: "ieee-p1363" });
+    return { text: written, signature: signature.toString("base64url") };
+  }
+}
+
 /** A certificate an HTTPS address serves: its SPKI pin, whether the system trusts it, and
- * whether it is the Host's own (the Host then names its pin as `tls_spki`). */
+ * whether it is the Host's own (its document then lists its pin in `tls_spki`). */
 export interface FakeCertificate {
   readonly key: string;
   readonly trusted: boolean;
@@ -21,20 +100,35 @@ export interface FakeCertificate {
 
 /** A pairing request as the Host keeps it. */
 export interface FakeRequest {
-  state: "pending" | "approved" | "rejected" | "expired" | "invalidated";
-  readonly key: string;
+  state: "pending" | "approved" | "rejected" | "expired" | "invalidated" | "withdrawn" | "completed";
+  readonly code: string;
+  readonly credentialSha256: string;
   readonly scopes: string[];
   readonly deviceName: string;
-  token: string | null;
   deviceId: string | null;
 }
 
+/** A device the Host authorizes, by its credential's hash. */
+export interface FakeDevice {
+  readonly id: string;
+  readonly name: string;
+  readonly scopes: string[];
+  confirmed: boolean;
+  /** Without the scope reads need (403). */
+  limited: boolean;
+}
+
+const ISO = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
 export class FakeHost {
-  hostId: string;
+  /** Its identity: a new one unless given; replaced, another Host answers. */
+  identity: FakeIdentity;
   /** The active pairing code, if any; and the requests made, by ID. */
   code: string | null = null;
   readonly requests = new Map<string, FakeRequest>();
-  #requested = 0;
+  /** The devices it authorizes, by their credential's SHA-256 (hex). */
+  readonly devices = new Map<string, FakeDevice>();
+  #devices = 0;
   /** Its release version and protocol revision: this App's unless a test says otherwise. */
   version = APP_VERSIONS.version;
   protocol = APP_VERSIONS.protocol;
@@ -44,10 +138,11 @@ export class FakeHost {
   startedAt = "2026-12-01T00:00:00Z";
   /** What it serves over HTTPS; a CA-signed proxy's by default. */
   certificate: FakeCertificate = { key: "p".repeat(43), trusted: true, own: false };
-  /** Tokens it accepts: any other is refused (401). */
-  readonly accepted = new Set<string>();
-  /** Tokens it accepts without the scope its reads need (403). */
-  readonly limited = new Set<string>();
+  /** Its document's sequence, and the routes it lists (null: the address it is reached at). */
+  sequence = 1;
+  routes: string[] | null = null;
+  /** When its document was issued (ms); null: now on the test's clock. */
+  issuedAt: number | null = null;
   avatar: AvatarView = {
     state: "stopped",
     run: null,
@@ -58,15 +153,29 @@ export class FakeHost {
   };
   configs: ConfigList = { default_bundle: null, settings_problem: null, bundles: [], profiles: [] };
 
-  constructor(hostId: string) {
-    this.hostId = hostId;
+  constructor(identity: FakeIdentity = new FakeIdentity()) {
+    this.identity = identity;
   }
 
-  /** The Host's user approves request `id`: a token, given once to the device that polls. */
-  approve(id: string, token: string): void {
+  get hostId(): string {
+    return this.identity.hostId;
+  }
+
+  /** A device it authorizes, holding `credential` (made by the test, as a paired device's). */
+  authorize(credential: string, { scopes = ["manage"], limited = false } = {}): FakeDevice {
+    this.#devices += 1;
+    const device = { id: `device-${this.#devices}`, name: "Synthetic phone", scopes, confirmed: true, limited };
+    this.devices.set(sha256Hex(credential), device);
+    return device;
+  }
+
+  /** The Host's user approves request `id`: its credential's hash becomes a device's. */
+  approve(id: string): void {
     const request = this.requests.get(id)!;
-    Object.assign(request, { state: "approved", token, deviceId: `device-${id}` });
-    this.accepted.add(token);
+    this.#devices += 1;
+    const device = { id: `device-${this.#devices}`, name: request.deviceName, scopes: request.scopes, confirmed: false, limited: false };
+    this.devices.set(request.credentialSha256, device);
+    Object.assign(request, { state: "approved", deviceId: device.id });
     this.code = null;
   }
 
@@ -74,82 +183,155 @@ export class FakeHost {
     this.requests.get(id)!.state = state;
   }
 
+  /** Revoke every device: their credentials are refused. */
+  revokeAll(): void {
+    this.devices.clear();
+  }
+
+  /** As a restart leaves it: no request; devices kept. */
+  restart(at: string): void {
+    this.requests.clear();
+    this.startedAt = at;
+  }
+
   /** The only request made, or the last. */
   get lastRequest(): string {
     return [...this.requests.keys()].slice(-1)[0]!;
   }
 
-  pairingRequest(body: { code?: string; device_name?: string; device_key?: string; scopes?: string[] }) {
-    if (this.code === null) return { status: 409, error: "pairing_unavailable", body: null };
-    if (body.code !== this.code) return { status: 403, error: "pairing_refused", body: null };
-    this.#requested += 1;
-    const id = `request-${this.#requested}`;
-    const key = body.device_key ?? "";
-    this.requests.set(id, {
-      state: "pending",
-      key,
-      scopes: body.scopes ?? ["manage"],
-      deviceName: body.device_name ?? "",
-      token: null,
-      deviceId: null,
-    });
-    const digest = createHash("sha256").update(key).digest("hex").slice(0, 16).toUpperCase();
+  #view(id: string, request: FakeRequest) {
+    const hex = sha256Hex(request.credentialSha256).slice(0, 16).toUpperCase();
     return {
-      status: 201,
-      error: null,
-      body: {
-        id,
-        generation: "g1",
-        device_name: body.device_name,
-        fingerprint: (digest.match(/.{4}/g) ?? []).join("-"),
-        scopes: body.scopes ?? ["manage"],
-        state: "pending",
-        created_at: "2026-12-01T00:00:00Z",
-        expires_at: "2026-12-01T00:10:00Z",
-        decided_at: null,
-        device_id: null,
-        host_fingerprint: `fingerprint-of-${this.hostId.slice(0, 8)}`,
-      },
+      id,
+      generation: "g1",
+      device_name: request.deviceName,
+      fingerprint: (hex.match(/.{4}/g) ?? []).join("-"),
+      scopes: request.scopes,
+      state: request.state,
+      created_at: "2026-12-01T00:00:00Z",
+      expires_at: "2026-12-01T00:10:00Z",
+      decided_at: null,
+      device_id: request.deviceId,
     };
   }
 
-  /** A poll with `key`: the request's state, and its token once. */
-  poll(id: string, key: string | null) {
+  submit(id: string, body: { code?: string; device_name?: string; scopes?: string[]; credential_sha256?: string }) {
+    const existing = this.requests.get(id);
+    const scopes = body.scopes ?? ["manage"];
+    if (existing !== undefined) {
+      const same =
+        existing.code === body.code &&
+        existing.deviceName === body.device_name &&
+        existing.credentialSha256 === body.credential_sha256 &&
+        JSON.stringify(existing.scopes) === JSON.stringify(scopes);
+      if (!same) return { status: 409, error: "request_conflict", body: null };
+      return { status: 200, error: null, body: this.#view(id, existing) };
+    }
+    if (this.code === null) return { status: 409, error: "pairing_unavailable", body: null };
+    if (body.code !== this.code) return { status: 403, error: "pairing_refused", body: null };
+    const request: FakeRequest = {
+      state: "pending",
+      code: body.code,
+      credentialSha256: body.credential_sha256 ?? "",
+      scopes,
+      deviceName: body.device_name ?? "",
+      deviceId: null,
+    };
+    this.requests.set(id, request);
+    return { status: 200, error: null, body: this.#view(id, request) };
+  }
+
+  /** The request `id`, if `credential` is its own. */
+  owned(id: string, credential: string | null): FakeRequest | null {
     const request = this.requests.get(id);
-    if (request === undefined || request.key !== key) return null;
-    const view = { id, state: request.state, device_id: request.deviceId, token: request.token };
-    request.token = null;
-    return view;
+    if (request === undefined || credential === null || request.credentialSha256 !== sha256Hex(credential)) return null;
+    return request;
+  }
+
+  withdraw(id: string, credential: string | null): { status: number; error: string | null; body: unknown } {
+    const request = this.owned(id, credential);
+    if (request === null) return { status: 404, error: "not_found", body: null };
+    if (request.state === "approved" || request.state === "completed") {
+      return { status: 409, error: "already_approved", body: null };
+    }
+    if (request.state === "pending") request.state = "withdrawn";
+    return { status: 200, error: null, body: { id, state: request.state, device_id: request.deviceId } };
   }
 
   hello() {
     return { product: "alphaavatar", version: this.version, protocol: this.protocol, build: null };
   }
 
-  identity(url: string) {
-    return {
-      host_id: this.hostId,
-      version: this.version,
-      url,
-      tls: url.startsWith("https:") && this.certificate.own,
-      fingerprint: `fingerprint-of-${this.hostId.slice(0, 8)}`,
-      tls_spki: url.startsWith("https:") && this.certificate.own ? this.certificate.key : null,
-      pairing: { active: false },
-    };
+  #tlsSpki(origin: string): string[] {
+    return origin.startsWith("https:") && this.certificate.own ? [this.certificate.key] : [];
   }
 
-  status(url: string) {
+  /** Its document, signed, as reached at `origin` at `now`. */
+  document(origin: string, now: number) {
+    const issued = this.issuedAt ?? now;
+    const signed = this.identity.signed({
+      v: 1,
+      host_id: this.hostId,
+      identity_key: this.identity.identityKey,
+      sequence: this.sequence,
+      issued_at: ISO(issued),
+      expires_at: ISO(issued + 24 * 3600_000),
+      tls_spki: this.#tlsSpki(origin),
+      routes: this.routes ?? [origin],
+      version: this.version,
+      protocol: this.protocol,
+    });
+    return { document: signed.text, signature: signed.signature };
+  }
+
+  /** `nonce` signed, bound to the key the connection at `origin` presents (its own
+   * certificate's) and `origin`, if it is one of its routes. */
+  challenge(origin: string, nonce: string, asked: string | null, now: number) {
+    const routes = (this.routes ?? [origin]).map((route) => new URL(route).origin);
+    const signed = this.identity.signed({
+      v: 1,
+      purpose: "alphaavatar.challenge",
+      host_id: this.hostId,
+      nonce,
+      tls_spki: this.#tlsSpki(origin)[0] ?? null,
+      origin: asked !== null && routes.includes(asked) ? asked : null,
+      issued_at: ISO(now),
+    });
+    return { challenge: signed.text, signature: signed.signature };
+  }
+
+  status(origin: string) {
+    const own = origin.startsWith("https:") && this.certificate.own;
     return {
-      ...this.identity(url),
+      host_id: this.hostId,
+      identity_key: this.identity.identityKey,
+      fingerprint: this.identity.fingerprint,
+      version: this.version,
+      url: origin,
+      tls: own,
+      tls_spki: own ? this.certificate.key : null,
+      pairing: { active: this.code !== null },
       pid: 4242,
       home: "/synthetic/home",
       started_at: this.startedAt,
       bound: true,
       build: null,
       protocol: this.protocol,
-      management: { listen: url, bind: "127.0.0.1", port: 8091, origins: [] },
+      management: { listen: origin, bind: "127.0.0.1", port: 8091, origins: [] },
       avatar: this.avatar,
       operations: [],
+    };
+  }
+
+  deviceView(device: FakeDevice) {
+    return {
+      id: device.id,
+      name: device.name,
+      fingerprint: "AAAA-BBBB-CCCC-DDDD",
+      scopes: device.scopes,
+      created_at: "2026-12-01T00:00:00Z",
+      confirmed_at: device.confirmed ? "2026-12-01T00:01:00Z" : null,
+      last_seen_at: null,
     };
   }
 }
@@ -158,13 +340,25 @@ export interface Received {
   readonly method: string;
   readonly origin: string;
   readonly path: string;
-  /** The token it carried, if any. */
-  readonly token: string | null;
-  /** The pairing device key it carried, if any. */
-  readonly deviceKey: string | null;
+  /** The credential it carried (`Authorization: Bearer`), if any. */
+  readonly credential: string | null;
+  /** Its body, as sent. */
+  readonly body: string | null;
+  /** Sent over an observing connection. */
+  readonly observed: boolean;
 }
 
 type Fault = TransportFailure | { readonly status: number; readonly code: string } | { readonly status: number; readonly body: unknown };
+
+/** What is planned for `path`: planned for it exactly, or for a prefix of it (`/api/x/*`). */
+function planned<T>(plans: Map<string, T[]>, path: string): T | undefined {
+  const exact = plans.get(path);
+  if (exact !== undefined && exact.length > 0) return exact.shift();
+  for (const [key, list] of plans) {
+    if (key.endsWith("*") && path.startsWith(key.slice(0, -1)) && list.length > 0) return list.shift();
+  }
+  return undefined;
+}
 
 function envelope(status: number, code: string, details: unknown = null): HttpResponse {
   return { status, text: JSON.stringify({ error: { code, message: `Synthetic ${code}`, details } }), tls: null };
@@ -189,16 +383,22 @@ export class FakeNetwork implements OwnedTransport {
 
   constructor(private readonly clock: FakeClock) {}
 
-  /** The requests that carried a token, to `origin` if given. */
+  /** The requests that carried a credential, to `origin` if given. */
   authenticated(origin?: string): Received[] {
-    return this.received.filter((request) => request.token !== null && (origin === undefined || request.origin === origin));
+    return this.received.filter((request) => request.credential !== null && (origin === undefined || request.origin === origin));
+  }
+
+  /** The paths asked, in order. */
+  paths(): string[] {
+    return this.received.map((request) => request.path);
   }
 
   count(path: string): number {
     return this.received.filter((request) => request.path === path).length;
   }
 
-  /** The next request to `path` waits until the returned function is called. */
+  /** The next request to `path` (or to a path it is a prefix of, given as `/api/x/*`) waits
+   * until the returned function is called. */
   hold(path: string): () => void {
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
@@ -206,7 +406,7 @@ export class FakeNetwork implements OwnedTransport {
     return release;
   }
 
-  /** The next request to `path` is answered by the Host at once (a token it carries is given),
+  /** The next request to `path` is answered by the Host at once (what it changes is changed),
    * but the answer reaches the App only when the returned function is called. */
   delay(path: string): () => void {
     let release: () => void = () => undefined;
@@ -215,14 +415,14 @@ export class FakeNetwork implements OwnedTransport {
     return release;
   }
 
-  /** The next `times` requests to `path` fail so. */
+  /** The next `times` requests to `path` (or under a `/api/x/*` prefix) fail so. */
   fail(path: string, fault: Fault, times = 1): void {
     this.#faults.set(path, [...(this.#faults.get(path) ?? []), ...Array<Fault>(times).fill(fault)]);
   }
 
-  #answer(origin: string, path: string, token: string | null, request: HttpRequest): HttpResponse {
+  #answer(origin: string, path: string, credential: string | null, request: HttpRequest): HttpResponse {
     const pin = request.pin ?? null;
-    const fault = this.#faults.get(path)?.shift();
+    const fault = planned(this.#faults, path);
     if (typeof fault === "string") throw new TransportError(fault, `Synthetic ${fault}`);
     if (fault !== undefined && "code" in fault) return envelope(fault.status, fault.code);
     if (fault !== undefined) return { status: fault.status, text: JSON.stringify(fault.body), tls: null };
@@ -232,38 +432,63 @@ export class FakeNetwork implements OwnedTransport {
     const tls = this.#trust(origin, pin);
     const spki = tls === null ? null : host.certificate.key;
     const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
+    const refused = (status: number, code: string): HttpResponse => ({ ...envelope(status, code), tls, spki });
     if (path === "/hello") {
       if (host.bootstrap === "none") return { status: 404, text: "404: Not Found", tls, spki };
       return ok(host.bootstrap === "hello" ? host.hello() : { product: "something else" });
     }
     if (path.startsWith("/api/")) {
-      // As a Host checks a request's version before anything else: before its token, its body.
+      // As a Host checks a request's version before anything else: before its credential, its body.
       const version = request.headers[VERSION_HEADER];
       const protocol = request.headers[PROTOCOL_HEADER];
       if (host.bootstrap === "none") return { status: 404, text: "404: Not Found", tls, spki };
-      if (version === undefined || protocol === undefined) return { ...envelope(400, "version_required"), tls, spki };
+      if (version === undefined || protocol === undefined) return refused(400, "version_required");
       if (version !== host.version || protocol !== host.protocol) {
         const details = { host: { version: host.version, protocol: host.protocol }, client: { version, protocol } };
         return { ...envelope(426, "version_mismatch", details), tls, spki };
       }
     }
-    if (path === "/api/host") return ok(host.identity(origin));
-    if (path === "/api/pairing/requests" && request.method === "POST") {
-      const made = host.pairingRequest(JSON.parse(request.body ?? "{}"));
-      if (made.error !== null) return { ...envelope(made.status, made.error), tls, spki };
-      return { status: made.status, text: JSON.stringify(made.body), tls, spki };
+    const now = this.clock.now();
+    if (path === "/api/host/identity") return ok(host.document(origin, now));
+    if (path === "/api/host/challenge") {
+      const body = JSON.parse(request.body ?? "{}") as { nonce?: string; origin?: string | null };
+      return ok(host.challenge(origin, body.nonce ?? "", body.origin ?? null, now));
     }
-    if (path.startsWith("/api/pairing/requests/") && request.method === "GET") {
-      const view = host.poll(path.slice("/api/pairing/requests/".length), request.headers["X-Device-Key"] ?? null);
-      return view === null ? { ...envelope(404, "not_found"), tls, spki } : ok(view);
+    const requested = /^\/api\/pairing\/requests\/([^/]+)$/.exec(path);
+    if (requested !== null) {
+      const id = requested[1]!;
+      if (request.method === "PUT") {
+        const made = host.submit(id, JSON.parse(request.body ?? "{}"));
+        return made.error !== null ? refused(made.status, made.error) : ok(made.body);
+      }
+      if (request.method === "GET") {
+        const owned = host.owned(id, credential);
+        return owned === null ? refused(404, "not_found") : ok({ id, state: owned.state, device_id: owned.deviceId });
+      }
+      if (request.method === "DELETE") {
+        const withdrawn = host.withdraw(id, credential);
+        return withdrawn.error !== null ? refused(withdrawn.status, withdrawn.error) : ok(withdrawn.body);
+      }
     }
-    if (token === null || !(host.accepted.has(token) || host.limited.has(token))) {
-      return { ...envelope(401, "unauthorized"), tls };
+
+    const hash = credential === null ? null : sha256Hex(credential);
+    const device = hash === null ? undefined : host.devices.get(hash);
+    if (device === undefined) return refused(401, "unauthorized");
+    if (path === "/api/devices/self/confirm" && request.method === "POST") {
+      device.confirmed = true;
+      for (const kept of host.requests.values()) {
+        if (kept.deviceId === device.id && kept.state === "approved") kept.state = "completed";
+      }
+      return ok({ device: host.deviceView(device) });
     }
-    if (host.limited.has(token)) return { ...envelope(403, "forbidden"), tls };
+    if (path === "/api/devices/self" && request.method === "DELETE") {
+      host.devices.delete(hash!);
+      return ok({ device: host.deviceView(device) });
+    }
+    if (device.limited) return refused(403, "forbidden");
     if (path === "/api/host/status") return ok(host.status(origin));
     if (path === "/api/configs") return ok(host.configs);
-    return { ...envelope(404, "not_found"), tls };
+    return refused(404, "not_found");
   }
 
   /**
@@ -300,17 +525,16 @@ export class FakeNetwork implements OwnedTransport {
       this.refused.push(url.origin);
       throw error;
     }
-    const token = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
-    const deviceKey = request.headers["X-Device-Key"] ?? null;
-    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, token, deviceKey });
+    const credential = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
+    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, credential, body: request.body ?? null, observed: false });
     if (request.signal?.aborted) {
       this.aborted += 1;
       throw new TransportError("aborted", "Canceled before it was sent");
     }
 
     this.inFlight += 1;
-    const held = this.#holds.get(url.pathname)?.shift();
-    const delayed = this.#delays.get(url.pathname)?.shift();
+    const held = planned(this.#holds, url.pathname);
+    const delayed = planned(this.#delays, url.pathname);
     try {
       return await new Promise<HttpResponse>((resolve, reject) => {
         let done = false;
@@ -338,7 +562,7 @@ export class FakeNetwork implements OwnedTransport {
           let answer: HttpResponse | null = null;
           let failed: unknown = null;
           try {
-            answer = this.#answer(url.origin, url.pathname, token, request);
+            answer = this.#answer(url.origin, url.pathname, credential, request);
           } catch (error) {
             failed = error;
           }
@@ -353,6 +577,27 @@ export class FakeNetwork implements OwnedTransport {
       this.inFlight -= 1;
     }
   }
+
+  /**
+   * An observing exchange, as the native transport makes one: any certificate accepted, its
+   * key reported, nothing but the request's path and versions sent. Set to undefined for a
+   * platform without one (the Web).
+   */
+  observe: ((request: ObserveRequest) => Promise<HttpResponse>) | undefined = async (request) => {
+    const host = this.hosts.get(request.origin);
+    this.received.push({ method: "GET", origin: request.origin, path: request.path, credential: null, body: null, observed: true });
+    if (request.signal?.aborted) throw new TransportError("aborted", "Canceled before it was sent");
+    if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
+    const spki = request.origin.startsWith("https:") ? host.certificate.key : null;
+    const answer = this.#answer(request.origin, request.path, null, {
+      method: "GET",
+      url: `${request.origin}${request.path}`,
+      headers: { [VERSION_HEADER]: request.version, [PROTOCOL_HEADER]: request.protocol },
+      timeoutMs: request.timeoutMs,
+      pin: spki,
+    });
+    return { status: answer.status, text: answer.text, tls: null, spki };
+  };
 
   async send(request: HttpRequest): Promise<HttpResponse> {
     const closing = new AbortController();
@@ -386,4 +631,45 @@ export class FakeActivity {
   get listeners(): number {
     return this.#listeners.size;
   }
+}
+
+let paired = 0;
+
+/**
+ * `host`, reached at `url`, saved in `registry` with its identity and a confirmed credential the
+ * Host authorizes, as a finished pairing leaves it: trusted as plain loopback HTTP, by its own
+ * certificate's key (pinned) or by the system, as the Host serves it.
+ */
+export async function savePaired(
+  registry: HostRegistry,
+  host: FakeHost,
+  url: string,
+  credential: string,
+  { persistence = "session", scopes = ["manage"] }: { persistence?: SecretPersistence; scopes?: Scope[] } = {},
+): Promise<HostEntry> {
+  paired += 1;
+  const requestId = createHash("sha256").update(`request-${paired}`).digest().subarray(0, 16).toString("base64url");
+  const own = url.startsWith("https:") && host.certificate.own && !host.certificate.trusted;
+  const kind = url.startsWith("http:") ? ("loopback" as const) : own ? ("pinned" as const) : ("system" as const);
+  const { hostId, identityKey, fingerprint } = host.identity;
+  const entry = await registry.beginPairing(
+    {
+      address: url,
+      record: null,
+      name: `Host at ${url}`,
+      identity: { hostId, identityKey, fingerprint, sequence: host.sequence },
+      trust: { kind, pins: kind === "pinned" ? [host.certificate.key] : [] },
+    },
+    {
+      requestId,
+      credential: new DeviceCredential(credential),
+      code: "SYNTHETIC",
+      deviceName: "Synthetic phone",
+      scopes,
+      persistence,
+      expiresAt: null,
+    },
+  );
+  const device = host.authorize(credential, { scopes: [...scopes] });
+  return registry.advance(entry.id, requestId, { stage: "confirmed", deviceId: device.id, scopes });
 }

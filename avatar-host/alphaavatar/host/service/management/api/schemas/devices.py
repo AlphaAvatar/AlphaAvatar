@@ -25,6 +25,7 @@ class DeviceView(Answer):
     fingerprint: str
     scopes: list[Scope]
     created_at: str
+    confirmed_at: str | None  # Null: approved, its credential not confirmed held yet
     last_seen_at: str | None
 
 

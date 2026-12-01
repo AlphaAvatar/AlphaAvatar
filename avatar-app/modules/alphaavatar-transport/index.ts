@@ -47,6 +47,24 @@ export interface NativeTransportModule {
   /** End every exchange of `owner` (each resolves `aborted`), invalidate its URLSessions and
    * forget it; resolves once that is done. For an owner not open: nothing. */
   close(owner: string): Promise<void>;
+  /**
+   * An observing exchange of `owner`, named `id`: a GET of `url`, whose path must be `/hello` or
+   * `/api/host/identity` (anything else resolves `aborted` unsent), with no header but the two
+   * version headers, no body, no cookie and no redirect, over an ephemeral URLSession that
+   * accepts any certificate only to report its SPKI pin, and is invalidated once it answers.
+   */
+  observe(owner: string, id: string, request: NativeObserve): Promise<NativeOutcome>;
+  /** Whether `signature` (P1363, base64url) is the P-256 key `spki`'s (DER, base64url) over
+   * `data` (base64url): CryptoKit's verification, for the Host identity's signatures. */
+  verifyP256(spki: string, signature: string, data: string): Promise<boolean>;
+}
+
+/** An observing exchange's request: nothing in it can carry a secret. */
+export interface NativeObserve {
+  readonly url: string;
+  readonly version: string;
+  readonly protocol: string;
+  readonly timeoutMs: number;
 }
 
 /** The module, when this build of the App has it (an iOS build made with `pnpm ios`); null in

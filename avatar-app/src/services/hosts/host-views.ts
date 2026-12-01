@@ -6,8 +6,8 @@ import type { HostEntry, RegistrySnapshot } from "./host-registry";
  */
 export type LinkState = "unknown";
 
-/** A saved Host with each axis apart: saved (it is in the list), its token, its identity, and
- * whether it answers. */
+/** A saved Host with each axis apart: saved (it is in the list), its credential, its identity,
+ * and whether it answers. */
 export interface HostView extends HostEntry {
   readonly link: LinkState;
 }

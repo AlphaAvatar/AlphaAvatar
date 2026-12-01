@@ -12,7 +12,8 @@ import { errorEnvelopeSchema, versionMismatchSchema, type VersionMismatch } from
  *   chosen Host went elsewhere. The App asks for the address that answers itself.
  * - `untrusted`: its certificate is neither trusted by the system nor the one pinned (native
  *   transports only); `detail.spki` is the pin of the one it showed.
- * - `unauthorized` (401): no device token, or one the Host no longer accepts (revoked).
+ * - `unauthorized` (401): no device credential, or one the Host does not accept (revoked, or
+ *   never approved).
  * - `forbidden` (403): the device lacks the route's scope; also a wrong pairing code
  *   (`pairing_refused`).
  * - `not_found` (404), `conflict` (409), `invalid_request` (400, 422): the Host refused the call.
@@ -41,7 +42,7 @@ export type HostErrorKind =
   | "incompatible"
   | "server";
 
-/** What the Host said, when it answered. Never a request header, token or device key. */
+/** What the Host said, when it answered. Never a request header or credential. */
 export interface HostErrorDetail {
   readonly status?: number;
   readonly code?: string;

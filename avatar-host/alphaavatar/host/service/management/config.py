@@ -79,7 +79,7 @@ class ManagementConfig(BaseModel):
     @property
     def own_tls(self) -> bool:
         """Whether the Host serves a certificate of its own: off loopback, none configured.
-        Device tokens and credentials cross that network, never in the clear; a TLS proxy in
+        Device and provider credentials cross that network, never in the clear; a TLS proxy in
         front keeps the bind on loopback."""
         return not self.loopback and self.tls is None
 

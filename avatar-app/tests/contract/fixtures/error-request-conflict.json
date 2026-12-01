@@ -1,0 +1,12 @@
+{
+  "method": "PUT",
+  "path": "/api/pairing/requests/Ow4cf_XpjuH-cRVv-vvPoA",
+  "status": 409,
+  "body": {
+    "error": {
+      "code": "request_conflict",
+      "message": "Another request was made under that ID",
+      "details": null
+    }
+  }
+}

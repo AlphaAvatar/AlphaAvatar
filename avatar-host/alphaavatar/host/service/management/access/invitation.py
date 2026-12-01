@@ -12,20 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Connection invitations: what a device needs to reach this Host and ask to pair with it, as
-one link (shown as a QR code too) its user shows or shares. Version 1:
+one link (shown as a QR code too) its user shows or shares. Version 2:
 
-    alphaavatar://pair?v=1&url=URL&code=CODE&expires=TIME&host=HOST_ID&fp=FINGERPRINT[&spki=PIN]
+    alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
 
-- ``url``: where the device reaches the Host: an ``https://`` address, or ``http://`` on
-  loopback (the same machine). An invitation is no network path: the address must be reachable.
+- ``ik``: the Host's identity key (SubjectPublicKeyInfo, DER, base64url): its ``host_id`` and
+  fingerprint follow from it, and every connection is checked by what it signs (a document,
+  then a fresh challenge before anything secret is sent).
 - ``code``, ``expires``: the pairing code and when it ends (ISO 8601). A request made with it
   still waits for approval at the Host.
-- ``host``, ``fp``: the Host's ``host_id`` and its fingerprint, to compare. ``host_id`` is public:
-  matching it is no cryptographic proof of the Host.
+- ``r``: where the device reaches the Host, first the one to use: an ``https://`` address, or
+  ``http://`` on loopback (the same machine). An invitation is no network path: a route must be
+  reachable.
 - ``spki``: when the Host serves its own certificate, its public key's SHA-256 (base64url), which
-  the device pins: the certificate has no authority behind it, the invitation stands in for one.
+  the device pins at first; a later key is followed once the identity signs a document naming it.
 
-Never a device token, a credential or anything that outlives the code.
+Never a credential, or anything that outlives the code: the device makes its own.
 """
 
 from __future__ import annotations
@@ -38,12 +40,10 @@ from urllib.parse import urlencode, urlsplit
 from ..errors import ManagementError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from ..config import ManagementConfig
 
 SCHEME = "alphaavatar"
-VERSION = 1
+VERSION = 2
 
 
 def _loopback(host: str) -> bool:
@@ -98,18 +98,49 @@ def address_url(scheme: str, address: str, port: int | str) -> str:
     return f"{scheme}://{host}:{port}"
 
 
+def _here(config: ManagementConfig, listen: str | None, tls: bool) -> tuple[str | None, str | None]:
+    """This machine's address on its network, of the family the Host listens on, as a URL; or
+    None and why, when none is known or it listens on no such address."""
+    if not config.every_address or listen is None:
+        return None, None
+    family = socket.AF_INET6 if config.bind == "::" else socket.AF_INET
+    here = lan_address(family)
+    if here is None:
+        version = "IPv6" if family == socket.AF_INET6 else "IPv4"
+        return None, (
+            f"No {version} address of this machine that a device on its network reaches is "
+            "known: pass the address with --url"
+        )
+    return address_url("https" if tls else "http", here, listen.rsplit(":", 1)[1]), None
+
+
+def origin_of(url: str) -> str:
+    """A URL's origin: its scheme, host and port, as a browser names it."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+def routes(
+    *, reached: str | None, listen: str | None, config: ManagementConfig, tls: bool
+) -> list[str]:
+    """The URLs a client reaches this Host by: the one it is told (``url``, or where it
+    listens), and on every address, this machine's on its network. Multiple routes and their
+    probing are later work: these are what the Host knows of itself now."""
+    found = [reached] if reached is not None else []
+    here, _ = _here(config, listen, tls)
+    if here is not None and here not in found:
+        found.append(here)
+    return found
+
+
 def invitation(
-    *, url: str, code: str, expires: str, host_id: str, fingerprint: str, spki: str | None
+    *, routes: list[str], code: str, expires: str, identity_key: str, spki: str | None
 ) -> str:
-    """The invitation link for a pairing code."""
-    fields = [
-        ("v", str(VERSION)),
-        ("url", url),
-        ("code", code),
-        ("expires", expires),
-        ("host", host_id),
-        ("fp", fingerprint),
-    ]
+    """The invitation link for a pairing code: the Host's identity key (its host_id follows
+    from it), the code, when it ends, where to reach the Host, and the key of the certificate
+    it serves itself, if any. Never a credential."""
+    fields = [("v", str(VERSION)), ("ik", identity_key), ("code", code), ("expires", expires)]
+    fields += [("r", route) for route in routes]
     if spki is not None:
         fields.append(("spki", spki))
     return f"{SCHEME}://pair?{urlencode(fields)}"
@@ -123,7 +154,8 @@ def invite(
     reached: str | None,
     listen: str | None,
     config: ManagementConfig,
-    identity: Mapping[str, Any],
+    identity_key: str,
+    tls_spki: str | None,
 ) -> dict[str, Any]:
     """The invitation for a pairing code, at ``url`` or the address a device reaches: the
     Host's URL (``reached``), or on every address this machine's on its network, of the family
@@ -131,33 +163,19 @@ def invite(
     address = url
     if address is None and reached is not None:
         address = reached
-    if address is None and config.every_address and listen is not None:
-        family = socket.AF_INET6 if config.bind == "::" else socket.AF_INET
-        here = lan_address(family)
-        port = listen.rsplit(":", 1)[1]
-        if here is None:
-            version = "IPv6" if family == socket.AF_INET6 else "IPv4"
-            return {
-                "invitation": None,
-                "invitation_problem": f"No {version} address of this machine that a device on "
-                "its network reaches is known: pass the address with --url",
-            }
-        address = address_url("https" if identity["tls"] else "http", here, port)
     if address is None:
-        return {"invitation": None, "invitation_problem": "No address a device reaches is known"}
+        address, problem = _here(config, listen, tls_spki is not None)
+        if address is None:
+            problem = problem or "No address a device reaches is known"
+            return {"invitation": None, "invitation_url": None, "invitation_problem": problem}
 
     try:
         checked = checked_url(address)
     except ManagementError as error:
         if url is not None:
             raise
-        return {"invitation": None, "invitation_problem": str(error)}
+        return {"invitation": None, "invitation_url": None, "invitation_problem": str(error)}
     link = invitation(
-        url=checked,
-        code=code,
-        expires=expires,
-        host_id=identity["host_id"],
-        fingerprint=identity["fingerprint"],
-        spki=identity["tls_spki"],
+        routes=[checked], code=code, expires=expires, identity_key=identity_key, spki=tls_spki
     )
     return {"invitation": link, "invitation_url": checked, "invitation_problem": None}

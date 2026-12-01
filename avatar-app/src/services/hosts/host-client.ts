@@ -1,10 +1,10 @@
 import type { z } from "zod";
 
-import { TransportError, type HttpMethod, type HttpTransport, type TlsTrust } from "../../platform/http";
+import { TransportError, type HttpMethod, type HttpResponse, type HttpTransport, type TlsTrust } from "../../platform/http";
 import {
   ANSWERS,
   APP_VERSIONS,
-  DeviceToken,
+  DeviceCredential,
   ENDPOINTS,
   HELLO_PATH,
   HostError,
@@ -15,14 +15,14 @@ import {
   refusal,
   type AvatarView,
   type ConfigList,
-  type DeviceKey,
   type DeviceView,
   type EndpointId,
   type Hello,
-  type HostIdentity,
   type HostStatus,
-  type MadeRequest,
-  type PairingRequestState,
+  type PairingPoll,
+  type PairingRequest,
+  type SignedChallenge,
+  type SignedDocument,
   type Scope,
 } from "../../protocol";
 
@@ -39,7 +39,8 @@ export interface HostClientOptions {
   /** The Host's management URL, such as `http://127.0.0.1:8091` or `https://host.example`. */
   readonly baseUrl: string;
   readonly transport: HttpTransport;
-  readonly token?: DeviceToken;
+  /** The credential this device made for the Host, sent as a bearer where a route needs one. */
+  readonly credential?: DeviceCredential;
   readonly timeouts?: Partial<Timeouts>;
   /** The SPKI pin the user confirmed for this Host's certificate, if it is not one the system
    * trusts (see `HttpRequest.pin`). */
@@ -50,13 +51,15 @@ export interface CallOptions {
   readonly signal?: AbortSignal;
 }
 
+/** A pairing request as this device makes it: its own ID, and the hash of the credential it
+ * made and keeps; the Host keeps only that hash. */
 export interface PairingInput {
   /** The one-time code the Host shows; spaces and case do not matter to the Host. */
   readonly code: string;
   /** A name the Host's user sees beside the request; untrusted until they approve it. */
   readonly deviceName: string;
-  readonly deviceKey: DeviceKey;
   readonly scopes: readonly Scope[];
+  readonly credentialSha256: string;
 }
 
 /** What `GET /hello` answered, and how the TLS server that answered was trusted. */
@@ -66,20 +69,12 @@ export interface HelloProbe {
   readonly spki: string | null;
 }
 
-/** What `GET /api/host` answered, and how the TLS server that answered was trusted. */
-export interface IdentityProbe {
-  readonly identity: HostIdentity;
+/** A signed answer, and how the TLS server that answered was trusted, with its key when the
+ * transport sees it (native): what a challenge is bound to. */
+export interface SignedAnswer<T> {
+  readonly signed: T;
   readonly tls: TlsTrust | null;
-  /** The pin of the certificate that answered, when the transport sees it (native). */
   readonly spki: string | null;
-}
-
-export interface PairingProgress {
-  readonly id: string;
-  readonly state: PairingRequestState;
-  readonly deviceId: string | null;
-  /** Given once, on the first poll after approval; `null` before and after. */
-  readonly token: DeviceToken | null;
 }
 
 const TRANSPORT_KINDS = {
@@ -89,6 +84,13 @@ const TRANSPORT_KINDS = {
   redirected: "redirected",
   untrusted: "untrusted",
 } as const;
+
+/** The error a transport's failure stands for. */
+function failed(error: unknown): unknown {
+  if (!(error instanceof TransportError)) return error;
+  const detail = error.spki === null ? {} : { spki: error.spki };
+  return new HostError(TRANSPORT_KINDS[error.failure], error.message, detail);
+}
 
 /**
  * One Host's management API, as its contract describes it (`src/protocol/generated.ts`). Each
@@ -101,32 +103,37 @@ const TRANSPORT_KINDS = {
 export class HostClient {
   readonly baseUrl: string;
   readonly #transport: HttpTransport;
-  readonly #token: DeviceToken | undefined;
+  readonly #credential: DeviceCredential | undefined;
   readonly #timeouts: Timeouts;
   readonly #pin: string | null;
 
   constructor(options: HostClientOptions) {
     this.baseUrl = normalizeHostAddress(options.baseUrl);
     this.#transport = options.transport;
-    this.#token = options.token;
+    this.#credential = options.credential;
     this.#timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
     this.#pin = options.pin ?? null;
   }
 
-  /** Whether this client holds a device token for the routes that need one. */
+  /** Whether this client holds a device credential for the routes that need one. */
   get authenticated(): boolean {
-    return this.#token !== undefined;
+    return this.#credential !== undefined;
   }
 
-  /** The same Host, called with `token`. */
-  withToken(token: DeviceToken): HostClient {
+  /** The same Host, called with `credential`. */
+  withCredential(credential: DeviceCredential): HostClient {
     return new HostClient({
       baseUrl: this.baseUrl,
       transport: this.#transport,
-      token,
+      credential,
       timeouts: this.#timeouts,
       pin: this.#pin,
     });
+  }
+
+  /** The origin this client reaches, as a challenge binds it. */
+  get origin(): string {
+    return new URL(this.baseUrl).origin;
   }
 
   toJSON(): { baseUrl: string; authenticated: boolean } {
@@ -138,7 +145,7 @@ export class HostClient {
     path: string,
     schema: T,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
+    options: CallOptions & { auth?: boolean; body?: unknown },
   ): Promise<{ value: z.infer<T>; tls: TlsTrust | null; spki: string | null }> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (path !== HELLO_PATH) {
@@ -146,13 +153,10 @@ export class HostClient {
       headers[PROTOCOL_HEADER] = APP_VERSIONS.protocol;
     }
     if (options.auth) {
-      if (this.#token === undefined) {
-        throw new HostError("unauthorized", "This App holds no device token for this Host");
+      if (this.#credential === undefined) {
+        throw new HostError("unauthorized", "This App holds no credential for this Host");
       }
-      headers.Authorization = `Bearer ${this.#token.reveal()}`;
-    }
-    if (options.deviceKey !== undefined) {
-      headers["X-Device-Key"] = options.deviceKey.reveal();
+      headers.Authorization = `Bearer ${this.#credential.reveal()}`;
     }
 
     let body: string | undefined;
@@ -173,13 +177,14 @@ export class HostClient {
         pin: this.#pin,
       });
     } catch (error) {
-      if (error instanceof TransportError) {
-        const detail = error.spki === null ? {} : { spki: error.spki };
-        throw new HostError(TRANSPORT_KINDS[error.failure], error.message, detail);
-      }
-      throw error;
+      throw failed(error);
     }
+    return { value: this.#read(method, path, schema, response), tls: response.tls, spki: response.spki ?? null };
+  }
 
+  /** What an answer holds, as `schema` reads it: a refusal, or what this protocol cannot read,
+   * as the error it stands for. */
+  #read<T extends z.ZodType>(method: HttpMethod, path: string, schema: T, response: HttpResponse): z.infer<T> {
     if (response.status < 200 || response.status >= 300) {
       throw refusal(response.status, response.text);
     }
@@ -205,13 +210,13 @@ export class HostClient {
         details: issues,
       });
     }
-    return { value: checked.data, tls: response.tls, spki: response.spki ?? null };
+    return checked.data;
   }
 
   async #call<Id extends EndpointId>(
     id: Id,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey; params?: Record<string, string> },
+    options: CallOptions & { auth?: boolean; body?: unknown; params?: Record<string, string> },
   ): Promise<z.infer<(typeof ANSWERS)[Id]>> {
     const endpoint = ENDPOINTS[id];
     const path = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
@@ -247,11 +252,9 @@ export class HostClient {
     }
   }
 
-  /**
-   * `GET /api/host`, never with a token: who answers at the address, and how its transport was
-   * trusted. Asked once `hello` found the Host's version this App's.
-   */
-  async probe(options: CallOptions = {}): Promise<IdentityProbe> {
+  /** `GET /api/host/identity`, never with a credential: the Host's document, signed, for the
+   * caller to verify (`readDocument`). */
+  async identity(options: CallOptions = {}): Promise<SignedAnswer<SignedDocument>> {
     const { value, tls, spki } = await this.#exchange(
       "GET",
       ENDPOINTS["host.identity"].path,
@@ -259,7 +262,46 @@ export class HostClient {
       this.#timeouts.identity,
       options,
     );
-    return { identity: value, tls, spki };
+    return { signed: value, tls, spki };
+  }
+
+  /**
+   * `GET /api/host/identity` over an observing connection (native only): whatever certificate
+   * answers, its key seen (`spki`), nothing trusted yet and nothing sent but the request. Null
+   * where the platform makes none (the Web). Its answer is evidence only once verified.
+   */
+  async observeIdentity(options: CallOptions = {}): Promise<SignedAnswer<SignedDocument> | null> {
+    const observe = this.#transport.observe;
+    if (observe === undefined) return null;
+    const path = ENDPOINTS["host.identity"].path;
+    let response: HttpResponse;
+    try {
+      response = await observe.call(this.#transport, {
+        origin: this.baseUrl,
+        path: "/api/host/identity",
+        version: APP_VERSIONS.version,
+        protocol: APP_VERSIONS.protocol,
+        timeoutMs: this.#timeouts.identity,
+        signal: options.signal,
+      });
+    } catch (error) {
+      throw failed(error);
+    }
+    const signed = this.#read("GET", path, ANSWERS["host.identity"], response);
+    return { signed, tls: null, spki: response.spki ?? null };
+  }
+
+  /** `POST /api/host/challenge`: `nonce` signed by the Host's identity, bound to the TLS key
+   * this connection presents and `origin` (`readChallenge`). Never with a credential. */
+  async challenge(nonce: string, origin: string, options: CallOptions = {}): Promise<SignedAnswer<SignedChallenge>> {
+    const { value, tls, spki } = await this.#exchange(
+      "POST",
+      ENDPOINTS["host.challenge"].path,
+      ANSWERS["host.challenge"],
+      this.#timeouts.identity,
+      { ...options, body: { nonce, origin } },
+    );
+    return { signed: value, tls, spki };
   }
 
   /** `GET /api/host/status` (scope `manage`). */
@@ -283,31 +325,38 @@ export class HostClient {
     return listed.devices;
   }
 
-  /** `POST /api/pairing/requests`: ask to pair with the Host's current code. */
-  requestPairing(input: PairingInput, options: CallOptions = {}): Promise<MadeRequest> {
-    return this.#call("pairing.request", this.#timeouts.pairing, {
+  /** `PUT /api/pairing/requests/{id}`: ask to pair under this device's own request ID. The same
+   * request again finds the same request: what a retry after an answer lost sends. */
+  submitPairing(requestId: string, input: PairingInput, options: CallOptions = {}): Promise<PairingRequest> {
+    return this.#call("pairing.submit", this.#timeouts.pairing, {
       ...options,
+      params: { id: requestId },
       body: {
         code: input.code,
         device_name: input.deviceName,
-        device_key: input.deviceKey.reveal(),
         scopes: [...input.scopes],
+        credential_sha256: input.credentialSha256,
       },
     });
   }
 
-  /** `GET /api/pairing/requests/{id}`, with the key the request was made with. */
-  async pollPairing(requestId: string, deviceKey: DeviceKey, options: CallOptions = {}): Promise<PairingProgress> {
-    const view = await this.#call("pairing.poll", this.#timeouts.pairing, {
-      ...options,
-      deviceKey,
-      params: { id: requestId },
-    });
-    return {
-      id: view.id,
-      state: view.state,
-      deviceId: view.device_id,
-      token: view.token === null ? null : new DeviceToken(view.token),
-    };
+  /** `GET /api/pairing/requests/{id}`, with this client's credential, the request's own. */
+  pollPairing(requestId: string, options: CallOptions = {}): Promise<PairingPoll> {
+    return this.#call("pairing.poll", this.#timeouts.pairing, { ...options, auth: true, params: { id: requestId } });
+  }
+
+  /** `DELETE /api/pairing/requests/{id}`, with this client's credential: withdraw it. */
+  withdrawPairing(requestId: string, options: CallOptions = {}): Promise<PairingPoll> {
+    return this.#call("pairing.withdraw", this.#timeouts.pairing, { ...options, auth: true, params: { id: requestId } });
+  }
+
+  /** `POST /api/devices/self/confirm`: this device holds its credential (again: no change). */
+  confirmSelf(options: CallOptions = {}): Promise<DeviceView> {
+    return this.#call("devices.confirm_self", this.#timeouts.pairing, { ...options, auth: true }).then((answer) => answer.device);
+  }
+
+  /** `DELETE /api/devices/self`: this device stops being authorized, as it leaves. */
+  revokeSelf(options: CallOptions = {}): Promise<DeviceView> {
+    return this.#call("devices.revoke_self", this.#timeouts.pairing, { ...options, auth: true }).then((answer) => answer.device);
   }
 }

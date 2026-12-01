@@ -33,7 +33,7 @@ alphaavatar stop
 在前台运行管理服务。它在两处监听：
 
 - **本地 socket**，位于一个私有目录中，由应用主目录的 `run/host.json` 指明。能访问它的就是 Host 自己的用户：下面的 CLI 命令都通过它访问。
-- **网络监听**，默认 `127.0.0.1:8091`。通过它访问的任何人只能得知这是哪个 Host、如何配对；其余操作都需要已[配对](#配对设备)设备的令牌。
+- **网络监听**，默认 `127.0.0.1:8091`。通过它访问的任何人只能得知这是哪个 Host（由它的[身份签名](#host-的身份)）、如何配对；其余操作都需要已[配对](#配对设备)设备的凭据。
 
 `--bind` 和 `--port` 只对本次运行覆盖下面的设置；端口 `0` 表示使用任意空闲端口。
 
@@ -59,27 +59,36 @@ management:
   origins: []            # 允许浏览器从哪些 Web App 来源调用 API
 ```
 
-网络监听不在回环地址上时总是使用 TLS：设备令牌和凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，并写进邀请；续签的证书公钥不变，换了密钥则需要重新确认。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书。`url` 是 `host pair` 和 `/api/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
+网络监听不在回环地址上时总是使用 TLS：设备凭据和服务凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，写进邀请，并由 Host 的身份签名；续签的证书公钥不变，换了密钥时，手机上的 App 在 Host 的身份对新公钥签名后跟随它，无需重新配对。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书。`url` 是 `host pair` 和 Host 签名的路由告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
 
 ## `host status`、`host stop` 和 `stop`
 
-- `host status` 显示正在运行的 Host：版本、协议修订、构建、主目录、网络 URL、指纹、Avatar 的状态；失败之后还显示失败的阶段和原因。`--json` 输出 API 的 `/api/host/status` 返回的内容。
+- `host status` 显示正在运行的 Host：版本、协议修订、构建、主目录、网络 URL、身份指纹、Avatar 的状态；失败之后还显示失败的阶段和原因。`--json` 输出 API 的 `/api/host/status` 返回的内容。
 - `stop` 停止 Avatar，并等到它这次运行拥有的资源都已释放。没有 Avatar 在运行时，它会说明这一点并以 1 退出。
 - `host stop` 停止 Host，并等到它释放应用主目录。
 
 没有 Host 在运行时，这些命令以 1 退出。正在运行的 Host 与 CLI 的发布版本或协议修订不同时（例如升级之后仍在运行的旧 Host），这些命令同样以 1 退出：CLI 会说明哪一方较旧，并提示停止 Host、再用当前版本启动（Host 较新时，则提示使用它那个版本的 CLI）。`host stop` 仍能停止这样的 Host：它的 API 拒绝这个 CLI，CLI 便向它的进程发送 SIGTERM，任何版本的 Host 都会因此停止。
 
+## Host 的身份
+
+Host 就是它的身份密钥：第一次启动时生成的 P-256 密钥，保存在 `settings/identity.key`（只有你能读取），从不更换。它的 ID（`host_id`）和指纹都由这把密钥得出，`host pair` 和 `host status` 把指纹显示为 `identity`。密钥读不出时 Host 拒绝启动（设置无效），而不会变成另一个 Host；删除这个文件，Host 就成了新的 Host，每台设备都要重新配对。
+
+- **身份文档。** `GET /api/host/identity` 返回这把密钥签名的文档：Host 的 ID 和密钥、它使用的 TLS 公钥、它的路由（`url` 或监听地址；监听所有地址时还有本机在局域网中的地址）、发布版本和协议修订、序号和有效期（24 小时，每 12 小时重新签发）。TLS 公钥、路由或版本变化时序号增加，保存在 `settings/identity.json`。设备拒绝已过期的文档、比它见过的更旧的文档，以及在固定公钥的连接上、没有列出这条连接实际出示的 TLS 公钥的文档。
+- **挑战。** 每个携带设备凭据的请求之前，设备向 `POST /api/host/challenge` 发送新的随机数，由 Host 的身份签名，并绑定到这条连接：网络监听自己使用的 TLS 公钥，以及设备访问的来源（当它是 Host 的路由之一时）。设备只在核对过绑定的连接上发送凭据，绝不只凭公开的 `host_id`。
+- **换地址不必重新配对。** 新地址或新的 TLS 公钥，经身份签名后，已配对的设备会跟随；身份密钥变了就是另一个 Host。浏览器看不到 TLS 公钥：在浏览器中，连接靠浏览器信任的证书和身份签名的来源来核对；不是安全上下文的页面根本无法核对 Host，因此什么也不发送。
+
 ## 配对设备
 
-一台设备（例如手机上的 App）只需配对一次，之后持有自己的令牌：
+一台设备（例如手机上的 App）只需配对一次，之后持有自己生成的凭据；Host 只保存它的哈希：
 
-1. 在 Host 所在的机器上，`alphaavatar host pair` 创建一个一次性配对码，显示 Host 的网络地址、指纹和 TLS 公钥，并给出邀请：一个二维码及其中的链接（`alphaavatar://pair?...`）。配对码 10 分钟内有效；新建一个会替换旧的。
-2. 设备用相机扫码或打开链接（也可以手动输入地址和配对码），核对地址和 Host 后，发送配对码，附上名称和一个由它自己生成的密钥。终端会显示这个请求：设备名称、设备指纹和它请求的权限范围。
+1. 在 Host 所在的机器上，`alphaavatar host pair` 创建一个一次性配对码，显示 Host 的网络地址、身份指纹和 TLS 公钥，并给出邀请：一个二维码及其中的链接（`alphaavatar://pair?...`）。配对码 10 分钟内有效；新建一个会替换旧的。
+2. 设备用相机扫码或打开链接（也可以手动输入地址和配对码，此时把它找到的身份指纹与终端上显示的核对），核对 Host 签名的身份，生成请求 ID 和凭据并先保存好，再用自己的请求 ID 发送配对码、名称和凭据的哈希。终端会显示这个请求：设备名称、设备指纹（由凭据哈希得出）和它请求的权限范围。
 3. 把指纹与设备上显示的核对一致后，批准或拒绝。没有终端时，`host pair` 打印配对码后退出；用 `--approve REQUEST` 或 `--reject REQUEST` 决定。
+4. 批准后，设备用凭据确认自己持有它；`host devices` 把尚未确认的设备标为 `(unconfirmed)`。
 
-邀请包含要访问的地址、配对码及其到期时间、Host 的 ID 和指纹，以及 Host 使用自己的证书时的 TLS 公钥；不含任何令牌或凭据。它不是网络通道：地址必须能从设备访问到，所以可以用 `--url` 指定另一个地址，例如代理的 HTTPS 地址，或设备经私人网络访问 Host 的地址。地址必须是 HTTPS，只有在 Host 本机上才可以是明文 HTTP。Host 监听所有地址时，邀请使用本机在局域网中、与监听相同协议族的地址（`::` 为 IPv6）；没有设备能访问的这类地址时，不生成邀请，并说明原因。
+邀请（第 2 版）包含 Host 的身份密钥、配对码及其到期时间、访问它的路由，以及 Host 使用自己的证书时的 TLS 公钥；不含任何凭据。它不是网络通道：地址必须能从设备访问到，所以可以用 `--url` 指定另一个地址，例如代理的 HTTPS 地址，或设备经私人网络访问 Host 的地址。地址必须是 HTTPS，只有在 Host 本机上才可以是明文 HTTP。Host 监听所有地址时，邀请使用本机在局域网中、与监听相同协议族的地址（`::` 为 IPv6）；没有设备能访问的这类地址时，不生成邀请，并说明原因。
 
-批准后，设备用自己的密钥取回令牌，只能取一次；配对码随即作废。拒绝会使配对码失效，连续输错十次也会。配对码和未决定的请求随 Host 结束。已配对的设备保存在 `settings/management.json` 中，每台只保存令牌的哈希，直到执行 `alphaavatar host devices --revoke DEVICE`。
+请求属于设备：应答丢失后用同一请求 ID、相同内容再次发送，得到的是同一个请求（输错的配对码不会重复计数）；同一 ID 带不同内容会被拒绝（`request_conflict`），什么也得不到。只有请求自己的凭据能读取它的状态或撤回它。批准、拒绝、设备撤回和配对码到期逐个决定，先发生的为准：先撤回的请求不能再被批准；先被批准时，撤回会被拒绝（`already_approved`），设备转而吊销自己。批准会用掉配对码。拒绝会使配对码失效，连续输错十次也会。配对码和未决定的请求随 Host 结束：重启之后，已被批准的设备仅凭凭据即可确认，未被批准的则被告知无此设备。已配对的设备保存在 `settings/management.json`（第 2 版格式）中，每台只保存凭据的哈希，直到执行 `alphaavatar host devices --revoke DEVICE` 或设备吊销自己；早先开发版本格式中的设备在 Host 启动时被丢弃，需要重新配对。
 
 | 权限范围 | 允许 |
 | --- | --- |
@@ -94,12 +103,13 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 - **先问版本。** `GET /hello` 不需要任何凭据，也不携带秘密，返回 `{product, version, protocol, build}`：客户端拿来与自己比较的发布版本和协议修订，以及只用于诊断的 Linux 包构建。
 - **每个 `/api/` 请求**都携带 `AlphaAvatar-Version` 和 `AlphaAvatar-Protocol`，两项都与 Host 相同才会处理：缺少时以 400（`version_required`）拒绝；不同时以 426（`version_mismatch`，`details` 给出双方的版本和协议修订）拒绝，任何处理都不会执行。本地 socket 上 CLI 的请求同样检查。发布版本不同时无论哪一方较旧都会拒绝：没有兼容层，也没有 `/v1/` 路径。
-- 通过网络访问时，发送 `Authorization: Bearer <token>`。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、422 或 426，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
+- 通过网络访问时，已配对的设备发送 `Authorization: Bearer <credential>`，即配对时它自己生成的凭据，并在同一连接上先完成[挑战](#host-的身份)。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、422 或 426，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
 
 | 路由 | 权限范围 | 作用 |
 | --- | --- | --- |
 | `GET /hello` | 任何人，不需要版本 | 产品、它的发布版本和协议修订，以及它的构建 |
-| `GET /api/host` | 任何人 | 这是哪个 Host：ID、AlphaAvatar 版本、URL、TLS、指纹、它自己的证书的公钥（`tls_spki`）、是否开放配对 |
+| `GET /api/host/identity` | 任何人 | Host 的身份文档，由身份密钥签名：ID、密钥、TLS 公钥、路由、版本、序号、有效期 |
+| `POST /api/host/challenge` | 任何人 | 设备的随机数（及它访问的来源），由身份签名并绑定到这条连接 |
 | `GET /api/host/status` | manage | Host、它的协议修订和构建、它的 Avatar，以及正在运行的操作 |
 | `GET /api/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
 | `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
@@ -112,9 +122,11 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
 | `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它）；当前配对码及其请求 |
-| `POST /api/pairing/requests`、`GET /api/pairing/requests/{id}` | 任何人 | 设备的配对请求；它的状态，批准后一次性给出令牌（`X-Device-Key`） |
+| `PUT /api/pairing/requests/{id}` | 任何人 | 设备用自己的 ID 提交的配对请求：配对码、名称、权限范围和凭据的哈希；再次发送相同内容得到同一个请求 |
+| `GET`、`DELETE /api/pairing/requests/{id}` | 请求自己的凭据 | 它的状态，批准后还有设备 ID；撤回它 |
 | `POST /api/pairing/requests/{id}/approve`、`.../reject` | pair | 决定一个请求 |
 | `GET /api/devices`、`DELETE /api/devices/{id}` | pair | 已配对的设备；吊销其中一台 |
+| `POST /api/devices/self/confirm`、`DELETE /api/devices/self` | 已配对的设备 | 确认自己持有凭据；吊销自己 |
 | `POST /api/host/stop` | 本地用户 | 停止 Host |
 
 - **操作。** 启动或停止 Avatar、检查配置和运行 Doctor 都返回 `202` 和一个操作：先是 `queued`、`running`，再到 `succeeded`、`failed` 或 `canceled`。

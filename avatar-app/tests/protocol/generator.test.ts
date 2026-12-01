@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 
-import { helloSchema, hostIdentitySchema } from "../../src/protocol";
+import { challengeRequestSchema, helloSchema, hostDocumentSchema } from "../../src/protocol";
 
 const APP = join(__dirname, "..", "..");
 const CONTRACT = join(APP, "..", "avatar-host", "alphaavatar", "host", "service", "management", "api", "contract.json");
@@ -79,20 +79,32 @@ describe("the generated protocol", () => {
 
 describe("the generated validation", () => {
   it("refuses a field an answer's model does not have, and reads the bootstrap however it grows", () => {
-    const identity = {
+    const document = {
+      v: 1,
       host_id: "h",
+      identity_key: "k",
+      sequence: 1,
+      issued_at: "2026-12-01T00:00:00Z",
+      expires_at: "2026-12-02T00:00:00Z",
+      tls_spki: [],
+      routes: ["https://host.example"],
       version: "1.0.0",
-      url: null,
-      tls: false,
-      fingerprint: "F",
-      tls_spki: null,
-      pairing: { active: false },
+      protocol: "0".repeat(16),
     };
-    expect(hostIdentitySchema.safeParse(identity).success).toBe(true);
-    expect(hostIdentitySchema.safeParse({ ...identity, api: 1 }).success).toBe(false);
-    expect(hostIdentitySchema.safeParse({ ...identity, version: undefined }).success).toBe(false);
+    expect(hostDocumentSchema.safeParse(document).success).toBe(true);
+    expect(hostDocumentSchema.safeParse({ ...document, api: 1 }).success).toBe(false);
+    expect(hostDocumentSchema.safeParse({ ...document, version: undefined }).success).toBe(false);
+    expect(hostDocumentSchema.safeParse({ ...document, v: 2 }).success).toBe(false); // A constant, as declared
+    expect(hostDocumentSchema.safeParse({ ...document, sequence: 1.5 }).success).toBe(false);
     const hello = { product: "alphaavatar", version: "2.0.0", protocol: "0".repeat(16), build: null };
     expect(helloSchema.safeParse({ ...hello, newer: true }).success).toBe(true);
     expect(helloSchema.safeParse({ ...hello, product: "other" }).success).toBe(false);
+  });
+
+  it("keeps a request's lengths as the Host's model bounds them", () => {
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22) }).success).toBe(true);
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(21) }).success).toBe(false);
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(129) }).success).toBe(false);
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22), origin: "o".repeat(513) }).success).toBe(false);
   });
 });

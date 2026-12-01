@@ -65,6 +65,7 @@ async def service(tmp_path: Path) -> HostService:
     host = HostService(
         ApplicationPaths.from_root(tmp_path / "home"), ManagementConfig(port=0), environ={}
     )
+    await host.prepare()
     await host.devices.load()
     return host
 
@@ -76,11 +77,19 @@ def test_the_policy_says_what_every_action_needs():
 @pytest.mark.parametrize("action", list(Action))
 def test_each_action_is_allowed_to_whom_the_policy_says(action):
     needs = POLICY[action]
-    permit(OWNER, action)  # The Host's own user: every action.
     if needs == Requirement.PUBLIC:
-        for anyone in (ANONYMOUS, MANAGING, PAIRING):
+        for anyone in (OWNER, ANONYMOUS, MANAGING, PAIRING):
             permit(anyone, action)
         return
+    if needs == Requirement.DEVICE:
+        # A device's own: any paired device, whatever its scopes; the Host's user is no device.
+        for device in (MANAGING, PAIRING, BOTH):
+            permit(device, action)
+        assert refused(lambda: permit(OWNER, action)) == "forbidden"
+        assert refused(lambda: permit(ANONYMOUS, action)) == "unauthorized"
+        return
+
+    permit(OWNER, action)  # The Host's own user: every other action.
 
     assert refused(lambda: permit(ANONYMOUS, action)) == "unauthorized"
     for device in (MANAGING, PAIRING, BOTH):
@@ -127,4 +136,4 @@ async def test_components_refuse_callers_the_policy_does_not_allow_without_http(
     # What the policy allows runs, whoever asks through whichever way.
     assert service.devices.listed(PAIRING) == []
     assert service.operations.listed(MANAGING) == []
-    assert (await service.status(MANAGING))["host_id"] == service.devices.host_id
+    assert (await service.status(MANAGING))["host_id"] == service.host_id

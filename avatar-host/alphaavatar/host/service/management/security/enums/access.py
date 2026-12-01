@@ -27,10 +27,12 @@ class Scope(StrEnum):
 
 
 class Requirement(StrEnum):
-    """What an action needs beside a scope: anyone may take it, or the Host's own user alone."""
+    """What an action needs beside a scope: anyone may take it, the Host's own user alone, or a
+    paired device (any, whatever its scopes: what it does is its own)."""
 
     PUBLIC = "public"
     OWNER = "owner"
+    DEVICE = "device"
 
 
 class Action(StrEnum):
@@ -38,6 +40,7 @@ class Action(StrEnum):
 
     HELLO = "hello"
     HOST_IDENTITY = "host.identity"
+    HOST_CHALLENGE = "host.challenge"
     HOST_STATUS = "host.status"
     HOST_STOP = "host.stop"
     OPERATIONS_READ = "operations.read"
@@ -54,11 +57,13 @@ class Action(StrEnum):
     DOCTOR_RUN = "doctor.run"
     PAIRING_CODE = "pairing.code"
     PAIRING_READ = "pairing.read"
-    PAIRING_REQUEST = "pairing.request"
+    PAIRING_SUBMIT = "pairing.submit"
     PAIRING_POLL = "pairing.poll"
+    PAIRING_WITHDRAW = "pairing.withdraw"
     PAIRING_DECIDE = "pairing.decide"
     DEVICES_READ = "devices.read"
     DEVICES_REVOKE = "devices.revoke"
+    DEVICES_SELF = "devices.self"
 
 
 class Channel(StrEnum):

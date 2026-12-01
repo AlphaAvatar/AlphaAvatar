@@ -15,7 +15,6 @@ import {
   type AvatarView,
   type ConfigList,
   type ConfigSource,
-  type HostIdentity,
   type HostStatus,
   type OperationSummary,
   type Scope,
@@ -23,6 +22,7 @@ import {
   type Versions,
 } from "../../protocol";
 import type { HostEntry } from "../hosts/host-registry";
+import type { IdentityProblem } from "../hosts/verify";
 
 /** A fact read from the Host: never read, read by the current check, or read before and not
  * since (the connection was lost, paused, or the fact no longer applies). */
@@ -38,7 +38,8 @@ export const UNKNOWN: Observed<never> = { freshness: "unknown" };
  *   cross-origin request or certificate; `timeout`). Not "stopped": nothing tells them apart.
  * - `stopping`: the Host answered that it is shutting down.
  * - `redirected`: the address answers with a redirect, never followed; the user changes it.
- * - `unsupported`: this platform has no Host transport yet (iOS before its native one).
+ * - `unsupported`: this platform has no Host transport yet (iOS before its native one), or no
+ *   cryptography to check a Host's identity by (a browser page that is not a secure context).
  */
 export type LinkState =
   | "unknown"
@@ -64,8 +65,9 @@ export interface Link {
 /**
  * How the Host's TLS server is trusted, by the last answer at its address:
  * `plain_loopback` (HTTP on this machine only), `system_trusted` (a certificate the system or
- * browser trusts), `pinned` (a native transport matched the confirmed SPKI pin, step 5), or
- * `untrusted` (plain HTTP to another machine). Nothing secret is sent unless it is trusted.
+ * browser trusts), `pinned` (a native transport matched a key the Host's signed
+ * document lists), or `untrusted` (plain HTTP to another machine, or a certificate nothing
+ * vouches for). Nothing secret is sent unless it is trusted.
  */
 export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned" | "untrusted";
 
@@ -82,22 +84,24 @@ export interface TransportValue {
 }
 
 /**
- * The Host identity at the address, as `host_id` (a public identifier: comparing it is not a
- * cryptographic proof, and is never shown as "verified").
- * - `new`: no identity recorded for this Host (not paired).
- * - `matches`: the answer, over a trusted transport, names the recorded `host_id`.
- * - `changed`: it names another `host_id` at the address it was recorded at.
- * - `moved`: the identity was recorded at another address (the address changed); what answers
- *   here is not the recorded Host until the user confirms it.
- * - `unverified`: the transport is not trusted, so the answer is no evidence: only the
- *   recorded identity is shown, as recorded.
+ * The Host identity at the address, by its signed document (log §42.2): a signature by the
+ * identity key, checked here, not a name compared.
+ * - `new`: no identity recorded for this Host (not paired): what answers is shown, not kept.
+ * - `verified`: the document is signed by the recorded identity key, valid now, no older than
+ *   one seen, and over a pinned connection lists the TLS key it presented. A secret is sent
+ *   only after the same identity also signs a fresh challenge bound to the connection.
+ * - `changed`: another identity key answers here: another Host, never sent the credential.
+ * - `unverified`: what answered did not show the identity (`problem`); the transport not
+ *   trusted (`transport`) makes any answer no evidence.
  */
 export interface IdentityValue {
-  readonly state: "new" | "matches" | "changed" | "moved" | "unverified";
+  readonly state: "new" | "verified" | "changed" | "unverified";
   readonly recordedHostId: string | null;
-  /** What the Host here says, when it said it over a trusted transport. */
+  /** The Host ID of a document that verified (for `new`, by its own key). */
   readonly observedHostId: string | null;
+  /** The recorded identity key's fingerprint, to compare with what the Host shows. */
   readonly fingerprint: string | null;
+  readonly problem: IdentityProblem | "transport" | null;
 }
 
 /**
@@ -110,7 +114,8 @@ export interface IdentityValue {
  *   `answer` (an answer, at `where`, that this protocol cannot read).
  * - `unconfirmed`: the Host does not say its version in a way this App reads (no `/hello`, or
  *   one it cannot read): whether they may talk cannot be confirmed, and nothing older is tried.
- * Nothing but `/hello` is sent unless `compatible`; a stored token is kept, never "refused".
+ * Nothing but `/hello` is sent unless `compatible`; a stored credential is kept, never
+ * "refused".
  */
 export interface CompatibilityValue {
   readonly state: "compatible" | "incompatible" | "unconfirmed";
@@ -123,18 +128,20 @@ export interface CompatibilityValue {
 }
 
 /**
- * - `unpaired`: this device holds no token for the Host.
+ * - `unpaired`: this device holds no credential for the Host.
+ * - `pairing`: it holds one whose pairing has not finished (pairing goes on with it).
  * - `withheld`: it holds one but does not send it: `because` the transport is not trusted, the
- *   identity does not match, or the Host is not compatible.
- * - `authorized`: the last authenticated read was answered, with the token's scopes.
- * - `insufficient` (403): the token lacks the scope a read needs. It is kept.
- * - `rejected` (401): the Host refused the token; `cleanup` says what removing it did.
- * - `storage_failed`: the token could not be read from the secret store (`storage`). Not
- *   "unpaired", and no other token stands in for it.
+ *   identity was not shown, or the Host is not compatible.
+ * - `authorized`: the last authenticated read was answered, with the credential's scopes.
+ * - `insufficient` (403): the credential lacks the scope a read needs. It is kept.
+ * - `rejected` (401): the Host refused the credential; `cleanup` says what removing it did.
+ * - `storage_failed`: the credential could not be read from the secret store (`storage`). Not
+ *   "unpaired", and nothing stands in for it.
  */
 export interface AuthorizationValue {
   readonly state:
     | "unpaired"
+    | "pairing"
     | "withheld"
     | "authorized"
     | "insufficient"
@@ -142,8 +149,8 @@ export interface AuthorizationValue {
     | "storage_failed";
   readonly scopes: readonly Scope[];
   readonly because: "transport" | "identity" | "compatibility" | null;
-  /** For `rejected`: `cleared`; `superseded` (another token was stored meanwhile, and kept);
-   * or a failure's outcome (`unchanged`, `partial`, `unknown`); null while it runs. */
+  /** For `rejected`: `cleared`; `superseded` (another credential was kept meanwhile, and
+   * stays); or a failure's outcome (`unchanged`, `partial`, `unknown`); null while it runs. */
   readonly cleanup: "cleared" | "superseded" | StorageOutcome | null;
   readonly storage: StorageFailure | null;
 }
@@ -240,22 +247,32 @@ export function transportOf(
   };
 }
 
-/** The identity axis for what answered at the entry's address, over a trusted transport. */
-export function identityOf(entry: HostEntry, observed: HostIdentity): IdentityValue {
-  const recordedHostId = entry.identity.hostId;
-  const seen = { recordedHostId, observedHostId: observed.host_id, fingerprint: observed.fingerprint };
-  if (entry.identity.state === "unconfirmed") return { state: "new", ...seen };
-  if (entry.identity.state === "confirmed_elsewhere") return { state: "moved", ...seen };
-  return { state: observed.host_id === recordedHostId ? "matches" : "changed", ...seen };
+/** The identity axis for a document that verified at the entry's address. */
+export function verifiedIdentity(entry: HostEntry, observedHostId: string, fingerprint: string | null): IdentityValue {
+  const confirmed = entry.identity.state === "confirmed";
+  return {
+    state: confirmed ? "verified" : "new",
+    recordedHostId: entry.identity.hostId,
+    observedHostId,
+    fingerprint: confirmed ? entry.identity.fingerprint : fingerprint,
+    problem: null,
+  };
 }
 
-/** The identity axis when the transport is not trusted: the recorded identity only. */
-export function unverified(entry: HostEntry): IdentityValue {
+/** The identity axis when another identity answers at the entry's address. */
+export function changedIdentity(entry: HostEntry, observedHostId: string | null): IdentityValue {
+  const { hostId, fingerprint } = entry.identity;
+  return { state: "changed", recordedHostId: hostId, observedHostId, fingerprint, problem: null };
+}
+
+/** The identity axis when what answered did not show it: only the recorded identity. */
+export function unverified(entry: HostEntry, problem: IdentityValue["problem"]): IdentityValue {
   return {
     state: "unverified",
     recordedHostId: entry.identity.hostId,
     observedHostId: null,
-    fingerprint: null,
+    fingerprint: entry.identity.fingerprint,
+    problem,
   };
 }
 

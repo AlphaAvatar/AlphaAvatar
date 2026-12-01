@@ -9,7 +9,18 @@ export {
   pinForPeople,
 } from "./invitation";
 export type { Invitation, InvitationProblem } from "./invitation";
-export { DeviceKey, DeviceToken } from "./secrets";
+export { DeviceCredential } from "./secrets";
 export * from "./generated";
+export {
+  CLOCK_SKEW_MS,
+  SignedError,
+  fingerprintOf,
+  fromBase64url,
+  hostIdOf,
+  readChallenge,
+  readDocument,
+  toBase64url,
+} from "./identity";
+export type { ChallengeBinding, IdentityCrypto, SignedProblem } from "./identity";
 export { APP_VERSIONS, RELEASE_VERSION, relation, release, versionsOf } from "./version";
 export type { VersionRelation } from "./version";

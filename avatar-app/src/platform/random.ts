@@ -6,8 +6,8 @@ export function randomId(): string {
 }
 
 /** `bytes` random bytes from the platform's secure random source, as base64url without
- * padding: a pairing device key, say. */
-export function randomKey(bytes = 32): string {
+ * padding: a pairing request's ID (16), a device credential or a challenge's nonce (32). */
+export function randomKey(bytes: number): string {
   let text = "";
   getRandomBytes(bytes).forEach((byte) => (text += String.fromCharCode(byte)));
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

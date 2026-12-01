@@ -1,0 +1,18 @@
+{
+  "method": "POST",
+  "path": "/api/devices/self/confirm",
+  "status": 200,
+  "body": {
+    "device": {
+      "id": "f33cb344487cd561",
+      "name": "Integration test",
+      "fingerprint": "0840-9D71-EE13-9DFD",
+      "scopes": [
+        "manage"
+      ],
+      "created_at": "2026-12-01T16:24:22.344719+00:00",
+      "confirmed_at": "2026-12-01T16:24:22.346260+00:00",
+      "last_seen_at": "2026-12-01T16:24:22.346248+00:00"
+    }
+  }
+}

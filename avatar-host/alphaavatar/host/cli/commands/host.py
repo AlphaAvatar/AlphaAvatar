@@ -446,7 +446,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
     facts = {
         "address": code.get("invitation_url") or code["url"] or "unknown",
         "code": code["code"],
-        "fingerprint": code["host_fingerprint"],
+        "identity": code["host_fingerprint"],
         "tls key": pin_for_people(pin) if pin else "none: a certificate authority or proxy vouches",
         "expires": code["expires_at"],
     }
@@ -457,7 +457,8 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
         _invitation(report, code["invitation"])
         report.wrapped(
             "Scan it with the phone's camera, or open the link on the device. It holds the "
-            "address, this code and what the device checks the Host by; no token.",
+            "address, this code and the Host's identity key, which the device checks every "
+            "connection by; no credential: the device makes its own.",
             indent=2,
         )
     else:
@@ -534,9 +535,10 @@ def devices(*, revoke: str | None) -> int:
     if not found["devices"]:
         report.row("No device is paired")
     for device in found["devices"]:
+        unconfirmed = "  (unconfirmed)" if device.get("confirmed_at") is None else ""
         report.row(
             device["id"],
-            f"{device['name']}  {', '.join(device['scopes'])}  {device['fingerprint']}",
+            f"{device['name']}  {', '.join(device['scopes'])}  {device['fingerprint']}{unconfirmed}",
         )
     report.write()
     return 0

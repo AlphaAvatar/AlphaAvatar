@@ -5,7 +5,9 @@ import Foundation
 /// `send`: a redirect is never followed, so nothing meant for the Host reaches another address.
 /// A request with an SPKI pin trusts only a certificate with that public key, whoever vouches
 /// for it; one without trusts what the system trusts. The deadline covers the answer's body too,
-/// and a cancelled exchange resolves as `aborted`.
+/// and a cancelled exchange resolves as `aborted`. `observe` reads a Host's identity over any
+/// certificate, only to learn its key (log §42.2), and `verifyP256` checks what the Host's
+/// identity key signed, with CryptoKit.
 ///
 /// Each JS transport instance is an owner within the JS runtime that opened it (see
 /// `PinningTransport`): its exchanges and sessions are its own. This module instance reclaims
@@ -35,6 +37,14 @@ public final class AlphaAvatarTransportModule: Module {
       PinningTransport.shared.close(owner: owner)
     }
 
+    AsyncFunction("observe") { (owner: String, id: String, request: ObserveRequest) async -> TransportOutcome in
+      await PinningTransport.shared.observe(owner: owner, id: id, request: request)
+    }
+
+    AsyncFunction("verifyP256") { (spki: String, signature: String, data: String) -> Bool in
+      IdentitySignature.verify(spki: spki, signature: signature, data: data)
+    }
+
     OnDestroy {
       let runtimes = self.lock.withLock { self.served }
       PinningTransport.shared.reclaim(runtimes: runtimes)
@@ -50,6 +60,14 @@ struct TransportRequest: Record {
   @Field var body: String? = nil
   @Field var timeoutMs: Double = 10_000
   @Field var pin: String? = nil
+}
+
+/// An observing exchange as the JavaScript side gives it: nothing in it can carry a secret.
+struct ObserveRequest: Record {
+  @Field var url: String = ""
+  @Field var version: String = ""
+  @Field var `protocol`: String = ""
+  @Field var timeoutMs: Double = 5_000
 }
 
 /// An exchange's result: an answer (`ok`), or the failure and why. Never thrown: every

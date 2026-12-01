@@ -6,27 +6,28 @@ import { PairingScreen, type PairingActions } from "../../src/screens/pairing/Pa
 import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
-const HOST = "0123456789abcdef0123456789abcdef";
+const KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
+const HOST = "abcdefghijklmnopqrstuvwxyz234567";
 const INVITATION =
-  `alphaavatar://pair?v=1&url=${encodeURIComponent("https://192.168.1.20:8091")}&code=ABCD-EFGH` +
-  `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&host=${HOST}&fp=FP&spki=${PIN}`;
+  `alphaavatar://pair?v=2&ik=${KEY}&code=ABCD-EFGH` +
+  `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}&spki=${PIN}`;
 const TARGET: PairingTarget = {
   address: "https://192.168.1.20:8091",
   code: "ABCD-EFGH",
-  expected: { hostId: HOST, fingerprint: "FP", spki: PIN, expiresAt: Date.parse("2026-12-01T00:10:00Z") },
+  expected: { identityKey: KEY, spki: PIN, expiresAt: Date.parse("2026-12-01T00:10:00Z") },
   deviceName: "Phone",
   persistence: "session",
 };
+const REQUEST = { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
 
 function actions(): PairingActions & Record<string, jest.Mock> {
   return {
     begin: jest.fn(async () => undefined),
-    trustKey: jest.fn(async () => undefined),
     request: jest.fn(async () => undefined),
     stopWaiting: jest.fn(),
     resume: jest.fn(async () => undefined),
-    retrySave: jest.fn(async () => undefined),
-    cancel: jest.fn(async () => undefined),
+    withdraw: jest.fn(async () => undefined),
+    cancel: jest.fn(),
   } as unknown as PairingActions & Record<string, jest.Mock>;
 }
 
@@ -48,12 +49,12 @@ async function show(step: PairingStep, given = actions(), more: { invitation?: s
 }
 
 describe("the pairing screens", () => {
-  it("check an invitation the App was opened with at once: its key and Host expected", async () => {
+  it("check an invitation the App was opened with at once: the identity key and certificate key it names", async () => {
     const given = await show({ step: "idle" }, actions(), { invitation: INVITATION });
     expect(given.begin).toHaveBeenCalledWith({
       address: "https://192.168.1.20:8091",
       code: "ABCD-EFGH",
-      expected: { expiresAt: Date.parse("2026-12-01T00:10:00Z"), hostId: HOST, fingerprint: "FP", spki: PIN },
+      expected: { expiresAt: Date.parse("2026-12-01T00:10:00Z"), identityKey: KEY, spki: PIN },
       deviceName: "Phone",
       persistence: "session",
     });
@@ -73,7 +74,7 @@ describe("the pairing screens", () => {
       step: "waiting",
       interrupted: false,
       compatibility: null,
-      request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "Phone", resumable: true },
+      request: REQUEST,
     };
     await shown.rerender(screenWith(waiting, NEXT));
     expect(given.begin).toHaveBeenCalledTimes(2);
@@ -85,7 +86,7 @@ describe("the pairing screens", () => {
   });
 
   it("say when a new invitation waits for the pairing under way", async () => {
-    await show({ step: "stopped", request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "", resumable: true } }, actions(), { queued: true });
+    await show({ step: "stopped", request: REQUEST }, actions(), { queued: true });
     expect(screen.getByText(/new invitation is waiting/)).toBeTruthy();
   });
 
@@ -102,34 +103,54 @@ describe("the pairing screens", () => {
     expect(given.begin).not.toHaveBeenCalled();
   });
 
-  it("confirm the target with what was checked, never calling the Host ID a proof", async () => {
+  it("confirm the target by its identity, signed by the key the invitation names", async () => {
     const given = await show({
       step: "confirm",
       target: TARGET,
-      host: { hostId: HOST, fingerprint: "FP", version: "0.7.0" },
+      host: { hostId: HOST, fingerprint: "79CC-80D5-EC05-CD23", version: "0.7.0" },
       transport: { state: "pinned", key: PIN, hostCertificate: true },
       scopes: ["manage"],
+      compare: false,
     });
 
     expect(screen.getByText("Connect to 192.168.1.20:8091?")).toBeTruthy();
-    expect(screen.getByText(/matches the invitation \(the Host's own certificate\)/)).toBeTruthy();
-    expect(screen.getByText(/not an independent cryptographic proof/)).toBeTruthy();
+    expect(screen.getByText(/the Host's identity signs for \(the Host's own certificate\)/)).toBeTruthy();
+    expect(screen.getByText("Fingerprint 79CC-80D5-EC05-CD23 · version 0.7.0")).toBeTruthy();
+    expect(screen.getByText(/Signed by the identity key the invitation names/)).toBeTruthy();
     expect(screen.getByText("Manage this Host")).toBeTruthy();
-    expect(screen.queryByText(/verified/i)).toBeNull();
     await fireEvent.press(screen.getByText("Request access"));
     expect(given.request).toHaveBeenCalled();
   });
 
-  it("offer no way past a key that differs from the invitation's", async () => {
-    await show({ step: "untrusted", shown: "x".repeat(43), expected: PIN, target: TARGET });
-    expect(screen.getByText("Not the certificate the invitation names")).toBeTruthy();
-    expect(screen.queryByText(/trust this key/)).toBeNull();
+  it("ask the user to compare the fingerprint for an address entered by hand", async () => {
+    await show({
+      step: "confirm",
+      target: { ...TARGET, expected: null },
+      host: { hostId: HOST, fingerprint: "79CC-80D5-EC05-CD23", version: "0.7.0" },
+      transport: { state: "pinned", key: PIN, hostCertificate: true },
+      scopes: ["manage"],
+      compare: true,
+    });
+    expect(screen.getByText(/Compare the fingerprint with the computer's screen/)).toBeTruthy();
   });
 
-  it("let the user trust a key they compared, for an address entered by hand", async () => {
-    const given = await show({ step: "untrusted", shown: PIN, expected: null, target: { ...TARGET, expected: null } });
-    await fireEvent.press(screen.getByText("The keys match: trust this key"));
-    expect(given.trustKey).toHaveBeenCalledWith(PIN);
+  it("offer no way past a certificate the Host's identity does not sign for, or an identity not shown", async () => {
+    await show({ step: "untrusted", shown: "x".repeat(43), target: TARGET });
+    expect(screen.getByText("Not a certificate the Host signs for")).toBeTruthy();
+    expect(screen.queryByText(/trust this key/i)).toBeNull();
+
+    await show({ step: "unverified", problem: "expired", target: TARGET });
+    expect(screen.getByText(/its document has expired \(or this device's clock is wrong\)/)).toBeTruthy();
+    expect(screen.queryByText("Request access")).toBeNull();
+  });
+
+  it("call a server error what it is: reachable, answering with an error, never \"Cannot reach\"", async () => {
+    const given = await show({ step: "unreachable", reason: "server", target: TARGET });
+    expect(screen.getByText("192.168.1.20:8091 answered with an error")).toBeTruthy();
+    expect(screen.queryByText(/Cannot reach/)).toBeNull();
+    expect(screen.queryByText(/not reachable/)).toBeNull();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(given.begin).toHaveBeenCalledWith(TARGET);
   });
 
   it("tell an unreachable address in a browser by every cause the browser hides", async () => {
@@ -150,22 +171,41 @@ describe("the pairing screens", () => {
         expiresAt: Date.parse("2026-12-01T00:10:00Z"),
         scopes: ["manage"],
         deviceName: "Phone",
-        resumable: true,
       },
     });
     expect(screen.getByText("B742-9A18-0000-0000")).toBeTruthy();
     expect(screen.getByText("Expires in 03:48")).toBeTruthy();
 
     await fireEvent.press(screen.getByText("Stop waiting"));
-    expect(screen.getByText(/does not cancel the pending request/)).toBeTruthy();
-    await fireEvent.press(screen.getByText("Stop waiting"));
+    expect(screen.getByText(/the request stays pending on the computer. Withdrawing cancels it there/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Only stop waiting"));
     expect(given.stopWaiting).toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText("Stop waiting"));
+    await fireEvent.press(screen.getByText("Withdraw the request"));
+    expect(given.withdraw).toHaveBeenCalled();
   });
 
-  it("offer another try at saving a token held in memory, and say what is saved", async () => {
-    const given = await show({ step: "save_failed", entryId: "e", storage: "write_failed", outcome: "unchanged" });
-    await fireEvent.press(screen.getByText("Retry saving"));
-    expect(given.retrySave).toHaveBeenCalled();
+  it("offer to send a request whose answer never came again, or to withdraw it", async () => {
+    const given = await show({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" });
+    expect(screen.getByText(/sending it again finds the same request, never a second one/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Send it again"));
+    expect(given.resume).toHaveBeenCalledWith("e");
+    await fireEvent.press(screen.getByText("Withdraw it"));
+    expect(given.withdraw).toHaveBeenCalledWith("e");
+  });
+
+  it("say when withdrawing did not finish, keeping what it needs, and offer to go on", async () => {
+    const given = await show({ step: "leaving", entryId: "e", interrupted: true });
+    expect(screen.getByText("Withdrawing did not finish")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(given.withdraw).toHaveBeenCalledWith("e");
+  });
+
+  it("say this Host is already paired here, and offer to go on with it", async () => {
+    const given = await show({ step: "already_paired", entryId: "e", target: TARGET });
+    await fireEvent.press(screen.getByText("Go on with it"));
+    expect(given.resume).toHaveBeenCalledWith("e");
   });
 
   it("show the access granted and the Avatar as read, once saved", async () => {

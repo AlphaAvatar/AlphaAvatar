@@ -15,8 +15,12 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
+from pydantic import Field
+
 from .avatar import AvatarView
-from .base import Answer
+from .base import Answer, Body
 from .hello import Build
 from .operations import OperationSummary
 
@@ -26,11 +30,12 @@ class PairingAvailability(Answer):
 
 
 class HostIdentity(Answer):
-    """Who the Host is, as any caller may know: never its home or machine. ``tls_spki`` is the
-    pin of the certificate it serves itself, null when it serves none (on loopback, or behind a
-    TLS proxy)."""
+    """Who the Host is: never its home or machine. ``identity_key`` is its identity's public
+    key (SPKI DER, base64url), ``host_id`` its hash; ``tls_spki`` the pin of the certificate it
+    serves itself, null when it serves none (on loopback, or behind a TLS proxy)."""
 
     host_id: str
+    identity_key: str
     version: str
     url: str | None
     tls: bool
@@ -65,3 +70,56 @@ class HostStatus(HostIdentity):
 
 class Stopping(Answer):
     stopping: bool
+
+
+class HostDocument(Answer):
+    """What the Host signs of itself, as the text a ``SignedDocument`` carries: who it is
+    (``host_id`` follows from ``identity_key``), the pins of the TLS keys its network listener
+    serves, the routes it is reached by and its version, with a ``sequence`` that rises whenever
+    those change, valid from ``issued_at`` to ``expires_at`` (24 hours, issued again every 12)."""
+
+    v: Literal[1]
+    host_id: str
+    identity_key: str
+    sequence: int
+    issued_at: str
+    expires_at: str
+    tls_spki: list[str]
+    routes: list[str]
+    version: str
+    protocol: str
+
+
+class SignedDocument(Answer):
+    """A ``HostDocument`` as its exact text, and the identity key's signature over its UTF-8
+    bytes (ECDSA P-256 / SHA-256, P1363, base64url)."""
+
+    document: str
+    signature: str
+
+
+class ChallengeRequest(Body):
+    """A fresh nonce (base64url, 128 bits at least) and the origin the client reached."""
+
+    nonce: str = Field(min_length=22, max_length=128)
+    origin: str | None = Field(None, min_length=1, max_length=512)
+
+
+class Challenge(Answer):
+    """What the Host signs of a challenge: the nonce, the pin of the TLS key this connection
+    presents (null: none of the Host's own) and the origin, if it is one of the Host's routes."""
+
+    v: Literal[1]
+    purpose: Literal["alphaavatar.challenge"]
+    host_id: str
+    nonce: str
+    tls_spki: str | None
+    origin: str | None
+    issued_at: str
+
+
+class SignedChallenge(Answer):
+    """A ``Challenge`` as its exact text, and the identity key's signature over it."""
+
+    challenge: str
+    signature: str

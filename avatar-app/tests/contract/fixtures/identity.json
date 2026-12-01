@@ -1,16 +1,9 @@
 {
   "method": "GET",
-  "path": "/api/host",
+  "path": "/api/host/identity",
   "status": 200,
   "body": {
-    "host_id": "0123456789abcdef0123456789abcdef",
-    "version": "0.6.9",
-    "url": "http://127.0.0.1:8091",
-    "tls": false,
-    "fingerprint": "3E56-A2B2-FB16-3FD7",
-    "tls_spki": null,
-    "pairing": {
-      "active": false
-    }
+    "document": "{\"expires_at\":\"2026-12-02T16:24:22.327327+00:00\",\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"identity_key\":\"fixture-identity-key-not-a-real-one\",\"issued_at\":\"2026-12-01T16:24:22.327327+00:00\",\"protocol\":\"414d85b06771dc70\",\"routes\":[\"http://127.0.0.1:8091\"],\"sequence\":1,\"tls_spki\":[],\"v\":1,\"version\":\"0.6.9\"}",
+    "signature": "fixture-signature-not-a-real-one"
   }
 }

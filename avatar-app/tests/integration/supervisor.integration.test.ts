@@ -3,17 +3,21 @@
  * configuration, no model, no paid service), over real HTTP and the real clock with short
  * intervals. The test is also each Host's own user, through its local socket: it approves the
  * pairing, starts an Avatar that fails, stops and starts the Host, revokes the device. The App
- * side only reads. Device keys are synthetic.
+ * side only reads, and asks the Host's identity to sign its challenges. Credentials are
+ * synthetic, made by the App's own pairing.
  */
+import { createHash, randomBytes } from "node:crypto";
+
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport, type HttpTransport } from "../../src/platform/http";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { DeviceKey } from "../../src/protocol";
+import { parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
-import { HostClient } from "../../src/services/hosts/host-client";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
+import { PairingService } from "../../src/services/pairing/pairing";
+import { testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -21,18 +25,19 @@ interface Sent {
   readonly method: string;
   readonly origin: string;
   readonly path: string;
-  readonly token: string | null;
+  readonly credential: string | null;
 }
 
 const sent: Sent[] = [];
 const transport: HttpTransport = {
   send(request) {
     const url = new URL(request.url);
-    const token = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
-    sent.push({ method: request.method, origin: url.origin, path: url.pathname, token });
+    const credential = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
+    sent.push({ method: request.method, origin: url.origin, path: url.pathname, credential });
     return fetchTransport().send(request);
   },
 };
+const newKey = (bytes: number) => randomBytes(bytes).toString("base64url");
 
 let ids = 0;
 const registry = new HostRegistry({
@@ -44,6 +49,8 @@ const registry = new HostRegistry({
 const supervisor = new ConnectionSupervisor({
   registry,
   transport,
+  crypto: testCrypto,
+  newKey,
   timing: {
     transitional: 100,
     stable: 200,
@@ -69,39 +76,28 @@ async function until(what: string, holds: (seen: ConnectionView) => boolean, ms 
 const stateOf = (observed: { freshness: string; value?: { state?: string } }) =>
   observed.freshness === "current" ? observed.value?.state : undefined;
 
-/** Pair this device with `host` as its user approves it, and save it in the registry. */
-async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry; deviceId: string; hostId: string; token: string }> {
-  const client = new HostClient({ baseUrl: host.url, transport: fetchTransport() });
-  const { identity } = await client.probe();
-  const code = await host.local("POST", "/api/pairing/codes");
-  const deviceKey = new DeviceKey(`synthetic-device-key-${name}-0123456789`);
-  const requested = await client.requestPairing({
-    code: (code.json as { code: string }).code,
-    deviceName: name,
-    deviceKey,
-    scopes: ["manage"],
+/** Pair this device with `host` as the App does, its user approving it. */
+async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry; deviceId: string; hostId: string; credential: string }> {
+  const pairing = new PairingService({
+    registry,
+    transport: fetchTransport(),
+    crypto: testCrypto,
+    newKey,
+    sha256: async (text) => createHash("sha256").update(text).digest("hex"),
   });
-  expect((await host.local("POST", `/api/pairing/requests/${requested.id}/approve`)).status).toBe(200);
-  const given = await client.pollPairing(requested.id, deviceKey);
+  const made = await host.local("POST", "/api/pairing/codes");
+  const { url, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
+  await pairing.begin({ address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: name, persistence: "session" });
+  await pairing.request();
+  const listed = (await host.local("GET", "/api/pairing")).json as { requests: { id: string }[] };
+  expect((await host.local("POST", `/api/pairing/requests/${listed.requests.at(-1)!.id}/approve`)).status).toBe(200);
+  for (let waited = 0; waited < 20_000 && pairing.snapshot().step !== "saved"; waited += 50) await delay(50);
+  expect(pairing.snapshot().step).toBe("saved");
+  await pairing.close();
 
-  const entry = await registry.confirmTarget({
-    address: host.url,
-    record: null,
-    name,
-    hostId: identity.host_id,
-    fingerprint: identity.fingerprint,
-    trust: { kind: "loopback", spki: null },
-  });
-  await registry.storeToken(entry.id, {
-    token: given.token!,
-    deviceId: given.deviceId!,
-    scopes: ["manage"],
-    hostId: identity.host_id,
-    address: host.url,
-    pin: null,
-    persistence: "session",
-  });
-  return { entry, deviceId: given.deviceId!, hostId: identity.host_id, token: given.token!.reveal() };
+  const entry = registry.snapshot().hosts.find((saved) => saved.address === host.url)!;
+  const held = (await registry.credential(entry.id))!;
+  return { entry, deviceId: held.deviceId!, hostId: held.hostId, credential: held.credential.reveal() };
 }
 
 describe("supervising real Hosts", () => {
@@ -127,7 +123,7 @@ describe("supervising real Hosts", () => {
     const seen = await until("authorized", (current) => stateOf(current.authorization) === "authorized" && current.configs.freshness === "current");
 
     expect(seen.link.state).toBe("reachable");
-    expect(stateOf(seen.identity)).toBe("matches");
+    expect(stateOf(seen.identity)).toBe("verified");
     expect(seen.transport).toMatchObject({ value: { state: "plain_loopback", key: null } });
     expect(stateOf(seen.avatar)).toBe("stopped");
     expect(configurationOf(seen)).toMatchObject({
@@ -137,7 +133,13 @@ describe("supervising real Hosts", () => {
       defaultBundle: { set: false, name: null },
       lastFailure: null,
     });
-    expect(sent.filter((request) => request.path === "/api/host")[0]?.token).toBeNull();
+    expect(sent.filter((request) => request.path === "/api/host/identity")[0]?.credential).toBeNull();
+    // Every read with the credential came right after a challenge the identity signed.
+    sent.forEach((request, index) => {
+      if (request.credential !== null && sent[index - 1]?.credential === null) {
+        expect(sent[index - 1]?.path).toBe("/api/host/challenge");
+      }
+    });
   });
 
   it("reads a start that failed, with its stage, while the Host stays reachable", async () => {
@@ -162,11 +164,11 @@ describe("supervising real Hosts", () => {
       "restarted",
       (current) => current.restarts.count === 1 && current.configs.freshness === "current" && stateOf(current.avatar) === "stopped",
     );
-    expect(stateOf(back.identity)).toBe("matches"); // Restarted, the same Host: not a new identity.
+    expect(stateOf(back.identity)).toBe("verified"); // Restarted, the same Host: the same identity.
     expect(stateOf(back.authorization)).toBe("authorized");
   });
 
-  it("keeps two Hosts' states and tokens apart when switching between them", async () => {
+  it("keeps two Hosts' states and credentials apart when switching between them", async () => {
     second = await startHost();
     const b = await pair(second, "second");
     expect(b.hostId).not.toBe(a.hostId);
@@ -181,9 +183,9 @@ describe("supervising real Hosts", () => {
 
     const firstOrigin = new URL(first.url).origin;
     const secondOrigin = new URL(second.url).origin;
-    const tokensTo = (origin: string) => new Set(sent.filter((request) => request.origin === origin && request.token !== null).map((request) => request.token));
-    expect([...tokensTo(firstOrigin)]).toEqual([a.token]);
-    expect([...tokensTo(secondOrigin)]).toEqual([b.token]);
+    const credentialsTo = (origin: string) => new Set(sent.filter((request) => request.origin === origin && request.credential !== null).map((request) => request.credential));
+    expect([...credentialsTo(firstOrigin)]).toEqual([a.credential]);
+    expect([...credentialsTo(secondOrigin)]).toEqual([b.credential]);
   });
 
   it("stops authenticated reads once the device is revoked, and only watches the Host", async () => {
@@ -193,17 +195,17 @@ describe("supervising real Hosts", () => {
       (current) => current.authorization.freshness === "current" && current.authorization.value.state === "rejected" && current.authorization.value.cleanup !== null,
     );
     expect(refused.authorization).toMatchObject({ value: { cleanup: "cleared" } });
-    expect(registry.snapshot().hosts.find((host) => host.id === a.entry.id)?.token.state).toBe("none");
+    expect(registry.snapshot().hosts.find((host) => host.id === a.entry.id)?.credential.state).toBe("none");
 
-    const authenticated = sent.filter((request) => request.token !== null).length;
-    const probes = sent.filter((request) => request.path === "/api/host").length;
+    const authenticated = sent.filter((request) => request.credential !== null).length;
+    const probes = sent.filter((request) => request.path === "/api/host/identity").length;
     await delay(2_000);
-    expect(sent.filter((request) => request.token !== null).length).toBe(authenticated);
-    expect(sent.filter((request) => request.path === "/api/host").length).toBeGreaterThan(probes);
+    expect(sent.filter((request) => request.credential !== null).length).toBe(authenticated);
+    expect(sent.filter((request) => request.path === "/api/host/identity").length).toBeGreaterThan(probes);
   });
 
-  it("only ever read: every request the App sent was a GET", () => {
+  it("only ever read: every request supervision sent was a GET, or a challenge for the identity to sign", () => {
     expect(sent.length).toBeGreaterThan(20);
-    expect(sent.every((request) => request.method === "GET")).toBe(true);
+    expect(sent.every((request) => request.method === "GET" || request.path === "/api/host/challenge")).toBe(true);
   });
 });

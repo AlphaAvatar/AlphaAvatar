@@ -1,24 +1,27 @@
-/** Invitations as a Host makes them, read by the App: what it takes, and what it refuses. */
+/** Invitations v2 as a Host makes them, read by the App: what it takes, and what it refuses. */
 import { describe, expect, it } from "@jest/globals";
 
 import { InvitationError, expired, parseInvitation, pinForPeople } from "../../src/protocol";
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
-const HOST = "0123456789abcdef0123456789abcdef";
+const KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEL8zjCQW2sy7VAMHITQkupElJ8yEauPy5XI-vBAvrgcr18KW9qKiiFlUqdkbP_uutOpc6ZWIwNQqowW48D-H-LQ";
 
-function link(fields: Record<string, string>): string {
+function link(fields: [string, string][]): string {
   return `alphaavatar://pair?${new URLSearchParams(fields).toString()}`;
 }
 
-const VALID = {
-  v: "1",
-  url: "https://192.168.1.20:8091",
-  code: "ABCD-EFGH",
-  expires: "2026-12-01T00:10:00+00:00",
-  host: HOST,
-  fp: "69BA-954C-7F4A-9A6B",
-  spki: PIN,
-};
+const VALID: [string, string][] = [
+  ["v", "2"],
+  ["ik", KEY],
+  ["code", "ABCD-EFGH"],
+  ["expires", "2026-12-01T00:10:00+00:00"],
+  ["r", "https://192.168.1.20:8091"],
+  ["r", "https://mac.example:8443"],
+  ["spki", PIN],
+];
+
+const without = (name: string) => VALID.filter(([key]) => key !== name);
+const replaced = (name: string, value: string) => [...without(name), [name, value] as [string, string]];
 
 function problem(text: string): string {
   try {
@@ -31,30 +34,36 @@ function problem(text: string): string {
 }
 
 describe("an invitation", () => {
-  it("gives the address, the code and its end, the Host to expect and the key to pin", () => {
+  it("gives its routes, the code and its end, the identity key to check by, and the certificate key to pin", () => {
     expect(parseInvitation(`  ${link(VALID)}\n`)).toEqual({
       url: "https://192.168.1.20:8091",
+      routes: ["https://192.168.1.20:8091", "https://mac.example:8443"],
       code: "ABCD-EFGH",
       expiresAt: Date.parse("2026-12-01T00:10:00Z"),
-      hostId: HOST,
-      fingerprint: "69BA-954C-7F4A-9A6B",
+      identityKey: KEY,
       spki: PIN,
     });
-    const { spki: _, ...noPin } = VALID;
-    expect(parseInvitation(link({ ...noPin, url: "http://127.0.0.1:8091" })).spki).toBeNull();
+    const loopback = parseInvitation(link([...without("spki").filter(([key]) => key !== "r"), ["r", "http://127.0.0.1:8091"]]));
+    expect(loopback).toMatchObject({ url: "http://127.0.0.1:8091", spki: null });
   });
 
   it("is refused when it is not one, of another version, or holds what cannot be used", () => {
     expect(problem("https://evil.example/pair?code=1")).toBe("not_invitation");
-    expect(problem("alphaavatar://other?v=1")).toBe("not_invitation");
-    expect(problem(link({ ...VALID, v: "2" }))).toBe("unsupported");
-    expect(problem(link({ ...VALID, url: "http://192.168.1.20:8091" }))).toBe("invalid"); // Plain HTTP off loopback.
-    expect(problem(link({ ...VALID, url: "https://user:pw@host.example" }))).toBe("invalid");
-    expect(problem(link({ ...VALID, spki: "short" }))).toBe("invalid");
-    expect(problem(link({ ...VALID, host: "not-hex" }))).toBe("invalid");
-    expect(problem(link({ ...VALID, expires: "soon" }))).toBe("invalid");
-    const { code: _, ...noCode } = VALID;
-    expect(problem(link(noCode))).toBe("invalid");
+    expect(problem("alphaavatar://other?v=2")).toBe("not_invitation");
+    expect(problem(link(replaced("v", "1")))).toBe("unsupported"); // An earlier build's, with no identity key.
+    expect(problem(link([...without("r"), ["r", "http://192.168.1.20:8091"]]))).toBe("invalid"); // Plain HTTP off loopback.
+    expect(problem(link([...without("r"), ["r", "https://user:pw@host.example"]]))).toBe("invalid");
+    expect(problem(link(without("r")))).toBe("invalid");
+    expect(problem(link(replaced("spki", "short")))).toBe("invalid");
+    expect(problem(link(replaced("ik", "not a key")))).toBe("invalid");
+    expect(problem(link(without("ik")))).toBe("invalid");
+    expect(problem(link(replaced("expires", "soon")))).toBe("invalid");
+    expect(problem(link(without("code")))).toBe("invalid");
+  });
+
+  it("holds no credential: nothing in it outlives its code", () => {
+    const read = parseInvitation(link(VALID));
+    expect(Object.keys(read).sort()).toEqual(["code", "expiresAt", "identityKey", "routes", "spki", "url"]);
   });
 
   it("ends when its code does, and shows its key for people as hex in fours", () => {

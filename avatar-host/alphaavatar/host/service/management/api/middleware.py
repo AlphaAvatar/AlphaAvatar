@@ -130,7 +130,7 @@ def versioned(version: str, protocol: str) -> Middleware:
 
 def guarded(handler: Handler, action: Action, devices: DeviceLookup) -> Handler:
     """``handler``, for callers the policy allows ``action``: who calls, from the channel and
-    the bearer token, is the request's ``principal``."""
+    the bearer credential, is the request's ``principal``."""
 
     async def guard(request: web.Request) -> web.StreamResponse:
         authorization = request.headers.get("Authorization", "")

@@ -15,9 +15,7 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from ...components.pairing.enums import PairingCodeState, PairingRequestState
 from ...security.enums import Scope
@@ -41,21 +39,17 @@ class PairingCode(Answer):
 
 
 class IssuedCode(PairingCode):
-    """A new code, shown once, with what a device compares and the invitation that carries
-    it; null and ``invitation_problem`` when no address a device reaches is known."""
+    """A new code, shown once, with who the Host is and the invitation that carries it; null
+    and ``invitation_problem`` when no address a device reaches is known."""
 
     code: str
     url: str | None
+    host_id: str
     host_fingerprint: str
     tls_spki: str | None
     invitation: str | None
     invitation_url: str | None
     invitation_problem: str | None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _invitation_url(cls, data: Any) -> Any:
-        return {"invitation_url": None, **data} if isinstance(data, dict) else data
 
 
 class PairingRequest(Answer):
@@ -71,35 +65,23 @@ class PairingRequest(Answer):
     device_id: str | None
 
 
-class MadeRequest(PairingRequest):
-    """The request a device made, with the Host's fingerprint to compare beside it."""
-
-    host_fingerprint: str
-
-
-class RequestPairing(Body):
-    """Ask to pair with the current code (spaces and case do not matter); no scopes asks for
-    ``manage``."""
+class SubmitPairing(Body):
+    """Ask to pair with the current code (spaces and case do not matter), under the request ID
+    this device made, with the SHA-256 (hex) of the credential it made and keeps; no scopes
+    asks for ``manage``. The same again finds the same request."""
 
     code: str = Field(min_length=1)
     device_name: str = Field(min_length=1)
-    device_key: str = Field(min_length=1)
     scopes: list[Scope] = []
+    credential_sha256: str = Field(min_length=64, max_length=64)
 
 
 class PairingPoll(Answer):
-    """A request as its device sees it: the token once, on the first poll after approval,
-    null before and after."""
+    """A request as its device sees it: its state and, approved, its device's ID; no secret."""
 
     id: str
     state: PairingRequestState
     device_id: str | None
-    token: str | None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _token(cls, data: Any) -> Any:
-        return {"token": None, **data} if isinstance(data, dict) else data
 
 
 class PairingView(Answer):

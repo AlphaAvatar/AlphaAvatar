@@ -27,8 +27,8 @@ export function PairingEntry({
   const openInvitation = () => {
     try {
       const read = parseInvitation(invitation);
-      const { url, code: given, ...expected } = read;
-      start({ address: url, code: given, expected }, name, remember);
+      const { url, code: given, identityKey, spki, expiresAt } = read;
+      start({ address: url, code: given, expected: { identityKey, spki, expiresAt } }, name, remember);
     } catch (error) {
       if (!(error instanceof InvitationError)) throw error;
       setInvalid(error.problem === "not_invitation" ? "This is not a connection invitation" : error.message);

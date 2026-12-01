@@ -26,10 +26,14 @@ class PairingCodeState(StrEnum):
 
 
 class PairingRequestState(StrEnum):
-    """A device's request to pair, until someone with ``pair`` decides it or it lapses."""
+    """A device's request to pair. From ``pending``, the first of approval, rejection, its
+    device's withdrawal or its lapse decides it, for good; an approved request is
+    ``completed`` once its device confirms it holds its credential."""
 
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
     EXPIRED = "expired"
     INVALIDATED = "invalidated"
+    COMPLETED = "completed"

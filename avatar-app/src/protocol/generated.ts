@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "f161d5de0577020d";
+export const PROTOCOL = "414d85b06771dc70";
 export const SEMANTIC_REVISION = 1;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -16,6 +16,7 @@ export const scopeSchema = z.enum(["manage", "pair"]);
 export type Scope = z.infer<typeof scopeSchema>;
 
 export const deviceViewSchema = z.strictObject({
+  confirmed_at: z.string().nullable(),
   created_at: z.string(),
   fingerprint: z.string(),
   id: z.string(),
@@ -81,6 +82,23 @@ export const buildSchema = z.looseObject({
   release: z.string().nullable(),
 });
 export type Build = z.infer<typeof buildSchema>;
+
+export const challengeSchema = z.strictObject({
+  host_id: z.string(),
+  issued_at: z.string(),
+  nonce: z.string(),
+  origin: z.string().nullable(),
+  purpose: z.literal("alphaavatar.challenge"),
+  tls_spki: z.string().nullable(),
+  v: z.literal(1),
+});
+export type Challenge = z.infer<typeof challengeSchema>;
+
+export const challengeRequestSchema = z.strictObject({
+  nonce: z.string().min(22).max(128),
+  origin: z.string().min(1).max(512).nullable().optional(),
+});
+export type ChallengeRequest = z.infer<typeof challengeRequestSchema>;
 
 export const chooseDefaultSchema = z.strictObject({
   bundle: z.string().min(1),
@@ -193,21 +211,19 @@ export const helloSchema = z.looseObject({
 });
 export type Hello = z.infer<typeof helloSchema>;
 
-export const pairingAvailabilitySchema = z.strictObject({
-  active: z.boolean(),
-});
-export type PairingAvailability = z.infer<typeof pairingAvailabilitySchema>;
-
-export const hostIdentitySchema = z.strictObject({
-  fingerprint: z.string(),
+export const hostDocumentSchema = z.strictObject({
+  expires_at: z.string(),
   host_id: z.string(),
-  pairing: pairingAvailabilitySchema,
-  tls: z.boolean(),
-  tls_spki: z.string().nullable(),
-  url: z.string().nullable(),
+  identity_key: z.string(),
+  issued_at: z.string(),
+  protocol: z.string(),
+  routes: z.array(z.string()),
+  sequence: z.number().int(),
+  tls_spki: z.array(z.string()),
+  v: z.literal(1),
   version: z.string(),
 });
-export type HostIdentity = z.infer<typeof hostIdentitySchema>;
+export type HostDocument = z.infer<typeof hostDocumentSchema>;
 
 export const managementSchema = z.strictObject({
   bind: z.string(),
@@ -249,6 +265,11 @@ export const operationSummarySchema = z.strictObject({
 });
 export type OperationSummary = z.infer<typeof operationSummarySchema>;
 
+export const pairingAvailabilitySchema = z.strictObject({
+  active: z.boolean(),
+});
+export type PairingAvailability = z.infer<typeof pairingAvailabilitySchema>;
+
 export const hostStatusSchema = z.strictObject({
   avatar: avatarViewSchema,
   bound: z.boolean(),
@@ -256,6 +277,7 @@ export const hostStatusSchema = z.strictObject({
   fingerprint: z.string(),
   home: z.string(),
   host_id: z.string(),
+  identity_key: z.string(),
   management: managementSchema,
   operations: z.array(operationSummarySchema),
   pairing: pairingAvailabilitySchema,
@@ -278,6 +300,7 @@ export const issuedCodeSchema = z.strictObject({
   expires_at: z.string(),
   generation: z.string(),
   host_fingerprint: z.string(),
+  host_id: z.string(),
   invitation: z.string().nullable(),
   invitation_problem: z.string().nullable(),
   invitation_url: z.string().nullable(),
@@ -286,24 +309,6 @@ export const issuedCodeSchema = z.strictObject({
   url: z.string().nullable(),
 });
 export type IssuedCode = z.infer<typeof issuedCodeSchema>;
-
-export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "expired", "invalidated"]);
-export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
-
-export const madeRequestSchema = z.strictObject({
-  created_at: z.string(),
-  decided_at: z.string().nullable(),
-  device_id: z.string().nullable(),
-  device_name: z.string(),
-  expires_at: z.string(),
-  fingerprint: z.string(),
-  generation: z.string(),
-  host_fingerprint: z.string(),
-  id: z.string(),
-  scopes: z.array(scopeSchema),
-  state: pairingRequestStateSchema,
-});
-export type MadeRequest = z.infer<typeof madeRequestSchema>;
 
 export const newCodeSchema = z.strictObject({
   url: z.string().min(1).nullable().optional(),
@@ -356,11 +361,13 @@ export const pairingCodeSchema = z.strictObject({
 });
 export type PairingCode = z.infer<typeof pairingCodeSchema>;
 
+export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "withdrawn", "expired", "invalidated", "completed"]);
+export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
+
 export const pairingPollSchema = z.strictObject({
   device_id: z.string().nullable(),
   id: z.string(),
   state: pairingRequestStateSchema,
-  token: z.string().nullable(),
 });
 export type PairingPoll = z.infer<typeof pairingPollSchema>;
 
@@ -389,14 +396,6 @@ export const rejectedSchema = z.strictObject({
 });
 export type Rejected = z.infer<typeof rejectedSchema>;
 
-export const requestPairingSchema = z.strictObject({
-  code: z.string().min(1),
-  device_key: z.string().min(1),
-  device_name: z.string().min(1),
-  scopes: z.array(scopeSchema).optional(),
-});
-export type RequestPairing = z.infer<typeof requestPairingSchema>;
-
 export const runDoctorSchema = z.strictObject({
   authorize: z.boolean().optional(),
   metrics: z.boolean().optional(),
@@ -419,6 +418,18 @@ export const savedConfigSchema = z.strictObject({
 });
 export type SavedConfig = z.infer<typeof savedConfigSchema>;
 
+export const signedChallengeSchema = z.strictObject({
+  challenge: z.string(),
+  signature: z.string(),
+});
+export type SignedChallenge = z.infer<typeof signedChallengeSchema>;
+
+export const signedDocumentSchema = z.strictObject({
+  document: z.string(),
+  signature: z.string(),
+});
+export type SignedDocument = z.infer<typeof signedDocumentSchema>;
+
 export const stopAvatarSchema = z.strictObject({
   run: z.string().min(1).nullable().optional(),
 });
@@ -428,6 +439,14 @@ export const stoppingSchema = z.strictObject({
   stopping: z.boolean(),
 });
 export type Stopping = z.infer<typeof stoppingSchema>;
+
+export const submitPairingSchema = z.strictObject({
+  code: z.string().min(1),
+  credential_sha256: z.string().min(64).max(64),
+  device_name: z.string().min(1),
+  scopes: z.array(scopeSchema).optional(),
+});
+export type SubmitPairing = z.infer<typeof submitPairingSchema>;
 
 export const updateCredentialsSchema = z.strictObject({
   remove: z.array(z.string()).optional(),
@@ -467,7 +486,7 @@ export const ENDPOINTS = {
   },
   "host.identity": {
     "method": "GET",
-    "path": "/api/host",
+    "path": "/api/host/identity",
     "pathParams": [],
     "headers": [],
     "versioned": true,
@@ -476,6 +495,25 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "version_required",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "host.challenge": {
+    "method": "POST",
+    "path": "/api/host/challenge",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "anyone"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
       "version_required",
       "version_mismatch",
       "internal"
@@ -1067,25 +1105,39 @@ export const ENDPOINTS = {
     "idempotency": null,
     "cancellation": null
   },
-  "pairing.request": {
-    "method": "POST",
-    "path": "/api/pairing/requests",
-    "pathParams": [],
+  "pairing.submit": {
+    "method": "PUT",
+    "path": "/api/pairing/requests/{id}",
+    "pathParams": [
+      {
+        "name": "id",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
     "headers": [],
     "versioned": true,
     "access": {
       "requires": "anyone"
     },
-    "status": 201,
+    "status": 200,
     "errors": [
       "invalid_request",
       "version_required",
       "pairing_refused",
       "pairing_unavailable",
+      "request_conflict",
       "version_mismatch",
       "internal"
     ],
-    "idempotency": null,
+    "idempotency": {
+      "compares_body": true,
+      "key": "request_id",
+      "survives_restart": false
+    },
     "cancellation": null
   },
   "pairing.poll": {
@@ -1103,7 +1155,7 @@ export const ENDPOINTS = {
     ],
     "headers": [
       {
-        "name": "X-Device-Key",
+        "name": "Authorization",
         "required": true
       }
     ],
@@ -1116,6 +1168,41 @@ export const ENDPOINTS = {
       "invalid_request",
       "version_required",
       "not_found",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "pairing.withdraw": {
+    "method": "DELETE",
+    "path": "/api/pairing/requests/{id}",
+    "pathParams": [
+      {
+        "name": "id",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [
+      {
+        "name": "Authorization",
+        "required": true
+      }
+    ],
+    "versioned": true,
+    "access": {
+      "requires": "anyone"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "not_found",
+      "already_approved",
       "version_mismatch",
       "internal"
     ],
@@ -1186,6 +1273,48 @@ export const ENDPOINTS = {
     "idempotency": null,
     "cancellation": null
   },
+  "devices.confirm_self": {
+    "method": "POST",
+    "path": "/api/devices/self/confirm",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "device"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "not_found",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "devices.revoke_self": {
+    "method": "DELETE",
+    "path": "/api/devices/self",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "device"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "not_found",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
   "devices.list": {
     "method": "GET",
     "path": "/api/devices",
@@ -1244,7 +1373,8 @@ export type EndpointId = keyof typeof ENDPOINTS;
 /** What each endpoint answers. */
 export const ANSWERS = {
   "hello": helloSchema,
-  "host.identity": hostIdentitySchema,
+  "host.identity": signedDocumentSchema,
+  "host.challenge": signedChallengeSchema,
   "host.status": hostStatusSchema,
   "host.stop": stoppingSchema,
   "operations.list": operationListSchema,
@@ -1265,10 +1395,13 @@ export const ANSWERS = {
   "doctor.run": operationAnswerSchema,
   "pairing.new_code": issuedCodeSchema,
   "pairing.get": pairingViewSchema,
-  "pairing.request": madeRequestSchema,
+  "pairing.submit": pairingRequestSchema,
   "pairing.poll": pairingPollSchema,
+  "pairing.withdraw": pairingPollSchema,
   "pairing.approve": approvedSchema,
   "pairing.reject": rejectedSchema,
+  "devices.confirm_self": deviceAnswerSchema,
+  "devices.revoke_self": deviceAnswerSchema,
   "devices.list": deviceListSchema,
   "devices.revoke": deviceAnswerSchema,
 } as const satisfies Record<EndpointId, z.ZodType>;
@@ -1277,6 +1410,7 @@ export const ANSWERS = {
 export const BODIES = {
   "hello": null,
   "host.identity": null,
+  "host.challenge": challengeRequestSchema,
   "host.status": null,
   "host.stop": null,
   "operations.list": null,
@@ -1297,16 +1431,20 @@ export const BODIES = {
   "doctor.run": runDoctorSchema,
   "pairing.new_code": newCodeSchema,
   "pairing.get": null,
-  "pairing.request": requestPairingSchema,
+  "pairing.submit": submitPairingSchema,
   "pairing.poll": null,
+  "pairing.withdraw": null,
   "pairing.approve": null,
   "pairing.reject": null,
+  "devices.confirm_self": null,
+  "devices.revoke_self": null,
   "devices.list": null,
   "devices.revoke": null,
 } as const satisfies Record<EndpointId, z.ZodType | null>;
 
 /** The status each refusal code answers with. */
 export const ERRORS = {
+  already_approved: 409,
   avatar_changed: 409,
   avatar_not_running: 409,
   avatar_running: 409,
@@ -1326,6 +1464,7 @@ export const ERRORS = {
   pairing_decided: 409,
   pairing_refused: 403,
   pairing_unavailable: 409,
+  request_conflict: 409,
   revision_conflict: 409,
   unauthorized: 401,
   unreadable: 500,

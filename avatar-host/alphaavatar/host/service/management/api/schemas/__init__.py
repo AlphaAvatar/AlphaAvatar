@@ -32,7 +32,18 @@ from .doctor import DoctorCheck, DoctorChecks, RunDoctor
 from .endpoint import Endpoint, Header
 from .errors import ErrorEnvelope, Refusal, VersionMismatch, Versions
 from .hello import Build, Hello
-from .host import HostIdentity, HostStatus, Management, PairingAvailability, Stopping
+from .host import (
+    Challenge,
+    ChallengeRequest,
+    HostDocument,
+    HostIdentity,
+    HostStatus,
+    Management,
+    PairingAvailability,
+    SignedChallenge,
+    SignedDocument,
+    Stopping,
+)
 from .operations import (
     OperationAnswer,
     OperationError,
@@ -47,17 +58,22 @@ from .operations import (
 from .pairing import (
     Approved,
     IssuedCode,
-    MadeRequest,
     NewCode,
     PairingCode,
     PairingPoll,
     PairingRequest,
     PairingView,
     Rejected,
-    RequestPairing,
+    SubmitPairing,
 )
 
 __all__ = [
+    "SubmitPairing",
+    "SignedDocument",
+    "SignedChallenge",
+    "HostDocument",
+    "ChallengeRequest",
+    "Challenge",
     "Answer",
     "Approved",
     "AvatarFailure",
@@ -91,7 +107,6 @@ __all__ = [
     "HostIdentity",
     "HostStatus",
     "IssuedCode",
-    "MadeRequest",
     "Management",
     "NewCode",
     "OperationAnswer",
@@ -111,7 +126,6 @@ __all__ = [
     "Query",
     "Refusal",
     "Rejected",
-    "RequestPairing",
     "RunDoctor",
     "SaveConfig",
     "SavedConfig",

@@ -1,19 +1,26 @@
 /**
  * Supervision of the connection to the Host chosen in the registry: who answers at its address,
- * whether to trust it, whether to send it this device's token, and what it then says, checked
- * again and again for as long as the App is in use (plan §13.10, §13.14 step 4).
+ * whether to trust it, whether to send it this device's credential, and what it then says,
+ * checked again and again for as long as the App is in use (plan §13.10, §13.14 step 4).
  *
  * Every check runs in order and stops at the first thing that fails:
  *
  * 1. `GET /hello`, with nothing secret: is the address reachable, and is the Host's release
  *    version and protocol revision this App's. Another, or none readable, ends the check: the
- *    token is kept, never sent, and only `/hello` is asked again, at the waiting cadence.
- * 2. `GET /api/host`, never with a token: how its TLS is trusted, and over a trusted transport
- *    only, is it the recorded Host (`host_id`).
- * 3. Only then is the token read from the registry and sent: `GET /api/host/status` (the Host,
- *    its Avatar, its operations, when it started) and, when due, `GET /api/configs`, at once.
+ *    credential is kept, never sent, and only `/hello` is asked again, at the waiting cadence.
+ * 2. `GET /api/host/identity`, with nothing secret: the Host's document, signed by the
+ *    recorded identity key, valid now, no older than one seen, and over a pinned connection
+ *    listing the TLS key it presented (log §42.2). A certificate nothing vouches for is
+ *    observed (native only): a Host that changed its TLS key is followed when its identity
+ *    signs a document listing the new one; its address can change the same way. A newer
+ *    document's sequence and keys are recorded.
+ * 3. Only then is the credential read from the registry, and only a confirmed one is used:
+ *    a fresh challenge the identity signs, bound to this connection, then at once
+ *    `GET /api/host/status` (the Host, its Avatar, its operations, when it started) and, when
+ *    due, `GET /api/configs`.
  *
- * So every authenticated request follows, in the same check, checks without one.
+ * So every authenticated request follows, in the same check, a proof of the identity over the
+ * connection it goes on.
  *
  * Ownership. Supervising one Host is one generation: its `AbortController`, its one timer and
  * its one check in flight. Stopping, choosing another Host, a change of the Host's record and
@@ -23,31 +30,35 @@
  *
  * Cadence. Each 1 s while the Avatar or an operation is between states, each 5 s otherwise,
  * slowing to 30 s while nothing changes; after a failure, backoff from 1 s to 60 s with
- * jitter; each 60 s (identity only) while waiting for the user: an identity that changed, no
- * token, a token refused. Nothing runs in the background.
+ * jitter; each 60 s (identity only) while waiting for the user: an identity not shown, no
+ * credential, a credential refused. Nothing runs in the background.
  *
- * It only reads. It never sends a start, stop, save or any other change, so reconnecting never
- * replays one, and stopping supervision or switching Hosts stops nothing on a Host.
+ * It only reads, and records what the Host's identity signed. It never sends a start, stop,
+ * save or any other change, so reconnecting never replays one, and stopping supervision or
+ * switching Hosts stops nothing on a Host.
  */
 import type { AppActivity } from "../../platform/activity";
 import { systemClock, type Clock } from "../../platform/clock";
+import type { PlatformCrypto } from "../../platform/crypto";
 import type { HttpTransport } from "../../platform/http";
-import { type DeviceToken, HostError, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
-import { HostClient, type HelloProbe, type IdentityProbe, type Timeouts } from "../hosts/host-client";
-import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
+import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
+import { HostClient, type HelloProbe, type Timeouts } from "../hosts/host-client";
+import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
+import { IdentityError, observeIdentity, prove, verifyIdentity, type Verified } from "../hosts/verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
   NO_LINK,
   compatibilityOf,
+  changedIdentity,
   current,
   hostFacts,
-  identityOf,
   lastSeen,
   transitional,
   transportOf,
   unreadable,
   unverified,
+  verifiedIdentity,
   versionProblem,
   type AuthorizationValue,
   type CompatibilityValue,
@@ -91,6 +102,10 @@ export interface ConnectionSupervisorOptions {
   readonly registry: BorrowedRegistry;
   /** The Host transport, borrowed from the App's runtime; null where the platform has none. */
   readonly transport: HttpTransport | null;
+  /** The platform's cryptography: null where it has none, and then nothing is sent. */
+  readonly crypto: PlatformCrypto | null;
+  /** `bytes` random bytes, base64url: each challenge's nonce. */
+  readonly newKey: (bytes: number) => string;
   readonly clock?: Clock;
   readonly activity?: AppActivity;
   /** In [0, 1): spreads the retries of many Apps apart. */
@@ -102,17 +117,23 @@ export interface ConnectionSupervisorOptions {
 /** What of the chosen Host's record a connection depends on: when it changes, so does the
  * connection. */
 function targetKey(entry: HostEntry): string {
+  // Not the document's sequence: recording a newer one changes nothing of the connection.
   return JSON.stringify([
     entry.id,
     entry.address,
     entry.identity.state,
-    entry.identity.hostId,
-    entry.token.state,
-    entry.token.deviceId,
-    entry.token.credential,
+    entry.identity.identityKey,
+    entry.credential.state,
+    entry.credential.stage,
+    entry.credential.generation,
     entry.transport?.kind ?? null,
-    entry.transport?.spki ?? null,
+    entry.transport?.pins[0] ?? null,
   ]);
+}
+
+/** The key a connection to `entry` is pinned to: the first its record lists. */
+function pinOf(entry: HostEntry): string | null {
+  return entry.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null;
 }
 
 function authorization(
@@ -120,14 +141,14 @@ function authorization(
   entry: HostEntry,
   more: Partial<AuthorizationValue> = {},
 ): AuthorizationValue {
-  return { state, scopes: entry.token.scopes, because: null, cleanup: null, storage: null, ...more };
+  return { state, scopes: entry.credential.scopes, because: null, cleanup: null, storage: null, ...more };
 }
 
-/** Authorization when the token is not sent `because` of what the check found. */
+/** Authorization when the credential is not sent `because` of what the check found. */
 function notSent(entry: HostEntry, because: AuthorizationValue["because"]): AuthorizationValue {
-  return entry.token.state === "none"
-    ? authorization("unpaired", entry)
-    : authorization("withheld", entry, { because });
+  if (entry.credential.state === "none") return authorization("unpaired", entry);
+  if (entry.credential.state === "pairing") return authorization("pairing", entry);
+  return authorization("withheld", entry, { because });
 }
 
 function reachable(now: number, failures: number): Link {
@@ -143,7 +164,7 @@ function reachable(now: number, failures: number): Link {
 }
 
 /** What a failed authenticated read says, most telling first: a version refused before the
- * token was even looked at, a refused token, a missing scope, an answer not this protocol's,
+ * credential was even looked at, a refused credential, a missing scope, an answer not this protocol's,
  * then no answer. */
 function rank(error: unknown): number {
   const kind = error instanceof HostError ? error.kind : null;
@@ -153,14 +174,17 @@ function rank(error: unknown): number {
   return kind !== null && NOT_THIS_PROTOCOL.has(kind) ? 3 : 4;
 }
 
+/** A credential the Host refused, by the pairing request it was made for. */
 interface Rejection {
-  readonly token: DeviceToken;
+  readonly requestId: string;
   cleanup: AuthorizationValue["cleanup"];
 }
 
 export class ConnectionSupervisor {
   readonly #registry: BorrowedRegistry;
   readonly #transport: HttpTransport | null;
+  readonly #crypto: PlatformCrypto | null;
+  readonly #newKey: (bytes: number) => string;
   readonly #clock: Clock;
   readonly #activity: AppActivity;
   readonly #random: () => number;
@@ -193,7 +217,7 @@ export class ConnectionSupervisor {
   // first answer alone, so a Host whose reads keep failing is asked less and less often.
   #failures = 0;
 
-  // Per Host, beyond a generation: when it last started, a token it refused, and an answer
+  // Per Host, beyond a generation: when it last started, a credential it refused, and an answer
   // to an authenticated read that was not this protocol's, until that read is answered as it.
   readonly #starts = new Map<string, { readonly hostId: string; readonly startedAt: string }>();
   readonly #rejected = new Map<string, Rejection>();
@@ -202,6 +226,8 @@ export class ConnectionSupervisor {
   constructor(options: ConnectionSupervisorOptions) {
     this.#registry = options.registry;
     this.#transport = options.transport;
+    this.#crypto = options.crypto;
+    this.#newKey = options.newKey;
     this.#clock = options.clock ?? systemClock;
     this.#activity = options.activity ?? ALWAYS_ACTIVE;
     this.#random = options.random ?? Math.random;
@@ -353,7 +379,7 @@ export class ConnectionSupervisor {
       this.#failures = 0;
       this.#update({ ...EMPTY_VIEW, supervision: "paused", entryId: entry.id, address: entry.address });
     } else if (changed) {
-      // The same Host, its record changed (an address, an identity, a token): what was seen
+      // The same Host, its record changed (an address, an identity, a credential): what was seen
       // was seen under the old one.
       this.#end();
       this.#update({
@@ -376,7 +402,7 @@ export class ConnectionSupervisor {
 
   // Checks
 
-  /** An authenticated read answered as this protocol never answers: the token is not sent to
+  /** An authenticated read answered as this protocol never answers: the credential is not sent to
    * it again until a check (asked for, or a new generation's) finds it answered as it. */
   #incompatibleAt(entry: HostEntry, value: CompatibilityValue, now: number): number {
     const found = current(value, now);
@@ -390,7 +416,7 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
-  /** The Host's version is not this App's, or cannot be read: the token is kept and not sent,
+  /** The Host's version is not this App's, or cannot be read: the credential is kept and not sent,
    * and only `/hello` is asked again, so that an upgraded Host is found by itself. */
   #versions(entry: HostEntry, value: CompatibilityValue, now: number): number {
     this.#update({
@@ -408,7 +434,7 @@ export class ConnectionSupervisor {
     const kind = error instanceof HostError ? error.kind : "unreachable";
 
     // No version readable, or another (a Host changed since its /hello: refused before anything
-    // ran, the token unread).
+    // ran, the credential unread).
     const versions = versionProblem(error);
     if (versions !== null) return this.#versions(entry, versions, now);
     if (during !== "hello" && NOT_THIS_PROTOCOL.has(kind)) {
@@ -425,15 +451,15 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
     if (kind === "untrusted") {
-      // The address answers with a certificate neither the system trusts nor the one confirmed
-      // (its key changed, say): nothing it says is evidence, and nothing is sent until the user
-      // confirms the new key. Not a failure to retry.
+      // The address answers with a certificate neither the system trusts nor one the Host's
+      // identity lists, as far as this platform can see: nothing it says is evidence, and
+      // nothing is sent. Not a failure to retry.
       const shown = (error as HostError).detail.spki ?? null;
       this.#update({
         ...this.#staled(),
         link: { ...reachable(now, this.#failures), detail: null },
         transport: current({ state: "untrusted", key: shown, hostCertificate: null }, now),
-        identity: current(unverified(entry), now),
+        identity: current(unverified(entry, "transport"), now),
         authorization: current(notSent(entry, "transport"), now),
       });
       return this.#timing.waiting;
@@ -459,20 +485,20 @@ export class ConnectionSupervisor {
     return this.#backoff(failures);
   }
 
-  /** Remove the token the Host refused, and only that one; say what removing it did. */
-  async #clear(entryId: string, token: DeviceToken): Promise<void> {
+  /** Remove the credential the Host refused, and only that one; say what removing it did. */
+  async #clear(entryId: string, requestId: string): Promise<void> {
     let cleanup: AuthorizationValue["cleanup"];
     try {
-      const after = await this.#registry.clearToken(entryId, token);
-      cleanup = after.token.state === "none" ? "cleared" : "superseded";
+      const after = await this.#registry.clearCredential(entryId, requestId);
+      cleanup = after.credential.state === "none" ? "cleared" : "superseded";
     } catch (error) {
       cleanup = error instanceof HostRegistryError ? (error.outcome ?? "unchanged") : "unknown";
     }
 
     const rejected = this.#rejected.get(entryId);
-    if (rejected?.token !== token) return;
+    if (rejected?.requestId !== requestId) return;
     if (cleanup === "superseded") {
-      // Another token was stored meanwhile, which began a new generation that reads with it.
+      // Another credential was kept meanwhile, which began a new generation that reads with it.
       this.#rejected.delete(entryId);
       return;
     }
@@ -484,31 +510,46 @@ export class ConnectionSupervisor {
     }
   }
 
-  /** A 401: the token is refused. No authenticated request follows it with that token. */
-  #unauthorized(entry: HostEntry, token: DeviceToken): number {
+  /** A 401: the credential is refused (the device was revoked on the Host). No authenticated
+   * request follows it with that credential, and it is removed. */
+  #unauthorized(entry: HostEntry, requestId: string): number {
     this.#reads = false;
-    this.#rejected.set(entry.id, { token, cleanup: null });
+    this.#rejected.set(entry.id, { requestId, cleanup: null });
     this.#update({
       ...this.#staled(),
       authorization: current(authorization("rejected", entry), this.#clock.now()),
     });
-    void this.#clear(entry.id, token);
+    void this.#clear(entry.id, requestId);
+    return this.#timing.waiting;
+  }
+
+  /** What answered did not show the recorded identity: nothing is sent to it. */
+  #identityFailed(entry: HostEntry, error: unknown, observedHostId: string | null = null): number | null {
+    if (!(error instanceof IdentityError)) return this.#failed(entry, error, "identity");
+    const now = this.#clock.now();
+    const identity = error.problem === "identity" ? changedIdentity(entry, observedHostId) : unverified(entry, error.problem);
+    this.#update({
+      ...this.#staled(),
+      link: reachable(now, this.#failures),
+      identity: current(identity, now),
+      authorization: current(notSent(entry, "identity"), now),
+    });
     return this.#timing.waiting;
   }
 
   /**
    * The authenticated reads that failed, at once: the most telling decides. A 426 (the version
-   * refused before the token was looked at) first; a 401 from either stops the token whatever
+   * refused before the credential was looked at) first; a 401 from either stops it whatever
    * the other did (a timeout, say); a 403 next; then an answer not this protocol's; then none.
    */
   #refused(
     failed: readonly { readonly error: unknown; readonly during: "status" | "configs" }[],
     entry: HostEntry,
-    token: DeviceToken,
+    held: HeldCredential,
   ): number | null {
     const { error, during } = [...failed].sort((a, b) => rank(a.error) - rank(b.error))[0]!;
     const kind = error instanceof HostError ? error.kind : null;
-    if (kind === "unauthorized") return this.#unauthorized(entry, token);
+    if (kind === "unauthorized") return this.#unauthorized(entry, held.requestId);
     if (kind === "forbidden") {
       this.#reads = false;
       this.#update({
@@ -530,10 +571,10 @@ export class ConnectionSupervisor {
   ): number {
     const view = this.#view;
     if (status.host_id !== entry.identity.hostId) {
-      // Another Host answers here since the probe: nothing more is sent to it.
+      // Not the Host whose identity signed the challenge: nothing more is sent to it.
       this.#update({
         ...this.#staled(),
-        identity: current(identityOf(entry, status), now),
+        identity: current(changedIdentity(entry, status.host_id), now),
         authorization: current(notSent(entry, "identity"), now),
       });
       return this.#timing.waiting;
@@ -589,83 +630,145 @@ export class ConnectionSupervisor {
     return this.#stableDelay;
   }
 
+  /**
+   * Record what the verified document says that the record does not: a newer sequence, the
+   * TLS keys it lists, how this connection is trusted. Recording another first pin changes the
+   * connection, which begins a new generation; a failure to record changes nothing here.
+   */
+  async #record(entry: HostEntry, verified: Verified, kind: "system" | "pinned" | "loopback"): Promise<void> {
+    const { document, spki } = verified;
+    const pins = kind === "pinned" && spki !== null ? [spki, ...document.tls_spki.filter((pin) => pin !== spki)] : [];
+    const same =
+      entry.identity.sequence === document.sequence &&
+      entry.transport?.kind === kind &&
+      JSON.stringify(entry.transport.pins) === JSON.stringify(pins);
+    if (same || entry.identity.fingerprint === null) return;
+    try {
+      await this.#registry.confirmIdentity({
+        address: entry.address,
+        record: entry.id,
+        identity: {
+          hostId: document.host_id,
+          identityKey: document.identity_key,
+          fingerprint: entry.identity.fingerprint,
+          sequence: document.sequence,
+        },
+        trust: { kind, pins },
+      });
+    } catch {
+      // Kept as it was: the next check records it again.
+    }
+  }
+
   /** One check; the delay until the next, or null for none. */
   async #check(entry: HostEntry, generation: number, signal: AbortSignal): Promise<number | null> {
     const fresh = () => generation === this.#generation;
-    if (this.#transport === null) {
+    if (this.#transport === null || this.#crypto === null) {
       this.#update({ link: { ...NO_LINK, state: "unsupported", checkedAt: this.#clock.now() } });
       return null;
     }
-    // The pin the user confirmed for this Host's own certificate, if it has one.
-    const pin = entry.transport?.kind === "pinned" ? entry.transport.spki : null;
+    const crypto = this.#crypto;
     const client = new HostClient({
       baseUrl: entry.address,
       transport: this.#transport,
       timeouts: this.#timeouts,
-      pin,
+      pin: pinOf(entry),
     });
 
+    // A certificate nothing vouches for (another key than the one pinned, say) is observed
+    // (native), for a Host whose identity is known: what it says counts only once signed.
+    const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
+    const observable = (error: unknown) =>
+      error instanceof HostError && error.kind === "untrusted" && expected.identityKey !== null && this.#transport?.observe !== undefined;
+
     // 1. The Host's version, asked with nothing secret: this App's, or nothing more is sent.
-    let hello: HelloProbe;
+    let hello: HelloProbe | null = null;
     try {
       hello = await client.hello({ signal });
     } catch (error) {
-      return fresh() ? this.#failed(entry, error, "hello") : null;
+      if (!observable(error)) return fresh() ? this.#failed(entry, error, "hello") : null;
     }
     if (!fresh()) return null;
     let now = this.#clock.now();
-    const versions = versionsOf(hello.hello);
-    const compatibility = compatibilityOf(versions);
-    if (compatibility.state !== "compatible") return this.#versions(entry, compatibility, now);
-    this.#update({ link: reachable(now, this.#failures) });
+    // Observed, the version is the one the identity's document signs (an `/api/` request of
+    // another version is refused before anything else).
+    let versions = hello === null ? null : versionsOf(hello.hello);
+    if (versions !== null) {
+      const found = compatibilityOf(versions);
+      if (found.state !== "compatible") return this.#versions(entry, found, now);
+      this.#update({ link: reachable(now, this.#failures) });
+    }
 
-    // 2. Who answers, asked without a token.
-    let probe: IdentityProbe;
+    // 2. Who answers: the document its identity signed, asked with nothing secret.
+    let verified: Verified;
+    let observed = false;
     try {
-      probe = await client.probe({ signal });
+      try {
+        if (hello === null) throw new HostError("untrusted", "Observed from the start");
+        verified = await verifyIdentity(client, expected, crypto, this.#clock.now(), { signal });
+      } catch (error) {
+        if (!observable(error) || !fresh()) throw error;
+        verified = await observeIdentity(client, expected, crypto, this.#clock.now(), { signal });
+        observed = true;
+      }
     } catch (error) {
-      return fresh() ? this.#failed(entry, error, "identity") : null;
+      return fresh() ? this.#identityFailed(entry, error) : null;
     }
     if (!fresh()) return null;
     now = this.#clock.now();
+    versions ??= { version: verified.document.version, protocol: verified.document.protocol };
+    const compatibility = compatibilityOf(versions);
+    if (compatibility.state !== "compatible") return this.#versions(entry, compatibility, now);
 
     // Over what. An answer over an untrusted transport is no evidence of who answered.
-    const trust = transportOf(entry.address, probe, probe.identity.tls_spki);
+    const { document } = verified;
+    const trust = observed
+      ? { state: "pinned" as const, key: verified.spki, hostCertificate: true }
+      : transportOf(entry.address, verified, document.tls_spki[0] ?? null);
     if (trust.state === "untrusted") {
       this.#update({
         ...this.#staled(),
         transport: current(trust, now),
-        identity: current(unverified(entry), now),
+        identity: current(unverified(entry, "transport"), now),
         authorization: current(notSent(entry, "transport"), now),
       });
       return this.#timing.waiting;
     }
 
-    // Who: the recorded Host. An authenticated read found not this protocol's stays so until
-    // that read is answered as this protocol's: the public answers say nothing about it.
-    const identity = identityOf(entry, probe.identity);
+    // Who: the recorded identity (or, not paired, the one that answered, shown only). An
+    // authenticated read found not this protocol's stays so until that read is answered as
+    // this protocol's: the public answers say nothing about it.
+    const fingerprint = entry.identity.state === "confirmed" ? entry.identity.fingerprint : await fingerprintOf(document.identity_key, crypto);
+    if (!fresh()) return null;
+    const identity = verifiedIdentity(entry, document.host_id, fingerprint);
     const known = this.#incompatible.get(entry.id);
     const checked = {
       transport: current(trust, now),
       identity: current(identity, now),
       compatibility: known !== undefined ? lastSeen(known) : current(compatibility, now),
     };
-    if (identity.state !== "matches") {
-      const withheld = current(notSent(entry, "identity"), now);
-      this.#update({ ...this.#staled(), ...checked, authorization: withheld });
+    if (identity.state !== "verified") {
+      this.#update({ ...this.#staled(), ...checked, authorization: current(notSent(entry, "identity"), now) });
       return this.#timing.waiting;
     }
     this.#update(checked);
+    const kind = trust.state === "pinned" ? "pinned" : trust.state === "system_trusted" ? "system" : "loopback";
+    await this.#record(entry, verified, kind);
+    if (!fresh()) return null;
 
-    // 3. Its token, read only now. A refused one is never sent again; none is not "refused".
-    // Reads given up (a 401, a 403, an answer not this protocol's) wait for a refresh or a new
-    // generation.
+    // 3. Its credential, read only now, and used only once confirmed. A refused one is never
+    // sent again; none is not "refused". Reads given up (a 401, a 403, an answer not this
+    // protocol's) wait for a refresh or a new generation.
     if (!this.#reads) return this.#timing.waiting;
-    let token: DeviceToken | null;
+    let held: HeldCredential | null;
     try {
-      token = await this.#registry.token(entry.id);
+      held = await this.#registry.credential(entry.id);
     } catch (error) {
       if (!fresh()) return null;
+      if (error instanceof HostRegistryError && error.kind === "identity_changed") {
+        this.#update({ ...this.#staled(), ...checked, authorization: current(notSent(entry, "identity"), now) });
+        return this.#timing.waiting;
+      }
       const storage = (error instanceof HostRegistryError && error.storage) || "read_failed";
       this.#update({
         ...this.#staled(),
@@ -676,23 +779,31 @@ export class ConnectionSupervisor {
     }
     if (!fresh()) return null;
     const rejected = this.#rejected.get(entry.id);
-    if (token !== null && rejected !== undefined && rejected.token.reveal() !== token.reveal()) {
+    if (held !== null && rejected !== undefined && rejected.requestId !== held.requestId) {
       this.#rejected.delete(entry.id);
     }
     const refused = this.#rejected.get(entry.id);
-    if (token === null || refused !== undefined) {
+    if (held === null || held.stage !== "confirmed" || refused !== undefined) {
       const value =
         refused !== undefined
           ? authorization("rejected", entry, { cleanup: refused.cleanup })
-          : entry.token.state === "withheld"
-            ? notSent(entry, "identity")
+          : held !== null
+            ? authorization("pairing", entry)
             : authorization("unpaired", entry);
       this.#update({ ...this.#staled(), ...checked, authorization: current(value, now) });
       return this.#timing.waiting;
     }
 
+    // The identity, proved over this very connection right before the credential goes on it.
+    try {
+      await prove(client, held, crypto, this.#newKey(32), { signal });
+    } catch (error) {
+      return fresh() ? this.#identityFailed(entry, error, document.host_id) : null;
+    }
+    if (!fresh()) return null;
+
     // What it says: the status, and the configurations when due, read at once.
-    const authorized = client.withToken(token);
+    const authorized = client.withCredential(held.credential);
     const due =
       this.#configsDue ||
       this.#configsAt === null ||
@@ -708,7 +819,7 @@ export class ConnectionSupervisor {
       ...(configs.status === "rejected" ? [{ error: configs.reason, during: "configs" as const }] : []),
     ];
     if (status.status === "rejected" || configs.status === "rejected") {
-      return this.#refused(failed, entry, token);
+      return this.#refused(failed, entry, held);
     }
     return this.#read(entry, versions, status.value, configs.value, now);
   }

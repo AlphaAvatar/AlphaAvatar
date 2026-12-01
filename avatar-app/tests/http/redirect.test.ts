@@ -1,17 +1,16 @@
 /**
  * A Host address that answers with a redirect: nothing the request carries for the chosen Host
- * (its device key, pairing code, token or body) may reach the address it redirects to. The
- * transport refuses to follow, before anything is sent there.
+ * (its pairing code, credential, credential's hash or body) may reach the address it redirects
+ * to. The transport refuses to follow, before anything is sent there.
  */
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { DeviceCredential, HostError } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 import { serve, type Running } from "./support";
 
-const KEY = "redirect-test-device-key-0123456789";
-const TOKEN = "redirect-test-device-token-0123456789";
+const CREDENTIAL = "redirect-test-device-credential-0123456789";
 const CODE = "ABCD-EFGH";
 
 async function failure(call: Promise<unknown>): Promise<HostError> {
@@ -44,8 +43,8 @@ describe.each([301, 302, 303, 307, 308])("an address answering HTTP %i to anothe
     await elsewhere.close();
   });
 
-  it("never sends a pairing poll's device key there", async () => {
-    const error = await failure(client.pollPairing("r1", new DeviceKey(KEY)));
+  it("never sends a pairing poll's credential there", async () => {
+    const error = await failure(client.withCredential(new DeviceCredential(CREDENTIAL)).pollPairing("AAAAAAAAAAAAAAAAAAAAAA"));
 
     expect(elsewhere.received).toEqual([]);
     expect(redirecting.received).toHaveLength(1);
@@ -53,12 +52,12 @@ describe.each([301, 302, 303, 307, 308])("an address answering HTTP %i to anothe
     expect(error.transport).toBe(true);
   });
 
-  it("never sends a pairing request's code and device key there", async () => {
+  it("never sends a pairing request's code and credential hash there", async () => {
     const error = await failure(
-      client.requestPairing({
+      client.submitPairing("AAAAAAAAAAAAAAAAAAAAAA", {
         code: CODE,
         deviceName: "Redirect test",
-        deviceKey: new DeviceKey(KEY),
+        credentialSha256: "a".repeat(64),
         scopes: ["manage"],
       }),
     );
@@ -67,15 +66,15 @@ describe.each([301, 302, 303, 307, 308])("an address answering HTTP %i to anothe
     expect(error.kind).toBe("redirected");
   });
 
-  it("never sends a device token there", async () => {
-    const error = await failure(client.withToken(new DeviceToken(TOKEN)).status());
+  it("never sends a device credential there", async () => {
+    const error = await failure(client.withCredential(new DeviceCredential(CREDENTIAL)).status());
 
     expect(elsewhere.received).toEqual([]);
     expect(error.kind).toBe("redirected");
   });
 
   it("says where the address redirects to, without any path or query", async () => {
-    const error = await failure(client.probe());
+    const error = await failure(client.identity());
 
     expect(error.message).toContain(elsewhere.url);
     expect(error.message).not.toContain("/api/host");
@@ -87,8 +86,8 @@ describe("an address redirecting within itself", () => {
 
   beforeEach(async () => {
     redirecting = await serve((request, response) => {
-      if (request.url === "/api/host") {
-        response.writeHead(308, { Location: "/moved/api/host" }).end();
+      if (request.url === "/api/host/identity") {
+        response.writeHead(308, { Location: "/moved/api/host/identity" }).end();
       } else {
         response.writeHead(200, { "Content-Type": "application/json" }).end("{}");
       }
@@ -101,10 +100,10 @@ describe("an address redirecting within itself", () => {
 
   it("is not followed either: the App asks for the address that answers", async () => {
     const client = new HostClient({ baseUrl: redirecting.url, transport: fetchTransport() });
-    const error = await failure(client.probe());
+    const error = await failure(client.identity());
 
     expect(error.kind).toBe("redirected");
-    expect(redirecting.received.map((request) => request.url)).toEqual(["/api/host"]);
+    expect(redirecting.received.map((request) => request.url)).toEqual(["/api/host/identity"]);
   });
 });
 
@@ -125,7 +124,7 @@ describe("what a redirect's error says", () => {
   async function said(given: string | undefined): Promise<string> {
     location = given;
     const client = new HostClient({ baseUrl: redirecting.url, transport: fetchTransport() });
-    const error = await failure(client.probe());
+    const error = await failure(client.identity());
     expect(error.kind).toBe("redirected");
     return error.message;
   }

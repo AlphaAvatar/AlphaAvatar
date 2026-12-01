@@ -2,9 +2,9 @@
  * The version check against real Hosts on this machine: one of this checkout, one announcing an
  * older release, and one of this release built from other sources (its version or protocol
  * patched before it starts: tests/integration/support/host.ts). Nothing but /hello reaches a
- * Host of another version: no pairing code, no device key, no request kept on it.
+ * Host of another version: no pairing code, no credential, no request kept on it.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
@@ -23,6 +23,7 @@ import {
 import { HostClient } from "../../src/services/hosts/host-client";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingTarget } from "../../src/services/pairing/pairing";
+import { testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type OtherBuild, type RunningHost } from "./support/host";
 
@@ -36,8 +37,8 @@ function recording(): { transport: HttpTransport; sent: HttpRequest[] } {
 async function invitation(host: RunningHost): Promise<PairingTarget> {
   const made = await host.local("POST", "/api/pairing/codes");
   expect(made.status).toBe(201);
-  const { url, code, ...expected } = parseInvitation((made.json as { invitation: string }).invitation);
-  return { address: url, code, expected, deviceName: "Integration test", persistence: "session" };
+  const { url, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
+  return { address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "session" };
 }
 
 describe("a Host of this checkout", () => {
@@ -62,7 +63,7 @@ describe("a Host of this checkout", () => {
 
   it("refuses a request without its version (400) or of another protocol (426), saying both", async () => {
     const transport = fetchTransport();
-    const url = `${host.url}/api/host`;
+    const url = `${host.url}/api/host/identity`;
     const other = await transport.send({ method: "GET", url, headers: { [VERSION_HEADER]: RELEASE_VERSION, [PROTOCOL_HEADER]: "0".repeat(16) }, timeoutMs: 5_000 });
     const error = refusal(other.status, other.text);
     expect(error.kind).toBe("version_mismatch");
@@ -105,7 +106,8 @@ describe.each(others)("a Host of %s", (_, other, reason) => {
     const pairing = new PairingService({
       registry,
       transport,
-      newKey: () => createHash("sha256").update(`synthetic-${reason}`).digest("base64url"),
+      crypto: testCrypto,
+      newKey: (bytes) => randomBytes(bytes).toString("base64url"),
       sha256: async (text) => createHash("sha256").update(text).digest("hex"),
     });
     try {

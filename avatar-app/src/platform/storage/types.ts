@@ -1,6 +1,6 @@
 /**
  * The App's two storage boundaries. Ordinary records (a Host's name, address, confirmed
- * identity, trust) and secrets (a device token, a pairing device key) never share one: a
+ * identity, trust) and secrets (a device's credential, with its pairing request) never share one: a
  * secret is written only through a `SecretStore`, never in plain text to anything else.
  *
  * Each platform supplies both; nothing above this layer calls a platform's storage API.

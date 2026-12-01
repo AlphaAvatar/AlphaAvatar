@@ -1,11 +1,10 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/98b627704f3e1eae",
+  "path": "/api/pairing/requests/Ow4cf_XpjuH-cRVv-vvPoA",
   "status": 200,
   "body": {
-    "id": "98b627704f3e1eae",
+    "id": "Ow4cf_XpjuH-cRVv-vvPoA",
     "state": "approved",
-    "device_id": "8ef5c5d6465632d0",
-    "token": "fixture-device-token-not-a-real-one-000000"
+    "device_id": "f33cb344487cd561"
   }
 }

@@ -2,10 +2,20 @@ import Foundation
 import Security
 import os
 
-/// How a certificate was trusted: by the system, or by the confirmed pin; and its own pin.
+/// How a certificate was trusted: by the system, by the pin, or only observed; and its own pin.
 private struct Trust {
   let kind: String
   let spki: String?
+}
+
+/// How a session judges the certificates its connections show: one policy per session, never two.
+private enum Policy: Equatable {
+  /// Only a certificate with this key, whoever vouches for it.
+  case pinned(String)
+  /// What the system trusts: chain and host name.
+  case system
+  /// Any, only to read its key: an observing exchange's, over which nothing secret is sent.
+  case observing
 }
 
 /// What one exchange learned while it ran: how it ended early, how its certificate was
@@ -49,12 +59,12 @@ private func leafPin(_ trust: SecTrust) -> String? {
   return SubjectPublicKeyInfo.pin(certificate: SecCertificateCopyData(leaf) as Data)
 }
 
-/// One URLSession for one address and one pin. A connection is reused, and its certificate is
-/// judged when the connection is made, not for each request on it: every connection of this
-/// session is judged by its one pin, and the session keeps how it last trusted one. Its mutable
-/// state is read and written under its lock only, hence `@unchecked Sendable`.
+/// One URLSession for one address and one policy. A connection is reused, and its certificate
+/// is judged when the connection is made, not for each request on it: every connection of this
+/// session is judged by its one policy, and the session keeps how it last trusted one. Its
+/// mutable state is read and written under its lock only, hence `@unchecked Sendable`.
 private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-  let pin: String?
+  let policy: Policy
 
   private let lock = NSLock()
   private var exchanges: [Int: Exchange] = [:]
@@ -71,8 +81,8 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
   }()
 
-  init(pin: String?) {
-    self.pin = pin
+  init(policy: Policy) {
+    self.policy = policy
     super.init()
   }
 
@@ -103,16 +113,20 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     let exchange = lock.withLock { exchanges[task.taskIdentifier] }
     let spki = leafPin(trust)
 
-    // One policy per session, never both. With a pin, the key must be the pinned one, whatever
-    // the system thinks of the certificate: a certificate an authority vouches for, with another
-    // key, is refused (the same key renewed, or now vouched for, is accepted). Without a pin,
-    // the system's trust: chain and host name. Either way this happens in the handshake, before
-    // the request (its token, code, key or body) is sent.
+    // One policy per session. With a pin, the key must be the pinned one, whatever the system
+    // thinks of the certificate: a certificate an authority vouches for, with another key, is
+    // refused (the same key renewed, or now vouched for, is accepted). Without a pin, the
+    // system's trust: chain and host name. Either way this happens in the handshake, before the
+    // request (its credential, code or body) is sent. Observing accepts any certificate, only
+    // to report its key: what answers counts once the Host's identity signed it as its own.
     var trusted: Trust?
-    if let pin {
+    switch policy {
+    case .pinned(let pin):
       if let spki, spki == pin { trusted = Trust(kind: "pinned", spki: spki) }
-    } else if SecTrustEvaluateWithError(trust, nil) {
-      trusted = Trust(kind: "system", spki: spki)
+    case .system:
+      if SecTrustEvaluateWithError(trust, nil) { trusted = Trust(kind: "system", spki: spki) }
+    case .observing:
+      trusted = Trust(kind: "observed", spki: spki)
     }
     guard let trusted else {
       exchange?.refuse(spki)
@@ -124,8 +138,8 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     completionHandler(.useCredential, URLCredential(trust: trust))
   }
 
-  // Never followed: the redirect is the answer, and is refused as such, so the request's token,
-  // pairing code, device key or body never reaches the address it points to.
+  // Never followed: the redirect is the answer, and is refused as such, so the request's
+  // credential, pairing code or body never reaches the address it points to.
   func urlSession(
     _ session: URLSession,
     task: URLSessionTask,
@@ -206,7 +220,7 @@ final class PinningTransport: @unchecked Sendable {
     if let refused = exchange.refusedPin {
       return .failed(
         "untrusted",
-        "The certificate is neither one the system trusts nor the one confirmed for this Host",
+        "The certificate is neither one the system trusts nor the one pinned for this Host",
         spki: refused)
     }
     if let error {
@@ -306,13 +320,14 @@ final class PinningTransport: @unchecked Sendable {
       let admission = lock.withLock { () -> Admission in
         guard let owner = owners[ownerId] else { return .unknownOwner }
         if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
+        let policy = request.pin.map(Policy.pinned) ?? .system
         let trusting: TrustingSession
-        if let kept = owner.sessions[origin], kept.pin == request.pin {
+        if let kept = owner.sessions[origin], kept.policy == policy {
           trusting = kept
         } else {
           // Connections the old session made were judged by its pin: it ends with its tasks.
           owner.sessions[origin]?.session.finishTasksAndInvalidate()
-          trusting = TrustingSession(pin: request.pin)
+          trusting = TrustingSession(policy: policy)
           owner.sessions[origin] = trusting
         }
         let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
@@ -333,6 +348,66 @@ final class PinningTransport: @unchecked Sendable {
       case .unknownOwner:
         continuation.resume(returning: .failed("aborted", "The transport was closed"))
       case .cancelledEarly:
+        continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
+      case .running(let task):
+        exchange.start(deadline: request.timeoutMs) { task.cancel() }
+        task.resume()
+      }
+    }
+  }
+
+  /// The two paths an observing exchange may ask: a Host's bootstrap and its signed identity.
+  private static let observedPaths: Set<String> = ["/hello", "/api/host/identity"]
+
+  /// An observing exchange of `owner`, named `id`: a GET of one of the two paths a Host is
+  /// identified by, with no header but the two version headers, no body, no cookie and no
+  /// redirect, over a URLSession of its own that accepts any certificate only to report its key,
+  /// and is invalidated once it answers. Nothing secret can go on it: none is given.
+  func observe(owner ownerId: String, id: String, request: ObserveRequest) async -> TransportOutcome {
+    guard let url = URL(string: request.url), let scheme = url.scheme?.lowercased(),
+      scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty,
+      Self.observedPaths.contains(url.path), url.query == nil, url.fragment == nil, url.user == nil
+    else { return .failed("aborted", "Only a Host's identity is observed") }
+
+    var made = URLRequest(url: url)
+    made.httpMethod = "GET"
+    made.setValue(request.version, forHTTPHeaderField: "AlphaAvatar-Version")
+    made.setValue(request.protocol, forHTTPHeaderField: "AlphaAvatar-Protocol")
+    made.httpShouldHandleCookies = false
+    made.cachePolicy = .reloadIgnoringLocalCacheData
+    made.timeoutInterval = max(request.timeoutMs / 1000, 1)
+
+    let exchange = Exchange()
+    let reference = TaskReference()
+    let trusting = TrustingSession(policy: .observing)
+    return await withCheckedContinuation { (continuation: CheckedContinuation<TransportOutcome, Never>) in
+      let admission = lock.withLock { () -> Admission in
+        guard let owner = owners[ownerId] else { return .unknownOwner }
+        if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
+        let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
+          exchange.finished()
+          trusting.forget(reference.identifier)
+          // Its one exchange is over: the session, and every connection it made, end.
+          trusting.session.finishTasksAndInvalidate()
+          self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
+          let outcome = Self.outcome(
+            data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
+            session: trusting)
+          // Observed, not trusted: the key it saw, and no trust.
+          if outcome.ok { outcome.tls = nil }
+          continuation.resume(returning: outcome)
+        }
+        reference.identifier = task.taskIdentifier
+        trusting.register(task.taskIdentifier, exchange)
+        owner.running[id] = (task, exchange)
+        return .running(task)
+      }
+      switch admission {
+      case .unknownOwner:
+        trusting.session.invalidateAndCancel()
+        continuation.resume(returning: .failed("aborted", "The transport was closed"))
+      case .cancelledEarly:
+        trusting.session.invalidateAndCancel()
         continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
       case .running(let task):
         exchange.start(deadline: request.timeoutMs) { task.cancel() }

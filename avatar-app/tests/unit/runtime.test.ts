@@ -1,33 +1,32 @@
 /**
  * The App's runtime: the one owner of its services and of the platform resources they borrow.
  * It starts them in order and closes them in reverse; a failed or interrupted start ends what
- * began; closing twice is one close; a poll that may bring the one-time token is let end; and
- * nothing it does, starting or closing, changes anything on a Host.
+ * began; closing twice is one close; what pairing runs is abandoned at close, as everything a
+ * later run needs was kept before it was sent; and nothing it does, starting or closing, changes
+ * anything on a Host.
  */
-import { createHash, randomBytes } from "node:crypto";
-
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { DeviceToken, parseInvitation } from "../../src/protocol";
+import { parseInvitation } from "../../src/protocol";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
-import { TokenNotKeptError, type PairingTarget } from "../../src/services/pairing/pairing";
+import type { PairingTarget } from "../../src/services/pairing/pairing";
 import { AppRuntime, RuntimeCloseError, type AppPlatform } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
+import { FakeActivity, FakeHost, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HTTPS = "https://192.168.1.20:8091";
-const HOST_ID = "a".repeat(32);
 const OWN_KEY = "k".repeat(43);
 const CODE = "ABCD-EFGH";
-const TOKEN = "synthetic-runtime-token-0123456789abcdef";
+const CREDENTIAL = "synthetic-runtime-credential-0123456789abcdef";
 
 let clock: FakeClock;
 let network: FakeNetwork;
 let records: MemoryRecords;
 let secrets: MemorySecrets;
 let host: FakeHost;
+let keys: (bytes: number) => string;
 let locks = 0;
 let lockName: string;
 
@@ -42,8 +41,9 @@ function platform(transport: FakeNetwork = network): AppPlatform {
     transport,
     activity: new FakeActivity(),
     newId: () => `id-${(ids += 1)}`,
-    newKey: () => randomBytes(32).toString("base64url"),
-    sha256: async (text) => createHash("sha256").update(text).digest("hex"),
+    newKey: keys,
+    sha256: async (text) => sha256Hex(text),
+    crypto: testCrypto,
     clock,
   };
 }
@@ -59,36 +59,21 @@ async function storage(): Promise<HostRegistry> {
 /** The Host saved, paired and chosen, as an earlier run left it. */
 async function paired(): Promise<void> {
   const seed = await storage();
-  const entry = await seed.confirmTarget({
-    address: HTTPS,
-    record: null,
-    hostId: HOST_ID,
-    fingerprint: "F",
-    trust: { kind: "pinned", spki: OWN_KEY },
-  });
-  await seed.storeToken(entry.id, {
-    token: new DeviceToken(TOKEN),
-    deviceId: "device-1",
-    scopes: ["manage"],
-    hostId: HOST_ID,
-    address: HTTPS,
-    pin: OWN_KEY,
-    persistence: "remembered",
-  });
+  const entry = await savePaired(seed, host, HTTPS, CREDENTIAL, { persistence: "remembered" });
   await seed.select(entry.id);
-  host.accepted.add(TOKEN);
 }
 
 function invited(): PairingTarget {
   const invitation = parseInvitation(
-    `alphaavatar://pair?v=1&url=${encodeURIComponent(HTTPS)}&code=${CODE}` +
-      `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&host=${HOST_ID}&fp=FP&spki=${OWN_KEY}`,
+    `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}` +
+      `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`,
   );
-  const { url, code, ...expected } = invitation;
-  return { address: url, code, expected, deviceName: "Test phone", persistence: "remembered" };
+  const { url, code, identityKey, spki, expiresAt } = invitation;
+  return { address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
 }
 
-const changes = () => network.received.filter((request) => request.method !== "GET");
+/** Requests that change something on a Host: none are reads, or a challenge its identity signs. */
+const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge");
 
 /** Another runtime's own transport, to the same Hosts. */
 function anotherTransport(): FakeNetwork {
@@ -104,7 +89,8 @@ beforeEach(() => {
   secrets = new MemorySecrets();
   locks += 1;
   lockName = `runtime-${locks}`;
-  host = new FakeHost(HOST_ID);
+  keys = counterKey();
+  host = new FakeHost();
   host.certificate = { key: OWN_KEY, trusted: false, own: true };
   host.code = CODE;
   network.hosts.set(HTTPS, host);
@@ -221,7 +207,7 @@ describe("closing", () => {
     expect(runtime.services.supervisor.snapshot().supervision).toBe("stopped");
   });
 
-  it("lets a poll whose answer is the one-time token end, and keeps the token, before the transport closes", async () => {
+  it("abandons a poll under way, without waiting for it: the next run finds the pairing kept, and confirms it", async () => {
     const runtime = new AppRuntime(platform());
     await runtime.start();
     const { pairing } = runtime.services;
@@ -229,21 +215,23 @@ describe("closing", () => {
     await settle();
     await pairing.request();
     await settle();
-    host.approve(host.lastRequest, TOKEN);
-    const release = network.delay(`/api/pairing/requests/${host.lastRequest}`);
-    await clock.advance(2_000); // The poll goes; its answer (the token) is on its way.
+    host.approve(host.lastRequest);
+    network.delay(`/api/pairing/requests/${host.lastRequest}`); // Its answer never comes.
+    await clock.advance(2_000);
 
-    let closed = false;
-    const closing = runtime.close().then(() => (closed = true));
-    await settle();
-    expect(closed).toBe(false);
-    expect(network.closes).toBe(0);
-    release();
-    await closing;
-
-    const kept = await storage();
-    expect((await kept.token(kept.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
+    await runtime.close();
     expect(network.closes).toBe(1);
+    const left = await storage();
+    expect(left.snapshot().hosts[0]?.credential.stage).toBe("sent");
+
+    const next = new AppRuntime(platform(anotherTransport()));
+    await next.start();
+    await clock.advance(2_000);
+    await settle();
+    expect(next.services.pairing.snapshot().step).toBe("saved");
+    expect(next.services.registry.snapshot().hosts[0]?.credential).toMatchObject({ state: "held", stage: "confirmed" });
+    expect(host.devices.size).toBe(1);
+    await next.close();
   });
 
   it("closes the other parts when one fails to, and says which", async () => {
@@ -260,8 +248,8 @@ describe("closing", () => {
   });
 });
 
-describe("a token on its way while closing", () => {
-  /** A runtime waiting for approval; the Host approved, and its answer (the token) is held. */
+describe("a pairing under way while closing", () => {
+  /** A runtime waiting for approval; the Host approved, and its answer is held. */
   async function approvedOnItsWay(): Promise<{ runtime: AppRuntime; release: () => void; poll: string }> {
     const runtime = new AppRuntime(platform());
     await runtime.start();
@@ -269,62 +257,48 @@ describe("a token on its way while closing", () => {
     await settle();
     await runtime.services.pairing.request();
     await settle();
-    host.approve(host.lastRequest, TOKEN);
+    host.approve(host.lastRequest);
     const poll = `/api/pairing/requests/${host.lastRequest}`;
     const release = network.delay(poll);
     await clock.advance(2_000);
     return { runtime, release, poll };
   }
 
-  it("that cannot be kept fails the close, naming it; the screen offers no retry", async () => {
-    const { runtime, release } = await approvedOnItsWay();
-    const closing = runtime.close().catch((error: unknown) => error);
-    await settle();
-    secrets.faults.fail("set", 2);
-    release();
-
-    const error = await closing;
-    expect(error).toBeInstanceOf(RuntimeCloseError);
-    expect((error as RuntimeCloseError).failures).toEqual([expect.any(TokenNotKeptError)]);
-    expect(runtime.services.pairing.snapshot().step).toBe("token_lost");
-    expect([network.closes, secrets.closed]).toEqual([1, 1]); // The rest closed all the same.
-  });
-
-  it("a runtime replacing it starts once it has closed: the pairing is not waited for twice, the token is read as kept", async () => {
-    const { runtime: replaced, release, poll } = await approvedOnItsWay();
-    const polled = network.count(poll); // The replaced runtime's, the last one's answer held.
+  it("a runtime replacing it starts once it has closed, and goes on with the pairing once: confirmed", async () => {
+    const { runtime: replaced, release } = await approvedOnItsWay();
     const closing = replaced.close();
     const own = anotherTransport();
     const next = new AppRuntime(platform(own), { after: closing });
     const starting = next.start();
-    await settle();
-    await clock.advance(3_000); // Timers run; the held answer's deadline (10 s) is not reached.
-    expect(network.count(poll)).toBe(polled);
-    expect([own.opened, own.received.length]).toEqual([0, 0]); // The next has not begun.
-
     release();
     await closing;
     await starting;
+    await clock.advance(2_000);
     await settle();
-    expect(network.count(poll) + own.count(poll)).toBe(polled); // Kept by the replaced one: not asked again.
-    expect(next.services.pairing.snapshot().step).toBe("idle");
+
+    expect(next.services.pairing.snapshot().step).toBe("saved");
     const [entry] = next.services.registry.snapshot().hosts;
-    expect(entry?.token.state).toBe("held");
-    expect(entry?.pairing).toBe("none");
+    expect(entry?.credential).toMatchObject({ state: "held", stage: "confirmed" });
+    expect(own.received.filter((request) => request.path === "/api/devices/self/confirm")).toHaveLength(1);
+    expect(network.received.filter((request) => request.path === "/api/devices/self/confirm")).toHaveLength(0);
+    await next.close();
   });
 
   it("a runtime replacing one whose close failed starts all the same", async () => {
     const { runtime: replaced, release } = await approvedOnItsWay();
+    secrets.close = async () => {
+      throw new Error("synthetic close failure");
+    };
     const closing = replaced.close();
-    secrets.faults.fail("set", 2);
     release();
     await expect(closing).rejects.toBeInstanceOf(RuntimeCloseError);
 
     const next = new AppRuntime(platform(anotherTransport()), { after: closing });
     await next.start();
+    await clock.advance(2_000);
     await settle();
     expect(next.services.registry.snapshot().state).toBe("ready");
-    expect(next.services.pairing.snapshot().step).toBe("token_lost"); // Resumed: the Host gave it.
+    expect(next.services.pairing.snapshot().step).toBe("saved");
   });
 });
 

@@ -21,15 +21,17 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from ...security.enums import Channel
     from ...security.schemas import Principal
 
 
 @dataclass(frozen=True, slots=True)
 class Call:
-    """Who calls, the path's parameters, and the body, query and headers as the endpoint
-    describes them (validated; None where it reads none)."""
+    """Who calls and on which channel, the path's parameters, and the body, query and headers
+    as the endpoint describes them (validated; None where it reads none)."""
 
     principal: Principal
+    channel: Channel
     params: Mapping[str, str]
     body: Any
     query: Any

@@ -6,7 +6,8 @@
   - R1（App 目录调整）：§31.3，review 修复 §32、§33，收尾 §34.1；
   - R2（应用运行时，原生请求与会话的所有权）：§34，其中 Swift 检查 §34.4、Mac／iPhone 验证步骤 §34.7；R2 开始时的约束 §32.4；review 修复 §35–§38；收尾 §39.1；
   - R3（Host 管理分层）：§39，收尾 §40.1；
-  - R4（协议模型、契约导出与生成、双向版本检查）：§40，review 修复 §41。
+  - R4（协议模型、契约导出与生成、双向版本检查）：§40，review 修复 §41，收尾 §42.1；
+  - R5（Host 身份与配对 v2）：§42。
 - **各轮：**
   - §30：第十四轮。第 5 步 review 的四处修复，联合重构计划第一版，异地接入方案细化；
   - §31：第十五轮。配对目标的 P1 修复，计划修订，R1；
@@ -19,8 +20,9 @@
   - §38：第二十二轮。取消时，已排队的 Host 选择仍会写入；
   - §39：第二十三轮。R2 收尾与 R3（Host 管理分层）；
   - §40：第二十四轮。R3 收尾与 R4（协议模型、契约导出与生成、双向版本检查）；
-  - §41：第二十五轮。`/hello` 的临时服务错误被误判为需要升级 Host。
-- **下一批：** R5（Host 身份密钥与 Host 文档、配对 v2），R4 review 通过、CI 全绿后开始，接着记录在本日志。
+  - §41：第二十五轮。`/hello` 的临时服务错误被误判为需要升级 Host；
+  - §42：第二十六轮。R4 收尾与 R5（Host 身份与配对 v2）。
+- **下一批：** R6（多路线），R5 review 通过、CI 全绿后开始，接着记录在本日志。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -1676,3 +1678,191 @@ Host 的 Python 源码本轮没有改动。
 
 - **文档：** App README（中英）"与所选 Host 的连接"一节补充：`/hello` 返回服务器错误不说明 Host 的版本，按普通故障退避重试，Host 正常应答之前不发送任何秘密。
 - **下一步：** review 通过、CI 全绿（包括重跑 Linux package）后进入 R5。
+
+
+## 42. 第二十六轮：R4 收尾与 R5（Host 身份与配对 v2）（2026-12-01）
+
+- **基线：** `58c3eb67`，与远端 `dev/v0.7.0` 相同，开始时工作区干净。该提交的 Quality（46669937797）、Docs site（46669938827）成功。
+- **Linux package 的情况：** `58c3eb67` 只改了 App，没有触发 Linux package。上一次运行是 `96704dc9` 上的 46666713964，因 Ubuntu 软件源超时失败，没有重跑。
+- **约束：** 改动留在工作区，没有暂存、提交、推送或部署；没有修改开发机的网络入口，没有部署中继；没有进入 R6 和第 6 步。
+- **依据：** §30.3.5 与 §31.2、§32.3 的现行修订。
+
+### 42.1 R4 收尾
+
+R4（§40）及 review 修复（§41）已通过 review，`58c3eb67` 的 CI 全绿。真实浏览器、Xcode、iPhone 仍未验证。
+
+### 42.2 设计决定（实施依据）
+
+**身份：**
+
+| 项 | 决定 |
+| --- | --- |
+| 身份密钥 | P-256，Host 首次启动时生成，保存在 `settings/identity.key`（PKCS#8 PEM，0600）。读不出来时 Host 拒绝启动，绝不重新生成：重新生成就是另一个 Host |
+| 身份公钥 | SPKI DER，base64url 无填充（`identity_key`） |
+| `host_id` | SHA-256(SPKI DER) 前 20 字节的 base32（小写、无填充，32 个字符），可自行验证 |
+| 人工核对的指纹 | SHA-256(SPKI DER) 前 64 位，`XXXX-XXXX-XXXX-XXXX`；取代原来取自证书或随机 `host_id` 的指纹 |
+| 签名 | ECDSA P-256 / SHA-256，IEEE P1363 原始格式（r‖s，64 字节，base64url）；签的是文本的 UTF-8 原始字节，两边不做规范化 |
+
+**Host 文档：**
+
+- `GET /api/host/identity`（公开）返回 `{document, signature}`。`document` 是 JSON 文本：`v`、`host_id`、`identity_key`、`sequence`、`issued_at`、`expires_at`、`tls_spki`（网络监听实际出示的证书的 SPKI 固定值列表；明文时为空）、`routes`（URL 列表）、`version`、`protocol`。
+- 序号保存在 `settings/identity.json`：内容（TLS SPKI、路线）一变就递增。文档每 12 小时或内容变化时重新签发，有效期 24 小时。
+- App 的检查：
+  - 文档过期就拒绝，允许 5 分钟的时钟偏差；
+  - 序号低于这个 Host 已见过的最大值，视为回放，拒绝；
+  - 固定的 SPKI 只取最新有效文档列出的那些，文档里去掉的立即删除。
+- 身份密钥无法在同一身份内轮换：泄露时只能重置 Host，生成新身份，所有设备重新配对。
+
+**挑战：**
+
+- `POST /api/host/challenge`（公开），请求体 `{nonce, origin}`。Host 返回 `{challenge, signature}`，`challenge` 是 JSON 文本：`v`、`purpose`、`host_id`、`nonce`、`tls_spki`（这条连接上 Host 实际出示的证书的 SPKI，明文或经代理时为 null）、`origin`（请求给出的源属于 Host 自己的路线时原样签入，否则为 null）、`issued_at`。
+- App 核对：
+  - 签名有效，`host_id` 与 `nonce` 一致；
+  - 固定公钥的原生连接上，签名中的 `tls_spki` 必须等于这次握手实际观察到的 SPKI；
+  - 系统信任的 HTTPS 和本机明文连接上（包括 Web），签名中的 `origin` 必须等于实际访问的源。
+- **频率（R5 决定）：** 每一步发送秘密之前做一次挑战：配对提交、每次轮询、撤回、确认、撤销自己；连接监督每次检查在带凭据的读取之前做一次。
+- **凭据泄露后的轮换（R5 决定）：** 不做协议内轮换。在 Host 上撤销设备，再重新配对。
+
+**观察式连接（只限原生）：** 只允许 `GET /hello` 和 `GET /api/host/identity`，在单独的临时会话中进行：接受任何证书但记录它的 SPKI，不带凭据和 Cookie，不跟随重定向，用完即作废。JS 侧的请求类型没有请求头和请求体字段。它只用于两件事：首次连接（自签名证书、没有邀请中的 SPKI）和 TLS 换密钥后的验证。
+
+**路线（R5 范围）：** Host 知道的、客户端能到达的 URL：`management.url` 或非通配的监听地址，以及在所有地址上监听时用于邀请的局域网地址。多路线的探测与回退属于 R6。
+
+**配对 v2：**
+
+| 步骤 | 做法 |
+| --- | --- |
+| 请求发出前 | App 生成请求 ID（128 位，22 个字符的 base64url）和设备凭据（256 位，base64url），连同目标身份、路线、配对码、设备名、权限范围、保存方式、到期时间和阶段，在存储锁内写入；写入成功才发出 |
+| 提交 | `PUT /api/pairing/requests/{id}`（公开），请求体 `{code, device_name, scopes, credential_sha256}`。相同 ID、相同内容返回同一请求（不再校验配对码，也不计为错误）；内容不同返回 409 `request_conflict`。内容包括凭据哈希，所以别人拿同一个 ID 得不到旧结果，也产生不了新授权 |
+| 查询 | `GET /api/pairing/requests/{id}`，带 `Authorization: Bearer <凭据>`：只返回状态和 `device_id`，不含任何秘密。凭据不符与不存在一样返回 404 |
+| 撤回 | `DELETE /api/pairing/requests/{id}`，带凭据：待批准 → `withdrawn`；已拒绝、过期、作废、撤回 → 200 并返回当前状态；已批准或已完成 → 409 `already_approved`，App 随即撤销自己 |
+| 批准、拒绝 | 与撤回、过期在同一把锁内转移，第一个到达的终态生效。批准时只登记凭据哈希 |
+| 确认 | `POST /api/devices/self/confirm`（已批准的设备凭据）：设备标为已确认，请求标为 `completed`，可以重复调用 |
+| 撤销自己 | `DELETE /api/devices/self`（设备凭据）：结果未知时 App 保留恢复资料并重试；重试得到 401 说明设备已经不在，视为完成 |
+| 恢复 | App 按保存的阶段继续：未发出或结果未知 → 原样重发同一个 PUT；等待中 → 查询；已批准 → 确认；正在离开 → 撤回或撤销自己。Host 重启后请求不在了（查询返回 404）：直接尝试确认，凭据有效就说明已批准，否则提示重新配对 |
+| 未确认的设备 | 只标示，不自动过期，可以撤销 |
+
+**注册表按身份组织：**
+
+- 每条记录有一个身份：`host_id`、身份公钥、指纹、见过的最大序号。
+- 地址是当前使用的路线，可以变化。地址变化后，在新地址上验证身份通过即可继续使用原凭据，不需要重新配对；身份公钥不同就是另一个 Host。
+- 凭据与身份绑定，不再与地址绑定；同一份凭据既用于配对，也用于配对后的设备访问。
+
+**邀请 v2：** `alphaavatar://pair?v=2&ik=<身份公钥>&code&expires&r=<路线>[&r=…][&spki=<TLS SPKI>]`，`host_id` 由 `ik` 计算，不携带凭据。
+
+**删除：** 一次性交付令牌的协议（`POST /api/pairing/requests`、`X-Device-Key`、轮询中的 `token`），以及只为它存在的 App 逻辑（`TokenNotKeptError`、`token_lost`、`save_unknown`、`#saveUncertain`、`#keptLocally`、`#keptAfterAll`、按地址逐处核对目标）；还有邀请 v1 和随机的 `host_id`。
+
+**改动的状态：** `settings/management.json` 改为新格式（设备只保存凭据哈希，并带确认时间）。旧格式的设备记录不再有效，读取时丢弃，等于撤销所有旧设备（安全的方向），设备需要重新配对：这一版不要求与之前的开发构建兼容。
+
+### 42.3 最终结构
+
+R5 于 2026-12-02 完成，基线仍是 `58c3eb67`，改动全部在工作区。
+
+**Host（`avatar-host/alphaavatar/host/service/management/`）：**
+
+| 位置 | 内容 |
+| --- | --- |
+| `security/identity.py`（新） | `Identity`（密钥、`identity_key`、`host_id`、指纹、签名）、`load_identity`（首次创建，0600，读不出即 `invalid_settings`）、`Documents`（文档的序号与重签、挑战）、`verify` |
+| `security/access.py`、`security/enums/access.py` | `Requirement.DEVICE`（只允许已配对设备本身；本地用户访问这类路由得到 403）；新动作 `HOST_CHALLENGE`、`PAIRING_SUBMIT`、`PAIRING_WITHDRAW`、`DEVICES_SELF`，删除 `PAIRING_REQUEST` |
+| `components/pairing/` | v2：`submit`（同 ID 同内容返回同一请求，内容不同 `request_conflict`）、`poll`、`withdraw`（与批准、拒绝、过期同在 `_deciding` 锁内）、`complete`；状态加 `withdrawn`、`completed` |
+| `components/devices/` | 格式 2：只存凭据哈希，带 `confirmed_at`；`confirm_self`、`revoke_self`；旧格式丢弃并重写 |
+| `api/` | 契约：`host.identity`、`host.challenge`、`pairing.submit`、`pairing.poll`、`pairing.withdraw`、`devices.confirm_self`、`devices.revoke_self`；签名内容的模型（`HostDocument`、`Challenge`）作为 `signed` 一并导出；`parsing.bearer`；`Call.channel`（挑战只在网络通道上签入 TLS 公钥） |
+| `access/invitation.py` | 邀请 v2、`routes()`、`origin_of()` |
+| `service.py` | `prepare()` 在加载设备之前读取身份；`signed_document()`、`challenge()`、`routes()` |
+| `cli/commands/host.py` | `host pair` 显示 `identity` 指纹、邀请说明；`host devices` 标出 `(unconfirmed)` |
+| `scripts/protocol/identity_vectors.py`（新） | 生成三方共用的互通向量 `avatar-app/tests/fixtures/identity-vectors.json` |
+
+**App（`avatar-app/`）：**
+
+| 位置 | 内容 |
+| --- | --- |
+| `src/protocol/identity.ts`（新） | base64url、base32、`hostIdOf`、`fingerprintOf`、`readDocument`、`readChallenge`、`SignedError`；`secrets.ts` 只剩 `DeviceCredential`；`invitation.ts` 为 v2 |
+| `src/platform/web-crypto.ts`（新）、`crypto.ts`、`crypto.native.ts` | `PlatformCrypto`：浏览器和 Node 用 WebCrypto（非安全上下文为 null），iOS 用 expo-crypto 的 SHA-256 加原生模块的 `verifyP256`。WebCrypto 适配单独成文件，因为 Jest 按 iOS 解析 `crypto` |
+| `src/platform/http/` | `ObserveRequest` 与可选的 `observe`；原生传输复用同一套请求周期（取消、超时、关闭），只允许两个路径 |
+| `src/services/hosts/host-client.ts` | `identity`、`observeIdentity`、`challenge`、`submitPairing`、`pollPairing`、`withdrawPairing`、`confirmSelf`、`revokeSelf`、`withCredential`；删除 `probe`、`requestPairing`、`withToken` |
+| `src/services/hosts/verify.ts`（新） | `verifyIdentity`、`observeIdentity`、`prove`、`IdentityError`；另一把身份公钥直接判为 `identity`（另一个 Host），不当作签名错误 |
+| `src/services/hosts/host-registry.ts` | 重写为 v2（§42.2）；v1 记录读作空，清除旧前缀的秘密 |
+| `src/services/pairing/pairing.ts` | 重写为 v2；步骤：`unverified`、`not_this_host`、`already_paired`、`confirming`、`leaving`、`left`、`withdrawn`、`interrupted` 等；动作：`begin`、`request`、`stopWaiting`、`resume`、`withdraw`、`cancel` |
+| `src/services/connection/` | 连接监督按 §42.2 检查；`IdentityValue` 改为 `new`／`verified`／`changed`／`unverified`（带 `problem`）；授权加 `pairing` |
+| `src/screens/pairing/`、`src/components/connection-lines.ts` | 指纹核对、撤回、继续、离开的界面；服务器错误的文案（见 §42.5） |
+| `modules/alphaavatar-transport/` | `index.ts` 加 `observe`、`verifyP256`；Swift：`PinningTransport` 的会话按 `Policy`（固定、系统、观察）区分，`observe` 用一次性会话；新文件 `IdentitySignature.swift`（CryptoKit） |
+
+### 42.4 删除的旧逻辑
+
+- **协议：** `GET /api/host`（公开身份改由签名文档给出）、`POST /api/pairing/requests`、`X-Device-Key`、轮询结果中的 `token`、`MadeRequest`、`RequestPairing`；邀请 v1（`url`、`host`、`fp`）。
+- **Host：** 一次性交付令牌的保存与交付、设备记录中的 `host_id` 与随机身份。
+- **App：** `DeviceToken`、`DeviceKey`；注册表的 `confirmTarget`、`storeToken`、`token`、`clearToken`、`storePairing`、`pairing`、`clearPairing` 与按地址、固定公钥逐处核对目标的逻辑；配对服务的 `TokenNotKeptError`、`retrySave`、`trustKey`、`#given`、`#saveUncertain`、`#keptLocally`、`#keptAfterAll`，以及 `token_lost`、`save_unknown`、`save_failed`、`saving`、`target_changed` 各步骤；连接视图的 `moved`、`confirmed_elsewhere`；Host 客户端的 `probe`；用户比对证书公钥后信任它的界面（`trustKey`）。
+- **保留下来的：** 目标绑定（现在绑定身份）、存储互斥锁与"从存储现状出发"、每代请求的取消、资源所有权（运行时、原生所有者）、凭据隔离（只进秘密存储，不进日志、快照、错误）。
+
+### 42.5 协议变化
+
+- 协议修订 `414d85b06771dc70`（发布版本仍是 0.6.9）。新错误码：409 `request_conflict`、409 `already_approved`。
+- 新路由见 §42.2 与 `docs/cli/host.md`；`pairing.submit` 的幂等声明为 `{key: request_id, compares_body: true, survives_restart: false}`。
+- 版本不一致时：App 保留凭据，在发出任何秘密之前停下（只问 `/hello`），提示升级哪一方；与 R4 相同，构建 ID 只用于诊断。
+- `management.json` 改为 `{"version": 2, "devices": [...]}`；旧格式在 Host 启动时丢弃并记录警告。
+- **配对页的服务器错误文案：** `unreachable` 的 `server` 原因不再显示"Cannot reach"和"Address not reachable"，改为"<地址> answered with an error"，说明地址可达、Host 可能出错或正在重启，什么也没发送。屏幕测试断言这两句不再出现。
+
+### 42.6 信任边界
+
+- **原生（iOS）：** 固定公钥的连接只接受那把公钥，在握手时拒绝其他公钥。公钥变化后用观察式连接读取签名文档，文档列出这把公钥才改为固定它；文档没有列出的公钥（中间有 TLS 代理）什么也得不到。挑战核对签入的 `tls_spki` 等于这次握手看到的公钥。
+- **Web：** 浏览器看不到证书公钥，也不能观察。连接依赖浏览器信任的证书，挑战核对签入的 `origin`（Host 只签自己路由中的源）。Host 自己的自签名证书在浏览器中无法连接；不是安全上下文的页面没有 WebCrypto，App 不与任何 Host 配对，也不发送凭据。
+- **本机明文 HTTP：** 只在回环地址上，挑战按源绑定。通过另一个名字访问同一端口（例如 `localhost` 而非 Host 列出的 `127.0.0.1`）时，源不在路由中，绑定失败，什么也不发送（见 §42.9）。
+- 凭据只在挑战成功的同一条连接上发送，绝不只凭公开的 `host_id`。
+
+### 42.7 测试
+
+| 测试 | 覆盖 |
+| --- | --- |
+| `tests/unit/identity.test.ts`（新） | 用 Host 生成的向量（WebCrypto）：`host_id`、指纹、文档与挑战的接受；四种必须拒绝的签名；过期、未生效、回放、另一身份；挑战的 nonce、源、TLS 公钥绑定 |
+| `tests/unit/host-registry.test.ts`（重写，50） | 凭据先存再发、阶段推进、只清除给定请求的凭据、批准后的配对不可替换、另一身份（包括指定记录时）被拒、序号回放、地址变化保留身份与凭据、两个标签页、各种存储失败、v1 记录与旧秘密被清除 |
+| `tests/unit/pairing.test.ts`（重写，45） | 观察式连接跟随新公钥／代理公钥被拒／Web 不观察；手动地址核对指纹；过期与回放；服务器错误；凭据先存、挑战、只发哈希；三种拒绝；应答丢失后重发得到同一请求；每次轮询前挑战且 nonce 不重复；批准后确认；Host 重启（已批准确认、未批准结束）；撤回、先批准时吊销自己、撤回无应答后下次继续；离开后的迟到应答被丢弃；忘记、替换或清除后不再发送旧凭据；另一身份出现在地址上时不发凭据；版本 |
+| `tests/unit/connection-supervisor.test.ts`（46） | 新的请求顺序（身份、挑战、读取）；跟随新地址；新 TLS 公钥被签名后跟随并记录、未列出的公钥被拒、Web 下保持不可信；回放、过期、旧挑战、未签名的源 |
+| `tests/unit/host-client.test.ts`、`native-transport.test.ts`、`invitation.test.ts`、`runtime.test.ts`、屏幕与其他测试 | 新的客户端方法与秘密不外泄；原生观察式请求与 `verifyP256`（用同一份向量）；邀请 v2；运行时关闭时放弃进行中的轮询，下次启动确认 |
+| `tests/integration/`（30，真实 Host） | 签名文档与挑战（用 WebCrypto 验证）、幂等提交与冲突、凭据隔离、确认、撤回与先批准、吊销自己；配对服务全流程、Host 重启（已批准／未批准）、撤回竞争；连接监督按挑战后读取；版本不一致时只发 `/hello` |
+| Python | `test_identity.py`（5）、`test_devices.py`（12）、`test_host_service.py`（29，新增本地 socket 上挑战不签入 TLS 公钥）、`test_security.py`、`test_protocol.py`（用重新录制的 17 个样本） |
+| Swift（Linux） | 类型检查（Swift 5、6，零错误零警告，CryptoKit 用桩）；swift-corelibs URLSession 实际运行所有权检查 1–8 和新增的观察式检查 9（只带两个版本请求头、不带 Authorization／Cookie、拒绝其他路径和查询串、提前取消、关闭后不发出） |
+
+**变异检查：** App 16 项、Host 7 项，全部被测试发现。最初有 3 项未被发现，补了测试后才发现：忘记以外（被替换、被清除）的配对仍在轮询；为指定记录核对另一身份；本地 socket 上的挑战签入 TLS 公钥。
+
+### 42.8 验证
+
+| 命令 | 结果 |
+| --- | --- |
+| `uv run --no-sync ruff check .`、`ruff format --check .` | 通过（930 个文件） |
+| `uv lock --check`、`scripts/quality/check_workspace.py`、`scripts/maintenance/version.py check` | 通过（16 个成员；VERSION 0.6.9 与各包、App 一致） |
+| `scripts/protocol/export.py --check`、`pnpm protocol --check` | 最新，协议 `414d85b06771dc70` |
+| `pytest avatar-host/tests`（离线） | 957 通过 |
+| `pytest avatar-host/tests/management` | 221 通过（含重新录制的样本） |
+| `pnpm typecheck`、`pnpm lint`、`pnpm test` | 通过；25 个套件，388 个测试 |
+| `ALPHAAVATAR_RECORD_FIXTURES=1 pnpm test:integration` | 30 通过；样本重新录制（新增 5 个） |
+| `pnpm build:web` | 成功（产物已删除） |
+| `scripts/docs/check_docs.py`；本地文档站构建（克隆） | 101 个文档 0 问题；74 通过 0 失败，导出检查通过 |
+| `pre-commit run --all-files`、`git diff --check` | 通过 |
+| mypy（不在 CI 中，管理包） | 24 处，R4 时 23 处；新增 1 处与现有同类（`security/identity.py` 导入未标注类型的 `atomic` 工具） |
+
+### 42.9 实施中的取舍与已知局限
+
+- 注册表保存身份文档列出的全部 TLS 公钥（观察到的那把排第一），原生请求每次只固定第一把：Host 目前只使用一把。多把同时有效、多路线探测属于 R6。
+- 连接监督在 `/hello` 就被固定公钥拒绝时直接进入观察；此时版本取自签名文档（观察请求本身也带版本请求头，版本不同的 Host 会以 426 拒绝）。
+- 开始新的配对会替换同一 Host 上未完成（未发出、已发出）的配对；Host 上旧的待批准请求不会被自动撤回，到期后结束。已批准、已确认或正在离开的不会被替换（`already_paired`）。
+- 回环地址只按 Host 列出的源绑定：`localhost` 与 `127.0.0.1` 不互相代替。
+- 已批准但未确认的设备只标示，不自动过期。
+- 测试中的身份与凭据全部是合成的；互通向量文件由脚本每次重新生成（ECDSA 签名不确定），三方都按同一份文件验证。
+
+### 42.10 文档
+
+- `docs/cli/host.md`／`host-zh.md`：新增"Host 的身份"一节，重写配对设备一节和 API 表。
+- `docs/layouts/application-home.md`／`-zh.md`：`identity.key`、`identity.json`、`management.json` 的新含义。
+- `avatar-app/README.md`／`-zh.md`：运行时、已保存的 Host 与秘密、连接监督、配对各节。
+- `avatar-host/README.md`／`-zh.md`：示意图与说明中的"令牌"改为"凭据"（房间令牌不变）。
+- `AGENTS.md`／`AGENTS-zh.md`：Host 管理一行、变更路线一行、文档索引一行加上"Host 的身份"。
+
+### 42.11 未验证与下一步
+
+**未验证：**
+
+- 真实浏览器：安全上下文中的 WebCrypto 验证、挑战（带 JSON 请求体的 POST）与带 `Authorization` 的轮询经过 CORS 预检的实际行为。Node 的 fetch 不执行 CORS。
+- Xcode、iPhone：观察式会话在自签名证书与 ATS 下的行为、CryptoKit 验证、钥匙串中凭据与阶段的保存、真实设备上的完整配对。Linux 上的 Swift 检查和 corelibs 运行不是 iOS 验证；TLS 信任路径与 Expo 桥接没有在 Linux 上运行。
+- 已安装的 Linux 包：升级后首次启动生成 `identity.key`、旧 `management.json` 被丢弃的实际过程。
+- 本工作区对应的 CI（尚未提交）。
+
+**下一步：** R5 review 通过、CI 全绿后进入 R6（多路线），接着记录在本日志。

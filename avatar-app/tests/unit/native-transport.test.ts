@@ -4,9 +4,13 @@
  * sessions are whose (FakeNativeModule models the Swift side's ownership rules). The native
  * module itself (URLSession, certificate trust, redirects, reclaiming) runs on iOS only.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 
 import type { NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
+import type { PlatformCrypto } from "../../src/platform/crypto";
 import { nativeTransport } from "../../src/platform/http/native-transport";
 import { TransportError, type HttpRequest } from "../../src/platform/http/types";
 import { settle } from "../support/clock";
@@ -34,6 +38,8 @@ function standIn(answer: (id: string, request: NativeRequest) => Promise<NativeO
     },
     cancel: (_owner, id) => void cancelled.push(id),
     close: async () => undefined,
+    observe: () => Promise.reject(new Error("Not observed here")),
+    verifyP256: async () => false,
   };
   return { module, sent, cancelled };
 }
@@ -250,5 +256,67 @@ describe("whose exchanges are whose", () => {
     expect(native.owners()).toEqual(["new-a", "new-b"]);
     native.answer(native.running("new-a")[0]!, answered({ tls: "system", spki: null }));
     expect((await sending).status).toBe(200);
+  });
+});
+
+describe("observing a Host's identity", () => {
+  const OBSERVED = { origin: "https://192.168.1.20:8091", version: "0.7.0", protocol: "0123456789abcdef", timeoutMs: 5_000 } as const;
+
+  it("asks the module for a GET of one of two paths with nothing but the versions, and gives the key it saw, trusted by nothing", async () => {
+    const module = new FakeNativeModule();
+    const transport = nativeTransport(module, RUNTIME, "owner-a");
+    transport.open();
+    const answering = transport.observe!({ ...OBSERVED, path: "/api/host/identity" });
+    await settle();
+
+    expect(module.observed).toEqual([
+      { owner: "owner-a", id: "owner-a/1", request: { url: "https://192.168.1.20:8091/api/host/identity", version: "0.7.0", protocol: "0123456789abcdef", timeoutMs: 5_000 } },
+    ]);
+    expect(module.sent).toEqual([]); // Not an ordinary exchange: no session of the owner's made.
+    module.answer("owner-a/1", answered({ tls: null, spki: "n".repeat(43), text: '{"ok":true}' }));
+    expect(await answering).toEqual({ status: 200, text: '{"ok":true}', tls: null, spki: "n".repeat(43) });
+  });
+
+  it("refuses any other path before asking the module, and ends on abort and close as any exchange", async () => {
+    const module = new FakeNativeModule();
+    const transport = nativeTransport(module, RUNTIME, "owner-a");
+    transport.open();
+    const refused = await failure(transport.observe!({ ...OBSERVED, path: "/api/host/status" as "/hello" }));
+    expect(refused.failure).toBe("aborted");
+    expect(module.observed).toEqual([]);
+
+    const controller = new AbortController();
+    const aborted = transport.observe!({ ...OBSERVED, path: "/hello", signal: controller.signal });
+    await settle();
+    controller.abort();
+    expect((await failure(aborted)).failure).toBe("aborted");
+    expect(module.running("owner-a")).toEqual([]);
+
+    const closing = transport.observe!({ ...OBSERVED, path: "/hello" });
+    await settle();
+    await transport.close();
+    expect((await failure(closing)).failure).toBe("aborted");
+  });
+
+  it("verifies the Host's identity signatures through the module: its vectors pass, a changed text fails", async () => {
+    const vectors = JSON.parse(readFileSync(join(__dirname, "../fixtures/identity-vectors.json"), "utf8"));
+    const module = new FakeNativeModule();
+    let crypto: PlatformCrypto | null = null;
+    jest.doMock("../../modules/alphaavatar-transport", () => ({ nativeTransportModule: () => module }));
+    try {
+      jest.isolateModules(() => {
+        // The App project resolves platform files as iOS does: this is crypto.native.ts.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        crypto = (require("../../src/platform/crypto") as typeof import("../../src/platform/crypto.native")).platformCrypto();
+      });
+    } finally {
+      jest.dontMock("../../modules/alphaavatar-transport");
+    }
+
+    const spki = Buffer.from(vectors.identity_key, "base64url");
+    const signature = Buffer.from(vectors.document.signature, "base64url");
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    expect(await crypto!.verify(spki, signature, bytes(vectors.document.text))).toBe(true);
+    expect(await crypto!.verify(spki, signature, bytes(vectors.challenge.text))).toBe(false);
   });
 });

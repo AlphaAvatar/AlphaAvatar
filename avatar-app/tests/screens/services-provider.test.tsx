@@ -3,7 +3,6 @@
  * screen or by the provider, so moving between screens (or rendering twice, as development
  * does) never ends anything, on the device or on a Host.
  */
-import { createHash, randomBytes } from "node:crypto";
 import { StrictMode } from "react";
 import { Text } from "react-native";
 
@@ -14,7 +13,7 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { AppServicesProvider, useServices } from "../../src/services/react";
 import { AppRuntime, type AppServices } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeNetwork } from "../support/fake-hosts";
+import { FakeActivity, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 describe("the services provider", () => {
@@ -30,8 +29,9 @@ describe("the services provider", () => {
       transport: network,
       activity: new FakeActivity(),
       newId: () => `id-${(ids += 1)}`,
-      newKey: () => randomBytes(32).toString("base64url"),
-      sha256: async (text) => createHash("sha256").update(text).digest("hex"),
+      newKey: counterKey(),
+      sha256: async (text) => sha256Hex(text),
+      crypto: testCrypto,
       clock,
     });
     const lent: AppServices[] = [];

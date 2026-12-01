@@ -50,12 +50,13 @@ from .client import LOCK_FILE, RUN_FILE, running_host
 from .components.avatar import AvatarService
 from .components.avatar.enums import AvatarState
 from .components.configuration import ConfigurationService
-from .components.devices import Devices, fingerprint
+from .components.devices import Devices
 from .components.operations import Operations
 from .components.pairing import Pairing
 from .security import tls
 from .security.access import OWNER, permit
 from .security.enums import Action
+from .security.identity import Documents, load_identity
 from .timestamps import stamp
 
 if TYPE_CHECKING:
@@ -133,6 +134,9 @@ class HostService:
         self.devices = Devices(paths)
         self.pairing = Pairing(self.devices)
 
+        # Its identity, read (or made, once) when it starts, and what it signs with it.
+        self._documents: Documents | None = None
+
         # The certificate the network listener serves: a configured one, read now; the Host's
         # own, made when it starts; none on loopback. And its listeners.
         self._served = tls.configured_certificate(config.tls) if config.tls is not None else None
@@ -157,9 +161,27 @@ class HostService:
         return self.listeners.url
 
     @property
+    def documents(self) -> Documents:
+        """What the Host signs with its identity; there once it is prepared."""
+        if self._documents is None:
+            raise RuntimeError("The Host's identity is read when it starts")
+        return self._documents
+
+    @property
+    def host_id(self) -> str:
+        return self.documents.identity.host_id
+
+    @property
     def fingerprint(self) -> str:
-        """The TLS certificate's fingerprint when the Host serves TLS, else its identity's."""
-        return fingerprint(self._served.der if self._served is not None else self.devices.host_id)
+        """Its identity key's fingerprint, to compare by eye: the same on every route, whatever
+        TLS key serves it."""
+        return self.documents.identity.fingerprint
+
+    @property
+    def tls_spki(self) -> str | None:
+        """The public key of the certificate the network listener serves itself, which a
+        device may pin; none when it serves none (on loopback, or behind a TLS proxy)."""
+        return self._served.spki if self._served is not None else None
 
     """Host"""
 
@@ -176,16 +198,42 @@ class HostService:
     def identity(self) -> dict[str, Any]:
         """Who this Host is, as anyone reaching it may know: never its home or machine."""
         return {
-            "host_id": self.devices.host_id,
+            "host_id": self.host_id,
+            "identity_key": self.documents.identity.identity_key,
             "version": __version__,
             "url": self.url,
             "tls": self._served is not None,
             "fingerprint": self.fingerprint,
-            # The public key of the certificate it serves itself, which a device may pin; none
-            # when it serves none (on loopback, or behind a TLS proxy).
-            "tls_spki": self._served.spki if self._served is not None else None,
+            "tls_spki": self.tls_spki,
             "pairing": {"active": self.pairing.active()},
         }
+
+    def routes(self) -> list[str]:
+        """The URLs a client reaches this Host by (``access.invitation.routes``)."""
+        served = self._served is not None
+        return invitation.routes(
+            reached=self.url, listen=self.listen, config=self.config, tls=served
+        )
+
+    def signed_document(self) -> tuple[str, str]:
+        """The Host's document, signed: who it is, the TLS keys it serves and its routes. Its
+        file I/O makes it a call for a thread."""
+        return self.documents.document(
+            tls_spki=[self.tls_spki] if self.tls_spki is not None else [],
+            routes=self.routes(),
+            version=__version__,
+            protocol=protocol(),
+        )
+
+    def challenge(self, nonce: str, origin: str | None, *, network: bool) -> tuple[str, str]:
+        """A client's nonce, signed with the TLS key the connection presents (the network
+        listener's own, if it serves one) and the origin the client reached, if it is one of
+        this Host's routes. A call for a thread: finding its routes reads this machine's
+        addresses."""
+        origins = {invitation.origin_of(route) for route in self.routes()}
+        named = origin.lower() if origin is not None and origin.lower() in origins else None
+        tls_spki = self.tls_spki if network else None
+        return self.documents.challenge(nonce, tls_spki=tls_spki, origin=named)
 
     def invite(self, code: str, expires: str, url: str | None) -> dict[str, Any]:
         """The invitation for a pairing code (``access.invitation.invite``)."""
@@ -196,7 +244,8 @@ class HostService:
             reached=self.url,
             listen=self.listen,
             config=self.config,
-            identity=self.identity(),
+            identity_key=self.documents.identity.identity_key,
+            tls_spki=self.tls_spki,
         )
 
     async def status(self, principal: Principal) -> dict[str, Any]:
@@ -272,13 +321,19 @@ class HostService:
             "socket": self.socket_path,
             "url": self.url,
             "listen": self.listen,
-            "host_id": self.devices.host_id,
+            "host_id": self.host_id,
             "version": __version__,
             "started_at": stamp(self.started_at),
             "bound": self._bound,
             "executable": sys.executable,
         }
         write_text_atomic(self.paths.run_dir / RUN_FILE, json.dumps(found, indent=2) + "\n")
+
+    async def prepare(self) -> None:
+        """Read the Host's identity, made on its first start: before it answers anyone."""
+        if self._documents is None:
+            identity = await asyncio.to_thread(load_identity, self.paths.settings_dir)
+            self._documents = Documents(identity, self.paths.settings_dir)
 
     async def _start(self) -> None:
         await asyncio.to_thread(self._lock_home)
@@ -287,6 +342,7 @@ class HostService:
             self.build = await asyncio.to_thread(_build)
             if self.config.own_tls:
                 self._served = await asyncio.to_thread(tls.own_certificate, self.paths.settings_dir)
+            await self.prepare()
             await self.devices.load()
             await self.listeners.start(ManagementAPI(self).application, self._served)
             await asyncio.to_thread(self._write_run_file)

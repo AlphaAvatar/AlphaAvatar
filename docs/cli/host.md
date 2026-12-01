@@ -43,7 +43,8 @@ Runs the management service in the foreground. It listens in two places:
 - **A local socket**, in a private directory that `run/host.json` in the application home names.
   Whoever reaches it is the Host's own user: the CLI commands below use it.
 - **A network listener**, `127.0.0.1:8091` by default. Anyone reaching it learns only who the Host
-  is and how to pair; everything else needs a [paired](#pairing-devices) device's token.
+  is, [as its identity signs it](#the-hosts-identity), and how to pair; everything else needs a
+  [paired](#pairing-devices) device's credential.
 
 `--bind` and `--port` override the settings below for this run; port `0` takes a free one.
 
@@ -70,15 +71,16 @@ management:
   origins: []            # Web App origins a browser may call the API from
 ```
 
-Off loopback, the network listener always speaks TLS: device tokens and credentials cross that
+Off loopback, the network listener always speaks TLS: device and provider credentials cross that
 network. Without `tls`, the Host serves a certificate of its own: it makes a key on first use, kept
 in `settings/management.key` (readable only by you), and a certificate for it,
 `settings/management.crt`, made again for the same key before it ends. No certificate authority
 vouches for it, so devices trust it by its public key, which `host pair` shows as `tls key` and
-puts in its invitations; a renewed certificate keeps the key, a new key needs confirming again.
-With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback bind serves as
-well; its certificate is the one devices see. `url` is the address `host pair` and `/api/host`
-give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
+puts in its invitations, and which the Host's identity signs: a renewed certificate keeps the key,
+and a new key is followed by the App on a phone once the Host's identity signs it, without
+pairing again. With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback
+bind serves as well; its certificate is the one devices see. `url` is the address `host pair` and
+the Host's signed routes give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
 unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops
 instead.
@@ -86,7 +88,7 @@ instead.
 ## `host status`, `host stop` and `stop`
 
 - `host status` shows the running Host: its version, protocol revision, build, home, network URL,
-  fingerprint, its Avatar's state and, after a failure, the failure's stage and reason. `--json`
+  identity fingerprint, its Avatar's state and, after a failure, the failure's stage and reason. `--json`
   prints what the API's `/api/host/status` answers.
 - `stop` stops the Avatar and waits until its run has released what it owns. With no Avatar
   running it says so and exits 1.
@@ -98,33 +100,72 @@ is: the CLI says which is older and to stop the Host and start it again from thi
 when the Host is the newer, to use its CLI). `host stop` still stops such a Host: its API refuses
 this CLI, so the CLI sends its process SIGTERM, which stops a Host of any version.
 
+## The Host's identity
+
+A Host is its identity key: a P-256 key it makes on its first start, kept in
+`settings/identity.key` (readable only by you) and never replaced. Its ID (`host_id`) and its
+fingerprint, which `host pair` and `host status` show as `identity`, follow from the key. A key
+that cannot be read stops the Host (invalid settings) rather than making it another Host;
+removing the file makes it a new Host, which every device must pair with again.
+
+- **Its document.** `GET /api/host/identity` answers a document the key signed: the Host's ID and
+  key, the TLS keys it serves, its routes (`url`, or its listening address, and on every address
+  this machine's address on its local network), its release version and protocol revision, a
+  sequence number and its validity (24 hours, issued again every 12). The sequence grows whenever
+  the keys, routes or versions change; it is kept in `settings/identity.json`. A device refuses a
+  document that has expired, one older than one it has seen, and, over a pinned connection, one
+  that does not list the TLS key that connection presented.
+- **Its challenges.** Before every request that carries a device's credential, the device sends a
+  fresh nonce to `POST /api/host/challenge`, and the Host's identity signs it bound to the
+  connection: the TLS key the network listener serves itself, and the origin the device reached
+  when it is one of the Host's routes. A device sends its credential only over a connection whose
+  binding it checked, never on the strength of the public `host_id` alone.
+- **Moving without pairing again.** A new address, or a new TLS key, is followed by a paired
+  device once the identity signs them; a new identity key is another Host. A browser sees no TLS
+  key: there, a certificate the browser trusts, and the origin the identity signs, are what a
+  connection is checked by, and a page that is not a secure context cannot check a Host at all,
+  so it sends nothing.
+
 ## Pairing devices
 
-A device, such as the App on a phone, pairs once and then holds a token of its own:
+A device, such as the App on a phone, pairs once and then holds a credential of its own making;
+the Host keeps only its hash:
 
 1. On the Host's machine, `alphaavatar host pair` creates a one-time code and shows it with the
-   Host's network address, fingerprint and TLS key, and as an invitation: a QR code and the link
-   it holds (`alphaavatar://pair?...`). The code lasts 10 minutes; a new one replaces it.
+   Host's network address, identity fingerprint and TLS key, and as an invitation: a QR code and
+   the link it holds (`alphaavatar://pair?...`). The code lasts 10 minutes; a new one replaces it.
 2. The device scans the code with its camera or opens the link (or has its address and code
-   entered by hand), checks the address and the Host, and sends the code with a name and a key of
-   its own making. The terminal shows the request: the device's name, its fingerprint and the
-   scopes it asks for.
+   entered by hand, and compares the identity fingerprint it found with the one shown), checks the
+   Host's signed identity, makes a request ID and a credential and keeps them, then sends the code
+   with a name and the credential's hash under its own request ID. The terminal shows the
+   request: the device's name, its fingerprint (of the credential's hash) and the scopes it asks
+   for.
 3. Compare the fingerprint with the one the device shows, then approve or reject. Without a
    terminal, `host pair` prints the code and exits; decide with `--approve REQUEST` or
    `--reject REQUEST`.
+4. Approved, the device confirms with its credential that it holds it; `host devices` marks a
+   device not confirmed yet as `(unconfirmed)`.
 
-An invitation holds the address to reach, the code and when it ends, the Host's ID and
-fingerprint, and its TLS key when it serves its own certificate; never a token or a credential.
-It is no network path: the address must be reachable from the device, so `--url` names another
-one, such as the HTTPS address of a proxy or a private network the device reaches the Host by.
-The address is HTTPS, or plain HTTP on the Host's own machine only. A Host listening on every
-address names this machine's address on its local network, of the family it listens on (`::`:
-IPv6); when there is none a device can reach, it makes no invitation and says so.
+An invitation (version 2) holds the Host's identity key, the code and when it ends, the routes to
+reach it, and its TLS key when it serves its own certificate; never a credential. It is no
+network path: an address must be reachable from the device, so `--url` names another one, such
+as the HTTPS address of a proxy or a private network the device reaches the Host by. An address
+is HTTPS, or plain HTTP on the Host's own machine only. A Host listening on every address names
+this machine's address on its local network, of the family it listens on (`::`: IPv6); when there
+is none a device can reach, it makes no invitation and says so.
 
-Approving gives the device its token, which it fetches once with its key; the code is then used
-up. Rejecting invalidates the code, as do ten wrong codes. Codes and undecided requests end with
-the Host. Paired devices are kept in `settings/management.json`, each with its token's hash only,
-until `alphaavatar host devices --revoke DEVICE`.
+A request is the device's: the same request ID with the same content, sent again after an answer
+was lost, finds the same request (a wrong code is not counted twice); the same ID with other
+content is refused (`request_conflict`) and gets nothing. Only the request's own credential reads
+its state or withdraws it. Approving, rejecting, the device withdrawing and the code ending are
+decided one at a time, and the first decision stands: withdrawn first, the request cannot be
+approved; approved first, withdrawing is refused (`already_approved`) and the device revokes
+itself instead. The code is used up by the approval. Rejecting invalidates the code, as do ten
+wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
+approved confirms by its credential alone, and one that was not is told it is unknown. Paired
+devices are kept in `settings/management.json` (format 2), each with its credential's hash only,
+until `alphaavatar host devices --revoke DEVICE` or the device revokes itself; devices of an
+earlier development build's format are dropped when the Host starts, and pair again.
 
 | Scope | Allows |
 | --- | --- |
@@ -151,14 +192,17 @@ hash of all of it.
   version and protocol), before anything runs. The CLI's requests on the local socket are checked
   too. A different release is refused whichever is older: there is no compatibility layer, and no
   `/v1/` path.
-- Over the network, send `Authorization: Bearer <token>`. A refusal answers
+- Over the network, a paired device sends `Authorization: Bearer <credential>`, the credential it
+  made when it paired, after a [challenge](#the-hosts-identity) on the same connection. A refusal
+  answers
   `{"error": {"code", "message", "details"}}`, with 400, 401, 403, 404, 409, 422 or 426 as its code
   says: `avatar_running`, `revision_conflict` and `operation_in_progress` are 409, for instance.
 
 | Route | Scope | Does |
 | --- | --- | --- |
 | `GET /hello` | anyone, no version | The product, its release version and protocol revision, and its build |
-| `GET /api/host` | anyone | Who the Host is: ID, AlphaAvatar version, URL, TLS, fingerprint, the key of the certificate it serves itself (`tls_spki`), whether pairing is open |
+| `GET /api/host/identity` | anyone | The Host's document, signed by its identity key: ID, key, TLS keys, routes, versions, sequence, validity |
+| `POST /api/host/challenge` | anyone | A device's nonce (and the origin it reached), signed by the identity, bound to the connection |
 | `GET /api/host/status` | manage | The Host, its protocol revision and build, its Avatar and the operations running |
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only |
@@ -171,9 +215,11 @@ hash of all of it.
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
 | `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
-| `POST /api/pairing/requests`, `GET /api/pairing/requests/{id}` | anyone | A device's request; its state, and its token once approved (`X-Device-Key`) |
+| `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
+| `GET`, `DELETE /api/pairing/requests/{id}` | the request's credential | Its state and, once approved, the device's ID; withdraw it |
 | `POST /api/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one |
+| `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
 | `POST /api/host/stop` | the local user | Stop the Host |
 
 - **Operations.** Starting or stopping the Avatar, a check and Doctor answer `202` with an

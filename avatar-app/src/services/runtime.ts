@@ -1,5 +1,6 @@
 import type { AppActivity } from "../platform/activity";
 import type { Clock } from "../platform/clock";
+import type { PlatformCrypto } from "../platform/crypto";
 import type { OwnedTransport } from "../platform/http";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { ConnectionSupervisor, type BorrowedSupervisor } from "./connection/connection-supervisor";
@@ -16,8 +17,11 @@ export interface AppPlatform {
   readonly transport: OwnedTransport | null;
   readonly activity: AppActivity;
   readonly newId: () => string;
-  readonly newKey: () => string;
+  /** `bytes` random bytes, base64url: request IDs, credentials, nonces. */
+  readonly newKey: (bytes: number) => string;
   readonly sha256: (text: string) => Promise<string>;
+  /** Null where the platform cannot check a Host's identity: nothing is sent to one then. */
+  readonly crypto: PlatformCrypto | null;
   readonly clock?: Clock;
 }
 
@@ -43,16 +47,17 @@ export class RuntimeCloseError extends Error {
  * secret store). It makes them, starts them in order, and closes them in the reverse order;
  * the services borrow what is shared, and none closes what it borrows.
  *
- * Starting: the transport opened, the saved Hosts loaded, supervision started, a pairing
- * request kept from an earlier run waited for again. A step that fails ends what began, as
- * closing does. Closing: pairing (a poll or a token being kept is let end), supervision, the
+ * Starting: the transport opened, the saved Hosts loaded, supervision started, a pairing kept
+ * from an earlier run gone on with (sent, waited for, confirmed or left, as far as it went). A
+ * step that fails ends what began, as closing does. Closing: pairing (what it runs is
+ * abandoned: what a later run needs is kept before anything is sent), supervision, the
  * saved Hosts (operations admitted are let end), then the transport (exchanges still under way
  * end) and the secret store. A close while starting stops it at its next step. Starting and
  * closing again wait for the same start or close; a closed runtime does not start again.
  *
  * A runtime that replaces another (Fast Refresh, in development) starts only once the other has
- * closed (`after`): a pairing the other still waits for, with a one-time token on its way, is
- * never waited for twice, and the saved Hosts are read as the other left them.
+ * closed (`after`): a pairing the other still runs is never run twice at once, and the saved
+ * Hosts are read as the other left them.
  *
  * Nothing here changes anything on a Host: ending the runtime never stops a Host or its Avatar.
  */
@@ -71,12 +76,13 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, newId, newKey, sha256, clock } = platform;
+    const { records, secrets, lock, transport, activity, newId, newKey, sha256, crypto, clock } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
-    this.#supervisor = new ConnectionSupervisor({ registry: this.#registry, transport, activity, clock });
-    this.#pairing = new PairingService({ registry: this.#registry, transport, activity, newKey, sha256, clock });
+    const registry = this.#registry;
+    this.#supervisor = new ConnectionSupervisor({ registry, transport, crypto, newKey, activity, clock });
+    this.#pairing = new PairingService({ registry, transport, crypto, activity, newKey, sha256, clock });
     this.services = { registry: this.#registry, supervisor: this.#supervisor, pairing: this.#pairing };
   }
 
@@ -97,7 +103,7 @@ export class AppRuntime {
       await this.#registry.load();
       this.#stopIfClosing();
       this.#supervisor.start();
-      const kept = this.#registry.snapshot().hosts.find((host) => host.pairing === "kept");
+      const kept = this.#registry.snapshot().hosts.find((host) => host.credential.state === "pairing");
       if (kept !== undefined) await this.#pairing.resume(kept.id);
     } catch (error) {
       // Partly started: what began ends, as closing ends it (the error is the start's).

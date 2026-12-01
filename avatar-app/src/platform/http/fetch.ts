@@ -48,8 +48,8 @@ function reactNative(): boolean {
  * An `HttpTransport` over `fetch`: the browser's on the Web, Node's in tests. One request per
  * call, no retry.
  *
- * It never follows a redirect: what a request carries for the chosen Host (its device key,
- * pairing code, token or body) must not reach whatever address the Host's address points to.
+ * It never follows a redirect: what a request carries for the chosen Host (its credential,
+ * pairing code or body) must not reach whatever address the Host's address points to.
  * A redirect ends the request as `redirected` before anything is sent there. React Native's
  * fetch cannot promise that, so on iOS Host calls go through the native transport instead
  * (plan §13.14 step 5); this one refuses to be made there without an explicit `fetch`.

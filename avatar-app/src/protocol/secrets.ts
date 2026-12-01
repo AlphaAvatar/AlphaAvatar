@@ -33,23 +33,14 @@ abstract class Secret {
   }
 }
 
-/** A paired device's bearer token: what the Host gave this device once, on approval. */
-export class DeviceToken extends Secret {
+/** The credential this device made for one Host: random bits it keeps, sends as a bearer
+ * (pairing, then as a paired device), and whose SHA-256 alone the Host keeps. A Host never
+ * gives one. */
+export class DeviceCredential extends Secret {
   constructor(value: string) {
-    if (value.length === 0) {
-      throw new RangeError("A device token is not empty");
+    if (value.length < 32 || value.length > 256) {
+      throw new RangeError("A device credential is 32 to 256 characters");
     }
-    super(value, "DeviceToken");
-  }
-}
-
-/** The secret a device makes for itself to pair: it proves the device fetching the token is
- * the one that asked. The Host keeps only its hash. */
-export class DeviceKey extends Secret {
-  constructor(value: string) {
-    if (value.length < 16 || value.length > 256) {
-      throw new RangeError("A device key is 16 to 256 characters");
-    }
-    super(value, "DeviceKey");
+    super(value, "DeviceCredential");
   }
 }

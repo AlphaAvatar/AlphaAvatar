@@ -1,20 +1,19 @@
 {
-  "method": "POST",
-  "path": "/api/pairing/requests",
-  "status": 201,
+  "method": "PUT",
+  "path": "/api/pairing/requests/Ow4cf_XpjuH-cRVv-vvPoA",
+  "status": 200,
   "body": {
-    "id": "98b627704f3e1eae",
-    "generation": "015554f3375d637a",
+    "id": "Ow4cf_XpjuH-cRVv-vvPoA",
+    "generation": "6ff7c079c1e41e67",
     "device_name": "Integration test",
-    "fingerprint": "D4B7-7A8F-C907-6E06",
+    "fingerprint": "0840-9D71-EE13-9DFD",
     "scopes": [
       "manage"
     ],
     "state": "pending",
-    "created_at": "2026-12-01T14:00:09.333513+00:00",
-    "expires_at": "2026-12-01T14:10:09.332300+00:00",
+    "created_at": "2026-12-01T16:24:22.339767+00:00",
+    "expires_at": "2026-12-01T16:34:22.338881+00:00",
     "decided_at": null,
-    "device_id": null,
-    "host_fingerprint": "3E56-A2B2-FB16-3FD7"
+    "device_id": null
   }
 }

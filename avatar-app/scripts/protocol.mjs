@@ -7,7 +7,8 @@
 // from the Host's protocol models (scripts/protocol/export.py). This generator reads the subset
 // of JSON Schema those models produce and fails on anything else, never leaving a constraint
 // out: objects (closed, or open for the bootstrap), records, arrays, strings, enums and
-// constants, integers and numbers with their bounds, booleans, null, unions and references.
+// constants with their lengths, integers and numbers with their bounds, booleans, null, unions
+// and references.
 // Node's standard library only: no dependency to install, nothing that differs by machine.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -26,6 +27,7 @@ const KEYWORDS = new Set([
   "enum",
   "items",
   "maximum",
+  "maxLength",
   "minimum",
   "minLength",
   "properties",
@@ -106,15 +108,27 @@ function expression(schema, where, uses) {
   }
   if (schema.const !== undefined) {
     only(schema, ["const", "type", "default"], where);
-    if (typeof schema.const !== "string" || schema.type !== "string") fail(where, "a const other than a string");
+    const kinds = { string: "string", integer: "number", number: "number", boolean: "boolean" };
+    const integral = schema.type !== "integer" || Number.isInteger(schema.const);
+    if (kinds[schema.type] === undefined || typeof schema.const !== kinds[schema.type] || !integral) {
+      fail(where, "a const whose value is not of its type");
+    }
     return `z.literal(${JSON.stringify(schema.const)})`;
   }
 
   switch (schema.type) {
     case "string": {
-      only(schema, ["type", "minLength", "default"], where);
-      if (schema.minLength !== undefined && !Number.isInteger(schema.minLength)) fail(where, "minLength is not an integer");
-      return schema.minLength === undefined ? "z.string()" : `z.string().min(${schema.minLength})`;
+      only(schema, ["type", "minLength", "maxLength", "default"], where);
+      let out = "z.string()";
+      for (const [name, method] of [
+        ["minLength", "min"],
+        ["maxLength", "max"],
+      ]) {
+        if (schema[name] === undefined) continue;
+        if (!Number.isInteger(schema[name])) fail(where, `${name} is not an integer`);
+        out += `.${method}(${schema[name]})`;
+      }
+      return out;
     }
     case "integer":
       only(schema, ["type", "minimum", "maximum", "default"], where);

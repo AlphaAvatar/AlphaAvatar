@@ -1,32 +1,33 @@
 /**
  * Connection invitations, as a Host makes them (avatar-host management/access/invitation.py):
- * one link with what a device needs to reach the Host and ask to pair. Version 1:
+ * one link with what a device needs to reach the Host and ask to pair. Version 2:
  *
- *     alphaavatar://pair?v=1&url=URL&code=CODE&expires=TIME&host=HOST_ID&fp=FINGERPRINT[&spki=PIN]
+ *     alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
  *
- * An invitation is no network path (the address must be reachable) and no proof of who answers
- * there: the device still checks the transport, then compares the Host it finds with the one
- * named here. Nothing in it outlives the code: never a token or a credential.
+ * It names the Host by its identity key (its host_id follows from it), which every connection
+ * is then checked by: a document the key signed, a challenge it signs. It is no network path
+ * (a route must be reachable). Nothing in it outlives the code: never a credential.
  */
 import { HostAddressError, normalizeHostAddress } from "./address";
 
-export const INVITATION_VERSION = 1;
+export const INVITATION_VERSION = 2;
 
 export interface Invitation {
-  /** The address to reach: https://, or http:// on loopback. */
+  /** The first route: the address to reach, https:// or http:// on loopback. */
   readonly url: string;
+  readonly routes: readonly string[];
   readonly code: string;
   /** When the code ends, as an instant (ms). */
   readonly expiresAt: number;
-  readonly hostId: string;
-  readonly fingerprint: string;
+  /** The Host's identity key (SPKI DER, base64url). */
+  readonly identityKey: string;
   /** The SPKI pin of the certificate the Host serves itself, when it serves its own. */
   readonly spki: string | null;
 }
 
 /**
  * - `not_invitation`: not an AlphaAvatar invitation at all: nothing is read from it.
- * - `unsupported`: a later version of the format.
+ * - `unsupported`: another version of the format.
  * - `invalid`: an invitation missing a field or holding one that cannot be used.
  */
 export type InvitationProblem = "not_invitation" | "unsupported" | "invalid";
@@ -44,7 +45,7 @@ export class InvitationError extends Error {
 
 const LOOPBACK = /^http:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?$/;
 const PIN = /^[A-Za-z0-9_-]{43}$/;
-const HOST_ID = /^[0-9a-f]{8,64}$/;
+const KEY = /^[A-Za-z0-9_-]{40,200}$/;
 const PREFIX = "alphaavatar://pair?";
 
 function field(query: URLSearchParams, name: string): string {
@@ -53,6 +54,20 @@ function field(query: URLSearchParams, name: string): string {
     throw new InvitationError("invalid", `The invitation has no ${name}`);
   }
   return value.trim();
+}
+
+function route(text: string): string {
+  let url: string;
+  try {
+    url = normalizeHostAddress(text);
+  } catch (error) {
+    if (error instanceof HostAddressError) throw new InvitationError("invalid", error.message);
+    throw error;
+  }
+  if (!url.startsWith("https://") && !LOOPBACK.test(url)) {
+    throw new InvitationError("invalid", "An invitation's address is https://, or http:// on the same machine");
+  }
+  return url;
 }
 
 /** Read an invitation link (as scanned, opened or pasted). Whether its code has expired is
@@ -67,30 +82,18 @@ export function parseInvitation(text: string): Invitation {
     throw new InvitationError("unsupported", "This invitation is of a version this App cannot read");
   }
 
-  let url: string;
-  try {
-    url = normalizeHostAddress(field(query, "url"));
-  } catch (error) {
-    if (error instanceof HostAddressError) throw new InvitationError("invalid", error.message);
-    throw error;
-  }
-  if (!url.startsWith("https://") && !LOOPBACK.test(url)) {
-    throw new InvitationError(
-      "invalid",
-      "An invitation's address is https://, or http:// on the same machine",
-    );
-  }
-
+  const routes = query.getAll("r").map((given) => route(given.trim()));
+  if (routes.length === 0) throw new InvitationError("invalid", "The invitation names no address");
   const expiresAt = Date.parse(field(query, "expires"));
   if (Number.isNaN(expiresAt)) throw new InvitationError("invalid", "The invitation's expiry is not a time");
-  const hostId = field(query, "host");
-  if (!HOST_ID.test(hostId)) throw new InvitationError("invalid", "The invitation's Host ID is not one");
+  const identityKey = field(query, "ik");
+  if (!KEY.test(identityKey)) throw new InvitationError("invalid", "The invitation's identity key is not one");
   const spki = query.get("spki");
   if (spki !== null && !PIN.test(spki)) {
     throw new InvitationError("invalid", "The invitation's certificate key is not a SHA-256 pin");
   }
 
-  return { url, code: field(query, "code"), expiresAt, hostId, fingerprint: field(query, "fp"), spki };
+  return { url: routes[0]!, routes, code: field(query, "code"), expiresAt, identityKey, spki };
 }
 
 export function expired(invitation: Pick<Invitation, "expiresAt">, now: number): boolean {

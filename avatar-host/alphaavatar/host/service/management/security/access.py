@@ -14,8 +14,9 @@
 """Authentication and authorization of the management service, in one place.
 
 A call is authenticated by where it comes in: the local socket is the Host's own user, holding
-every scope; on the network, a paired device's token (``Authorization: Bearer``) names the
-device, and nothing names anyone else. Authorization is the policy below: what each action
+every scope; on the network, a paired device's credential (``Authorization: Bearer``), which
+the device made and of which the Host keeps the hash, names the device, and nothing names
+anyone else. Authorization is the policy below: what each action
 needs. The API checks it before it reads a request, and each component checks it again at its
 entry points, so that no caller reaches business logic without the policy, HTTP or not.
 """
@@ -39,6 +40,7 @@ ANONYMOUS = Principal(PrincipalKind.ANONYMOUS)
 POLICY: dict[Action, Scope | Requirement] = {
     Action.HELLO: Requirement.PUBLIC,
     Action.HOST_IDENTITY: Requirement.PUBLIC,
+    Action.HOST_CHALLENGE: Requirement.PUBLIC,
     Action.HOST_STATUS: Scope.MANAGE,
     Action.HOST_STOP: Requirement.OWNER,
     Action.OPERATIONS_READ: Scope.MANAGE,
@@ -55,11 +57,14 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.DOCTOR_RUN: Scope.MANAGE,
     Action.PAIRING_CODE: Scope.PAIR,
     Action.PAIRING_READ: Scope.PAIR,
-    Action.PAIRING_REQUEST: Requirement.PUBLIC,
+    # A device's own request, before it is a device: it proves the credential it was made with.
+    Action.PAIRING_SUBMIT: Requirement.PUBLIC,
     Action.PAIRING_POLL: Requirement.PUBLIC,
+    Action.PAIRING_WITHDRAW: Requirement.PUBLIC,
     Action.PAIRING_DECIDE: Scope.PAIR,
     Action.DEVICES_READ: Scope.PAIR,
     Action.DEVICES_REVOKE: Scope.PAIR,
+    Action.DEVICES_SELF: Requirement.DEVICE,
 }
 
 
@@ -74,21 +79,21 @@ class Authorized(Protocol):
 
 
 class DeviceLookup(Protocol):
-    """Where a token finds its device: the devices this Host authorizes."""
+    """Where a credential finds its device: the devices this Host authorizes."""
 
-    def authorize(self, token: str) -> Authorized | None: ...
+    def authorize(self, credential: str) -> Authorized | None: ...
 
 
 def authenticate(channel: Channel, authorization: str, devices: DeviceLookup) -> Principal:
-    """Who calls: the Host's own user on the local socket; the device a bearer token belongs
-    to; else anyone."""
+    """Who calls: the Host's own user on the local socket; the device a bearer credential
+    belongs to; else anyone."""
     if channel == Channel.LOCAL:
         return OWNER
 
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
+    scheme, _, credential = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not credential.strip():
         return ANONYMOUS
-    device = devices.authorize(token.strip())
+    device = devices.authorize(credential.strip())
     if device is None:
         return ANONYMOUS
     return Principal(PrincipalKind.DEVICE, device.id, tuple(device.scopes))
@@ -98,7 +103,16 @@ def permit(principal: Principal, action: Action) -> None:
     """Refuse ``principal`` an action it may not take: ``unauthorized`` when it needs a paired
     device and none called, ``forbidden`` when the caller lacks what it needs."""
     needs = POLICY[action]
-    if needs == Requirement.PUBLIC or principal.kind == PrincipalKind.OWNER:
+    if needs == Requirement.PUBLIC:
+        return
+    if needs == Requirement.DEVICE:
+        # What a device does as itself: the Host's own user is no device.
+        if principal.kind == PrincipalKind.DEVICE:
+            return
+        if principal.kind == PrincipalKind.OWNER:
+            raise ManagementError("forbidden", "This route is a paired device's own")
+        raise ManagementError("unauthorized", "This route needs a paired device")
+    if principal.kind == PrincipalKind.OWNER:
         return
     if principal.kind == PrincipalKind.ANONYMOUS:
         raise ManagementError("unauthorized", "This route needs a paired device")

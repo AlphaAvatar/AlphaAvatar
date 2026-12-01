@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
 import type { HttpTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostError, PROTOCOL, RELEASE_VERSION } from "../../src/protocol";
+import { DeviceCredential, HostError, PROTOCOL, RELEASE_VERSION, hostDocumentSchema, challengeSchema } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 
 interface Fixture {
@@ -40,11 +40,13 @@ function answering(name: string): HostClient {
   return new HostClient({
     baseUrl: "http://127.0.0.1:8091",
     transport,
-    token: new DeviceToken("fixture-device-token-not-a-real-one-000000"),
+    credential: new DeviceCredential("fixture-device-credential-not-a-real-one"),
   });
 }
 
-const KEY = new DeviceKey("contract-device-key-0123456789abcdef");
+/** The request ID a recorded pairing answer is for. */
+const recordedId = (name: string) => (fixture(name).body as { id: string }).id;
+const SUBMITTED = { code: "ABCD-EFGH", deviceName: "Contract test", scopes: ["manage" as const], credentialSha256: "a".repeat(64) };
 
 async function refused(call: Promise<unknown>): Promise<HostError> {
   try {
@@ -61,22 +63,30 @@ describe("answers a real Host gave", () => {
     expect(readdirSync(DIRECTORY).sort()).toEqual([
       "avatar-failed.json",
       "avatar-stopped.json",
+      "challenge.json",
       "configs-default.json",
       "configs-empty.json",
+      "device-confirmed.json",
+      "error-already-approved.json",
       "error-forbidden.json",
       "error-pairing-refused.json",
+      "error-request-conflict.json",
       "error-unauthorized.json",
       "host-status.json",
       "identity.json",
       "pairing-poll-approved.json",
       "pairing-poll-pending.json",
       "pairing-request.json",
+      "pairing-withdrawn.json",
     ]);
   });
 
-  it("identity", async () => {
-    const { identity } = await answering("identity").probe();
-    expect(identity).toMatchObject({ version: RELEASE_VERSION, tls: false, pairing: { active: false } });
+  it("the signed identity, and a signed challenge, as documents this protocol reads", async () => {
+    const { signed } = await answering("identity").identity();
+    expect(hostDocumentSchema.parse(JSON.parse(signed.document))).toMatchObject({ v: 1, version: RELEASE_VERSION, protocol: PROTOCOL });
+
+    const challenged = await answering("challenge").challenge("n".repeat(43), "http://127.0.0.1:8091");
+    expect(challengeSchema.parse(JSON.parse(challenged.signed.challenge))).toMatchObject({ purpose: "alphaavatar.challenge", tls_spki: null });
   });
 
   it("host status", async () => {
@@ -103,35 +113,33 @@ describe("answers a real Host gave", () => {
     expect(configs.profiles.length).toBeGreaterThan(0);
   });
 
-  it("a pairing request and its progress, the token wrapped", async () => {
-    const request = await answering("pairing-request").requestPairing({
-      code: "ABCD-EFGH",
-      deviceName: "Contract test",
-      deviceKey: KEY,
-      scopes: ["manage"],
-    });
-    expect(request.state).toBe("pending");
+  it("a pairing request, its progress, the device confirming itself, and a request withdrawn", async () => {
+    const id = recordedId("pairing-request");
+    expect((await answering("pairing-request").submitPairing(id, SUBMITTED)).state).toBe("pending");
+    expect((await answering("pairing-poll-pending").pollPairing(id)).state).toBe("pending");
 
-    const pending = await answering("pairing-poll-pending").pollPairing(request.id, KEY);
-    expect(pending.token).toBeNull();
+    const approved = await answering("pairing-poll-approved").pollPairing(id);
+    expect(approved.state).toBe("approved");
+    expect(approved.device_id).toEqual(expect.any(String));
 
-    const approved = await answering("pairing-poll-approved").pollPairing(request.id, KEY);
-    expect(approved.token).toBeInstanceOf(DeviceToken);
-    expect(JSON.stringify(approved)).not.toContain("fixture-device-token");
+    const confirmed = await answering("device-confirmed").confirmSelf();
+    expect(confirmed.id).toBe(approved.device_id);
+    expect(confirmed.confirmed_at).toEqual(expect.any(String));
+
+    const withdrawn = await answering("pairing-withdrawn").withdrawPairing(recordedId("pairing-withdrawn"));
+    expect(withdrawn).toMatchObject({ state: "withdrawn", device_id: null });
   });
 
   it("refusals, by kind", async () => {
     expect((await refused(answering("error-unauthorized").status())).kind).toBe("unauthorized");
     expect((await refused(answering("error-forbidden").devices())).kind).toBe("forbidden");
 
-    const wrongCode = await refused(
-      answering("error-pairing-refused").requestPairing({
-        code: "WRONG-CODE",
-        deviceName: "Contract test",
-        deviceKey: KEY,
-        scopes: ["manage"],
-      }),
-    );
+    const path = (name: string) => fixture(name).path.split("/").at(-1)!;
+    const wrongCode = await refused(answering("error-pairing-refused").submitPairing(path("error-pairing-refused"), { ...SUBMITTED, code: "WRONG-CODE" }));
     expect(wrongCode).toMatchObject({ kind: "forbidden", detail: { code: "pairing_refused" } });
+    const conflict = await refused(answering("error-request-conflict").submitPairing(path("error-request-conflict"), SUBMITTED));
+    expect(conflict).toMatchObject({ kind: "conflict", detail: { code: "request_conflict" } });
+    const late = await refused(answering("error-already-approved").withdrawPairing(path("error-already-approved")));
+    expect(late).toMatchObject({ kind: "conflict", detail: { code: "already_approved" } });
   });
 });

@@ -48,7 +48,7 @@ describe("a Host that never answers", () => {
       timeouts: { identity: 300 },
     });
 
-    expect((await hostFailure(client.probe())).kind).toBe("timeout");
+    expect((await hostFailure(client.identity())).kind).toBe("timeout");
   });
 
   it("stops waiting when the caller cancels", async () => {
@@ -56,7 +56,7 @@ describe("a Host that never answers", () => {
     const canceled = new AbortController();
     setTimeout(() => canceled.abort(), 100);
 
-    expect((await hostFailure(client.probe({ signal: canceled.signal }))).kind).toBe("aborted");
+    expect((await hostFailure(client.identity({ signal: canceled.signal }))).kind).toBe("aborted");
   });
 });
 

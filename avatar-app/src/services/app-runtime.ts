@@ -1,4 +1,5 @@
 import { appActivity } from "../platform/activity";
+import { platformCrypto } from "../platform/crypto";
 import { platformTransport } from "../platform/http";
 import { randomId, randomKey, sha256Hex } from "../platform/random";
 import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
@@ -15,6 +16,7 @@ function platformResources(): AppPlatform {
     newId: randomId,
     newKey: randomKey,
     sha256: sha256Hex,
+    crypto: platformCrypto(),
   };
 }
 

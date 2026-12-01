@@ -2,7 +2,8 @@
  * Records a real Host's answers as the contract tests' fixtures. With
  * ALPHAAVATAR_RECORD_FIXTURES=1, `pnpm test:integration` writes each answer the test saves to
  * tests/contract/fixtures/, with what differs between runs or machines made fixed: the Host's
- * ID, address, home and process, and any token.
+ * ID, identity key, address, home and process, and its signatures (a fixture's are not
+ * checked: what it shows is the answers' shape, not a signature).
  */
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -14,11 +15,12 @@ const RECORD = process.env.ALPHAAVATAR_RECORD_FIXTURES === "1";
 const FIXTURES = resolve(__dirname, "../../contract/fixtures");
 
 export const FIXED = {
-  hostId: "0123456789abcdef0123456789abcdef",
+  hostId: "abcdefghijklmnopqrstuvwxyz234567",
+  identityKey: "fixture-identity-key-not-a-real-one",
   url: "http://127.0.0.1:8091",
   home: "/home/user/.local/share/alphaavatar",
   pid: 4242,
-  token: "fixture-device-token-not-a-real-one-000000",
+  signature: "fixture-signature-not-a-real-one",
 } as const;
 
 interface Exchange {
@@ -42,14 +44,22 @@ export class Recorder {
   };
 
   /** Save the last answer as `<name>.json`, when recording. */
-  async save(name: string, host: RunningHost, hostId: string): Promise<void> {
+  async save(name: string, host: RunningHost, hostId: string, identityKey: string): Promise<void> {
     if (!RECORD || this.#last === undefined) return;
 
     const { method, url, status, text } = this.#last;
     const fixed = (value: string) =>
-      value.split(host.url).join(FIXED.url).split(host.home).join(FIXED.home).split(hostId).join(FIXED.hostId);
+      value
+        .split(host.url)
+        .join(FIXED.url)
+        .split(host.home)
+        .join(FIXED.home)
+        .split(hostId)
+        .join(FIXED.hostId)
+        .split(identityKey)
+        .join(FIXED.identityKey);
     const walk = (value: unknown, key?: string): unknown => {
-      if (key === "token" && typeof value === "string") return FIXED.token;
+      if (key === "signature" && typeof value === "string") return FIXED.signature;
       if (key === "pid" && typeof value === "number") return FIXED.pid;
       if (typeof value === "string") return fixed(value);
       if (Array.isArray(value)) return value.map((item) => walk(item));

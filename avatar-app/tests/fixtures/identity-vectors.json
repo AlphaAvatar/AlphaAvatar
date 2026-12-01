@@ -1,0 +1,39 @@
+{
+  "identity_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ",
+  "host_id": "ww6ojmyhf3i6chmtj5457hodp7zihnp7",
+  "fingerprint": "B5BC-E4B3-072E-D1E1",
+  "document": {
+    "text": "{\"expires_at\":\"2026-12-02T00:00:00+00:00\",\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"identity_key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ\",\"issued_at\":\"2026-12-01T00:00:00+00:00\",\"protocol\":\"0000000000000000\",\"routes\":[\"https://192.0.2.10:8091\"],\"sequence\":7,\"tls_spki\":[\"synthetic-tls-spki-pin-not-a-real-one-00000\"],\"v\":1,\"version\":\"0.6.9\"}",
+    "signature": "P6qyc2QONn0Ffm5A0GPa_PcigAQQigV3oRqM8gPAWzh4OkqVDLDLTRsK6Pa1dadHZqParFKYCgSZsntL_R_diA"
+  },
+  "challenge": {
+    "text": "{\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"issued_at\":\"2026-12-01T16:29:04.761095+00:00\",\"nonce\":\"synthetic-nonce-0123456789abcdef\",\"origin\":\"https://192.0.2.10:8091\",\"purpose\":\"alphaavatar.challenge\",\"tls_spki\":null,\"v\":1}",
+    "signature": "qgRe6PDMmjDRWi8XH1NP7RtMPUjDYGPEQAhR56j_jUYpsn8SvGIhXjVn2vX9u3_uFb6kM0d8Tq9uXO3sjBD_lA"
+  },
+  "rejected": [
+    {
+      "why": "another key",
+      "identity_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs8ondvOQKbE75ESZaF4UdA16WRTGTPLiejjS-gOhi1w6Ika7WpHbNnU6c6XJvIlKVRYbiOcyoFqhIwvbL8If5g",
+      "text": "{\"expires_at\":\"2026-12-02T00:00:00+00:00\",\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"identity_key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ\",\"issued_at\":\"2026-12-01T00:00:00+00:00\",\"protocol\":\"0000000000000000\",\"routes\":[\"https://192.0.2.10:8091\"],\"sequence\":7,\"tls_spki\":[\"synthetic-tls-spki-pin-not-a-real-one-00000\"],\"v\":1,\"version\":\"0.6.9\"}",
+      "signature": "P6qyc2QONn0Ffm5A0GPa_PcigAQQigV3oRqM8gPAWzh4OkqVDLDLTRsK6Pa1dadHZqParFKYCgSZsntL_R_diA"
+    },
+    {
+      "why": "one bit flipped",
+      "identity_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ",
+      "text": "{\"expires_at\":\"2026-12-02T00:00:00+00:00\",\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"identity_key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ\",\"issued_at\":\"2026-12-01T00:00:00+00:00\",\"protocol\":\"0000000000000000\",\"routes\":[\"https://192.0.2.10:8091\"],\"sequence\":7,\"tls_spki\":[\"synthetic-tls-spki-pin-not-a-real-one-00000\"],\"v\":1,\"version\":\"0.6.9\"}",
+      "signature": "Pqqyc2QONn0Ffm5A0GPa_PcigAQQigV3oRqM8gPAWzh4OkqVDLDLTRsK6Pa1dadHZqParFKYCgSZsntL_R_diA"
+    },
+    {
+      "why": "a DER signature",
+      "identity_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ",
+      "text": "{\"expires_at\":\"2026-12-02T00:00:00+00:00\",\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"identity_key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ\",\"issued_at\":\"2026-12-01T00:00:00+00:00\",\"protocol\":\"0000000000000000\",\"routes\":[\"https://192.0.2.10:8091\"],\"sequence\":7,\"tls_spki\":[\"synthetic-tls-spki-pin-not-a-real-one-00000\"],\"v\":1,\"version\":\"0.6.9\"}",
+      "signature": "MEYCIQCP3x0xXTF-VvI5ouO7Be-FLb81w_KJarVTq-BD2xgffAIhAMBOPmot-WDeRlj-tZ-ag_lHr6Cqv7cxV8PbY5_AoLaR"
+    },
+    {
+      "why": "the text changed",
+      "identity_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ",
+      "text": "{\"expires_at\":\"2026-12-02T00:00:00+00:00\",\"host_id\":\"ww6ojmyhf3i6chmtj5457hodp7zihnp7\",\"identity_key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgf3lPTtd6K42JFj7OxwDwCLk6yo_LJTeD67peX6aa5UaQH9MuB9XPkgypC4w9z9t0UXQPx6n3AoWVbfl4RljyQ\",\"issued_at\":\"2026-12-01T00:00:00+00:00\",\"protocol\":\"0000000000000000\",\"routes\":[\"https://192.0.2.10:8091\"],\"sequence\":8,\"tls_spki\":[\"synthetic-tls-spki-pin-not-a-real-one-00000\"],\"v\":1,\"version\":\"0.6.9\"}",
+      "signature": "P6qyc2QONn0Ffm5A0GPa_PcigAQQigV3oRqM8gPAWzh4OkqVDLDLTRsK6Pa1dadHZqParFKYCgSZsntL_R_diA"
+    }
+  ]
+}

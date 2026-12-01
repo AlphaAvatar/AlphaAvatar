@@ -104,7 +104,7 @@ Find the owner before adding state, a background task or a close operation.
 
 | Owner | What it owns | Implementation entry |
 | --- | --- | --- |
-| Host management | The outermost Host layer: operations, Avatar start/stop, pairing, devices and the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
+| Host management | The outermost Host layer: the Host's identity, operations, Avatar start/stop, pairing, devices and the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
 | Host application | Shared services, execution supervision, health and signals. | [service/application/](avatar-host/alphaavatar/host/service/application/). |
 | Host execution | A child execution's Engine and AvatarRuntime lifecycle. | [service/execution/](avatar-host/alphaavatar/host/service/execution/). |
 | Session attachment | Input/output adapters, subscriptions and connection attachment. | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/). |
@@ -597,7 +597,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Future App presentation | App design/implementation → Core/RTC delivery contract → frontend checks. |
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
-| Management API, pairing or Avatar lifecycle | Host `service/management/` (`api/` protocol models and `contract.py` → routes → `components/` rules; access policy in `security/`) → `scripts/protocol/export.py` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
+| Management API, pairing or Avatar lifecycle | Host `service/management/` (`api/` protocol models and `contract.py` → routes → `components/` rules; access policy and the Host's identity in `security/`) → `scripts/protocol/export.py` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
 | App screens or its Host connection | `avatar-app/src` (`protocol`, its `generated.ts` from the Host's contract by `pnpm protocol` → `services` → `screens`/`components`, composed by `app`; layers in `eslint.config.js`; iOS transport in `avatar-app/modules`) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
@@ -633,7 +633,7 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [cli/doctor.md](docs/cli/doctor.md) | Static/runtime diagnosis, external-service controls, reports, evidence and timing metrics. |
 | [cli/dev.md](docs/cli/dev.md) | Development-mode startup, defaults, logging and supported options. |
 | [cli/start.md](docs/cli/start.md) | Service-mode startup, configuration overrides and operating behavior. |
-| [cli/host.md](docs/cli/host.md) | The Host management service: who starts and stops what, settings, pairing devices and the management API. |
+| [cli/host.md](docs/cli/host.md) | The Host management service: who starts and stops what, settings, the Host's identity, pairing devices and the management API. |
 | [cli/test.md](docs/cli/test.md) | Proposed capability-test command; not available, and whether to offer it is undecided (Roadmap QA-06). |
 | [cli/cli.html](docs/cli/cli.html) | Recorded CLI display gallery; illustrative output, not live service or benchmark evidence. |
 | [cli/cli-output.json](docs/cli/cli-output.json) | The recorded screens both CLI output pages are generated from, with their text in each language and the colors of the 4-bit codes (the docs site uses them too); a `terminal NAME` code block in a document shows panel NAME (`scripts/docs/cli_preview.py`). |

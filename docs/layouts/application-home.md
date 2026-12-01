@@ -55,7 +55,9 @@ sets `application.home`, it must name that same home. See
 ├── settings/
 │   ├── settings.yaml              # default_bundle, the stored credentials' name, management.
 │   ├── credentials-<id>.env       # Credentials setup stored, readable only by you.
-│   ├── management.json            # The Host's identity and paired devices, readable only by you.
+│   ├── identity.key               # The Host's identity key: the Host itself. Readable only by you.
+│   ├── identity.json              # Its signed document's sequence. Readable only by you.
+│   ├── management.json            # The paired devices, readable only by you.
 │   └── management.key, .crt       # Off loopback without tls: the Host's own TLS key and certificate.
 ├── run/                           # The running Host's lock and run file; readable only by you.
 ├── cache/                         # The application cache, unless application.cache_root moves it.
@@ -77,10 +79,12 @@ identifier, and the filesystem-safe form of the Avatar ID.
   `config init` and setup write it. A credentials file exists only once you agreed in setup to
   store what you typed; [credentials](../cli/config.md#credentials) says where else a command
   finds them.
-- **The Host** ([host](../cli/host.md)): `management.json` holds its identity and the devices
-  paired with it, each with its token's hash; `management.key` and `management.crt`, the TLS key
-  and certificate it serves when it listens beyond loopback without `management.tls` (devices pin
-  that key: keep the key with the rest, or pair them again); `run/` holds the lock one running Host takes and the
+- **The Host** ([host](../cli/host.md)): `identity.key` is its identity: lose or replace it and it
+  is another Host, which every device pairs with again, so back it up with the rest;
+  `identity.json` keeps its signed document's sequence; `management.json` holds the devices
+  paired with it, each with its credential's hash; `management.key` and `management.crt`, the TLS
+  key and certificate it serves when it listens beyond loopback without `management.tls` (a new
+  key is followed by paired devices once the identity signs it); `run/` holds the lock one running Host takes and the
   file naming its local socket, removed when it stops. The lock file stays.
 - **The cache** keeps model files under `models/`; it can be cleared and downloaded again, unlike
   the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing

@@ -13,6 +13,7 @@
 # limitations under the License.
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -46,20 +47,33 @@ class PairingCode:
 
 @dataclass(slots=True)
 class PairingRequest:
-    """A device's request to pair with a code's generation, and its decision."""
+    """A device's request to pair with a code's generation, under the ID the device made, and
+    its decision. What it was made with (its code's hash, name, scopes and the hash of the
+    credential the device holds) is what a repeat of it must bring again."""
 
     id: str
     generation: str
+    code_sha256: str = field(repr=False)
     device_name: str
-    device_key_sha256: str = field(repr=False)
+    credential_sha256: str = field(repr=False)
     fingerprint: str
     scopes: tuple[Scope, ...]
     created_at: float
-    expires_at: float  # Undecided by then, it lapses; approved, its token waits that long
+    expires_at: float  # Undecided by then, it lapses
     state: PairingRequestState = PairingRequestState.PENDING
     decided_at: float | None = None
     device_id: str | None = None
-    token: str | None = field(default=None, repr=False)  # Handed to the device once
+
+    def same(
+        self, code_sha256: str, device_name: str, scopes: tuple[Scope, ...], credential_sha256: str
+    ) -> bool:
+        """Whether a repeat brings what this request was made with."""
+        return (
+            self.code_sha256 == code_sha256
+            and self.device_name == device_name
+            and self.scopes == scopes
+            and hmac.compare_digest(self.credential_sha256, credential_sha256)
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

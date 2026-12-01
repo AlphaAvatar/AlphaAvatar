@@ -59,6 +59,14 @@ def query[Model: BaseModel](request: web.Request, model: type[Model]) -> Model:
         raise _invalid(error, "query") from None
 
 
+def bearer(value: str | None) -> str:
+    """The credential of an ``Authorization: Bearer`` header."""
+    scheme, _, credential = (value or "").partition(" ")
+    if scheme.lower() != "bearer" or not credential.strip():
+        raise ManagementError("invalid_request", "Authorization is Bearer and a credential")
+    return credential.strip()
+
+
 def headers(request: web.Request, wanted: tuple[Header, ...]) -> dict[str, str | None]:
     """The endpoint's own headers; a required one missing or empty is refused."""
     found: dict[str, str | None] = {}

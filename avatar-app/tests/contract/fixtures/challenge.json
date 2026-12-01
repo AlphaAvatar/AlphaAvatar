@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/api/host/challenge",
+  "status": 200,
+  "body": {
+    "challenge": "{\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"issued_at\":\"2026-12-01T16:24:22.334083+00:00\",\"nonce\":\"6xZFhGmasrKDXAK_HpwdpVBzF7YE8NtV002tCdQ5K3w\",\"origin\":\"http://127.0.0.1:8091\",\"purpose\":\"alphaavatar.challenge\",\"tls_spki\":null,\"v\":1}",
+    "signature": "fixture-signature-not-a-real-one"
+  }
+}

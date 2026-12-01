@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.name           = 'AlphaAvatarTransport'
   s.version        = package['version']
   s.summary        = 'The AlphaAvatar App\'s HTTP transport to its Hosts on iOS'
-  s.description    = 'URLSession, redirects never followed, certificates trusted by the system or by a confirmed SPKI pin'
+  s.description    = 'URLSession, redirects never followed, certificates trusted by the system or by an SPKI pin, observing a Host identity, P-256 verification (CryptoKit)'
   s.license        = 'Apache-2.0'
   s.author         = 'AlphaAvatar project'
   s.homepage       = 'https://github.com/AlphaAvatar/AlphaAvatar'

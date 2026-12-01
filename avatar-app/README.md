@@ -82,15 +82,11 @@ One runtime per JS runtime (`services/runtime.ts`, made by the root layout throu
 pairing) and the platform resources they run on (the Host transport, the secret store). The
 services borrow what is shared and cannot close it; screens borrow the services through
 `services/react.tsx`, so moving between screens creates and stops nothing. It starts in order
-(transport opened, saved Hosts loaded, supervision, a kept pairing request waited for) and
-closes in reverse: pairing (a poll that may bring the one-time token, or a token being kept, is
-let end), supervision, the saved Hosts (operations admitted are let end), the transport (its
-exchanges end) and the secret store. A token not kept yet gets one more try while closing; one that
-still cannot be kept fails the close, with no retry offered. When its save's outcome is unknown it
-may be kept after all: the device's storage is checked for that token (by the device ID the Host
-gave) then, or on the next start before the user is asked to pair again; the Host saying the token
-was given does not mean it is lost. A start that fails ends what began; a close while starting stops it; closing twice is one
-close; a part that fails to close does not keep the others open. When Fast Refresh replaces the
+(transport opened, saved Hosts loaded, supervision, a kept pairing gone on with) and closes in
+reverse: pairing (what it runs is abandoned: everything a later run needs was kept before it was
+sent), supervision, the saved Hosts (operations admitted are let end), the transport (its
+exchanges end) and the secret store. A start that fails ends what began; a close while starting
+stops it; closing twice is one close; a part that fails to close does not keep the others open. When Fast Refresh replaces the
 runtime in development, the next starts only once the replaced ones have closed, so a pairing is
 never waited for twice. Nothing the runtime does changes a Host: it never stops a Host or its
 Avatar.
@@ -103,93 +99,113 @@ transport of the same runtime leaves the first alone.
 
 ## Saved Hosts and their secrets
 
-A saved Host's name, address, confirmed identity and transport trust are ordinary records
-(AsyncStorage). Its device token and pairing key are secrets, each bound to the Host identity
-and address it was given for, and kept only in the platform's secret store:
+A saved Host is a Host identity (its identity key, `host_id`, fingerprint, the highest document
+sequence seen) reached at an address that can change, with the transport trust its latest
+connection was checked by (the TLS keys its signed document lists, for a pinned connection). These
+are ordinary records (AsyncStorage). The device's credential, made by the device when it pairs,
+is a secret, bound to the Host identity it was made for (never to an address) and kept, with
+what its pairing request is made of, only in the platform's secret store:
 
 - **iOS:** the Keychain, readable after first unlock and on this device only, never
   synchronized through iCloud.
 - **Web:** sealed with AES-GCM under one non-extractable WebCrypto key kept in IndexedDB. A
-  token lasts the browser session by default; the user can choose to have this browser
+  credential lasts the browser session by default; the user can choose to have this browser
   remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
 
 Every change to the saved Hosts runs under one exclusive lock (Web Locks across the browser's
 tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot
 bring it back. A browser without Web Locks keeps no saved Hosts, rather than ones another tab
-could overwrite. A token is replaced together with its details, never mixed with the old ones.
-A failed change says whether it changed nothing, part of it, or an unknown amount until the
-next load.
+could overwrite. A credential is written under a new name each time, and the record names the one
+in use with how far its pairing went (`unsent`, `sent`, `approved`, `confirmed`, `leaving`), so the
+two change together. A failed change says whether it changed nothing, part of it, or an unknown
+amount until the next load. Saved Hosts of an earlier development build (tokens a Host gave) read
+as none, and their secrets are removed.
 
-Changing a Host's address withholds its token until the same Host identity is confirmed at
-the new one. Forgetting a Host removes its record and secrets from this device only: the device
-stays paired on the Host until revoked there, and the Avatar keeps running.
+Changing a Host's address keeps its identity and credential: the credential goes to the new
+address once the same identity proves itself there. Another identity key at an address is another
+Host, and never gets it. Forgetting a Host removes its record and secrets from this device only:
+the device stays paired on the Host until revoked there (or until it leaves, withdrawing or
+revoking itself), and the Avatar keeps running.
 
 ## Connection to the chosen Host
 
 The connection supervisor follows the Host chosen in the list. Each check asks the Host's version
-and who answers, without a token, then reads the Host's status and configurations with it:
+and identity with nothing secret, then proves the identity over the connection and reads the
+Host's status and configurations with the credential:
 
 1. Is the address reachable, and are the Host's release version and protocol revision this
-   App's (`GET /hello`, with nothing secret).
-2. Is its transport trusted: HTTPS the system or browser trusts, or plain HTTP on this machine
-   only; and is it the recorded Host (`host_id`, a public identifier: matching it is not shown
-   as "verified").
-3. Only then is the device token read and sent.
+   App's (`GET /hello`).
+2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid,
+   no older than one seen, and over a pinned connection listing the TLS key that connection
+   presented. Its transport must be trusted: HTTPS the system or browser trusts, a key the
+   identity lists, or plain HTTP on this machine only. A newer document's sequence and keys are
+   recorded.
+3. Only then is the credential read, and only a confirmed one sent: right after a fresh challenge
+   the identity signed, bound to this connection (the TLS key it presented, where the App sees it;
+   else the origin reached, which the Host signs only as one of its routes).
 
 A Host of another release says which to upgrade (the Host, or the App); the same release of
 another protocol revision is a mismatch of development builds, to rebuild with the matching
 version and protocol; a Host whose version cannot be read (no `/hello`, or one the App cannot
-read) cannot be confirmed compatible, and nothing older is tried. In each case the token is kept,
-never sent, and not taken as refused; only `/hello` is asked again, so an upgraded Host is found
-by itself. A server error answering `/hello` (the Host failing or restarting, a proxy before it)
-says nothing of its version: it is a failure like any other, retried with backoff, and nothing
-secret is sent until the Host answers.
+read) cannot be confirmed compatible, and nothing older is tried. In each case the credential is
+kept, never sent, and not taken as refused; only `/hello` is asked again, so an upgraded Host is
+found by itself. A server error answering `/hello` (the Host failing or restarting, a proxy before
+it) says nothing of its version: it is a failure like any other, retried with backoff, and
+nothing secret is sent until the Host answers.
 
 The App shows each of these apart, with the Avatar's state and the configuration as facts (a
 running configuration's source, the bundles, the default bundle, the last failure, a needed
 restart). What was never read is unknown; what was read before the connection was lost is
 marked as last seen.
 
-A 401 stops authenticated reads and removes the refused token; a 403 means the token lacks a
-scope, and it is kept. Another Host at the address, an address the Host has not been confirmed
-at, or plain HTTP to another machine withholds the token. Checks slow down while nothing
-changes, back off when the Host does not answer, and pause while the App is in the background.
-The App only reads: reconnecting never repeats a start, stop or save, and disconnecting stops
-nothing on the Host.
+A 401 stops authenticated reads and removes the refused credential; a 403 means it lacks a scope,
+and it is kept. Another identity at the address, a document expired or replayed, a challenge not
+bound to the connection, or plain HTTP to another machine holds the credential back. Checks slow
+down while nothing changes, back off when the Host does not answer, and pause while the App is in
+the background. The App only reads (and asks the identity to sign its challenges): reconnecting
+never repeats a start, stop or save, and disconnecting stops nothing on the Host.
 
 ## Pairing
 
 The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which
 the phone's camera opens in the App (or which is pasted; an address and code can also be entered
-by hand). An invitation holds where to reach the Host, the pairing code and when it ends, the
-Host's ID and fingerprint, and the key of the certificate the Host serves itself; never a token.
-It is no network path: the device must reach that address, on the same network or through a
-secure remote address the Host's owner provides.
+by hand). An invitation holds the Host's identity key, the pairing code and when it ends, the
+routes to reach the Host, and the key of the certificate the Host serves itself; never a
+credential. It is no network path: the device must reach that address, on the same network or
+through a secure remote address the Host's owner provides.
 
-The App checks before it asks, and says which check failed: the address not reachable; the
-Host's version not this App's (nothing but `/hello` is sent: no code, no key); its transport not
-trusted (a certificate neither the system trusts nor with the invitation's key;
-for an address entered by hand, a key the user compares with the computer's screen); another Host
-than the invitation's; or the request refused or not approved. It then asks once for `manage`,
-shows the fingerprint to compare on both screens, and waits while the App is open. Stopping the
-wait stops it on this device only: the request stays on the Host until it expires or is decided.
-The token, given once, goes to the secret store, and only for the Host the request was made to:
-if the saved Host's address, identity or certificate key changed meanwhile, it is not kept. If
-the store fails, saving is tried again while the token is still in memory. The Host is then chosen
-and supervised. A request waited for keeps, across a restart, what it was made to and whether its
-token is to be remembered, and is waited for only there: once the saved Host is another address,
-identity or certificate key, it is dropped, its key sent nowhere. A new invitation that comes while
-a request or a token is still in hand (an answer on its way included) waits until that ends; the
-App says so.
+The App checks before it asks, and says which check failed: the address not reachable, or
+answering with an error; the Host's version not this App's (nothing but `/hello` is sent: no code,
+no credential); its identity not shown (a document not signed by the invitation's identity key,
+expired, or older than one seen); its transport not trusted; or another Host than the
+invitation's. For an address entered by hand, the user compares the identity fingerprint the App
+found with the computer's screen. Then the App makes a request ID and a credential and keeps them
+(with the code, name and scopes) before anything carries them, has the identity sign a fresh
+challenge, and asks for `manage` under its own request ID with the credential's hash. An answer
+lost leaves the request kept, to be sent again as it was: the Host finds the same request. The App
+shows the fingerprint to compare on both screens and waits while it is open, a challenge before
+every poll. Approved, the device confirms with its credential, and the Host is chosen and
+supervised. A Host restarted meanwhile knows no request: the device confirms by its credential
+alone (approved) or is told it is unknown.
 
-On iOS, a Host with a pinned key (the invitation's, or one the user confirmed) is trusted by that
-public key (SPKI) only, whoever vouches for its certificate: renewed with the same key, or now in a
-certificate an authority issued, it keeps connecting; another key is refused in the handshake,
-before anything is sent, even in a certificate the system trusts, and the token is held back
-until the user confirms it. A Host with no pinned key is checked as the system checks it (chain
-and host name). The certificate's key and the Host's ID are shown apart: matching the public
-`host_id` is no cryptographic proof. A browser trusts what it trusts: a Host's own certificate is
-unreachable there, and a remote Host needs a certificate the browser trusts.
+Stopping the wait stops it on this device only; withdrawing asks the Host: a pending request is
+withdrawn, and one approved first stays approved while the device revokes itself. Without an
+answer, what leaving needs is kept, and it goes on later. Each step is kept before it is taken,
+so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for
+the identity the credential was made for. A new invitation that comes while a request is being
+sent or waited for waits until that ends; the App says so.
+
+On iOS, a Host with a pinned key is trusted by that public key (SPKI) only, whoever vouches for
+its certificate: renewed with the same key, or now in a certificate an authority issued, it keeps
+connecting; another key is refused in the handshake, before anything is sent, even in a
+certificate the system trusts. The App then observes the Host's identity over an ephemeral
+connection that accepts any certificate only to read its key (`GET /hello` or
+`/api/host/identity` only, no credential, no cookie, no redirect): when the identity's signed
+document lists that key, it is pinned instead, without pairing again; a key it does not list (a
+TLS proxy in between) gets nothing. A Host with no pinned key is checked as the system checks it
+(chain and host name). A browser sees no certificate key and cannot observe: a Host's own
+certificate is unreachable there, a remote Host needs a certificate the browser trusts, and a page
+that is not a secure context cannot check a Host's identity, so it pairs with nothing.
 
 `pnpm test:integration` runs the management client, the connection's supervision and pairing
 against real Hosts: `alphaavatar host start` in temporary application homes, using the repository's

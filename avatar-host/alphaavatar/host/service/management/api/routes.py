@@ -17,15 +17,17 @@ the Host) with its caller, and answers what its model describes.
 
 The local channel is a Unix socket in a private directory: whoever reaches it is the Host's
 own user and holds every scope. The network channel answers anyone only the bootstrap
-(``/hello``), who the Host is and how to pair; every other endpoint needs a paired device's
-token (``Authorization: Bearer``) holding what the security policy says its action needs, and
-the Host's own lifecycle stays the local user's. Bodies and answers are JSON; a refusal is
+(``/hello``), the Host's signed identity and challenges, and pairing requests (a request's
+progress and withdrawal to the credential it was made with); every other endpoint needs a
+paired device's credential (``Authorization: Bearer``) holding what the security policy says
+its action needs, and the Host's own lifecycle stays the local user's. Bodies and answers are JSON; a refusal is
 ``{"error": {"code", "message", "details"}}`` with the status its code maps to. Nothing here
 logs a request's body or headers, and no answer holds a credential's value.
 """
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -72,8 +74,17 @@ class ManagementAPI:
     async def _hello(self, call: Call) -> Any:
         return self._service.hello()
 
-    async def _host(self, call: Call) -> Any:
-        return self._service.identity()
+    async def _identity(self, call: Call) -> Any:
+        document, signature = await asyncio.to_thread(self._service.signed_document)
+        return {"document": document, "signature": signature}
+
+    async def _challenge(self, call: Call) -> Any:
+        given, network = call.body, call.channel == Channel.NETWORK
+        signed = self._service.challenge
+        challenge, signature = await asyncio.to_thread(
+            lambda: signed(given.nonce, given.origin, network=network)
+        )
+        return {"challenge": challenge, "signature": signature}
 
     async def _status(self, call: Call) -> Any:
         return await self._service.status(call.principal)
@@ -180,32 +191,42 @@ class ManagementAPI:
             url = invitation.checked_url(url)
 
         code, generated = await self._service.pairing.new_code(call.principal)
-        identity = self._service.identity()
         made = generated.to_dict()
         return {
             "code": code,
             **made,
-            "url": identity["url"],
-            "host_fingerprint": identity["fingerprint"],
-            "tls_spki": identity["tls_spki"],
+            "url": self._service.url,
+            "host_id": self._service.host_id,
+            "host_fingerprint": self._service.fingerprint,
+            "tls_spki": self._service.tls_spki,
             **self._service.invite(code, made["expires_at"], url),
         }
 
     async def _pairing(self, call: Call) -> Any:
         return self._service.pairing.view(call.principal)
 
-    async def _request_pairing(self, call: Call) -> Any:
+    async def _submit(self, call: Call) -> Any:
         given = call.body
-        made = self._service.pairing.request(
-            given.code,
+        made = self._service.pairing.submit(
+            call.params["id"],
+            code=given.code,
             device_name=given.device_name,
-            device_key=given.device_key,
             scopes=[scope.value for scope in given.scopes],
+            credential_sha256=given.credential_sha256,
         )
-        return made.to_dict() | {"host_fingerprint": self._service.identity()["fingerprint"]}
+        return made.to_dict()
 
-    async def _poll_pairing(self, call: Call) -> Any:
-        return self._service.pairing.poll(call.params["id"], call.headers["X-Device-Key"] or "")
+    @staticmethod
+    def _progress(request: Any) -> dict[str, Any]:
+        return {"id": request.id, "state": request.state.value, "device_id": request.device_id}
+
+    async def _poll(self, call: Call) -> Any:
+        credential = parsing.bearer(call.headers["Authorization"])
+        return self._progress(self._service.pairing.poll(call.params["id"], credential))
+
+    async def _withdraw(self, call: Call) -> Any:
+        credential = parsing.bearer(call.headers["Authorization"])
+        return self._progress(await self._service.pairing.withdraw(call.params["id"], credential))
 
     async def _approve(self, call: Call) -> Any:
         device = await self._service.pairing.approve(call.principal, call.params["id"])
@@ -225,12 +246,21 @@ class ManagementAPI:
         device = await self._service.devices.revoke(call.principal, call.params["id"])
         return {"device": device.to_dict()}
 
+    async def _confirm_self(self, call: Call) -> Any:
+        device = await self._service.devices.confirm_self(call.principal)
+        self._service.pairing.complete(device.id)
+        return {"device": device.to_dict()}
+
+    async def _revoke_self(self, call: Call) -> Any:
+        return {"device": (await self._service.devices.revoke_self(call.principal)).to_dict()}
+
     """Applications"""
 
     def _handlers(self) -> dict[str, Route]:
         return {
             "hello": self._hello,
-            "host.identity": self._host,
+            "host.identity": self._identity,
+            "host.challenge": self._challenge,
             "host.status": self._status,
             "host.stop": self._stop,
             "operations.list": self._operations,
@@ -251,10 +281,13 @@ class ManagementAPI:
             "doctor.run": self._doctor,
             "pairing.new_code": self._new_code,
             "pairing.get": self._pairing,
-            "pairing.request": self._request_pairing,
-            "pairing.poll": self._poll_pairing,
+            "pairing.submit": self._submit,
+            "pairing.poll": self._poll,
+            "pairing.withdraw": self._withdraw,
             "pairing.approve": self._approve,
             "pairing.reject": self._reject,
+            "devices.confirm_self": self._confirm_self,
+            "devices.revoke_self": self._revoke_self,
             "devices.list": self._devices,
             "devices.revoke": self._revoke,
         }
@@ -268,6 +301,7 @@ class ManagementAPI:
             query = parsing.query(request, endpoint.query) if endpoint.query else None
             call = Call(
                 principal=principal(request),
+                channel=request.app[CHANNEL],
                 params=dict(request.match_info),
                 body=body,
                 query=query,
