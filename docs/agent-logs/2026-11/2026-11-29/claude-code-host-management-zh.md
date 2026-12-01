@@ -464,4 +464,4 @@ APP-02 的说明中补充了上面两项尚未完成的真实验收。各事项�
 - CFG-01、APP-02 仍为 `in-progress`：Host 侧已完成，App 侧尚未开始；
 - APP-01 仍为 `planned`。
 
-App 第一批的计划见 `docs/agent-logs/2026-11/2026-11-30/claude-code-avatar-app-zh.md`，review 通过之前不改 Roadmap 中 App 事项的状态。
+App 第一批的计划见 `docs/agent-logs/2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md`，review 通过之前不改 Roadmap 中 App 事项的状态。

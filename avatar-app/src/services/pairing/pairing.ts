@@ -265,6 +265,9 @@ export class PairingService {
     readonly binding: Binding;
     readonly persistence: SecretPersistence;
   } | null = null;
+  // Whether a save of that token said its outcome was unknown: it may be stored after all. Kept
+  // across the tries that follow: one that changed nothing does not undo what an earlier did.
+  #saveUncertain = false;
 
   constructor(options: PairingServiceOptions) {
     this.#registry = options.registry;
@@ -615,13 +618,21 @@ export class PairingService {
     }
   }
 
-  /** Kept after all (found by `#keptLocally`): what is kept for the request goes, the Host is
-   * chosen, as a save that succeeded leaves them. */
-  async #keptAfterAll(entryId: string): Promise<void> {
+  /**
+   * Kept after all (found by `#keptLocally`): what is kept for the request goes, and the Host is
+   * chosen, as a save that succeeded leaves them; in a generation of its own, so that once the
+   * pairing is left or another begins, it neither chooses the Host nor says it was saved.
+   * Whether it finished so.
+   */
+  async #keptAfterAll(entryId: string): Promise<boolean> {
+    const { fresh } = this.#begin();
     await this.#registry.clearPairing(entryId).catch(() => undefined);
+    if (!fresh()) return false;
     await this.#registry.select(entryId).catch(() => undefined);
+    if (!fresh()) return false;
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     this.#show({ step: "saved", entryId, scopes: entry?.token.scopes ?? [], persistence: entry?.token.persistence ?? "session" });
+    return true;
   }
 
   async #keep(): Promise<void> {
@@ -661,7 +672,9 @@ export class PairingService {
         this.#next();
         return;
       }
-      this.#show({ step: "save_failed", entryId, storage: failed?.storage ?? null, outcome: failed?.outcome ?? null });
+      if (failed?.outcome === "unknown") this.#saveUncertain = true;
+      const outcome = this.#saveUncertain ? "unknown" : (failed?.outcome ?? null);
+      this.#show({ step: "save_failed", entryId, storage: failed?.storage ?? null, outcome });
     }
   }
 
@@ -718,8 +731,7 @@ export class PairingService {
         if (this.#pending !== waiting) return;
         if (local === "kept") {
           this.#forget(waiting);
-          await this.#keptAfterAll(request.entryId);
-          this.#next();
+          if (await this.#keptAfterAll(request.entryId)) this.#next();
           return;
         }
         if (local === "unknown") {
@@ -734,6 +746,7 @@ export class PairingService {
       // Kept even when waiting was stopped meanwhile: the Host's user approved, and the token
       // will not be given again.
       this.#forget(waiting);
+      this.#saveUncertain = false;
       this.#given = {
         token: progress.token,
         deviceId: progress.deviceId,
@@ -894,11 +907,11 @@ export class PairingService {
     const given = this.#given;
     if (given === null) return;
     this.#given = null;
-    const last = this.#step;
-    const unknown = last.step === "save_failed" && last.outcome === "unknown";
-    const local = unknown ? await this.#keptLocally(given.entryId, given.deviceId) : "not_kept";
+    // Any try that said its outcome was unknown counts, not only the last.
+    const local = this.#saveUncertain ? await this.#keptLocally(given.entryId, given.deviceId) : "not_kept";
     if (local === "kept") {
       await this.#keptAfterAll(given.entryId);
+      this.#end();
       return;
     }
     const outcome = local === "unknown" ? "unknown" : "lost";

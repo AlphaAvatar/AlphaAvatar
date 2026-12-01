@@ -772,6 +772,69 @@ describe("closing after a save whose outcome is unknown", () => {
     expect(step(next)).toMatchObject({ step: "token_lost" });
   });
 
+  /** The save writes the record and says its outcome is unknown (its reading back fails); closing's
+   * one more try fails reading, changing nothing; then closing reads this device or cannot. */
+  function unknownThenUnchanged({ readable }: { readable: boolean }): void {
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 }); // The save: its first read passes, its reading back fails.
+    records.faults.fail("get"); // Closing's one more try: its first read fails, nothing is written.
+    if (!readable) records.faults.fail("get"); // Closing's check of this device.
+  }
+
+  it("keeps an earlier save's unknown outcome when a later try changed nothing: kept, found so", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close();
+    await settle();
+    unknownThenUnchanged({ readable: true });
+    release();
+
+    await expect(closing).resolves.toBeUndefined();
+    expect(step(service).step).toBe("saved");
+    expect(await kept()).toBe(TOKEN);
+  });
+
+  it("keeps an earlier save's unknown outcome when a later try changed nothing: unreadable, reported unknown", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    unknownThenUnchanged({ readable: false });
+    release();
+
+    expect(await closing).toMatchObject({ name: "TokenNotKeptError", outcome: "unknown" });
+    expect(step(service)).toMatchObject({ step: "save_unknown" });
+    const next = pairing();
+    await next.resume(entryId());
+    await settle();
+    expect(step(next).step).toBe("saved");
+  });
+
+  it("finishing a token found kept, after the pairing was left, chooses nothing and says nothing", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: true, readable: false });
+    release();
+    await closing;
+    expect(registry.snapshot().selectedId).toBeNull();
+
+    const next = pairing();
+    const clearing = records.faults.hold("set"); // The finish's first write: the request cleared.
+    const resuming = next.resume(entryId());
+    await settle();
+    await next.cancel(); // The user leaves meanwhile.
+    expect(step(next)).toEqual({ step: "idle" });
+    clearing();
+    await resuming;
+    await settle();
+
+    expect(step(next)).toEqual({ step: "idle" });
+    expect(registry.snapshot().selectedId).toBeNull();
+    expect(await kept()).toBe(TOKEN); // Kept all the same: only its finish was left.
+  });
+
   it("does not conclude, on resuming, while this device cannot be read: it asks again later", async () => {
     const service = pairing();
     const release = await approvedOnItsWay(service);
