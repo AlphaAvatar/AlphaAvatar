@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { DeviceCredential, PROTOCOL, parseInvitation } from "../../src/protocol";
+import { APP_VERSIONS, DeviceCredential, PROTOCOL, parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingServiceOptions, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
@@ -22,6 +22,7 @@ const CODE = "ABCD-EFGH";
 const OWN_KEY = "k".repeat(43);
 const EXPIRES = "2026-12-01T00:10:00Z";
 const REQUESTS = "/api/pairing/requests/*";
+const APP_VERSION = APP_VERSIONS.version;
 
 let clock: FakeClock;
 let network: FakeNetwork;
@@ -112,7 +113,7 @@ describe("checking the address", () => {
     expect(step(service)).toMatchObject({
       step: "confirm",
       host: { hostId: host.hostId, fingerprint: host.identity.fingerprint },
-      transport: { state: "pinned", key: OWN_KEY, hostCertificate: true },
+      transport: { state: "pinned", key: OWN_KEY, listed: true },
       scopes: ["manage"],
       compare: false,
     });
@@ -138,14 +139,41 @@ describe("checking the address", () => {
     expect(puts()).toEqual([]);
   });
 
-  it("on a platform that sees no TLS key (the Web), leaves another key untrusted", async () => {
-    network.observe = undefined;
-    host.certificate = { key: "x".repeat(43), trusted: false, own: true };
+  it("in a browser, which sees no key, cannot reach a Host by its own certificate: nothing sent", async () => {
+    network.asBrowser();
     const service = pairing();
     await service.begin(invited());
 
-    expect(step(service)).toMatchObject({ step: "untrusted", shown: "x".repeat(43) });
-    expect(network.received).toEqual([]); // Refused in the handshake: nothing reached it.
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network" });
+    expect(network.received).toEqual([]);
+  });
+
+  it("over a certificate the system trusts, natively, pins the key the identity lists; in a browser, binds the origin", async () => {
+    const PROXIED = "https://host.example";
+    const proxied = new FakeHost(); // Behind a proxy whose certificate an authority issued.
+    proxied.code = CODE;
+    network.hosts.set(PROXIED, proxied);
+    const target = { ...invited(PROXIED, {}, proxied), expected: { ...invited(PROXIED, {}, proxied).expected!, spki: null } };
+    const native = pairing();
+    await native.begin(target);
+    expect(step(native)).toMatchObject({ step: "confirm", transport: { state: "pinned", key: "p".repeat(43), listed: true } });
+    await native.request();
+    await settle();
+    const put = puts()[0]!;
+    expect(put.pin).toBe("p".repeat(43)); // Held to the key from here on.
+    expect(JSON.parse(network.received.find((request) => request.path === "/api/host/challenge")!.body!)).toMatchObject({ tls_spki: "p".repeat(43) });
+    native.cancel();
+    await registry.forget(entryId());
+
+    network.asBrowser();
+    proxied.code = CODE;
+    const browser = pairing();
+    await browser.begin(target);
+    expect(step(browser)).toMatchObject({ step: "confirm", transport: { state: "system_trusted", key: null } });
+    await browser.request();
+    await settle();
+    expect(step(browser).step).toBe("waiting");
+    expect(puts().at(-1)?.pin).toBeNull();
   });
 
   it("for an address entered by hand, shows the identity's fingerprint to compare with the Host's screen", async () => {
@@ -339,7 +367,7 @@ describe("waiting", () => {
     supervisor.start();
     await settle();
     expect(supervisor.snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
-    expect(supervisor.snapshot().transport).toMatchObject({ value: { state: "pinned", hostCertificate: true } });
+    expect(supervisor.snapshot().transport).toMatchObject({ value: { state: "pinned", listed: true } });
     await supervisor.stop();
   });
 
@@ -414,7 +442,23 @@ describe("waiting", () => {
     expect(registry.snapshot().hosts[0]?.credential.state).toBe("none");
   });
 
-  it("ends a request whose code expired without waiting on", async () => {
+  it("approved before its expiry and gone on with after it: confirmed, never taken as expired by this clock", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.approve(host.lastRequest); // Approved in time...
+    await clock.advance(11 * 60_000); // ...and this device comes back after the request's end.
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await clock.advance(2_000);
+    await settle();
+    expect(step(restarted).step).toBe("saved");
+    expect((await kept())?.stage).toBe("confirmed");
+    expect([...host.devices.values()][0]?.confirmed).toBe(true);
+  });
+
+  it("ends a request the Host says expired, as it says it", async () => {
     const service = pairing();
     await waitingFor(service);
     await clock.advance(11 * 60_000);
@@ -885,6 +929,32 @@ describe("the Host's version", () => {
     expect(step(restarted)).toMatchObject({ step: "waiting", compatibility: { reason: "host_older" } });
     expect(credentialed().length).toBe(sent);
     expect((await kept())?.stage).toBe("sent"); // Kept, to wait for again.
+  });
+
+  it("gone on with unsent while the Host is another version: kept, the version said, then sent again as it was", async () => {
+    const service = pairing();
+    await service.begin(invited());
+    records.faults.fail("set", 1, { skip: 1 }); // Kept, sent; its stage "sent" not written.
+    await service.request();
+    await settle();
+    expect((await kept())?.stage).toBe("unsent");
+    service.stopWaiting();
+    host.approve(host.lastRequest); // The Host has it, and approves it.
+    host.version = "0.0.1"; // Then runs another release.
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "incompatible", entryId: entryId(), target: null, compatibility: { reason: "host_older" } });
+    expect((await kept())?.stage).toBe("unsent"); // Kept: never taken as refused.
+    expect(host.devices.size).toBe(1);
+
+    host.version = APP_VERSION; // Upgraded.
+    await restarted.resume(entryId());
+    await clock.advance(2_000);
+    await settle();
+    expect(step(restarted).step).toBe("saved");
+    expect(host.requests.size).toBe(1); // The same request, found again.
   });
 
   it("resumed while the Host fails at /hello, waits, sending no credential until it answers", async () => {

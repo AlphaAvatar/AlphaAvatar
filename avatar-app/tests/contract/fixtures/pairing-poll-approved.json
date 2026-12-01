@@ -1,10 +1,10 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/Ow4cf_XpjuH-cRVv-vvPoA",
+  "path": "/api/pairing/requests/prm1pFFenSqig1rRXOyVUg",
   "status": 200,
   "body": {
-    "id": "Ow4cf_XpjuH-cRVv-vvPoA",
+    "id": "prm1pFFenSqig1rRXOyVUg",
     "state": "approved",
-    "device_id": "f33cb344487cd561"
+    "device_id": "1c5385a719ab3b29"
   }
 }

@@ -44,7 +44,7 @@ import type { HttpTransport } from "../../platform/http";
 import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
 import { HostClient, type HelloProbe, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
-import { IdentityError, observeIdentity, prove, verifyIdentity, type Verified } from "../hosts/verify";
+import { IdentityError, bound, keyed, observeIdentity, prove, verifyIdentity, type Verified } from "../hosts/verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
@@ -65,6 +65,7 @@ import {
   type ConnectionView,
   type Link,
   type Observed,
+  type TransportValue,
 } from "./connection-view";
 
 export interface SupervisorTiming {
@@ -458,7 +459,7 @@ export class ConnectionSupervisor {
       this.#update({
         ...this.#staled(),
         link: { ...reachable(now, this.#failures), detail: null },
-        transport: current({ state: "untrusted", key: shown, hostCertificate: null }, now),
+        transport: current({ state: "untrusted", key: shown, listed: null }, now),
         identity: current(unverified(entry, "transport"), now),
         authorization: current(notSent(entry, "transport"), now),
       });
@@ -720,11 +721,13 @@ export class ConnectionSupervisor {
     const compatibility = compatibilityOf(versions);
     if (compatibility.state !== "compatible") return this.#versions(entry, compatibility, now);
 
-    // Over what. An answer over an untrusted transport is no evidence of who answered.
+    // Over what. An answer over an untrusted transport is no evidence of who answered. Where
+    // keys are seen (native), the connection is held to the key the document listed: pinned.
     const { document } = verified;
-    const trust = observed
-      ? { state: "pinned" as const, key: verified.spki, hostCertificate: true }
-      : transportOf(entry.address, verified, document.tls_spki[0] ?? null);
+    const keyHeld = observed || keyed(client);
+    const trust: TransportValue = keyHeld
+      ? { state: "pinned", key: verified.spki, listed: true }
+      : transportOf(entry.address, verified, document.tls_spki);
     if (trust.state === "untrusted") {
       this.#update({
         ...this.#staled(),
@@ -755,6 +758,9 @@ export class ConnectionSupervisor {
     const kind = trust.state === "pinned" ? "pinned" : trust.state === "system_trusted" ? "system" : "loopback";
     await this.#record(entry, verified, kind);
     if (!fresh()) return null;
+    // Every request from here on, the challenge and each with the credential, over the key the
+    // document listed (native), or to the origin it reached (a browser).
+    const sending = bound(client, verified);
 
     // 3. Its credential, read only now, and used only once confirmed. A refused one is never
     // sent again; none is not "refused". Reads given up (a 401, a 403, an answer not this
@@ -796,14 +802,14 @@ export class ConnectionSupervisor {
 
     // The identity, proved over this very connection right before the credential goes on it.
     try {
-      await prove(client, held, crypto, this.#newKey(32), { signal });
+      await prove(sending, held, crypto, this.#newKey(32), { signal });
     } catch (error) {
       return fresh() ? this.#identityFailed(entry, error, document.host_id) : null;
     }
     if (!fresh()) return null;
 
     // What it says: the status, and the configurations when due, read at once.
-    const authorized = client.withCredential(held.credential);
+    const authorized = sending.withCredential(held.credential);
     const due =
       this.#configsDue ||
       this.#configsAt === null ||

@@ -80,6 +80,8 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
   };
 
   return {
+    seesKeys: true,
+
     open,
 
     close() {

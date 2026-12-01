@@ -240,25 +240,41 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
         </Screen>
       );
 
-    case "unverified":
+    case "unverified": {
+      const { target, entryId } = step;
       return (
         <Screen>
           <Heading eyebrow="Connection" title="The Host's identity was not shown" lead={`What answered is not shown to be the Host: ${IDENTITY_PROBLEMS[step.problem]}. Nothing secret was sent.`} />
-          <Fact label="What to do" value="Check the address and this device's clock, then try again; or create a new invitation on the computer." />
+          <Fact
+            label="What to do"
+            value="Check the address and this device's clock, then try again; or create a new invitation on the computer."
+            note={entryId !== null ? "The pairing is kept: trying again goes on with it." : undefined}
+          />
           <Actions>
-            <Button primary title="Try again" onPress={() => void actions.begin(step.target)} />
+            {entryId !== null ? (
+              <Button primary title="Try again" onPress={() => void actions.resume(entryId)} />
+            ) : target !== null ? (
+              <Button primary title="Try again" onPress={() => void actions.begin(target)} />
+            ) : null}
             <Button title="Back" onPress={again} />
           </Actions>
         </Screen>
       );
+    }
 
     case "incompatible": {
       const advice = versionAdvice(step.compatibility);
+      const { entryId } = step;
       return (
         <Screen>
           <Heading eyebrow="Connection · version" title={advice.title} lead={advice.text} />
-          <Fact label="Sent to this Host" value="Nothing but a version check" note="No pairing code or credential was sent. Check again once the versions match." />
+          {entryId !== null ? (
+            <Fact label="The pairing is kept" value="With this device's credential, nothing more sent" note="Go on once the versions match: it is sent again as it was, or waited for." />
+          ) : (
+            <Fact label="Sent to this Host" value="Nothing but a version check" note="No pairing code or credential was sent. Check again once the versions match." />
+          )}
           <Actions>
+            {entryId !== null ? <Button primary title="Check again" onPress={() => void actions.resume(entryId)} /> : null}
             <Button title="Back" onPress={again} />
           </Actions>
         </Screen>
@@ -295,7 +311,7 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
     case "confirm": {
       const transport =
         step.transport.state === "pinned"
-          ? `A certificate key the Host's identity signs for${step.transport.hostCertificate ? " (the Host's own certificate)" : ""}`
+          ? "A certificate key the Host's identity signs for, held to for everything sent"
           : step.transport.state === "system_trusted"
             ? "A certificate this device trusts"
             : "Plain HTTP on this device only";

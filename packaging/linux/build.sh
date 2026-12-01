@@ -228,7 +228,8 @@ run() { (cd / && env ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env"
     && run "$tree/bin/alphaavatar" doctor --list > /dev/null
 } || die "The base does not run"
 # The management service runs bare too: a Host off loopback, serving its own certificate, and an
-# invitation for a device, before any setup. The Host is this script's child, in its own process
+# invitation for a device (version 2: the Host's identity key, its route, its certificate's key,
+# as its status says them), before any setup. The Host is this script's child, in its own process
 # group (setsid execs, the script has no job control): held, and reaped by cleanup however the
 # script ends.
 setsid env -C / ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env" \
@@ -241,6 +242,7 @@ for _ in $(seq 1 300); do
 done
 pairing="$(run "$tree/bin/alphaavatar" host pair --url https://host.example:8091 < /dev/null 2>&1)" \
   || true
+status="$(run "$tree/bin/alphaavatar" host status --json < /dev/null 2> /dev/null)" || true
 run "$tree/bin/alphaavatar" host stop > /dev/null 2>&1 \
   || { cat "$smoke/host.log" >&2; die "No Host ran from the base"; }
 # Stopped as asked: it ends by itself, its status is its own.
@@ -248,9 +250,19 @@ for _ in $(seq 1 100); do kill -0 "$host_pid" 2> /dev/null || break; sleep 0.1; 
 kill -0 "$host_pid" 2> /dev/null && die "The base's Host did not end when stopped"
 wait "$host_pid" || { cat "$smoke/host.log" >&2; die "The base's Host ended with a failure"; }
 host_pid=""
-grep -q "alphaavatar://pair?v=1&url=https%3A%2F%2Fhost.example%3A8091" <<< "$pairing" \
-  && grep -q "&spki=" <<< "$pairing" \
-  || { echo "$pairing" >&2; die "The base's Host makes no invitation"; }
+run "$py" -I - "$pairing" "$status" <<'PY' || { echo "$pairing" >&2; die "The base's Host makes no invitation"; }
+import json, re, sys
+from urllib.parse import parse_qs, urlsplit
+from alphaavatar.host.service.management.security.identity import host_id_of, unb64url
+link = re.search(r"alphaavatar://pair\?\S+", sys.argv[1]).group(0)
+status = json.loads(sys.argv[2])
+fields = parse_qs(urlsplit(link).query, strict_parsing=True)
+assert sorted(fields) == ["code", "expires", "ik", "r", "spki", "v"], sorted(fields)
+assert fields["v"] == ["2"] and fields["r"] == ["https://host.example:8091"], fields
+assert fields["ik"] == [status["identity_key"]], "not the Host's identity key"
+assert host_id_of(unb64url(status["identity_key"])) == status["host_id"], "not its host_id"
+assert status["tls_spki"] and fields["spki"] == [status["tls_spki"]], "not its certificate's key"
+PY
 # Without capabilities, config check names each implementation the bundle selects, where; the
 # tree is not installed into a prefix, so nothing here is said to come from setup.
 report="$(run "$tree/bin/alphaavatar" config check 2>&1)" && die "config check passed bare"

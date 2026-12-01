@@ -73,6 +73,12 @@ export interface ObserveRequest {
 
 /** A transport as the services borrow it: they send through it, and never close it. */
 export interface HttpTransport {
+  /**
+   * Whether each answer over TLS says the key it came over (`spki`) and a request can be held
+   * to one key (`pin`): the native transport's can. A browser's cannot: its connections are
+   * bound to the origin reached, and trusted as far as a certificate the browser trusts goes.
+   */
+  readonly seesKeys: boolean;
   send(request: HttpRequest): Promise<HttpResponse>;
   /** An observing exchange, where the platform can make one (native); absent on the Web, where
    * a browser shows no certificate key. Its answer carries the key it saw (`spki`). */

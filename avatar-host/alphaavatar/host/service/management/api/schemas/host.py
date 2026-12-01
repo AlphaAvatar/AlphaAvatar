@@ -99,15 +99,18 @@ class SignedDocument(Answer):
 
 
 class ChallengeRequest(Body):
-    """A fresh nonce (base64url, 128 bits at least) and the origin the client reached."""
+    """A fresh nonce (base64url, 128 bits at least), the origin the client reached and, where
+    it sees it, the pin of the TLS key this connection presented to it."""
 
     nonce: str = Field(min_length=22, max_length=128)
     origin: str | None = Field(None, min_length=1, max_length=512)
+    tls_spki: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
 class Challenge(Answer):
-    """What the Host signs of a challenge: the nonce, the pin of the TLS key this connection
-    presents (null: none of the Host's own) and the origin, if it is one of the Host's routes."""
+    """What the Host signs of a challenge: the nonce, the pin of the TLS key the client says
+    this connection presented, if it is one the Host signs as its own (null otherwise), and the
+    origin, if it is one of the Host's routes."""
 
     v: Literal[1]
     purpose: Literal["alphaavatar.challenge"]

@@ -120,6 +120,28 @@ export class HostClient {
     return this.#credential !== undefined;
   }
 
+  /** Whether answers say the TLS key they came over, and requests can be held to one (native). */
+  get seesKeys(): boolean {
+    return this.#transport.seesKeys;
+  }
+
+  /** The key every request of this client is held to, if any. */
+  get pin(): string | null {
+    return this.#pin;
+  }
+
+  /** The same Host, every request held to the TLS key `pin`: any other is refused in the
+   * handshake, before anything is sent. */
+  withPin(pin: string): HostClient {
+    return new HostClient({
+      baseUrl: this.baseUrl,
+      transport: this.#transport,
+      timeouts: this.#timeouts,
+      pin,
+      ...(this.#credential === undefined ? {} : { credential: this.#credential }),
+    });
+  }
+
   /** The same Host, called with `credential`. */
   withCredential(credential: DeviceCredential): HostClient {
     return new HostClient({
@@ -291,15 +313,22 @@ export class HostClient {
     return { signed, tls: null, spki: response.spki ?? null };
   }
 
-  /** `POST /api/host/challenge`: `nonce` signed by the Host's identity, bound to the TLS key
-   * this connection presents and `origin` (`readChallenge`). Never with a credential. */
-  async challenge(nonce: string, origin: string, options: CallOptions = {}): Promise<SignedAnswer<SignedChallenge>> {
+  /** `POST /api/host/challenge`: `nonce` signed by the Host's identity, with `origin` and the
+   * TLS key this connection presented (`tlsSpki`, where it is seen), each signed only when the
+   * Host's (`readChallenge`). Never with a credential. */
+  async challenge(
+    nonce: string,
+    origin: string,
+    tlsSpki: string | null,
+    options: CallOptions = {},
+  ): Promise<SignedAnswer<SignedChallenge>> {
+    const body = tlsSpki === null ? { nonce, origin } : { nonce, origin, tls_spki: tlsSpki };
     const { value, tls, spki } = await this.#exchange(
       "POST",
       ENDPOINTS["host.challenge"].path,
       ANSWERS["host.challenge"],
       this.#timeouts.identity,
-      { ...options, body: { nonce, origin } },
+      { ...options, body },
     );
     return { signed: value, tls, spki };
   }

@@ -30,6 +30,7 @@ interface Sent {
 
 const sent: Sent[] = [];
 const transport: HttpTransport = {
+  seesKeys: false,
   send(request) {
     const url = new URL(request.url);
     const credential = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;

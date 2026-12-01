@@ -36,6 +36,7 @@ export class Recorder {
   constructor(private readonly inner: HttpTransport) {}
 
   readonly transport: HttpTransport = {
+    seesKeys: false,
     send: async (request) => {
       const answer = await this.inner.send(request);
       this.#last = { method: request.method, url: request.url, status: answer.status, text: answer.text };

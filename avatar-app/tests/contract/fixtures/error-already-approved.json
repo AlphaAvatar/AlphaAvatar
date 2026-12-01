@@ -1,13 +1,13 @@
 {
   "method": "DELETE",
-  "path": "/api/pairing/requests/ARrbjKoK4qXAqVpQZpPpTg",
+  "path": "/api/pairing/requests/62K0_p_uhhyM4QLJEa6-tg",
   "status": 409,
   "body": {
     "error": {
       "code": "already_approved",
       "message": "The request was approved: revoke the device instead",
       "details": {
-        "device_id": "790633af6ad76f30"
+        "device_id": "debb08cb569a1e83"
       }
     }
   }

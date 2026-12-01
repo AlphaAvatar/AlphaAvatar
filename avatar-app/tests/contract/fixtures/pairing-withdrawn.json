@@ -1,9 +1,9 @@
 {
   "method": "DELETE",
-  "path": "/api/pairing/requests/1QiMpc5pWSMvA8yz6PKXaQ",
+  "path": "/api/pairing/requests/m0xgVrsiBMz49LUMub6mCA",
   "status": 200,
   "body": {
-    "id": "1QiMpc5pWSMvA8yz6PKXaQ",
+    "id": "m0xgVrsiBMz49LUMub6mCA",
     "state": "withdrawn",
     "device_id": null
   }

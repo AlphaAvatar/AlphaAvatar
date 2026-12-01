@@ -74,13 +74,13 @@ export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned"
 /**
  * The TLS server that answered, apart from the Host application behind it: how it is trusted,
  * the SPKI pin of its certificate when the transport sees it (native; for `untrusted`, the one
- * it showed, for the user to compare), and whether that certificate is the Host's own (its
- * pin is the Host's `tls_spki`) or another's, such as a TLS proxy's. Null when not known.
+ * it showed), and whether that key is one the Host's identity signs as its own (`listed`: its
+ * listener's certificate's, or its proxy's). Null when not known (a browser sees no key).
  */
 export interface TransportValue {
   readonly state: TransportTrustState;
   readonly key: string | null;
-  readonly hostCertificate: boolean | null;
+  readonly listed: boolean | null;
 }
 
 /**
@@ -232,18 +232,18 @@ export function transportTrust(address: string, tls: TlsTrust | null): Transport
   return LOOPBACK.test(address) ? "plain_loopback" : "untrusted";
 }
 
-/** The transport axis for an answer: its trust, its certificate's pin, and whether that is the
- * certificate the Host says it serves itself. */
+/** The transport axis for an answer: its trust, its certificate's pin, and whether that is a
+ * key the Host's signed document lists (`hostKeys`). */
 export function transportOf(
   address: string,
   answer: { readonly tls: TlsTrust | null; readonly spki: string | null },
-  hostKey: string | null | undefined,
+  hostKeys: readonly string[] | undefined,
 ): TransportValue {
-  const key = answer.tls === null ? null : answer.spki;
+  const key = answer.tls === null ? null : (answer.spki ?? null);
   return {
     state: transportTrust(address, answer.tls),
     key,
-    hostCertificate: key === null || hostKey === undefined ? null : key === hostKey,
+    listed: key === null || hostKeys === undefined ? null : hostKeys.includes(key),
   };
 }
 

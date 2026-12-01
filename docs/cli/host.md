@@ -68,6 +68,7 @@ management:
   tls:                   # PEM files, for clients that reach the Host over a network
     certificate: /path/to/host.crt
     key: /path/to/host.key
+  proxy_certificate: /path/to/proxy.crt  # A TLS proxy in front: the certificate it serves
   origins: []            # Web App origins a browser may call the API from
 ```
 
@@ -79,7 +80,9 @@ vouches for it, so devices trust it by its public key, which `host pair` shows a
 puts in its invitations, and which the Host's identity signs: a renewed certificate keeps the key,
 and a new key is followed by the App on a phone once the Host's identity signs it, without
 pairing again. With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback
-bind serves as well; its certificate is the one devices see. `url` is the address `host pair` and
+bind serves as well; its certificate is the one devices see, so name it in
+`proxy_certificate` (the PEM file the proxy serves, read each time the Host signs, so a renewal
+is followed): the App on a phone uses a Host only over a TLS key the Host's identity signs. `url` is the address `host pair` and
 the Host's signed routes give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
 unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops
@@ -109,22 +112,28 @@ that cannot be read stops the Host (invalid settings) rather than making it anot
 removing the file makes it a new Host, which every device must pair with again.
 
 - **Its document.** `GET /api/host/identity` answers a document the key signed: the Host's ID and
-  key, the TLS keys it serves, its routes (`url`, or its listening address, and on every address
+  key, the TLS keys its clients see (its listener's certificate's, or its proxy's), its routes (`url`, or its listening address, and on every address
   this machine's address on its local network), its release version and protocol revision, a
   sequence number and its validity (24 hours, issued again every 12). The sequence grows whenever
   the keys, routes or versions change; it is kept in `settings/identity.json`. A device refuses a
   document that has expired, one older than one it has seen, and, over a pinned connection, one
   that does not list the TLS key that connection presented.
 - **Its challenges.** Before every request that carries a device's credential, the device sends a
-  fresh nonce to `POST /api/host/challenge`, and the Host's identity signs it bound to the
-  connection: the TLS key the network listener serves itself, and the origin the device reached
-  when it is one of the Host's routes. A device sends its credential only over a connection whose
+  fresh nonce to `POST /api/host/challenge`, with the origin it reached and, where it sees it,
+  the TLS key the connection presented. The Host's identity signs the nonce with that key only
+  when it is one of the keys it signs as its own (on the network listener; the local socket
+  presents none), and with the origin only when it is one of its routes: a relay presenting a
+  key of its own gets neither. A device sends its credential only over a connection whose
   binding it checked, never on the strength of the public `host_id` alone.
+- **On a device that sees TLS keys** (the App on a phone), every connection is bound to its key,
+  whoever vouches for its certificate (an authority, or none): the document must list the key
+  the connection presented, the challenge must be signed for it, and every request after it,
+  the credential's included, is held to that key, any other refused before anything is sent.
 - **Moving without pairing again.** A new address, or a new TLS key, is followed by a paired
   device once the identity signs them; a new identity key is another Host. A browser sees no TLS
   key: there, a certificate the browser trusts, and the origin the identity signs, are what a
-  connection is checked by, and a page that is not a secure context cannot check a Host at all,
-  so it sends nothing.
+  connection is checked by (a weaker binding than a key's), and a page that is not a secure
+  context cannot check a Host at all, so it sends nothing.
 
 ## Pairing devices
 
@@ -157,10 +166,13 @@ is none a device can reach, it makes no invitation and says so.
 A request is the device's: the same request ID with the same content, sent again after an answer
 was lost, finds the same request (a wrong code is not counted twice); the same ID with other
 content is refused (`request_conflict`) and gets nothing. Only the request's own credential reads
-its state or withdraws it. Approving, rejecting, the device withdrawing and the code ending are
-decided one at a time, and the first decision stands: withdrawn first, the request cannot be
-approved; approved first, withdrawing is refused (`already_approved`) and the device revokes
-itself instead. The code is used up by the approval. Rejecting invalidates the code, as do ten
+its state or withdraws it, and whether it expired is the Host's to say. Approving, rejecting, the
+device withdrawing and the code ending are decided one at a time, and the first decision stands:
+withdrawn first, the request cannot be approved; approved first, withdrawing is refused
+(`already_approved`) and the device revokes itself instead. An approval is decided as it begins,
+and storing the device is its commit: it neither lapses nor is undone by wrong codes meanwhile,
+and once its write begins it is finished, approved and stored alike, even if its caller is
+interrupted; a write that fails changes nothing. The code is used up by the approval. Rejecting invalidates the code, as do ten
 wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
 approved confirms by its credential alone, and one that was not is told it is unknown. Paired
 devices are kept in `settings/management.json` (format 2), each with its credential's hash only,

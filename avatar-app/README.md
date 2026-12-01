@@ -136,13 +136,15 @@ Host's status and configurations with the credential:
 1. Is the address reachable, and are the Host's release version and protocol revision this
    App's (`GET /hello`).
 2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid,
-   no older than one seen, and over a pinned connection listing the TLS key that connection
-   presented. Its transport must be trusted: HTTPS the system or browser trusts, a key the
-   identity lists, or plain HTTP on this machine only. A newer document's sequence and keys are
+   and no older than one seen. Its transport must be trusted: HTTPS the system or browser trusts,
+   a key the identity lists, or plain HTTP on this machine only. On iOS, which sees each
+   connection's TLS key, the document must list that key, whoever vouches for the certificate,
+   and the connection is then held to it (pinned). A newer document's sequence and keys are
    recorded.
 3. Only then is the credential read, and only a confirmed one sent: right after a fresh challenge
-   the identity signed, bound to this connection (the TLS key it presented, where the App sees it;
-   else the origin reached, which the Host signs only as one of its routes).
+   the identity signed, bound to this connection (on iOS, the TLS key it is held to; in a
+   browser, which sees no key, the origin reached, which the Host signs only as one of its
+   routes), every request with it held to the same key.
 
 A Host of another release says which to upgrade (the Host, or the App); the same release of
 another protocol revision is a mismatch of development builds, to rebuild with the matching
@@ -182,9 +184,11 @@ invitation's. For an address entered by hand, the user compares the identity fin
 found with the computer's screen. Then the App makes a request ID and a credential and keeps them
 (with the code, name and scopes) before anything carries them, has the identity sign a fresh
 challenge, and asks for `manage` under its own request ID with the credential's hash. An answer
-lost leaves the request kept, to be sent again as it was: the Host finds the same request. The App
-shows the fingerprint to compare on both screens and waits while it is open, a challenge before
-every poll. Approved, the device confirms with its credential, and the Host is chosen and
+lost leaves the request kept, to be sent again as it was: the Host finds the same request; only
+the Host's refusal (a wrong code, no code, a conflicting ID, an invalid request) drops it, never a
+version not this App's, which is said and waited out. The App shows the fingerprint to compare on
+both screens and waits while it is open, a challenge before every poll; whether the request
+expired is the Host's answer, never this device's clock. Approved, the device confirms with its credential, and the Host is chosen and
 supervised. A Host restarted meanwhile knows no request: the device confirms by its credential
 alone (approved) or is told it is unknown.
 
@@ -195,17 +199,20 @@ so a restart goes on from where it was (sent again, waited for, confirmed or lef
 the identity the credential was made for. A new invitation that comes while a request is being
 sent or waited for waits until that ends; the App says so.
 
-On iOS, a Host with a pinned key is trusted by that public key (SPKI) only, whoever vouches for
-its certificate: renewed with the same key, or now in a certificate an authority issued, it keeps
-connecting; another key is refused in the handshake, before anything is sent, even in a
+On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its
+certificate: at first contact by the key the connection presented, once the document lists it
+(a certificate an authority issued, a TLS proxy's when the Host names it in
+`management.proxy_certificate`, or the Host's own), then pinned. Renewed with the same key, it
+keeps connecting; another key is refused in the handshake, before anything is sent, even in a
 certificate the system trusts. The App then observes the Host's identity over an ephemeral
 connection that accepts any certificate only to read its key (`GET /hello` or
 `/api/host/identity` only, no credential, no cookie, no redirect): when the identity's signed
 document lists that key, it is pinned instead, without pairing again; a key it does not list (a
-TLS proxy in between) gets nothing. A Host with no pinned key is checked as the system checks it
-(chain and host name). A browser sees no certificate key and cannot observe: a Host's own
-certificate is unreachable there, a remote Host needs a certificate the browser trusts, and a page
-that is not a secure context cannot check a Host's identity, so it pairs with nothing.
+TLS proxy in between) gets nothing. A browser sees no certificate key and cannot observe: there a connection is bound only to the
+origin reached, as far as a certificate the browser trusts goes (a weaker binding than a key's);
+a Host's own certificate is unreachable there, a remote Host needs a certificate the browser
+trusts, and a page that is not a secure context cannot check a Host's identity, so it pairs with
+nothing.
 
 `pnpm test:integration` runs the management client, the connection's supervision and pairing
 against real Hosts: `alphaavatar host start` in temporary application homes, using the repository's

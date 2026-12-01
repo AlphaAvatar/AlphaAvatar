@@ -1245,7 +1245,7 @@
     "device": "bearer_credential_of_a_paired_device",
     "owner": "local_socket"
   },
-  "protocol": "414d85b06771dc70",
+  "protocol": "1ab774d358a65ff4",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -1568,6 +1568,18 @@
             {
               "maxLength": 512,
               "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tls_spki": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{43}$",
               "type": "string"
             },
             {

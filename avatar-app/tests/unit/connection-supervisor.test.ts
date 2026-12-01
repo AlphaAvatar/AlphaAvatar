@@ -31,6 +31,7 @@ const CRED_B = "synthetic-credential-for-host-b-0123456789";
 let clock: FakeClock;
 let network: FakeNetwork;
 let secrets: MemorySecrets;
+let records: MemoryRecords;
 let registry: HostRegistry;
 let activity: FakeActivity;
 let supervisor: ConnectionSupervisor;
@@ -65,7 +66,7 @@ beforeEach(async () => {
   lock += 1;
   let ids = 0;
   registry = new HostRegistry({
-    records: new MemoryRecords(),
+    records: (records = new MemoryRecords()),
     secrets,
     newId: () => `id-${(ids += 1)}`,
     now: () => new Date(clock.now()),
@@ -99,7 +100,7 @@ describe("a check", () => {
     const seen = view();
     expect(seen).toMatchObject({ supervision: "active", entryId: entry.id, checking: false });
     expect(seen.link).toMatchObject({ state: "reachable", failures: 0 });
-    expect(value(seen.transport)).toEqual({ state: "plain_loopback", key: null, hostCertificate: null });
+    expect(value(seen.transport)).toEqual({ state: "plain_loopback", key: null, listed: null });
     expect(value(seen.identity)).toMatchObject({ state: "verified", recordedHostId: HOST_A, observedHostId: HOST_A, fingerprint: ID_A.fingerprint });
     expect(value(seen.compatibility)).toMatchObject({ state: "compatible", reason: null, host: { version: RELEASE_VERSION, protocol: PROTOCOL } });
     expect(value(seen.authorization)).toMatchObject({ state: "authorized", scopes: ["manage"] });
@@ -440,14 +441,73 @@ describe("the credential", () => {
     expect(network.authenticated()).toEqual([]);
   });
 
-  it("is sent over a certificate the system trusts", async () => {
+  it("over a certificate the system trusts, natively, is sent only once bound to the key the identity lists, then held to it", async () => {
     const { entry } = await pairedHost("https://host.example", ID_A, CRED_A);
     await registry.select(entry.id);
     supervise().start();
     await settle();
 
-    expect(value(view().transport)).toEqual({ state: "system_trusted", key: "p".repeat(43), hostCertificate: false });
+    expect(value(view().transport)).toEqual({ state: "pinned", key: "p".repeat(43), listed: true });
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    const challenge = network.received.find((request) => request.path === "/api/host/challenge")!;
+    expect(JSON.parse(challenge.body!)).toMatchObject({ tls_spki: "p".repeat(43) });
+    // The challenge and every request with the credential went held to that key.
+    expect(challenge.pin).toBe("p".repeat(43));
+    expect(network.authenticated().every((request) => request.pin === "p".repeat(43))).toBe(true);
+    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: ["p".repeat(43)] });
+  });
+
+  it("is never sent natively over a certificate the system trusts whose key the identity does not list (a mis-issued one)", async () => {
+    const { host, entry } = await pairedHost("https://host.example", ID_A, CRED_A);
+    host.certificate = { key: "m".repeat(43), trusted: true, own: false }; // Vouched for, not the Host's.
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().identity)).toMatchObject({ state: "unverified", problem: "not_listed" });
+    expect(network.authenticated()).toEqual([]);
+    expect(network.paths()).not.toContain("/api/host/challenge");
+    expect(JSON.stringify(registry.snapshot().hosts[0]?.transport)).not.toContain("m".repeat(43)); // Never recorded
+  });
+
+  it("natively, holds the challenge and the credential to the bound key even when recording the key fails", async () => {
+    const { entry } = await pairedHost("https://host.example", ID_A, CRED_A);
+    await registry.select(entry.id);
+    records.faults.fail("set", 100); // The key is not recorded: this check goes on as it is.
+    supervise().start();
+    await settle();
+
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(network.authenticated().length).toBeGreaterThan(0);
+    expect(network.authenticated().every((request) => request.pin === "p".repeat(43))).toBe(true);
+    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "system" });
+  });
+
+  it("is never sent natively when the challenge is signed for another key than the connection's", async () => {
+    const { host, entry } = await pairedHost("https://host.example", ID_A, CRED_A);
+    host.signsKey = "x".repeat(43); // Signed, truly, but for another connection's key.
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().identity)).toMatchObject({ state: "unverified", problem: "binding" });
+    expect(network.paths()).toContain("/api/host/challenge");
+    expect(network.authenticated()).toEqual([]);
+  });
+
+  it("in a browser, which sees no key, is sent over a certificate it trusts once the origin reached is signed", async () => {
+    network.asBrowser();
+    const { host, entry } = await pairedHost("https://host.example", ID_A, CRED_A);
+    host.signsKey = "x".repeat(43); // No key is bound here: the origin is.
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+
+    expect(value(view().transport)).toEqual({ state: "system_trusted", key: null, listed: null });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    const challenge = network.received.find((request) => request.path === "/api/host/challenge")!;
+    expect(JSON.parse(challenge.body!)).toEqual({ nonce: expect.any(String), origin: "https://host.example" });
+    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "system", pins: [] });
   });
 
   it("is sent to a pinned Host while its key stays, renewed or not, and follows a new key its identity signs for", async () => {
@@ -457,7 +517,7 @@ describe("the credential", () => {
     await registry.select(entry.id);
     supervise().start();
     await settle();
-    expect(value(view().transport)).toEqual({ state: "pinned", key, hostCertificate: true });
+    expect(value(view().transport)).toEqual({ state: "pinned", key, listed: true });
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
 
     host.certificate = { key, trusted: false, own: true }; // Renewed: the same key.
@@ -474,7 +534,7 @@ describe("the credential", () => {
     expect(network.received.filter((request) => request.observed).map((request) => [request.path, request.credential])).toEqual([["/api/host/identity", null]]);
     expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: [renewed] });
     expect(registry.snapshot().hosts[0]?.identity.sequence).toBe(2);
-    expect(value(view().transport)).toEqual({ state: "pinned", key: renewed, hostCertificate: true });
+    expect(value(view().transport)).toEqual({ state: "pinned", key: renewed, listed: true });
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
     expect(network.authenticated().every((request) => request.origin === pinned)).toBe(true);
   });
@@ -505,20 +565,18 @@ describe("the credential", () => {
     expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: [key] });
   });
 
-  it("over a new key on the Web, which sees no key, waits: untrusted, nothing sent", async () => {
+  it("in a browser, over a certificate it does not trust, cannot reach the Host: nothing sent", async () => {
     const pinned = "https://192.168.1.20:8091";
     const key = "k".repeat(43);
     const { host, entry } = await pairedHost(pinned, ID_A, CRED_A, (made) => (made.certificate = { key, trusted: false, own: true }));
-    network.observe = undefined; // A platform without observing connections.
+    network.asBrowser(); // A browser: it neither pins nor observes, nor accepts a self-signed certificate.
     host.certificate = { key: "n".repeat(43), trusted: false, own: true };
     await registry.select(entry.id);
     supervise().start();
     await settle();
 
-    expect(value(view().transport)).toMatchObject({ state: "untrusted" });
-    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "transport" });
-    expect(delay()).toBe(60_000);
-    expect(network.authenticated()).toEqual([]);
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "network" });
+    expect(network.received).toEqual([]);
   });
 
   it("is not sent after an older document than one seen, replayed", async () => {
@@ -548,7 +606,7 @@ describe("the credential", () => {
 
     // The challenge answered before, replayed: its nonce is not the one sent now.
     host.issuedAt = null;
-    const old = host.challenge(A, "an-old-nonce-of-the-host-0001", A, clock.now());
+    const old = host.challenge(A, "an-old-nonce-of-the-host-0001", A, null, clock.now());
     network.fail("/api/host/challenge", { status: 200, body: old });
     supervisor.refresh();
     await settle();

@@ -32,13 +32,15 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.core.cleanup import wait_for_cleanup
+
 from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
 from .schemas import Device
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -103,10 +105,17 @@ class Devices:
         with locked_directory(self._path.parent):
             write_text_atomic(self._path, json.dumps(stored, indent=2) + "\n")
 
-    async def _replace(self, devices: list[Device]) -> None:
+    async def _written(self, devices: list[Device]) -> None:
         await asyncio.to_thread(self._write, devices)
         self._devices = {device.id: device for device in devices}
         self._credentials = {device.credential_sha256: device.id for device in devices}
+
+    async def _replace(self, devices: list[Device]) -> None:
+        """Store ``devices`` and authorize them, as one commit: the file is replaced whole or
+        not at all, and once its write begins it is finished, and what is authorized updated to
+        it, whatever happens to the caller (whose cancellation then propagates). So what this
+        Host authorizes is what it stores, in this process and after it restarts."""
+        await wait_for_cleanup(asyncio.create_task(self._written(devices), name="devices_write"))
 
     """Devices"""
 
@@ -119,18 +128,12 @@ class Devices:
         return device
 
     async def admit(
-        self,
-        *,
-        name: str,
-        fingerprint: str,
-        scopes: tuple[Scope, ...],
-        credential_sha256: str,
-        confirm: Callable[[], object],
+        self, *, name: str, fingerprint: str, scopes: tuple[Scope, ...], credential_sha256: str
     ) -> Device:
-        """Authorize a new device by the hash of the credential it holds, for pairing: kept
-        first, then ``confirm`` (which raises when what it was approved for lapsed meanwhile,
-        as the store was being written), and only then authorized. A device ``confirm``
-        refuses is not kept."""
+        """Authorize a new device by the hash of the credential it holds, for pairing. Storing
+        it is the decision: stored, it is authorized (see ``_replace``); not stored, nothing
+        changed. Whether it may be admitted is the caller's to settle before, as nothing here
+        undoes it."""
         async with self._writing:
             if credential_sha256 in self._credentials:
                 raise ManagementError("pairing_decided", "That credential is another device's")
@@ -142,15 +145,7 @@ class Devices:
                 credential_sha256=credential_sha256,
                 created_at=time.time(),
             )
-            await asyncio.to_thread(self._write, [*self._devices.values(), device])
-            try:
-                confirm()
-            except ManagementError:
-                await asyncio.to_thread(self._write, list(self._devices.values()))
-                raise
-
-            self._devices[device.id] = device
-            self._credentials[device.credential_sha256] = device.id
+            await self._replace([*self._devices.values(), device])
             return device
 
     def listed(self, principal: Principal) -> list[Device]:

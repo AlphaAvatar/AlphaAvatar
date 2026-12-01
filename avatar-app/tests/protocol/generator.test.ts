@@ -61,7 +61,8 @@ describe("the generated protocol", () => {
   });
 
   it.each([
-    ["a keyword it does not read", (c: Record<string, any>) => (c.schemas.Hello.properties.version.pattern = "^[0-9]"), 'schemas.Hello.version: unsupported keyword "pattern"'],
+    ["a keyword it does not read", (c: Record<string, any>) => (c.schemas.Hello.properties.version.multipleOf = 2), 'schemas.Hello.version: unsupported keyword "multipleOf"'],
+    ["a pattern it would read otherwise", (c: Record<string, any>) => (c.schemas.Hello.properties.version.pattern = "[0-9]+"), "schemas.Hello.version: a pattern not anchored at both ends"],
     ["a union it does not read", (c: Record<string, any>) => (c.schemas.Versions.properties.version = { oneOf: [{ type: "string" }] }), 'unsupported keyword "oneOf"'],
     ["an object neither closed nor open", (c: Record<string, any>) => delete c.schemas.Versions.additionalProperties, "neither closed nor open"],
     ["a format", (c: Record<string, any>) => (c.schemas.Versions.properties.version.format = "date-time"), 'unsupported keyword "format"'],
@@ -101,7 +102,10 @@ describe("the generated validation", () => {
     expect(helloSchema.safeParse({ ...hello, product: "other" }).success).toBe(false);
   });
 
-  it("keeps a request's lengths as the Host's model bounds them", () => {
+  it("keeps a request's lengths and patterns as the Host's model bounds them", () => {
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22), tls_spki: "k".repeat(43) }).success).toBe(true);
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22), tls_spki: "k".repeat(42) }).success).toBe(false);
+    expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22), tls_spki: `${"k".repeat(42)}=` }).success).toBe(false);
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22) }).success).toBe(true);
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(21) }).success).toBe(false);
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(129) }).success).toBe(false);

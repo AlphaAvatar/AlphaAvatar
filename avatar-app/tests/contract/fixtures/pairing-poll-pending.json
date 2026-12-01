@@ -1,9 +1,9 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/Ow4cf_XpjuH-cRVv-vvPoA",
+  "path": "/api/pairing/requests/prm1pFFenSqig1rRXOyVUg",
   "status": 200,
   "body": {
-    "id": "Ow4cf_XpjuH-cRVv-vvPoA",
+    "id": "prm1pFFenSqig1rRXOyVUg",
     "state": "pending",
     "device_id": null
   }

@@ -183,6 +183,17 @@ class HostService:
         device may pin; none when it serves none (on loopback, or behind a TLS proxy)."""
         return self._served.spki if self._served is not None else None
 
+    def tls_keys(self) -> list[str]:
+        """The pins of the TLS keys the Host's identity signs as its own: its listener's
+        certificate's, then its proxy's (``management.proxy_certificate``), read now. A call for
+        a thread."""
+        keys = [self.tls_spki] if self.tls_spki is not None else []
+        if self.config.proxy_certificate is not None:
+            proxy = tls.certificate_pin(self.config.proxy_certificate)
+            if proxy is not None and proxy not in keys:
+                keys.append(proxy)
+        return keys
+
     """Host"""
 
     def hello(self) -> dict[str, Any]:
@@ -219,21 +230,21 @@ class HostService:
         """The Host's document, signed: who it is, the TLS keys it serves and its routes. Its
         file I/O makes it a call for a thread."""
         return self.documents.document(
-            tls_spki=[self.tls_spki] if self.tls_spki is not None else [],
-            routes=self.routes(),
-            version=__version__,
-            protocol=protocol(),
+            tls_spki=self.tls_keys(), routes=self.routes(), version=__version__, protocol=protocol()
         )
 
-    def challenge(self, nonce: str, origin: str | None, *, network: bool) -> tuple[str, str]:
-        """A client's nonce, signed with the TLS key the connection presents (the network
-        listener's own, if it serves one) and the origin the client reached, if it is one of
-        this Host's routes. A call for a thread: finding its routes reads this machine's
-        addresses."""
+    def challenge(
+        self, nonce: str, origin: str | None, tls_spki: str | None, *, network: bool
+    ) -> tuple[str, str]:
+        """A client's nonce, signed with the TLS key the client says this connection presented,
+        when it is one the Host signs as its own (on the network listener only: the local
+        socket presents none), and the origin it reached, if it is one of this Host's routes.
+        A relay presenting a key of its own gets neither signed. A call for a thread: finding
+        its routes reads this machine's addresses, and its proxy's certificate."""
         origins = {invitation.origin_of(route) for route in self.routes()}
         named = origin.lower() if origin is not None and origin.lower() in origins else None
-        tls_spki = self.tls_spki if network else None
-        return self.documents.challenge(nonce, tls_spki=tls_spki, origin=named)
+        key = tls_spki if network and tls_spki is not None and tls_spki in self.tls_keys() else None
+        return self.documents.challenge(nonce, tls_spki=key, origin=named)
 
     def invite(self, code: str, expires: str, url: str | None) -> dict[str, Any]:
         """The invitation for a pairing code (``access.invitation.invite``)."""

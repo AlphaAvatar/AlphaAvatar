@@ -28,6 +28,7 @@ from __future__ import annotations
 import base64
 import datetime
 import hashlib
+import logging
 import ssl
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ..config import TLSConfig
+
+logger = logging.getLogger(__name__)
 
 KEY_FILE = "management.key"
 CERTIFICATE_FILE = "management.crt"
@@ -149,6 +152,19 @@ def own_certificate(
             "invalid_settings", f"The Host's own certificate cannot be made: {error}"
         ) from None
     return ServedCertificate(certificate_path, key_path, der, spki_pin(der))
+
+
+def certificate_pin(path: str) -> str | None:
+    """The pin of the certificate in a PEM file (its first: the one served), read now; None,
+    and a warning, when it cannot be read, so that nothing unread is signed as the Host's."""
+    from pathlib import Path
+
+    try:
+        text = Path(path).expanduser().read_text(encoding="ascii")
+        return spki_pin(ssl.PEM_cert_to_DER_cert(text))
+    except (OSError, ValueError, UnicodeDecodeError) as error:
+        logger.warning("management.proxy_certificate cannot be read: %s", error)
+        return None
 
 
 def configured_certificate(tls: TLSConfig) -> ServedCertificate:

@@ -66,6 +66,28 @@ def submit(pairing, code, request_id=REQUEST, credential=CREDENTIAL, **more):
     return pairing.submit(request_id, code=code, credential_sha256=digest(credential), **given)
 
 
+def held_write(devices, monkeypatch):
+    """The devices store's writes, each held until the returned event is set: writing is set
+    once one began."""
+    writing, release = threading.Event(), threading.Event()
+    real = devices._write
+
+    def slow(kept):
+        writing.set()
+        release.wait(10)
+        real(kept)
+
+    monkeypatch.setattr(devices, "_write", slow)
+    return writing, release
+
+
+def reloaded(devices) -> Devices:
+    """The same store as a restarted Host reads it."""
+    again = Devices(ApplicationPaths.from_root(devices._path.parents[1]))
+    again._load()
+    return again
+
+
 async def test_a_device_pairs_with_its_own_credential_which_the_host_only_ever_hashes(
     devices, pairing, tmp_path
 ):
@@ -160,15 +182,7 @@ async def test_a_withdrawal_during_an_approval_s_write_waits_and_is_refused(
 ):
     code, _ = await pairing.new_code(OWNER)
     submit(pairing, code)
-    writing, release = threading.Event(), threading.Event()
-    real = devices._write
-
-    def slow(kept):
-        writing.set()
-        release.wait(10)
-        real(kept)
-
-    monkeypatch.setattr(devices, "_write", slow)
+    writing, release = held_write(devices, monkeypatch)
     approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
     await asyncio.to_thread(writing.wait, 10)
     withdrawing = asyncio.create_task(pairing.withdraw(REQUEST, CREDENTIAL))
@@ -244,15 +258,7 @@ async def test_a_new_code_waits_for_an_approval_being_kept_and_leaves_it_valid(
 ):
     code, first = await pairing.new_code(OWNER)
     submit(pairing, code)
-    writing, release = threading.Event(), threading.Event()
-    real = devices._write
-
-    def slow(kept):
-        writing.set()
-        release.wait(10)
-        real(kept)
-
-    monkeypatch.setattr(devices, "_write", slow)
+    writing, release = held_write(devices, monkeypatch)
     approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
     await asyncio.to_thread(writing.wait, 10)
     replacing = asyncio.create_task(pairing.new_code(OWNER))  # During the approval's write
@@ -266,27 +272,76 @@ async def test_a_new_code_waits_for_an_approval_being_kept_and_leaves_it_valid(
     assert devices.authorize(CREDENTIAL) is device
 
 
-async def test_an_approval_its_code_lost_while_it_was_kept_is_refused(
+async def test_an_approval_begun_is_not_undone_by_wrong_codes_or_lapse_as_its_device_is_stored(
     devices, pairing, monkeypatch
 ):
     code, generation = await pairing.new_code(OWNER)
     submit(pairing, code)
-    real = devices._write
-    calls = []
+    writing, release = held_write(devices, monkeypatch)
+    approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
+    await asyncio.to_thread(writing.wait, 10)
 
-    def wrong_codes_meanwhile(kept):
-        calls.append(len(kept))
-        if len(calls) == 1:  # As the device is kept, wrong codes invalidate the code.
-            generation.state = PairingCodeState.INVALIDATED
-            pairing._invalidate(generation)
-        real(kept)
+    # As its device is stored: enough wrong codes to invalidate the code, and its time up.
+    for _ in range(CODE_FAILURES):
+        with pytest.raises(ManagementError):
+            submit(pairing, "WRONG-CODE", request_id="Zm9yLXRoZS10ZXN0LTk5OQ", credential=OTHER)
+    pairing._requests[REQUEST].expires_at = 0
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.PENDING  # Still decided
+    release.set()
+    device = await approving
 
-    monkeypatch.setattr(devices, "_write", wrong_codes_meanwhile)
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.APPROVED
+    assert generation.state == PairingCodeState.CONSUMED
+    assert devices.authorize(CREDENTIAL) is device
+    assert reloaded(devices).authorize(CREDENTIAL) is not None  # As stored: the same decision
+
+
+async def test_an_approval_whose_caller_is_cancelled_finishes_before_anything_else_decides(
+    devices, pairing, monkeypatch
+):
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    writing, release = held_write(devices, monkeypatch)
+    approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
+    await asyncio.to_thread(writing.wait, 10)
+    approving.cancel()  # Its caller goes (a request dropped, say) as the device is stored.
+    withdrawing = asyncio.create_task(pairing.withdraw(REQUEST, CREDENTIAL))
+    await asyncio.sleep(0.05)
+    assert not approving.done() and not withdrawing.done()  # The approval is finished first
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await approving
     with pytest.raises(ManagementError) as refused:
+        await withdrawing
+    assert refused.value.code == "already_approved"
+    stored = reloaded(devices)
+    assert devices.authorize(CREDENTIAL) is not None and stored.authorize(CREDENTIAL) is not None
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.APPROVED
+
+
+async def test_a_store_that_fails_changes_nothing_and_a_cancelled_revocation_still_holds(
+    devices, pairing, monkeypatch
+):
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    real = devices._write
+    monkeypatch.setattr(devices, "_write", mock.Mock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError):
         await pairing.approve(OWNER, REQUEST)
-    assert refused.value.code == "pairing_decided"
-    assert calls == [1, 0] and devices.listed(OWNER) == []  # Written, then taken back
-    assert devices.authorize(CREDENTIAL) is None
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.PENDING
+    assert devices.authorize(CREDENTIAL) is None and reloaded(devices).authorize(CREDENTIAL) is None
+
+    monkeypatch.setattr(devices, "_write", real)
+    device = await pairing.approve(OWNER, REQUEST)
+    writing, release = held_write(devices, monkeypatch)
+    revoking = asyncio.create_task(devices.revoke(OWNER, device.id))
+    await asyncio.to_thread(writing.wait, 10)
+    revoking.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await revoking
+    assert devices.authorize(CREDENTIAL) is None and reloaded(devices).authorize(CREDENTIAL) is None
 
 
 async def test_an_earlier_build_s_devices_are_not_kept(tmp_path):

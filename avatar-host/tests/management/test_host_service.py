@@ -494,19 +494,53 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
         await writer.wait_closed()
         assert spki_pin(served) == identity["tls_spki"]
 
-        # Its document lists that key, and a challenge on that connection is bound to it.
+        # Its document lists that key; a challenge signs the key a client says it saw only when
+        # it is that one, and only on the network: the local socket presents none.
         document, _ = await asyncio.to_thread(service.signed_document)
         assert verified(service, document, _)["tls_spki"] == [identity["tls_spki"]]
-        challenge, signature = await asyncio.to_thread(
-            lambda: service.challenge("n" * 22, None, network=True)
-        )
-        assert verified(service, challenge, signature)["tls_spki"] == identity["tls_spki"]
-        # On the local socket no TLS key is presented: none is named.
-        local, signed = await asyncio.to_thread(
-            lambda: service.challenge("n" * 22, None, network=False)
-        )
-        assert verified(service, local, signed)["tls_spki"] is None
+        for claimed, network, signed_key in (
+            (identity["tls_spki"], True, identity["tls_spki"]),
+            ("r" * 43, True, None),  # A relay's key: not the Host's
+            (None, True, None),
+            (identity["tls_spki"], False, None),
+        ):
+            challenge, signature = await asyncio.to_thread(
+                lambda claimed=claimed, network=network: service.challenge(
+                    "n" * 22, None, claimed, network=network
+                )
+            )
+            assert verified(service, challenge, signature)["tls_spki"] == signed_key
         assert (paths.settings_dir / "management.key").stat().st_mode & 0o077 == 0
+
+
+async def test_behind_a_tls_proxy_it_signs_the_proxy_s_key_as_read_from_its_certificate(
+    paths, tmp_path
+):
+    from alphaavatar.host.service.management.security import tls
+
+    proxy = tls.own_certificate(tmp_path / "proxy")  # A certificate a TLS proxy serves
+    service = HostService(
+        paths, ManagementConfig(proxy_certificate=str(proxy.certificate)), environ={}
+    )
+    await service.prepare()
+
+    document, signature = await asyncio.to_thread(service.signed_document)
+    assert verified(service, document, signature)["tls_spki"] == [proxy.spki]
+    for claimed, signed_key in ((proxy.spki, proxy.spki), ("r" * 43, None)):
+        challenge, signature = await asyncio.to_thread(
+            lambda claimed=claimed: service.challenge("n" * 22, None, claimed, network=True)
+        )
+        assert verified(service, challenge, signature)["tls_spki"] == signed_key
+
+    # Renewed with another key: the new one is signed, the old no longer. Unreadable: none.
+    proxy.certificate.unlink()
+    renewed = tls.own_certificate(tmp_path / "renewed")
+    proxy.certificate.write_bytes(renewed.certificate.read_bytes())
+    document, signature = await asyncio.to_thread(service.signed_document)
+    assert verified(service, document, signature)["tls_spki"] == [renewed.spki]
+    proxy.certificate.unlink()
+    document, signature = await asyncio.to_thread(service.signed_document)
+    assert verified(service, document, signature)["tls_spki"] == []
 
 
 def test_loopback_needs_no_certificate():

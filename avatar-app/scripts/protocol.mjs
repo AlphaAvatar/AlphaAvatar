@@ -30,6 +30,7 @@ const KEYWORDS = new Set([
   "maxLength",
   "minimum",
   "minLength",
+  "pattern",
   "properties",
   "required",
   "type",
@@ -118,7 +119,7 @@ function expression(schema, where, uses) {
 
   switch (schema.type) {
     case "string": {
-      only(schema, ["type", "minLength", "maxLength", "default"], where);
+      only(schema, ["type", "minLength", "maxLength", "pattern", "default"], where);
       let out = "z.string()";
       for (const [name, method] of [
         ["minLength", "min"],
@@ -127,6 +128,20 @@ function expression(schema, where, uses) {
         if (schema[name] === undefined) continue;
         if (!Number.isInteger(schema[name])) fail(where, `${name} is not an integer`);
         out += `.${method}(${schema[name]})`;
+      }
+      if (schema.pattern !== undefined) {
+        // Read the same here as the Host's Python reads it: anchored at both ends, and valid
+        // as a JavaScript regular expression too; anything else would be read differently.
+        const pattern = schema.pattern;
+        if (typeof pattern !== "string" || !pattern.startsWith("^") || !pattern.endsWith("$")) {
+          fail(where, "a pattern not anchored at both ends");
+        }
+        try {
+          new RegExp(pattern, "u");
+        } catch {
+          fail(where, "a pattern JavaScript does not read");
+        }
+        out += `.regex(new RegExp(${JSON.stringify(pattern)}, "u"))`;
       }
       return out;
     }

@@ -71,13 +71,17 @@ describe("a real Host with no configuration", () => {
 
   it("signs a fresh nonce bound to the origin it is reached at, and to no other", async () => {
     const nonce = randomBytes(32).toString("base64url");
-    const { signed } = await client.challenge(nonce, new URL(host.url).origin);
+    const { signed } = await client.challenge(nonce, new URL(host.url).origin, null);
     await save("challenge");
     const challenge = await readChallenge(signed, { identityKey, hostId, nonce, binding: { origin: new URL(host.url).origin } }, testCrypto);
     expect(challenge).toMatchObject({ purpose: "alphaavatar.challenge", nonce, tls_spki: null });
 
-    const elsewhere = await client.challenge(nonce, "https://relay.example");
+    const elsewhere = await client.challenge(nonce, "https://relay.example", null);
     await expect(readChallenge(elsewhere.signed, { identityKey, hostId, nonce, binding: { origin: "https://relay.example" } }, testCrypto)).rejects.toMatchObject({ problem: "binding" });
+
+    // A key it does not serve, claimed: not signed (on loopback it serves none).
+    const claimed = await client.challenge(nonce, new URL(host.url).origin, "k".repeat(43));
+    expect((JSON.parse(claimed.signed.challenge) as { tls_spki: string | null }).tls_spki).toBeNull();
   });
 
   it("refuses its status to a device it has not paired", async () => {

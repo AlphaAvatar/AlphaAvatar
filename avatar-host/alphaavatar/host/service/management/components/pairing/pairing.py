@@ -36,6 +36,8 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.core.cleanup import wait_for_cleanup
+
 from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action, Scope
@@ -75,6 +77,9 @@ class Pairing:
         self._code: PairingCode | None = None
         self._requests: dict[str, PairingRequest] = {}
         self._deciding = asyncio.Lock()
+        # The request being approved: decided when its approval began, so it neither expires
+        # nor is invalidated (by wrong codes) while its device is stored.
+        self._approving: str | None = None
 
     def _expire(self) -> None:
         now = time.time()
@@ -82,14 +87,16 @@ class Pairing:
         if code is not None and code.state == PairingCodeState.ACTIVE and now >= code.expires_at:
             code.state = PairingCodeState.EXPIRED
         for request in self._requests.values():
-            if request.state == PairingRequestState.PENDING and now >= request.expires_at:
+            lapsed = now >= request.expires_at and request.id != self._approving
+            if request.state == PairingRequestState.PENDING and lapsed:
                 request.state = PairingRequestState.EXPIRED
 
     def _invalidate(self, code: PairingCode) -> None:
         code.state = PairingCodeState.INVALIDATED
         for request_id in code.requests:
             request = self._requests[request_id]
-            if request.state == PairingRequestState.PENDING:
+            # One being approved was decided first: wrong codes since do not undo it.
+            if request.state == PairingRequestState.PENDING and request_id != self._approving:
                 request.state = PairingRequestState.INVALIDATED
 
     def _pending(self, request_id: str) -> PairingRequest:
@@ -225,30 +232,40 @@ class Pairing:
             if request.device_id == device_id and request.state == PairingRequestState.APPROVED:
                 request.state = PairingRequestState.COMPLETED
 
+    async def _approved(self, request: PairingRequest) -> Device:
+        """The approval of ``request``, decided: its device stored, then the request approved
+        and its code consumed. Storing is the commit: what fails before it changes nothing."""
+        device = await self._devices.admit(
+            name=request.device_name,
+            fingerprint=request.fingerprint,
+            scopes=request.scopes,
+            credential_sha256=request.credential_sha256,
+        )
+        request.state, request.decided_at = PairingRequestState.APPROVED, time.time()
+        request.device_id = device.id
+        assert self._code is not None
+        self._code.state = PairingCodeState.CONSUMED
+        for other in self._code.requests:
+            if self._requests[other].state == PairingRequestState.PENDING:
+                self._requests[other].state = PairingRequestState.INVALIDATED
+        return device
+
     async def approve(self, principal: Principal, request_id: str) -> Device:
         """Authorize the request's device, by its credential's hash, with the scopes it asked
-        for; its code is consumed. A request decided meanwhile, as the device was being kept
-        (withdrawn, its code lost to wrong codes, expired), is refused, and the device not
-        kept."""
+        for; its code is consumed. Decided once the request is found pending, its code current
+        and not expired, under the decision lock: nothing else decides it meanwhile (a
+        withdrawal waits), it does not expire as its device is stored, and a caller cancelled
+        meanwhile leaves it finished, approved and stored alike, never one without the other."""
         permit(principal, Action.PAIRING_DECIDE)
         async with self._deciding:
             request = self._pending(request_id)
-            device = await self._devices.admit(
-                name=request.device_name,
-                fingerprint=request.fingerprint,
-                scopes=request.scopes,
-                credential_sha256=request.credential_sha256,
-                confirm=lambda: self._pending(request_id),
-            )
-
-            request.state, request.decided_at = PairingRequestState.APPROVED, time.time()
-            request.device_id = device.id
-            assert self._code is not None
-            self._code.state = PairingCodeState.CONSUMED
-            for other in self._code.requests:
-                if self._requests[other].state == PairingRequestState.PENDING:
-                    self._requests[other].state = PairingRequestState.INVALIDATED
-            return device
+            self._approving = request.id
+            try:
+                approving = asyncio.create_task(self._approved(request), name="pairing_approve")
+                device: Device = await wait_for_cleanup(approving)
+                return device
+            finally:
+                self._approving = None
 
     async def reject(self, principal: Principal, request_id: str) -> PairingRequest:
         """Refuse the request; its code is invalidated with every request made with it."""

@@ -108,13 +108,13 @@ describe("the pairing screens", () => {
       step: "confirm",
       target: TARGET,
       host: { hostId: HOST, fingerprint: "79CC-80D5-EC05-CD23", version: "0.7.0" },
-      transport: { state: "pinned", key: PIN, hostCertificate: true },
+      transport: { state: "pinned", key: PIN, listed: true },
       scopes: ["manage"],
       compare: false,
     });
 
     expect(screen.getByText("Connect to 192.168.1.20:8091?")).toBeTruthy();
-    expect(screen.getByText(/the Host's identity signs for \(the Host's own certificate\)/)).toBeTruthy();
+    expect(screen.getByText(/A certificate key the Host's identity signs for, held to for everything sent/)).toBeTruthy();
     expect(screen.getByText("Fingerprint 79CC-80D5-EC05-CD23 · version 0.7.0")).toBeTruthy();
     expect(screen.getByText(/Signed by the identity key the invitation names/)).toBeTruthy();
     expect(screen.getByText("Manage this Host")).toBeTruthy();
@@ -127,7 +127,7 @@ describe("the pairing screens", () => {
       step: "confirm",
       target: { ...TARGET, expected: null },
       host: { hostId: HOST, fingerprint: "79CC-80D5-EC05-CD23", version: "0.7.0" },
-      transport: { state: "pinned", key: PIN, hostCertificate: true },
+      transport: { state: "pinned", key: PIN, listed: true },
       scopes: ["manage"],
       compare: true,
     });
@@ -139,7 +139,7 @@ describe("the pairing screens", () => {
     expect(screen.getByText("Not a certificate the Host signs for")).toBeTruthy();
     expect(screen.queryByText(/trust this key/i)).toBeNull();
 
-    await show({ step: "unverified", problem: "expired", target: TARGET });
+    await show({ step: "unverified", problem: "expired", target: TARGET, entryId: null });
     expect(screen.getByText(/its document has expired \(or this device's clock is wrong\)/)).toBeTruthy();
     expect(screen.queryByText("Request access")).toBeNull();
   });

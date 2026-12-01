@@ -65,6 +65,9 @@ export function fetchTransport(fetchImpl?: typeof fetch): OwnedTransport {
   const exchanges = new Exchanges();
 
   return {
+    // A browser shows no certificate key, nor lets one be pinned.
+    seesKeys: false,
+
     open() {},
 
     async close() {

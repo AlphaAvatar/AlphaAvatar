@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "414d85b06771dc70";
+export const PROTOCOL = "1ab774d358a65ff4";
 export const SEMANTIC_REVISION = 1;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -97,6 +97,7 @@ export type Challenge = z.infer<typeof challengeSchema>;
 export const challengeRequestSchema = z.strictObject({
   nonce: z.string().min(22).max(128),
   origin: z.string().min(1).max(512).nullable().optional(),
+  tls_spki: z.string().regex(new RegExp("^[A-Za-z0-9_-]{43}$", "u")).nullable().optional(),
 });
 export type ChallengeRequest = z.infer<typeof challengeRequestSchema>;
 

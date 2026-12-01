@@ -31,7 +31,7 @@ import { startHost, type OtherBuild, type RunningHost } from "./support/host";
 function recording(): { transport: HttpTransport; sent: HttpRequest[] } {
   const inner = fetchTransport();
   const sent: HttpRequest[] = [];
-  return { sent, transport: { send: (request) => (sent.push(request), inner.send(request)) } };
+  return { sent, transport: { seesKeys: false, send: (request) => (sent.push(request), inner.send(request)) } };
 }
 
 async function invitation(host: RunningHost): Promise<PairingTarget> {

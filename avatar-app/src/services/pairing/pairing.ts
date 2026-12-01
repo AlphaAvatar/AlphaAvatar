@@ -55,7 +55,7 @@ import {
   type HeldCredential,
   type HostEntry,
 } from "../hosts/host-registry";
-import { IdentityError, observeIdentity, prove, verifyIdentity, type IdentityProblem, type Verified } from "../hosts/verify";
+import { IdentityError, keyed, observeIdentity, prove, verifyIdentity, type IdentityProblem, type Verified } from "../hosts/verify";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
@@ -117,10 +117,22 @@ export type PairingStep =
    * that cannot see it): nothing is sent. */
   | { readonly step: "untrusted"; readonly shown: string | null; readonly target: PairingTarget }
   /** The Host's release version or protocol revision is not this App's, or cannot be read:
-   * nothing but `/hello` was sent. */
-  | { readonly step: "incompatible"; readonly compatibility: CompatibilityValue; readonly target: PairingTarget }
-  /** What answered did not show the identity it must be: nothing secret was sent. */
-  | { readonly step: "unverified"; readonly problem: IdentityProblem; readonly target: PairingTarget }
+   * nothing more was sent. `entryId`: a pairing kept, which stays kept (its credential too),
+   * to go on with once they match; `target` null when it was gone on with (after a restart). */
+  | {
+      readonly step: "incompatible";
+      readonly compatibility: CompatibilityValue;
+      readonly target: PairingTarget | null;
+      readonly entryId: string | null;
+    }
+  /** What answered did not show the identity it must be: nothing secret was sent. A pairing
+   * kept (`entryId`) stays kept. */
+  | {
+      readonly step: "unverified";
+      readonly problem: IdentityProblem;
+      readonly target: PairingTarget | null;
+      readonly entryId: string | null;
+    }
   /** Another identity than the saved Host's, or than the invitation's. */
   | { readonly step: "not_this_host"; readonly target: PairingTarget }
   /** This Host is already paired here (or a device of this one waits for its confirmation). */
@@ -195,6 +207,15 @@ export interface PairingServiceOptions {
 }
 
 const ALWAYS_ACTIVE: AppActivity = { active: () => true, subscribe: () => () => undefined };
+
+/** What the Host refuses a pairing request for, for good, by its error code: nothing of it
+ * stays on the Host. Every other failure leaves it as it may be, and kept here. */
+const REFUSED: Readonly<Record<string, "wrong_code" | "no_code" | "conflict" | "refused">> = {
+  pairing_refused: "wrong_code",
+  pairing_unavailable: "no_code",
+  request_conflict: "conflict",
+  invalid_request: "refused",
+};
 
 /** A name for a Host saved by its address: the address's host. */
 function nameOf(address: string): string {
@@ -370,14 +391,25 @@ export class PairingService {
     return { address: entry.address, pin };
   }
 
+  /** The step a kept pairing stays at when `error` is not the Host's refusal of it: a version
+   * not this App's, or an identity not shown; null for any other (no answer, storage). */
+  #kept(entryId: string, error: unknown, target: PairingTarget | null = null): PairingStep | null {
+    const versions = versionProblem(error);
+    if (versions !== null) return { step: "incompatible", compatibility: versions, target, entryId };
+    if (error instanceof IdentityError) return { step: "unverified", problem: error.problem, target, entryId };
+    return null;
+  }
+
   /** The step an error says the check ended at, when it is not one to continue past. */
   #checkFailed(error: unknown, target: PairingTarget, asked: "hello" | "identity"): PairingStep {
     const kind = error instanceof HostError ? error.kind : "unreachable";
     const answered = error instanceof HostError && error.detail.status !== undefined;
     const versions = versionProblem(error);
-    if (versions !== null) return { step: "incompatible", compatibility: versions, target };
+    if (versions !== null) return { step: "incompatible", compatibility: versions, target, entryId: null };
     if (error instanceof IdentityError) {
-      return error.problem === "identity" ? { step: "not_this_host", target } : { step: "unverified", problem: error.problem, target };
+      return error.problem === "identity"
+        ? { step: "not_this_host", target }
+        : { step: "unverified", problem: error.problem, target, entryId: null };
     }
     if (kind === "untrusted") {
       const shown = error instanceof HostError ? (error.detail.spki ?? null) : null;
@@ -385,7 +417,7 @@ export class PairingService {
     }
     if (kind === "redirected") return { step: "redirected", detail: (error as HostError).message, target };
     if (asked === "identity" && NOT_THIS_PROTOCOL.has(kind)) {
-      return { step: "incompatible", compatibility: unreadable("identity"), target };
+      return { step: "incompatible", compatibility: unreadable("identity"), target, entryId: null };
     }
     // A failure to retry: no answer, or an error answered (the Host failing or restarting).
     const reason = kind === "timeout" ? "timeout" : answered ? "server" : "network";
@@ -454,7 +486,7 @@ export class PairingService {
         if (!fresh()) return;
         const compatibility = compatibilityOf(versionsOf(hello));
         if (compatibility.state !== "compatible") {
-          this.#show({ step: "incompatible", compatibility, target });
+          this.#show({ step: "incompatible", compatibility, target, entryId: null });
           return;
         }
       } catch (error) {
@@ -487,16 +519,19 @@ export class PairingService {
     if (observed) {
       const compatibility = compatibilityOf({ version: document.version, protocol: document.protocol });
       if (compatibility.state !== "compatible") {
-        this.#show({ step: "incompatible", compatibility, target });
+        this.#show({ step: "incompatible", compatibility, target, entryId: null });
         return;
       }
     }
 
-    // Over what: plain HTTP to another machine is never trusted, whatever answered.
-    const kind = observed || verified.tls === "pinned" ? "pinned" : verified.tls === "system" ? "system" : "loopback";
-    const transport = observed
-      ? { state: "pinned" as const, key: verified.spki, hostCertificate: true }
-      : transportOf(target.address, { tls: verified.tls, spki: verified.spki }, document.tls_spki[0] ?? null);
+    // Over what: plain HTTP to another machine is never trusted, whatever answered. Where keys
+    // are seen (native), the connection is held to the key the document listed from now on:
+    // pinned, whoever vouched for its certificate.
+    const held = observed || keyed(client) || verified.tls === "pinned";
+    const kind = held ? "pinned" : verified.tls === "system" ? "system" : "loopback";
+    const transport: TransportValue = held
+      ? { state: "pinned", key: verified.spki, listed: true }
+      : transportOf(target.address, { tls: verified.tls, spki: verified.spki }, document.tls_spki);
     if (transport.state === "untrusted") {
       this.#show({ step: "untrusted", shown: transport.key, target });
       return;
@@ -565,30 +600,17 @@ export class PairingService {
       );
     } catch (error) {
       if (!fresh()) return;
-      const versions = versionProblem(error);
-      if (versions !== null && target !== null) {
-        this.#show({ step: "incompatible", compatibility: versions, target });
-        return;
-      }
-      if (error instanceof IdentityError && target !== null) {
-        this.#show({ step: "unverified", problem: error.problem, target });
-        return;
-      }
+      // Dropped only when the Host refused it for good: then nothing of it is on the Host. Any
+      // other outcome keeps it, to be sent again as it was (the Host finds the same request):
+      // a version not this App's, an identity not shown, no answer.
       const code = error instanceof HostError ? error.detail.code : undefined;
-      const refused: Record<string, "wrong_code" | "no_code" | "conflict"> = {
-        pairing_refused: "wrong_code",
-        pairing_unavailable: "no_code",
-        request_conflict: "conflict",
-      };
-      const reason = code === undefined ? undefined : refused[code];
-      if (reason !== undefined || (error instanceof HostError && !error.transport && (error.detail.status ?? 500) < 500)) {
-        // Refused for good: nothing of it is on the Host, and nothing is kept here.
+      const reason = code === undefined ? undefined : REFUSED[code];
+      if (reason !== undefined) {
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
         if (!fresh()) return;
-        this.#show({ step: "not_requested", reason: reason ?? "refused", target, entryId: null });
+        this.#show({ step: "not_requested", reason, target, entryId: null });
       } else {
-        // No answer: the request may exist. Kept, to be sent again as it was.
-        this.#show({ step: "not_requested", reason: "unknown", target, entryId });
+        this.#show(this.#kept(entryId, error, target) ?? { step: "not_requested", reason: "unknown", target, entryId });
       }
       this.#next();
       return;
@@ -731,11 +753,9 @@ export class PairingService {
   /** One poll at a time, a challenge before it, the version confirmed once in the wait. */
   async #poll(waiting: Waiting): Promise<void> {
     if (waiting.polling || waiting.stopped || this.#pending !== waiting) return;
+    // Its expiry is the Host's to say, as it answers: approved before it, a request is
+    // approved, whatever this device's clock says now.
     const { request, held } = waiting;
-    if (request.expiresAt !== null && this.#clock.now() >= request.expiresAt) {
-      await this.#ended(waiting, "expired");
-      return;
-    }
     waiting.polling = true;
 
     // Still the pairing kept, as storage holds it now, and where its saved Host is now.
@@ -878,7 +898,9 @@ export class PairingService {
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
         if (fresh()) this.#show({ step: "invalidated", entryId });
       } else {
-        this.#interrupted(entryId, null);
+        const kept = this.#kept(entryId, error);
+        if (kept !== null) this.#show(kept);
+        else this.#interrupted(entryId, null);
       }
       this.#next();
       return;
@@ -942,8 +964,8 @@ export class PairingService {
           if (!(error instanceof HostError && error.kind === "unauthorized")) throw error;
         }
       }
-    } catch {
-      if (fresh()) this.#show({ step: "leaving", entryId, interrupted: true });
+    } catch (error) {
+      if (fresh()) this.#show(this.#kept(entryId, error) ?? { step: "leaving", entryId, interrupted: true });
       this.#next();
       return;
     }

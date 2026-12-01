@@ -14,6 +14,7 @@ const SIGNED = { document: '{"v":1}', signature: "c2lnbmF0dXJl" };
 function scripted(answer: (request: HttpRequest) => { status: number; body: unknown } | Error) {
   const sent: HttpRequest[] = [];
   const transport: HttpTransport = {
+    seesKeys: false,
     async send(request) {
       sent.push(request);
       const reply = answer(request);
@@ -220,14 +221,25 @@ describe("pairing v2", () => {
     expect(sent.every((request) => request.headers.Authorization === `Bearer ${CREDENTIAL}`)).toBe(true);
   });
 
-  it("asks the Host to sign a nonce bound to the origin it reaches, with nothing secret", async () => {
+  it("asks the Host to sign a nonce bound to the origin it reaches and the key it saw, with nothing secret", async () => {
     const signed = { challenge: '{"v":1}', signature: "c2ln" };
     const { transport, sent } = scripted(() => ({ status: 200, body: signed }));
-    const answer = await client(transport, CREDENTIAL).challenge("n".repeat(43), "http://127.0.0.1:8091");
+    const answer = await client(transport, CREDENTIAL).challenge("n".repeat(43), "http://127.0.0.1:8091", null);
+    await client(transport).challenge("n".repeat(43), "https://host.example", "k".repeat(43));
 
     expect(answer.signed).toEqual(signed);
     expect(sent[0]?.headers.Authorization).toBeUndefined();
     expect(JSON.parse(sent[0]!.body!)).toEqual({ nonce: "n".repeat(43), origin: "http://127.0.0.1:8091" });
+    expect(JSON.parse(sent[1]!.body!)).toEqual({ nonce: "n".repeat(43), origin: "https://host.example", tls_spki: "k".repeat(43) });
+  });
+
+  it("holds a client to a key: every request carries the pin, its credential kept", async () => {
+    const { transport, sent } = scripted(() => ({ status: 200, body: { state: "stopped", run: null, operation: null, status: null, restart_required: false, changed_files: [] } }));
+    const held = client(transport).withCredential(new DeviceCredential(CREDENTIAL)).withPin("k".repeat(43));
+    await held.avatar();
+    expect(held.pin).toBe("k".repeat(43));
+    expect(sent[0]?.pin).toBe("k".repeat(43));
+    expect(sent[0]?.headers.Authorization).toBe(`Bearer ${CREDENTIAL}`);
   });
 
   it("observes the identity where the transport can (with nothing but the versions), and says so where it cannot", async () => {
@@ -236,6 +248,7 @@ describe("pairing v2", () => {
 
     const observed: unknown[] = [];
     const observing: HttpTransport = {
+      seesKeys: true,
       send: () => Promise.reject(new Error("unused")),
       observe: async (request) => {
         observed.push(request);

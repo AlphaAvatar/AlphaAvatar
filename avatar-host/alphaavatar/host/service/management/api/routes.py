@@ -82,7 +82,7 @@ class ManagementAPI:
         given, network = call.body, call.channel == Channel.NETWORK
         signed = self._service.challenge
         challenge, signature = await asyncio.to_thread(
-            lambda: signed(given.nonce, given.origin, network=network)
+            lambda: signed(given.nonce, given.origin, given.tls_spki, network=network)
         )
         return {"challenge": challenge, "signature": signature}
 

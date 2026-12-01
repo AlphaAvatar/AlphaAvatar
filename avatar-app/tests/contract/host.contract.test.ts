@@ -31,6 +31,7 @@ function fixture(name: string): Fixture {
 function answering(name: string): HostClient {
   const recorded = fixture(name);
   const transport: HttpTransport = {
+    seesKeys: false,
     async send(request) {
       expect(request.method).toBe(recorded.method);
       expect(request.url.endsWith(recorded.path)).toBe(true);
@@ -85,7 +86,7 @@ describe("answers a real Host gave", () => {
     const { signed } = await answering("identity").identity();
     expect(hostDocumentSchema.parse(JSON.parse(signed.document))).toMatchObject({ v: 1, version: RELEASE_VERSION, protocol: PROTOCOL });
 
-    const challenged = await answering("challenge").challenge("n".repeat(43), "http://127.0.0.1:8091");
+    const challenged = await answering("challenge").challenge("n".repeat(43), "http://127.0.0.1:8091", null);
     expect(challengeSchema.parse(JSON.parse(challenged.signed.challenge))).toMatchObject({ purpose: "alphaavatar.challenge", tls_spki: null });
   });
 

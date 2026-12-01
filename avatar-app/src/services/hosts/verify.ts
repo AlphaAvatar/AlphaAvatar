@@ -1,18 +1,22 @@
 /**
  * Checking that what answers at an address is the Host an identity key names, before anything
- * secret goes to it (log §42.2). Nothing here sends a secret; the callers send one only once
- * `prove` succeeded on the same client, right before.
+ * secret goes to it (log §42.2, §43). Nothing here sends a secret; the callers send one only
+ * once `prove` succeeded on the same client, right before.
+ *
+ * Where the transport sees TLS keys (native), a connection is bound to its key: the Host's
+ * document must list the key it presented, the client then goes on held to that key (`bound`),
+ * and the challenge is signed for that key. Whoever vouches for the certificate (an authority,
+ * or none) changes nothing. A browser sees no key: its connection is bound to the origin it
+ * reached, which the Host signs only as one of its routes, as far as a certificate the browser
+ * trusts goes (§30.4.3).
  *
  * - `verifyIdentity`: the Host's document, signed by that key, valid now, no older than one
- *   seen; over a pinned native connection, listing the TLS key this handshake presented.
- * - `observeIdentity` (native): the same document over an observing connection, to learn the
- *   key a Host serves now (its own self-signed certificate at first contact, or after it
- *   changed its TLS key): what it answers is evidence only if it is signed and lists the key
- *   the connection showed.
- * - `prove`: a fresh nonce the identity signs, bound to this connection: the TLS key it
- *   presented, where the platform sees it (a pinned native connection), else the origin
- *   reached, which the Host signs only as one of its routes. A browser sees no TLS key: there,
- *   what a certificate authority vouches for the origin is the guarantee (§30.4.3).
+ *   seen; on a keyed connection, listing the key it presented.
+ * - `observeIdentity` (native): the same over an observing connection, to learn the key a Host
+ *   serves now (its own self-signed certificate at first contact, or after it changed its TLS
+ *   key): evidence only if signed and listing the key the connection showed.
+ * - `bound`: the client every request after a verified document goes over.
+ * - `prove`: a fresh nonce the identity signs, bound to that client's connection.
  */
 import type { PlatformCrypto } from "../../platform/crypto";
 import type { TlsTrust } from "../../platform/http";
@@ -29,7 +33,8 @@ import type { CallOptions, HostClient, SignedAnswer } from "./host-client";
 
 /**
  * Why what answered is not shown to be the Host:
- * - a `SignedProblem` (see `SignedError`);
+ * - a `SignedProblem` (see `SignedError`); `binding` also for a keyed connection that showed no
+ *   key, or a client not held to one;
  * - `not_listed`: the TLS key the connection presented is not one the Host's document lists;
  * - `unsupported`: this platform cannot check (no cryptography, or no observing connection).
  */
@@ -75,7 +80,13 @@ function claimed(signed: SignedDocument): string {
   throw new SignedError("malformed", "The document is not one this App reads");
 }
 
-async function checked(answer: SignedAnswer<SignedDocument>, expected: Expected, crypto: PlatformCrypto, now: number, listed: boolean): Promise<Verified> {
+/** Whether `client`'s connections are bound to TLS keys: an `https://` address over a transport
+ * that sees them (native). */
+export function keyed(client: HostClient): boolean {
+  return client.seesKeys && client.baseUrl.startsWith("https://");
+}
+
+async function checked(answer: SignedAnswer<SignedDocument>, expected: Expected, crypto: PlatformCrypto, now: number, bind: boolean): Promise<Verified> {
   let document: HostDocument;
   try {
     // Another identity key than the one expected is another Host, whatever its signature.
@@ -88,7 +99,10 @@ async function checked(answer: SignedAnswer<SignedDocument>, expected: Expected,
     if (error instanceof SignedError) throw new IdentityError(error.problem, error.message, answer.spki);
     throw error;
   }
-  if (listed && (answer.spki === null || !document.tls_spki.includes(answer.spki))) {
+  if (bind && answer.spki === null) {
+    throw new IdentityError("binding", "The connection showed no TLS key to bind to");
+  }
+  if (bind && !document.tls_spki.includes(answer.spki!)) {
     throw new IdentityError("not_listed", "The connection's TLS key is not one the Host's document lists", answer.spki);
   }
   return { document, tls: answer.tls, spki: answer.spki };
@@ -97,7 +111,7 @@ async function checked(answer: SignedAnswer<SignedDocument>, expected: Expected,
 /** The Host's document, as `client` reaches it. */
 export async function verifyIdentity(client: HostClient, expected: Expected, crypto: PlatformCrypto, now: number, options: CallOptions = {}): Promise<Verified> {
   const answer = await client.identity(options);
-  return checked(answer, expected, crypto, now, answer.tls === "pinned");
+  return checked(answer, expected, crypto, now, keyed(client));
 }
 
 /** The Host's document over an observing connection (native): it must list the key seen. */
@@ -107,7 +121,16 @@ export async function observeIdentity(client: HostClient, expected: Expected, cr
   return checked(answer, expected, crypto, now, true);
 }
 
-/** Prove, right before a secret is sent over `client`, that the identity answers there. */
+/** The client to go on with once `verified`: on a keyed connection, held to the key the Host's
+ * document listed and the connection presented, so that the challenge and every request with a
+ * secret after it go over that key only; else (a browser, plain HTTP on this machine) the same
+ * client. */
+export function bound(client: HostClient, verified: Verified): HostClient {
+  return keyed(client) && verified.spki !== null ? client.withPin(verified.spki) : client;
+}
+
+/** Prove, right before a secret is sent over `client`, that the identity answers there: on a
+ * keyed connection, for the key the client is held to; else for the origin reached. */
 export async function prove(
   client: HostClient,
   identity: { readonly identityKey: string; readonly hostId: string },
@@ -115,11 +138,15 @@ export async function prove(
   nonce: string,
   options: CallOptions = {},
 ): Promise<void> {
-  const answer = await client.challenge(nonce, client.origin, options);
-  if (answer.tls === "pinned" && answer.spki === null) {
-    throw new IdentityError("binding", "The pinned connection showed no key to bind to");
+  const key = keyed(client) ? client.pin : null;
+  if (keyed(client) && key === null) {
+    throw new IdentityError("binding", "A connection not held to a TLS key carries no secret");
   }
-  const binding = answer.tls === "pinned" ? { tlsSpki: answer.spki! } : { origin: client.origin };
+  const answer = await client.challenge(nonce, client.origin, key, options);
+  if (key !== null && answer.spki !== key) {
+    throw new IdentityError("binding", "The challenge came over another TLS key", answer.spki);
+  }
+  const binding = key !== null ? { tlsSpki: key } : { origin: client.origin };
   try {
     await readChallenge(answer.signed, { ...identity, nonce, binding }, crypto);
   } catch (error) {

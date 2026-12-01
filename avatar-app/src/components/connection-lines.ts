@@ -45,7 +45,7 @@ export function connectionLines(state: ConnectionState): Line[] {
         ({
           plain_loopback: "Plain HTTP on this device only",
           system_trusted: "A certificate this device trusts",
-          pinned: value.hostCertificate ? "The Host's own certificate, by the key its identity lists" : "A certificate key the Host's identity lists",
+          pinned: value.listed === false ? "A pinned key the Host's identity does not list" : "A certificate key the Host's identity signs for",
           untrusted: "Not trusted: nothing is sent",
         })[value.state],
       ),

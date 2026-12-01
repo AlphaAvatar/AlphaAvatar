@@ -106,6 +106,8 @@ export interface FakeRequest {
   readonly scopes: string[];
   readonly deviceName: string;
   deviceId: string | null;
+  /** When it lapses, pending (ms): the Host marks it expired as it is next asked about. */
+  readonly expiresAt: number;
 }
 
 /** A device the Host authorizes, by its credential's hash. */
@@ -138,6 +140,12 @@ export class FakeHost {
   startedAt = "2026-12-01T00:00:00Z";
   /** What it serves over HTTPS; a CA-signed proxy's by default. */
   certificate: FakeCertificate = { key: "p".repeat(43), trusted: true, own: false };
+  /** The keys of its proxy's certificates, which its identity signs as its own
+   * (`management.proxy_certificate`): the default proxy's. */
+  proxyKeys: string[] = ["p".repeat(43)];
+  /** Set: the key its challenges sign whatever is claimed, as a challenge answered for another
+   * connection would be. */
+  signsKey: string | null = null;
   /** Its document's sequence, and the routes it lists (null: the address it is reached at). */
   sequence = 1;
   routes: string[] | null = null;
@@ -209,13 +217,21 @@ export class FakeHost {
       scopes: request.scopes,
       state: request.state,
       created_at: "2026-12-01T00:00:00Z",
-      expires_at: "2026-12-01T00:10:00Z",
+      expires_at: ISO(request.expiresAt),
       decided_at: null,
       device_id: request.deviceId,
     };
   }
 
-  submit(id: string, body: { code?: string; device_name?: string; scopes?: string[]; credential_sha256?: string }) {
+  /** Its pending requests whose time is up, expired now, as a Host finds them when asked. */
+  #lapse(now: number): void {
+    for (const request of this.requests.values()) {
+      if (request.state === "pending" && now >= request.expiresAt) request.state = "expired";
+    }
+  }
+
+  submit(id: string, body: { code?: string; device_name?: string; scopes?: string[]; credential_sha256?: string }, now: number) {
+    this.#lapse(now);
     const existing = this.requests.get(id);
     const scopes = body.scopes ?? ["manage"];
     if (existing !== undefined) {
@@ -236,20 +252,22 @@ export class FakeHost {
       scopes,
       deviceName: body.device_name ?? "",
       deviceId: null,
+      expiresAt: now + 10 * 60_000,
     };
     this.requests.set(id, request);
     return { status: 200, error: null, body: this.#view(id, request) };
   }
 
   /** The request `id`, if `credential` is its own. */
-  owned(id: string, credential: string | null): FakeRequest | null {
+  owned(id: string, credential: string | null, now: number): FakeRequest | null {
+    this.#lapse(now);
     const request = this.requests.get(id);
     if (request === undefined || credential === null || request.credentialSha256 !== sha256Hex(credential)) return null;
     return request;
   }
 
-  withdraw(id: string, credential: string | null): { status: number; error: string | null; body: unknown } {
-    const request = this.owned(id, credential);
+  withdraw(id: string, credential: string | null, now: number): { status: number; error: string | null; body: unknown } {
+    const request = this.owned(id, credential, now);
     if (request === null) return { status: 404, error: "not_found", body: null };
     if (request.state === "approved" || request.state === "completed") {
       return { status: 409, error: "already_approved", body: null };
@@ -262,8 +280,11 @@ export class FakeHost {
     return { product: "alphaavatar", version: this.version, protocol: this.protocol, build: null };
   }
 
-  #tlsSpki(origin: string): string[] {
-    return origin.startsWith("https:") && this.certificate.own ? [this.certificate.key] : [];
+  /** The TLS keys its identity signs as its own: its listener's certificate's when it serves
+   * its own (no proxy before it then), else its proxy's. */
+  #tlsKeys(origin: string): string[] {
+    if (origin.startsWith("https:") && this.certificate.own) return [this.certificate.key];
+    return [...this.proxyKeys];
   }
 
   /** Its document, signed, as reached at `origin` at `now`. */
@@ -276,7 +297,7 @@ export class FakeHost {
       sequence: this.sequence,
       issued_at: ISO(issued),
       expires_at: ISO(issued + 24 * 3600_000),
-      tls_spki: this.#tlsSpki(origin),
+      tls_spki: this.#tlsKeys(origin),
       routes: this.routes ?? [origin],
       version: this.version,
       protocol: this.protocol,
@@ -284,16 +305,16 @@ export class FakeHost {
     return { document: signed.text, signature: signed.signature };
   }
 
-  /** `nonce` signed, bound to the key the connection at `origin` presents (its own
-   * certificate's) and `origin`, if it is one of its routes. */
-  challenge(origin: string, nonce: string, asked: string | null, now: number) {
+  /** `nonce` signed, with the key the client says it saw if it is one of the Host's own, and
+   * `asked`, the origin it reached, if it is one of its routes. */
+  challenge(origin: string, nonce: string, asked: string | null, claimed: string | null, now: number) {
     const routes = (this.routes ?? [origin]).map((route) => new URL(route).origin);
     const signed = this.identity.signed({
       v: 1,
       purpose: "alphaavatar.challenge",
       host_id: this.hostId,
       nonce,
-      tls_spki: this.#tlsSpki(origin)[0] ?? null,
+      tls_spki: this.signsKey ?? (claimed !== null && this.#tlsKeys(origin).includes(claimed) ? claimed : null),
       origin: asked !== null && routes.includes(asked) ? asked : null,
       issued_at: ISO(now),
     });
@@ -346,6 +367,8 @@ export interface Received {
   readonly body: string | null;
   /** Sent over an observing connection. */
   readonly observed: boolean;
+  /** The TLS key it was held to, if any. */
+  readonly pin: string | null;
 }
 
 type Fault = TransportFailure | { readonly status: number; readonly code: string } | { readonly status: number; readonly body: unknown };
@@ -373,6 +396,8 @@ export class FakeNetwork implements OwnedTransport {
   readonly refused: string[] = [];
   /** False: a transport that ignores cancellation, and delivers an answer however late. */
   honoursAborts = true;
+  /** As the native transport: each answer says the TLS key it came over (`asBrowser`: not). */
+  seesKeys = true;
   /** As the App's runtime's transport: times opened and closed. */
   opened = 0;
   closes = 0;
@@ -430,7 +455,7 @@ export class FakeNetwork implements OwnedTransport {
     const host = this.hosts.get(origin);
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
     const tls = this.#trust(origin, pin);
-    const spki = tls === null ? null : host.certificate.key;
+    const spki = tls === null || !this.seesKeys ? null : host.certificate.key;
     const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
     const refused = (status: number, code: string): HttpResponse => ({ ...envelope(status, code), tls, spki });
     if (path === "/hello") {
@@ -451,22 +476,22 @@ export class FakeNetwork implements OwnedTransport {
     const now = this.clock.now();
     if (path === "/api/host/identity") return ok(host.document(origin, now));
     if (path === "/api/host/challenge") {
-      const body = JSON.parse(request.body ?? "{}") as { nonce?: string; origin?: string | null };
-      return ok(host.challenge(origin, body.nonce ?? "", body.origin ?? null, now));
+      const body = JSON.parse(request.body ?? "{}") as { nonce?: string; origin?: string | null; tls_spki?: string | null };
+      return ok(host.challenge(origin, body.nonce ?? "", body.origin ?? null, body.tls_spki ?? null, now));
     }
     const requested = /^\/api\/pairing\/requests\/([^/]+)$/.exec(path);
     if (requested !== null) {
       const id = requested[1]!;
       if (request.method === "PUT") {
-        const made = host.submit(id, JSON.parse(request.body ?? "{}"));
+        const made = host.submit(id, JSON.parse(request.body ?? "{}"), now);
         return made.error !== null ? refused(made.status, made.error) : ok(made.body);
       }
       if (request.method === "GET") {
-        const owned = host.owned(id, credential);
+        const owned = host.owned(id, credential, now);
         return owned === null ? refused(404, "not_found") : ok({ id, state: owned.state, device_id: owned.deviceId });
       }
       if (request.method === "DELETE") {
-        const withdrawn = host.withdraw(id, credential);
+        const withdrawn = host.withdraw(id, credential, now);
         return withdrawn.error !== null ? refused(withdrawn.status, withdrawn.error) : ok(withdrawn.body);
       }
     }
@@ -500,6 +525,12 @@ export class FakeNetwork implements OwnedTransport {
     const host = this.hosts.get(origin);
     if (!origin.startsWith("https:") || host === undefined) return null;
     const { key, trusted } = host.certificate;
+    if (!this.seesKeys) {
+      // A browser: its own trust only, no pin; a certificate it does not trust is a failed
+      // request, saying nothing of the key.
+      if (!trusted) throw new TransportError("network", "Synthetic: the browser refused the certificate");
+      return "system";
+    }
     if (pin !== null ? key !== pin : !trusted) {
       throw new TransportError("untrusted", "Synthetic: untrusted", key);
     }
@@ -526,7 +557,7 @@ export class FakeNetwork implements OwnedTransport {
       throw error;
     }
     const credential = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
-    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, credential, body: request.body ?? null, observed: false });
+    this.received.push({ method: request.method, origin: url.origin, path: url.pathname, credential, body: request.body ?? null, observed: false, pin: request.pin ?? null });
     if (request.signal?.aborted) {
       this.aborted += 1;
       throw new TransportError("aborted", "Canceled before it was sent");
@@ -585,7 +616,7 @@ export class FakeNetwork implements OwnedTransport {
    */
   observe: ((request: ObserveRequest) => Promise<HttpResponse>) | undefined = async (request) => {
     const host = this.hosts.get(request.origin);
-    this.received.push({ method: "GET", origin: request.origin, path: request.path, credential: null, body: null, observed: true });
+    this.received.push({ method: "GET", origin: request.origin, path: request.path, credential: null, body: null, observed: true, pin: null });
     if (request.signal?.aborted) throw new TransportError("aborted", "Canceled before it was sent");
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
     const spki = request.origin.startsWith("https:") ? host.certificate.key : null;
@@ -598,6 +629,13 @@ export class FakeNetwork implements OwnedTransport {
     });
     return { status: answer.status, text: answer.text, tls: null, spki };
   };
+
+  /** As a browser's fetch: no key seen, none held to, no observing. */
+  asBrowser(): this {
+    this.seesKeys = false;
+    this.observe = undefined;
+    return this;
+  }
 
   async send(request: HttpRequest): Promise<HttpResponse> {
     const closing = new AbortController();
