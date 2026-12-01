@@ -208,7 +208,7 @@ describe("closing", () => {
     const runtime = new AppRuntime(platform());
     await runtime.start();
     await settle();
-    const release = network.hold("/v1/host/status"); // The next check's read, held.
+    const release = network.hold("/api/host/status"); // The next check's read, held.
     await clock.advance(6_000); // The next check begins (its read's deadline is 10 s away).
     await settle();
     expect(network.inFlight).toBe(1);
@@ -230,7 +230,7 @@ describe("closing", () => {
     await pairing.request();
     await settle();
     host.approve(host.lastRequest, TOKEN);
-    const release = network.delay(`/v1/pairing/requests/${host.lastRequest}`);
+    const release = network.delay(`/api/pairing/requests/${host.lastRequest}`);
     await clock.advance(2_000); // The poll goes; its answer (the token) is on its way.
 
     let closed = false;
@@ -270,7 +270,7 @@ describe("a token on its way while closing", () => {
     await runtime.services.pairing.request();
     await settle();
     host.approve(host.lastRequest, TOKEN);
-    const poll = `/v1/pairing/requests/${host.lastRequest}`;
+    const poll = `/api/pairing/requests/${host.lastRequest}`;
     const release = network.delay(poll);
     await clock.advance(2_000);
     return { runtime, release, poll };

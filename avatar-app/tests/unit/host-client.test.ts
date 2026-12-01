@@ -2,7 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import { TransportError, type HttpRequest, type HttpTransport } from "../../src/platform/http";
 import { DeviceKey, DeviceToken, HostAddressError } from "../../src/protocol";
-import { HostError, type HostErrorKind } from "../../src/protocol";
+import { HostError, PROTOCOL, PROTOCOL_HEADER, RELEASE_VERSION, VERSION_HEADER, type HostErrorKind } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 
 const TOKEN = "device-token-value-that-must-not-leak";
@@ -10,7 +10,6 @@ const KEY = "device-key-value-that-must-not-leak";
 
 const IDENTITY = {
   host_id: "0123456789abcdef0123456789abcdef",
-  api: 1,
   version: "0.6.9",
   url: "http://127.0.0.1:8091",
   tls: false,
@@ -78,29 +77,30 @@ describe("a Host address", () => {
 });
 
 describe("answers", () => {
-  it("reads the identity without a token, dropping fields a later Host adds", async () => {
-    const { transport, sent } = scripted(() => ({
-      status: 200,
-      body: { ...IDENTITY, platform: "linux", features: ["later"] },
-    }));
-    const identity = await client(transport, TOKEN).identity();
+  it("reads the identity without a token, carrying this App's release version and protocol", async () => {
+    const { transport, sent } = scripted(() => ({ status: 200, body: IDENTITY }));
+    const { identity } = await client(transport, TOKEN).probe();
 
     expect(identity).toEqual(IDENTITY);
     expect(sent[0]?.headers.Authorization).toBeUndefined();
-    expect(sent[0]?.url).toBe("http://127.0.0.1:8091/v1/host");
+    expect(sent[0]?.url).toBe("http://127.0.0.1:8091/api/host");
+    expect(sent[0]?.headers[VERSION_HEADER]).toBe(RELEASE_VERSION);
+    expect(sent[0]?.headers[PROTOCOL_HEADER]).toBe(PROTOCOL);
   });
 
-  it("refuses a Host speaking another API version", async () => {
+  it("refuses an answer holding a field its protocol revision does not have", async () => {
+    // The revisions matched: a field this App does not know is another contract's, not news.
     const { transport } = scripted(() => ({ status: 200, body: { ...IDENTITY, api: 2 } }));
-    const error = await failure(client(transport).identity());
+    const error = await failure(client(transport).probe());
 
     expect(error.kind).toBe("incompatible");
+    expect(error.detail.details).toEqual([{ path: "", code: "unrecognized_keys" }]);
   });
 
   it("calls an answer it cannot read incompatible, naming where, never what", async () => {
     const odd = { ...IDENTITY, host_id: 42, pairing: { active: "secret-looking-value" } };
     const { transport } = scripted(() => ({ status: 200, body: odd }));
-    const error = await failure(client(transport).identity());
+    const error = await failure(client(transport).probe());
 
     expect(error.kind).toBe("incompatible");
     expect(error.detail.details).toEqual([
@@ -110,7 +110,7 @@ describe("answers", () => {
     expect(JSON.stringify(error.detail)).not.toContain("secret-looking-value");
 
     const notJson = scripted(() => ({ status: 200, body: "<html>proxy</html>" }));
-    expect((await failure(client(notJson.transport).identity())).kind).toBe("incompatible");
+    expect((await failure(client(notJson.transport).probe())).kind).toBe("incompatible");
   });
 
   it("sends the token only to the routes that need it, and none without one", async () => {
@@ -174,7 +174,7 @@ describe("refusals and failures, by kind", () => {
     ["redirected", "redirected"],
   ] as const)("a %s failure is %s, from the connection", async (failed, kind) => {
     const { transport, sent } = scripted(() => new TransportError(failed, "no answer"));
-    const error = await failure(client(transport).identity());
+    const error = await failure(client(transport).probe());
 
     expect(error.kind).toBe(kind);
     expect(error.transport).toBe(true);
@@ -185,7 +185,7 @@ describe("refusals and failures, by kind", () => {
 describe("secrets", () => {
   it("never appear in what the client, its errors or its results print", async () => {
     const { transport, sent } = scripted((request) =>
-      request.url.includes("/v1/pairing/requests/r1")
+      request.url.includes("/api/pairing/requests/r1")
         ? { status: 200, body: { id: "r1", state: "approved", device_id: "d1", token: TOKEN } }
         : { status: 403, body: { error: { code: "forbidden", message: "This route needs pair", details: null } } },
     );
@@ -228,8 +228,45 @@ describe("the client acts only when called", () => {
     await failure(paired.avatar({ signal: canceled.signal }));
 
     expect(sent.map((request) => `${request.method} ${request.url}`)).toEqual([
-      "GET http://127.0.0.1:8091/v1/avatar",
-      "GET http://127.0.0.1:8091/v1/avatar",
+      "GET http://127.0.0.1:8091/api/avatar",
+      "GET http://127.0.0.1:8091/api/avatar",
     ]);
+  });
+});
+
+describe("the bootstrap", () => {
+  it("asks /hello with no token and no version, and reads what a newer Host adds to it", async () => {
+    const hello = { product: "alphaavatar", version: "9.0.0", protocol: "f".repeat(16), build: { id: "b1", release: null, commit: "x" }, later: 1 };
+    const { transport, sent } = scripted(() => ({ status: 200, body: hello }));
+    const found = await client(transport, TOKEN).hello();
+
+    expect(found.hello).toMatchObject({ product: "alphaavatar", version: "9.0.0", protocol: "f".repeat(16) });
+    expect(sent[0]?.url).toBe("http://127.0.0.1:8091/hello");
+    expect(sent[0]?.headers.Authorization).toBeUndefined();
+    expect(sent[0]?.headers[VERSION_HEADER]).toBeUndefined();
+    expect(sent[0]?.headers[PROTOCOL_HEADER]).toBeUndefined();
+  });
+
+  it("calls a missing or unreadable /hello unconfirmed, and a transport failure what it is", async () => {
+    for (const answer of [
+      { status: 404, body: "404: Not Found" },
+      { status: 200, body: { product: "something else", version: "1.0.0", protocol: "x", build: null } },
+      { status: 200, body: "<html>proxy</html>" },
+      { status: 500, body: { error: { code: "internal", message: "x", details: null } } },
+    ]) {
+      const { transport } = scripted(() => answer);
+      expect((await failure(client(transport).hello())).kind).toBe("unconfirmed");
+    }
+    const { transport } = scripted(() => new TransportError("timeout", "Synthetic"));
+    expect((await failure(client(transport).hello())).kind).toBe("timeout");
+  });
+
+  it("reads a 426 as a version mismatch, with both sides' versions", async () => {
+    const details = { host: { version: "0.0.1", protocol: "a".repeat(16) }, client: { version: RELEASE_VERSION, protocol: PROTOCOL } };
+    const { transport } = scripted(() => ({ status: 426, body: { error: { code: "version_mismatch", message: "Upgrade the Host", details } } }));
+    const error = await failure(client(transport).probe());
+
+    expect(error.kind).toBe("version_mismatch");
+    expect(error.detail.versions).toEqual(details);
   });
 });

@@ -11,10 +11,20 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+
+import { APP_VERSIONS, PROTOCOL_HEADER, VERSION_HEADER } from "../../../src/protocol";
 
 const REPOSITORY = resolve(__dirname, "../../../..");
 export const HOST_BIN = process.env.ALPHAAVATAR_BIN ?? join(REPOSITORY, ".venv", "bin", "alphaavatar");
+
+/** A Host that announces another release version or protocol revision than this checkout's,
+ * as one built from other sources would: its version patched before its management service
+ * is imported. For tests only, from this repository's workspace. */
+export interface OtherBuild {
+  readonly version?: string;
+  readonly protocol?: string;
+}
 
 export interface LocalAnswer {
   readonly status: number;
@@ -48,7 +58,13 @@ function exited(child: ChildProcess, ms: number): Promise<boolean> {
   });
 }
 
-function socketCall(socket: string, method: string, path: string, body?: unknown) {
+/** As that Host's own CLI calls it: of its release and protocol. */
+function versionsOf(other: OtherBuild | null) {
+  return { version: other?.version ?? APP_VERSIONS.version, protocol: other?.protocol ?? APP_VERSIONS.protocol };
+}
+
+function socketCall(socket: string, method: string, path: string, body: unknown, other: OtherBuild | null) {
+  const { version, protocol } = versionsOf(other);
   return new Promise<LocalAnswer>((done, fail) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const call = request(
@@ -56,7 +72,11 @@ function socketCall(socket: string, method: string, path: string, body?: unknown
         socketPath: socket,
         path,
         method,
-        headers: payload === undefined ? {} : { "Content-Type": "application/json" },
+        headers: {
+          [VERSION_HEADER]: version,
+          [PROTOCOL_HEADER]: protocol,
+          ...(payload === undefined ? {} : { "Content-Type": "application/json" }),
+        },
       },
       (answer) => {
         let text = "";
@@ -74,11 +94,12 @@ interface Launched {
   readonly child: ChildProcess;
   readonly url: string;
   readonly socket: string;
+  readonly other: OtherBuild | null;
 }
 
 /** `alphaavatar host start` on `home`, on `port` (0: any free one), once it is listening; off
  * loopback (`bind`), it serves its own certificate. */
-async function launch(home: string, port: number, bind: string): Promise<Launched> {
+async function launch(home: string, port: number, bind: string, other: OtherBuild | null): Promise<Launched> {
   // Only what the Host needs: no credentials from the caller's environment, and its working
   // directory is the home, so no .env file of the repository is read.
   const environment: NodeJS.ProcessEnv = {
@@ -92,7 +113,16 @@ async function launch(home: string, port: number, bind: string): Promise<Launche
   };
   const runFile = join(home, "run", "host.json");
   await rm(runFile, { force: true });
-  const child = spawn(HOST_BIN, ["host", "start", "--bind", bind, "--port", String(port)], {
+  const arguments_ = ["host", "start", "--bind", bind, "--port", String(port)];
+  const patched = [
+    other?.version === undefined ? "" : `import alphaavatar.host.version as v; v.__version__ = ${JSON.stringify(other.version)}`,
+    // What it publishes, read at each call: whatever imported its protocol() first reads this.
+    other?.protocol === undefined
+      ? ""
+      : `import alphaavatar.host.service.management.api.contract as c; p = c.published(); c.published = lambda: {**p, "protocol": ${JSON.stringify(other.protocol)}}`,
+    `from alphaavatar.host.main import main; raise SystemExit(main(${JSON.stringify(arguments_)}))`,
+  ].filter((line) => line !== "");
+  const child = spawn(other === null ? HOST_BIN : join(dirname(HOST_BIN), "python"), other === null ? arguments_ : ["-c", patched.join("\n")], {
     cwd: home,
     env: environment,
     stdio: ["ignore", "ignore", "pipe"],
@@ -119,19 +149,19 @@ async function launch(home: string, port: number, bind: string): Promise<Launche
   }
   // On every address the Host knows no URL a client reaches; this machine's loopback does.
   const url = found.url ?? found.listen.replace("//0.0.0.0:", "//127.0.0.1:");
-  return { child, url, socket: found.socket };
+  return { child, url, socket: found.socket, other };
 }
 
 async function halt(launched: Launched): Promise<void> {
   if (launched.child.exitCode !== null) return;
-  await socketCall(launched.socket, "POST", "/v1/host/stop").catch(() => undefined);
+  await socketCall(launched.socket, "POST", "/api/host/stop", undefined, launched.other).catch(() => undefined);
   if (!(await exited(launched.child, 30_000))) {
     launched.child.kill("SIGKILL");
     await exited(launched.child, 5_000);
   }
 }
 
-export async function startHost({ bind = "127.0.0.1" }: { bind?: string } = {}): Promise<RunningHost> {
+export async function startHost({ bind = "127.0.0.1", other = null }: { bind?: string; other?: OtherBuild | null } = {}): Promise<RunningHost> {
   if (!existsSync(HOST_BIN)) {
     throw new Error(
       `No Host at ${HOST_BIN}: run \`uv sync --all-packages --locked\` in the repository, ` +
@@ -142,7 +172,7 @@ export async function startHost({ bind = "127.0.0.1" }: { bind?: string } = {}):
   const home = await mkdtemp(join(tmpdir(), "alphaavatar-app-it-"));
   let running: Launched;
   try {
-    running = await launch(home, 0, bind);
+    running = await launch(home, 0, bind, other);
   } catch (error) {
     await rm(home, { recursive: true, force: true });
     throw error;
@@ -152,10 +182,10 @@ export async function startHost({ bind = "127.0.0.1" }: { bind?: string } = {}):
   return {
     home,
     url,
-    local: (method, path, body) => socketCall(running.socket, method, path, body),
+    local: (method, path, body) => socketCall(running.socket, method, path, body, other),
     halt: () => halt(running),
     async resume() {
-      running = await launch(home, port, bind);
+      running = await launch(home, port, bind, other);
       if (running.url !== url) throw new Error(`The Host came back at ${running.url}, not ${url}`);
     },
     async stop() {

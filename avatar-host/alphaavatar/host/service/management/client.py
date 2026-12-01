@@ -17,6 +17,10 @@ local socket, as the Host's own user.
 A running Host holds an exclusive lock on ``run/host.lock`` for its whole life and names its
 socket in ``run/host.json``. The lock, not the file, says whether one runs: a file a killed
 Host left names nothing, and is replaced by the next.
+
+The CLI is a client like any other: each request carries its release version and protocol
+revision, and a Host of another (one still running from before an upgrade) refuses it. The CLI
+then says which is older and what to do, never sends the request another way.
 """
 
 from __future__ import annotations
@@ -32,6 +36,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.host.version import __version__
+
+from .api.compatibility import relation
+from .api.contract import HELLO, PROTOCOL_HEADER, VERSION_HEADER, protocol
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -43,6 +52,39 @@ LOCK_FILE = "host.lock"
 
 class HostUnavailable(Exception):
     """No Host answers for this application home, or it stopped answering."""
+
+
+class HostIncompatible(Exception):
+    """The running Host is of another release version or protocol revision than this CLI, or
+    does not say which (one from before ``/hello``): what to do, said as the CLI's user does it."""
+
+    def __init__(self, host: tuple[str, str] | None) -> None:
+        self.host = host
+        here = __version__
+        if host is None:
+            said = (
+                f"The running Host does not say its version: it predates this CLI ({here}). "
+                "Stop it (alphaavatar host stop) and start it again from this version"
+            )
+        else:
+            found = relation(host=host, client=(here, protocol()))
+            if found == "client_older":
+                said = (
+                    f"The running Host is {host[0]}, newer than this CLI ({here}): use the CLI "
+                    f"of {host[0]}, or upgrade this one"
+                )
+            elif found == "protocol_differs":
+                said = (
+                    f"The running Host and this CLI are both {here} but built from different "
+                    f"sources (protocol {host[1]}, this CLI {protocol()}): stop it (alphaavatar "
+                    "host stop) and start it again from this build"
+                )
+            else:
+                said = (
+                    f"The running Host is {host[0]}, older than this CLI ({here}): stop it "
+                    "(alphaavatar host stop) and start it again from this version"
+                )
+        super().__init__(said)
 
 
 class _LocalConnection(http.client.HTTPConnection):
@@ -138,29 +180,60 @@ class HostClient:
         found = running_host(paths)
         return cls(str(found["socket"])) if found is not None else None
 
-    def call(self, method: str, path: str, body: Any = None) -> tuple[int, dict[str, Any]]:
-        """The status and JSON answer of one request; ``HostUnavailable`` if none comes."""
+    def _exchange(self, method: str, path: str, body: Any = None) -> tuple[int, str]:
         connection = _LocalConnection(self._path, self._timeout)
         try:
             data = None if body is None else json.dumps(body).encode("utf-8")
-            headers = {"Content-Type": "application/json"} if data is not None else {}
+            headers = {VERSION_HEADER: __version__, PROTOCOL_HEADER: protocol()}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
             connection.request(method, path, body=data, headers=headers)
             response = connection.getresponse()
-            text = response.read().decode("utf-8")
+            return response.status, response.read().decode("utf-8")
         except (OSError, http.client.HTTPException) as error:
             raise HostUnavailable(f"The Host does not answer: {error}") from None
         finally:
             connection.close()
+
+    def _versions(self) -> tuple[str, str] | None:
+        """The running Host's release version and protocol revision, as ``/hello`` says them;
+        None when it says neither."""
+        status, text = self._exchange("GET", HELLO)
+        try:
+            found = json.loads(text)
+            version, revision = found["version"], found["protocol"]
+        except (ValueError, TypeError, KeyError):
+            return None
+        if status != 200 or not isinstance(version, str) or not isinstance(revision, str):
+            return None
+        return version, revision
+
+    def call(self, method: str, path: str, body: Any = None) -> tuple[int, dict[str, Any]]:
+        """The status and JSON answer of one request: ``HostUnavailable`` if none comes,
+        ``HostIncompatible`` if the Host is of another version or protocol."""
+        status, text = self._exchange(method, path, body)
         try:
             answer = json.loads(text) if text else {}
         except ValueError:
-            raise HostUnavailable("The Host answered something other than JSON") from None
-        return response.status, answer
+            answer = None
+        if status == 426 and isinstance(answer, dict):
+            details = (answer.get("error") or {}).get("details") or {}
+            host = details.get("host") or {}
+            if isinstance(host.get("version"), str) and isinstance(host.get("protocol"), str):
+                raise HostIncompatible((host["version"], host["protocol"]))
+        if isinstance(answer, dict):
+            return status, answer
+
+        # Not the API's answer: a Host of another version answers another way, if at all.
+        found = self._versions()
+        if found is None or found != (__version__, protocol()):
+            raise HostIncompatible(found)
+        raise HostUnavailable("The Host answered something other than JSON")
 
     def settle(self, operation: dict[str, Any], *, on_change: Any = None) -> dict[str, Any]:
         """The operation once it ends, waiting on the Host; ``on_change`` sees each change."""
         while operation["state"] not in ("succeeded", "failed", "canceled"):
-            path = f"/v1/operations/{operation['id']}?wait=30&after={operation['revision']}"
+            path = f"/api/operations/{operation['id']}?wait=30&after={operation['revision']}"
             status, answer = self.call("GET", path)
             if status != 200:
                 raise HostUnavailable(answer.get("error", {}).get("message", f"HTTP {status}"))

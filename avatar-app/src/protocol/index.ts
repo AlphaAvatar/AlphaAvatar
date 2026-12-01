@@ -10,4 +10,6 @@ export {
 } from "./invitation";
 export type { Invitation, InvitationProblem } from "./invitation";
 export { DeviceKey, DeviceToken } from "./secrets";
-export * from "./v1";
+export * from "./generated";
+export { APP_VERSIONS, RELEASE_VERSION, relation, release, versionsOf } from "./version";
+export type { VersionRelation } from "./version";

@@ -16,7 +16,7 @@ const RUNTIME = "runtime-1";
 
 const REQUEST: HttpRequest = {
   method: "POST",
-  url: "https://192.168.1.20:8091/v1/pairing/requests",
+  url: "https://192.168.1.20:8091/api/pairing/requests",
   headers: { "Content-Type": "application/json" },
   body: '{"code":"ABCD-EFGH"}',
   timeoutMs: 10_000,
@@ -148,7 +148,7 @@ describe("the native transport", () => {
 });
 
 describe("whose exchanges are whose", () => {
-  const GET: HttpRequest = { method: "GET", url: "https://192.168.1.20:8091/v1/host", headers: {}, timeoutMs: 10_000, pin: null };
+  const GET: HttpRequest = { method: "GET", url: "https://192.168.1.20:8091/api/host", headers: {}, timeoutMs: 10_000, pin: null };
 
   it("two transports of one JS runtime run side by side: their IDs never meet, cancelling one's leaves the other's", async () => {
     const native = new FakeNativeModule();
@@ -173,7 +173,7 @@ describe("whose exchanges are whose", () => {
     const native = new FakeNativeModule();
     const first = transportOf(native, "owner-a");
     const second = transportOf(native, "owner-b");
-    const closing = [first.send(GET), first.send({ ...GET, url: "https://192.168.1.30:8091/v1/host" })];
+    const closing = [first.send(GET), first.send({ ...GET, url: "https://192.168.1.30:8091/api/host" })];
     const staying = second.send(GET);
     await settle();
 

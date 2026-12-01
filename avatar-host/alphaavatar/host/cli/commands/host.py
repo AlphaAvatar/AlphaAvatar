@@ -112,7 +112,7 @@ def _interrupt(signum: int, frame: Any) -> None:
 
 def _stop_run(client: HostClient, report: Report, run_id: str) -> int:
     """Stop the run this command started, if it is still the Avatar: never the next one."""
-    status, answer = client.call("POST", "/v1/avatar/stop", {"run": run_id})
+    status, answer = client.call("POST", "/api/avatar/stop", {"run": run_id})
     if status == 202:
         report.pending("Stopping…")
         operation = client.settle(answer["operation"])
@@ -142,7 +142,7 @@ def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id
     if operation["state"] != "failed":
         return 0
 
-    _, avatar = client.call("GET", "/v1/avatar")
+    _, avatar = client.call("GET", "/api/avatar")
     run = avatar.get("run") or {}
     failure = run.get("failure") if run.get("id") == run_id else None
     if failure is None:
@@ -160,14 +160,20 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
     """``start`` on a running Host: the Avatar started there and followed until it ends; Ctrl+C
     or SIGTERM stops that run, never another, and the Host keeps running."""
     from alphaavatar.host.configs.bundles import is_file_argument
+    from alphaavatar.host.service.management.client import HostIncompatible
 
     report = Report()
     report.title("Start")
     if target is not None and is_file_argument(target):  # The Host reads from its own directory.
         target = str(Path(target).expanduser().absolute())
-    status, answer = client.call(
-        "POST", "/v1/avatar/start", {"target": target, "overrides": list(overrides)}
-    )
+    try:
+        status, answer = client.call(
+            "POST", "/api/avatar/start", {"target": target, "overrides": list(overrides)}
+        )
+    except HostIncompatible as error:
+        report.status(ReportStatus.ERROR, str(error))
+        report.write()
+        return 1
     if status != 202:
         _refused(report, answer)
         return 1
@@ -183,12 +189,12 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
         except _Interrupted:
             for signum in previous:
                 signal.signal(signum, signal.SIG_IGN)  # The cancel and its end, uninterrupted
-            status, answer = client.call("POST", f"/v1/operations/{operation['id']}/cancel")
+            status, answer = client.call("POST", f"/api/operations/{operation['id']}/cancel")
             if status not in (202, 409):  # 409: it ended meanwhile
                 _refused(report, answer)
                 return 1
 
-            _, current = client.call("GET", f"/v1/operations/{operation['id']}")
+            _, current = client.call("GET", f"/api/operations/{operation['id']}")
             operation = client.settle(current["operation"])
             if operation["state"] == "succeeded":  # Ready before the cancel arrived
                 return _stop_run(client, report, run_id)
@@ -211,7 +217,7 @@ def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> 
         try:
             while True:
                 time.sleep(1.0)
-                _, now = client.call("GET", "/v1/avatar")
+                _, now = client.call("GET", "/api/avatar")
                 current = now.get("run") or {}
                 if current.get("id") != run_id or now["state"] != "running":
                     break
@@ -234,7 +240,7 @@ def stop() -> int:
     if (client := _client(report)) is None:
         return NO_HOST
 
-    status, answer = client.call("POST", "/v1/avatar/stop")
+    status, answer = client.call("POST", "/api/avatar/stop")
     if status != 202:
         _refused(report, answer)
         return 1
@@ -316,7 +322,7 @@ def status(*, as_json: bool) -> int:
     if (client := _client(report)) is None:
         return NO_HOST
 
-    _, found = client.call("GET", "/v1/host/status")
+    _, found = client.call("GET", "/api/host/status")
     if as_json:
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
@@ -326,8 +332,11 @@ def status(*, as_json: bool) -> int:
     run = avatar.get("run") or {}
     report.status(ReportStatus.OK, f"Host {found['host_id'][:8]} runs (pid {found['pid']})")
     report.write()
+    build = found.get("build") or {}
     facts = {
         "version": found["version"],
+        "protocol": found["protocol"],
+        "build": build.get("id") or "source checkout",
         "home": found["home"],
         "network": found["url"] or "unknown: set management.url",
         "listening": found["management"]["listen"] or "no network listener",
@@ -347,17 +356,34 @@ def status(*, as_json: bool) -> int:
 
 
 def shutdown() -> int:
-    """``alphaavatar host stop``: the Host and its Avatar, until its lock is released."""
-    from alphaavatar.host.service.management.client import HostUnavailable, running_host
+    """``alphaavatar host stop``: the Host and its Avatar, until its lock is released. A Host of
+    another version (one still running from before an upgrade) refuses this CLI's request: it
+    is stopped by its process instead (SIGTERM), as a signal stops it whichever version it is."""
+    from alphaavatar.host.service.management.client import (
+        HostClient,
+        HostIncompatible,
+        HostUnavailable,
+        running_host,
+    )
 
     report = Report()
     report.title("Host stop")
-    if (client := _client(report)) is None:
+    paths = _home()
+    if (found := running_host(paths)) is None:
+        report.status(ReportStatus.ERROR, "No Host runs for this application home")
+        report.write()
+        report.command("alphaavatar host start")
+        report.write()
         return NO_HOST
 
-    client.call("POST", "/v1/host/stop")
+    try:
+        HostClient(str(found["socket"])).call("POST", "/api/host/stop")
+    except HostIncompatible as error:
+        said = f"{error.host[0]}" if error.host is not None else "of a version it does not say"
+        report.status(ReportStatus.WARN, f"The running Host is {said}: stopping its process")
+        report.write()
+        os.kill(found["pid"], signal.SIGTERM)
     report.pending("Stopping the Host…")
-    paths = _home()
     deadline = time.monotonic() + 120
     while True:
         try:
@@ -399,7 +425,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
     if (client := _client(report)) is None:
         return NO_HOST
     if approve or reject:
-        path = f"/v1/pairing/requests/{approve or reject}/{'approve' if approve else 'reject'}"
+        path = f"/api/pairing/requests/{approve or reject}/{'approve' if approve else 'reject'}"
         status, answer = client.call("POST", path)
         if status != 200:
             _refused(report, answer)
@@ -409,7 +435,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
         report.write()
         return 0
 
-    status, code = client.call("POST", "/v1/pairing/codes", {"url": url} if url else None)
+    status, code = client.call("POST", "/api/pairing/codes", {"url": url} if url else None)
     if status != 201:
         _refused(report, code)
         return 1
@@ -452,7 +478,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
     seen: set[str] = set()
     try:
         while True:
-            _, pairing = client.call("GET", "/v1/pairing")
+            _, pairing = client.call("GET", "/api/pairing")
             current = pairing.get("code") or {}
             if current.get("generation") != code["generation"] or current["state"] != "active":
                 report.status(ReportStatus.ERROR, f"The code is {current.get('state', 'gone')}")
@@ -471,7 +497,7 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
                 yes = report.ask("Approve this device? [y/N]: ").strip().lower().startswith("y")
                 decision = "approve" if yes else "reject"
                 status, answer = client.call(
-                    "POST", f"/v1/pairing/requests/{request['id']}/{decision}"
+                    "POST", f"/api/pairing/requests/{request['id']}/{decision}"
                 )
                 if status != 200:
                     _refused(report, answer)
@@ -495,7 +521,7 @@ def devices(*, revoke: str | None) -> int:
     if (client := _client(report)) is None:
         return NO_HOST
     if revoke is not None:
-        status, answer = client.call("DELETE", f"/v1/devices/{revoke}")
+        status, answer = client.call("DELETE", f"/api/devices/{revoke}")
         if status != 200:
             _refused(report, answer)
             return 1
@@ -504,7 +530,7 @@ def devices(*, revoke: str | None) -> int:
         report.write()
         return 0
 
-    _, found = client.call("GET", "/v1/devices")
+    _, found = client.call("GET", "/api/devices")
     if not found["devices"]:
         report.row("No device is paired")
     for device in found["devices"]:

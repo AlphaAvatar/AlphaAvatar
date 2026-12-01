@@ -72,8 +72,8 @@ const stateOf = (observed: { freshness: string; value?: { state?: string } }) =>
 /** Pair this device with `host` as its user approves it, and save it in the registry. */
 async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry; deviceId: string; hostId: string; token: string }> {
   const client = new HostClient({ baseUrl: host.url, transport: fetchTransport() });
-  const identity = await client.identity();
-  const code = await host.local("POST", "/v1/pairing/codes");
+  const { identity } = await client.probe();
+  const code = await host.local("POST", "/api/pairing/codes");
   const deviceKey = new DeviceKey(`synthetic-device-key-${name}-0123456789`);
   const requested = await client.requestPairing({
     code: (code.json as { code: string }).code,
@@ -81,7 +81,7 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
     deviceKey,
     scopes: ["manage"],
   });
-  expect((await host.local("POST", `/v1/pairing/requests/${requested.id}/approve`)).status).toBe(200);
+  expect((await host.local("POST", `/api/pairing/requests/${requested.id}/approve`)).status).toBe(200);
   const given = await client.pollPairing(requested.id, deviceKey);
 
   const entry = await registry.confirmTarget({
@@ -137,11 +137,11 @@ describe("supervising real Hosts", () => {
       defaultBundle: { set: false, name: null },
       lastFailure: null,
     });
-    expect(sent.filter((request) => request.path === "/v1/host")[0]?.token).toBeNull();
+    expect(sent.filter((request) => request.path === "/api/host")[0]?.token).toBeNull();
   });
 
   it("reads a start that failed, with its stage, while the Host stays reachable", async () => {
-    expect((await first.local("POST", "/v1/avatar/start", { target: "missing" })).status).toBe(202);
+    expect((await first.local("POST", "/api/avatar/start", { target: "missing" })).status).toBe(202);
     const seen = await until("failed", (current) => stateOf(current.avatar) === "failed");
 
     expect(seen.link.state).toBe("reachable");
@@ -187,7 +187,7 @@ describe("supervising real Hosts", () => {
   });
 
   it("stops authenticated reads once the device is revoked, and only watches the Host", async () => {
-    expect((await first.local("DELETE", `/v1/devices/${a.deviceId}`)).status).toBe(200);
+    expect((await first.local("DELETE", `/api/devices/${a.deviceId}`)).status).toBe(200);
     const refused = await until(
       "rejected",
       (current) => current.authorization.freshness === "current" && current.authorization.value.state === "rejected" && current.authorization.value.cleanup !== null,
@@ -196,10 +196,10 @@ describe("supervising real Hosts", () => {
     expect(registry.snapshot().hosts.find((host) => host.id === a.entry.id)?.token.state).toBe("none");
 
     const authenticated = sent.filter((request) => request.token !== null).length;
-    const probes = sent.filter((request) => request.path === "/v1/host").length;
+    const probes = sent.filter((request) => request.path === "/api/host").length;
     await delay(2_000);
     expect(sent.filter((request) => request.token !== null).length).toBe(authenticated);
-    expect(sent.filter((request) => request.path === "/v1/host").length).toBeGreaterThan(probes);
+    expect(sent.filter((request) => request.path === "/api/host").length).toBeGreaterThan(probes);
   });
 
   it("only ever read: every request the App sent was a GET", () => {

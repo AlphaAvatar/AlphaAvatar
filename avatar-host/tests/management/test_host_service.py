@@ -29,11 +29,17 @@ import pytest
 from management_doubles import StandIn, configured
 
 from alphaavatar.host.configs.bundles import ConfigReferenceError
+from alphaavatar.host.service.management.api.contract import (
+    PROTOCOL_HEADER,
+    VERSION_HEADER,
+    protocol,
+)
 from alphaavatar.host.service.management.client import RUN_FILE, running_host
 from alphaavatar.host.service.management.components.avatar import AvatarLoadError
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.service.management.service import HostRunning, HostService
+from alphaavatar.host.version import __version__
 from alphaavatar.host.workspace import ApplicationPaths
 
 KEY = "device-key-of-sixteen-or-more"
@@ -83,14 +89,18 @@ class Channels:
         self.network = aiohttp.ClientSession()
 
     async def call(self, channel: str, method: str, path: str, *, body=None, headers=None):
+        """One request, carrying this Host's version and protocol unless ``headers`` says
+        otherwise (a header given as None is left out)."""
         session = self.local if channel == "local" else self.network
         base = "http://localhost" if channel == "local" else self.service.listen
-        async with session.request(method, base + path, json=body, headers=headers) as response:
+        sent = {VERSION_HEADER: __version__, PROTOCOL_HEADER: protocol(), **(headers or {})}
+        sent = {name: value for name, value in sent.items() if value is not None}
+        async with session.request(method, base + path, json=body, headers=sent) as response:
             return response.status, await response.json()
 
     async def settle(self, operation: dict) -> dict:
         while operation["state"] not in ("succeeded", "failed", "canceled"):
-            path = f"/v1/operations/{operation['id']}?wait=5&after={operation['revision']}"
+            path = f"/api/operations/{operation['id']}?wait=5&after={operation['revision']}"
             operation = (await self.call("local", "GET", path))[1]["operation"]
         return operation
 
@@ -113,12 +123,12 @@ async def channels(paths, owned_addresses, socket_root) -> AsyncIterator[Channel
 async def test_with_no_configuration_the_host_answers_its_user_and_shows_strangers_only_itself(
     channels, paths
 ):
-    status, identity = await channels.call("network", "GET", "/v1/host")
-    assert status == 200 and identity["api"] == 1 and "home" not in identity
-    assert (await channels.call("network", "GET", "/v1/configs"))[0] == 401
-    status, listed = await channels.call("local", "GET", "/v1/configs")
+    status, identity = await channels.call("network", "GET", "/api/host")
+    assert status == 200 and identity["version"] == __version__ and "home" not in identity
+    assert (await channels.call("network", "GET", "/api/configs"))[0] == 401
+    status, listed = await channels.call("local", "GET", "/api/configs")
     assert status == 200 and listed["bundles"] == [] and listed["default_bundle"] is None
-    status, found = await channels.call("local", "GET", "/v1/host/status")
+    status, found = await channels.call("local", "GET", "/api/host/status")
     assert found["avatar"]["state"] == "stopped" and found["home"] == str(paths.root)
     assert running_host(paths)["socket"] == channels.service.socket_path
 
@@ -126,7 +136,7 @@ async def test_with_no_configuration_the_host_answers_its_user_and_shows_strange
 async def test_a_pairing_code_comes_with_its_invitation_and_nothing_that_outlives_it(channels):
     from urllib.parse import parse_qs, urlsplit
 
-    status, code = await channels.call("local", "POST", "/v1/pairing/codes")
+    status, code = await channels.call("local", "POST", "/api/pairing/codes")
     assert status == 201 and code["invitation_url"] == channels.service.listen
     link = urlsplit(code["invitation"])
     fields = {key: values[0] for key, values in parse_qs(link.query).items()}
@@ -147,14 +157,14 @@ async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http
     from urllib.parse import parse_qs, urlsplit
 
     status, code = await channels.call(
-        "local", "POST", "/v1/pairing/codes", body={"url": "https://host.example:8443/"}
+        "local", "POST", "/api/pairing/codes", body={"url": "https://host.example:8443/"}
     )
     assert status == 201
     assert parse_qs(urlsplit(code["invitation"]).query)["url"] == ["https://host.example:8443"]
 
     for refused in ("http://192.168.1.20:8091", "https://user:secret@host.example", "ftp://x"):
         status, answer = await channels.call(
-            "local", "POST", "/v1/pairing/codes", body={"url": refused}
+            "local", "POST", "/api/pairing/codes", body={"url": refused}
         )
         assert status == 400 and answer["error"]["code"] == "invalid_request"
     # A refused address leaves the code as it was.
@@ -209,55 +219,55 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
 
 
 async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(channels):
-    status, code = await channels.call("local", "POST", "/v1/pairing/codes")
+    status, code = await channels.call("local", "POST", "/api/pairing/codes")
     assert status == 201 and code["host_fingerprint"] == channels.service.fingerprint
     asked = {"code": code["code"], "device_name": "Phone", "device_key": KEY, "scopes": ["manage"]}
-    status, request = await channels.call("network", "POST", "/v1/pairing/requests", body=asked)
+    status, request = await channels.call("network", "POST", "/api/pairing/requests", body=asked)
     assert status == 201 and request["state"] == "pending"
     assert (
-        await channels.call("network", "POST", f"/v1/pairing/requests/{request['id']}/approve")
+        await channels.call("network", "POST", f"/api/pairing/requests/{request['id']}/approve")
     )[0] == 401
-    assert (await channels.call("local", "POST", f"/v1/pairing/requests/{request['id']}/approve"))[
+    assert (await channels.call("local", "POST", f"/api/pairing/requests/{request['id']}/approve"))[
         0
     ] == 200
 
     polled = await channels.call(
-        "network", "GET", f"/v1/pairing/requests/{request['id']}", headers={"X-Device-Key": KEY}
+        "network", "GET", f"/api/pairing/requests/{request['id']}", headers={"X-Device-Key": KEY}
     )
     bearer = {"Authorization": f"Bearer {polled[1]['token']}"}
-    assert (await channels.call("network", "GET", "/v1/configs", headers=bearer))[0] == 200
-    status, refused = await channels.call("network", "POST", "/v1/pairing/codes", headers=bearer)
+    assert (await channels.call("network", "GET", "/api/configs", headers=bearer))[0] == 200
+    status, refused = await channels.call("network", "POST", "/api/pairing/codes", headers=bearer)
     assert status == 403 and refused["error"]["code"] == "forbidden"  # manage is not pair
-    assert (await channels.call("network", "POST", "/v1/host/stop", headers=bearer))[0] == 403
+    assert (await channels.call("network", "POST", "/api/host/stop", headers=bearer))[0] == 403
 
     device = polled[1]["device_id"]
-    assert (await channels.call("local", "DELETE", f"/v1/devices/{device}"))[0] == 200
-    assert (await channels.call("network", "GET", "/v1/configs", headers=bearer))[0] == 401
+    assert (await channels.call("local", "DELETE", f"/api/devices/{device}"))[0] == 200
+    assert (await channels.call("network", "GET", "/api/configs", headers=bearer))[0] == 401
 
 
 async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
     status, started = await channels.call(
-        "local", "POST", "/v1/avatar/start", body={"target": "demo"}
+        "local", "POST", "/api/avatar/start", body={"target": "demo"}
     )
     assert status == 202
     assert (await channels.settle(started["operation"]))["state"] == "succeeded"
-    status, refused = await channels.call("local", "POST", "/v1/avatar/start", body={})
+    status, refused = await channels.call("local", "POST", "/api/avatar/start", body={})
     assert status == 409 and refused["error"]["code"] == "avatar_running"
     status, refused = await channels.call(
-        "local", "POST", "/v1/avatar/start", body={"overrides": ["x"]}
+        "local", "POST", "/api/avatar/start", body={"overrides": ["x"]}
     )
     assert status == 400 and refused["error"]["code"] == "invalid_request"
-    status, stopped = await channels.call("local", "POST", "/v1/avatar/stop")
+    status, stopped = await channels.call("local", "POST", "/api/avatar/stop")
     assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
-    status, refused = await channels.call("local", "POST", "/v1/avatar/stop")
+    status, refused = await channels.call("local", "POST", "/api/avatar/stop")
     assert status == 409 and refused["error"]["code"] == "avatar_not_running"
-    assert (await channels.call("local", "GET", "/v1/operations/unknown"))[0] == 404
+    assert (await channels.call("local", "GET", "/api/operations/unknown"))[0] == 404
 
     from alphaavatar.host.service.management.components.configuration import files as home
 
     broken = channels.service.paths.configs.bundles_dir / "broken.yaml"
     broken.write_text("private_key: |-\n  synthetic-secret\nbroken: [\n")
-    status, refused = await channels.call("local", "GET", "/v1/configs/bundles/broken")
+    status, refused = await channels.call("local", "GET", "/api/configs/bundles/broken")
     assert status == 422 and refused["error"]["code"] == "config_not_yaml"
     assert "synthetic-secret" not in str(refused)
     assert refused["error"]["details"] == {"revision": home.revision(broken.read_bytes())}
@@ -274,9 +284,9 @@ async def test_the_api_answers_while_a_start_loads(paths, owned_addresses, socke
     async with serving(service, owned_addresses):
         reached = Channels(service)
         try:
-            await reached.call("local", "POST", "/v1/avatar/start", body={})
+            await reached.call("local", "POST", "/api/avatar/start", body={})
             began = time.monotonic()
-            status, avatar = await reached.call("local", "GET", "/v1/avatar")
+            status, avatar = await reached.call("local", "GET", "/api/avatar")
             assert status == 200 and avatar["state"] == "starting"
             assert time.monotonic() - began < 0.5
         finally:
@@ -319,12 +329,12 @@ async def test_a_browser_origin_is_answered_only_when_listed(paths, owned_addres
         async with aiohttp.ClientSession() as session:
             headers = {"Origin": "https://app.example", "Access-Control-Request-Method": "GET"}
             async with session.options(
-                service.listen + "/v1/configs", headers=headers
+                service.listen + "/api/configs", headers=headers
             ) as preflight:
                 assert preflight.status == 204
                 assert preflight.headers["Access-Control-Allow-Origin"] == "https://app.example"
             other = {"Origin": "https://elsewhere.example"}
-            async with session.get(service.listen + "/v1/host", headers=other) as response:
+            async with session.get(service.listen + "/api/host", headers=other) as response:
                 assert "Access-Control-Allow-Origin" not in response.headers
 
 
@@ -363,18 +373,20 @@ def test_loopback_needs_no_certificate():
 
 async def test_a_relative_file_or_another_run_is_refused_by_its_code(channels):
     status, refused = await channels.call(
-        "local", "POST", "/v1/avatar/start", body={"target": "./avatar.yaml"}
+        "local", "POST", "/api/avatar/start", body={"target": "./avatar.yaml"}
     )
     assert status == 400 and "absolute path" in refused["error"]["message"]
-    for path in ("/v1/configs/check", "/v1/doctor"):
+    for path in ("/api/configs/check", "/api/doctor"):
         assert (await channels.call("local", "POST", path, body={"target": "a.yaml"}))[0] == 400
 
-    status, started = await channels.call("local", "POST", "/v1/avatar/start", body={})
+    status, started = await channels.call("local", "POST", "/api/avatar/start", body={})
     run = started["operation"]["target"]["run"]
     await channels.settle(started["operation"])
-    status, refused = await channels.call("local", "POST", "/v1/avatar/stop", body={"run": "other"})
+    status, refused = await channels.call(
+        "local", "POST", "/api/avatar/stop", body={"run": "other"}
+    )
     assert status == 409 and refused["error"]["code"] == "avatar_changed"
-    status, stopped = await channels.call("local", "POST", "/v1/avatar/stop", body={"run": run})
+    status, stopped = await channels.call("local", "POST", "/api/avatar/stop", body={"run": run})
     assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
 
 
@@ -510,7 +522,7 @@ async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_it
     async with serving(service, owned_addresses):
         reached = Channels(service)
         try:
-            status, _ = await reached.call("local", "POST", "/v1/configs/check", body={})
+            status, _ = await reached.call("local", "POST", "/api/configs/check", body={})
             assert status == 202
             for _ in range(200):
                 if pid_file.exists() and pid_file.read_text():
@@ -520,7 +532,7 @@ async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_it
 
             # The management API answers while the check's process runs.
             began = time.monotonic()
-            status, answered = await reached.call("local", "GET", "/v1/host/status")
+            status, answered = await reached.call("local", "GET", "/api/host/status")
             assert status == 200 and time.monotonic() - began < 1.0
             assert [operation["kind"] for operation in answered["operations"]] == ["config.check"]
         finally:
@@ -529,3 +541,168 @@ async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_it
     # The Host stopped: the process its check ran is gone, reaped.
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+async def test_hello_answers_anyone_with_no_headers_and_says_no_secret(channels):
+    for channel in ("local", "network"):
+        none = {VERSION_HEADER: None, PROTOCOL_HEADER: None}
+        status, hello = await channels.call(channel, "GET", "/hello", headers=none)
+        assert status == 200
+        assert hello == {
+            "product": "alphaavatar",
+            "version": __version__,
+            "protocol": protocol(),
+            "build": None,  # A source checkout: no Linux package build
+        }
+
+
+async def test_a_request_of_another_version_or_none_is_refused_before_anything_runs(
+    channels, monkeypatch
+):
+    service = channels.service
+    authorized = []
+    real = service.devices.authorize
+    monkeypatch.setattr(
+        service.devices, "authorize", lambda token: authorized.append(token) or real(token)
+    )
+
+    # No version headers: refused on both channels, the CLI's local one too.
+    none = {VERSION_HEADER: None, PROTOCOL_HEADER: None}
+    for channel in ("local", "network"):
+        status, refused = await channels.call(channel, "GET", "/api/host", headers=none)
+        assert status == 400 and refused["error"]["code"] == "version_required"
+
+    # Another release version, either way, or the same one of another protocol revision: 426,
+    # with both, before the token is even looked at.
+    cases = [
+        ({VERSION_HEADER: "0.0.1"}, "older than this Host"),
+        ({VERSION_HEADER: "99.0.0"}, "upgrade the Host"),
+        ({PROTOCOL_HEADER: "0000000000000000"}, "builds of different sources"),
+        ({VERSION_HEADER: "0.7"}, "not a release"),
+    ]
+    for changed, said in cases:
+        for channel in ("local", "network"):
+            headers = {**changed, "Authorization": "Bearer not-a-device-token"}
+            status, refused = await channels.call(
+                channel, "GET", "/api/host/status", headers=headers
+            )
+            assert status == 426, (changed, channel)
+            error = refused["error"]
+            assert error["code"] == "version_mismatch" and said in error["message"]
+            assert error["details"]["host"] == {"version": __version__, "protocol": protocol()}
+    assert authorized == []
+
+    # The 426 names the protocol to change to, as HTTP asks.
+    async with aiohttp.ClientSession() as session:
+        url = service.listen + "/api/host"
+        sent = {VERSION_HEADER: "0.0.1", PROTOCOL_HEADER: protocol()}
+        async with session.get(url, headers=sent) as response:
+            assert response.status == 426
+            assert response.headers["Upgrade"] == f"AlphaAvatar/{__version__}"
+
+
+async def test_a_refused_request_changes_nothing(channels):
+    service = channels.service
+    other = {PROTOCOL_HEADER: "0000000000000000"}
+    code, _ = await service.pairing.new_code(OWNER)
+
+    status, _ = await channels.call("local", "POST", "/api/avatar/start", body={}, headers=other)
+    assert status == 426
+    status, _ = await channels.call(
+        "local", "PATCH", "/api/credentials", body={"set": {"SYNTHETIC_KEY": "x"}}, headers=other
+    )
+    assert status == 426
+    body = {"code": code, "device_name": "Phone", "device_key": "device-key-of-sixteen-or-more"}
+    status, _ = await channels.call(
+        "network", "POST", "/api/pairing/requests", body=body, headers=other
+    )
+    assert status == 426
+
+    assert service.operations.recent() == [] and service.avatar.run is None
+    status, found = await channels.call("local", "GET", "/api/credentials")
+    assert status == 200 and not any(
+        item["name"] == "SYNTHETIC_KEY" for item in found["credentials"]
+    )
+    assert service.pairing.view(OWNER)["requests"] == []
+
+
+async def test_a_request_is_read_by_its_model_and_its_answer_checked_by_its_own(channels):
+    for body, field in (
+        ({"overrides": ["x"]}, "overrides"),
+        ({"target": 7}, "target"),
+        ({"unknown": True}, "unknown"),
+    ):
+        status, refused = await channels.call("local", "POST", "/api/avatar/start", body=body)
+        assert status == 400 and refused["error"]["code"] == "invalid_request"
+        assert [p["field"] for p in refused["error"]["details"]["problems"]] == [field]
+    status, refused = await channels.call("local", "GET", "/api/operations/x?wait=61")
+    assert status == 400 and refused["error"]["details"]["problems"][0]["field"] == "wait"
+    status, refused = await channels.call("network", "GET", "/api/pairing/requests/x")
+    assert status == 400 and "X-Device-Key" in refused["error"]["message"]
+
+
+async def test_a_browser_may_send_the_version_headers_its_preflight_names(
+    paths, owned_addresses, socket_root
+):
+    service = host(paths, origins=["https://app.example"])
+    async with serving(service, owned_addresses):
+        async with aiohttp.ClientSession() as session:
+            url = service.listen + "/api/host"
+            asked = {
+                "Origin": "https://app.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "alphaavatar-version, alphaavatar-protocol",
+            }
+            async with session.options(url, headers=asked) as preflight:
+                assert preflight.status == 204
+                allowed = preflight.headers["Access-Control-Allow-Headers"].lower()
+                assert "alphaavatar-version" in allowed and "alphaavatar-protocol" in allowed
+
+            sent = {
+                "Origin": "https://app.example",
+                VERSION_HEADER: __version__,
+                PROTOCOL_HEADER: protocol(),
+            }
+            async with session.get(url, headers=sent) as response:
+                assert response.status == 200
+                assert response.headers["Access-Control-Allow-Origin"] == "https://app.example"
+            async with session.get(
+                service.listen + "/hello", headers={"Origin": "https://app.example"}
+            ) as response:
+                assert response.status == 200
+                assert response.headers["Access-Control-Allow-Origin"] == "https://app.example"
+
+            # An origin not listed: no preflight answer, and no business handler runs for it.
+            elsewhere = {**asked, "Origin": "https://elsewhere.example"}
+            async with session.options(url, headers=elsewhere) as preflight:
+                assert preflight.status != 204
+                assert "Access-Control-Allow-Origin" not in preflight.headers
+
+
+async def test_the_cli_sends_its_version_and_says_what_to_do_when_the_host_is_another(
+    channels, monkeypatch
+):
+    from alphaavatar.host.service.management import client as cli_client
+
+    found = cli_client.HostClient(channels.service.socket_path)
+    status, identity = await asyncio.to_thread(found.call, "GET", "/api/host")
+    assert status == 200 and identity["version"] == __version__
+
+    for version, said in (("99.0.0", "older than this CLI"), ("0.0.1", "newer than this CLI")):
+        monkeypatch.setattr(cli_client, "__version__", version)
+        with pytest.raises(cli_client.HostIncompatible) as refused:
+            await asyncio.to_thread(found.call, "GET", "/api/host")
+        assert said in str(refused.value)
+        assert refused.value.host == (__version__, protocol())
+    monkeypatch.setattr(cli_client, "__version__", __version__)
+    monkeypatch.setattr(cli_client, "protocol", lambda: "0000000000000000")
+    with pytest.raises(cli_client.HostIncompatible, match="built from different sources"):
+        await asyncio.to_thread(found.call, "GET", "/api/host")
+
+
+async def test_an_answer_its_model_does_not_describe_is_never_sent(channels, monkeypatch):
+    real = channels.service.identity
+    monkeypatch.setattr(channels.service, "identity", lambda: {**real(), "home": "/private"})
+    status, refused = await channels.call("network", "GET", "/api/host")
+    assert status == 500 and refused["error"]["code"] == "internal"
+    assert "/private" not in str(refused)

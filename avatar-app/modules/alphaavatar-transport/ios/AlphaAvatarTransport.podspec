@@ -1,6 +1,10 @@
+# Its version is the App's: package.json, which scripts/maintenance/version.py writes from VERSION.
+require 'json'
+package = JSON.parse(File.read(File.join(__dir__, '..', '..', '..', 'package.json')))
+
 Pod::Spec.new do |s|
   s.name           = 'AlphaAvatarTransport'
-  s.version        = '1.0.0'
+  s.version        = package['version']
   s.summary        = 'The AlphaAvatar App\'s HTTP transport to its Hosts on iOS'
   s.description    = 'URLSession, redirects never followed, certificates trusted by the system or by a confirmed SPKI pin'
   s.license        = 'Apache-2.0'

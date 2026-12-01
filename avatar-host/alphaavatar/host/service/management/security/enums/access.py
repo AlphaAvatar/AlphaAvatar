@@ -36,6 +36,7 @@ class Requirement(StrEnum):
 class Action(StrEnum):
     """Each thing a caller can ask of the management service; the policy says what it needs."""
 
+    HELLO = "hello"
     HOST_IDENTITY = "host.identity"
     HOST_STATUS = "host.status"
     HOST_STOP = "host.stop"

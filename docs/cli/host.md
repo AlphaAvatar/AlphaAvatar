@@ -77,7 +77,7 @@ in `settings/management.key` (readable only by you), and a certificate for it,
 vouches for it, so devices trust it by its public key, which `host pair` shows as `tls key` and
 puts in its invitations; a renewed certificate keeps the key, a new key needs confirming again.
 With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback bind serves as
-well; its certificate is the one devices see. `url` is the address `host pair` and `/v1/host`
+well; its certificate is the one devices see. `url` is the address `host pair` and `/api/host`
 give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
 unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops
@@ -85,14 +85,18 @@ instead.
 
 ## `host status`, `host stop` and `stop`
 
-- `host status` shows the running Host: its version, home, network URL, fingerprint, its Avatar's
-  state and, after a failure, the failure's stage and reason. `--json` prints what the API's
-  `/v1/host/status` answers.
+- `host status` shows the running Host: its version, protocol revision, build, home, network URL,
+  fingerprint, its Avatar's state and, after a failure, the failure's stage and reason. `--json`
+  prints what the API's `/api/host/status` answers.
 - `stop` stops the Avatar and waits until its run has released what it owns. With no Avatar
   running it says so and exits 1.
 - `host stop` stops the Host and waits until it has released the application home.
 
-These exit 1 when no Host runs for the home.
+These exit 1 when no Host runs for the home. They exit 1 too when the running Host is of another
+release version or protocol revision than the CLI, as one still running from before an upgrade
+is: the CLI says which is older and to stop the Host and start it again from this version (or,
+when the Host is the newer, to use its CLI). `host stop` still stops such a Host: its API refuses
+this CLI, so the CLI sends its process SIGTERM, which stops a Host of any version.
 
 ## Pairing devices
 
@@ -131,37 +135,55 @@ The Host's own lifecycle (`host stop`) stays with its local user.
 
 ## The management API
 
-Version 1, JSON over HTTP, the same on the local socket and the network listener. Over the network,
-send `Authorization: Bearer <token>`. A refusal answers
-`{"error": {"code", "message", "details"}}`, with 400, 401, 403, 404, 409 or 422 as its code says:
-`avatar_running`, `revision_conflict` and `operation_in_progress` are 409, for instance.
+JSON over HTTP, the same on the local socket and the network listener. Its contract is exported
+from the Host's protocol models
+(`avatar-host/alphaavatar/host/service/management/api/contract.json`): every endpoint, who may call
+it, what it reads and answers, its refusals, and for an operation how repeating and canceling it
+behave. The App's types and validation are generated from it, and its protocol revision is the
+hash of all of it.
+
+- **The bootstrap first.** `GET /hello` needs nothing and carries no secret: `{product, version,
+  protocol, build}`, the release version and protocol revision a client compares with its own,
+  and the Linux package build, for diagnosis only.
+- **Every request under `/api/`** carries `AlphaAvatar-Version` and `AlphaAvatar-Protocol`, and is
+  answered only when both are the Host's: without them it is refused with 400
+  (`version_required`); with others, with 426 (`version_mismatch`, its `details` naming both sides'
+  version and protocol), before anything runs. The CLI's requests on the local socket are checked
+  too. A different release is refused whichever is older: there is no compatibility layer, and no
+  `/v1/` path.
+- Over the network, send `Authorization: Bearer <token>`. A refusal answers
+  `{"error": {"code", "message", "details"}}`, with 400, 401, 403, 404, 409, 422 or 426 as its code
+  says: `avatar_running`, `revision_conflict` and `operation_in_progress` are 409, for instance.
 
 | Route | Scope | Does |
 | --- | --- | --- |
-| `GET /v1/host` | anyone | Who the Host is: ID, API and AlphaAvatar version, URL, TLS, fingerprint, the key of the certificate it serves itself (`tls_spki`), whether pairing is open |
-| `GET /v1/host/status` | manage | The Host, its build, its Avatar and the operations running |
-| `GET /v1/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
-| `POST /v1/avatar/start`, `/v1/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only |
-| `GET /v1/configs` | manage | Bundles and profiles with their revisions, and the default bundle |
-| `GET`, `PUT /v1/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at |
-| `POST /v1/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
-| `PUT /v1/configs/default` | manage | Choose the default bundle |
-| `POST /v1/configs/check` | manage | `config check` of a configuration, as an operation |
-| `GET`, `PATCH /v1/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
-| `GET /v1/doctor/checks`, `POST /v1/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
-| `GET /v1/operations`, `GET /v1/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
-| `POST /v1/pairing/codes`, `GET /v1/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
-| `POST /v1/pairing/requests`, `GET /v1/pairing/requests/{id}` | anyone | A device's request; its state, and its token once approved (`X-Device-Key`) |
-| `POST /v1/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request |
-| `GET /v1/devices`, `DELETE /v1/devices/{id}` | pair | The paired devices; revoke one |
-| `POST /v1/host/stop` | the local user | Stop the Host |
+| `GET /hello` | anyone, no version | The product, its release version and protocol revision, and its build |
+| `GET /api/host` | anyone | Who the Host is: ID, AlphaAvatar version, URL, TLS, fingerprint, the key of the certificate it serves itself (`tls_spki`), whether pairing is open |
+| `GET /api/host/status` | manage | The Host, its protocol revision and build, its Avatar and the operations running |
+| `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
+| `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only |
+| `GET /api/configs` | manage | Bundles and profiles with their revisions, and the default bundle |
+| `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at |
+| `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
+| `PUT /api/configs/default` | manage | Choose the default bundle |
+| `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
+| `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
+| `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
+| `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
+| `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
+| `POST /api/pairing/requests`, `GET /api/pairing/requests/{id}` | anyone | A device's request; its state, and its token once approved (`X-Device-Key`) |
+| `POST /api/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request |
+| `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one |
+| `POST /api/host/stop` | the local user | Stop the Host |
 
 - **Operations.** Starting or stopping the Avatar, a check and Doctor answer `202` with an
   operation: `queued`, `running`, then `succeeded`, `failed` or `canceled`. Canceling marks
   `cancel_requested` until the work settles. Its `phase` says where it is; its `result` holds the
   run, the check's answer or Doctor's report with the revision of each configuration file it read.
   A canceled Doctor keeps the report of what finished. An `Idempotency-Key` header returns the
-  same operation for a repeated request. One Avatar start or stop, and one Doctor, at a time.
+  same operation for a repeated request of the same kind, while that operation is kept (running,
+  or among the last 64 ended); the request's body and caller are not compared, and keys do not
+  outlive the Host. One Avatar start or stop, and one Doctor, at a time.
 - **A configuration** is a bundle by its name or a file by its absolute path: a relative one is
   refused, as the Host would read it from its own directory. `alphaavatar start` makes a relative
   path absolute before it asks.

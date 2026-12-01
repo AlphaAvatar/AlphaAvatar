@@ -66,6 +66,8 @@ jobs:
         run: corepack enable
       - name: Install from the lockfile
         run: pnpm install --frozen-lockfile
+      - name: Check the generated protocol is what the Host's contract generates
+        run: pnpm protocol --check
       - name: Type check
         run: pnpm typecheck
       - name: Lint
@@ -132,6 +134,10 @@ jobs:
         run: |
           uv sync --all-packages --locked
           uv pip check --python .venv/bin/python
+      - name: Check the management contract is what the protocol models export
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: uv run --no-sync python scripts/protocol/export.py --check
       - name: Verify package imports without initializing models
         run: |
           uv run --no-sync python - <<'PY'

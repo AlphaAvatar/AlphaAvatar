@@ -1,7 +1,9 @@
 /**
  * The client against answers a real Host gave (recorded by `pnpm test:integration` with
- * ALPHAAVATAR_RECORD_FIXTURES=1; see tests/integration/support/fixtures.ts). A Host change that
- * breaks API v1 for the App fails here once the fixtures are recorded again.
+ * ALPHAAVATAR_RECORD_FIXTURES=1; see tests/integration/support/fixtures.ts), validated by the
+ * types generated from the Host's contract. The Host's tests validate the same answers against
+ * its protocol models (avatar-host/tests/management/test_protocol.py): a Host change the
+ * contract does not describe fails on both sides once the fixtures are recorded again.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
 import type { HttpTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { DeviceKey, DeviceToken, HostError, PROTOCOL, RELEASE_VERSION } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 
 interface Fixture {
@@ -73,12 +75,13 @@ describe("answers a real Host gave", () => {
   });
 
   it("identity", async () => {
-    const identity = await answering("identity").identity();
-    expect(identity).toMatchObject({ api: 1, tls: false, pairing: { active: false } });
+    const { identity } = await answering("identity").probe();
+    expect(identity).toMatchObject({ version: RELEASE_VERSION, tls: false, pairing: { active: false } });
   });
 
   it("host status", async () => {
     const status = await answering("host-status").status();
+    expect(status).toMatchObject({ version: RELEASE_VERSION, protocol: PROTOCOL, build: null });
     expect(status.avatar.state).toBe("stopped");
     expect(status.operations).toEqual([]);
   });

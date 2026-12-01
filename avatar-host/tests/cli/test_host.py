@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -26,6 +28,38 @@ from pathlib import Path
 import pytest
 
 HANG_GUARD = 120
+
+# A Host from before /hello, as an upgrade can leave one running: it holds the home's lock and
+# names its socket, which answers every request with a plain 404, as aiohttp answers a route
+# it does not have. It stops on SIGTERM.
+OLD_HOST = """
+import fcntl, json, os, signal, socket, sys
+from pathlib import Path
+from alphaavatar.host.workspace import ApplicationPaths
+
+paths = ApplicationPaths.from_root(Path(sys.argv[1]))
+paths.run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+lock = os.open(paths.run_dir / "host.lock", os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(lock, fcntl.LOCK_EX)
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[2])
+server.listen()
+(paths.run_dir / "host.json").write_text(json.dumps({"pid": os.getpid(), "socket": sys.argv[2]}))
+
+def stop(*_):
+    os.unlink(sys.argv[2])
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+print("ready", flush=True)
+while True:
+    connection, _ = server.accept()
+    connection.recv(65536)
+    body = b"404: Not Found"
+    head = b"HTTP/1.1 404 Not Found\\r\\nContent-Type: text/plain\\r\\nConnection: close\\r\\n"
+    connection.sendall(head + b"Content-Length: %d\\r\\n\\r\\n" % len(body) + body)
+    connection.close()
+"""
 
 
 def cli(*arguments: str, environ: dict[str, str], timeout: float = HANG_GUARD):
@@ -131,12 +165,12 @@ class Following:
         from alphaavatar.host.cli.commands import host
 
         self.calls.append((method, path, body))
-        if method == "POST" and path == "/v1/avatar/start":
+        if method == "POST" and path == "/api/avatar/start":
             operation = {"id": "op", "state": "running", "revision": 1, "target": {"run": "run-1"}}
             return 202, {"operation": operation}
-        if method == "GET" and path == "/v1/avatar":
+        if method == "GET" and path == "/api/avatar":
             raise host._Interrupted  # Ctrl+C, as the command follows its Avatar
-        if method == "POST" and path == "/v1/avatar/stop":
+        if method == "POST" and path == "/api/avatar/stop":
             if self.replaced:
                 return 409, {"error": {"code": "avatar_changed", "message": "Another run"}}
             return 202, {"operation": {"id": "stop", "state": "running", "revision": 1}}
@@ -159,6 +193,37 @@ def test_start_on_a_host_stops_only_its_own_run_and_sends_an_absolute_file(
         "target": str(tmp_path / "avatar.yaml"),
         "overrides": ["host.log.file=false"],
     }
-    assert ("POST", "/v1/avatar/stop", {"run": "run-1"}) in client.calls  # That run, no other
+    assert ("POST", "/api/avatar/stop", {"run": "run-1"}) in client.calls  # That run, no other
     said = capsys.readouterr().out
     assert ("nothing stopped" in said) is replaced
+
+
+def test_a_host_of_another_version_is_told_apart_and_host_stop_stops_its_process(environ):
+    short = Path(tempfile.mkdtemp(prefix="aa-", dir="/tmp"))  # A socket path's length is bounded
+    old = subprocess.Popen(
+        [sys.executable, "-c", OLD_HOST, environ["ALPHAAVATAR_HOME"], str(short / "host.sock")],
+        env=environ,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert old.stdout.readline().strip() == "ready"
+
+        # Its API refuses this CLI's version: the CLI says so, and what to do.
+        status = cli("host", "status", environ=environ)
+        assert status.returncode == 1
+        assert "does not say its version" in status.stderr
+        assert "alphaavatar host stop" in status.stderr
+
+        # host stop still stops it, as a signal stops a Host of any version.
+        stopped = cli("host", "stop", environ=environ)
+        assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+        assert "stopping its process" in stopped.stdout
+        assert old.wait(HANG_GUARD) == 0
+        assert cli("host", "status", environ=environ).returncode == 1  # None runs now
+    finally:
+        if old.poll() is None:
+            old.kill()
+            old.wait()
+        old.stdout.close()
+        shutil.rmtree(short, ignore_errors=True)

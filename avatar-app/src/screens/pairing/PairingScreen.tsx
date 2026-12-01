@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { Actions, Button, Fact, Heading, Screen } from "../../components/blocks";
+import { versionAdvice } from "../../components/versions";
 import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../protocol";
 import type { PairingStep, PairingTarget } from "../../services/pairing/pairing";
 import { colors, radius, space } from "../../theme";
@@ -221,15 +222,18 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
         </Screen>
       );
 
-    case "incompatible":
+    case "incompatible": {
+      const advice = versionAdvice(step.compatibility);
       return (
         <Screen>
-          <Heading eyebrow="Connection" title="This Host speaks another version" lead={step.api === null ? "Its answer is not one this App can read." : `It speaks management API ${step.api}; this App speaks 1.`} />
+          <Heading eyebrow="Connection · version" title={advice.title} lead={advice.text} />
+          <Fact label="Sent to this Host" value="Nothing but a version check" note="No pairing code or device key was sent. Check again once the versions match." />
           <Actions>
             <Button title="Back" onPress={again} />
           </Actions>
         </Screen>
       );
+    }
 
     case "not_this_host":
       return (
@@ -316,9 +320,12 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
           {step.request.deviceName !== "" ? <Fact label="This device" value={step.request.deviceName} /> : null}
           {step.request.fingerprint !== null ? <Fact label="Request fingerprint" value={step.request.fingerprint} note="It must match on both screens." /> : null}
           <Fact label="Requested access" value={MANAGE} note="Does not grant pairing authority or media and session access." />
+          {step.compatibility !== null ? (
+            <Fact label={versionAdvice(step.compatibility).title} value={versionAdvice(step.compatibility).text} note="The request is kept. Its key is not sent until the versions match." />
+          ) : null}
           <Fact
             label="Waiting"
-            value={step.interrupted ? "The Host does not answer: still trying" : countdown(step.request.expiresAt, now())}
+            value={step.compatibility !== null ? "Paused for the version" : step.interrupted ? "The Host does not answer: still trying" : countdown(step.request.expiresAt, now())}
             note="Checked while this App is open. Approval does not verify the Host's identity."
           />
           <Actions>

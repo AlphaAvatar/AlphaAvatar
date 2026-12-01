@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { DeviceToken, parseInvitation } from "../../src/protocol";
+import { DeviceToken, PROTOCOL, parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, TokenNotKeptError, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
@@ -106,7 +106,8 @@ describe("checking the address", () => {
       scopes: ["manage"],
     });
     expect(network.received.map((request) => [request.method, request.path, request.token])).toEqual([
-      ["GET", "/v1/host", null],
+      ["GET", "/hello", null],
+      ["GET", "/api/host", null],
     ]);
   });
 
@@ -186,7 +187,7 @@ describe("requesting", () => {
     expect(step(service)).toMatchObject({ step: "not_requested", reason: "no_code" });
 
     host.code = CODE;
-    network.fail("/v1/pairing/requests", "network");
+    network.fail("/api/pairing/requests", "network");
     await service.begin(invited());
     await service.request();
     await settle();
@@ -223,11 +224,11 @@ describe("waiting", () => {
     const service = pairing();
     await waitingFor(service);
     service.stopWaiting();
-    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+    const polls = network.count(`/api/pairing/requests/${host.lastRequest}`);
     await clock.advance(60_000);
 
     expect(step(service).step).toBe("stopped");
-    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+    expect(network.count(`/api/pairing/requests/${host.lastRequest}`)).toBe(polls);
     expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
 
     // The App starts again: a new service, the same registry.
@@ -292,13 +293,13 @@ describe("waiting", () => {
     const service = pairing();
     await waitingFor(service);
     activity.set(false);
-    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+    const polls = network.count(`/api/pairing/requests/${host.lastRequest}`);
     await clock.advance(60_000);
-    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+    expect(network.count(`/api/pairing/requests/${host.lastRequest}`)).toBe(polls);
 
     activity.set(true);
     await settle();
-    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls + 1);
+    expect(network.count(`/api/pairing/requests/${host.lastRequest}`)).toBe(polls + 1);
   });
 
   it("leaving it ends the polling and forgets the request here; the Host keeps it until it ends", async () => {
@@ -340,7 +341,7 @@ describe("the Host checked", () => {
     return other;
   }
 
-  const toOther = () => network.received.filter((request) => request.origin === OTHER && request.path !== "/v1/host");
+  const toOther = () => network.received.filter((request) => request.origin === OTHER && request.path !== "/api/host");
 
   it("ends, sending nothing, when the saved Host it was made for is pointed elsewhere after it", async () => {
     hostB();
@@ -494,7 +495,7 @@ describe("what a request was made to", () => {
     network.hosts.set(OTHER, other);
     const service = pairing();
     await service.begin(invited());
-    const release = network.hold("/v1/pairing/requests"); // A's answer, held.
+    const release = network.hold("/api/pairing/requests"); // A's answer, held.
     const requesting = service.request();
     await settle();
 
@@ -578,7 +579,7 @@ describe("polling", () => {
   it("never overlaps: back in the foreground during a poll whose answer is late, no second one is sent", async () => {
     const service = pairing();
     await waitingFor(service);
-    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    const path = `/api/pairing/requests/${host.lastRequest}`;
     host.approve(host.lastRequest, TOKEN);
     const release = network.delay(path); // The Host gives the token now; it arrives late.
     await clock.advance(2_000);
@@ -598,7 +599,7 @@ describe("polling", () => {
   it("keeps a token a poll under way brings, though waiting was stopped meanwhile", async () => {
     const service = pairing();
     await waitingFor(service);
-    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    const path = `/api/pairing/requests/${host.lastRequest}`;
     host.approve(host.lastRequest, TOKEN);
     const release = network.delay(path);
     await clock.advance(2_000);
@@ -616,7 +617,7 @@ describe("closing with a token not kept", () => {
   async function approvedOnItsWay(service: PairingService): Promise<() => void> {
     await waitingFor(service);
     host.approve(host.lastRequest, TOKEN);
-    const release = network.delay(`/v1/pairing/requests/${host.lastRequest}`);
+    const release = network.delay(`/api/pairing/requests/${host.lastRequest}`);
     await clock.advance(2_000);
     return release;
   }
@@ -703,7 +704,7 @@ describe("closing after a save whose outcome is unknown", () => {
   async function approvedOnItsWay(service: PairingService): Promise<() => void> {
     await waitingFor(service);
     host.approve(host.lastRequest, TOKEN);
-    const release = network.delay(`/v1/pairing/requests/${host.lastRequest}`);
+    const release = network.delay(`/api/pairing/requests/${host.lastRequest}`);
     await clock.advance(2_000);
     return release;
   }
@@ -942,7 +943,7 @@ describe("a new invitation", () => {
   it("waits for a poll whose answer is on its way: its token is kept, then the new one begins", async () => {
     const service = pairing();
     await waitingFor(service);
-    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    const path = `/api/pairing/requests/${host.lastRequest}`;
     host.approve(host.lastRequest, TOKEN); // The approval's answer is produced...
     const release = network.delay(path); // ...and arrives late.
     await clock.advance(2_000);
@@ -1015,12 +1016,12 @@ describe("the token, given once", () => {
 
     expect(step(service)).toMatchObject({ step: "save_failed", storage: "write_failed", outcome: "unchanged" });
     expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
-    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+    const polls = network.count(`/api/pairing/requests/${host.lastRequest}`);
 
     await service.retrySave();
     await settle();
     expect(step(service).step).toBe("saved");
-    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+    expect(network.count(`/api/pairing/requests/${host.lastRequest}`)).toBe(polls);
     expect((await registry.token(registry.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
   });
 
@@ -1034,5 +1035,68 @@ describe("the token, given once", () => {
 
     expect(step(service).step).toBe("token_lost");
     expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+  });
+});
+
+describe("the Host's version", () => {
+  const keysSent = () => network.received.filter((request) => request.deviceKey !== null).length;
+
+  it("is checked before anything: an older Host gets no code and no key, and is named", async () => {
+    host.version = "0.0.1";
+    const service = pairing();
+    await service.begin(invited());
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "incompatible", compatibility: { state: "incompatible", reason: "host_older" } });
+    expect(network.received.map((request) => [request.method, request.path])).toEqual([["GET", "/hello"]]);
+    expect(posts()).toEqual([]);
+  });
+
+  it("cannot confirm a Host without /hello, and tries nothing older", async () => {
+    host.bootstrap = "none";
+    const service = pairing();
+    await service.begin(invited());
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "incompatible", compatibility: { state: "unconfirmed" } });
+    expect(network.received.map((request) => request.path)).toEqual(["/hello"]);
+  });
+
+  it("pauses a wait when the Host's protocol changes: its key is not sent until they match again", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    expect(step(service)).toMatchObject({ step: "waiting", compatibility: null });
+
+    host.protocol = "0".repeat(16); // Rebuilt from other sources while the request waits.
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: true, compatibility: { reason: "protocol_differs" } });
+    const sent = keysSent();
+    await clock.advance(30_000);
+    await settle();
+    expect(keysSent()).toBe(sent); // Only /hello meanwhile.
+    expect(network.received.at(-1)?.path).toBe("/hello");
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+
+    host.protocol = PROTOCOL;
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(30_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved" });
+  });
+
+  it("resumed after a restart, checks the Host's version before its key is sent", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.version = "0.0.1";
+
+    const restarted = pairing();
+    const sent = keysSent();
+    await restarted.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "waiting", compatibility: { reason: "host_older" } });
+    expect(keysSent()).toBe(sent);
+    expect(registry.snapshot().hosts).toHaveLength(1); // Kept, to wait for again.
   });
 });

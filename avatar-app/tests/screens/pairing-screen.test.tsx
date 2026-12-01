@@ -72,6 +72,7 @@ describe("the pairing screens", () => {
     const waiting: PairingStep = {
       step: "waiting",
       interrupted: false,
+      compatibility: null,
       request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "Phone", resumable: true },
     };
     await shown.rerender(screenWith(waiting, NEXT));
@@ -141,6 +142,7 @@ describe("the pairing screens", () => {
     const given = await show({
       step: "waiting",
       interrupted: false,
+      compatibility: null,
       request: {
         entryId: "e",
         requestId: "r",

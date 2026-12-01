@@ -14,6 +14,8 @@ avatar-app/
 ├── pnpm-lock.yaml
 ├── modules/
 │   └── alphaavatar-transport/  # iOS：基于 URLSession 的 Host 传输层（Swift）
+├── scripts/
+│   └── protocol.mjs     # 从 Host 的契约生成 src/protocol/generated.ts
 ├── src/
 │   ├── app/             # 路由（Expo Router）与页面组合；根布局取得运行时
 │   ├── screens/         # 按功能组织的页面（onboarding/、pairing/），各自的专用组件放在 components/
@@ -21,13 +23,14 @@ avatar-app/
 │   ├── theme/           # 颜色、字号、间距
 │   ├── services/        # App 的运行时（runtime.ts、app-runtime.ts）；已保存的 Host 与管理面客户端
 │   │                    # （hosts/）、连接监督（connection/）、配对（pairing/）；react.tsx 把它们借给页面
-│   ├── protocol/        # Host 管理 API v1、邀请、地址、秘密值：类型与校验
+│   ├── protocol/        # Host 的管理协议（generated.ts）与版本、邀请、地址、秘密值：类型与校验
 │   └── platform/        # 平台边界：HTTP、存储、时钟、前后台、App 自身的信息
 └── tests/
     ├── unit/、screens/  # 不联网，也不启动 Host
     ├── http/            # 在本地服务器上走真实 HTTP：重定向、截止时间、取消
     ├── storage/         # 基于 IndexedDB 和 WebCrypto 的 Web 秘密存储
     ├── lint/            # 各层之间的导入规则，按 ESLint 实际套用的方式检查
+    ├── protocol/        # 生成器：产物是最新的、生成结果稳定、遇到读不懂的写法就失败
     ├── contract/        # 从真实 Host 记录的应答
     └── integration/     # 对着本仓库启动的真实 Host
 ```
@@ -44,7 +47,10 @@ pnpm install --frozen-lockfile
 pnpm web                 # 在开发服务器中运行 Web 版本
 pnpm typecheck && pnpm lint && pnpm test
 pnpm build:web           # 把 Web 版本构建为 dist/ 中的静态文件
+pnpm protocol            # 从 Host 的契约生成 src/protocol/generated.ts；--check 只检查是否最新
 ```
+
+管理协议只有一个来源：Host 的协议模型。由它们导出的契约（`avatar-host/alphaavatar/host/service/management/api/contract.json`，在仓库根目录运行 `python scripts/protocol/export.py` 写出）包含每个接口、每个模式和协议修订；`pnpm protocol` 从它生成 App 的 zod 校验、类型和接口表，不依赖其他工具，遇到读不懂的模式写法就失败。两者都放在仓库中，并由 CI 检查是否最新：改了 Host 的模型，先导出，再生成。每个 `/api/` 请求都携带本 App 的发布版本（package.json，来自 `VERSION`）和协议修订；iOS 构建编号（`ALPHAAVATAR_IOS_BUILD_NUMBER`）和构建自身的标识（`ALPHAAVATAR_BUILD_ID`）在构建处设置，只用于诊断。
 
 App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用经由 App 自己的传输层（`modules/alphaavatar-transport`，基于 URLSession），它在跟随之前拒绝重定向；`fetchTransport()` 在那里拒绝创建。
 
@@ -67,11 +73,13 @@ App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内�
 
 ## 与所选 Host 的连接
 
-连接监督跟随列表中选中的 Host。每次检查先在不带令牌的情况下询问是谁在应答，再带上令牌读取 Host 的状态和配置：
+连接监督跟随列表中选中的 Host。每次检查先在不带令牌的情况下询问 Host 的版本和是谁在应答，再带上令牌读取 Host 的状态和配置：
 
-1. 地址是否可达，传输是否可信：系统或浏览器信任的 HTTPS，或者只在本机上的明文 HTTP。
-2. 是否是记录中的 Host（`host_id` 是公开的标识，比对一致也不显示为"已验证"），是否使用本 App 的 API 版本。
+1. 地址是否可达，Host 的发布版本和协议修订是否与本 App 相同（`GET /hello`，不携带任何秘密）。
+2. 传输是否可信：系统或浏览器信任的 HTTPS，或者只在本机上的明文 HTTP；是否是记录中的 Host（`host_id` 是公开的标识，比对一致也不显示为"已验证"）。
 3. 只有这时才读取并发送设备令牌。
+
+发布版本不同时，App 说明该升级哪一方（Host 或 App）；发布版本相同、协议修订不同，是开发构建不一致，需要用匹配的版本和协议重新构建；读不到 Host 的版本（没有 `/hello`，或者 App 读不懂它的应答）时，说明无法确认兼容性，也不会改用旧接口。这几种情况下令牌都保留，不发送，也不当作被拒绝；之后只重新询问 `/hello`，Host 升级后会自动恢复。
 
 App 分别显示以上各项，以及 Avatar 的状态和作为事实的配置情况（运行中配置的来源、bundle、默认 bundle、最近一次失败、是否需要重启）。从未读取的保持未知；连接断开前读取的标为"上次看到"。
 
@@ -81,7 +89,7 @@ App 分别显示以上各项，以及 Avatar 的状态和作为事实的配置�
 
 Host 的用户运行 `alphaavatar host pair`：它显示一个二维码和其中的邀请链接，手机相机扫码后会在 App 中打开（也可以粘贴链接，或者手动输入地址和配对码）。邀请包含访问 Host 的地址、配对码及其到期时间、Host 的 ID 和指纹，以及 Host 自己的证书的公钥；不含任何令牌。邀请不是网络通道：设备必须能访问那个地址，可以在同一网络中，也可以通过 Host 所有者提供的安全远程地址。
 
-App 先核对再请求，并说明哪一项没通过：地址不可达；传输不可信（证书既不是系统信任的，公钥也与邀请中的不一致；手动输入地址时，由用户与电脑屏幕上的公钥核对）；应答的不是邀请中的 Host；或者请求被拒、未获批准。之后只请求一次 `manage` 权限，显示两边屏幕都要核对的指纹，并在 App 打开期间等待批准。停止等待只在这台设备上停止：请求会留在 Host 上，直到过期或被处理。令牌只交付一次，存入秘密存储，并且只为发出请求时的那个 Host 保存：等待期间已保存 Host 的地址、身份或证书公钥变了，就不保存。存储失败时，趁令牌还在内存中重试保存。之后选中这个 Host，开始连接监督。等待中的请求在 App 重启后，仍保留它发往的目标以及令牌是否长期保存的选择，并且只在这个目标继续等待：已保存 Host 的地址、身份或证书公钥变了，就丢弃这个请求，它的密钥不会发往任何地方。请求或令牌还在处理中（包括还没返回的应答）时收到的新邀请，会等这一步结束后再处理，App 会提示。
+App 先核对再请求，并说明哪一项没通过：地址不可达；Host 的版本与本 App 不同（只发送了 `/hello`，没有发送配对码或密钥）；传输不可信（证书既不是系统信任的，公钥也与邀请中的不一致；手动输入地址时，由用户与电脑屏幕上的公钥核对）；应答的不是邀请中的 Host；或者请求被拒、未获批准。之后只请求一次 `manage` 权限，显示两边屏幕都要核对的指纹，并在 App 打开期间等待批准。停止等待只在这台设备上停止：请求会留在 Host 上，直到过期或被处理。令牌只交付一次，存入秘密存储，并且只为发出请求时的那个 Host 保存：等待期间已保存 Host 的地址、身份或证书公钥变了，就不保存。存储失败时，趁令牌还在内存中重试保存。之后选中这个 Host，开始连接监督。等待中的请求在 App 重启后，仍保留它发往的目标以及令牌是否长期保存的选择，并且只在这个目标继续等待：已保存 Host 的地址、身份或证书公钥变了，就丢弃这个请求，它的密钥不会发往任何地方。请求或令牌还在处理中（包括还没返回的应答）时收到的新邀请，会等这一步结束后再处理，App 会提示。
 
 在 iOS 上，固定了公钥（邀请中的，或用户确认过的）的 Host 只按这把公钥（SPKI）信任，不管证书由谁签发：同一公钥续签，或改用 CA 签发的证书，照常连接；换成另一把公钥，即使证书受系统信任，也在握手时拒绝，任何内容都不会发出，令牌扣留到用户确认为止。没有固定公钥的 Host 按系统的方式校验（证书链与主机名）。证书公钥与 Host 的 ID 分开显示：公开的 `host_id` 一致不是密码学证明。浏览器只接受它自己信任的证书：Host 自己的证书在浏览器中无法连接，远程 Host 需要浏览器信任的证书。
 

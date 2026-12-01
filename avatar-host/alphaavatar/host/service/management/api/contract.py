@@ -1,0 +1,532 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The management API's contract: its one source.
+
+Every endpoint is described here, from the protocol models (``schemas``): its method and path,
+who may call it, what it reads and answers, its refusals, and for an operation, how repeating
+and canceling it behave. The routes are built from these descriptions, and the contract
+exported from them (``contract.json``, beside this module, kept in the repository and shipped
+with the Host) is what the App's types and validation are generated from
+(``avatar-app/scripts/protocol.mjs``). ``scripts/protocol/export.py --check`` fails when the
+file is not what the models export.
+
+The protocol revision is the SHA-256 of the canonical contract, ``SEMANTIC_REVISION``
+included, its first 16 hexadecimal digits: titles and descriptions are left out of the
+contract, and nothing of a build (its time, paths, commit) is in it. A change of behavior the
+structure does not show increments ``SEMANTIC_REVISION``. The Host reads the revision from the
+exported file, so that what it announces is what was published, whichever pydantic runs it.
+
+Each request under ``/api/`` carries the client's release version and protocol revision
+(``AlphaAvatar-Version``, ``AlphaAvatar-Protocol``); the Host answers only its own, and refuses
+any other with 426 before anything else runs. ``GET /hello``, outside ``/api/``, says both.
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic.json_schema import JsonSchemaMode, models_json_schema
+
+from ..security.access import POLICY
+from ..security.enums import Action, Requirement, Scope
+from .schemas import (
+    Approved,
+    AvatarView,
+    ChooseDefault,
+    ConfigList,
+    ConfigText,
+    Configuration,
+    CreateBundle,
+    CreatedBundle,
+    Credentials,
+    DefaultBundle,
+    DeviceAnswer,
+    DeviceList,
+    DoctorChecks,
+    ErrorEnvelope,
+    Hello,
+    HostIdentity,
+    HostStatus,
+    IssuedCode,
+    MadeRequest,
+    NewCode,
+    OperationAnswer,
+    OperationList,
+    OperationsQuery,
+    OperationWait,
+    PairingPoll,
+    PairingView,
+    Rejected,
+    RequestPairing,
+    RunDoctor,
+    SaveConfig,
+    SavedConfig,
+    StopAvatar,
+    Stopping,
+    UpdateCredentials,
+    VersionMismatch,
+)
+from .schemas.endpoint import Endpoint, Header
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from pydantic import BaseModel
+
+# Increment when behavior changes in a way the structure does not show.
+SEMANTIC_REVISION = 1
+
+HELLO, PREFIX = "/hello", "/api/"
+VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
+FILE = Path(__file__).with_name("contract.json")
+
+# The status each refusal code answers with: ``{"error": {"code", "message", "details"}}``.
+ERRORS: dict[str, int] = {
+    "invalid_request": 400,
+    "invalid_name": 400,
+    "version_required": 400,
+    "unauthorized": 401,
+    "forbidden": 403,
+    "pairing_refused": 403,
+    "not_found": 404,
+    "exists": 409,
+    "revision_conflict": 409,
+    "avatar_running": 409,
+    "avatar_changed": 409,
+    "avatar_not_running": 409,
+    "operation_in_progress": 409,
+    "operation_ended": 409,
+    "not_cancellable": 409,
+    "pairing_decided": 409,
+    "pairing_unavailable": 409,
+    "invalid_config_text": 422,
+    "config_not_yaml": 422,
+    "invalid_credentials": 422,
+    "version_mismatch": 426,
+    "internal": 500,
+    "unreadable": 500,
+    "host_stopping": 503,
+}
+# Refusals whose details have a shape of their own; every other code's are its own JSON.
+DETAILS: dict[str, type[BaseModel]] = {"version_mismatch": VersionMismatch}
+# The codes an operation's ``error`` holds when it fails or is canceled.
+OPERATION_ERRORS = (
+    "canceled",
+    "command_failed",
+    "command_output",
+    "avatar_configuration",
+    "avatar_failed",
+    "internal",
+)
+
+# How repeating a request that starts an operation behaves: the same key, for the same kind,
+# answers the operation it started, while that operation is kept.
+IDEMPOTENT: dict[str, Any] = {
+    "header": "Idempotency-Key",
+    "scope": "operation_kind",
+    "kept": "while_the_operation_is_kept",
+    "ended_kept": 64,
+    "compares_body": False,
+    "compares_caller": False,
+    "survives_restart": False,
+}
+# How an operation that can be canceled stops: ``cancel_requested`` until its work settles,
+# then ``canceled``; a command it runs is interrupted (SIGINT, then killed past its grace) and
+# its output kept. The Host stopping cancels it too.
+CANCELABLE: dict[str, Any] = {
+    "endpoint": "operations.cancel",
+    "requested": "cancel_requested",
+    "settled": "canceled",
+    "repeat": "answers_the_operation",
+    "ended": "operation_ended",
+    "host_stop": "cancels",
+}
+UNCANCELABLE: dict[str, Any] = {"endpoint": None, "refused": "not_cancellable"}
+
+_KEY = Header("Idempotency-Key", required=False)
+_DEVICE_KEY = Header("X-Device-Key", required=True)
+
+ENDPOINTS: tuple[Endpoint, ...] = (
+    Endpoint("hello", "GET", HELLO, Action.HELLO, Hello, versioned=False),
+    # Host
+    Endpoint("host.identity", "GET", "/api/host", Action.HOST_IDENTITY, HostIdentity),
+    Endpoint("host.status", "GET", "/api/host/status", Action.HOST_STATUS, HostStatus),
+    Endpoint("host.stop", "POST", "/api/host/stop", Action.HOST_STOP, Stopping, status=202),
+    # Operations
+    Endpoint(
+        "operations.list",
+        "GET",
+        "/api/operations",
+        Action.OPERATIONS_READ,
+        OperationList,
+        query=OperationsQuery,
+    ),
+    Endpoint(
+        "operations.get",
+        "GET",
+        "/api/operations/{id}",
+        Action.OPERATIONS_READ,
+        OperationAnswer,
+        query=OperationWait,
+        errors=("not_found",),
+    ),
+    Endpoint(
+        "operations.cancel",
+        "POST",
+        "/api/operations/{id}/cancel",
+        Action.OPERATIONS_CANCEL,
+        OperationAnswer,
+        status=202,
+        errors=("not_found", "operation_ended", "not_cancellable"),
+    ),
+    # Avatar
+    Endpoint("avatar.get", "GET", "/api/avatar", Action.AVATAR_READ, AvatarView),
+    Endpoint(
+        "avatar.start",
+        "POST",
+        "/api/avatar/start",
+        Action.AVATAR_START,
+        OperationAnswer,
+        status=202,
+        body=Configuration,
+        headers=(_KEY,),
+        errors=("avatar_running", "operation_in_progress", "host_stopping"),
+        idempotency=IDEMPOTENT,
+        cancellation=CANCELABLE,
+    ),
+    Endpoint(
+        "avatar.stop",
+        "POST",
+        "/api/avatar/stop",
+        Action.AVATAR_STOP,
+        OperationAnswer,
+        status=202,
+        body=StopAvatar,
+        headers=(_KEY,),
+        errors=("avatar_not_running", "avatar_changed", "operation_in_progress", "host_stopping"),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
+    ),
+    # Configuration
+    Endpoint("configs.list", "GET", "/api/configs", Action.CONFIGS_READ, ConfigList),
+    Endpoint(
+        "configs.create_bundle",
+        "POST",
+        "/api/configs/bundles",
+        Action.CONFIGS_WRITE,
+        CreatedBundle,
+        status=201,
+        body=CreateBundle,
+        errors=("exists",),
+    ),
+    Endpoint(
+        "configs.set_default",
+        "PUT",
+        "/api/configs/default",
+        Action.CONFIGS_WRITE,
+        DefaultBundle,
+        body=ChooseDefault,
+        errors=("not_found",),
+    ),
+    Endpoint(
+        "configs.check",
+        "POST",
+        "/api/configs/check",
+        Action.CONFIGS_CHECK,
+        OperationAnswer,
+        status=202,
+        body=Configuration,
+        headers=(_KEY,),
+        errors=("host_stopping",),
+        idempotency=IDEMPOTENT,
+        cancellation=CANCELABLE,
+    ),
+    Endpoint(
+        "configs.read",
+        "GET",
+        "/api/configs/{kind}/{name:.+}",
+        Action.CONFIGS_READ,
+        ConfigText,
+        errors=("not_found", "invalid_name", "unreadable", "config_not_yaml"),
+    ),
+    Endpoint(
+        "configs.write",
+        "PUT",
+        "/api/configs/{kind}/{name:.+}",
+        Action.CONFIGS_WRITE,
+        SavedConfig,
+        body=SaveConfig,
+        errors=("not_found", "invalid_name", "exists", "revision_conflict", "invalid_config_text"),
+    ),
+    # Credentials
+    Endpoint("credentials.get", "GET", "/api/credentials", Action.CREDENTIALS_READ, Credentials),
+    Endpoint(
+        "credentials.update",
+        "PATCH",
+        "/api/credentials",
+        Action.CREDENTIALS_WRITE,
+        Credentials,
+        body=UpdateCredentials,
+        errors=("invalid_credentials",),
+    ),
+    # Doctor
+    Endpoint("doctor.checks", "GET", "/api/doctor/checks", Action.DOCTOR_READ, DoctorChecks),
+    Endpoint(
+        "doctor.run",
+        "POST",
+        "/api/doctor",
+        Action.DOCTOR_RUN,
+        OperationAnswer,
+        status=202,
+        body=RunDoctor,
+        headers=(_KEY,),
+        errors=("operation_in_progress", "host_stopping"),
+        idempotency=IDEMPOTENT,
+        cancellation=CANCELABLE,
+    ),
+    # Pairing
+    Endpoint(
+        "pairing.new_code",
+        "POST",
+        "/api/pairing/codes",
+        Action.PAIRING_CODE,
+        IssuedCode,
+        status=201,
+        body=NewCode,
+    ),
+    Endpoint("pairing.get", "GET", "/api/pairing", Action.PAIRING_READ, PairingView),
+    Endpoint(
+        "pairing.request",
+        "POST",
+        "/api/pairing/requests",
+        Action.PAIRING_REQUEST,
+        MadeRequest,
+        status=201,
+        body=RequestPairing,
+        errors=("pairing_refused", "pairing_unavailable"),
+    ),
+    Endpoint(
+        "pairing.poll",
+        "GET",
+        "/api/pairing/requests/{id}",
+        Action.PAIRING_POLL,
+        PairingPoll,
+        headers=(_DEVICE_KEY,),
+        errors=("not_found",),
+    ),
+    Endpoint(
+        "pairing.approve",
+        "POST",
+        "/api/pairing/requests/{id}/approve",
+        Action.PAIRING_DECIDE,
+        Approved,
+        errors=("not_found", "pairing_decided"),
+    ),
+    Endpoint(
+        "pairing.reject",
+        "POST",
+        "/api/pairing/requests/{id}/reject",
+        Action.PAIRING_DECIDE,
+        Rejected,
+        errors=("not_found", "pairing_decided"),
+    ),
+    # Devices
+    Endpoint("devices.list", "GET", "/api/devices", Action.DEVICES_READ, DeviceList),
+    Endpoint(
+        "devices.revoke",
+        "DELETE",
+        "/api/devices/{id}",
+        Action.DEVICES_REVOKE,
+        DeviceAnswer,
+        errors=("not_found",),
+    ),
+)
+
+_PARAMETER = re.compile(r"\{(\w+)(?::([^}]*))?\}")
+_ANNOTATIONS = frozenset({"title", "description"})
+
+
+def _structural(node: Any) -> Any:
+    """A JSON Schema without its titles and descriptions: a property, a definition or an
+    operation is never taken for one of those keywords, only the keyword is."""
+    if isinstance(node, list):
+        return [_structural(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    kept = {}
+    for key, value in node.items():
+        if key in _ANNOTATIONS:
+            continue
+        if key in ("properties", "$defs"):
+            kept[key] = {name: _structural(schema) for name, schema in value.items()}
+        else:
+            kept[key] = _structural(value)
+    return kept
+
+
+def _access(action: Action) -> dict[str, Any]:
+    needs = POLICY[action]
+    if needs == Requirement.PUBLIC:
+        return {"requires": "anyone"}
+    if needs == Requirement.OWNER:
+        return {"requires": "owner"}
+    return {"requires": "scope", "scope": Scope(needs).value}
+
+
+def _errors(endpoint: Endpoint) -> list[str]:
+    """Its refusals: its own, and those every endpoint like it can give."""
+    found = {*endpoint.errors, "internal"}
+    if endpoint.versioned:
+        found |= {"version_required", "version_mismatch"}
+    if POLICY[endpoint.action] != Requirement.PUBLIC:
+        found |= {"unauthorized", "forbidden"}
+    if endpoint.body or endpoint.query or any(header.required for header in endpoint.headers):
+        found.add("invalid_request")
+    unknown = found - ERRORS.keys()
+    if unknown:
+        raise ValueError(f"{endpoint.id}: refusals without a status: {sorted(unknown)}")
+    return sorted(found, key=lambda code: (ERRORS[code], code))
+
+
+def _models() -> list[tuple[type[BaseModel], JsonSchemaMode]]:
+    """Every model the contract names, in the mode it is read in: answers as serialized,
+    request bodies and queries as validated."""
+    found: dict[type[BaseModel], JsonSchemaMode] = {ErrorEnvelope: "serialization"}
+    for model in DETAILS.values():
+        found[model] = "serialization"
+    for endpoint in ENDPOINTS:
+        found[endpoint.answer] = "serialization"
+        for read in (endpoint.body, endpoint.query):
+            if read is not None:
+                found[read] = "validation"
+    return list(found.items())
+
+
+def _path(endpoint: Endpoint) -> tuple[str, list[dict[str, Any]]]:
+    """The path as the contract writes it, and its parameters: each a non-empty string, one
+    segment or, for ``{name:.+}``, any number."""
+    parameters = [
+        {
+            "name": name,
+            "segments": "many" if pattern == ".+" else "one",
+            "schema": {"type": "string", "minLength": 1},
+        }
+        for name, pattern in _PARAMETER.findall(endpoint.path)
+    ]
+    return _PARAMETER.sub(lambda found: "{" + found[1] + "}", endpoint.path), parameters
+
+
+def document() -> dict[str, Any]:
+    """The contract as the protocol models describe it, without its revision."""
+    models = _models()
+    references, definitions = models_json_schema(models, ref_template="#/schemas/{model}")
+    schemas = _structural(definitions.get("$defs", {}))
+    if bad := [name for name in schemas if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name)]:
+        raise ValueError(f"Schema names that are not one model's: {bad}")
+
+    def ref(model: type[BaseModel] | None, mode: JsonSchemaMode) -> dict[str, Any] | None:
+        return None if model is None else references[(model, mode)]
+
+    endpoints = []
+    for endpoint in ENDPOINTS:
+        path, parameters = _path(endpoint)
+        endpoints.append(
+            {
+                "id": endpoint.id,
+                "method": endpoint.method,
+                "path": path,
+                "path_params": parameters,
+                "query": ref(endpoint.query, "validation"),
+                "headers": [
+                    {"name": header.name, "required": header.required}
+                    for header in endpoint.headers
+                ],
+                "versioned": endpoint.versioned,
+                "access": _access(endpoint.action),
+                "body": ref(endpoint.body, "validation"),
+                "status": endpoint.status,
+                "answer": ref(endpoint.answer, "serialization"),
+                "errors": _errors(endpoint),
+                "idempotency": endpoint.idempotency,
+                "cancellation": endpoint.cancellation,
+            }
+        )
+    return {
+        "semantic_revision": SEMANTIC_REVISION,
+        "bootstrap": HELLO,
+        "prefix": PREFIX,
+        "headers": {"version": VERSION_HEADER, "protocol": PROTOCOL_HEADER},
+        "principals": {
+            "owner": "local_socket",
+            "device": "bearer_token_of_a_paired_device",
+            "anyone": "no_credential",
+        },
+        "errors": {
+            code: {"status": status, "details": ref(DETAILS.get(code), "serialization")}
+            for code, status in ERRORS.items()
+        },
+        "refusal": ref(ErrorEnvelope, "serialization"),
+        "operation_errors": list(OPERATION_ERRORS),
+        "endpoints": endpoints,
+        "schemas": schemas,
+    }
+
+
+def canonical(found: dict[str, Any]) -> bytes:
+    """The contract's canonical bytes: keys sorted, no whitespace, ASCII, its revision left out."""
+    content = {key: value for key, value in found.items() if key != "protocol"}
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return text.encode("ascii")
+
+
+def revision(found: dict[str, Any]) -> str:
+    """The protocol revision of a contract."""
+    return hashlib.sha256(canonical(found)).hexdigest()[:16]
+
+
+def exported() -> dict[str, Any]:
+    """The contract with its revision, as ``contract.json`` holds it."""
+    found = document()
+    return {"protocol": revision(found), **found}
+
+
+def text(found: dict[str, Any]) -> str:
+    """The contract as ``contract.json`` writes it."""
+    return json.dumps(found, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+@functools.cache
+def published() -> dict[str, Any]:
+    """The contract this Host was published with: ``contract.json``."""
+    found: dict[str, Any] = json.loads(FILE.read_text(encoding="utf-8"))
+    return found
+
+
+def protocol() -> str:
+    """This Host's protocol revision, as published."""
+    return str(published()["protocol"])
+
+
+def endpoints(ids: Iterable[str] | None = None) -> tuple[Endpoint, ...]:
+    """The endpoints, or those of ``ids``."""
+    if ids is None:
+        return ENDPOINTS
+    wanted = set(ids)
+    return tuple(endpoint for endpoint in ENDPOINTS if endpoint.id in wanted)

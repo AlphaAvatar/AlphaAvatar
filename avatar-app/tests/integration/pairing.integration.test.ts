@@ -45,7 +45,7 @@ async function until(what: string, holds: (step: PairingStep) => boolean, ms = 2
 
 /** A pairing code and its invitation, as `alphaavatar host pair` makes them. */
 async function invitation(host: RunningHost): Promise<PairingTarget> {
-  const made = await host.local("POST", "/v1/pairing/codes");
+  const made = await host.local("POST", "/api/pairing/codes");
   expect(made.status).toBe(201);
   const read = parseInvitation((made.json as { invitation: string }).invitation);
   const { url, code, ...expected } = read;
@@ -53,7 +53,7 @@ async function invitation(host: RunningHost): Promise<PairingTarget> {
 }
 
 async function pending(host: RunningHost): Promise<{ id: string; state: string }[]> {
-  return ((await host.local("GET", "/v1/pairing")).json as { requests: { id: string; state: string }[] }).requests;
+  return ((await host.local("GET", "/api/pairing")).json as { requests: { id: string; state: string }[] }).requests;
 }
 
 describe("pairing with a real Host on this machine", () => {
@@ -78,10 +78,10 @@ describe("pairing with a real Host on this machine", () => {
     const waiting = await until("waiting", (step) => step.step === "waiting");
     const [request] = await pending(host);
     expect(request?.state).toBe("pending");
-    const shown = (await host.local("GET", "/v1/pairing")).json as { requests: { fingerprint: string }[] };
+    const shown = (await host.local("GET", "/api/pairing")).json as { requests: { fingerprint: string }[] };
     expect(waiting.step === "waiting" && waiting.request.fingerprint).toBe(shown.requests[0]?.fingerprint);
 
-    expect((await host.local("POST", `/v1/pairing/requests/${request!.id}/approve`)).status).toBe(200);
+    expect((await host.local("POST", `/api/pairing/requests/${request!.id}/approve`)).status).toBe(200);
     expect(await until("saved", (step) => step.step === "saved")).toMatchObject({ scopes: ["manage"] });
 
     const supervisor = new ConnectionSupervisor({ registry, transport: fetchTransport() });
@@ -116,7 +116,7 @@ describe("pairing with a real Host on this machine", () => {
     expect(pairing.snapshot().step).toBe("stopped");
 
     await pairing.resume();
-    await host.local("POST", `/v1/pairing/requests/${request!.id}/approve`);
+    await host.local("POST", `/api/pairing/requests/${request!.id}/approve`);
     await until("saved", (step) => step.step === "saved");
     await pairing.cancel();
   });
@@ -134,7 +134,7 @@ describe("a real Host off loopback", () => {
   });
 
   it("names in its invitation the key of the certificate it really serves", async () => {
-    const made = await host.local("POST", "/v1/pairing/codes", { url: host.url.replace("http://", "https://") });
+    const made = await host.local("POST", "/api/pairing/codes", { url: host.url.replace("http://", "https://") });
     const read = parseInvitation((made.json as { invitation: string }).invitation);
     expect(read.url.startsWith("https://")).toBe(true);
     expect(read.spki).not.toBeNull();
@@ -153,7 +153,7 @@ describe("a real Host off loopback", () => {
   });
 
   it("is unreachable to a transport that cannot pin, as in a browser: nothing is sent", async () => {
-    const made = await host.local("POST", "/v1/pairing/codes", { url: host.url.replace("http://", "https://") });
+    const made = await host.local("POST", "/api/pairing/codes", { url: host.url.replace("http://", "https://") });
     const read = parseInvitation((made.json as { invitation: string }).invitation);
     const { url, code, ...expected } = read;
     await pairing.begin({ address: url, code, expected, deviceName: "Browser", persistence: "session" });

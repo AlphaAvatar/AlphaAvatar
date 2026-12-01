@@ -4,7 +4,7 @@ import { fetchTransport, TransportError, type HttpRequest } from "../../src/plat
 
 const REQUEST: HttpRequest = {
   method: "GET",
-  url: "http://127.0.0.1:8091/v1/host",
+  url: "http://127.0.0.1:8091/api/host",
   headers: { Accept: "application/json" },
   timeoutMs: 50,
 };
@@ -38,8 +38,8 @@ describe("fetchTransport", () => {
     const fake = jest.fn(async () => new Response("{}", { status: 200 }));
     const transport = fetchTransport(fake as unknown as typeof fetch);
 
-    expect((await transport.send({ ...REQUEST, url: "https://host.example/v1/host" })).tls).toBe("system");
-    expect((await transport.send({ ...REQUEST, url: "http://127.0.0.1:8091/v1/host" })).tls).toBeNull();
+    expect((await transport.send({ ...REQUEST, url: "https://host.example/api/host" })).tls).toBe("system");
+    expect((await transport.send({ ...REQUEST, url: "http://127.0.0.1:8091/api/host" })).tls).toBeNull();
   });
 
   it("ends a request that takes too long as a timeout", async () => {

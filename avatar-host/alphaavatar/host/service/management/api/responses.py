@@ -11,8 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The management API's answers: a refusal as ``{"error": {"code", "message", "details"}}`` with
-the status its code maps to, and the shapes of an accepted operation."""
+"""Answers: a refusal as ``{"error": {"code", "message", "details"}}`` with the status the
+contract maps its code to, and an endpoint's answer, checked against its model first."""
 
 from __future__ import annotations
 
@@ -20,44 +20,24 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-if TYPE_CHECKING:
-    from ..components.operations.schemas import Operation
-    from ..errors import ManagementError
+from .contract import ERRORS
 
-# The status each refusal code answers with; any other is 500.
-_STATUS = {
-    "invalid_request": 400,
-    "invalid_name": 400,
-    "unauthorized": 401,
-    "forbidden": 403,
-    "pairing_refused": 403,
-    "not_found": 404,
-    "exists": 409,
-    "revision_conflict": 409,
-    "avatar_running": 409,
-    "avatar_changed": 409,
-    "avatar_not_running": 409,
-    "operation_in_progress": 409,
-    "operation_ended": 409,
-    "not_cancellable": 409,
-    "pairing_decided": 409,
-    "pairing_unavailable": 409,
-    "invalid_config_text": 422,
-    "config_not_yaml": 422,
-    "invalid_credentials": 422,
-    "host_stopping": 503,
-}
+if TYPE_CHECKING:
+    from ..errors import ManagementError
+    from .schemas import Endpoint
 
 
 def refusal(error: ManagementError) -> web.Response:
     body = {"error": {"code": error.code, "message": error.message, "details": error.result}}
-    return web.json_response(body, status=_STATUS.get(error.code, 500))
+    response = web.json_response(body, status=ERRORS.get(error.code, 500))
+    if error.code == "version_mismatch":
+        # A 426 names the protocol to change to: this Host's release.
+        response.headers["Upgrade"] = f"AlphaAvatar/{error.result['host']['version']}"
+    return response
 
 
-def accepted(operation: Operation) -> web.Response:
-    return web.json_response({"operation": operation.to_dict()}, status=202)
-
-
-def summary(operation: Operation) -> dict[str, Any]:
-    """An operation without its result, as lists show it: a report can be large."""
-    return {key: value for key, value in operation.to_dict().items() if key != "result"}
+def answer(endpoint: Endpoint, result: Any) -> web.Response:
+    """``result`` as ``endpoint`` answers it: one its model does not describe is an internal
+    failure, never sent as it is."""
+    model = endpoint.answer.model_validate(result)
+    return web.json_response(model.model_dump(mode="json", by_alias=True), status=endpoint.status)

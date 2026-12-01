@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
-import { DeviceKey, DeviceToken, HostError } from "../../src/protocol";
+import { DeviceKey, DeviceToken, HostError, RELEASE_VERSION } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
@@ -42,11 +42,11 @@ describe("a real Host with no configuration", () => {
   });
 
   it("tells who it is to anyone who reaches it", async () => {
-    const identity = await client.identity();
+    const { identity } = await client.probe();
     hostId = identity.host_id;
     await recorder.save("identity", host, hostId);
 
-    expect(identity.api).toBe(1);
+    expect(identity.version).toBe(RELEASE_VERSION);
     expect(identity.tls).toBe(false);
     expect(identity.url).toBe(host.url);
     expect(identity.pairing.active).toBe(false);
@@ -63,7 +63,7 @@ describe("a real Host with no configuration", () => {
   });
 
   it("pairs a device: request, the Host user's approval, the token once", async () => {
-    const code = await host.local("POST", "/v1/pairing/codes");
+    const code = await host.local("POST", "/api/pairing/codes");
     expect(code.status).toBe(201);
     const { code: pairingCode } = code.json as { code: string };
 
@@ -81,7 +81,7 @@ describe("a real Host with no configuration", () => {
     await recorder.save("pairing-poll-pending", host, hostId);
     expect(pending).toMatchObject({ state: "pending", token: null });
 
-    const approved = await host.local("POST", `/v1/pairing/requests/${requested.id}/approve`);
+    const approved = await host.local("POST", `/api/pairing/requests/${requested.id}/approve`);
     expect(approved.status).toBe(200);
 
     const given = await client.pollPairing(requested.id, DEVICE_KEY);
@@ -97,7 +97,7 @@ describe("a real Host with no configuration", () => {
   });
 
   it("refuses a wrong code while one is active, as forbidden", async () => {
-    await host.local("POST", "/v1/pairing/codes");
+    await host.local("POST", "/api/pairing/codes");
     const error = await failure(
       client.requestPairing({
         code: "WRONG-CODE",
@@ -138,7 +138,7 @@ describe("a real Host with no configuration", () => {
   });
 
   it("reads a start that failed, with its stage, while the Host stays up", async () => {
-    const started = await host.local("POST", "/v1/avatar/start", { target: "missing" });
+    const started = await host.local("POST", "/api/avatar/start", { target: "missing" });
     expect(started.status).toBe(202);
     const paired = client.withToken(token);
     let avatar = await paired.avatar();
@@ -154,11 +154,11 @@ describe("a real Host with no configuration", () => {
       stage: "select application configuration",
       code: "configuration",
     });
-    expect((await paired.identity()).host_id).toBe(hostId);
+    expect((await paired.probe()).identity.host_id).toBe(hostId);
   });
 
   it("lists a bundle and the default it became, as configuration facts", async () => {
-    const created = await host.local("POST", "/v1/configs/bundles", { name: "demo", avatar_id: "demo" });
+    const created = await host.local("POST", "/api/configs/bundles", { name: "demo", avatar_id: "demo" });
     expect(created.status).toBe(201);
 
     const configs = await client.withToken(token).configs();
@@ -168,7 +168,7 @@ describe("a real Host with no configuration", () => {
   });
 
   it("no longer answers a device once it is revoked", async () => {
-    const revoked = await host.local("DELETE", `/v1/devices/${deviceId}`);
+    const revoked = await host.local("DELETE", `/api/devices/${deviceId}`);
     expect(revoked.status).toBe(200);
 
     const error = await failure(client.withToken(token).status());
@@ -177,7 +177,7 @@ describe("a real Host with no configuration", () => {
 
   it("is unreachable once stopped: a stopped Host and an unreachable one look alike", async () => {
     await host.stop();
-    const error = await failure(client.identity());
+    const error = await failure(client.probe());
 
     expect(error.kind).toBe("unreachable");
     expect(error.transport).toBe(true);

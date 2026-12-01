@@ -1,6 +1,6 @@
 {
   "method": "POST",
-  "path": "/v1/pairing/requests",
+  "path": "/api/pairing/requests",
   "status": 403,
   "body": {
     "error": {

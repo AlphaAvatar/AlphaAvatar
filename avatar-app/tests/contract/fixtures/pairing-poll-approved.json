@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/v1/pairing/requests/e5da2683a4849261",
+  "path": "/api/pairing/requests/98b627704f3e1eae",
   "status": 200,
   "body": {
-    "id": "e5da2683a4849261",
+    "id": "98b627704f3e1eae",
     "state": "approved",
-    "device_id": "1ec19a1da8bb8935",
+    "device_id": "8ef5c5d6465632d0",
     "token": "fixture-device-token-not-a-real-one-000000"
   }
 }

@@ -1,0 +1,2907 @@
+{
+  "bootstrap": "/hello",
+  "endpoints": [
+    {
+      "access": {
+        "requires": "anyone"
+      },
+      "answer": {
+        "$ref": "#/schemas/Hello"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "internal"
+      ],
+      "headers": [],
+      "id": "hello",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/hello",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": false
+    },
+    {
+      "access": {
+        "requires": "anyone"
+      },
+      "answer": {
+        "$ref": "#/schemas/HostIdentity"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "host.identity",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/host",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/HostStatus"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "host.status",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/host/status",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "owner"
+      },
+      "answer": {
+        "$ref": "#/schemas/Stopping"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "host.stop",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/host/stop",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationList"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "operations.list",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/operations",
+      "path_params": [],
+      "query": {
+        "$ref": "#/schemas/OperationsQuery"
+      },
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "operations.get",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/operations/{id}",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": {
+        "$ref": "#/schemas/OperationWait"
+      },
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "not_cancellable",
+        "operation_ended",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "operations.cancel",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/operations/{id}/cancel",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/AvatarView"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "avatar.get",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/avatar",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/Configuration"
+      },
+      "cancellation": {
+        "ended": "operation_ended",
+        "endpoint": "operations.cancel",
+        "host_stop": "cancels",
+        "repeat": "answers_the_operation",
+        "requested": "cancel_requested",
+        "settled": "canceled"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "avatar_running",
+        "operation_in_progress",
+        "version_mismatch",
+        "internal",
+        "host_stopping"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        }
+      ],
+      "id": "avatar.start",
+      "idempotency": {
+        "compares_body": false,
+        "compares_caller": false,
+        "ended_kept": 64,
+        "header": "Idempotency-Key",
+        "kept": "while_the_operation_is_kept",
+        "scope": "operation_kind",
+        "survives_restart": false
+      },
+      "method": "POST",
+      "path": "/api/avatar/start",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/StopAvatar"
+      },
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "avatar_changed",
+        "avatar_not_running",
+        "operation_in_progress",
+        "version_mismatch",
+        "internal",
+        "host_stopping"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        }
+      ],
+      "id": "avatar.stop",
+      "idempotency": {
+        "compares_body": false,
+        "compares_caller": false,
+        "ended_kept": 64,
+        "header": "Idempotency-Key",
+        "kept": "while_the_operation_is_kept",
+        "scope": "operation_kind",
+        "survives_restart": false
+      },
+      "method": "POST",
+      "path": "/api/avatar/stop",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/ConfigList"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "configs.list",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/configs",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/CreatedBundle"
+      },
+      "body": {
+        "$ref": "#/schemas/CreateBundle"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "exists",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "configs.create_bundle",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/configs/bundles",
+      "path_params": [],
+      "query": null,
+      "status": 201,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/DefaultBundle"
+      },
+      "body": {
+        "$ref": "#/schemas/ChooseDefault"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "configs.set_default",
+      "idempotency": null,
+      "method": "PUT",
+      "path": "/api/configs/default",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/Configuration"
+      },
+      "cancellation": {
+        "ended": "operation_ended",
+        "endpoint": "operations.cancel",
+        "host_stop": "cancels",
+        "repeat": "answers_the_operation",
+        "requested": "cancel_requested",
+        "settled": "canceled"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal",
+        "host_stopping"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        }
+      ],
+      "id": "configs.check",
+      "idempotency": {
+        "compares_body": false,
+        "compares_caller": false,
+        "ended_kept": 64,
+        "header": "Idempotency-Key",
+        "kept": "while_the_operation_is_kept",
+        "scope": "operation_kind",
+        "survives_restart": false
+      },
+      "method": "POST",
+      "path": "/api/configs/check",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/ConfigText"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_name",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "config_not_yaml",
+        "version_mismatch",
+        "internal",
+        "unreadable"
+      ],
+      "headers": [],
+      "id": "configs.read",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/configs/{kind}/{name}",
+      "path_params": [
+        {
+          "name": "kind",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        },
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "many"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/SavedConfig"
+      },
+      "body": {
+        "$ref": "#/schemas/SaveConfig"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_name",
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "exists",
+        "revision_conflict",
+        "invalid_config_text",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "configs.write",
+      "idempotency": null,
+      "method": "PUT",
+      "path": "/api/configs/{kind}/{name}",
+      "path_params": [
+        {
+          "name": "kind",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        },
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "many"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/Credentials"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "credentials.get",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/credentials",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/Credentials"
+      },
+      "body": {
+        "$ref": "#/schemas/UpdateCredentials"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "invalid_credentials",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "credentials.update",
+      "idempotency": null,
+      "method": "PATCH",
+      "path": "/api/credentials",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/DoctorChecks"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "doctor.checks",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/doctor/checks",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/RunDoctor"
+      },
+      "cancellation": {
+        "ended": "operation_ended",
+        "endpoint": "operations.cancel",
+        "host_stop": "cancels",
+        "repeat": "answers_the_operation",
+        "requested": "cancel_requested",
+        "settled": "canceled"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "operation_in_progress",
+        "version_mismatch",
+        "internal",
+        "host_stopping"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        }
+      ],
+      "id": "doctor.run",
+      "idempotency": {
+        "compares_body": false,
+        "compares_caller": false,
+        "ended_kept": 64,
+        "header": "Idempotency-Key",
+        "kept": "while_the_operation_is_kept",
+        "scope": "operation_kind",
+        "survives_restart": false
+      },
+      "method": "POST",
+      "path": "/api/doctor",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/IssuedCode"
+      },
+      "body": {
+        "$ref": "#/schemas/NewCode"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.new_code",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/pairing/codes",
+      "path_params": [],
+      "query": null,
+      "status": 201,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/PairingView"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.get",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/pairing",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "anyone"
+      },
+      "answer": {
+        "$ref": "#/schemas/MadeRequest"
+      },
+      "body": {
+        "$ref": "#/schemas/RequestPairing"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "pairing_refused",
+        "pairing_unavailable",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.request",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/pairing/requests",
+      "path_params": [],
+      "query": null,
+      "status": 201,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "anyone"
+      },
+      "answer": {
+        "$ref": "#/schemas/PairingPoll"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "not_found",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [
+        {
+          "name": "X-Device-Key",
+          "required": true
+        }
+      ],
+      "id": "pairing.poll",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/pairing/requests/{id}",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/Approved"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "pairing_decided",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.approve",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/pairing/requests/{id}/approve",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/Rejected"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "pairing_decided",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.reject",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/pairing/requests/{id}/reject",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/DeviceList"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "devices.list",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/devices",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/DeviceAnswer"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "devices.revoke",
+      "idempotency": null,
+      "method": "DELETE",
+      "path": "/api/devices/{id}",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    }
+  ],
+  "errors": {
+    "avatar_changed": {
+      "details": null,
+      "status": 409
+    },
+    "avatar_not_running": {
+      "details": null,
+      "status": 409
+    },
+    "avatar_running": {
+      "details": null,
+      "status": 409
+    },
+    "config_not_yaml": {
+      "details": null,
+      "status": 422
+    },
+    "exists": {
+      "details": null,
+      "status": 409
+    },
+    "forbidden": {
+      "details": null,
+      "status": 403
+    },
+    "host_stopping": {
+      "details": null,
+      "status": 503
+    },
+    "internal": {
+      "details": null,
+      "status": 500
+    },
+    "invalid_config_text": {
+      "details": null,
+      "status": 422
+    },
+    "invalid_credentials": {
+      "details": null,
+      "status": 422
+    },
+    "invalid_name": {
+      "details": null,
+      "status": 400
+    },
+    "invalid_request": {
+      "details": null,
+      "status": 400
+    },
+    "not_cancellable": {
+      "details": null,
+      "status": 409
+    },
+    "not_found": {
+      "details": null,
+      "status": 404
+    },
+    "operation_ended": {
+      "details": null,
+      "status": 409
+    },
+    "operation_in_progress": {
+      "details": null,
+      "status": 409
+    },
+    "pairing_decided": {
+      "details": null,
+      "status": 409
+    },
+    "pairing_refused": {
+      "details": null,
+      "status": 403
+    },
+    "pairing_unavailable": {
+      "details": null,
+      "status": 409
+    },
+    "revision_conflict": {
+      "details": null,
+      "status": 409
+    },
+    "unauthorized": {
+      "details": null,
+      "status": 401
+    },
+    "unreadable": {
+      "details": null,
+      "status": 500
+    },
+    "version_mismatch": {
+      "details": {
+        "$ref": "#/schemas/VersionMismatch"
+      },
+      "status": 426
+    },
+    "version_required": {
+      "details": null,
+      "status": 400
+    }
+  },
+  "headers": {
+    "protocol": "AlphaAvatar-Protocol",
+    "version": "AlphaAvatar-Version"
+  },
+  "operation_errors": [
+    "canceled",
+    "command_failed",
+    "command_output",
+    "avatar_configuration",
+    "avatar_failed",
+    "internal"
+  ],
+  "prefix": "/api/",
+  "principals": {
+    "anyone": "no_credential",
+    "device": "bearer_token_of_a_paired_device",
+    "owner": "local_socket"
+  },
+  "protocol": "f161d5de0577020d",
+  "refusal": {
+    "$ref": "#/schemas/ErrorEnvelope"
+  },
+  "schemas": {
+    "Approved": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "$ref": "#/schemas/DeviceView"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "AvatarFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "problems": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "code",
+        "message",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "AvatarRun": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/AvatarFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "override_keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "ready_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_at": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ConfigSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/AvatarState"
+        },
+        "stop_requested": {
+          "type": "boolean"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "id",
+        "target",
+        "override_keys",
+        "source",
+        "avatar_id",
+        "files",
+        "state",
+        "phase",
+        "stop_requested",
+        "failure",
+        "requested_at",
+        "ready_at",
+        "ended_at"
+      ],
+      "type": "object"
+    },
+    "AvatarState": {
+      "enum": [
+        "stopped",
+        "starting",
+        "running",
+        "stopping",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "AvatarView": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restart_required": {
+          "type": "boolean"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/AvatarRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/AvatarState"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "run",
+        "operation",
+        "status",
+        "restart_required",
+        "changed_files"
+      ],
+      "type": "object"
+    },
+    "Build": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "release"
+      ],
+      "type": "object"
+    },
+    "ChooseDefault": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundle"
+      ],
+      "type": "object"
+    },
+    "ConfigFile": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ConfigList": {
+      "additionalProperties": false,
+      "properties": {
+        "bundles": {
+          "items": {
+            "$ref": "#/schemas/ConfigFile"
+          },
+          "type": "array"
+        },
+        "default_bundle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/schemas/ConfigFile"
+          },
+          "type": "array"
+        },
+        "settings_problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "default_bundle",
+        "settings_problem",
+        "bundles",
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "ConfigSource": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bundle",
+        "file",
+        "default"
+      ],
+      "type": "object"
+    },
+    "ConfigText": {
+      "additionalProperties": false,
+      "properties": {
+        "editable": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "bundles",
+            "profiles"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "revision",
+        "text",
+        "editable",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "Configuration": {
+      "additionalProperties": false,
+      "properties": {
+        "overrides": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "CreateBundle": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "avatar_id"
+      ],
+      "type": "object"
+    },
+    "CreatedBundle": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "string"
+        },
+        "default_bundle": {
+          "type": "string"
+        },
+        "profiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bundle",
+        "profiles",
+        "default_bundle"
+      ],
+      "type": "object"
+    },
+    "Credential": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "environment",
+                "env_file",
+                "stored"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stored": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "stored"
+      ],
+      "type": "object"
+    },
+    "Credentials": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "items": {
+            "$ref": "#/schemas/Credential"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stored_changed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "credentials",
+        "stored_changed_at",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "DefaultBundle": {
+      "additionalProperties": false,
+      "properties": {
+        "default_bundle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "default_bundle"
+      ],
+      "type": "object"
+    },
+    "DeviceAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "$ref": "#/schemas/DeviceView"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "DeviceList": {
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/schemas/DeviceView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
+    "DeviceView": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "fingerprint",
+        "scopes",
+        "created_at",
+        "last_seen_at"
+      ],
+      "type": "object"
+    },
+    "DoctorCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "in_session": {
+          "type": "boolean"
+        },
+        "needs_configuration": {
+          "type": "boolean"
+        },
+        "reaches": {
+          "items": {
+            "enum": [
+              "model downloads",
+              "external services"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "needs_configuration",
+        "in_session",
+        "reaches"
+      ],
+      "type": "object"
+    },
+    "DoctorChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/schemas/DoctorCheck"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "checks"
+      ],
+      "type": "object"
+    },
+    "ErrorEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/schemas/Refusal"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": true,
+      "properties": {
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Build"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "product": {
+          "const": "alphaavatar",
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "product",
+        "version",
+        "protocol",
+        "build"
+      ],
+      "type": "object"
+    },
+    "HostIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "pairing": {
+          "$ref": "#/schemas/PairingAvailability"
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "tls_spki": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host_id",
+        "version",
+        "url",
+        "tls",
+        "fingerprint",
+        "tls_spki",
+        "pairing"
+      ],
+      "type": "object"
+    },
+    "HostStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar": {
+          "$ref": "#/schemas/AvatarView"
+        },
+        "bound": {
+          "type": "boolean"
+        },
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Build"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "management": {
+          "$ref": "#/schemas/Management"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/schemas/OperationSummary"
+          },
+          "type": "array"
+        },
+        "pairing": {
+          "$ref": "#/schemas/PairingAvailability"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "tls_spki": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host_id",
+        "version",
+        "url",
+        "tls",
+        "fingerprint",
+        "tls_spki",
+        "pairing",
+        "pid",
+        "home",
+        "started_at",
+        "bound",
+        "build",
+        "protocol",
+        "management",
+        "avatar",
+        "operations"
+      ],
+      "type": "object"
+    },
+    "IssuedCode": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "host_fingerprint": {
+          "type": "string"
+        },
+        "invitation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invitation_problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invitation_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/PairingCodeState"
+        },
+        "tls_spki": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "generation",
+        "state",
+        "created_at",
+        "expires_at",
+        "code",
+        "url",
+        "host_fingerprint",
+        "tls_spki",
+        "invitation",
+        "invitation_url",
+        "invitation_problem"
+      ],
+      "type": "object"
+    },
+    "MadeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_name": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "host_fingerprint": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/schemas/PairingRequestState"
+        }
+      },
+      "required": [
+        "id",
+        "generation",
+        "device_name",
+        "fingerprint",
+        "scopes",
+        "state",
+        "created_at",
+        "expires_at",
+        "decided_at",
+        "device_id",
+        "host_fingerprint"
+      ],
+      "type": "object"
+    },
+    "Management": {
+      "additionalProperties": false,
+      "properties": {
+        "bind": {
+          "type": "string"
+        },
+        "listen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origins": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "port": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "listen",
+        "bind",
+        "port",
+        "origins"
+      ],
+      "type": "object"
+    },
+    "NewCode": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "OperationAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "$ref": "#/schemas/OperationView"
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "type": "object"
+    },
+    "OperationError": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "OperationList": {
+      "additionalProperties": false,
+      "properties": {
+        "operations": {
+          "items": {
+            "$ref": "#/schemas/OperationSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "operations"
+      ],
+      "type": "object"
+    },
+    "OperationState": {
+      "enum": [
+        "queued",
+        "running",
+        "cancel_requested",
+        "succeeded",
+        "failed",
+        "canceled"
+      ],
+      "type": "string"
+    },
+    "OperationSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "cancellable": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/OperationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "avatar.start",
+            "avatar.stop",
+            "config.check",
+            "doctor"
+          ],
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/OperationState"
+        },
+        "target": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target",
+        "state",
+        "phase",
+        "progress",
+        "cancellable",
+        "error",
+        "created_at",
+        "started_at",
+        "ended_at",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "OperationView": {
+      "additionalProperties": false,
+      "properties": {
+        "cancellable": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/OperationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "avatar.start",
+            "avatar.stop",
+            "config.check",
+            "doctor"
+          ],
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {},
+        "revision": {
+          "type": "integer"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/OperationState"
+        },
+        "target": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target",
+        "state",
+        "phase",
+        "progress",
+        "cancellable",
+        "error",
+        "created_at",
+        "started_at",
+        "ended_at",
+        "revision",
+        "result"
+      ],
+      "type": "object"
+    },
+    "OperationWait": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wait": {
+          "default": 0,
+          "maximum": 60,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "OperationsQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "avatar.start",
+                "avatar.stop",
+                "config.check",
+                "doctor"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "PairingAvailability": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active"
+      ],
+      "type": "object"
+    },
+    "PairingCode": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/schemas/PairingCodeState"
+        }
+      },
+      "required": [
+        "generation",
+        "state",
+        "created_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "PairingCodeState": {
+      "enum": [
+        "active",
+        "consumed",
+        "invalidated",
+        "expired"
+      ],
+      "type": "string"
+    },
+    "PairingPoll": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/schemas/PairingRequestState"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "device_id",
+        "token"
+      ],
+      "type": "object"
+    },
+    "PairingRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_name": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/schemas/PairingRequestState"
+        }
+      },
+      "required": [
+        "id",
+        "generation",
+        "device_name",
+        "fingerprint",
+        "scopes",
+        "state",
+        "created_at",
+        "expires_at",
+        "decided_at",
+        "device_id"
+      ],
+      "type": "object"
+    },
+    "PairingRequestState": {
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "expired",
+        "invalidated"
+      ],
+      "type": "string"
+    },
+    "PairingView": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/PairingCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/schemas/PairingRequest"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "requests"
+      ],
+      "type": "object"
+    },
+    "Progress": {
+      "additionalProperties": false,
+      "properties": {
+        "completed": {
+          "type": "integer"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "completed",
+        "total",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "Refusal": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "details": {},
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
+      "type": "object"
+    },
+    "Rejected": {
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "$ref": "#/schemas/PairingRequest"
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "type": "object"
+    },
+    "RequestPairing": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "device_key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "device_name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scopes": {
+          "default": [],
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "device_name",
+        "device_key"
+      ],
+      "type": "object"
+    },
+    "RunDoctor": {
+      "additionalProperties": false,
+      "properties": {
+        "authorize": {
+          "default": false,
+          "type": "boolean"
+        },
+        "metrics": {
+          "default": true,
+          "type": "boolean"
+        },
+        "overrides": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rounds": {
+          "default": 5,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "SaveConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "SavedConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "bundles",
+            "profiles"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "enum": [
+        "manage",
+        "pair"
+      ],
+      "type": "string"
+    },
+    "StopAvatar": {
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "Stopping": {
+      "additionalProperties": false,
+      "properties": {
+        "stopping": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopping"
+      ],
+      "type": "object"
+    },
+    "UpdateCredentials": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "VersionMismatch": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/schemas/Versions"
+        },
+        "host": {
+          "$ref": "#/schemas/Versions"
+        }
+      },
+      "required": [
+        "host",
+        "client"
+      ],
+      "type": "object"
+    },
+    "Versions": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "protocol"
+      ],
+      "type": "object"
+    }
+  },
+  "semantic_revision": 1
+}

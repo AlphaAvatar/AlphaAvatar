@@ -11,60 +11,60 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""What the management API reads of a request: its JSON body and the values in it, checked;
-a request that does not hold them is refused as ``invalid_request``."""
+"""Reading a request as its endpoint describes it: its body, query and headers, validated by
+the protocol models. A request that does not hold them is refused as ``invalid_request``, its
+problems named by field, never with the values it held."""
 
 from __future__ import annotations
 
-import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ValidationError
 
 from ..errors import ManagementError
 
 if TYPE_CHECKING:
     from aiohttp import web
 
+    from .schemas import Header
 
-async def body(request: web.Request) -> dict[str, Any]:
-    if not request.can_read_body:
-        return {}
 
+def _invalid(error: ValidationError, where: str) -> ManagementError:
+    problems = [
+        {
+            "field": ".".join(str(part) for part in found["loc"]) or where,
+            "problem": found["msg"].removeprefix("Value error, "),
+        }
+        for found in error.errors(include_url=False, include_input=False, include_context=False)
+    ]
+    said = "; ".join(f"{problem['field']}: {problem['problem']}" for problem in problems[:3])
+    return ManagementError(
+        "invalid_request", f"Invalid {where}: {said}", result={"problems": problems}
+    )
+
+
+async def body[Model: BaseModel](request: web.Request, model: type[Model]) -> Model:
+    """The body as ``model``; none is an empty object."""
+    data = await request.read() if request.can_read_body else b""
     try:
-        body = await request.json()
-    except ValueError:
-        raise ManagementError("invalid_request", "The body is not JSON") from None
-    if not isinstance(body, dict):
-        raise ManagementError("invalid_request", "The body is a JSON object")
-    return body
+        return model.model_validate_json(data or b"{}")
+    except ValidationError as error:
+        raise _invalid(error, "body") from None
 
 
-def string(body: dict[str, Any], key: str, *, required: bool = True) -> str | None:
-    value = body.get(key)
-    if value is None and not required:
-        return None
-    if not isinstance(value, str) or not value:
-        raise ManagementError("invalid_request", f"{key} is a non-empty string")
-    return value
+def query[Model: BaseModel](request: web.Request, model: type[Model]) -> Model:
+    try:
+        return model.model_validate(dict(request.query))
+    except ValidationError as error:
+        raise _invalid(error, "query") from None
 
 
-def target(body: dict[str, Any]) -> str | None:
-    """A configuration: a bundle by its name, or a file by its absolute path. A relative one
-    would be read from the Host's working directory, not the caller's."""
-    from alphaavatar.host.configs.bundles import is_file_argument
-
-    target = string(body, "target", required=False)
-    if target is not None and is_file_argument(target) and not os.path.isabs(target):
-        raise ManagementError(
-            "invalid_request", "A configuration file is named by its absolute path"
-        )
-    return target
-
-
-def overrides(body: dict[str, Any]) -> list[str]:
-    """KEY=VALUE overrides, as the CLI takes them."""
-    items = body.get("overrides", [])
-    if not isinstance(items, list) or not all(
-        isinstance(item, str) and "=" in item and item.partition("=")[0] for item in items
-    ):
-        raise ManagementError("invalid_request", "overrides is a list of KEY=VALUE strings")
-    return items
+def headers(request: web.Request, wanted: tuple[Header, ...]) -> dict[str, str | None]:
+    """The endpoint's own headers; a required one missing or empty is refused."""
+    found: dict[str, str | None] = {}
+    for header in wanted:
+        value = request.headers.get(header.name) or None
+        if value is None and header.required:
+            raise ManagementError("invalid_request", f"The {header.name} header is required")
+        found[header.name] = value
+    return found

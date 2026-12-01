@@ -17,6 +17,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "jest",
     "test:integration": "jest --config jest.integration.config.js --runInBand",
+    "protocol": "node scripts/protocol.mjs",
     "build:web": "expo export --platform web --output-dir dist"
   },
   "dependencies": {

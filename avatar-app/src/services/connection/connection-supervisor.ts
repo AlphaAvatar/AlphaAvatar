@@ -5,13 +5,15 @@
  *
  * Every check runs in order and stops at the first thing that fails:
  *
- * 1. `GET /v1/host`, never with a token: is the address reachable, and how is its TLS trusted.
- * 2. Over a trusted transport only: is it the recorded Host (`host_id`), and does it speak this
- *    App's API version.
- * 3. Only then is the token read from the registry and sent: `GET /v1/host/status` (the Host,
- *    its Avatar, its operations, when it started) and, when due, `GET /v1/configs`, at once.
+ * 1. `GET /hello`, with nothing secret: is the address reachable, and is the Host's release
+ *    version and protocol revision this App's. Another, or none readable, ends the check: the
+ *    token is kept, never sent, and only `/hello` is asked again, at the waiting cadence.
+ * 2. `GET /api/host`, never with a token: how its TLS is trusted, and over a trusted transport
+ *    only, is it the recorded Host (`host_id`).
+ * 3. Only then is the token read from the registry and sent: `GET /api/host/status` (the Host,
+ *    its Avatar, its operations, when it started) and, when due, `GET /api/configs`, at once.
  *
- * So every authenticated request follows, in the same check, a check without one.
+ * So every authenticated request follows, in the same check, checks without one.
  *
  * Ownership. Supervising one Host is one generation: its `AbortController`, its one timer and
  * its one check in flight. Stopping, choosing another Host, a change of the Host's record and
@@ -30,8 +32,8 @@
 import type { AppActivity } from "../../platform/activity";
 import { systemClock, type Clock } from "../../platform/clock";
 import type { HttpTransport } from "../../platform/http";
-import { type DeviceToken, HostError, type Configs, type HostStatus } from "../../protocol";
-import { HostClient, type IdentityProbe, type Timeouts } from "../hosts/host-client";
+import { type DeviceToken, HostError, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
+import { HostClient, type HelloProbe, type IdentityProbe, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
 import {
   EMPTY_VIEW,
@@ -43,7 +45,9 @@ import {
   lastSeen,
   transitional,
   transportOf,
+  unreadable,
   unverified,
+  versionProblem,
   type AuthorizationValue,
   type CompatibilityValue,
   type ConnectionView,
@@ -125,8 +129,9 @@ function notSent(entry: HostEntry, because: AuthorizationValue["because"]): Auth
     : authorization("withheld", entry, { because });
 }
 
-// Answers to `GET /v1/host` that are no Host management API v1's: a Host refuses none of them.
-const NOT_V1 = new Set([
+// Answers to a request under `/api/` that are not this protocol's, from a Host whose version
+// matched this App's: a Host of this protocol gives none of them to that request.
+const NOT_THIS_PROTOCOL = new Set([
   "incompatible",
   "not_found",
   "unauthorized",
@@ -147,13 +152,15 @@ function reachable(now: number, failures: number): Link {
   };
 }
 
-/** What a failed authenticated read says, most telling first: a refused token, a missing
- * scope, an answer no API v1 gives, then no answer. */
+/** What a failed authenticated read says, most telling first: a version refused before the
+ * token was even looked at, a refused token, a missing scope, an answer not this protocol's,
+ * then no answer. */
 function rank(error: unknown): number {
   const kind = error instanceof HostError ? error.kind : null;
-  if (kind === "unauthorized") return 0;
-  if (kind === "forbidden") return 1;
-  return kind !== null && NOT_V1.has(kind) ? 2 : 3;
+  if (kind === "version_mismatch") return 0;
+  if (kind === "unauthorized") return 1;
+  if (kind === "forbidden") return 2;
+  return kind !== null && NOT_THIS_PROTOCOL.has(kind) ? 3 : 4;
 }
 
 interface Rejection {
@@ -197,7 +204,7 @@ export class ConnectionSupervisor {
   #failures = 0;
 
   // Per Host, beyond a generation: when it last started, a token it refused, and an answer
-  // to an authenticated read that was not API v1's, until that read is answered as v1's.
+  // to an authenticated read that was not this protocol's, until that read is answered as it.
   readonly #starts = new Map<string, { readonly hostId: string; readonly startedAt: string }>();
   readonly #rejected = new Map<string, Rejection>();
   readonly #incompatible = new Map<string, Observed<CompatibilityValue>>();
@@ -379,8 +386,8 @@ export class ConnectionSupervisor {
 
   // Checks
 
-  /** An authenticated read answered as no API v1 answers: the token is not sent to it again
-   * until a check (asked for, or a new generation's) finds it answered as v1's. */
+  /** An authenticated read answered as this protocol never answers: the token is not sent to
+   * it again until a check (asked for, or a new generation's) finds it answered as it. */
   #incompatibleAt(entry: HostEntry, value: CompatibilityValue, now: number): number {
     const found = current(value, now);
     this.#reads = false;
@@ -393,13 +400,29 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
-  /** A request that got no answer from the Host, or one no Host management API v1 gives. */
-  #failed(entry: HostEntry, error: unknown, during: "identity" | "status" | "configs"): number | null {
+  /** The Host's version is not this App's, or cannot be read: the token is kept and not sent,
+   * and only `/hello` is asked again, so that an upgraded Host is found by itself. */
+  #versions(entry: HostEntry, value: CompatibilityValue, now: number): number {
+    this.#update({
+      ...this.#staled(),
+      link: reachable(now, this.#failures),
+      compatibility: current(value, now),
+      authorization: current(notSent(entry, "compatibility"), now),
+    });
+    return this.#timing.waiting;
+  }
+
+  /** A request that got no answer from the Host, or one not this protocol's. */
+  #failed(entry: HostEntry, error: unknown, during: "hello" | "identity" | "status" | "configs"): number | null {
     const now = this.#clock.now();
     const kind = error instanceof HostError ? error.kind : "unreachable";
 
-    if (NOT_V1.has(kind)) {
-      const value = { state: "incompatible", api: null, version: null, where: during } as const;
+    // No version readable, or another (a Host changed since its /hello: refused before anything
+    // ran, the token unread).
+    const versions = versionProblem(error);
+    if (versions !== null) return this.#versions(entry, versions, now);
+    if (during !== "hello" && NOT_THIS_PROTOCOL.has(kind)) {
+      const value = unreadable(during);
       this.#update({ link: reachable(now, this.#failures) });
       if (during !== "identity") return this.#incompatibleAt(entry, value, now);
       this.#update({ ...this.#staled(), compatibility: current(value, now) });
@@ -481,9 +504,9 @@ export class ConnectionSupervisor {
   }
 
   /**
-   * The authenticated reads that failed, at once: the most telling decides. A 401 from either
-   * stops the token whatever the other did (a timeout, say); a 403 next; then an answer no API
-   * v1 gives; then no answer.
+   * The authenticated reads that failed, at once: the most telling decides. A 426 (the version
+   * refused before the token was looked at) first; a 401 from either stops the token whatever
+   * the other did (a timeout, say); a 403 next; then an answer not this protocol's; then none.
    */
   #refused(
     failed: readonly { readonly error: unknown; readonly during: "status" | "configs" }[],
@@ -505,7 +528,13 @@ export class ConnectionSupervisor {
   }
 
   /** What the status and configuration answers say; the next check's delay. */
-  #read(entry: HostEntry, status: HostStatus, configs: Configs | null, now: number): number {
+  #read(
+    entry: HostEntry,
+    versions: Versions,
+    status: HostStatus,
+    configs: ConfigList | null,
+    now: number,
+  ): number {
     const view = this.#view;
     if (status.host_id !== entry.identity.hostId) {
       // Another Host answers here since the probe: nothing more is sent to it.
@@ -516,10 +545,8 @@ export class ConnectionSupervisor {
       });
       return this.#timing.waiting;
     }
-    const compatibility = compatibilityOf(status, "status");
-    if (compatibility.state !== "compatible") return this.#incompatibleAt(entry, compatibility, now);
-
-    // Answered as v1's: what was found not to be, at the reads answered now, no longer holds.
+    // Answered as this protocol's: what was found not to be, at the reads answered now, no
+    // longer holds.
     const known = this.#incompatible.get(entry.id);
     const where = known?.freshness === "unknown" ? null : known?.value.where;
     if (where === "status" || (where === "configs" && configs !== null)) this.#incompatible.delete(entry.id);
@@ -550,7 +577,7 @@ export class ConnectionSupervisor {
       JSON.stringify(view.host.value) === JSON.stringify(host) &&
       JSON.stringify(previous) === JSON.stringify(status.avatar);
     this.#update({
-      compatibility: still === undefined ? current(compatibility, now) : lastSeen(still),
+      compatibility: still === undefined ? current(compatibilityOf(versions), now) : lastSeen(still),
       host: current(host, now),
       avatar: current(status.avatar, now),
       configs: configs === null || restarted ? lastSeen(view.configs) : current(configs, now),
@@ -585,7 +612,21 @@ export class ConnectionSupervisor {
       pin,
     });
 
-    // 1. Who answers, asked without a token.
+    // 1. The Host's version, asked with nothing secret: this App's, or nothing more is sent.
+    let hello: HelloProbe;
+    try {
+      hello = await client.hello({ signal });
+    } catch (error) {
+      return fresh() ? this.#failed(entry, error, "hello") : null;
+    }
+    if (!fresh()) return null;
+    let now = this.#clock.now();
+    const versions = versionsOf(hello.hello);
+    const compatibility = compatibilityOf(versions);
+    if (compatibility.state !== "compatible") return this.#versions(entry, compatibility, now);
+    this.#update({ link: reachable(now, this.#failures) });
+
+    // 2. Who answers, asked without a token.
     let probe: IdentityProbe;
     try {
       probe = await client.probe({ signal });
@@ -593,10 +634,9 @@ export class ConnectionSupervisor {
       return fresh() ? this.#failed(entry, error, "identity") : null;
     }
     if (!fresh()) return null;
-    let now = this.#clock.now();
-    this.#update({ link: reachable(now, this.#failures) });
+    now = this.#clock.now();
 
-    // 2. Over what. An answer over an untrusted transport is no evidence of who answered.
+    // Over what. An answer over an untrusted transport is no evidence of who answered.
     const trust = transportOf(entry.address, probe, probe.identity.tls_spki);
     if (trust.state === "untrusted") {
       this.#update({
@@ -608,30 +648,25 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
 
-    // 3. Who, and in which API version: the recorded Host, speaking this App's.
-    // An authenticated read found not v1's stays so until that read is answered as v1's: the
-    // public identity answering v1's says nothing about it.
+    // Who: the recorded Host. An authenticated read found not this protocol's stays so until
+    // that read is answered as this protocol's: the public answers say nothing about it.
     const identity = identityOf(entry, probe.identity);
-    const compatibility = compatibilityOf(probe.identity, "identity");
     const known = this.#incompatible.get(entry.id);
     const checked = {
       transport: current(trust, now),
       identity: current(identity, now),
-      compatibility:
-        compatibility.state === "compatible" && known !== undefined
-          ? lastSeen(known)
-          : current(compatibility, now),
+      compatibility: known !== undefined ? lastSeen(known) : current(compatibility, now),
     };
-    if (identity.state !== "matches" || compatibility.state !== "compatible") {
-      const because = identity.state !== "matches" ? "identity" : "compatibility";
-      const withheld = current(notSent(entry, because), now);
+    if (identity.state !== "matches") {
+      const withheld = current(notSent(entry, "identity"), now);
       this.#update({ ...this.#staled(), ...checked, authorization: withheld });
       return this.#timing.waiting;
     }
     this.#update(checked);
 
-    // 4. Its token, read only now. A refused one is never sent again; none is not "refused".
-    // Reads given up (a 401, a 403, an answer not v1's) wait for a refresh or a new generation.
+    // 3. Its token, read only now. A refused one is never sent again; none is not "refused".
+    // Reads given up (a 401, a 403, an answer not this protocol's) wait for a refresh or a new
+    // generation.
     if (!this.#reads) return this.#timing.waiting;
     let token: DeviceToken | null;
     try {
@@ -663,7 +698,7 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
 
-    // 5. What it says: the status, and the configurations when due, read at once.
+    // What it says: the status, and the configurations when due, read at once.
     const authorized = client.withToken(token);
     const due =
       this.#configsDue ||
@@ -682,7 +717,7 @@ export class ConnectionSupervisor {
     if (status.status === "rejected" || configs.status === "rejected") {
       return this.#refused(failed, entry, token);
     }
-    return this.#read(entry, status.value, configs.value, now);
+    return this.#read(entry, versions, status.value, configs.value, now);
   }
 
   // Lifecycle

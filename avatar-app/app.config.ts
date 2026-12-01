@@ -1,5 +1,7 @@
 // The App's Expo configuration. Its version is package.json's, which
-// scripts/maintenance/version.py writes from the repository's VERSION and checks.
+// scripts/maintenance/version.py writes from the repository's VERSION and checks. A build's own
+// identity and iOS build number are set where it is built, apart from the release version: for
+// diagnosis only, never compared with a Host's.
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
 import packageJson from "./package.json";
@@ -15,6 +17,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     // A development identifier until the signing decision is made (plan §17).
     bundleIdentifier: process.env.ALPHAAVATAR_IOS_BUNDLE_ID ?? "io.alphaavatar.app.dev",
+    // CFBundleVersion: rising with each build made (a CI run number); Expo's default otherwise.
+    buildNumber: process.env.ALPHAAVATAR_IOS_BUILD_NUMBER,
     supportsTablet: true,
     infoPlist: {
       // Asked when the App first reaches a Host on the local network (plan §13.11).
@@ -30,4 +34,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     output: "single",
   },
   plugins: ["expo-router"],
+  extra: {
+    // Which build this is (a git description and CI run), for diagnosis; null when not set.
+    buildId: process.env.ALPHAAVATAR_BUILD_ID ?? null,
+  },
 });

@@ -197,6 +197,15 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
 
 Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：Host 来自本仓库的 `.venv`，运行在临时应用目录中；它不需要配置、模型或付费服务。Host API 有变化时，设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 运行它，重新记录契约测试所用的应答，并检查这些样本的改动。
 
+管理协议只有一个来源：Host 的协议模型（`avatar-host/alphaavatar/host/service/management/api/`）。修改之后，先在仓库根目录导出契约，再从它生成 App 的类型和校验：
+
+```bash
+uv run --no-sync python scripts/protocol/export.py   # api/contract.json 及其修订
+cd avatar-app && pnpm protocol                        # src/protocol/generated.ts
+```
+
+两份产物都提交到仓库；Quality 工作流分别以 `--check` 运行它们，任何一份过期都会失败。行为发生变化、而契约结构上看不出来时，递增 `api/contract.py` 中的 `SEMANTIC_REVISION`。
+
 构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。TestFlight、App Store 分发和 iOS CI 尚未建立。
 
 ## 代码约定
@@ -212,7 +221,7 @@ Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration`
 | --- | --- | --- |
 | 每个包（组件版本） | 版本文件（`[tool.hatch.version] path`）中的 `__version__`，由 Hatchling 写入 wheel 和 sdist 的元数据 | 由 `scripts/maintenance/version.py sync` 复制；文件在包内，所以 sdist 能单独构建 |
 | CLI | `alphaavatar --version` 输出 `AlphaAvatar X.Y.Z`，即 Host 包的版本 | 同一份副本；只有一行，`install.sh` 和已安装 Host 的 `upgrade` 会逐字比对 |
-| App | `avatar-app/package.json` 顶层的 `version`，由 `app.config.ts` 交给 App（iOS 版本号和 Web 构建） | 与各包的副本一样，由 `scripts/maintenance/version.py sync` 写入，并一同检查 |
+| App | `avatar-app/package.json` 顶层的 `version`，由 `app.config.ts` 交给 App（iOS 版本号和 Web 构建），原生模块的 podspec 也从它读取（`package['version']`） | 与各包的副本一样，由 `scripts/maintenance/version.py sync` 写入，并一同检查；`check` 也会指出自带版本号的 podspec。iOS 构建编号（`ALPHAAVATAR_IOS_BUILD_NUMBER`）和构建标识（`ALPHAAVATAR_BUILD_ID`）在构建处设置 |
 | Linux 安装包的一次构建 | `share/alphaavatar/manifest.json`，发布时也放在安装包旁边：`version`；构建 ID `id`（`<版本>-<提交前 12 位>`，有未提交改动时再加 `-dirty.<UTC 时间>`）；`commit`；`release`（标签，没有则为空）；`archive`；每个包的版本 | `packaging/linux/build.sh` 读取 `VERSION` 并运行检查；它构建和装入的任何包不带这个版本，构建就失败 |
 | 一次发布 | `vX.Y.Z` 标签 | 必须是 `v` + `VERSION`：`make release`、标签的 Quality 检查和 `build.sh --release` 都拒绝其他标签 |
 
@@ -220,6 +229,7 @@ Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration`
 
 下面这些数字不是发布版本，只随各自描述的对象变化：
 
+- **管理协议修订**：Host 契约（`api/contract.json`）的哈希。App、CLI 和 Host 把它与发布版本一起精确比较：`GET /hello` 给出 Host 的，每个 `/api/` 请求携带客户端的（`AlphaAvatar-Version`、`AlphaAvatar-Protocol`）。发布版本相同而修订不同，是来自不同源码的开发构建。构建 ID 从不参与比较。
 - **协议和格式版本**：只在对应格式发生不兼容变化时改变。包括 Host 进程间消息（`IPC_VERSION`）、setup 的计划和 catalog（`FORMAT`）、Memory 数据库（`SCHEMA_VERSION`）、`docs/manifest.yaml` 的 `schema`。插件包、Provider 集成、配置和运行时协议的兼容检查属于 Roadmap RUN-22。
 - **文档站**（AlphaAvatar-docs）：文档版本（如 `v0.7.0`）以其描述的发布线命名；`build.json` 记录每个版本所用的本仓库确切提交（内容快照），`deployment` 是 Vercel 对这次网站构建的部署 ID。两者都不是 AlphaAvatar 的发布。
 
@@ -231,7 +241,7 @@ uv run --no-sync python scripts/maintenance/version.py set 0.7.0   # 先写 VERS
 uv run --no-sync python scripts/maintenance/version.py check       # 检查标签时加 --tag vX.Y.Z
 ```
 
-`check` 会指出以下问题：与 `VERSION` 不一致、或不是 `sync` 所写形式的每份副本（这种形式是：文件中只有一行 `__version__ = "X.Y.Z"`，它是唯一提到 `__version__` 的语句，而不是字符串里的示例，也是 Hatchling 读取包版本的那一行，即其默认模式的第一处匹配）；不是一行 `X.Y.Z` 的 `VERSION`；`--tag` 给出的标签对应其他版本。
+`check` 会指出以下问题：与 `VERSION` 不一致、或不是 `sync` 所写形式的每份副本（这种形式是：文件中只有一行 `__version__ = "X.Y.Z"`，它是唯一提到 `__version__` 的语句，而不是字符串里的示例，也是 Hatchling 读取包版本的那一行，即其默认模式的第一处匹配）；不是一行 `X.Y.Z` 的 `VERSION`；`--tag` 给出的标签对应其他版本；`s.version` 不是 App 的 package.json 版本的原生模块 podspec。
 `set` 和 `sync` 在写入前会检查每一份副本，只要有一份无法写入，所有文件都保持原样。
 Quality 工作流在每次推送时运行 `check`；由 Release 工作流调用时，还会核对标签。
 

@@ -105,7 +105,7 @@ def test_a_token_names_its_device_on_the_network_and_the_local_socket_is_the_own
 async def test_every_route_is_checked_for_its_action_and_every_action_has_a_route(service):
     api = ManagementAPI(service)
     routes = api.routes()
-    assert {action for *_, action in routes} == set(Action)
+    assert {endpoint.action for endpoint, _ in routes} == set(Action)
     app = api.application(Channel.NETWORK)
     assert len([route for route in app.router.routes() if route.method != "HEAD"]) == len(routes)
 

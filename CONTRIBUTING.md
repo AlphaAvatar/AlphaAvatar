@@ -213,6 +213,19 @@ needs no configuration, model or paid service. After a Host API change, run it w
 `ALPHAAVATAR_RECORD_FIXTURES=1` to record the contract tests' answers again, and review the
 fixtures' diff.
 
+The management protocol has one source, the Host's protocol models
+(`avatar-host/alphaavatar/host/service/management/api/`). After changing them, export the
+contract from the repository root, then generate the App's types and validation from it:
+
+```bash
+uv run --no-sync python scripts/protocol/export.py   # api/contract.json and its revision
+cd avatar-app && pnpm protocol                        # src/protocol/generated.ts
+```
+
+Both outputs are committed; the Quality workflow runs each with `--check` and fails when either
+is stale. A change of behavior the contract's structure does not show increments
+`SEMANTIC_REVISION` in `api/contract.py`.
+
 iOS builds need a Mac with the Xcode version the App's Expo SDK supports, CocoaPods, Node and
 pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed),
 with the App's own module (`modules/alphaavatar-transport`, its Host transport), and runs a
@@ -235,7 +248,7 @@ Follow [Coding conventions](docs/coding-conventions.md): how modules and classes
 | --- | --- | --- |
 | Each package (its component version) | `__version__` in its version file (`[tool.hatch.version] path`), which Hatchling writes into its wheel and sdist metadata | copied by `scripts/maintenance/version.py sync`; inside the package, so its sdist builds alone |
 | The CLI | `alphaavatar --version`: `AlphaAvatar X.Y.Z`, the Host package's | the same copy; one line, which `install.sh` and installed Hosts' `upgrade` compare exactly |
-| The App | the top-level `version` of `avatar-app/package.json`, which `app.config.ts` gives the App (its iOS version and Web build) | copied by `scripts/maintenance/version.py sync` like the packages' copies, and checked with them |
+| The App | the top-level `version` of `avatar-app/package.json`, which `app.config.ts` gives the App (its iOS version and Web build) and its native modules' podspecs read (`package['version']`) | copied by `scripts/maintenance/version.py sync` like the packages' copies, and checked with them; `check` also names a podspec holding a version of its own. An iOS build's number (`ALPHAAVATAR_IOS_BUILD_NUMBER`) and a build's identity (`ALPHAAVATAR_BUILD_ID`) are set where it is built |
 | A Linux package build | `share/alphaavatar/manifest.json`, published beside the package too: `version`, the build ID `id` (`<version>-<commit, 12>`, then `-dirty.<UTC time>` for uncommitted changes), `commit`, `release` (the tag, or none), `archive`, every package's version | `packaging/linux/build.sh` reads `VERSION`, runs the check, and fails unless every package it built and holds carries it |
 | A release | the `vX.Y.Z` tag | `v` + `VERSION`: `make release`, the Quality checks of a tag and `build.sh --release` refuse any other |
 
@@ -244,6 +257,11 @@ from, warns when they come from several, and names the package build it runs fro
 
 Other numbers are not release versions, and change only with what they describe:
 
+- **The management protocol revision** is the hash of the Host's contract (`api/contract.json`).
+  The App, the CLI and the Host compare it exactly, with the release version: `GET /hello` says
+  the Host's, and every request under `/api/` carries the client's (`AlphaAvatar-Version`,
+  `AlphaAvatar-Protocol`). The same release of another revision is a development build of other
+  sources. A build's ID is never compared.
 - **Protocol and format versions** change when that format changes incompatibly: the Host's
   process messages (`IPC_VERSION`), setup's plans and catalog (`FORMAT`), the Memory database
   (`SCHEMA_VERSION`), `docs/manifest.yaml`'s `schema`. Compatibility checks for plugin
@@ -265,7 +283,8 @@ uv run --no-sync python scripts/maintenance/version.py check       # --tag vX.Y.
 writes: the file's one `__version__ = "X.Y.Z"` line, which is its only statement naming
 `__version__` and the line Hatchling reads the package's version from (its default pattern's
 first match), not an example in a string. It also names a `VERSION` that is not one `X.Y.Z`
-line, and a `--tag` naming another version. `set` and `sync` check every copy before writing
+line, a `--tag` naming another version, and an App native module's podspec whose `s.version` is
+not the App's package.json. `set` and `sync` check every copy before writing
 any, so one they cannot write leaves every file as it was. The Quality workflow runs `check` on
 every push, with the tag when the Release workflow calls it.
 

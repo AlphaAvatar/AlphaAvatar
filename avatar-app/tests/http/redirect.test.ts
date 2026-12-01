@@ -75,10 +75,10 @@ describe.each([301, 302, 303, 307, 308])("an address answering HTTP %i to anothe
   });
 
   it("says where the address redirects to, without any path or query", async () => {
-    const error = await failure(client.identity());
+    const error = await failure(client.probe());
 
     expect(error.message).toContain(elsewhere.url);
-    expect(error.message).not.toContain("/v1/host");
+    expect(error.message).not.toContain("/api/host");
   });
 });
 
@@ -87,8 +87,8 @@ describe("an address redirecting within itself", () => {
 
   beforeEach(async () => {
     redirecting = await serve((request, response) => {
-      if (request.url === "/v1/host") {
-        response.writeHead(308, { Location: "/moved/v1/host" }).end();
+      if (request.url === "/api/host") {
+        response.writeHead(308, { Location: "/moved/api/host" }).end();
       } else {
         response.writeHead(200, { "Content-Type": "application/json" }).end("{}");
       }
@@ -101,10 +101,10 @@ describe("an address redirecting within itself", () => {
 
   it("is not followed either: the App asks for the address that answers", async () => {
     const client = new HostClient({ baseUrl: redirecting.url, transport: fetchTransport() });
-    const error = await failure(client.identity());
+    const error = await failure(client.probe());
 
     expect(error.kind).toBe("redirected");
-    expect(redirecting.received.map((request) => request.url)).toEqual(["/v1/host"]);
+    expect(redirecting.received.map((request) => request.url)).toEqual(["/api/host"]);
   });
 });
 
@@ -125,7 +125,7 @@ describe("what a redirect's error says", () => {
   async function said(given: string | undefined): Promise<string> {
     location = given;
     const client = new HostClient({ baseUrl: redirecting.url, transport: fetchTransport() });
-    const error = await failure(client.identity());
+    const error = await failure(client.probe());
     expect(error.kind).toBe("redirected");
     return error.message;
   }

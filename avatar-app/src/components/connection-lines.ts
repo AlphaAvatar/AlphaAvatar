@@ -1,4 +1,5 @@
 import type { Observed, ConnectionState } from "../services/connection/connection-view";
+import { versionAdvice } from "./versions";
 
 export interface Line {
   readonly label: string;
@@ -47,7 +48,7 @@ export function connectionLines(state: ConnectionState): Line[] {
         })[value.state],
       ),
     },
-    { label: "API", value: shown(state.compatibility, (value) => (value.state === "compatible" ? "Compatible" : "Not compatible")) },
+    { label: "Version", value: shown(state.compatibility, (value) => (value.state === "compatible" ? `Same version (${value.app.version})` : versionAdvice(value).text)) },
     {
       label: "Authorization",
       value: shown(state.authorization, (value) =>

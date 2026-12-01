@@ -7,15 +7,19 @@
 import type { TlsTrust } from "../../platform/http";
 import type { StorageFailure, StorageOutcome } from "../../platform/storage/types";
 import {
-  API_VERSION,
+  APP_VERSIONS,
+  HostError,
+  relation,
   type AvatarFailure,
   type AvatarView,
+  type ConfigList,
   type ConfigSource,
-  type Configs,
   type HostIdentity,
   type HostStatus,
   type OperationSummary,
   type Scope,
+  type VersionRelation,
+  type Versions,
 } from "../../protocol";
 import type { HostEntry } from "../hosts/host-registry";
 
@@ -95,12 +99,26 @@ export interface IdentityValue {
   readonly fingerprint: string | null;
 }
 
+/**
+ * Whether this App and the Host may talk: the Host's release version and protocol revision
+ * (`GET /hello`, asked with nothing secret) against this App's, then its answers.
+ * - `compatible`: the same release and protocol revision.
+ * - `incompatible`: `reason` says which is older (`host_older`: upgrade the Host; `app_older`:
+ *   upgrade the App), or `protocol_differs` (the same release, builds of different sources:
+ *   rebuild both from the same one), `unrecognized` (a version that is no release's), or
+ *   `answer` (an answer, at `where`, that this protocol cannot read).
+ * - `unconfirmed`: the Host does not say its version in a way this App reads (no `/hello`, or
+ *   one it cannot read): whether they may talk cannot be confirmed, and nothing older is tried.
+ * Nothing but `/hello` is sent unless `compatible`; a stored token is kept, never "refused".
+ */
 export interface CompatibilityValue {
-  readonly state: "compatible" | "incompatible";
-  readonly api: number | null;
-  readonly version: string | null;
-  /** Which answer was not API v1's: `identity`, `status` or `configs`. */
-  readonly where: "identity" | "status" | "configs" | null;
+  readonly state: "compatible" | "incompatible" | "unconfirmed";
+  readonly reason: Exclude<VersionRelation, "same"> | "answer" | null;
+  /** The Host's, when it said them; this App's. */
+  readonly host: Versions | null;
+  readonly app: Versions;
+  /** Where it was found: `hello`, or for `answer`, `identity`, `status` or `configs`. */
+  readonly where: "hello" | "identity" | "status" | "configs" | null;
 }
 
 /**
@@ -132,6 +150,10 @@ export interface AuthorizationValue {
 export interface HostFacts {
   readonly hostId: string;
   readonly version: string;
+  /** For diagnosis only: the protocol revision it speaks and the build it runs from (null for
+   * a source checkout). */
+  readonly protocol: string;
+  readonly buildId: string | null;
   readonly startedAt: string;
   readonly tls: boolean;
   readonly url: string | null;
@@ -154,7 +176,7 @@ export interface ConnectionView {
   readonly authorization: Observed<AuthorizationValue>;
   readonly host: Observed<HostFacts>;
   readonly avatar: Observed<AvatarView>;
-  readonly configs: Observed<Configs>;
+  readonly configs: Observed<ConfigList>;
   /** Host restarts seen (`started_at` changed for the same `host_id`) while supervising it. */
   readonly restarts: { readonly count: number; readonly lastAt: number | null };
 }
@@ -236,23 +258,48 @@ export function unverified(entry: HostEntry): IdentityValue {
   };
 }
 
-export function compatibilityOf(
-  answer: Pick<HostIdentity, "api" | "version">,
-  where: CompatibilityValue["where"],
-): CompatibilityValue {
-  const compatible = answer.api === API_VERSION;
+/** Whether a Host of `host`'s version and protocol revision may talk with this App. */
+export function compatibilityOf(host: Versions): CompatibilityValue {
+  const found = relation(host);
   return {
-    state: compatible ? "compatible" : "incompatible",
-    api: answer.api,
-    version: answer.version,
-    where: compatible ? null : where,
+    state: found === "same" ? "compatible" : "incompatible",
+    reason: found === "same" ? null : found,
+    host,
+    app: APP_VERSIONS,
+    where: found === "same" ? null : "hello",
   };
+}
+
+/** A Host whose version cannot be read: no `/hello`, or one this App cannot read. */
+export const UNCONFIRMED: CompatibilityValue = {
+  state: "unconfirmed",
+  reason: null,
+  host: null,
+  app: APP_VERSIONS,
+  where: "hello",
+};
+
+/** An answer this protocol cannot read, at `where`, from a Host whose versions matched. */
+export function unreadable(where: "identity" | "status" | "configs"): CompatibilityValue {
+  return { state: "incompatible", reason: "answer", host: null, app: APP_VERSIONS, where };
+}
+
+/** What an error says of the Host's version: another (a 426, `version_mismatch`), or none
+ * readable (`unconfirmed`); null for any other error. */
+export function versionProblem(error: unknown): CompatibilityValue | null {
+  if (!(error instanceof HostError)) return null;
+  if (error.kind === "unconfirmed") return UNCONFIRMED;
+  if (error.kind !== "version_mismatch") return null;
+  const host = error.detail.versions?.host;
+  return host === undefined ? { ...UNCONFIRMED, state: "incompatible", reason: "unrecognized" } : compatibilityOf(host);
 }
 
 export function hostFacts(status: HostStatus): HostFacts {
   return {
     hostId: status.host_id,
     version: status.version,
+    protocol: status.protocol,
+    buildId: status.build?.id ?? null,
     startedAt: status.started_at,
     tls: status.tls,
     url: status.url,

@@ -3,15 +3,18 @@
  * address, confirm the target, ask for access, wait for the Host's user to approve, keep the
  * token once, and hand the Host to connection supervision.
  *
- * 1. Checking: who answers at the address, asked without anything secret. Its transport must be
- *    trusted: HTTPS the system trusts, the key the invitation names (or the user confirmed), or
- *    plain HTTP on this machine. Then the Host there must be the one the invitation names.
+ * 1. Checking: the Host's version, then who answers at the address, asked without anything
+ *    secret. Its release version and protocol revision must be this App's (`GET /hello`), else
+ *    nothing more is sent. Its transport must be trusted: HTTPS the system trusts, the key the
+ *    invitation names (or the user confirmed), or plain HTTP on this machine. Then the Host
+ *    there must be the one the invitation names.
  * 2. Confirming: the user sees the address, how its transport is trusted, the Host's identity
  *    (a public `host_id`: not a cryptographic proof) and the access asked for.
- * 3. Requesting: one `POST /v1/pairing/requests`, never sent again on its own: if its answer
+ * 3. Requesting: one `POST /api/pairing/requests`, never sent again on its own: if its answer
  *    is lost, the user asks again.
  * 4. Waiting: the request, polled each 2 s while the App is in use, until the Host's user decides
- *    or it ends. Stopping the wait stops it here only: the Host keeps the request until it
+ *    or it ends; the Host's version confirmed first in each wait (after a restart too), and its
+ *    key not sent while the Host is another version's. Stopping the wait stops it here only: the Host keeps the request until it
  *    expires, is rejected or is invalidated, and the device key kept for it lets the App wait
  *    again, after a restart too.
  * 5. Keeping: the token, given once, goes to the secret store with the access granted; then the
@@ -27,8 +30,15 @@ import { systemClock, type Clock } from "../../platform/clock";
 import type { HttpTransport } from "../../platform/http";
 import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../platform/storage/types";
 import { DeviceKey, DeviceToken, normalizeHostAddress } from "../../protocol";
-import { HostError, type PairingRequest, type Scope } from "../../protocol";
-import { transportOf, type TransportValue } from "../connection/connection-view";
+import { HostError, type MadeRequest, type Scope, versionsOf } from "../../protocol";
+import {
+  compatibilityOf,
+  transportOf,
+  unreadable,
+  versionProblem,
+  type CompatibilityValue,
+  type TransportValue,
+} from "../connection/connection-view";
 import { HostClient, type IdentityProbe, type PairingProgress, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
 
@@ -96,7 +106,9 @@ export type PairingStep =
       readonly expected: string | null;
       readonly target: PairingTarget;
     }
-  | { readonly step: "incompatible"; readonly api: number | null; readonly target: PairingTarget }
+  /** The Host's release version or protocol revision is not this App's, or cannot be read:
+   * nothing but `/hello` was sent. */
+  | { readonly step: "incompatible"; readonly compatibility: CompatibilityValue; readonly target: PairingTarget }
   | {
       readonly step: "not_this_host";
       readonly expected: string;
@@ -119,7 +131,13 @@ export type PairingStep =
       readonly reason: "wrong_code" | "no_code" | "refused" | "storage" | "saved_changed" | "unknown";
       readonly target: PairingTarget;
     }
-  | { readonly step: "waiting"; readonly request: PendingRequest; readonly interrupted: boolean }
+  | {
+      readonly step: "waiting";
+      readonly request: PendingRequest;
+      readonly interrupted: boolean;
+      /** The Host's version found not this App's while waiting: its key is not sent until it is. */
+      readonly compatibility: CompatibilityValue | null;
+    }
   | { readonly step: "stopped"; readonly request: PendingRequest }
   | { readonly step: "rejected" | "expired" | "invalidated" | "token_lost"; readonly entryId: string }
   /** Closing could not confirm that the token given was kept (its save's outcome unknown, and
@@ -216,6 +234,8 @@ interface Waiting {
   failures: number;
   polling: boolean;
   stopped: boolean;
+  /** The Host's version found this App's in this wait: until then, nothing but `/hello`. */
+  confirmed: boolean;
   timer: unknown;
   unsubscribe: () => void;
 }
@@ -389,19 +409,32 @@ export class PairingService {
     }
     if (!fresh()) return;
 
+    // The Host's version first, asked with nothing secret: another, or none readable, ends the
+    // check before its identity is asked and before any code or key is sent.
+    const client = this.#client(target.address, pin);
     let probe: IdentityProbe;
     try {
-      probe = await this.#client(target.address, pin).probe({ signal });
+      const { hello } = await client.hello({ signal });
+      if (!fresh()) return;
+      const compatibility = compatibilityOf(versionsOf(hello));
+      if (compatibility.state !== "compatible") {
+        this.#show({ step: "incompatible", compatibility, target });
+        return;
+      }
+      probe = await client.probe({ signal });
     } catch (error) {
       if (!fresh()) return;
       const kind = error instanceof HostError ? error.kind : "unreachable";
-      if (kind === "untrusted") {
+      const versions = versionProblem(error);
+      if (versions !== null) {
+        this.#show({ step: "incompatible", compatibility: versions, target });
+      } else if (kind === "untrusted") {
         const shown = error instanceof HostError ? (error.detail.spki ?? null) : null;
         this.#show({ step: "untrusted", shown, expected: target.expected?.spki ?? null, target });
       } else if (kind === "redirected") {
         this.#show({ step: "redirected", detail: (error as HostError).message, target });
-      } else if (kind === "incompatible") {
-        this.#show({ step: "incompatible", api: null, target });
+      } else if (error instanceof HostError && !error.transport) {
+        this.#show({ step: "incompatible", compatibility: unreadable("identity"), target });
       } else {
         this.#show({ step: "unreachable", reason: kind === "timeout" ? "timeout" : "network", target });
       }
@@ -419,11 +452,6 @@ export class PairingService {
       this.#show({ step: "not_this_host", expected: target.expected.hostId, found: probe.identity.host_id, target });
       return;
     }
-    if (probe.identity.api !== 1) {
-      this.#show({ step: "incompatible", api: probe.identity.api, target });
-      return;
-    }
-
     this.#found = { target, record, probe, transport, pin };
     this.#show({
       step: "confirm",
@@ -518,7 +546,7 @@ export class PairingService {
 
     const key = new DeviceKey(this.#newKey());
     const client = this.#client(target.address, found.pin);
-    let made: PairingRequest;
+    let made: MadeRequest;
     try {
       made = await client.requestPairing(
         { code: target.code, deviceName: target.deviceName, deviceKey: key, scopes: PAIRING_SCOPES },
@@ -526,6 +554,13 @@ export class PairingService {
       );
     } catch (error) {
       if (!fresh()) return;
+      const versions = versionProblem(error);
+      if (versions !== null) {
+        // The Host changed since its /hello: it refused the request before reading it.
+        this.#show({ step: "incompatible", compatibility: versions, target });
+        this.#next();
+        return;
+      }
       const answered = error instanceof HostError ? error : null;
       const reason =
         answered?.detail.code === "pairing_refused"
@@ -689,42 +724,28 @@ export class PairingService {
     }, ms);
   }
 
-  /** One poll at a time: one under way is never followed by another until it ends. A token is
-   * given only once: a second poll alongside it would find it gone. */
-  async #poll(waiting: Waiting): Promise<void> {
-    if (waiting.polling || waiting.stopped || this.#pending !== waiting) return;
-    const { request } = waiting;
-    if (request.expiresAt !== null && this.#clock.now() >= request.expiresAt) {
-      await this.#ended(waiting, "expired");
-      return;
-    }
-
-    waiting.polling = true;
-    let progress: PairingProgress;
-    try {
-      progress = await waiting.client.pollPairing(request.requestId, waiting.key, { signal: waiting.controller.signal });
-    } catch (error) {
-      waiting.polling = false;
-      if (this.#pending !== waiting) return;
-      if (error instanceof HostError && error.kind === "not_found") {
-        // The Host no longer has it: restarted, or the request long gone.
-        await this.#ended(waiting, "invalidated");
-        return;
-      }
-      // A read: asked again, less often while the Host does not answer.
-      waiting.failures += 1;
-      if (waiting.stopped) {
-        this.#next();
-        return;
-      }
-      this.#show({ step: "waiting", request, interrupted: true });
-      this.#later(waiting, Math.min(POLL_MAX_MS, POLL_MS * 2 ** waiting.failures));
-      return;
-    }
+  /** A poll (or its /hello) that failed otherwise: the request gone, or asked again later. */
+  async #pollFailed(waiting: Waiting, error: unknown): Promise<void> {
     waiting.polling = false;
     if (this.#pending !== waiting) return;
-    waiting.failures = 0;
+    if (error instanceof HostError && error.kind === "not_found") {
+      // The Host no longer has it: restarted, or the request long gone.
+      await this.#ended(waiting, "invalidated");
+      return;
+    }
+    // A read: asked again, less often while the Host does not answer.
+    waiting.failures += 1;
+    if (waiting.stopped) {
+      this.#next();
+      return;
+    }
+    this.#show({ step: "waiting", request: waiting.request, interrupted: true, compatibility: null });
+    this.#later(waiting, Math.min(POLL_MAX_MS, POLL_MS * 2 ** waiting.failures));
+  }
 
+  /** What a poll answered. */
+  async #polled(waiting: Waiting, progress: PairingProgress): Promise<void> {
+    const { request } = waiting;
     if (progress.state === "approved") {
       if (progress.token === null || progress.deviceId === null) {
         // Given once already. This device may hold it (a save whose outcome was unknown, a run
@@ -738,7 +759,7 @@ export class PairingService {
         }
         if (local === "unknown") {
           // This device's storage not read: asked again later, not concluded.
-          this.#show({ step: "waiting", request, interrupted: true });
+          this.#show({ step: "waiting", request, interrupted: true, compatibility: null });
           this.#later(waiting, POLL_MAX_MS);
           return;
         }
@@ -768,8 +789,56 @@ export class PairingService {
       this.#next();
       return;
     }
-    this.#show({ step: "waiting", request, interrupted: false });
+    this.#show({ step: "waiting", request, interrupted: false, compatibility: null });
     this.#later(waiting, POLL_MS);
+  }
+
+  /** One poll at a time: one under way is never followed by another until it ends. A token is
+   * given only once: a second poll alongside it would find it gone. */
+  async #poll(waiting: Waiting): Promise<void> {
+    if (waiting.polling || waiting.stopped || this.#pending !== waiting) return;
+    const { request } = waiting;
+    if (request.expiresAt !== null && this.#clock.now() >= request.expiresAt) {
+      await this.#ended(waiting, "expired");
+      return;
+    }
+
+    waiting.polling = true;
+    let progress: PairingProgress | null = null;
+    let differs: CompatibilityValue | null = null;
+    try {
+      // The Host's version, confirmed once in this wait before its key is sent with a poll.
+      if (!waiting.confirmed) {
+        const { hello } = await waiting.client.hello({ signal: waiting.controller.signal });
+        const found = compatibilityOf(versionsOf(hello));
+        if (found.state === "compatible") waiting.confirmed = true;
+        else differs = found;
+      }
+      if (differs === null) {
+        progress = await waiting.client.pollPairing(request.requestId, waiting.key, { signal: waiting.controller.signal });
+      }
+    } catch (error) {
+      differs = versionProblem(error);
+      if (differs === null) {
+        await this.#pollFailed(waiting, error);
+        return;
+      }
+    }
+    waiting.polling = false;
+    if (this.#pending !== waiting) return;
+    if (differs !== null || progress === null) {
+      // Kept, and asked again: only /hello, until the Host is this App's version again.
+      waiting.confirmed = false;
+      if (waiting.stopped) {
+        this.#next();
+        return;
+      }
+      this.#show({ step: "waiting", request, interrupted: true, compatibility: differs });
+      this.#later(waiting, POLL_MAX_MS);
+      return;
+    }
+    waiting.failures = 0;
+    await this.#polled(waiting, progress);
   }
 
   /** Wait for `waiting`: polled while the App is in use, at once when it is again. */
@@ -778,7 +847,7 @@ export class PairingService {
     if (this.#pending !== null && this.#pending !== waiting) this.#forget(this.#pending);
     this.#pending = waiting;
     waiting.stopped = false;
-    this.#show({ step: "waiting", request: waiting.request, interrupted: false });
+    this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null });
     if (this.#activity.active()) this.#settle(this.#poll(waiting));
   }
 
@@ -798,6 +867,7 @@ export class PairingService {
       failures: 0,
       polling: false,
       stopped: false,
+      confirmed: false,
       timer: null,
       unsubscribe: () => undefined,
     };

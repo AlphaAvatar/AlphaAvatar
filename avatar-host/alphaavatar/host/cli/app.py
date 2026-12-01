@@ -27,7 +27,7 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?")  # As insta
 
 
 def _host(args: argparse.Namespace) -> int:
-    from alphaavatar.host.service.management.client import HostUnavailable
+    from alphaavatar.host.service.management.client import HostIncompatible, HostUnavailable
 
     from .commands import host
 
@@ -46,6 +46,9 @@ def _host(args: argparse.Namespace) -> int:
     except HostUnavailable as error:
         print(f"The Host does not answer: {error}", file=sys.stderr)
         return host.NO_HOST
+    except HostIncompatible as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

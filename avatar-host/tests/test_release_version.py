@@ -291,3 +291,45 @@ def test_a_nested_version_equal_to_the_release_does_not_stand_for_the_top_level_
         NESTED_AT_THE_TOP_INDENT.format("0.6.9", "0.7.0")
     )
     assert version.problems(root) == ["avatar-app/package.json: version '0.6.9', not '0.7.0'"]
+
+
+PODSPEC = """require 'json'
+package = JSON.parse(File.read(File.join(__dir__, '..', '..', '..', 'package.json')))
+
+Pod::Spec.new do |s|
+  s.name           = 'Transport'
+  s.version        = {version}
+end
+"""
+
+
+@pytest.mark.parametrize(
+    ("held", "said"),
+    [
+        ("package['version']", None),
+        ("'1.0.0'", "s.version is not package['version']"),
+        ("'0.6.9'", "s.version is not package['version']"),  # The release, but held: it would drift
+    ],
+)
+def test_a_native_module_s_podspec_reads_the_app_s_version_never_holds_one(tmp_path, held, said):
+    root = workspace(tmp_path, app=APP.format("0.6.9"))
+    module = root / "avatar-app" / "modules" / "transport" / "ios"
+    module.mkdir(parents=True)
+    (module / "Transport.podspec").write_text(PODSPEC.format(version=held))
+    found = version.problems(root)
+    assert found == (
+        []
+        if said is None
+        else [f"avatar-app/modules/transport/ios/Transport.podspec: {said}, the App's package.json"]
+    )
+
+    # Reading another file's version is not the App's either.
+    (module / "Transport.podspec").write_text(
+        PODSPEC.format(version="package['version']").replace("'package.json'", "'other.json'")
+    )
+    assert len(version.problems(root)) == 1
+
+
+def test_the_repository_s_podspecs_read_the_app_s_version():
+    assert list(ROOT.glob(version.PODSPECS))
+    assert version._podspec_problems(ROOT) == []

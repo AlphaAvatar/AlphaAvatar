@@ -1,6 +1,6 @@
 /**
- * Hosts on a fake network, answering as the Host management API v1 does, with synthetic data
- * only. A test changes what a Host says (its identity, its Avatar, which tokens it accepts),
+ * Hosts on a fake network, answering as the Host management API does (its bootstrap `/hello`,
+ * and under `/api/` only requests of its own version and protocol), with synthetic data only. A test changes what a Host says (its identity, its Avatar, which tokens it accepts),
  * holds a request until it lets it go, or makes one fail; the network keeps every request it
  * received, honours each one's cancellation, and ends it at its timeout on the test's clock.
  */
@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 
 import { TransportError, type HttpRequest, type HttpResponse, type OwnedTransport, type TransportFailure } from "../../src/platform/http";
 import { Exchanges } from "../../src/platform/http/types";
-import type { AvatarView, Configs } from "../../src/protocol";
+import { APP_VERSIONS, PROTOCOL_HEADER, VERSION_HEADER, type AvatarView, type ConfigList } from "../../src/protocol";
 import type { FakeClock } from "./clock";
 
 /** A certificate an HTTPS address serves: its SPKI pin, whether the system trusts it, and
@@ -35,8 +35,12 @@ export class FakeHost {
   code: string | null = null;
   readonly requests = new Map<string, FakeRequest>();
   #requested = 0;
-  api = 1;
-  version = "0.7.0";
+  /** Its release version and protocol revision: this App's unless a test says otherwise. */
+  version = APP_VERSIONS.version;
+  protocol = APP_VERSIONS.protocol;
+  /** Its bootstrap: `/hello` as a Host answers it, none (a Host from before it: a plain 404),
+   * or one no App can read. */
+  bootstrap: "hello" | "none" | "unreadable" = "hello";
   startedAt = "2026-12-01T00:00:00Z";
   /** What it serves over HTTPS; a CA-signed proxy's by default. */
   certificate: FakeCertificate = { key: "p".repeat(43), trusted: true, own: false };
@@ -52,7 +56,7 @@ export class FakeHost {
     restart_required: false,
     changed_files: [],
   };
-  configs: Configs = { default_bundle: null, settings_problem: null, bundles: [], profiles: [] };
+  configs: ConfigList = { default_bundle: null, settings_problem: null, bundles: [], profiles: [] };
 
   constructor(hostId: string) {
     this.hostId = hostId;
@@ -113,18 +117,18 @@ export class FakeHost {
   poll(id: string, key: string | null) {
     const request = this.requests.get(id);
     if (request === undefined || request.key !== key) return null;
-    const view: Record<string, unknown> = { id, state: request.state, device_id: request.deviceId };
-    if (request.token !== null) {
-      view.token = request.token;
-      request.token = null;
-    }
+    const view = { id, state: request.state, device_id: request.deviceId, token: request.token };
+    request.token = null;
     return view;
+  }
+
+  hello() {
+    return { product: "alphaavatar", version: this.version, protocol: this.protocol, build: null };
   }
 
   identity(url: string) {
     return {
       host_id: this.hostId,
-      api: this.api,
       version: this.version,
       url,
       tls: url.startsWith("https:") && this.certificate.own,
@@ -142,6 +146,7 @@ export class FakeHost {
       started_at: this.startedAt,
       bound: true,
       build: null,
+      protocol: this.protocol,
       management: { listen: url, bind: "127.0.0.1", port: 8091, origins: [] },
       avatar: this.avatar,
       operations: [],
@@ -161,8 +166,8 @@ export interface Received {
 
 type Fault = TransportFailure | { readonly status: number; readonly code: string } | { readonly status: number; readonly body: unknown };
 
-function envelope(status: number, code: string): HttpResponse {
-  return { status, text: JSON.stringify({ error: { code, message: `Synthetic ${code}` } }), tls: null };
+function envelope(status: number, code: string, details: unknown = null): HttpResponse {
+  return { status, text: JSON.stringify({ error: { code, message: `Synthetic ${code}`, details } }), tls: null };
 }
 
 export class FakeNetwork implements OwnedTransport {
@@ -227,22 +232,37 @@ export class FakeNetwork implements OwnedTransport {
     const tls = this.#trust(origin, pin);
     const spki = tls === null ? null : host.certificate.key;
     const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
-    if (path === "/v1/host") return ok(host.identity(origin));
-    if (path === "/v1/pairing/requests" && request.method === "POST") {
+    if (path === "/hello") {
+      if (host.bootstrap === "none") return { status: 404, text: "404: Not Found", tls, spki };
+      return ok(host.bootstrap === "hello" ? host.hello() : { product: "something else" });
+    }
+    if (path.startsWith("/api/")) {
+      // As a Host checks a request's version before anything else: before its token, its body.
+      const version = request.headers[VERSION_HEADER];
+      const protocol = request.headers[PROTOCOL_HEADER];
+      if (host.bootstrap === "none") return { status: 404, text: "404: Not Found", tls, spki };
+      if (version === undefined || protocol === undefined) return { ...envelope(400, "version_required"), tls, spki };
+      if (version !== host.version || protocol !== host.protocol) {
+        const details = { host: { version: host.version, protocol: host.protocol }, client: { version, protocol } };
+        return { ...envelope(426, "version_mismatch", details), tls, spki };
+      }
+    }
+    if (path === "/api/host") return ok(host.identity(origin));
+    if (path === "/api/pairing/requests" && request.method === "POST") {
       const made = host.pairingRequest(JSON.parse(request.body ?? "{}"));
       if (made.error !== null) return { ...envelope(made.status, made.error), tls, spki };
       return { status: made.status, text: JSON.stringify(made.body), tls, spki };
     }
-    if (path.startsWith("/v1/pairing/requests/") && request.method === "GET") {
-      const view = host.poll(path.slice("/v1/pairing/requests/".length), request.headers["X-Device-Key"] ?? null);
+    if (path.startsWith("/api/pairing/requests/") && request.method === "GET") {
+      const view = host.poll(path.slice("/api/pairing/requests/".length), request.headers["X-Device-Key"] ?? null);
       return view === null ? { ...envelope(404, "not_found"), tls, spki } : ok(view);
     }
     if (token === null || !(host.accepted.has(token) || host.limited.has(token))) {
       return { ...envelope(401, "unauthorized"), tls };
     }
     if (host.limited.has(token)) return { ...envelope(403, "forbidden"), tls };
-    if (path === "/v1/host/status") return ok(host.status(origin));
-    if (path === "/v1/configs") return ok(host.configs);
+    if (path === "/api/host/status") return ok(host.status(origin));
+    if (path === "/api/configs") return ok(host.configs);
     return { ...envelope(404, "not_found"), tls };
   }
 

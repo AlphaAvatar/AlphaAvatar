@@ -1,4 +1,4 @@
-import { errorEnvelopeSchema } from "./v1";
+import { errorEnvelopeSchema, versionMismatchSchema, type VersionMismatch } from "./generated";
 
 /**
  * Why a call to a Host did not give its answer. Callers decide what to do with each; the client
@@ -17,8 +17,11 @@ import { errorEnvelopeSchema } from "./v1";
  *   (`pairing_refused`).
  * - `not_found` (404), `conflict` (409), `invalid_request` (400, 422): the Host refused the call.
  * - `host_stopping` (503): the Host is shutting down.
- * - `incompatible`: the Host speaks another API version, or answered what this protocol cannot
- *   read.
+ * - `version_mismatch` (426): the Host refused this App's release version or protocol revision
+ *   before anything ran; `detail.versions` holds both, when the Host said them.
+ * - `unconfirmed`: the Host's bootstrap (`GET /hello`) is missing or not one this App can read:
+ *   whether the two may talk cannot be confirmed, and nothing else is sent.
+ * - `incompatible`: the Host answered what this protocol cannot read.
  * - `server`: another server failure.
  */
 export type HostErrorKind =
@@ -33,6 +36,8 @@ export type HostErrorKind =
   | "conflict"
   | "invalid_request"
   | "host_stopping"
+  | "version_mismatch"
+  | "unconfirmed"
   | "incompatible"
   | "server";
 
@@ -43,6 +48,8 @@ export interface HostErrorDetail {
   readonly details?: unknown;
   /** For `untrusted`: the SPKI pin of the certificate the address showed. */
   readonly spki?: string;
+  /** For `version_mismatch`: the Host's release version and protocol revision, and this App's. */
+  readonly versions?: VersionMismatch;
 }
 
 export class HostError extends Error {
@@ -70,6 +77,7 @@ export class HostError extends Error {
 
 function kindOf(status: number, code: string | undefined): HostErrorKind {
   if (status === 503 && code === "host_stopping") return "host_stopping";
+  if (status === 426 && code === "version_mismatch") return "version_mismatch";
   switch (status) {
     case 400:
     case 422:
@@ -104,5 +112,10 @@ export function refusal(status: number, text: string): HostError {
   }
 
   const { code, message, details } = envelope.data.error;
-  return new HostError(kindOf(status, code), message, { status, code, details });
+  const kind = kindOf(status, code);
+  if (kind === "version_mismatch") {
+    const versions = versionMismatchSchema.safeParse(details);
+    return new HostError(kind, message, { status, code, ...(versions.success ? { versions: versions.data } : {}) });
+  }
+  return new HostError(kind, message, { status, code, details });
 }

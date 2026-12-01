@@ -17,7 +17,8 @@
 every AlphaAvatar package carries. Each workspace member holds a copy, as ``__version__`` in
 its version file (its pyproject's ``[tool.hatch.version] path``): inside the package, so that
 its sdist builds alone. The App holds one too, as the top-level ``"version"`` of
-``avatar-app/package.json``, which its Expo configuration reads. Nothing else holds the version.
+``avatar-app/package.json``, which its Expo configuration and its native modules' podspecs read
+(``package['version']``, never a version of their own). Nothing else holds the version.
 
     python scripts/maintenance/version.py check [--tag vX.Y.Z]
         every copy is VERSION's (and the tag names it); exit 1 naming each one that is not
@@ -49,6 +50,14 @@ ASSIGNMENT = re.compile(r'^__version__ = "[^"\n]*"$', re.MULTILINE)
 HATCH = re.compile(r'(?i)^(__version__|VERSION) *= *([\'"])v?(?P<version>.+?)\2', re.MULTILINE)
 # The App's copy: the top-level "version" of its package.json.
 APP = Path("avatar-app") / "package.json"
+# Its native modules' podspecs, which read the App's package.json rather than hold a version.
+PODSPECS = "avatar-app/modules/*/ios/*.podspec"
+PODSPEC_READS = re.compile(
+    r"^package = JSON\.parse\(File\.read\(File\.join\(__dir__, '\.\.', '\.\.', '\.\.', "
+    r"'package\.json'\)\)\)$",
+    re.MULTILINE,
+)
+PODSPEC_VERSION = re.compile(r"^\s*s\.version\s*=\s*(?P<value>.+?)\s*$", re.MULTILINE)
 JSON_SPACE = re.compile(r"[ \t\n\r]*")  # JSON's whitespace, as json.loads skips it
 
 
@@ -166,6 +175,19 @@ def _app_copy(root: Path, version: str) -> tuple[Path, str, str, str] | None:
     return path, text, held, written
 
 
+def _podspec_problems(root: Path) -> list[str]:
+    """Where a podspec of the App's native modules holds a version, or reads another file's,
+    rather than the App's package.json."""
+    found = []
+    for path in sorted(root.glob(PODSPECS)):
+        label = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        versions = [match["value"] for match in PODSPEC_VERSION.finditer(text)]
+        if versions != ["package['version']"] or not PODSPEC_READS.search(text):
+            found.append(f"{label}: s.version is not package['version'], the App's package.json")
+    return found
+
+
 def release(root: Path = ROOT) -> str:
     """VERSION's version: one line, a release's ``X.Y.Z``."""
     text = (root / "VERSION").read_bytes().decode("utf-8")  # As a shell reads it: \r and all
@@ -199,7 +221,7 @@ def problems(root: Path = ROOT, tag: str | None = None) -> list[str]:
     else:
         if app is not None and app[2] != version:
             found.append(f"{APP.as_posix()}: version {app[2]!r}, not {version!r}")
-    return found
+    return found + _podspec_problems(root)
 
 
 def _plan(root: Path, version: str) -> list[tuple[Path, str, str]]:

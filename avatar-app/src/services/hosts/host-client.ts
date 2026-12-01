@@ -2,25 +2,26 @@ import type { z } from "zod";
 
 import { TransportError, type HttpMethod, type HttpTransport, type TlsTrust } from "../../platform/http";
 import {
-  API_VERSION,
-  avatarViewSchema,
-  configsSchema,
+  ANSWERS,
+  APP_VERSIONS,
   DeviceToken,
-  devicesSchema,
-  hostIdentitySchema,
-  hostStatusSchema,
+  ENDPOINTS,
+  HELLO_PATH,
   HostError,
+  PROTOCOL_HEADER,
+  VERSION_HEADER,
+  helloSchema,
   normalizeHostAddress,
-  pairingPollSchema,
-  pairingRequestSchema,
   refusal,
   type AvatarView,
+  type ConfigList,
   type DeviceKey,
-  type Configs,
-  type Device,
+  type DeviceView,
+  type EndpointId,
+  type Hello,
   type HostIdentity,
   type HostStatus,
-  type PairingRequest,
+  type MadeRequest,
   type PairingRequestState,
   type Scope,
 } from "../../protocol";
@@ -58,7 +59,14 @@ export interface PairingInput {
   readonly scopes: readonly Scope[];
 }
 
-/** What `GET /v1/host` answered, and how the TLS server that answered was trusted. */
+/** What `GET /hello` answered, and how the TLS server that answered was trusted. */
+export interface HelloProbe {
+  readonly hello: Hello;
+  readonly tls: TlsTrust | null;
+  readonly spki: string | null;
+}
+
+/** What `GET /api/host` answered, and how the TLS server that answered was trusted. */
 export interface IdentityProbe {
   readonly identity: HostIdentity;
   readonly tls: TlsTrust | null;
@@ -83,10 +91,12 @@ const TRANSPORT_KINDS = {
 } as const;
 
 /**
- * One Host's management API v1. Each method is one HTTP exchange through the platform's
- * transport, bounded by its timeout and the caller's signal. It never retries and never sends
- * a request on its own: whether and when to call again is the caller's decision, and a
- * dropped client stops nothing on the Host.
+ * One Host's management API, as its contract describes it (`src/protocol/generated.ts`). Each
+ * method is one HTTP exchange through the platform's transport, bounded by its timeout and the
+ * caller's signal. Each request under `/api/` carries this App's release version and protocol
+ * revision; `hello` carries neither, nor any credential. It never retries and never sends a
+ * request on its own: whether and when to call again is the caller's decision, and a dropped
+ * client stops nothing on the Host.
  */
 export class HostClient {
   readonly baseUrl: string;
@@ -131,6 +141,10 @@ export class HostClient {
     options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
   ): Promise<{ value: z.infer<T>; tls: TlsTrust | null; spki: string | null }> {
     const headers: Record<string, string> = { Accept: "application/json" };
+    if (path !== HELLO_PATH) {
+      headers[VERSION_HEADER] = APP_VERSIONS.version;
+      headers[PROTOCOL_HEADER] = APP_VERSIONS.protocol;
+    }
     if (options.auth) {
       if (this.#token === undefined) {
         throw new HostError("unauthorized", "This App holds no device token for this Host");
@@ -186,7 +200,7 @@ export class HostClient {
         path: issue.path.join("."),
         code: issue.code,
       }));
-      throw new HostError("incompatible", `The answer to ${method} ${path} is not API v1's`, {
+      throw new HostError("incompatible", `The answer to ${method} ${path} is not this protocol's`, {
         status: response.status,
         details: issues,
       });
@@ -194,112 +208,101 @@ export class HostClient {
     return { value: checked.data, tls: response.tls, spki: response.spki ?? null };
   }
 
-  async #call<T extends z.ZodType>(
-    method: HttpMethod,
-    path: string,
-    schema: T,
+  async #call<Id extends EndpointId>(
+    id: Id,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
-  ): Promise<z.infer<T>> {
-    return (await this.#exchange(method, path, schema, timeoutMs, options)).value;
+    options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey; params?: Record<string, string> },
+  ): Promise<z.infer<(typeof ANSWERS)[Id]>> {
+    const endpoint = ENDPOINTS[id];
+    const path = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
+      const value = options.params?.[name];
+      if (value === undefined) throw new Error(`${id}: no ${name}`);
+      return encodeURIComponent(value);
+    });
+    const schema = ANSWERS[id] as (typeof ANSWERS)[Id];
+    return (await this.#exchange(endpoint.method, path, schema, timeoutMs, options)).value as z.infer<(typeof ANSWERS)[Id]>;
   }
 
   /**
-   * `GET /v1/host`, never with a token: who answers at the address, and how its transport was
-   * trusted. Whether its API version is this App's is the caller's to judge, so a Host of
-   * another version still says who it is.
+   * `GET /hello`, with no credential and no version: the Host's release version and protocol
+   * revision, for the caller to compare with this App's before sending anything else. A Host
+   * without it, or whose answer this App cannot read, is `unconfirmed`: nothing older is tried.
+   */
+  async hello(options: CallOptions = {}): Promise<HelloProbe> {
+    try {
+      const { value, tls, spki } = await this.#exchange("GET", HELLO_PATH, helloSchema, this.#timeouts.identity, options);
+      return { hello: value, tls, spki };
+    } catch (error) {
+      if (error instanceof HostError && !error.transport) {
+        throw new HostError("unconfirmed", "The Host does not say its version in a way this App can read", {
+          ...(error.detail.status === undefined ? {} : { status: error.detail.status }),
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * `GET /api/host`, never with a token: who answers at the address, and how its transport was
+   * trusted. Asked once `hello` found the Host's version this App's.
    */
   async probe(options: CallOptions = {}): Promise<IdentityProbe> {
     const { value, tls, spki } = await this.#exchange(
       "GET",
-      "/v1/host",
-      hostIdentitySchema,
+      ENDPOINTS["host.identity"].path,
+      ANSWERS["host.identity"],
       this.#timeouts.identity,
       options,
     );
     return { identity: value, tls, spki };
   }
 
-  /** `GET /v1/host`: who the Host is. Refuses a Host speaking another API version. */
-  async identity(options: CallOptions = {}): Promise<HostIdentity> {
-    const { identity } = await this.probe(options);
-    if (identity.api !== API_VERSION) {
-      throw new HostError(
-        "incompatible",
-        `This Host speaks management API ${identity.api}; this App speaks ${API_VERSION}`,
-      );
-    }
-    return identity;
-  }
-
-  /** `GET /v1/host/status` (scope `manage`). */
+  /** `GET /api/host/status` (scope `manage`). */
   status(options: CallOptions = {}): Promise<HostStatus> {
-    return this.#call("GET", "/v1/host/status", hostStatusSchema, this.#timeouts.read, {
-      ...options,
-      auth: true,
-    });
+    return this.#call("host.status", this.#timeouts.read, { ...options, auth: true });
   }
 
-  /** `GET /v1/avatar` (scope `manage`). */
+  /** `GET /api/avatar` (scope `manage`). */
   avatar(options: CallOptions = {}): Promise<AvatarView> {
-    return this.#call("GET", "/v1/avatar", avatarViewSchema, this.#timeouts.read, {
-      ...options,
-      auth: true,
-    });
+    return this.#call("avatar.get", this.#timeouts.read, { ...options, auth: true });
   }
 
-  /** `GET /v1/configs` (scope `manage`). */
-  configs(options: CallOptions = {}): Promise<Configs> {
-    return this.#call("GET", "/v1/configs", configsSchema, this.#timeouts.read, {
-      ...options,
-      auth: true,
-    });
+  /** `GET /api/configs` (scope `manage`). */
+  configs(options: CallOptions = {}): Promise<ConfigList> {
+    return this.#call("configs.list", this.#timeouts.read, { ...options, auth: true });
   }
 
-  /** `GET /v1/devices` (scope `pair`). */
-  async devices(options: CallOptions = {}): Promise<Device[]> {
-    const listed = await this.#call("GET", "/v1/devices", devicesSchema, this.#timeouts.read, {
-      ...options,
-      auth: true,
-    });
+  /** `GET /api/devices` (scope `pair`). */
+  async devices(options: CallOptions = {}): Promise<DeviceView[]> {
+    const listed = await this.#call("devices.list", this.#timeouts.read, { ...options, auth: true });
     return listed.devices;
   }
 
-  /** `POST /v1/pairing/requests`: ask to pair with the Host's current code. */
-  requestPairing(input: PairingInput, options: CallOptions = {}): Promise<PairingRequest> {
-    return this.#call(
-      "POST",
-      "/v1/pairing/requests",
-      pairingRequestSchema,
-      this.#timeouts.pairing,
-      {
-        ...options,
-        body: {
-          code: input.code,
-          device_name: input.deviceName,
-          device_key: input.deviceKey.reveal(),
-          scopes: [...input.scopes],
-        },
+  /** `POST /api/pairing/requests`: ask to pair with the Host's current code. */
+  requestPairing(input: PairingInput, options: CallOptions = {}): Promise<MadeRequest> {
+    return this.#call("pairing.request", this.#timeouts.pairing, {
+      ...options,
+      body: {
+        code: input.code,
+        device_name: input.deviceName,
+        device_key: input.deviceKey.reveal(),
+        scopes: [...input.scopes],
       },
-    );
+    });
   }
 
-  /** `GET /v1/pairing/requests/{id}`, with the key the request was made with. */
-  async pollPairing(
-    requestId: string,
-    deviceKey: DeviceKey,
-    options: CallOptions = {},
-  ): Promise<PairingProgress> {
-    const path = `/v1/pairing/requests/${encodeURIComponent(requestId)}`;
-    const view = await this.#call("GET", path, pairingPollSchema, this.#timeouts.pairing, {
+  /** `GET /api/pairing/requests/{id}`, with the key the request was made with. */
+  async pollPairing(requestId: string, deviceKey: DeviceKey, options: CallOptions = {}): Promise<PairingProgress> {
+    const view = await this.#call("pairing.poll", this.#timeouts.pairing, {
       ...options,
       deviceKey,
+      params: { id: requestId },
     });
     return {
       id: view.id,
       state: view.state,
       deviceId: view.device_id,
-      token: view.token === undefined ? null : new DeviceToken(view.token),
+      token: view.token === null ? null : new DeviceToken(view.token),
     };
   }
 }

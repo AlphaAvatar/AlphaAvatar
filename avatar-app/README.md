@@ -16,6 +16,8 @@ avatar-app/
 ├── pnpm-lock.yaml
 ├── modules/
 │   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
+├── scripts/
+│   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
 │   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
 │   ├── screens/         # Screens by function (onboarding/, pairing/), each with its own components/
@@ -24,13 +26,15 @@ avatar-app/
 │   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts and the
 │   │                    # management client (hosts/), supervision (connection/), pairing/;
 │   │                    # react.tsx lends them to screens
-│   ├── protocol/        # Host management API v1, invitations, addresses, secret values: types, checks
+│   ├── protocol/        # The Host's management protocol (generated.ts) and versions, invitations,
+│   │                    # addresses, secret values: types, checks
 │   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
 └── tests/
     ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── storage/         # The Web secret store over IndexedDB and WebCrypto
     ├── lint/            # The import rules between the layers, as ESLint applies them
+    ├── protocol/        # The generator: current, stable, and failing on what it does not read
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
@@ -53,7 +57,18 @@ pnpm install --frozen-lockfile
 pnpm web                 # The Web version in a development server
 pnpm typecheck && pnpm lint && pnpm test
 pnpm build:web           # The Web version as static files in dist/
+pnpm protocol            # src/protocol/generated.ts from the Host's contract; --check: is it current
 ```
+
+The management protocol has one source: the Host's protocol models. Their contract
+(`avatar-host/alphaavatar/host/service/management/api/contract.json`, written by
+`python scripts/protocol/export.py` from the repository root) holds every endpoint and schema
+and the protocol revision; `pnpm protocol` generates the App's zod validation, types and endpoint
+table from it with no dependency, failing on any schema it does not read. Both are kept in the
+repository and checked in CI: change the Host's models, export, then generate. Every request under
+`/api/` carries this App's release version (package.json, from `VERSION`) and protocol revision;
+an iOS build's number (`ALPHAAVATAR_IOS_BUILD_NUMBER`) and a build's own identity
+(`ALPHAAVATAR_BUILD_ID`) are set where it is built, for diagnosis only.
 
 The App never follows a redirect from a Host's address, so nothing meant for that Host reaches
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
@@ -111,14 +126,22 @@ stays paired on the Host until revoked there, and the Avatar keeps running.
 
 ## Connection to the chosen Host
 
-The connection supervisor follows the Host chosen in the list. Each check asks who answers,
-without a token, then reads the Host's status and configurations with it:
+The connection supervisor follows the Host chosen in the list. Each check asks the Host's version
+and who answers, without a token, then reads the Host's status and configurations with it:
 
-1. Is the address reachable, and is its transport trusted: HTTPS the system or browser
-   trusts, or plain HTTP on this machine only.
-2. Is it the recorded Host (`host_id`, a public identifier: matching it is not shown as
-   "verified"), and does it speak this App's API version.
+1. Is the address reachable, and are the Host's release version and protocol revision this
+   App's (`GET /hello`, with nothing secret).
+2. Is its transport trusted: HTTPS the system or browser trusts, or plain HTTP on this machine
+   only; and is it the recorded Host (`host_id`, a public identifier: matching it is not shown
+   as "verified").
 3. Only then is the device token read and sent.
+
+A Host of another release says which to upgrade (the Host, or the App); the same release of
+another protocol revision is a mismatch of development builds, to rebuild with the matching
+version and protocol; a Host whose version cannot be read (no `/hello`, or one the App cannot
+read) cannot be confirmed compatible, and nothing older is tried. In each case the token is kept,
+never sent, and not taken as refused; only `/hello` is asked again, so an upgraded Host is found
+by itself.
 
 The App shows each of these apart, with the Avatar's state and the configuration as facts (a
 running configuration's source, the bundles, the default bundle, the last failure, a needed
@@ -141,8 +164,9 @@ Host's ID and fingerprint, and the key of the certificate the Host serves itself
 It is no network path: the device must reach that address, on the same network or through a
 secure remote address the Host's owner provides.
 
-The App checks before it asks, and says which check failed: the address not reachable; its
-transport not trusted (a certificate neither the system trusts nor with the invitation's key;
+The App checks before it asks, and says which check failed: the address not reachable; the
+Host's version not this App's (nothing but `/hello` is sent: no code, no key); its transport not
+trusted (a certificate neither the system trusts nor with the invitation's key;
 for an address entered by hand, a key the user compares with the computer's screen); another Host
 than the invitation's; or the request refused or not approved. It then asks once for `manage`,
 shows the fingerprint to compare on both screens, and waits while the App is open. Stopping the

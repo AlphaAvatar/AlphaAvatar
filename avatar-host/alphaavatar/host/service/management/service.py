@@ -45,6 +45,7 @@ from alphaavatar.host.version import __version__
 from .access import invitation
 from .access.listeners import Listeners
 from .api import ManagementAPI
+from .api.contract import protocol
 from .client import LOCK_FILE, RUN_FILE, running_host
 from .components.avatar import AvatarService
 from .components.avatar.enums import AvatarState
@@ -70,8 +71,6 @@ if TYPE_CHECKING:
     from .security.schemas import Principal
 
 logger = logging.getLogger(__name__)
-
-API_VERSION = 1
 
 
 class HostRunning(Exception):
@@ -139,9 +138,10 @@ class HostService:
         self._served = tls.configured_certificate(config.tls) if config.tls is not None else None
         self.listeners = Listeners(config, bound=bound)
 
-        # Lifecycle: the home's lock, when it started, and its stop request.
+        # Lifecycle: the home's lock, when it started and from which build, and its stop request.
         self._lock: int | None = None
         self.started_at: float | None = None
+        self.build: dict[str, Any] | None = None
         self._stop = asyncio.Event()
 
     @property
@@ -163,11 +163,20 @@ class HostService:
 
     """Host"""
 
+    def hello(self) -> dict[str, Any]:
+        """What any client may ask first: the product, its release version and protocol
+        revision, which a client compares with its own, and the build, for diagnosis."""
+        return {
+            "product": "alphaavatar",
+            "version": __version__,
+            "protocol": protocol(),
+            "build": self.build,
+        }
+
     def identity(self) -> dict[str, Any]:
         """Who this Host is, as anyone reaching it may know: never its home or machine."""
         return {
             "host_id": self.devices.host_id,
-            "api": API_VERSION,
             "version": __version__,
             "url": self.url,
             "tls": self._served is not None,
@@ -204,7 +213,8 @@ class HostService:
             "home": str(self.paths.root),
             "started_at": stamp(self.started_at),
             "bound": self._bound,
-            "build": await asyncio.to_thread(_build),
+            "build": self.build,
+            "protocol": protocol(),
             "management": {
                 "listen": self.listen,
                 "bind": self.config.bind,
@@ -274,6 +284,7 @@ class HostService:
         await asyncio.to_thread(self._lock_home)
         try:
             self.started_at = time.time()
+            self.build = await asyncio.to_thread(_build)
             if self.config.own_tls:
                 self._served = await asyncio.to_thread(tls.own_certificate, self.paths.settings_dir)
             await self.devices.load()

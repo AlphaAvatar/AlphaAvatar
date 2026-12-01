@@ -1,0 +1,85 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Configuration files: bundles and profiles, read and saved by revision."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field
+
+from .base import Answer, Body
+
+ConfigKind = Literal["bundles", "profiles"]
+
+
+class ConfigFile(Answer):
+    name: str
+    revision: str
+
+
+class ConfigList(Answer):
+    """The bundles and profiles by revision, the default bundle if one is set, and why the
+    settings could not be read when they cannot."""
+
+    default_bundle: str | None
+    settings_problem: str | None
+    bundles: list[ConfigFile]
+    profiles: list[ConfigFile]
+
+
+class ConfigText(Answer):
+    """A file as written, its revision that of its bytes. A credential's value it holds is
+    masked, and ``editable`` false: saving the masked text would replace that value."""
+
+    kind: ConfigKind
+    name: str
+    revision: str
+    text: str
+    editable: bool
+    problem: str | None
+
+
+class SaveConfig(Body):
+    """Save over ``base_revision``; null creates the file."""
+
+    text: str
+    base_revision: str | None = None
+
+
+class SavedConfig(Answer):
+    kind: ConfigKind
+    name: str
+    revision: str
+
+
+class CreateBundle(Body):
+    name: str = Field(min_length=1)
+    avatar_id: str = Field(min_length=1)
+
+
+class CreatedBundle(Answer):
+    """The bundle and its profiles, and the default bundle after: this one, or the one kept."""
+
+    bundle: str
+    profiles: list[str]
+    default_bundle: str
+
+
+class ChooseDefault(Body):
+    bundle: str = Field(min_length=1)
+
+
+class DefaultBundle(Answer):
+    default_bundle: str

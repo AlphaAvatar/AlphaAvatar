@@ -1,23 +1,23 @@
 {
   "method": "GET",
-  "path": "/v1/host/status",
+  "path": "/api/host/status",
   "status": 200,
   "body": {
     "host_id": "0123456789abcdef0123456789abcdef",
-    "api": 1,
     "version": "0.6.9",
     "url": "http://127.0.0.1:8091",
     "tls": false,
-    "fingerprint": "69BA-954C-7F4A-9A6B",
+    "fingerprint": "3E56-A2B2-FB16-3FD7",
     "tls_spki": null,
     "pairing": {
       "active": true
     },
     "pid": 4242,
     "home": "/home/user/.local/share/alphaavatar",
-    "started_at": "2026-11-30T19:07:20.227347+00:00",
+    "started_at": "2026-12-01T14:00:09.278294+00:00",
     "bound": false,
     "build": null,
+    "protocol": "f161d5de0577020d",
     "management": {
       "listen": "http://127.0.0.1:8091",
       "bind": "127.0.0.1",

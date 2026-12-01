@@ -1,14 +1,13 @@
 {
   "method": "GET",
-  "path": "/v1/host",
+  "path": "/api/host",
   "status": 200,
   "body": {
     "host_id": "0123456789abcdef0123456789abcdef",
-    "api": 1,
     "version": "0.6.9",
     "url": "http://127.0.0.1:8091",
     "tls": false,
-    "fingerprint": "69BA-954C-7F4A-9A6B",
+    "fingerprint": "3E56-A2B2-FB16-3FD7",
     "tls_spki": null,
     "pairing": {
       "active": false

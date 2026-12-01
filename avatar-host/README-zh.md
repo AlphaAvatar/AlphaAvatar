@@ -172,7 +172,7 @@ flowchart TD
 
 ## Host 连接与 RTC 连接
 
-箭头从发起连接的一方指出：
+dispatch 模式示意。箭头从发起连接的一方指出：
 
 ```mermaid
 flowchart TD

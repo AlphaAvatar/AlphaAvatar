@@ -1,14 +1,14 @@
 {
   "method": "GET",
-  "path": "/v1/avatar",
+  "path": "/api/avatar",
   "status": 200,
   "body": {
     "state": "failed",
     "run": {
-      "run": "82fd7c014233e0e0",
+      "run": "b708807cdc92ea4c",
+      "id": "b708807cdc92ea4c",
       "target": "missing",
       "override_keys": [],
-      "id": "82fd7c014233e0e0",
       "source": null,
       "avatar_id": null,
       "files": {},
@@ -27,9 +27,9 @@
           "action": "Fix the reported field or reference, then check again"
         }
       },
-      "requested_at": "2026-11-30T10:01:11.433020+00:00",
+      "requested_at": "2026-12-01T14:00:09.344882+00:00",
       "ready_at": null,
-      "ended_at": "2026-11-30T10:01:11.434664+00:00"
+      "ended_at": "2026-12-01T14:00:09.345937+00:00"
     },
     "operation": null,
     "status": null,

@@ -177,7 +177,7 @@ flowchart TD
 
 ## Host and RTC connections
 
-Each arrow points away from the side that opens the connection:
+Dispatch mode, as a sketch. Each arrow points away from the side that opens the connection:
 
 ```mermaid
 flowchart TD

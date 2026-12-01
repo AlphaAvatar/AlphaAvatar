@@ -37,6 +37,7 @@ ANONYMOUS = Principal(PrincipalKind.ANONYMOUS)
 # What each action needs: anyone, the Host's own user alone, or a scope (which the Host's own
 # user holds too). The Host's lifecycle stays its own user's.
 POLICY: dict[Action, Scope | Requirement] = {
+    Action.HELLO: Requirement.PUBLIC,
     Action.HOST_IDENTITY: Requirement.PUBLIC,
     Action.HOST_STATUS: Scope.MANAGE,
     Action.HOST_STOP: Requirement.OWNER,

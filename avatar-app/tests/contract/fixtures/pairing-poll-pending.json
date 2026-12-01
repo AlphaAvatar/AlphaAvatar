@@ -1,10 +1,11 @@
 {
   "method": "GET",
-  "path": "/v1/pairing/requests/e5da2683a4849261",
+  "path": "/api/pairing/requests/98b627704f3e1eae",
   "status": 200,
   "body": {
-    "id": "e5da2683a4849261",
+    "id": "98b627704f3e1eae",
     "state": "pending",
-    "device_id": null
+    "device_id": null,
+    "token": null
   }
 }

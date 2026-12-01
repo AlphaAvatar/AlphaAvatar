@@ -59,15 +59,15 @@ management:
   origins: []            # 允许浏览器从哪些 Web App 来源调用 API
 ```
 
-网络监听不在回环地址上时总是使用 TLS：设备令牌和凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，并写进邀请；续签的证书公钥不变，换了密钥则需要重新确认。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书。`url` 是 `host pair` 和 `/v1/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
+网络监听不在回环地址上时总是使用 TLS：设备令牌和凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，并写进邀请；续签的证书公钥不变，换了密钥则需要重新确认。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书。`url` 是 `host pair` 和 `/api/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
 
 ## `host status`、`host stop` 和 `stop`
 
-- `host status` 显示正在运行的 Host：版本、主目录、网络 URL、指纹、Avatar 的状态；失败之后还显示失败的阶段和原因。`--json` 输出 API 的 `/v1/host/status` 返回的内容。
+- `host status` 显示正在运行的 Host：版本、协议修订、构建、主目录、网络 URL、指纹、Avatar 的状态；失败之后还显示失败的阶段和原因。`--json` 输出 API 的 `/api/host/status` 返回的内容。
 - `stop` 停止 Avatar，并等到它这次运行拥有的资源都已释放。没有 Avatar 在运行时，它会说明这一点并以 1 退出。
 - `host stop` 停止 Host，并等到它释放应用主目录。
 
-没有 Host 在运行时，这些命令以 1 退出。
+没有 Host 在运行时，这些命令以 1 退出。正在运行的 Host 与 CLI 的发布版本或协议修订不同时（例如升级之后仍在运行的旧 Host），这些命令同样以 1 退出：CLI 会说明哪一方较旧，并提示停止 Host、再用当前版本启动（Host 较新时，则提示使用它那个版本的 CLI）。`host stop` 仍能停止这样的 Host：它的 API 拒绝这个 CLI，CLI 便向它的进程发送 SIGTERM，任何版本的 Host 都会因此停止。
 
 ## 配对设备
 
@@ -90,32 +90,37 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 ## 管理 API
 
-版本 1，基于 HTTP 的 JSON，本地 socket 和网络监听上相同。通过网络访问时，发送 `Authorization: Bearer <token>`。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409 或 422，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
+基于 HTTP 的 JSON，本地 socket 和网络监听上相同。它的契约由 Host 的协议模型导出（`avatar-host/alphaavatar/host/service/management/api/contract.json`）：每个接口、谁可以调用、读取和返回什么、会给出哪些拒绝，以及操作的重复提交和取消如何处理。App 的类型和校验由它生成，协议修订是整个契约的哈希。
+
+- **先问版本。** `GET /hello` 不需要任何凭据，也不携带秘密，返回 `{product, version, protocol, build}`：客户端拿来与自己比较的发布版本和协议修订，以及只用于诊断的 Linux 包构建。
+- **每个 `/api/` 请求**都携带 `AlphaAvatar-Version` 和 `AlphaAvatar-Protocol`，两项都与 Host 相同才会处理：缺少时以 400（`version_required`）拒绝；不同时以 426（`version_mismatch`，`details` 给出双方的版本和协议修订）拒绝，任何处理都不会执行。本地 socket 上 CLI 的请求同样检查。发布版本不同时无论哪一方较旧都会拒绝：没有兼容层，也没有 `/v1/` 路径。
+- 通过网络访问时，发送 `Authorization: Bearer <token>`。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、422 或 426，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
 
 | 路由 | 权限范围 | 作用 |
 | --- | --- | --- |
-| `GET /v1/host` | 任何人 | 这是哪个 Host：ID、API 与 AlphaAvatar 版本、URL、TLS、指纹、它自己的证书的公钥（`tls_spki`）、是否开放配对 |
-| `GET /v1/host/status` | manage | Host、它的构建、它的 Avatar，以及正在运行的操作 |
-| `GET /v1/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
-| `POST /v1/avatar/start`、`/v1/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
-| `GET /v1/configs` | manage | bundle 和 profile 及其版本号，以及默认 bundle |
-| `GET`、`PUT /v1/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存 |
-| `POST /v1/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
-| `PUT /v1/configs/default` | manage | 选择默认 bundle |
-| `POST /v1/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
-| `GET`、`PATCH /v1/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
-| `GET /v1/doctor/checks`、`POST /v1/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
-| `GET /v1/operations`、`GET /v1/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
-| `POST /v1/pairing/codes`、`GET /v1/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它）；当前配对码及其请求 |
-| `POST /v1/pairing/requests`、`GET /v1/pairing/requests/{id}` | 任何人 | 设备的配对请求；它的状态，批准后一次性给出令牌（`X-Device-Key`） |
-| `POST /v1/pairing/requests/{id}/approve`、`.../reject` | pair | 决定一个请求 |
-| `GET /v1/devices`、`DELETE /v1/devices/{id}` | pair | 已配对的设备；吊销其中一台 |
-| `POST /v1/host/stop` | 本地用户 | 停止 Host |
+| `GET /hello` | 任何人，不需要版本 | 产品、它的发布版本和协议修订，以及它的构建 |
+| `GET /api/host` | 任何人 | 这是哪个 Host：ID、AlphaAvatar 版本、URL、TLS、指纹、它自己的证书的公钥（`tls_spki`）、是否开放配对 |
+| `GET /api/host/status` | manage | Host、它的协议修订和构建、它的 Avatar，以及正在运行的操作 |
+| `GET /api/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
+| `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
+| `GET /api/configs` | manage | bundle 和 profile 及其版本号，以及默认 bundle |
+| `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存 |
+| `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
+| `PUT /api/configs/default` | manage | 选择默认 bundle |
+| `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
+| `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
+| `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
+| `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
+| `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它）；当前配对码及其请求 |
+| `POST /api/pairing/requests`、`GET /api/pairing/requests/{id}` | 任何人 | 设备的配对请求；它的状态，批准后一次性给出令牌（`X-Device-Key`） |
+| `POST /api/pairing/requests/{id}/approve`、`.../reject` | pair | 决定一个请求 |
+| `GET /api/devices`、`DELETE /api/devices/{id}` | pair | 已配对的设备；吊销其中一台 |
+| `POST /api/host/stop` | 本地用户 | 停止 Host |
 
 - **操作。** 启动或停止 Avatar、检查配置和运行 Doctor 都返回 `202` 和一个操作：先是 `queued`、`running`，再到 `succeeded`、`failed` 或 `canceled`。
   - 请求取消后，在工作真正结束前一直是 `cancel_requested`。
   - `phase` 说明进行到哪一步。`result` 里是这次运行的信息、检查结果或 Doctor 报告，并附上读取的每个配置文件的版本号。被取消的 Doctor 会保留已完成部分的报告。
-  - 带 `Idempotency-Key` 请求头重复提交时，返回同一个操作。
+  - 带 `Idempotency-Key` 请求头重复提交同一类操作时，只要那个操作的记录还保留着（正在运行，或在最近结束的 64 个之内），就返回同一个操作；不比较请求内容和调用者，Host 重启后不再保留。
   - Avatar 的启动或停止同一时间只能有一个，Doctor 也是。
 - **配置**用 bundle 名称，或用绝对路径指定文件：相对路径会被拒绝，因为 Host 会从它自己的工作目录读取。`alphaavatar start` 在发出请求前会把相对路径转为绝对路径。
 - **版本号**是文件原始字节（包括换行符）的 SHA-256。Avatar 的运行记录它加载时实际读取的文件；检查和 Doctor 的结果记录命令运行前后的文件，运行期间文件有变化时 `files` 为 null、`files_changed` 为 true，因为无法确定命令读到的是哪个版本。
