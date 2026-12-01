@@ -313,6 +313,25 @@ describe("a changed address", () => {
   });
 });
 
+describe("choosing a Host", () => {
+  it("does not write a choice whose signal was aborted while it waited for the lock", async () => {
+    const hosts = await loaded();
+    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
+    const release = records.faults.hold("set");
+    const renaming = hosts.rename(host.id, "Mac mini"); // Holds the lock: its write is held.
+    await settle();
+    const controller = new AbortController();
+    const choosing = hosts.select(host.id, { signal: controller.signal });
+    controller.abort(); // Its caller gives up while it waits.
+    release();
+    await Promise.all([renaming, choosing]);
+
+    expect((await loaded()).snapshot().selectedId).toBeNull();
+    await hosts.select(host.id); // Without a signal, or one not aborted: written.
+    expect((await loaded()).snapshot().selectedId).toBe(host.id);
+  });
+});
+
 describe("closing", () => {
   it("lets the operations admitted end, waits for them, and admits none afterwards; closing again is the same close", async () => {
     const hosts = await loaded();

@@ -23,7 +23,7 @@ interface Fault {
 
 class Faults {
   readonly #failing = new Map<Operation, (Fault | null)[]>();
-  readonly #holding = new Map<Operation, Promise<void>[]>();
+  readonly #holding = new Map<Operation, (Promise<void> | null)[]>();
 
   /** After `skip` calls of `operation` that pass, the next `times` fail: by default undone,
    * and saying so. */
@@ -33,18 +33,19 @@ class Faults {
     this.#failing.set(operation, [...(this.#failing.get(operation) ?? []), ...planned]);
   }
 
-  /** The next call of `operation` waits until the returned function is called. */
-  hold(operation: Operation): () => void {
+  /** After `skip` calls of `operation` that go on, the next waits until the returned function is
+   * called. */
+  hold(operation: Operation, skip = 0): () => void {
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
-    this.#holding.set(operation, [...(this.#holding.get(operation) ?? []), held]);
+    this.#holding.set(operation, [...(this.#holding.get(operation) ?? []), ...Array<null>(skip).fill(null), held]);
     return release;
   }
 
   /** Run `work` as `operation`, with the fault planned for it. */
   async run<T>(operation: Operation, work: () => T): Promise<T> {
     const held = this.#holding.get(operation)?.shift();
-    if (held !== undefined) await held;
+    if (held !== undefined && held !== null) await held;
     const fault = this.#failing.get(operation)?.shift();
     if (fault === undefined || fault === null) return work();
     if (fault.done) work();

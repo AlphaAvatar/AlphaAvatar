@@ -672,6 +672,33 @@ describe("closing with a token not kept", () => {
   });
 });
 
+describe("leaving while the saved Host is being chosen", () => {
+  it("never writes the choice that waited for the lock once the pairing was left", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    const id = registry.snapshot().hosts[0]!.id;
+    const tab = new HostRegistry({ records, secrets, newId: () => `tab-${Math.random()}`, now: () => new Date(clock.now()), lock: runtimeLock(`pairing-${lock}`) });
+    await tab.load();
+
+    const clearing = records.faults.hold("set", 1); // The token's save goes on; the request's clearing is held.
+    await clock.advance(2_000); // The poll brings the token; it is saved; the clearing holds the lock.
+    await settle();
+    const release = records.faults.hold("get");
+    const renaming = tab.rename(id, "Renamed in another tab"); // Holds the lock next.
+    clearing();
+    await settle(); // The choice queues behind the other tab.
+    await service.cancel();
+    release();
+    await renaming;
+    await settle();
+
+    expect(step(service)).toEqual({ step: "idle" });
+    expect(registry.snapshot().selectedId).toBeNull();
+    expect((await registry.token(id))?.reveal()).toBe(TOKEN);
+  });
+});
+
 describe("closing after a save whose outcome is unknown", () => {
   async function approvedOnItsWay(service: PairingService): Promise<() => void> {
     await waitingFor(service);
@@ -833,6 +860,46 @@ describe("closing after a save whose outcome is unknown", () => {
     expect(step(next)).toEqual({ step: "idle" });
     expect(registry.snapshot().selectedId).toBeNull();
     expect(await kept()).toBe(TOKEN); // Kept all the same: only its finish was left.
+  });
+
+  /** Another tab, over the same storage and lock. */
+  async function otherTab(): Promise<HostRegistry> {
+    const tab = new HostRegistry({ records, secrets, newId: () => `tab-${Math.random()}`, now: () => new Date(clock.now()), lock: runtimeLock(`pairing-${lock}`) });
+    await tab.load();
+    return tab;
+  }
+
+  it("never lets a choice of the Host still waiting for the lock when the pairing is left be written", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    saveOutcomeUnknown({ written: true, readable: false });
+    release();
+    await closing;
+    const supervisor = new ConnectionSupervisor({ registry, transport: network, clock, activity });
+    supervisor.start();
+
+    const tab = await otherTab();
+    const next = pairing();
+    const clearing = records.faults.hold("set"); // The finish's clearing write, held: it holds the lock.
+    const resuming = next.resume(entryId());
+    await settle();
+    const holding = records.faults.hold("get"); // The other tab's next operation, once it has the lock.
+    const renaming = tab.rename(entryId(), "Renamed in another tab"); // Queued behind the clearing.
+    clearing();
+    await settle(); // The clearing done; the other tab holds the lock; the choice queued behind it.
+    await next.cancel();
+    expect(step(next)).toEqual({ step: "idle" });
+    holding();
+    await Promise.all([resuming, renaming]);
+    await settle();
+    await clock.advance(10_000);
+
+    expect(registry.snapshot().selectedId).toBeNull();
+    expect(network.authenticated()).toEqual([]);
+    expect(await kept()).toBe(TOKEN); // Kept all the same.
+    await supervisor.stop();
   });
 
   it("does not conclude, on resuming, while this device cannot be read: it asks again later", async () => {

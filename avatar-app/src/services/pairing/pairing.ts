@@ -625,10 +625,12 @@ export class PairingService {
    * Whether it finished so.
    */
   async #keptAfterAll(entryId: string): Promise<boolean> {
-    const { fresh } = this.#begin();
+    const { fresh, signal } = this.#begin();
     await this.#registry.clearPairing(entryId).catch(() => undefined);
     if (!fresh()) return false;
-    await this.#registry.select(entryId).catch(() => undefined);
+    // Its generation's signal: a choice still waiting for the storage lock when the pairing is
+    // left is not written (checked under the lock).
+    await this.#registry.select(entryId, { signal }).catch(() => undefined);
     if (!fresh()) return false;
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     this.#show({ step: "saved", entryId, scopes: entry?.token.scopes ?? [], persistence: entry?.token.persistence ?? "session" });
@@ -638,7 +640,7 @@ export class PairingService {
   async #keep(): Promise<void> {
     const given = this.#given;
     if (given === null) return;
-    const { fresh } = this.#begin();
+    const { fresh, signal } = this.#begin();
     const { entryId, binding } = given;
     this.#show({ step: "saving", entryId });
     try {
@@ -656,7 +658,7 @@ export class PairingService {
       if (!fresh()) return;
       this.#given = null;
       await this.#registry.clearPairing(entryId).catch(() => undefined);
-      await this.#registry.select(entryId).catch(() => undefined);
+      await this.#registry.select(entryId, { signal }).catch(() => undefined);
       if (fresh()) {
         this.#show({ step: "saved", entryId, scopes: saved.token.scopes, persistence: saved.token.persistence });
         this.#next();

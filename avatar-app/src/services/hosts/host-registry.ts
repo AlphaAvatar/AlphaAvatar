@@ -814,9 +814,15 @@ export class HostRegistry {
     });
   }
 
-  /** Choose the Host the App works with, or none. */
-  select(id: string | null): Promise<void> {
+  /**
+   * Choose the Host the App works with, or none. With `signal`, the choice is its caller's only
+   * while the signal is not aborted: checked under the storage lock, once storage is read and
+   * before the choice is written, so that a choice waiting for the lock when its caller gave up
+   * (the user left the pairing) is never written.
+   */
+  select(id: string | null, { signal }: { readonly signal?: AbortSignal } = {}): Promise<void> {
     return this.#run(async (data) => {
+      if (signal?.aborted) return;
       if (id !== null) this.#find(data, id);
       if (data.selected === id) return;
       await this.#commit(data, { ...data, selected: id }, "Choosing the Host");
