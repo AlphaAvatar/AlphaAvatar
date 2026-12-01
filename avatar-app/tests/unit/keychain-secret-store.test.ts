@@ -159,6 +159,8 @@ describe("the Keychain store", () => {
       deviceId: "device-1",
       scopes: ["manage"],
       hostId: "a".repeat(32),
+      address: "http://127.0.0.1:8091",
+      pin: null,
       persistence: "remembered",
     });
     keychain.failNext("set"); // Clearing the token's name from the list, once it is removed.

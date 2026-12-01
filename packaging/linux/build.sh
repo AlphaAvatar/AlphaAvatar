@@ -32,7 +32,7 @@ LLAMA_CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON
 -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_OPENMP=OFF -DLLAVA_BUILD=OFF"
 LLAMA_CPU="avx2,bmi2,f16c,fma"
 # The base's native modules, which install.sh loads before switching to a new version.
-IMPORTS="numpy pydantic_core yaml"
+IMPORTS="numpy pydantic_core yaml aiohttp cryptography.x509"
 
 die() { echo "Error: $*" >&2; exit 1; }
 
@@ -200,6 +200,17 @@ run() { (cd / && env ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env"
     && run "$tree/bin/alphaavatar" config init reference --avatar-id reference > /dev/null \
     && run "$tree/bin/alphaavatar" doctor --list > /dev/null
 } || die "The base does not run"
+# The management service runs bare too: a Host off loopback, serving its own certificate, and an
+# invitation for a device, before any setup.
+(run "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 > "$smoke/host.log" 2>&1 &)
+for _ in $(seq 1 300); do [[ -f "$smoke/home/run/host.json" ]] && break; sleep 0.2; done
+pairing="$(run "$tree/bin/alphaavatar" host pair --url https://host.example:8091 < /dev/null 2>&1)" \
+  || true
+run "$tree/bin/alphaavatar" host stop > /dev/null 2>&1 \
+  || { cat "$smoke/host.log" >&2; die "No Host ran from the base"; }
+grep -q "alphaavatar://pair?v=1&url=https%3A%2F%2Fhost.example%3A8091" <<< "$pairing" \
+  && grep -q "&spki=" <<< "$pairing" \
+  || { echo "$pairing" >&2; die "The base's Host makes no invitation"; }
 # Without capabilities, config check names each implementation the bundle selects, where; the
 # tree is not installed into a prefix, so nothing here is said to come from setup.
 report="$(run "$tree/bin/alphaavatar" config check 2>&1)" && die "config check passed bare"

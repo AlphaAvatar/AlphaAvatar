@@ -3,7 +3,7 @@
  * followed, certificates trusted by the system or by the SPKI pin the user confirmed. The App
  * reaches it through `nativeTransport` (src/platform/http/native-transport.ts), never directly.
  */
-import { requireNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo-modules-core";
 
 export interface NativeRequest {
   readonly method: string;
@@ -33,7 +33,8 @@ export interface NativeTransportModule {
   cancel(id: string): void;
 }
 
-/** The module, loaded when first asked for: only on iOS, where it is built in. */
-export function nativeTransportModule(): NativeTransportModule {
-  return requireNativeModule<NativeTransportModule>("AlphaAvatarTransport");
+/** The module, when this build of the App has it (an iOS build made with `pnpm ios`); null in
+ * one without it, such as Expo Go. */
+export function nativeTransportModule(): NativeTransportModule | null {
+  return requireOptionalNativeModule<NativeTransportModule>("AlphaAvatarTransport");
 }

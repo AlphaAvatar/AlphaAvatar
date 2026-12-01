@@ -163,7 +163,7 @@ async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
 ):
     from alphaavatar.host.service.management import invitation
 
-    monkeypatch.setattr(invitation, "lan_address", lambda: "192.168.1.20")
+    monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
     service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
     async with serving(service, owned_addresses):
         owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
@@ -173,8 +173,36 @@ async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
         assert invited["invitation_url"] == f"https://192.168.1.20:{port}"
         assert f"spki={service.identity()['tls_spki']}" in invited["invitation"]
 
-        monkeypatch.setattr(invitation, "lan_address", lambda: None)
+        monkeypatch.setattr(invitation, "lan_address", lambda family: None)
         assert service.invite(code, made.to_dict()["expires_at"], None)["invitation"] is None
+
+
+async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_never_ipv4(
+    paths, owned_addresses, socket_root, monkeypatch
+):
+    import socket
+
+    from alphaavatar.host.service.management import invitation
+
+    asked = []
+
+    def lan(family):
+        asked.append(family)
+        return "2001:db8::5" if family == socket.AF_INET6 else "192.168.1.20"
+
+    monkeypatch.setattr(invitation, "lan_address", lan)
+    service = HostService(paths, ManagementConfig(bind="::", port=0), environ={})
+    async with serving(service, owned_addresses):
+        port = service.listen.rsplit(":", 1)[1]
+        code, made = await service.devices.new_code()
+        invited = service.invite(code, made.to_dict()["expires_at"], None)
+        assert invited["invitation_url"] == f"https://[2001:db8::5]:{port}"
+        assert asked == [socket.AF_INET6]
+
+        # No IPv6 address a device reaches: no invitation, and why; never an IPv4 one.
+        monkeypatch.setattr(invitation, "lan_address", lambda family: None)
+        refused = service.invite(code, made.to_dict()["expires_at"], None)
+        assert refused["invitation"] is None and "IPv6" in refused["invitation_problem"]
 
 
 async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(channels):

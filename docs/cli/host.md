@@ -114,7 +114,8 @@ fingerprint, and its TLS key when it serves its own certificate; never a token o
 It is no network path: the address must be reachable from the device, so `--url` names another
 one, such as the HTTPS address of a proxy or a private network the device reaches the Host by.
 The address is HTTPS, or plain HTTP on the Host's own machine only. A Host listening on every
-address names this machine's address on its local network.
+address names this machine's address on its local network, of the family it listens on (`::`:
+IPv6); when there is none a device can reach, it makes no invitation and says so.
 
 Approving gives the device its token, which it fetches once with its key; the code is then used
 up. Rejecting invalidates the code, as do ten wrong codes. Codes and undecided requests end with

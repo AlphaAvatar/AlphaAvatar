@@ -1,20 +1,35 @@
 # The third-party distributions the base package installs, beside the Host, Agents and Core
-# wheels: what `--help`, `config init`, `config check`, `doctor --list` and `setup` import, at
-# uv.lock's versions. Everything else the Host and its capabilities need comes with the plan
-# `alphaavatar setup` installs. build.sh checks those commands against exactly this set.
+# wheels: what `--help`, `config init`, `config check`, `doctor --list` and `setup` import, and the
+# Host management service with them (`host start`, `host pair`: its server, its own TLS
+# certificate and the invitation's QR code), at uv.lock's versions, so that a Host starts and
+# pairs a device before any setup. Everything else the Host and its capabilities need comes with
+# the plan `alphaavatar setup` installs. build.sh checks those commands against exactly this set.
+aiohappyeyeballs
+aiohttp
+aiosignal
 annotated-types
 antlr4-python3-runtime
+attrs
 certifi
+cffi
+cryptography
 filelock
+frozenlist
+idna
 installer
+multidict
 numpy
 omegaconf
 packaging
+propcache
+pycparser
 pydantic
 pydantic-core
 python-dotenv
 python-slugify
 pyyaml
+segno
 text-unidecode
 typing-extensions
 typing-inspection
+yarl

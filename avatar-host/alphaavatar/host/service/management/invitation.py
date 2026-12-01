@@ -71,16 +71,25 @@ def checked_url(url: str) -> str:
     return url.rstrip("/")
 
 
-def lan_address() -> str | None:
-    """This machine's address on its local network, as its default route has it: what a device
-    on the same network reaches. Nothing is sent: a UDP socket's connect only picks a route."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        try:
-            probe.connect(("192.0.2.1", 9))  # TEST-NET-1: routed, never answered
-            address = probe.getsockname()[0]
-        except OSError:
-            return None
-    return None if ipaddress.ip_address(address).is_loopback else address
+def lan_address(family: socket.AddressFamily = socket.AF_INET) -> str | None:
+    """This machine's address of ``family`` on its network, as its default route has it: what a
+    device on that network reaches. Nothing is sent: a UDP socket's connect only picks a route.
+    None when there is no such route, or only an address no device can be sent to by it (a
+    loopback or link-local one, which needs its interface)."""
+    target = ("2001:db8::1", 9) if family == socket.AF_INET6 else ("192.0.2.1", 9)  # Documentation
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.connect(target)
+            address = ipaddress.ip_address(probe.getsockname()[0].split("%")[0])
+    except OSError:
+        return None
+    return None if address.is_loopback or address.is_link_local else str(address)
+
+
+def address_url(scheme: str, address: str, port: int | str) -> str:
+    """A URL of an IP address and port: an IPv6 address in brackets."""
+    host = f"[{address}]" if ":" in address else address
+    return f"{scheme}://{host}:{port}"
 
 
 def invitation(

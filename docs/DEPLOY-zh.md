@@ -46,7 +46,7 @@ application:
 
 ### 或安装 Linux 安装包，再选择能力
 
-在 Linux x86_64 上，CI 为每个发布版本构建一个小型基础包；在 `main` 和 `dev/**` 上，每次推送改动了包内容时也会构建：它自带 Python，以及 CLI、`config init|check` 和 `alphaavatar setup`。Setup 根据包内的制品目录（列出每个制品的版本和 SHA-256）安装 bundle 恰好需要的内容，检查后再启用。两者都不需要 Python、Node 或编译器：
+在 Linux x86_64 上，CI 为每个发布版本构建一个小型基础包；在 `main` 和 `dev/**` 上，每次推送改动了包内容时也会构建：它自带 Python，以及 CLI、`config init|check`、`alphaavatar setup` 和 Host 管理服务（`host start`、`host pair`），所以在任何 setup 之前就能运行 Host、配对设备。Setup 根据包内的制品目录（列出每个制品的版本和 SHA-256）安装 bundle 恰好需要的内容，检查后再启用。两者都不需要 Python、Node 或编译器：
 
 ```bash
 curl -fsSL https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download/install.sh | bash

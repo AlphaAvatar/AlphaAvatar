@@ -6,6 +6,7 @@ coverage/
 *.tsbuildinfo
 expo-env.d.ts
 
-# Native projects are generated from app.config.ts (expo prebuild), not committed.
-ios/
-android/
+# The App's native projects are generated from app.config.ts (expo prebuild), not committed.
+# Only those at the top: a module's own native sources (modules/*/ios) are.
+/ios/
+/android/

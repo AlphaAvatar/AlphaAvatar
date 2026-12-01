@@ -90,6 +90,8 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
     deviceId: given.deviceId!,
     scopes: ["manage"],
     hostId: identity.host_id,
+    address: host.url,
+    pin: null,
     persistence: "session",
   });
   return { entry, deviceId: given.deviceId!, hostId: identity.host_id, token: given.token!.reveal() };

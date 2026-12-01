@@ -44,20 +44,34 @@ async function loaded(store?: MemorySecrets, lock?: StorageLock): Promise<HostRe
   return made;
 }
 
+type Given = Omit<TokenInput, "address" | "pin">;
+
 function token(
   value: string,
   hostId: string,
   persistence: TokenInput["persistence"] = "session",
   deviceId = `device-of-${hostId.slice(0, 4)}`,
-): TokenInput {
+): Given {
   return { token: new DeviceToken(value), deviceId, scopes: ["manage"], hostId, persistence };
+}
+
+/** Keep a token as asked for at the Host's address and pinned key as the record has them now:
+ * what pairing does when nothing changed meanwhile (see "a token asked for elsewhere"). */
+function keep(hosts: HostRegistry, id: string, given: Given) {
+  const entry = hosts.snapshot().hosts.find((host) => host.id === id);
+  const pin = entry?.transport?.kind === "pinned" ? entry.transport.spki : null;
+  return hosts.storeToken(id, { ...given, address: entry?.address ?? "", pin });
+}
+
+function pairing(requestId = "r1", persistence: "session" | "remembered" = "session") {
+  return { deviceKey: new DeviceKey(KEY), requestId, hostId: HOST_A, pin: null, persistence, expiresAt: null };
 }
 
 /** A Host saved, its identity confirmed and its token kept, as pairing will leave it. */
 async function paired(hosts: HostRegistry, address: string, hostId: string, value: string) {
   const host = await hosts.add({ name: `Host at ${address}`, address });
   await hosts.confirmIdentity(host.id, { hostId, fingerprint: "79CC-80D5-EC05-CD23" });
-  return hosts.storeToken(host.id, token(value, hostId));
+  return keep(hosts, host.id, token(value, hostId));
 }
 
 async function failure(call: Promise<unknown>): Promise<HostRegistryError> {
@@ -163,8 +177,8 @@ describe("secrets", () => {
   it("never reach the records, the snapshot or anything printed", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, { deviceKey: new DeviceKey(KEY), requestId: "r1" }, "session");
-    const refused = await failure(hosts.storeToken("id-unknown", token(TOKEN_B, HOST_B)));
+    await hosts.storePairing(host.id, pairing());
+    const refused = await failure(keep(hosts, "id-unknown", token(TOKEN_B, HOST_B)));
 
     const printed = [everythingPrinted(hosts), refused.message, String(await hosts.token(host.id))].join("\n");
     expect(printed).not.toContain(TOKEN_A);
@@ -192,7 +206,7 @@ describe("secrets", () => {
     const session = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
     const remembered = await hosts.add({ name: "Remembered", address: "http://127.0.0.1:8092" });
     await hosts.confirmIdentity(remembered.id, { hostId: HOST_B, fingerprint: "F" });
-    await hosts.storeToken(remembered.id, token(TOKEN_B, HOST_B, "remembered"));
+    await keep(hosts, remembered.id, token(TOKEN_B, HOST_B, "remembered"));
 
     expect(session.token.persistence).toBe("session");
     secrets.endSession();
@@ -210,7 +224,7 @@ describe("secrets", () => {
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
     await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
 
-    const kept = await hosts.storeToken(host.id, token(TOKEN_A, HOST_A, "session"));
+    const kept = await keep(hosts, host.id, token(TOKEN_A, HOST_A, "session"));
     expect(kept.token.persistence).toBe("remembered");
   });
 
@@ -218,16 +232,16 @@ describe("secrets", () => {
     const hosts = await loaded();
     const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
 
-    expect((await failure(hosts.storeToken(host.id, token(TOKEN_A, HOST_A)))).kind).toBe("identity_unconfirmed");
+    expect((await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)))).kind).toBe("identity_unconfirmed");
     await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
-    expect((await failure(hosts.storeToken(host.id, token(TOKEN_B, HOST_B)))).kind).toBe("identity_unconfirmed");
+    expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_B)))).kind).toBe("identity_unconfirmed");
     expect(secrets.values.size).toBe(0);
   });
 
   it("are replaced whole: the new token with its details, the old one removed", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    const replaced = await hosts.storeToken(host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
+    const replaced = await keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
 
     expect(replaced.token.deviceId).toBe("device-2");
     expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_B);
@@ -273,7 +287,7 @@ describe("a changed address", () => {
   });
 
   it("leaves a pairing begun at the old address unused", async () => {
-    await hosts.storePairing(host.id, { deviceKey: new DeviceKey(KEY), requestId: "r1" }, "session");
+    await hosts.storePairing(host.id, pairing());
     expect((await hosts.pairing(host.id))?.requestId).toBe("r1");
 
     await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
@@ -300,7 +314,7 @@ describe("forgetting a Host", () => {
   it("removes its record, token, pairing key, identity and trust, and the choice of it", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, { deviceKey: new DeviceKey(KEY), requestId: "r1" }, "remembered");
+    await hosts.storePairing(host.id, pairing("r1", "remembered"));
     await hosts.select(host.id);
     // An earlier token's secret a failure left behind is the Host's too.
     await secrets.set(`alphaavatar.token.${host.id}.left-behind`, "{}", "remembered");
@@ -318,8 +332,8 @@ describe("forgetting a Host", () => {
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
     await hosts.forget(host.id);
 
-    expect((await failure(hosts.storeToken(host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
-    expect((await failure(hosts.storePairing(host.id, { deviceKey: new DeviceKey(KEY), requestId: null }, "session"))).kind).toBe("forgotten");
+    expect((await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
+    expect((await failure(hosts.storePairing(host.id, pairing()))).kind).toBe("forgotten");
     expect(secrets.values.size).toBe(0);
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
@@ -330,7 +344,7 @@ describe("forgetting a Host", () => {
     await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
 
     const release = secrets.faults.hold("set");
-    const storing = hosts.storeToken(host.id, token(TOKEN_A, HOST_A));
+    const storing = keep(hosts, host.id, token(TOKEN_A, HOST_A));
     const forgetting = hosts.forget(host.id);
     release();
     await storing;
@@ -361,7 +375,7 @@ describe("two registries over the same storage (two tabs)", () => {
     await tabA.forget(host.id);
     // Tab B still shows the Host; what it asks for next starts from storage.
     expect(tabB.snapshot().hosts).toHaveLength(1);
-    expect((await failure(tabB.storeToken(host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
+    expect((await failure(keep(tabB, host.id, token(TOKEN_B, HOST_A)))).kind).toBe("forgotten");
     expect((await failure(tabB.rename(host.id, "Back"))).kind).toBe("forgotten");
     expect(await failure(tabB.token(host.id))).toMatchObject({ kind: "forgotten" });
 
@@ -378,7 +392,7 @@ describe("two registries over the same storage (two tabs)", () => {
 
     const release = secrets.faults.hold("delete");
     const forgetting = tabA.forget(host.id); // Waits on its first secret removal...
-    const storing = tabB.storeToken(host.id, token(TOKEN_B, HOST_A)); // ...and this on the lock.
+    const storing = keep(tabB, host.id, token(TOKEN_B, HOST_A)); // ...and this on the lock.
     release();
     await forgetting;
 
@@ -498,7 +512,7 @@ describe("storage that fails", () => {
     await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
     secrets.faults.fail("set");
 
-    const error = await failure(hosts.storeToken(host.id, token(TOKEN_A, HOST_A)));
+    const error = await failure(keep(hosts, host.id, token(TOKEN_A, HOST_A)));
     expect(error).toMatchObject({ kind: "storage", outcome: "unchanged" });
     expect(hosts.snapshot().hosts[0]?.token.state).toBe("none");
     expect(everythingPrinted(hosts)).not.toContain(TOKEN_A);
@@ -510,7 +524,7 @@ describe("storage that fails", () => {
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
     records.faults.fail("set");
 
-    const error = await failure(hosts.storeToken(host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
+    const error = await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
     expect(error.outcome).toBe("unchanged");
     expect((await hosts.token(host.id))?.reveal()).toBe(TOKEN_A);
     expect(hosts.snapshot().hosts[0]?.token.deviceId).toBe("device-of-aaaa");
@@ -526,7 +540,7 @@ describe("storage that fails", () => {
     records.faults.fail("set");
     secrets.faults.fail("delete");
 
-    const error = await failure(hosts.storeToken(host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
+    const error = await failure(keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2")));
     expect(error.outcome).toBe("unchanged");
     expect(error.message).toMatch(/new secret could not be removed.*never used.*next load removes it/);
     expect(tokenNames(host.id)).toHaveLength(2); // The new one is left, named by nothing.
@@ -541,7 +555,7 @@ describe("storage that fails", () => {
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
     records.faults.fail("set", 1, { done: true, outcome: "unknown" });
 
-    const stored = await hosts.storeToken(host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
+    const stored = await keep(hosts, host.id, token(TOKEN_B, HOST_A, "session", "device-2"));
     expect(stored.token.deviceId).toBe("device-2");
     const after = await reloaded(host.id);
     expect([after.token, after.host?.token.deviceId]).toEqual([TOKEN_B, "device-2"]);
@@ -591,7 +605,7 @@ describe("storage that fails", () => {
   it("says a forget is partial when its token went and its pairing key stayed", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storePairing(host.id, { deviceKey: new DeviceKey(KEY), requestId: "r1" }, "session");
+    await hosts.storePairing(host.id, pairing());
     secrets.faults.fail("delete", 1, { skip: 1 }); // The token's removal passes; the key's fails.
 
     const error = await failure(hosts.forget(host.id));
@@ -616,10 +630,39 @@ describe("storage that fails", () => {
     expect(reloaded.snapshot().hosts).toEqual([]);
   });
 
+  it("keeps a token only for the address and pinned key it was asked for over, as the record has them now", async () => {
+    const hosts = await loaded();
+    const host = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
+    await hosts.confirmIdentity(host.id, { hostId: HOST_A, fingerprint: "F" });
+    await hosts.setTransportTrust(host.id, { kind: "pinned", spki: "k".repeat(43) });
+    const given = { ...token(TOKEN_A, HOST_A), address: "https://192.168.1.20:8091", pin: "k".repeat(43) };
+
+    for (const elsewhere of [
+      { address: "https://192.168.1.30:8091" },
+      { pin: "o".repeat(43) },
+      { pin: null },
+    ]) {
+      expect((await failure(hosts.storeToken(host.id, { ...given, ...elsewhere }))).kind).toBe("target_changed");
+    }
+    expect(secrets.values.size).toBe(0);
+    expect((await hosts.storeToken(host.id, given)).token.state).toBe("held");
+  });
+
+  it("keeps a pairing with what its request was made to, how its token is to be kept, and when it ends", async () => {
+    const hosts = await loaded();
+    const host = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
+    await hosts.storePairing(host.id, { ...pairing("r9", "remembered"), pin: "k".repeat(43), expiresAt: 1_234 });
+
+    const kept = await (await loaded()).pairing(host.id);
+    expect(kept).toMatchObject({ requestId: "r9", hostId: HOST_A, pin: "k".repeat(43), persistence: "remembered", expiresAt: 1_234 });
+    expect(kept?.deviceKey.reveal()).toBe(KEY);
+    expect([...secrets.values.values()][0]?.persistence).toBe("remembered");
+  });
+
   it("clears only the token that was refused, never one stored since", async () => {
     const hosts = await loaded();
     const host = await paired(hosts, "http://127.0.0.1:8091", HOST_A, TOKEN_A);
-    await hosts.storeToken(host.id, token(TOKEN_B, HOST_A));
+    await keep(hosts, host.id, token(TOKEN_B, HOST_A));
 
     const kept = await hosts.clearToken(host.id, new DeviceToken(TOKEN_A));
     expect(kept.token.state).toBe("held");

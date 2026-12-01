@@ -315,6 +315,130 @@ describe("waiting", () => {
   });
 });
 
+describe("what a request was made to", () => {
+  it("binds its token: the record changed to another Host meanwhile never gets it, nor is it sent there", async () => {
+    const OTHER = "https://192.168.1.30:8091";
+    const other = new FakeHost("b".repeat(32));
+    other.certificate = { key: "o".repeat(43), trusted: false, own: true };
+    network.hosts.set(OTHER, other);
+    const service = pairing();
+    await waitingFor(service);
+    const entryId = registry.snapshot().hosts[0]!.id;
+
+    // While it waits, the same saved Host is pointed at B, B's key trusted and B confirmed.
+    await registry.changeAddress(entryId, OTHER);
+    await registry.setTransportTrust(entryId, { kind: "pinned", spki: "o".repeat(43) });
+    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    host.approve(host.lastRequest, TOKEN); // A approves.
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "target_changed", entryId });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+    const supervisor = new ConnectionSupervisor({ registry, transport: network, clock, activity });
+    await registry.select(entryId);
+    supervisor.start();
+    await clock.advance(60_000);
+    supervisor.stop();
+    expect(network.authenticated(OTHER)).toEqual([]);
+    expect(network.received.filter((request) => request.token === TOKEN)).toEqual([]);
+  });
+
+  it("binds its token to the Host identity too: another one confirmed at the address never gets it", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const entryId = registry.snapshot().hosts[0]!.id;
+    await registry.confirmIdentity(entryId, { hostId: "b".repeat(32), fingerprint: "FB" });
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "target_changed" });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+  });
+
+  it("keeps the user's choice to be remembered across a restart", async () => {
+    const service = pairing();
+    await waitingFor(service, invited(HTTPS, { persistence: "remembered" }));
+    service.stopWaiting();
+
+    const restarted = pairing();
+    await restarted.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(restarted)).toMatchObject({ step: "saved", persistence: "remembered" });
+    expect([...secrets.values.values()].find((kept) => kept.value.includes(TOKEN))?.persistence).toBe("remembered");
+  });
+
+  it("keeps its expiry across a restart, and ends there when it passes", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    await clock.advance(11 * 60_000);
+
+    const restarted = pairing();
+    await restarted.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(restarted).step).toBe("expired");
+  });
+});
+
+describe("polling", () => {
+  it("never overlaps: back in the foreground during a poll whose answer is late, no second one is sent", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    host.approve(host.lastRequest, TOKEN);
+    const release = network.delay(path); // The Host gives the token now; it arrives late.
+    await clock.advance(2_000);
+    const polls = network.count(path);
+
+    activity.set(false);
+    activity.set(true);
+    await settle();
+    expect(network.count(path)).toBe(polls);
+
+    release();
+    await settle();
+    expect(step(service).step).toBe("saved");
+    expect((await registry.token(registry.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
+  });
+
+  it("keeps a token a poll under way brings, though waiting was stopped meanwhile", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const path = `/v1/pairing/requests/${host.lastRequest}`;
+    host.approve(host.lastRequest, TOKEN);
+    const release = network.delay(path);
+    await clock.advance(2_000);
+    service.stopWaiting();
+    expect(step(service).step).toBe("stopped");
+
+    release();
+    await settle();
+    expect(step(service).step).toBe("saved");
+  });
+});
+
+describe("a build without a Host transport", () => {
+  it("says so, and sends nothing", async () => {
+    const service = new PairingService({
+      registry,
+      transport: null,
+      clock,
+      activity,
+      newKey: () => "k".repeat(43),
+      sha256: async () => "0".repeat(64),
+    });
+    await service.begin(invited());
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "unsupported" });
+    expect(network.received).toEqual([]);
+  });
+});
+
 describe("the token, given once", () => {
   it("not kept by the secret store is held in memory, and kept on the next try without asking again", async () => {
     const service = pairing();

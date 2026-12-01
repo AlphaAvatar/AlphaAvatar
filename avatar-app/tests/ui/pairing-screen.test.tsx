@@ -58,6 +58,38 @@ describe("the pairing screens", () => {
     });
   });
 
+  it("check each new invitation the same screen is given, once its last flow is left", async () => {
+    const given = actions();
+    const NEXT = INVITATION.replace("ABCD-EFGH", "WXYZ-2345");
+    const screenWith = (step: PairingStep, invitation: string) => (
+      <PairingScreen step={step} actions={given} invitation={invitation} web={false} deviceName="Phone" now={() => 0} avatar={null} onDone={() => undefined} />
+    );
+    const shown = await render(screenWith({ step: "idle" }, INVITATION));
+    expect(given.begin).toHaveBeenCalledTimes(1);
+
+    // A new code while waiting on the first: not acted on until that wait ends.
+    const waiting: PairingStep = {
+      step: "waiting",
+      interrupted: false,
+      request: { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage"], deviceName: "Phone", resumable: true },
+    };
+    await shown.rerender(screenWith(waiting, NEXT));
+    expect(given.begin).toHaveBeenCalledTimes(1);
+    await shown.rerender(screenWith({ step: "idle" }, NEXT));
+    expect(given.begin).toHaveBeenCalledTimes(2);
+    expect(given.begin).toHaveBeenLastCalledWith(expect.objectContaining({ code: "WXYZ-2345" }));
+
+    // The same link again is not acted on twice.
+    await shown.rerender(screenWith({ step: "idle" }, NEXT));
+    expect(given.begin).toHaveBeenCalledTimes(2);
+  });
+
+  it("check a new invitation at once from a step that holds nothing, such as an expired one", async () => {
+    const given = actions();
+    await show({ step: "invitation_expired", target: TARGET }, given, { invitation: INVITATION });
+    expect(given.begin).toHaveBeenCalledTimes(1);
+  });
+
   it("say so for a link that is no invitation, and send nothing", async () => {
     const given = await show({ step: "idle" }, actions(), { invitation: "alphaavatar://pair?v=1&url=nope" });
     expect(screen.getByText("This is not a connection invitation")).toBeTruthy();

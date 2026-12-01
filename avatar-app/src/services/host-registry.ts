@@ -116,8 +116,12 @@ const tokenSecretSchema = z.object({
 const pairingSecretSchema = z.object({
   version: z.literal(1),
   deviceKey: z.string().min(1),
-  requestId: z.string().nullable(),
+  requestId: z.string().min(1),
   address: z.string(),
+  hostId: z.string().min(1),
+  pin: z.string().min(1).nullable(),
+  persistence: z.enum(["session", "remembered"]),
+  expiresAt: z.number().nullable(),
 });
 
 /** Whether a secret is in the secret store, and how; `unknown` when it could not be read. */
@@ -186,6 +190,8 @@ export interface RegistrySnapshot {
  * - `exists`: another saved Host has that address.
  * - `invalid`: a name or address that cannot be used.
  * - `identity_unconfirmed`: a token needs the Host identity confirmed at the current address.
+ * - `target_changed`: the Host's address or pinned certificate key is no longer the one a token
+ *   was asked for over (the record changed meanwhile): the token is not kept.
  * - `storage`: storage failed, or (`unavailable`) this context cannot keep saved Hosts safely;
  *   `outcome` says what was left.
  */
@@ -196,6 +202,7 @@ export type HostRegistryFailure =
   | "exists"
   | "invalid"
   | "identity_unconfirmed"
+  | "target_changed"
   | "storage";
 
 export class HostRegistryError extends Error {
@@ -228,14 +235,28 @@ export interface TokenInput {
   readonly scopes: readonly Scope[];
   /** The Host identity the token was given by; it must be the one confirmed at the address. */
   readonly hostId: string;
+  /** The address the token was asked for at, and the certificate key that connection was
+   * pinned to (null: none). The record must still have both, or the token is not kept. */
+  readonly address: string;
+  readonly pin: string | null;
   /** `session` unless the user chose to be remembered; where the platform keeps only one
    * way (the iOS Keychain), that one. */
   readonly persistence: SecretPersistence;
 }
 
+/**
+ * A pairing request this device made and waits for, kept so that a restart can wait again: its
+ * key and ID, and what it was made to (the Host identity and the certificate key its connection
+ * was pinned to, at the address the record had), with how its token is to be kept.
+ */
 export interface PairingSecret {
   readonly deviceKey: DeviceKey;
-  readonly requestId: string | null;
+  readonly requestId: string;
+  readonly hostId: string;
+  readonly pin: string | null;
+  readonly persistence: SecretPersistence;
+  /** When the request ends, as an instant (ms); null if not known. */
+  readonly expiresAt: number | null;
 }
 
 function failureOf(error: unknown, fallback: StorageFailure): StorageFailure {
@@ -903,6 +924,14 @@ export class HostRegistry {
   storeToken(id: string, input: TokenInput): Promise<HostEntry> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
+      // Checked here, under the storage lock, against the record as storage holds it now.
+      const pinned = record.transport?.kind === "pinned" ? record.transport.spki : null;
+      if (record.address !== input.address || pinned !== input.pin) {
+        throw new HostRegistryError(
+          "target_changed",
+          "The Host's address or certificate key changed since this token was asked for: it is not kept",
+        );
+      }
       if (identityState(record) !== "confirmed" || record.identity?.hostId !== input.hostId) {
         throw new HostRegistryError(
           "identity_unconfirmed",
@@ -1015,11 +1044,12 @@ export class HostRegistry {
     });
   }
 
-  /** Keep the key a pairing in progress was made with, for the Host's current address. */
-  storePairing(id: string, pairing: PairingSecret, persistence: SecretPersistence): Promise<void> {
+  /** Keep the pairing in progress for the Host's current address, kept the way its token is
+   * to be (`pairing.persistence`). */
+  storePairing(id: string, pairing: PairingSecret): Promise<void> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
-      const kept = this.#kept(persistence);
+      const kept = this.#kept(pairing.persistence);
       const generation = this.#newId();
       const name = pairingName(id, generation);
       const payload = {
@@ -1027,6 +1057,10 @@ export class HostRegistry {
         deviceKey: pairing.deviceKey.reveal(),
         requestId: pairing.requestId,
         address: record.address,
+        hostId: pairing.hostId,
+        pin: pairing.pin,
+        persistence: pairing.persistence,
+        expiresAt: pairing.expiresAt,
       };
       try {
         await this.#secrets.set(name, JSON.stringify(payload), kept);
@@ -1066,10 +1100,8 @@ export class HostRegistry {
       try {
         const checked = pairingSecretSchema.safeParse(JSON.parse(text));
         if (!checked.success || checked.data.address !== record.address) return null;
-        return {
-          deviceKey: new DeviceKey(checked.data.deviceKey),
-          requestId: checked.data.requestId,
-        };
+        const { deviceKey, requestId, hostId, pin, persistence, expiresAt } = checked.data;
+        return { deviceKey: new DeviceKey(deviceKey), requestId, hostId, pin, persistence, expiresAt };
       } catch {
         return null;
       }

@@ -69,8 +69,9 @@ See [Avatar workspace](layouts/avatar-workspace.md) and
 ### Or install the Linux package, then choose capabilities
 
 On Linux x86_64, CI builds a small base package per release, and on `main` and `dev/**` for
-each push that changes what goes into it: its own Python with the CLI, `config init|check` and
-`alphaavatar setup`. Setup
+each push that changes what goes into it: its own Python with the CLI, `config init|check`,
+`alphaavatar setup`, and the Host management service (`host start`, `host pair`), so that a Host
+runs and a device pairs before any setup. Setup
 installs exactly what a bundle needs, from a catalog in the package with each artifact's
 version and SHA-256, checks it, then enables it. Neither needs Python, Node or a compiler:
 

@@ -111,8 +111,11 @@ for an address entered by hand, a key the user compares with the computer's scre
 than the invitation's; or the request refused or not approved. It then asks once for `manage`,
 shows the fingerprint to compare on both screens, and waits while the App is open. Stopping the
 wait stops it on this device only: the request stays on the Host until it expires or is decided.
-The token, given once, goes to the secret store; if that fails, saving is tried again while it is
-still in memory. The Host is then chosen and supervised.
+The token, given once, goes to the secret store, and only for the Host the request was made to:
+if the saved Host's address, identity or certificate key changed meanwhile, it is not kept. If
+the store fails, saving is tried again while the token is still in memory. The Host is then chosen
+and supervised. A request waited for keeps, across a restart, what it was made to and whether its
+token is to be remembered.
 
 On iOS, a certificate the system trusts is checked as usual (chain and host name); one it does
 not is trusted only by its public key (SPKI) as the invitation names it or the user confirmed it.

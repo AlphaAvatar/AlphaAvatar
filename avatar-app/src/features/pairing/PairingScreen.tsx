@@ -37,6 +37,9 @@ export interface PairingScreenProps {
 }
 
 const MANAGE = "Manage this Host";
+
+/** Steps with a request or a token in hand, which a new invitation does not interrupt. */
+const BUSY = new Set<PairingStep["step"]>(["requesting", "waiting", "saving", "save_failed"]);
 const MANAGE_NOTE = "May change configuration, credentials and Avatar state. Does not approve other devices or join media sessions.";
 
 function hostOf(address: string): string {
@@ -131,7 +134,8 @@ function Entry({
 }
 
 export function PairingScreen({ step, actions, invitation, web, deviceName, now, avatar, onDone }: PairingScreenProps) {
-  const opened = useRef(false);
+  // The invitation link last acted on: a new one (another code, a new key) is acted on too.
+  const handled = useRef<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [, tick] = useState(0);
@@ -148,11 +152,13 @@ export function PairingScreen({ step, actions, invitation, web, deviceName, now,
     }
   }, [invitation]);
   useEffect(() => {
-    if (opened.current || given?.read == null || step.step !== "idle") return;
-    opened.current = true;
+    if (invitation === undefined || given?.read == null || handled.current === invitation) return;
+    // Not while a request or a token is in hand: once that ends, the new one is acted on.
+    if (BUSY.has(step.step)) return;
+    handled.current = invitation;
     const { url, code, ...expected } = given.read;
     void actions.begin({ address: url, code, expected, deviceName, persistence: "session" });
-  }, [actions, deviceName, given, step.step]);
+  }, [actions, deviceName, given, invitation, step.step]);
 
   // The countdown while waiting.
   useEffect(() => {
@@ -210,7 +216,17 @@ export function PairingScreen({ step, actions, invitation, web, deviceName, now,
     case "unreachable":
       return (
         <Screen>
-          <Heading eyebrow="Connection" title={`Cannot reach ${hostOf(step.target.address)}`} lead={step.reason === "timeout" ? "No answer came in time." : "Nothing answered at this address."} />
+          <Heading
+            eyebrow="Connection"
+            title={step.reason === "unsupported" ? "This App cannot reach Hosts" : `Cannot reach ${hostOf(step.target.address)}`}
+            lead={
+              step.reason === "unsupported"
+                ? "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent."
+                : step.reason === "timeout"
+                  ? "No answer came in time."
+                  : "Nothing answered at this address."
+            }
+          />
           <Fact
             label="Address not reachable"
             value={web ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content)" : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar"}
@@ -406,6 +422,21 @@ export function PairingScreen({ step, actions, invitation, web, deviceName, now,
         </Screen>
       );
     }
+
+    case "target_changed":
+      return (
+        <Screen>
+          <Heading
+            eyebrow="Pairing"
+            title="The saved Host changed while waiting"
+            lead="Its address, identity or certificate key is no longer the one this request was made to, so the token was not kept for it."
+          />
+          <Fact label="On the Host that approved" value="This device may be listed as paired" note="Revoke it there if it should not be: alphaavatar host devices --revoke." />
+          <Actions>
+            <Button primary title="Pair again" onPress={again} />
+          </Actions>
+        </Screen>
+      );
 
     case "saving":
       return (

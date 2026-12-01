@@ -88,7 +88,12 @@ export type PairingStep =
   | { readonly step: "idle" }
   | { readonly step: "checking"; readonly target: PairingTarget }
   | { readonly step: "invitation_expired"; readonly target: PairingTarget }
-  | { readonly step: "unreachable"; readonly reason: "network" | "timeout"; readonly target: PairingTarget }
+  | {
+      readonly step: "unreachable";
+      /** `unsupported`: this build of the App has no Host transport (iOS without its module). */
+      readonly reason: "network" | "timeout" | "unsupported";
+      readonly target: PairingTarget;
+    }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
   | {
       readonly step: "untrusted";
@@ -125,6 +130,9 @@ export type PairingStep =
   | { readonly step: "stopped"; readonly request: PendingRequest }
   | { readonly step: "rejected" | "expired" | "invalidated" | "token_lost"; readonly entryId: string }
   | { readonly step: "saving"; readonly entryId: string }
+  /** The saved Host was changed (another address, Host or key) while its request waited: the
+   * token given for the old one is not kept for it. */
+  | { readonly step: "target_changed"; readonly entryId: string }
   | {
       readonly step: "saved";
       readonly entryId: string;
@@ -168,6 +176,28 @@ function nameOf(address: string): string {
   return (host || "Host").slice(0, 64);
 }
 
+/** What a request was made to: its token is kept only for a record that still has all three. */
+interface Binding {
+  readonly address: string;
+  readonly hostId: string;
+  readonly pin: string | null;
+}
+
+/** A request waited for: its own controller and timer, ended only when the pairing is left. */
+interface Waiting {
+  readonly request: PendingRequest;
+  readonly key: DeviceKey;
+  readonly client: HostClient;
+  readonly binding: Binding;
+  readonly persistence: SecretPersistence;
+  readonly controller: AbortController;
+  failures: number;
+  polling: boolean;
+  stopped: boolean;
+  timer: unknown;
+  unsubscribe: () => void;
+}
+
 /** What a pairing knows of the Host it is with: kept between steps. */
 interface Found {
   readonly target: PairingTarget;
@@ -195,10 +225,16 @@ export class PairingService {
   #controller: AbortController | null = null;
   #timer: unknown = null;
   #found: Found | null = null;
-  #pending: { request: PendingRequest; key: DeviceKey; client: HostClient; failures: number } | null = null;
+  #pending: Waiting | null = null;
   // A token given and not yet kept: held only in memory, for another try at keeping it.
-  #given: { token: DeviceToken; deviceId: string; entryId: string } | null = null;
-  #unsubscribe: (() => void) | null = null;
+  #given: {
+    readonly token: DeviceToken;
+    readonly deviceId: string;
+    readonly entryId: string;
+    readonly scopes: readonly Scope[];
+    readonly binding: Binding;
+    readonly persistence: SecretPersistence;
+  } | null = null;
 
   constructor(options: PairingServiceOptions) {
     this.#registry = options.registry;
@@ -236,8 +272,6 @@ export class PairingService {
     this.#controller = null;
     if (this.#timer !== null) this.#clock.clearTimeout(this.#timer);
     this.#timer = null;
-    this.#unsubscribe?.();
-    this.#unsubscribe = null;
   }
 
   /** Begin a generation: what it starts is its own. */
@@ -258,8 +292,14 @@ export class PairingService {
   async #check(target: PairingTarget, pin: string | null): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#found = null;
+    // A new pairing leaves a request waited for: it stays kept, to be waited for again.
+    if (this.#pending !== null) this.#forget(this.#pending);
     if (target.expected !== null && this.#clock.now() >= target.expected.expiresAt) {
       this.#show({ step: "invitation_expired", target });
+      return;
+    }
+    if (this.#transport === null) {
+      this.#show({ step: "unreachable", reason: "unsupported", target });
       return;
     }
     this.#show({ step: "checking", target });
@@ -391,10 +431,24 @@ export class PairingService {
     }
     if (!fresh()) return;
 
-    // Kept so that a restart can wait for it again; without it, this run still can.
+    // What it was made to, kept with it (and how its token is to be kept), so that a restart
+    // can wait for it again; without it, this run still can.
+    const binding: Binding = {
+      address: entry.address,
+      hostId: found.probe.identity.host_id,
+      pin: found.transport.state === "pinned" ? found.pin : null,
+    };
+    const expiresAt = Date.parse(made.expires_at);
     let resumable = true;
     try {
-      await this.#registry.storePairing(entry.id, { deviceKey: key, requestId: made.id }, target.persistence);
+      await this.#registry.storePairing(entry.id, {
+        deviceKey: key,
+        requestId: made.id,
+        hostId: binding.hostId,
+        pin: binding.pin,
+        persistence: target.persistence,
+        expiresAt: Number.isNaN(expiresAt) ? null : expiresAt,
+      });
     } catch {
       resumable = false;
     }
@@ -403,170 +457,215 @@ export class PairingService {
       entryId: entry.id,
       requestId: made.id,
       fingerprint: await fingerprintOf(this.#sha256, key.reveal()),
-      expiresAt: Date.parse(made.expires_at),
+      expiresAt: Number.isNaN(expiresAt) ? null : expiresAt,
       scopes: made.scopes,
       deviceName: target.deviceName,
       resumable,
     };
     if (!fresh()) return;
-    this.#pending = { request, key, client, failures: 0 };
-    this.#wait();
+    this.#wait(this.#waiting(request, key, binding, target.persistence));
   }
 
   // Waiting
 
+  /** Stop waiting for `waiting` for good: its timer cleared, a poll under way ended. */
+  #forget(waiting: Waiting): void {
+    if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+    waiting.timer = null;
+    waiting.controller.abort();
+    waiting.unsubscribe();
+    if (this.#pending === waiting) this.#pending = null;
+  }
+
   /** Ends the wait as the Host decided it, or as it expired: what is kept for it goes. */
-  async #ended(step: "rejected" | "expired" | "invalidated" | "token_lost", entryId: string): Promise<void> {
-    this.#end();
-    this.#pending = null;
-    this.#show({ step, entryId });
-    await this.#registry.clearPairing(entryId).catch(() => undefined);
+  async #ended(waiting: Waiting, step: "rejected" | "expired" | "invalidated" | "token_lost"): Promise<void> {
+    this.#forget(waiting);
+    this.#show({ step, entryId: waiting.request.entryId });
+    await this.#registry.clearPairing(waiting.request.entryId).catch(() => undefined);
   }
 
   async #keep(): Promise<void> {
     const given = this.#given;
     if (given === null) return;
     const { fresh } = this.#begin();
-    const found = this.#registry.snapshot().hosts.find((host) => host.id === given.entryId);
-    this.#show({ step: "saving", entryId: given.entryId });
-    const scopes = this.#pending?.request.scopes ?? PAIRING_SCOPES;
-    const persistence = this.#found?.target.persistence ?? "session";
+    const { entryId, binding } = given;
+    this.#show({ step: "saving", entryId });
     try {
-      const saved = await this.#registry.storeToken(given.entryId, {
+      // The registry checks, under its lock, that the record is still what the request was made
+      // to: the same address, Host identity and pinned key.
+      const saved = await this.#registry.storeToken(entryId, {
         token: given.token,
         deviceId: given.deviceId,
-        scopes,
-        hostId: found?.identity.hostId ?? "",
-        persistence,
+        scopes: given.scopes,
+        hostId: binding.hostId,
+        address: binding.address,
+        pin: binding.pin,
+        persistence: given.persistence,
       });
       if (!fresh()) return;
       this.#given = null;
-      this.#pending = null;
-      await this.#registry.clearPairing(given.entryId).catch(() => undefined);
-      await this.#registry.select(given.entryId).catch(() => undefined);
+      await this.#registry.clearPairing(entryId).catch(() => undefined);
+      await this.#registry.select(entryId).catch(() => undefined);
       if (fresh()) {
-        this.#show({ step: "saved", entryId: given.entryId, scopes: saved.token.scopes, persistence: saved.token.persistence });
+        this.#show({ step: "saved", entryId, scopes: saved.token.scopes, persistence: saved.token.persistence });
       }
     } catch (error) {
       if (!fresh()) return;
       const failed = error instanceof HostRegistryError ? error : null;
-      this.#show({
-        step: "save_failed",
-        entryId: given.entryId,
-        storage: failed?.storage ?? null,
-        outcome: failed?.outcome ?? null,
-      });
+      if (failed !== null && ["target_changed", "identity_unconfirmed", "not_found", "forgotten"].includes(failed.kind)) {
+        // Not this record's any more: the token is dropped, never kept for another Host.
+        this.#given = null;
+        this.#show({ step: "target_changed", entryId });
+        await this.#registry.clearPairing(entryId).catch(() => undefined);
+        return;
+      }
+      this.#show({ step: "save_failed", entryId, storage: failed?.storage ?? null, outcome: failed?.outcome ?? null });
     }
   }
 
-  async #poll(generation: number, signal: AbortSignal): Promise<void> {
-    const pending = this.#pending;
-    const fresh = () => generation === this.#generation;
-    if (pending === null) return;
-    const { request } = pending;
-    if (request.expiresAt !== null && this.#clock.now() >= request.expiresAt) {
-      await this.#ended("expired", request.entryId);
-      return;
-    }
-
-    let progress: PairingProgress;
-    try {
-      progress = await pending.client.pollPairing(request.requestId, pending.key, { signal });
-    } catch (error) {
-      if (!fresh()) return;
-      const kind = error instanceof HostError ? error.kind : "unreachable";
-      if (kind === "not_found") {
-        // The Host no longer has it: restarted, or the request long gone.
-        await this.#ended("invalidated", request.entryId);
-        return;
-      }
-      // A read: asked again, less often while the Host does not answer.
-      pending.failures += 1;
-      this.#show({ step: "waiting", request, interrupted: true });
-      this.#later(Math.min(POLL_MAX_MS, POLL_MS * 2 ** pending.failures));
-      return;
-    }
-    if (!fresh()) return;
-    pending.failures = 0;
-
-    if (progress.state === "pending") {
-      this.#show({ step: "waiting", request, interrupted: false });
-      this.#later(POLL_MS);
-      return;
-    }
-    if (progress.state === "approved") {
-      if (progress.token === null || progress.deviceId === null) {
-        // Given once already (to a run of the App that did not keep it): pair again.
-        await this.#ended("token_lost", request.entryId);
-        return;
-      }
-      this.#end();
-      this.#given = { token: progress.token, deviceId: progress.deviceId, entryId: request.entryId };
-      await this.#keep();
-      return;
-    }
-    await this.#ended(progress.state, request.entryId);
-  }
-
-  #later(ms: number): void {
-    const generation = this.#generation;
-    const signal = this.#controller?.signal;
-    if (signal === undefined) return;
-    this.#timer = this.#clock.setTimeout(() => {
-      this.#timer = null;
-      if (generation === this.#generation && this.#activity.active()) void this.#poll(generation, signal);
+  #later(waiting: Waiting, ms: number): void {
+    if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+    waiting.timer = this.#clock.setTimeout(() => {
+      waiting.timer = null;
+      if (this.#activity.active()) void this.#poll(waiting);
     }, ms);
   }
 
-  #wait(): void {
-    const pending = this.#pending;
-    if (pending === null) return;
-    const { generation, signal } = this.#begin();
-    this.#show({ step: "waiting", request: pending.request, interrupted: false });
-    // Polled only while the App is in use; at once when it is again.
-    this.#unsubscribe = this.#activity.subscribe((active) => {
-      if (!active || generation !== this.#generation) return;
-      if (this.#timer !== null) this.#clock.clearTimeout(this.#timer);
-      this.#timer = null;
-      void this.#poll(generation, signal);
-    });
-    if (this.#activity.active()) void this.#poll(generation, signal);
+  /** One poll at a time: one under way is never followed by another until it ends. A token is
+   * given only once: a second poll alongside it would find it gone. */
+  async #poll(waiting: Waiting): Promise<void> {
+    if (waiting.polling || waiting.stopped || this.#pending !== waiting) return;
+    const { request } = waiting;
+    if (request.expiresAt !== null && this.#clock.now() >= request.expiresAt) {
+      await this.#ended(waiting, "expired");
+      return;
+    }
+
+    waiting.polling = true;
+    let progress: PairingProgress;
+    try {
+      progress = await waiting.client.pollPairing(request.requestId, waiting.key, { signal: waiting.controller.signal });
+    } catch (error) {
+      waiting.polling = false;
+      if (this.#pending !== waiting) return;
+      if (error instanceof HostError && error.kind === "not_found") {
+        // The Host no longer has it: restarted, or the request long gone.
+        await this.#ended(waiting, "invalidated");
+        return;
+      }
+      // A read: asked again, less often while the Host does not answer.
+      waiting.failures += 1;
+      if (waiting.stopped) return;
+      this.#show({ step: "waiting", request, interrupted: true });
+      this.#later(waiting, Math.min(POLL_MAX_MS, POLL_MS * 2 ** waiting.failures));
+      return;
+    }
+    waiting.polling = false;
+    if (this.#pending !== waiting) return;
+    waiting.failures = 0;
+
+    if (progress.state === "approved") {
+      if (progress.token === null || progress.deviceId === null) {
+        // Given once already (to a run of the App that did not keep it): pair again.
+        await this.#ended(waiting, "token_lost");
+        return;
+      }
+      // Kept even when waiting was stopped meanwhile: the Host's user approved, and the token
+      // will not be given again.
+      this.#forget(waiting);
+      this.#given = {
+        token: progress.token,
+        deviceId: progress.deviceId,
+        entryId: request.entryId,
+        scopes: request.scopes,
+        binding: waiting.binding,
+        persistence: waiting.persistence,
+      };
+      await this.#keep();
+      return;
+    }
+    if (progress.state !== "pending") {
+      await this.#ended(waiting, progress.state);
+      return;
+    }
+    if (waiting.stopped) return;
+    this.#show({ step: "waiting", request, interrupted: false });
+    this.#later(waiting, POLL_MS);
   }
 
-  /** Stop waiting here: the request stays on the Host until it expires or is decided, and
-   * what is kept for it lets the App wait again. */
+  /** Wait for `waiting`: polled while the App is in use, at once when it is again. */
+  #wait(waiting: Waiting): void {
+    if (this.#pending !== null && this.#pending !== waiting) this.#forget(this.#pending);
+    this.#pending = waiting;
+    waiting.stopped = false;
+    this.#show({ step: "waiting", request: waiting.request, interrupted: false });
+    if (this.#activity.active()) void this.#poll(waiting);
+  }
+
+  #waiting(
+    request: PendingRequest,
+    key: DeviceKey,
+    binding: Binding,
+    persistence: SecretPersistence,
+  ): Waiting {
+    const waiting: Waiting = {
+      request,
+      key,
+      client: this.#client(binding.address, binding.pin),
+      binding,
+      persistence,
+      controller: new AbortController(),
+      failures: 0,
+      polling: false,
+      stopped: false,
+      timer: null,
+      unsubscribe: () => undefined,
+    };
+    waiting.unsubscribe = this.#activity.subscribe((active) => {
+      if (!active || this.#pending !== waiting || waiting.stopped) return;
+      if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+      waiting.timer = null;
+      void this.#poll(waiting);
+    });
+    return waiting;
+  }
+
+  /** Stop waiting here: the request stays on the Host until it expires or is decided, and what
+   * is kept for it lets the App wait again. A poll already under way still ends, and a token it
+   * brings is kept: it is not given twice. */
   stopWaiting(): void {
-    if (this.#step.step !== "waiting" || this.#pending === null) return;
-    this.#end();
-    this.#show({ step: "stopped", request: this.#pending.request });
+    const waiting = this.#pending;
+    if (this.#step.step !== "waiting" || waiting === null) return;
+    waiting.stopped = true;
+    if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+    waiting.timer = null;
+    this.#show({ step: "stopped", request: waiting.request });
   }
 
   /** Wait again: for the request stopped, or for one kept for `entryId` (after a restart). */
   async resume(entryId?: string): Promise<void> {
-    if (entryId === undefined || this.#pending?.request.entryId === entryId) {
-      this.#wait();
+    const current = this.#pending;
+    if (current !== null && (entryId === undefined || current.request.entryId === entryId)) {
+      this.#wait(current);
       return;
     }
+    if (entryId === undefined) return;
     const { fresh } = this.#begin();
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     const kept = entry === undefined ? null : await this.#registry.pairing(entryId).catch(() => null);
-    if (!fresh() || entry === undefined || kept === null || kept.requestId === null) return;
-    const pin = entry.transport?.kind === "pinned" ? entry.transport.spki : null;
-    this.#pending = {
-      request: {
-        entryId,
-        requestId: kept.requestId,
-        fingerprint: await fingerprintOf(this.#sha256, kept.deviceKey.reveal()),
-        expiresAt: null,
-        scopes: PAIRING_SCOPES,
-        deviceName: "",
-        resumable: true,
-      },
-      key: kept.deviceKey,
-      client: this.#client(entry.address, pin),
-      failures: 0,
+    if (!fresh() || entry === undefined || kept === null || this.#transport === null) return;
+    const request: PendingRequest = {
+      entryId,
+      requestId: kept.requestId,
+      fingerprint: await fingerprintOf(this.#sha256, kept.deviceKey.reveal()),
+      expiresAt: kept.expiresAt,
+      scopes: PAIRING_SCOPES,
+      deviceName: "",
+      resumable: true,
     };
-    if (fresh()) this.#wait();
+    if (!fresh()) return;
+    const binding = { address: entry.address, hostId: kept.hostId, pin: kept.pin };
+    this.#wait(this.#waiting(request, kept.deviceKey, binding, kept.persistence));
   }
 
   /** Try keeping the token again, after `save_failed`: it is still held in memory. */
@@ -578,13 +677,12 @@ export class PairingService {
    * gets another); a request kept for waiting is forgotten here, and stays on the Host until it
    * ends. Nothing on the Host changes. */
   async cancel(): Promise<void> {
-    const entryId = this.#pending?.request.entryId ?? this.#given?.entryId ?? null;
-    const waiting = this.#pending !== null;
+    const waiting = this.#pending;
+    if (waiting !== null) this.#forget(waiting);
     this.#end();
     this.#found = null;
-    this.#pending = null;
     this.#given = null;
     this.#show({ step: "idle" });
-    if (waiting && entryId !== null) await this.#registry.clearPairing(entryId).catch(() => undefined);
+    if (waiting !== null) await this.#registry.clearPairing(waiting.request.entryId).catch(() => undefined);
   }
 }

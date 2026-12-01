@@ -45,6 +45,8 @@ async function pairedHost(url: string, hostId: string, token: string): Promise<{
     deviceId: `device-of-${hostId.slice(0, 4)}`,
     scopes: ["manage"],
     hostId,
+    address: url,
+    pin: null,
     persistence: "session",
   });
   return { host, entry };
@@ -557,6 +559,8 @@ describe("the token", () => {
       deviceId: "device-2",
       scopes: ["manage"],
       hostId: HOST_A,
+      address: A,
+      pin: null,
       persistence: "session",
     });
     release(); // The answer to the old token's read, late.
@@ -587,6 +591,8 @@ describe("the token", () => {
       deviceId: "device-of-aaaa", // The same device, a new token.
       scopes: ["manage"],
       hostId: HOST_A,
+      address: A,
+      pin: null,
       persistence: "session",
     });
     await settle();

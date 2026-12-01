@@ -170,6 +170,7 @@ export class FakeNetwork implements HttpTransport {
   /** False: a transport that ignores cancellation, and delivers an answer however late. */
   honoursAborts = true;
   readonly #holds = new Map<string, Promise<void>[]>();
+  readonly #delays = new Map<string, Promise<void>[]>();
   readonly #faults = new Map<string, Fault[]>();
 
   constructor(private readonly clock: FakeClock) {}
@@ -188,6 +189,15 @@ export class FakeNetwork implements HttpTransport {
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
     this.#holds.set(path, [...(this.#holds.get(path) ?? []), held]);
+    return release;
+  }
+
+  /** The next request to `path` is answered by the Host at once (a token it carries is given),
+   * but the answer reaches the App only when the returned function is called. */
+  delay(path: string): () => void {
+    let release: () => void = () => undefined;
+    const delayed = new Promise<void>((done) => (release = done));
+    this.#delays.set(path, [...(this.#delays.get(path) ?? []), delayed]);
     return release;
   }
 
@@ -245,6 +255,7 @@ export class FakeNetwork implements HttpTransport {
 
     this.inFlight += 1;
     const held = this.#holds.get(url.pathname)?.shift();
+    const delayed = this.#delays.get(url.pathname)?.shift();
     try {
       return await new Promise<HttpResponse>((resolve, reject) => {
         let done = false;
@@ -269,14 +280,18 @@ export class FakeNetwork implements HttpTransport {
         void (async () => {
           if (held !== undefined) await held;
           if (done) return;
+          let answer: HttpResponse | null = null;
+          let failed: unknown = null;
           try {
-            const answer = this.#answer(url.origin, url.pathname, token, request);
-            finish();
-            resolve(answer);
+            answer = this.#answer(url.origin, url.pathname, token, request);
           } catch (error) {
-            finish();
-            reject(error);
+            failed = error;
           }
+          if (delayed !== undefined) await delayed;
+          if (done) return;
+          finish();
+          if (answer !== null) resolve(answer);
+          else reject(failed);
         })();
       });
     } finally {

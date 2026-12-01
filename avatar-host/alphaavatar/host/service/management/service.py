@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import ssl
 import sys
 import time
@@ -190,16 +191,25 @@ class HostService:
 
     def invite(self, code: str, expires: str, url: str | None) -> dict[str, Any]:
         """The invitation for a pairing code, at ``url`` or the address a device reaches: the
-        Host's URL, or on every address this machine's on its network. None, and why, when no
-        address is known."""
+        Host's URL, or on every address this machine's on its network, of the family it listens
+        on (``::`` IPv6, else IPv4). None, and why, when no address is known."""
         address = url
         if address is None and self.url is not None:
             address = self.url
         if address is None and self.config.every_address and self.listen is not None:
-            here = invitation.lan_address()
+            family = socket.AF_INET6 if self.config.bind == "::" else socket.AF_INET
+            here = invitation.lan_address(family)
             port = self.listen.rsplit(":", 1)[1]
-            if here is not None:
-                address = f"{'https' if self._served is not None else 'http'}://{here}:{port}"
+            if here is None:
+                version = "IPv6" if family == socket.AF_INET6 else "IPv4"
+                return {
+                    "invitation": None,
+                    "invitation_problem": f"No {version} address of this machine that a device on "
+                    "its network reaches is known: pass the address with --url",
+                }
+            address = invitation.address_url(
+                "https" if self._served is not None else "http", here, port
+            )
         if address is None:
             return {
                 "invitation": None,

@@ -59,6 +59,8 @@ describe("two tabs holding Web Locks", () => {
       deviceId: "device-1",
       scopes: ["manage"],
       hostId: HOST_ID,
+      address: "http://127.0.0.1:8091",
+      pin: null,
       persistence: "remembered",
     });
     const tabB = await tab();

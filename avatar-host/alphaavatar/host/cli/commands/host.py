@@ -439,8 +439,8 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
         )
     else:
         report.wrapped(
-            f"No invitation: {code.get('invitation_problem')}. Pass --url with the HTTPS "
-            "address devices reach the Host at, or enter the address and code on the device.",
+            f"No invitation: {code.get('invitation_problem')}. A device can still pair with "
+            "the address and code entered by hand.",
             indent=2,
         )
     report.write()
