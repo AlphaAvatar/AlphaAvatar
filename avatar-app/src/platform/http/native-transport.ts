@@ -1,5 +1,5 @@
 import type { NativeRequest, NativeTransportModule } from "../../../modules/alphaavatar-transport";
-import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport } from "./types";
+import { Exchanges, TransportError, type HttpRequest, type HttpResponse, type OwnedTransport } from "./types";
 
 // The native side ends every exchange at its deadline; this one waits a little longer, so a
 // native exchange that never resolves still ends.
@@ -8,19 +8,44 @@ const GRACE_MS = 2_000;
 /**
  * An `HttpTransport` over the App's native module on iOS (modules/alphaavatar-transport):
  * URLSession, redirects refused before they are followed, a certificate trusted by the system
- * or by the request's SPKI pin. A request aborted by its caller is cancelled natively too, and
- * whatever the native side still answers is dropped.
+ * or by the request's SPKI pin.
+ *
+ * It is the native owner `owner` of JS runtime `runtime`: its exchanges are named by its ID, so
+ * no other instance's (in this runtime or a later one) can be cancelled or answered as its own.
+ * A request aborted by its caller is cancelled natively too; closing cancels them all natively
+ * and invalidates its URLSessions. Whatever the native side still answers afterwards is dropped.
  */
-export function nativeTransport(module: NativeTransportModule): HttpTransport {
+export function nativeTransport(module: NativeTransportModule, runtime: string, owner: string): OwnedTransport {
+  const exchanges = new Exchanges();
+  let opened = false;
+  let closing: Promise<void> | null = null;
   let sent = 0;
 
+  const open = () => {
+    if (opened || exchanges.closed) return;
+    opened = true;
+    module.open(runtime, owner);
+  };
+
   return {
+    open,
+
+    close() {
+      closing ??= (async () => {
+        exchanges.close();
+        if (opened) await module.close(owner);
+      })();
+      return closing;
+    },
+
     async send(request: HttpRequest): Promise<HttpResponse> {
       if (request.signal?.aborted) {
         throw new TransportError("aborted", "Canceled before it was sent");
       }
+      if (exchanges.closed) throw new TransportError("aborted", "The transport was closed");
+      open();
       sent += 1;
-      const id = `exchange-${sent}`;
+      const id = `${owner}/${sent}`;
       const given: NativeRequest = {
         method: request.method,
         url: request.url,
@@ -33,23 +58,26 @@ export function nativeTransport(module: NativeTransportModule): HttpTransport {
       let stop: () => void = () => undefined;
       const ended = new Promise<never>((_, reject) => {
         const cancel = () => {
-          module.cancel(id);
+          module.cancel(owner, id);
           reject(new TransportError("aborted", "Canceled"));
         };
         const timer = setTimeout(() => {
-          module.cancel(id);
+          module.cancel(owner, id);
           reject(new TransportError("timeout", `No answer within ${request.timeoutMs} ms`));
         }, request.timeoutMs + GRACE_MS);
         request.signal?.addEventListener("abort", cancel, { once: true });
+        // Closing ends it here at once; natively, the owner's close cancels it.
+        const forget = exchanges.begin(() => reject(new TransportError("aborted", "The transport was closed")));
         stop = () => {
           clearTimeout(timer);
           request.signal?.removeEventListener("abort", cancel);
+          forget();
         };
       });
       ended.catch(() => undefined);
 
       try {
-        const outcome = await Promise.race([module.send(id, given), ended]);
+        const outcome = await Promise.race([module.send(owner, id, given), ended]);
         if (!outcome.ok) {
           throw new TransportError(outcome.failure ?? "network", outcome.message ?? "No answer", outcome.spki);
         }

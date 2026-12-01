@@ -15,6 +15,7 @@ import {
   type TokenInput,
 } from "../../src/services/hosts/host-registry";
 import { hostViews } from "../../src/services/hosts/host-views";
+import { settle } from "../support/clock";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const TOKEN_A = "synthetic-token-of-host-a-0123456789";
@@ -309,6 +310,28 @@ describe("a changed address", () => {
 
     await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
     expect((await failure(hosts.pairing(host.id))).kind).toBe("target_changed");
+  });
+});
+
+describe("closing", () => {
+  it("lets the operations admitted end, waits for them, and admits none afterwards; closing again is the same close", async () => {
+    const hosts = await loaded();
+    const release = records.faults.hold("set");
+    const adding = hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" }); // Admitted, held.
+    await settle();
+
+    let closed = false;
+    const closing = hosts.close().then(() => (closed = true));
+    expect(hosts.close()).toBe(hosts.close());
+    await expect(hosts.select(null)).rejects.toMatchObject({ kind: "closed" });
+    await settle();
+    expect(closed).toBe(false);
+    release();
+    await closing;
+
+    expect((await adding).name).toBe("Mac");
+    expect((await loaded()).snapshot().hosts.map((host) => host.name)).toEqual(["Mac"]);
+    await expect(hosts.load()).rejects.toMatchObject({ kind: "closed" });
   });
 });
 

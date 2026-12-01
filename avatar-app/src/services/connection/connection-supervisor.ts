@@ -32,7 +32,7 @@ import { systemClock, type Clock } from "../../platform/clock";
 import type { HttpTransport } from "../../platform/http";
 import { type DeviceToken, HostError, type Configs, type HostStatus } from "../../protocol";
 import { HostClient, type IdentityProbe, type Timeouts } from "../hosts/host-client";
-import { HostRegistryError, type HostEntry, type HostRegistry } from "../hosts/host-registry";
+import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
 import {
   EMPTY_VIEW,
   NO_LINK,
@@ -78,9 +78,13 @@ export const DEFAULT_TIMING: SupervisorTiming = {
 
 const ALWAYS_ACTIVE: AppActivity = { active: () => true, subscribe: () => () => undefined };
 
+/** Supervision as screens borrow it from the App's runtime: they read and refresh it, and
+ * never start or stop it (the runtime does). */
+export type BorrowedSupervisor = Omit<ConnectionSupervisor, "start" | "stop">;
+
 export interface ConnectionSupervisorOptions {
-  readonly registry: HostRegistry;
-  /** The platform's Host transport; null where there is none yet (iOS before step 5). */
+  readonly registry: BorrowedRegistry;
+  /** The Host transport, borrowed from the App's runtime; null where the platform has none. */
   readonly transport: HttpTransport | null;
   readonly clock?: Clock;
   readonly activity?: AppActivity;
@@ -158,7 +162,7 @@ interface Rejection {
 }
 
 export class ConnectionSupervisor {
-  readonly #registry: HostRegistry;
+  readonly #registry: BorrowedRegistry;
   readonly #transport: HttpTransport | null;
   readonly #clock: Clock;
   readonly #activity: AppActivity;
@@ -707,12 +711,16 @@ export class ConnectionSupervisor {
     this.#retarget();
   }
 
-  /** Stop supervising: requests aborted, timer cleared. Nothing on the Host stops. */
-  stop(): void {
+  /**
+   * Stop supervising: requests aborted, timer cleared, subscriptions removed. Resolves once the
+   * check under way has ended; what it still gets is dropped. Nothing on the Host stops.
+   */
+  async stop(): Promise<void> {
     if (!this.#started) return;
     this.#started = false;
     this.#unsubscribe.forEach((unsubscribe) => unsubscribe());
     this.#unsubscribe = [];
+    const cycle = this.#cycle;
     this.#end();
     this.#entry = null;
     this.#key = null;
@@ -722,5 +730,6 @@ export class ConnectionSupervisor {
       checking: false,
       link: this.#link({ nextCheckAt: null }),
     });
+    await cycle;
   }
 }

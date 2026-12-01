@@ -30,7 +30,7 @@ import { DeviceKey, DeviceToken, normalizeHostAddress } from "../../protocol";
 import { HostError, type PairingRequest, type Scope } from "../../protocol";
 import { transportOf, type TransportValue } from "../connection/connection-view";
 import { HostClient, type IdentityProbe, type PairingProgress, type Timeouts } from "../hosts/host-client";
-import { HostRegistryError, type HostEntry, type HostRegistry } from "../hosts/host-registry";
+import { HostRegistryError, type BorrowedRegistry, type HostEntry } from "../hosts/host-registry";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
@@ -139,8 +139,12 @@ export type PairingStep =
       readonly outcome: StorageOutcome | null;
     };
 
+/** Pairing as screens borrow it from the App's runtime: they drive it, and never close it
+ * (the runtime does). */
+export type BorrowedPairing = Omit<PairingService, "close">;
+
 export interface PairingServiceOptions {
-  readonly registry: HostRegistry;
+  readonly registry: BorrowedRegistry;
   readonly transport: HttpTransport | null;
   /** A new device key: random, base64url. */
   readonly newKey: () => string;
@@ -203,7 +207,7 @@ interface Found {
 }
 
 export class PairingService {
-  readonly #registry: HostRegistry;
+  readonly #registry: BorrowedRegistry;
   readonly #transport: HttpTransport | null;
   readonly #newKey: () => string;
   readonly #sha256: (text: string) => Promise<string>;
@@ -222,6 +226,11 @@ export class PairingService {
   #found: Found | null = null;
   #pending: Waiting | null = null;
   #queued: PairingTarget | null = null;
+
+  // Closing: polls and token saves under way, which closing lets end.
+  #closed = false;
+  #closing: Promise<void> | null = null;
+  readonly #settling = new Set<Promise<void>>();
   // A token given and not yet kept: held only in memory, for another try at keeping it.
   #given: {
     readonly token: DeviceToken;
@@ -280,10 +289,20 @@ export class PairingService {
     );
   }
 
+  /** Work closing lets end: a poll (its answer may be the token) or a token being kept. */
+  #settle(work: Promise<void>): void {
+    const settled = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#settling.add(settled);
+    void settled.then(() => this.#settling.delete(settled));
+  }
+
   /** Begin the pairing asked for meanwhile, once the current one holds nothing. */
   #next(): void {
     const queued = this.#queued;
-    if (queued === null || this.#busy()) return;
+    if (this.#closed || queued === null || this.#busy()) return;
     this.#queued = null;
     void this.#check(queued, queued.expected?.spki ?? null);
   }
@@ -394,6 +413,7 @@ export class PairingService {
   /** Check `target`: the invitation's key pinned, or none for an address entered by hand.
    * Throws `HostAddressError` for an address that cannot be used. */
   begin(target: PairingTarget): Promise<void> {
+    if (this.#closed) return Promise.resolve();
     const checked = { ...target, address: normalizeHostAddress(target.address) };
     if (this.#busy()) {
       // The pairing under way still holds a request or a token: this one waits for it to end.
@@ -411,6 +431,7 @@ export class PairingService {
    * never trusted: a new invitation is needed.
    */
   trustKey(key: string): Promise<void> {
+    if (this.#closed) return Promise.resolve();
     const step = this.#step;
     if (step.step !== "untrusted" || step.shown !== key || step.expected !== null) {
       return Promise.resolve();
@@ -445,6 +466,7 @@ export class PairingService {
 
   /** Ask the Host for access, once: from `confirm`. */
   async request(): Promise<void> {
+    if (this.#closed) return;
     const found = this.#found;
     if (this.#step.step !== "confirm" || found === null) return;
     const { signal, fresh } = this.#begin();
@@ -595,10 +617,11 @@ export class PairingService {
   }
 
   #later(waiting: Waiting, ms: number): void {
+    if (this.#closed) return;
     if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
     waiting.timer = this.#clock.setTimeout(() => {
       waiting.timer = null;
-      if (this.#activity.active()) void this.#poll(waiting);
+      if (this.#activity.active()) this.#settle(this.#poll(waiting));
     }, ms);
   }
 
@@ -672,11 +695,12 @@ export class PairingService {
 
   /** Wait for `waiting`: polled while the App is in use, at once when it is again. */
   #wait(waiting: Waiting): void {
+    if (this.#closed) return;
     if (this.#pending !== null && this.#pending !== waiting) this.#forget(this.#pending);
     this.#pending = waiting;
     waiting.stopped = false;
     this.#show({ step: "waiting", request: waiting.request, interrupted: false });
-    if (this.#activity.active()) void this.#poll(waiting);
+    if (this.#activity.active()) this.#settle(this.#poll(waiting));
   }
 
   #waiting(
@@ -702,7 +726,7 @@ export class PairingService {
       if (!active || this.#pending !== waiting || waiting.stopped) return;
       if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
       waiting.timer = null;
-      void this.#poll(waiting);
+      this.#settle(this.#poll(waiting));
     });
     return waiting;
   }
@@ -711,6 +735,7 @@ export class PairingService {
    * is kept for it lets the App wait again. A poll already under way still ends, and a token it
    * brings is kept: it is not given twice. */
   stopWaiting(): void {
+    if (this.#closed) return;
     const waiting = this.#pending;
     if (this.#step.step !== "waiting" || waiting === null) return;
     waiting.stopped = true;
@@ -722,6 +747,7 @@ export class PairingService {
 
   /** Wait again: for the request stopped, or for one kept for `entryId` (after a restart). */
   async resume(entryId?: string): Promise<void> {
+    if (this.#closed) return;
     const current = this.#pending;
     if (current !== null && (entryId === undefined || current.request.entryId === entryId)) {
       this.#wait(current);
@@ -730,7 +756,7 @@ export class PairingService {
     if (entryId === undefined) return;
     const { fresh } = this.#begin();
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
-    let kept: Awaited<ReturnType<HostRegistry["pairing"]>> = null;
+    let kept: Awaited<ReturnType<BorrowedRegistry["pairing"]>> = null;
     try {
       kept = entry === undefined ? null : await this.#registry.pairing(entryId);
     } catch (error) {
@@ -759,13 +785,17 @@ export class PairingService {
 
   /** Try keeping the token again, after `save_failed`: it is still held in memory. */
   retrySave(): Promise<void> {
-    return this.#step.step === "save_failed" ? this.#keep() : Promise.resolve();
+    if (this.#closed || this.#step.step !== "save_failed") return Promise.resolve();
+    const keeping = this.#keep();
+    this.#settle(keeping);
+    return keeping;
   }
 
   /** Leave the pairing: requests and timers end; a token not kept is dropped (pairing again
    * gets another); a request kept for waiting is forgotten here, and stays on the Host until it
    * ends. Nothing on the Host changes. */
   async cancel(): Promise<void> {
+    if (this.#closed) return;
     const waiting = this.#pending;
     if (waiting !== null) this.#forget(waiting);
     this.#end();
@@ -774,5 +804,35 @@ export class PairingService {
     this.#show({ step: "idle" });
     if (waiting !== null) await this.#registry.clearPairing(waiting.request.entryId).catch(() => undefined);
     this.#next();
+  }
+
+  // Lifecycle
+
+  async #close(): Promise<void> {
+    this.#closed = true;
+    this.#queued = null;
+    const waiting = this.#pending;
+    if (waiting !== null) {
+      waiting.stopped = true;
+      if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+      waiting.timer = null;
+    }
+    // A check or request under way is abandoned; a token being kept is not (its generation).
+    if (this.#step.step !== "saving") this.#end();
+    while (this.#settling.size > 0) await Promise.all([...this.#settling]);
+    this.#end();
+    if (this.#pending !== null) this.#forget(this.#pending);
+  }
+
+  /**
+   * Close the service, as the App's runtime ends: no flow begins or goes on afterwards, and
+   * nothing changes on the Host. A check or request under way is abandoned, its answer dropped.
+   * A poll under way is let end, and a token it brings is kept, as is a token being kept: the
+   * Host gives a token once. A request kept for waiting stays kept, to be waited for again
+   * after a restart. Resolves once that work has ended; closing again waits for the same.
+   */
+  close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
   }
 }

@@ -15,12 +15,12 @@ avatar-app/
 ├── modules/
 │   └── alphaavatar-transport/  # iOS：基于 URLSession 的 Host 传输层（Swift）
 ├── src/
-│   ├── app/             # 路由（Expo Router）与页面组合；根布局创建各项服务
+│   ├── app/             # 路由（Expo Router）与页面组合；根布局取得运行时
 │   ├── screens/         # 按功能组织的页面（onboarding/、pairing/），各自的专用组件放在 components/
 │   ├── components/      # 多个功能共用的界面组件
 │   ├── theme/           # 颜色、字号、间距
-│   ├── services/        # 已保存的 Host 与管理面客户端（hosts/）、连接监督（connection/）、
-│   │                    # 配对（pairing/）；react.tsx 把它们提供给页面
+│   ├── services/        # App 的运行时（runtime.ts、app-runtime.ts）；已保存的 Host 与管理面客户端
+│   │                    # （hosts/）、连接监督（connection/）、配对（pairing/）；react.tsx 把它们借给页面
 │   ├── protocol/        # Host 管理 API v1、邀请、地址、秘密值：类型与校验
 │   └── platform/        # 平台边界：HTTP、存储、时钟、前后台、App 自身的信息
 └── tests/
@@ -47,6 +47,12 @@ pnpm build:web           # 把 Web 版本构建为 dist/ 中的静态文件
 ```
 
 App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用经由 App 自己的传输层（`modules/alphaavatar-transport`，基于 URLSession），它在跟随之前拒绝重定向；`fetchTransport()` 在那里拒绝创建。
+
+## App 的运行时
+
+每个 JS 运行环境有一个运行时（`services/runtime.ts`，由根布局经 `services/app-runtime.ts` 创建）。它拥有各项服务（已保存的 Host、所选 Host 的连接监督、配对），以及服务所用的平台资源（Host 传输层、秘密存储）。服务借用共享资源，不能关闭它们；页面经 `services/react.tsx` 借用服务，因此切换页面既不创建也不停止任何东西。启动按顺序进行：打开传输层、加载已保存的 Host、开始连接监督、继续等待保存下来的配对请求。关闭顺序相反：先是配对（可能带回一次性令牌的查询，以及正在保存的令牌，都等它们结束），然后是连接监督、已保存的 Host（已接受的操作等它们结束）、传输层（进行中的请求随之结束），最后是秘密存储。启动失败时，已开始的部分都会结束；启动期间关闭会让启动停下；重复关闭是同一次关闭；某一部分关闭失败，不影响其他部分关闭。运行时做的任何事都不会改变 Host：它从不停止 Host 或其 Avatar。
+
+在 iOS 上，每个传输实例都是原生侧的一个所有者，有自己的 ID，并归属于所在的 JS 运行环境：它的请求 ID 在整个模块内唯一，只有它自己能取消或关闭自己的请求和 URLSession。JS 重载后，新运行环境打开的第一个传输实例会回收上一个运行环境在原生侧留下的一切；模块销毁时，也会回收它服务过的运行环境；同一运行环境中的第二个传输实例不会影响第一个。
 
 ## 已保存的 Host 与秘密
 

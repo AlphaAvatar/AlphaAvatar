@@ -57,6 +57,9 @@ export interface SecretStore {
   delete(name: string): Promise<void>;
   /** Every secret name this store holds, so that secrets nobody refers to can be removed. */
   names(): Promise<string[]>;
+  /** Release what the store holds open (the Web's database connection), as the App's runtime
+   * ends; it is not used afterwards (the Web's then fails `unavailable`). What is stored stays. */
+  close(): Promise<void>;
 }
 
 const NAME = /^[A-Za-z0-9._-]{1,200}$/;

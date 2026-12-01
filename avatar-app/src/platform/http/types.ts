@@ -1,7 +1,7 @@
 /**
- * The App's HTTP boundary. Each platform supplies one: `fetch` here; on iOS later a Swift
- * module that applies the certificate trust policy (plan §13.10). Nothing above it calls
- * `fetch` directly.
+ * The App's HTTP boundary. Each platform supplies one: the browser's `fetch` on the Web, the
+ * Swift module that applies the certificate trust policy on iOS (plan §13.10). Nothing above it
+ * calls `fetch` directly.
  */
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -53,6 +53,48 @@ export class TransportError extends Error {
   }
 }
 
+/** A transport as the services borrow it: they send through it, and never close it. */
 export interface HttpTransport {
   send(request: HttpRequest): Promise<HttpResponse>;
+}
+
+/**
+ * A transport as its owner, the App's runtime, holds it: opened when the runtime starts,
+ * closed when it ends.
+ */
+export interface OwnedTransport extends HttpTransport {
+  /** Make it ready. On iOS this also reclaims what an earlier JS runtime left natively. */
+  open(): void;
+  /**
+   * End every exchange under way (each ends `aborted`, whatever comes for it later) and release
+   * what the transport holds; a send afterwards ends `aborted` at once. Closing again waits for
+   * the same close.
+   */
+  close(): Promise<void>;
+}
+
+/** The exchanges a transport has under way, so that closing it ends every one of them. */
+export class Exchanges {
+  #closed = false;
+  readonly #under = new Set<() => void>();
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** One exchange begins: `end` ends it when the transport closes. Returns the function that
+   * forgets it when it ends by itself. A closed transport begins none: `aborted`. */
+  begin(end: () => void): () => void {
+    if (this.#closed) throw new TransportError("aborted", "The transport was closed");
+    this.#under.add(end);
+    return () => this.#under.delete(end);
+  }
+
+  /** Closed: no exchange begins any more, and those under way end. */
+  close(): void {
+    this.#closed = true;
+    const ending = [...this.#under];
+    this.#under.clear();
+    ending.forEach((end) => end());
+  }
 }

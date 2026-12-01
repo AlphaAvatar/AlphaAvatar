@@ -1,4 +1,4 @@
-import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport } from "./types";
+import { Exchanges, TransportError, type HttpRequest, type HttpResponse, type OwnedTransport } from "./types";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
@@ -54,7 +54,7 @@ function reactNative(): boolean {
  * fetch cannot promise that, so on iOS Host calls go through the native transport instead
  * (plan §13.14 step 5); this one refuses to be made there without an explicit `fetch`.
  */
-export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
+export function fetchTransport(fetchImpl?: typeof fetch): OwnedTransport {
   if (fetchImpl === undefined && reactNative()) {
     throw new Error(
       "React Native's fetch follows redirects before they can be refused; Host calls on this " +
@@ -62,14 +62,26 @@ export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
     );
   }
   const fetching = fetchImpl ?? globalThis.fetch;
+  const exchanges = new Exchanges();
 
   return {
+    open() {},
+
+    async close() {
+      exchanges.close();
+    },
+
     async send(request: HttpRequest): Promise<HttpResponse> {
       if (request.signal?.aborted) {
         throw new TransportError("aborted", "Canceled before it was sent");
       }
 
       const controller = new AbortController();
+      let closed = false;
+      const forget = exchanges.begin(() => {
+        closed = true;
+        controller.abort();
+      });
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -117,6 +129,9 @@ export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
         if (timedOut) {
           throw new TransportError("timeout", `No answer within ${request.timeoutMs} ms`);
         }
+        if (closed) {
+          throw new TransportError("aborted", "The transport was closed");
+        }
         if (request.signal?.aborted) {
           throw new TransportError("aborted", "Canceled");
         }
@@ -125,6 +140,7 @@ export function fetchTransport(fetchImpl?: typeof fetch): HttpTransport {
       } finally {
         clearTimeout(timer);
         request.signal?.removeEventListener("abort", cancel);
+        forget();
       }
     },
   };

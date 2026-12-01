@@ -17,12 +17,13 @@ avatar-app/
 ├── modules/
 │   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
 ├── src/
-│   ├── app/             # Routes (Expo Router), composing screens; the root layout makes the services
+│   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
 │   ├── screens/         # Screens by function (onboarding/, pairing/), each with its own components/
 │   ├── components/      # Components more than one function shares
 │   ├── theme/           # Colors, text, spacing
-│   ├── services/        # Saved Hosts and the management client (hosts/), supervision (connection/),
-│   │                    # pairing/; react.tsx gives them to screens
+│   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts and the
+│   │                    # management client (hosts/), supervision (connection/), pairing/;
+│   │                    # react.tsx lends them to screens
 │   ├── protocol/        # Host management API v1, invitations, addresses, secret values: types, checks
 │   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
 └── tests/
@@ -58,6 +59,26 @@ The App never follows a redirect from a Host's address, so nothing meant for tha
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
 iOS Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession),
 which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
+
+## The App's runtime
+
+One runtime per JS runtime (`services/runtime.ts`, made by the root layout through
+`services/app-runtime.ts`) owns the services (the saved Hosts, the chosen Host's supervision,
+pairing) and the platform resources they run on (the Host transport, the secret store). The
+services borrow what is shared and cannot close it; screens borrow the services through
+`services/react.tsx`, so moving between screens creates and stops nothing. It starts in order
+(transport opened, saved Hosts loaded, supervision, a kept pairing request waited for) and
+closes in reverse: pairing (a poll that may bring the one-time token, or a token being kept, is
+let end), supervision, the saved Hosts (operations admitted are let end), the transport (its
+exchanges end) and the secret store. A start that fails ends what began; a close while starting
+stops it; closing twice is one close; a part that fails to close does not keep the others open.
+Nothing the runtime does changes a Host: it never stops a Host or its Avatar.
+
+On iOS each transport instance is a native owner with an ID of its own, within its JS runtime's
+code: its exchange IDs are unique in the module, and only it cancels or closes its exchanges and
+URLSessions. The first transport a reloaded JS runtime opens reclaims everything the previous
+runtime left natively, and the module reclaims its runtimes when it is destroyed; a second
+transport of the same runtime leaves the first alone.
 
 ## Saved Hosts and their secrets
 

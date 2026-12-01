@@ -6,7 +6,8 @@
  */
 import { createHash } from "node:crypto";
 
-import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport, type TransportFailure } from "../../src/platform/http";
+import { TransportError, type HttpRequest, type HttpResponse, type OwnedTransport, type TransportFailure } from "../../src/platform/http";
+import { Exchanges } from "../../src/platform/http/types";
 import type { AvatarView, Configs } from "../../src/protocol";
 import type { FakeClock } from "./clock";
 
@@ -164,7 +165,7 @@ function envelope(status: number, code: string): HttpResponse {
   return { status, text: JSON.stringify({ error: { code, message: `Synthetic ${code}` } }), tls: null };
 }
 
-export class FakeNetwork implements HttpTransport {
+export class FakeNetwork implements OwnedTransport {
   readonly hosts = new Map<string, FakeHost>();
   readonly received: Received[] = [];
   inFlight = 0;
@@ -173,6 +174,10 @@ export class FakeNetwork implements HttpTransport {
   readonly refused: string[] = [];
   /** False: a transport that ignores cancellation, and delivers an answer however late. */
   honoursAborts = true;
+  /** As the App's runtime's transport: times opened and closed. */
+  opened = 0;
+  closes = 0;
+  readonly #exchanges = new Exchanges();
   readonly #holds = new Map<string, Promise<void>[]>();
   readonly #delays = new Map<string, Promise<void>[]>();
   readonly #faults = new Map<string, Fault[]>();
@@ -256,7 +261,17 @@ export class FakeNetwork implements HttpTransport {
     return pin !== null ? "pinned" : "system";
   }
 
-  async send(request: HttpRequest): Promise<HttpResponse> {
+  open(): void {
+    this.opened += 1;
+  }
+
+  /** As a platform transport closes: the exchanges under way end `aborted`, none begins. */
+  async close(): Promise<void> {
+    this.closes += 1;
+    this.#exchanges.close();
+  }
+
+  async #send(request: HttpRequest): Promise<HttpResponse> {
     const url = new URL(request.url);
     try {
       this.#trust(url.origin, request.pin ?? null);
@@ -316,6 +331,17 @@ export class FakeNetwork implements HttpTransport {
       });
     } finally {
       this.inFlight -= 1;
+    }
+  }
+
+  async send(request: HttpRequest): Promise<HttpResponse> {
+    const closing = new AbortController();
+    const forget = this.#exchanges.begin(() => closing.abort());
+    try {
+      const signal = request.signal === undefined ? closing.signal : AbortSignal.any([request.signal, closing.signal]);
+      return await this.#send({ ...request, signal });
+    } finally {
+      forget();
     }
   }
 }

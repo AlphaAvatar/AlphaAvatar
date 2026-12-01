@@ -80,6 +80,8 @@ export class MemoryRecords implements KeyValueStore {
 export class MemorySecrets implements SecretStore {
   readonly values = new Map<string, { value: string; persistence: SecretPersistence }>();
   readonly faults = new Faults();
+  /** Times closed. */
+  closed = 0;
 
   constructor(readonly persistences: readonly SecretPersistence[] = ["session", "remembered"]) {}
 
@@ -102,6 +104,10 @@ export class MemorySecrets implements SecretStore {
 
   names() {
     return this.faults.run("names", () => [...this.values.keys()].sort());
+  }
+
+  async close() {
+    this.closed += 1;
   }
 
   /** The secrets' values, in the order of their names. */

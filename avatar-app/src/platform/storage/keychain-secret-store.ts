@@ -109,5 +109,8 @@ export function keychainSecretStore(store: SecureStoreModule = SecureStore): Sec
       await indexing;
       return (await readIndex()).sort();
     },
+
+    // The Keychain holds nothing open between calls.
+    async close() {},
   };
 }

@@ -1,7 +1,7 @@
 import { fetchTransport } from "./fetch";
-import type { HttpTransport } from "./types";
+import type { OwnedTransport } from "./types";
 
 /** The Web's Host transport: the browser's fetch, which never follows a redirect. */
-export function platformTransport(): HttpTransport | null {
+export function platformTransport(): OwnedTransport | null {
   return fetchTransport();
 }

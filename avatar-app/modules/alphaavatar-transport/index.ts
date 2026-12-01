@@ -2,6 +2,12 @@
  * The native side of the App's Host transport on iOS (ios/): URLSession, redirects never
  * followed, certificates trusted by the system or by the SPKI pin the user confirmed. The App
  * reaches it through `nativeTransport` (src/platform/http/native-transport.ts), never directly.
+ *
+ * Ownership: each JS transport instance is an owner, with an ID of its own, within the JS
+ * runtime that opened it (a code made once per runtime; a reload makes another). An owner's
+ * exchanges and URLSessions are its own: only it cancels or closes them. One JS runtime runs at
+ * a time, so the first open from a new one reclaims everything every other runtime's owners
+ * left; the module reclaims its runtimes' owners when it is destroyed too.
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 
@@ -28,9 +34,19 @@ export interface NativeOutcome {
 }
 
 export interface NativeTransportModule {
-  send(id: string, request: NativeRequest): Promise<NativeOutcome>;
-  /** End the exchange `id`: it resolves as `aborted`, whatever it would have answered. */
-  cancel(id: string): void;
+  /** Open `owner` of JS runtime `runtime`: owners of any other runtime are reclaimed first (each
+   * exchange resolves `aborted`, each URLSession is invalidated). Another owner of the same
+   * runtime is left alone. Opening an open owner again changes nothing. */
+  open(runtime: string, owner: string): void;
+  /** One exchange of `owner`, named `id` (unique in the module: the owner's ID and a sequence
+   * number). An owner not open (closed, reclaimed, never opened) gets `aborted` at once. */
+  send(owner: string, id: string, request: NativeRequest): Promise<NativeOutcome>;
+  /** End `owner`'s exchange `id`: it resolves as `aborted`, whatever it would have answered.
+   * Another owner's exchange is never touched. */
+  cancel(owner: string, id: string): void;
+  /** End every exchange of `owner` (each resolves `aborted`), invalidate its URLSessions and
+   * forget it; resolves once that is done. For an owner not open: nothing. */
+  close(owner: string): Promise<void>;
 }
 
 /** The module, when this build of the App has it (an iOS build made with `pnpm ios`); null in

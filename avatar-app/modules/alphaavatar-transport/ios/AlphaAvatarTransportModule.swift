@@ -1,22 +1,43 @@
 import ExpoModulesCore
+import Foundation
 
 /// The App's HTTP transport to its Hosts on iOS (plan §13.10, §13.14 step 5). One exchange per
 /// `send`: a redirect is never followed, so nothing meant for the Host reaches another address.
 /// A request with an SPKI pin trusts only a certificate with that public key, whoever vouches
 /// for it; one without trusts what the system trusts. The deadline covers the answer's body too,
 /// and a cancelled exchange resolves as `aborted`.
+///
+/// Each JS transport instance is an owner within the JS runtime that opened it (see
+/// `PinningTransport`): its exchanges and sessions are its own. This module instance reclaims
+/// the owners of the runtimes it served when it is destroyed; and the first open from a new
+/// runtime reclaims every other runtime's owners, whether or not a module was destroyed.
 public final class AlphaAvatarTransportModule: Module {
-  private let transport = PinningTransport()
+  private let lock = NSLock()
+  private var served: Set<String> = []
 
   public func definition() -> ModuleDefinition {
     Name("AlphaAvatarTransport")
 
-    AsyncFunction("send") { (id: String, request: TransportRequest) async -> TransportOutcome in
-      await self.transport.send(id: id, request: request)
+    Function("open") { (runtime: String, owner: String) in
+      self.lock.withLock { _ = self.served.insert(runtime) }
+      PinningTransport.shared.open(runtime: runtime, owner: owner)
     }
 
-    Function("cancel") { (id: String) in
-      self.transport.cancel(id: id)
+    AsyncFunction("send") { (owner: String, id: String, request: TransportRequest) async -> TransportOutcome in
+      await PinningTransport.shared.send(owner: owner, id: id, request: request)
+    }
+
+    Function("cancel") { (owner: String, id: String) in
+      PinningTransport.shared.cancel(owner: owner, id: id)
+    }
+
+    AsyncFunction("close") { (owner: String) in
+      PinningTransport.shared.close(owner: owner)
+    }
+
+    OnDestroy {
+      let runtimes = self.lock.withLock { self.served }
+      PinningTransport.shared.reclaim(runtimes: runtimes)
     }
   }
 }
@@ -43,7 +64,7 @@ struct TransportOutcome: Record {
   @Field var message: String? = nil
 
   static func answer(status: Int, text: String, tls: String?, spki: String?) -> TransportOutcome {
-    var outcome = TransportOutcome()
+    let outcome = TransportOutcome()
     outcome.ok = true
     outcome.status = status
     outcome.text = text
@@ -53,7 +74,7 @@ struct TransportOutcome: Record {
   }
 
   static func failed(_ failure: String, _ message: String, spki: String? = nil) -> TransportOutcome {
-    var outcome = TransportOutcome()
+    let outcome = TransportOutcome()
     outcome.failure = failure
     outcome.message = message
     outcome.spki = spki

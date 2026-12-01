@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import os
 
 /// How a certificate was trusted: by the system, or by the confirmed pin; and its own pin.
 private struct Trust {
@@ -8,8 +9,9 @@ private struct Trust {
 }
 
 /// What one exchange learned while it ran: how it ended early, how its certificate was
-/// trusted, or the certificate it refused. Read and written from several queues.
-private final class Exchange {
+/// trusted, or the certificate it refused. Read and written from several queues, under its lock
+/// only, hence `@unchecked Sendable`.
+private final class Exchange: @unchecked Sendable {
   enum Ending { case timedOut, aborted }
 
   private let lock = NSLock()
@@ -49,8 +51,9 @@ private func leafPin(_ trust: SecTrust) -> String? {
 
 /// One URLSession for one address and one pin. A connection is reused, and its certificate is
 /// judged when the connection is made, not for each request on it: every connection of this
-/// session is judged by its one pin, and the session keeps how it last trusted one.
-private final class TrustingSession: NSObject, URLSessionTaskDelegate {
+/// session is judged by its one pin, and the session keeps how it last trusted one. Its mutable
+/// state is read and written under its lock only, hence `@unchecked Sendable`.
+private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let pin: String?
 
   private let lock = NSLock()
@@ -134,8 +137,9 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate {
   }
 }
 
-/// The task an exchange runs, known once it is made: its completion needs its identifier.
-private final class TaskReference {
+/// The task an exchange runs, known once it is made: its completion needs its identifier. Written
+/// once, before the task resumes; read only after, by its completion: `@unchecked Sendable`.
+private final class TaskReference: @unchecked Sendable {
   var identifier = -1
 }
 
@@ -148,25 +152,42 @@ private func redirectOrigin(_ location: String?, from url: URL) -> String? {
   return target.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
 }
 
-final class PinningTransport {
-  private let lock = NSLock()
-  private var sessions: [String: TrustingSession] = [:]
-  private var running: [String: (task: URLSessionTask, exchange: Exchange)] = [:]
-  // A cancel can come before its send has begun (the two cross the bridge on different
-  // queues): the send then ends at once.
-  private var cancelledEarly: Set<String> = []
+/// Whether a send may begin: its owner unknown (closed, reclaimed, never opened), its exchange
+/// cancelled before it began, or begun as `task`.
+private enum Admission {
+  case unknownOwner
+  case cancelledEarly
+  case running(URLSessionTask)
+}
 
-  /// The session for an address and pin: a new pin replaces the address's session, whose
-  /// connections were judged by the old one.
-  private func session(origin: String, pin: String?) -> TrustingSession {
-    lock.withLock {
-      if let kept = sessions[origin], kept.pin == pin { return kept }
-      sessions[origin]?.session.finishTasksAndInvalidate()
-      let made = TrustingSession(pin: pin)
-      sessions[origin] = made
-      return made
-    }
+/// One JS transport instance: its exchanges and URLSessions, which only it cancels or closes.
+/// Read and written under `PinningTransport`'s lock.
+private final class Owner {
+  /// The JS runtime that opened it.
+  let runtime: String
+  /// One session per address; a new pin replaces the address's session.
+  var sessions: [String: TrustingSession] = [:]
+  var running: [String: (task: URLSessionTask, exchange: Exchange)] = [:]
+  /// A cancel can come before its send has begun (the two cross the bridge on different
+  /// queues): the send then ends at once.
+  var cancelledEarly: Set<String> = []
+
+  init(runtime: String) {
+    self.runtime = runtime
   }
+}
+
+/// The App's transport on iOS, one for the process: every owner (a JS transport instance) with
+/// its exchanges and URLSessions. One JS runtime runs at a time, so a new one opening means
+/// every other runtime is gone (reloaded): its owners are reclaimed, not left to a cleanup its
+/// JS can no longer run. A second owner of the same runtime leaves the first alone. Its owners
+/// are read and written under its lock only, hence `@unchecked Sendable`.
+final class PinningTransport: @unchecked Sendable {
+  static let shared = PinningTransport()
+
+  private let lock = NSLock()
+  private var owners: [String: Owner] = [:]
+  private let log = Logger(subsystem: "io.alphaavatar.app", category: "transport")
 
   private static func outcome(
     _ data: Data?,
@@ -218,10 +239,51 @@ final class PinningTransport {
     return .answer(status: http.statusCode, text: text, tls: trust?.kind, spki: trust?.spki)
   }
 
-  func send(id: String, request: TransportRequest) async -> TransportOutcome {
-    if lock.withLock({ cancelledEarly.remove(id) != nil }) {
-      return .failed("aborted", "Canceled before it was sent")
+  /// The owners `removed` ended: each exchange resolves `aborted`, each URLSession is invalidated
+  /// (which also releases its delegate). Called without the lock held.
+  private func end(_ removed: [(id: String, owner: Owner)], _ why: String) {
+    for (_, owner) in removed {
+      // No longer listed: nothing adds to them any more.
+      let (running, sessions) = lock.withLock { (Array(owner.running.values), Array(owner.sessions.values)) }
+      for (task, exchange) in running {
+        exchange.end(.aborted)
+        task.cancel()
+      }
+      for trusting in sessions { trusting.session.invalidateAndCancel() }
+      log.info(
+        "Owner \(why, privacy: .public): \(running.count) exchanges ended, \(sessions.count) sessions invalidated")
     }
+  }
+
+  /// Owner `owner` of JS runtime `runtime`; the owners of every other runtime are reclaimed first.
+  func open(runtime: String, owner: String) {
+    let stale = lock.withLock { () -> [(id: String, owner: Owner)] in
+      let gone = owners.filter { $0.value.runtime != runtime }.map { (id: $0.key, owner: $0.value) }
+      for (id, _) in gone { owners.removeValue(forKey: id) }
+      if owners[owner] == nil { owners[owner] = Owner(runtime: runtime) }
+      return gone
+    }
+    end(stale, "reclaimed: its JS runtime was replaced")
+  }
+
+  /// Every owner of `runtimes` ended: the module instance that served them is destroyed.
+  func reclaim(runtimes: Set<String>) {
+    let stale = lock.withLock { () -> [(id: String, owner: Owner)] in
+      let gone = owners.filter { runtimes.contains($0.value.runtime) }.map { (id: $0.key, owner: $0.value) }
+      for (id, _) in gone { owners.removeValue(forKey: id) }
+      return gone
+    }
+    end(stale, "reclaimed: its module was destroyed")
+  }
+
+  /// Owner `owner` ended and forgotten; another owner is never touched. Again: nothing.
+  func close(owner id: String) {
+    let removed = lock.withLock { owners.removeValue(forKey: id) }
+    guard let removed else { return }
+    end([(id: id, owner: removed)], "closed")
+  }
+
+  func send(owner ownerId: String, id: String, request: TransportRequest) async -> TransportOutcome {
     guard let url = URL(string: request.url), let scheme = url.scheme?.lowercased(),
       scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty
     else { return .failed("network", "The Host's address cannot be used") }
@@ -236,36 +298,55 @@ final class PinningTransport {
     made.timeoutInterval = max(request.timeoutMs / 1000, 1)
 
     let origin = "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
-    let trusting = session(origin: origin, pin: request.pin)
     let exchange = Exchange()
     let reference = TaskReference()
     return await withCheckedContinuation { (continuation: CheckedContinuation<TransportOutcome, Never>) in
-      let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
-        exchange.finished()
-        trusting.forget(reference.identifier)
-        self?.lock.withLock { _ = self?.running.removeValue(forKey: id) }
-        continuation.resume(
-          returning: Self.outcome(
-            data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
-            session: trusting))
+      // The session found and the task made under one lock: a close (which invalidates the
+      // session after it is unlisted) cannot come between them.
+      let admission = lock.withLock { () -> Admission in
+        guard let owner = owners[ownerId] else { return .unknownOwner }
+        if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
+        let trusting: TrustingSession
+        if let kept = owner.sessions[origin], kept.pin == request.pin {
+          trusting = kept
+        } else {
+          // Connections the old session made were judged by its pin: it ends with its tasks.
+          owner.sessions[origin]?.session.finishTasksAndInvalidate()
+          trusting = TrustingSession(pin: request.pin)
+          owner.sessions[origin] = trusting
+        }
+        let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
+          exchange.finished()
+          trusting.forget(reference.identifier)
+          self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
+          continuation.resume(
+            returning: Self.outcome(
+              data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
+              session: trusting))
+        }
+        reference.identifier = task.taskIdentifier
+        trusting.register(task.taskIdentifier, exchange)
+        owner.running[id] = (task, exchange)
+        return .running(task)
       }
-      reference.identifier = task.taskIdentifier
-      trusting.register(task.taskIdentifier, exchange)
-      let early = lock.withLock { () -> Bool in
-        running[id] = (task, exchange)
-        return cancelledEarly.remove(id) != nil
+      switch admission {
+      case .unknownOwner:
+        continuation.resume(returning: .failed("aborted", "The transport was closed"))
+      case .cancelledEarly:
+        continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
+      case .running(let task):
+        exchange.start(deadline: request.timeoutMs) { task.cancel() }
+        task.resume()
       }
-      exchange.start(deadline: request.timeoutMs) { task.cancel() }
-      if early { exchange.end(.aborted) }
-      task.resume()
-      if early { task.cancel() }
     }
   }
 
-  func cancel(id: String) {
+  /// End `owner`'s exchange `id`; another owner's is never touched.
+  func cancel(owner ownerId: String, id: String) {
     let found = lock.withLock { () -> (task: URLSessionTask, exchange: Exchange)? in
-      if let found = running[id] { return found }
-      cancelledEarly.insert(id)
+      guard let owner = owners[ownerId] else { return nil }
+      if let found = owner.running[id] { return found }
+      owner.cancelledEarly.insert(id)
       return nil
     }
     guard let found else { return }

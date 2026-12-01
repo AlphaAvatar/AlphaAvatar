@@ -186,6 +186,7 @@ export interface RegistrySnapshot {
 
 /**
  * - `not_ready`: the list has not been loaded.
+ * - `closed`: the list was closed (the App's runtime ended): no operation is admitted.
  * - `not_found`, `forgotten`: no such Host here; `forgotten` when this device forgot it.
  * - `exists`: another saved Host has that address.
  * - `invalid`: a name or address that cannot be used.
@@ -197,6 +198,7 @@ export interface RegistrySnapshot {
  */
 export type HostRegistryFailure =
   | "not_ready"
+  | "closed"
   | "not_found"
   | "forgotten"
   | "exists"
@@ -204,6 +206,10 @@ export type HostRegistryFailure =
   | "identity_unconfirmed"
   | "target_changed"
   | "storage";
+
+/** The registry as the services borrow it from the App's runtime: they use it, and never load
+ * or close it (the runtime does). */
+export type BorrowedRegistry = Omit<HostRegistry, "load" | "close">;
 
 export class HostRegistryError extends Error {
   override readonly name = "HostRegistryError";
@@ -437,6 +443,11 @@ export class HostRegistry {
 
   // The snapshot listeners read, and the listeners.
   #snapshot: RegistrySnapshot;
+
+  // Closing: no operation admitted after it; those admitted, awaited.
+  #closed = false;
+  readonly #admitted = new Set<Promise<void>>();
+  #closing: Promise<void> | null = null;
   #printed: string;
   readonly #listeners = new Set<() => void>();
 
@@ -631,7 +642,7 @@ export class HostRegistry {
 
   /** Run `work` holding the storage lock. A lock that cannot be had fails as `unavailable`,
    * having run nothing. */
-  async #locked<T>(work: () => Promise<T>): Promise<T> {
+  async #underLock<T>(work: () => Promise<T>): Promise<T> {
     let started = false;
     try {
       return await this.#lock(() => {
@@ -642,6 +653,22 @@ export class HostRegistry {
       if (started || !(error instanceof StorageError)) throw error;
       throw new HostRegistryError("storage", error.message, error.failure, "unchanged");
     }
+  }
+
+  /** Run `work` under the storage lock: admitted until the list is closed. What was admitted
+   * runs to its end, and closing waits for it. */
+  #locked<T>(work: () => Promise<T>): Promise<T> {
+    if (this.#closed) {
+      return Promise.reject(new HostRegistryError("closed", "The Host list was closed"));
+    }
+    const running = this.#underLock(work);
+    const settled = running.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#admitted.add(settled);
+    void settled.then(() => this.#admitted.delete(settled));
+    return running;
   }
 
   /** Run `work` under the storage lock, from what storage holds now. */
@@ -709,6 +736,17 @@ export class HostRegistry {
 
   // Records
   // Records
+
+  /**
+   * Close the list, as the App's runtime ends: no operation is admitted afterwards (each fails
+   * `closed`); those admitted run to their end, and this resolves once they have. Its
+   * subscribers remain theirs to remove. Closing again waits for the same close.
+   */
+  close(): Promise<void> {
+    this.#closed = true;
+    this.#closing ??= Promise.all([...this.#admitted]).then(() => undefined);
+    return this.#closing;
+  }
 
   /**
    * The ID of the Host saved at `address` as storage holds it now, read under the storage lock

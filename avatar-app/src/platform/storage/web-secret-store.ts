@@ -88,6 +88,7 @@ export function webSecretStore(sources: WebSecretStoreSources = {}): SecretStore
   const now = sources.now ?? Date.now;
 
   let opened: Promise<IDBDatabase> | undefined;
+  let closed = false;
 
   async function open(): Promise<IDBDatabase> {
     if (indexedDB === undefined || crypto?.subtle === undefined || session === undefined) {
@@ -109,6 +110,7 @@ export function webSecretStore(sources: WebSecretStoreSources = {}): SecretStore
   }
 
   function ready(): Promise<IDBDatabase> {
+    if (closed) return Promise.reject(new StorageError("unavailable", "The secret store was closed"));
     opened ??= open().catch((error: unknown) => {
       opened = undefined; // Tried again on the next operation.
       throw error;
@@ -361,6 +363,14 @@ export function webSecretStore(sources: WebSecretStoreSources = {}): SecretStore
         remembered.forEach((name) => found.add(name));
         return [...found].sort();
       });
+    },
+
+    async close() {
+      closed = true;
+      // The connection closes once its transactions under way complete.
+      const db = await opened?.catch(() => undefined);
+      opened = undefined;
+      db?.close();
     },
   };
 }

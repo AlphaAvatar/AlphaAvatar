@@ -7,6 +7,7 @@ export type {
   HttpRequest,
   HttpResponse,
   HttpTransport,
+  OwnedTransport,
   TlsTrust,
   TransportFailure,
 } from "./types";
