@@ -197,7 +197,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
 
 Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：Host 来自本仓库的 `.venv`，运行在临时应用目录中；它不需要配置、模型或付费服务。Host API 有变化时，设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 运行它，重新记录契约测试所用的应答，并检查这些样本的改动。
 
-构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交）并运行开发构建；Expo Go 无法加载 App 自己的原生模块。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式，并让 iPhone、Mac 和 Host 处于同一网络。TestFlight、App Store 分发和 iOS CI 尚未建立。
+构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。TestFlight、App Store 分发和 iOS CI 尚未建立。
 
 ## 代码约定
 

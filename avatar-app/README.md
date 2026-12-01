@@ -3,9 +3,9 @@
 The client that connects to and manages AlphaAvatar Hosts, for the Web and iOS from one
 TypeScript + React Native (Expo) code base. It is under development: today it holds the
 App's framework, its client for the Host management API, the list of saved Hosts with the
-secrets the App keeps for them, and the supervision of the connection to the chosen Host. Its
-entry screen shows the App's version only; pairing and the status pages come next. No
-installable App is released yet.
+secrets the App keeps for them, the supervision of the connection to the chosen Host, pairing
+by invitation, and on iOS its own HTTP transport. Its screens are the few pairing needs; the App's
+pages come next. No installable App is released yet.
 
 ## 📦 Package structure
 
@@ -14,12 +14,14 @@ avatar-app/
 ├── app.config.ts        # Expo configuration; its version is package.json's
 ├── package.json         # Dependencies and scripts; "version" is written from VERSION
 ├── pnpm-lock.yaml
+├── modules/
+│   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
 ├── src/
 │   ├── app/             # Entry and routes (Expo Router)
 │   ├── features/        # Screens and their view logic, no I/O
 │   ├── protocol/        # Host management API v1: types, answer validation, errors
 │   ├── clients/         # The management client, and the device token and key it keeps secret
-│   ├── services/        # The saved Hosts (HostRegistry); the connection's supervision
+│   ├── services/        # The saved Hosts (HostRegistry); supervision; pairing
 │   ├── state/           # What screens read: the saved Hosts, the connection, each axis apart
 │   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
 └── tests/
@@ -45,7 +47,8 @@ pnpm build:web           # The Web version as static files in dist/
 
 The App never follows a redirect from a Host's address, so nothing meant for that Host reaches
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
-iOS Host calls wait for the App's native transport; `fetchTransport()` refuses to be made there.
+iOS Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession),
+which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
 
 ## Saved Hosts and their secrets
 
@@ -91,16 +94,41 @@ scope, and it is kept. Another Host at the address, an address the Host has not 
 at, or plain HTTP to another machine withholds the token. Checks slow down while nothing
 changes, back off when the Host does not answer, and pause while the App is in the background.
 The App only reads: reconnecting never repeats a start, stop or save, and disconnecting stops
-nothing on the Host. On iOS, Host calls wait for the App's native transport.
+nothing on the Host.
 
-`pnpm test:integration` runs the management client and the connection's supervision against
-real Hosts: `alphaavatar host start` in temporary application homes, using the repository's
+## Pairing
+
+The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which
+the phone's camera opens in the App (or which is pasted; an address and code can also be entered
+by hand). An invitation holds where to reach the Host, the pairing code and when it ends, the
+Host's ID and fingerprint, and the key of the certificate the Host serves itself; never a token.
+It is no network path: the device must reach that address, on the same network or through a
+secure remote address the Host's owner provides.
+
+The App checks before it asks, and says which check failed: the address not reachable; its
+transport not trusted (a certificate neither the system trusts nor with the invitation's key;
+for an address entered by hand, a key the user compares with the computer's screen); another Host
+than the invitation's; or the request refused or not approved. It then asks once for `manage`,
+shows the fingerprint to compare on both screens, and waits while the App is open. Stopping the
+wait stops it on this device only: the request stays on the Host until it expires or is decided.
+The token, given once, goes to the secret store; if that fails, saving is tried again while it is
+still in memory. The Host is then chosen and supervised.
+
+On iOS, a certificate the system trusts is checked as usual (chain and host name); one it does
+not is trusted only by its public key (SPKI) as the invitation names it or the user confirmed it.
+A renewed certificate keeps its key and keeps connecting; a new key holds the token back until the
+user confirms it. The TLS endpoint's key and the Host's ID are shown apart: matching the public
+`host_id` is no cryptographic proof. A browser trusts what it trusts: a Host's own certificate is
+unreachable there, and a remote Host needs a certificate the browser trusts.
+
+`pnpm test:integration` runs the management client, the connection's supervision and pairing
+against real Hosts: `alphaavatar host start` in temporary application homes, using the repository's
 `.venv` (or `ALPHAAVATAR_BIN`).
 It needs no Avatar configuration, model or paid service. With
 `ALPHAAVATAR_RECORD_FIXTURES=1` it records the Host's answers again for the contract tests.
 
 The iOS version builds on a Mac with Xcode: `pnpm ios` generates the native project from
-`app.config.ts` and runs a development build. Simulator, device and distribution steps are
+`app.config.ts`, with the App's own transport module, and runs a development build. Simulator, device and distribution steps are
 in [CONTRIBUTING](../CONTRIBUTING.md#app-development).
 
 ## Boundary

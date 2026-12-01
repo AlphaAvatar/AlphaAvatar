@@ -6,7 +6,7 @@ Run the Host management service, and manage the Host that runs for an applicatio
 alphaavatar host start [--bind ADDRESS] [--port PORT]
 alphaavatar host status [--json]
 alphaavatar host stop
-alphaavatar host pair [--approve REQUEST | --reject REQUEST]
+alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
 alphaavatar stop
 ```
@@ -70,8 +70,14 @@ management:
   origins: []            # Web App origins a browser may call the API from
 ```
 
-A `bind` other than loopback needs `tls`: device tokens and credentials cross that network. A TLS
-proxy in front of a loopback bind serves as well. `url` is the address `host pair` and `/v1/host`
+Off loopback, the network listener always speaks TLS: device tokens and credentials cross that
+network. Without `tls`, the Host serves a certificate of its own: it makes a key on first use, kept
+in `settings/management.key` (readable only by you), and a certificate for it,
+`settings/management.crt`, made again for the same key before it ends. No certificate authority
+vouches for it, so devices trust it by its public key, which `host pair` shows as `tls key` and
+puts in its invitations; a renewed certificate keeps the key, a new key needs confirming again.
+With `tls`, its certificate is served as it is. A TLS proxy in front of a loopback bind serves as
+well; its certificate is the one devices see. `url` is the address `host pair` and `/v1/host`
 give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
 unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
 listener (the port in use) runs without it, the local socket still there; `host start` stops
@@ -93,12 +99,22 @@ These exit 1 when no Host runs for the home.
 A device, such as the App on a phone, pairs once and then holds a token of its own:
 
 1. On the Host's machine, `alphaavatar host pair` creates a one-time code and shows it with the
-   Host's network URL and fingerprint. The code lasts 10 minutes; a new one replaces it.
-2. The device sends the code with a name and a key of its own making. The terminal shows the
-   request: the device's name, its fingerprint and the scopes it asks for.
+   Host's network address, fingerprint and TLS key, and as an invitation: a QR code and the link
+   it holds (`alphaavatar://pair?...`). The code lasts 10 minutes; a new one replaces it.
+2. The device scans the code with its camera or opens the link (or has its address and code
+   entered by hand), checks the address and the Host, and sends the code with a name and a key of
+   its own making. The terminal shows the request: the device's name, its fingerprint and the
+   scopes it asks for.
 3. Compare the fingerprint with the one the device shows, then approve or reject. Without a
    terminal, `host pair` prints the code and exits; decide with `--approve REQUEST` or
    `--reject REQUEST`.
+
+An invitation holds the address to reach, the code and when it ends, the Host's ID and
+fingerprint, and its TLS key when it serves its own certificate; never a token or a credential.
+It is no network path: the address must be reachable from the device, so `--url` names another
+one, such as the HTTPS address of a proxy or a private network the device reaches the Host by.
+The address is HTTPS, or plain HTTP on the Host's own machine only. A Host listening on every
+address names this machine's address on its local network.
 
 Approving gives the device its token, which it fetches once with its key; the code is then used
 up. Rejecting invalidates the code, as do ten wrong codes. Codes and undecided requests end with
@@ -121,7 +137,7 @@ send `Authorization: Bearer <token>`. A refusal answers
 
 | Route | Scope | Does |
 | --- | --- | --- |
-| `GET /v1/host` | anyone | Who the Host is: ID, API and AlphaAvatar version, URL, TLS, fingerprint, whether pairing is open |
+| `GET /v1/host` | anyone | Who the Host is: ID, API and AlphaAvatar version, URL, TLS, fingerprint, the key of the certificate it serves itself (`tls_spki`), whether pairing is open |
 | `GET /v1/host/status` | manage | The Host, its build, its Avatar and the operations running |
 | `GET /v1/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /v1/avatar/start`, `/v1/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only |
@@ -133,7 +149,7 @@ send `Authorization: Bearer <token>`. A refusal answers
 | `GET`, `PATCH /v1/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /v1/doctor/checks`, `POST /v1/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /v1/operations`, `GET /v1/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
-| `POST /v1/pairing/codes`, `GET /v1/pairing` | pair | A new code; the current one and its requests |
+| `POST /v1/pairing/codes`, `GET /v1/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
 | `POST /v1/pairing/requests`, `GET /v1/pairing/requests/{id}` | anyone | A device's request; its state, and its token once approved (`X-Device-Key`) |
 | `POST /v1/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request |
 | `GET /v1/devices`, `DELETE /v1/devices/{id}` | pair | The paired devices; revoke one |

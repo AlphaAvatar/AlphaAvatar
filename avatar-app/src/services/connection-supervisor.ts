@@ -41,7 +41,7 @@ import {
   identityOf,
   lastSeen,
   transitional,
-  transportTrust,
+  transportOf,
   unverified,
   type AuthorizationValue,
   type CompatibilityValue,
@@ -407,6 +407,20 @@ export class ConnectionSupervisor {
       this.#update({ ...this.#staled(), link: this.#link({ state: "redirected", reason: null, detail, checkedAt: now }) });
       return this.#timing.waiting;
     }
+    if (kind === "untrusted") {
+      // The address answers with a certificate neither the system trusts nor the one confirmed
+      // (its key changed, say): nothing it says is evidence, and nothing is sent until the user
+      // confirms the new key. Not a failure to retry.
+      const shown = (error as HostError).detail.spki ?? null;
+      this.#update({
+        ...this.#staled(),
+        link: { ...reachable(now, this.#failures), detail: null },
+        transport: current({ state: "untrusted", key: shown, hostCertificate: null }, now),
+        identity: current(unverified(entry), now),
+        authorization: current(notSent(entry, "transport"), now),
+      });
+      return this.#timing.waiting;
+    }
 
     this.#failing = true;
     this.#failures += 1;
@@ -558,10 +572,13 @@ export class ConnectionSupervisor {
       this.#update({ link: { ...NO_LINK, state: "unsupported", checkedAt: this.#clock.now() } });
       return null;
     }
+    // The pin the user confirmed for this Host's own certificate, if it has one.
+    const pin = entry.transport?.kind === "pinned" ? entry.transport.spki : null;
     const client = new HostClient({
       baseUrl: entry.address,
       transport: this.#transport,
       timeouts: this.#timeouts,
+      pin,
     });
 
     // 1. Who answers, asked without a token.
@@ -576,8 +593,8 @@ export class ConnectionSupervisor {
     this.#update({ link: reachable(now, this.#failures) });
 
     // 2. Over what. An answer over an untrusted transport is no evidence of who answered.
-    const trust = transportTrust(entry.address, probe.tls);
-    if (trust === "untrusted") {
+    const trust = transportOf(entry.address, probe, probe.identity.tls_spki);
+    if (trust.state === "untrusted") {
       this.#update({
         ...this.#staled(),
         transport: current(trust, now),

@@ -16,7 +16,7 @@
 invalid.
 
     management:
-      bind: 127.0.0.1      # The network listener's address; another than loopback needs TLS
+      bind: 127.0.0.1      # The network listener's address; off loopback, always over TLS
       port: 8091           # 0: a free port
       url: https://host.example:8091  # Where clients reach it, when not its listening address
       tls:                 # PEM files, for clients that reach the Host over a network
@@ -24,15 +24,17 @@ invalid.
         key: /path/to/host.key
       origins: []          # Web App origins a browser may call the API from
 
-The Host's own user reaches it through a local socket regardless; the network listener answers
-paired devices, and anyone only who the Host is and how to pair.
+Off loopback without ``tls``, the Host serves a certificate of its own (``tls.py``), which
+devices trust by its public key. The Host's own user reaches it through a local socket
+regardless; the network listener answers paired devices, and anyone only who the Host is and
+how to pair.
 """
 
 from __future__ import annotations
 
 import ipaddress
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TLSConfig(BaseModel):
@@ -68,13 +70,9 @@ class ManagementConfig(BaseModel):
         except ValueError:
             return False
 
-    @model_validator(mode="after")
-    def _encrypted_off_loopback(self) -> ManagementConfig:
-        # Device tokens and credentials cross that network: in the clear, anyone on it reads
-        # them. A TLS proxy in front keeps the bind on loopback.
-        if not self.loopback and self.tls is None:
-            raise ValueError(
-                f"management.bind {self.bind} is not loopback: set management.tls, or bind "
-                "127.0.0.1 behind a TLS proxy"
-            )
-        return self
+    @property
+    def own_tls(self) -> bool:
+        """Whether the Host serves a certificate of its own: off loopback, none configured.
+        Device tokens and credentials cross that network, never in the clear; a TLS proxy in
+        front keeps the bind on loopback."""
+        return not self.loopback and self.tls is None

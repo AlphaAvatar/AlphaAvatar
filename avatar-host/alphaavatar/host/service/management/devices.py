@@ -85,6 +85,10 @@ class Devices:
     def host_id(self) -> str:
         return self._host_id
 
+    def use_certificate(self, certificate: bytes) -> None:
+        """The certificate the listener serves, once made: the fingerprint's source."""
+        self._certificate = certificate
+
     @property
     def host_fingerprint(self) -> str:
         """The TLS certificate's fingerprint when the Host serves TLS, else its identity's."""

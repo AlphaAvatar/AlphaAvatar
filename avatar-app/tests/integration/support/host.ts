@@ -76,8 +76,9 @@ interface Launched {
   readonly socket: string;
 }
 
-/** `alphaavatar host start` on `home`, on `port` (0: any free one), once it is listening. */
-async function launch(home: string, port: number): Promise<Launched> {
+/** `alphaavatar host start` on `home`, on `port` (0: any free one), once it is listening; off
+ * loopback (`bind`), it serves its own certificate. */
+async function launch(home: string, port: number, bind: string): Promise<Launched> {
   // Only what the Host needs: no credentials from the caller's environment, and its working
   // directory is the home, so no .env file of the repository is read.
   const environment: NodeJS.ProcessEnv = {
@@ -91,7 +92,7 @@ async function launch(home: string, port: number): Promise<Launched> {
   };
   const runFile = join(home, "run", "host.json");
   await rm(runFile, { force: true });
-  const child = spawn(HOST_BIN, ["host", "start", "--port", String(port)], {
+  const child = spawn(HOST_BIN, ["host", "start", "--bind", bind, "--port", String(port)], {
     cwd: home,
     env: environment,
     stdio: ["ignore", "ignore", "pipe"],
@@ -100,7 +101,7 @@ async function launch(home: string, port: number): Promise<Launched> {
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => (errors = (errors + chunk).slice(-4000)));
 
-  let found: { url: string; socket: string } | undefined;
+  let found: { url: string | null; listen: string; socket: string } | undefined;
   for (let waited = 0; waited < 60_000 && found === undefined; waited += 100) {
     if (child.exitCode !== null) break;
     if (existsSync(runFile)) {
@@ -116,7 +117,9 @@ async function launch(home: string, port: number): Promise<Launched> {
     child.kill("SIGKILL");
     throw new Error(`The Host did not start:\n${errors}`);
   }
-  return { child, url: found.url, socket: found.socket };
+  // On every address the Host knows no URL a client reaches; this machine's loopback does.
+  const url = found.url ?? found.listen.replace("//0.0.0.0:", "//127.0.0.1:");
+  return { child, url, socket: found.socket };
 }
 
 async function halt(launched: Launched): Promise<void> {
@@ -128,7 +131,7 @@ async function halt(launched: Launched): Promise<void> {
   }
 }
 
-export async function startHost(): Promise<RunningHost> {
+export async function startHost({ bind = "127.0.0.1" }: { bind?: string } = {}): Promise<RunningHost> {
   if (!existsSync(HOST_BIN)) {
     throw new Error(
       `No Host at ${HOST_BIN}: run \`uv sync --all-packages --locked\` in the repository, ` +
@@ -139,7 +142,7 @@ export async function startHost(): Promise<RunningHost> {
   const home = await mkdtemp(join(tmpdir(), "alphaavatar-app-it-"));
   let running: Launched;
   try {
-    running = await launch(home, 0);
+    running = await launch(home, 0, bind);
   } catch (error) {
     await rm(home, { recursive: true, force: true });
     throw error;
@@ -152,7 +155,7 @@ export async function startHost(): Promise<RunningHost> {
     local: (method, path, body) => socketCall(running.socket, method, path, body),
     halt: () => halt(running),
     async resume() {
-      running = await launch(home, port);
+      running = await launch(home, port, bind);
       if (running.url !== url) throw new Error(`The Host came back at ${running.url}, not ${url}`);
     },
     async stop() {

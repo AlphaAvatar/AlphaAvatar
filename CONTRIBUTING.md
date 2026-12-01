@@ -214,10 +214,12 @@ needs no configuration, model or paid service. After a Host API change, run it w
 fixtures' diff.
 
 iOS builds need a Mac with the Xcode version the App's Expo SDK supports, CocoaPods, Node and
-pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed)
-and runs a development build; Expo Go cannot load the App's own native modules. Sign with a
-Personal Team or a paid Apple Developer account. On a device, turn on Developer Mode and keep
-the iPhone, the Mac and the Host on one network. TestFlight, App Store distribution and iOS CI
+pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed),
+with the App's own module (`modules/alphaavatar-transport`, its Host transport), and runs a
+development build; Expo Go cannot load it. Sign with a Personal Team or a paid Apple Developer
+account. On a device, turn on Developer Mode; the development build loads its code from the
+Mac's Metro, so keep the iPhone on the Mac's network, and let it reach the Host there or by a
+secure remote address (`alphaavatar host pair --url`). TestFlight, App Store distribution and iOS CI
 are not set up yet.
 
 ## Code conventions

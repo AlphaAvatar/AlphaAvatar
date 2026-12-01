@@ -1,0 +1,39 @@
+/**
+ * The native side of the App's Host transport on iOS (ios/): URLSession, redirects never
+ * followed, certificates trusted by the system or by the SPKI pin the user confirmed. The App
+ * reaches it through `nativeTransport` (src/platform/http/native-transport.ts), never directly.
+ */
+import { requireNativeModule } from "expo-modules-core";
+
+export interface NativeRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string | null;
+  readonly timeoutMs: number;
+  readonly pin: string | null;
+}
+
+/** One exchange's result: an answer, or why there is none. It never rejects. */
+export interface NativeOutcome {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly text: string;
+  /** How the certificate that answered was trusted: `system`, `pinned`, or null for HTTP. */
+  readonly tls: "system" | "pinned" | null;
+  /** The answering certificate's SPKI pin; for `untrusted`, the one it showed. */
+  readonly spki: string | null;
+  readonly failure: "network" | "timeout" | "aborted" | "redirected" | "untrusted" | null;
+  readonly message: string | null;
+}
+
+export interface NativeTransportModule {
+  send(id: string, request: NativeRequest): Promise<NativeOutcome>;
+  /** End the exchange `id`: it resolves as `aborted`, whatever it would have answered. */
+  cancel(id: string): void;
+}
+
+/** The module, loaded when first asked for: only on iOS, where it is built in. */
+export function nativeTransportModule(): NativeTransportModule {
+  return requireNativeModule<NativeTransportModule>("AlphaAvatarTransport");
+}

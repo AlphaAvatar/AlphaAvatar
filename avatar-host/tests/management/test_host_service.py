@@ -25,7 +25,6 @@ from pathlib import Path
 import aiohttp
 import pytest
 from management_doubles import StandIn, configured
-from pydantic import ValidationError
 
 from alphaavatar.host.configs.bundles import ConfigReferenceError
 from alphaavatar.host.service.management.avatar import AvatarLoadError
@@ -119,6 +118,63 @@ async def test_with_no_configuration_the_host_answers_its_user_and_shows_strange
     status, found = await channels.call("local", "GET", "/v1/host/status")
     assert found["avatar"]["state"] == "stopped" and found["home"] == str(paths.root)
     assert running_host(paths)["socket"] == channels.service.socket_path
+
+
+async def test_a_pairing_code_comes_with_its_invitation_and_nothing_that_outlives_it(channels):
+    from urllib.parse import parse_qs, urlsplit
+
+    status, code = await channels.call("local", "POST", "/v1/pairing/codes")
+    assert status == 201 and code["invitation_url"] == channels.service.listen
+    link = urlsplit(code["invitation"])
+    fields = {key: values[0] for key, values in parse_qs(link.query).items()}
+    assert (link.scheme, link.netloc) == ("alphaavatar", "pair")
+    assert fields == {
+        "v": "1",
+        "url": channels.service.listen,
+        "code": code["code"],
+        "expires": code["expires_at"],
+        "host": channels.service.devices.host_id,
+        "fp": code["host_fingerprint"],
+    }  # On loopback it serves no certificate: no pin. Never a token.
+
+
+async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http_off_loopback(
+    channels,
+):
+    from urllib.parse import parse_qs, urlsplit
+
+    status, code = await channels.call(
+        "local", "POST", "/v1/pairing/codes", body={"url": "https://host.example:8443/"}
+    )
+    assert status == 201
+    assert parse_qs(urlsplit(code["invitation"]).query)["url"] == ["https://host.example:8443"]
+
+    for refused in ("http://192.168.1.20:8091", "https://user:secret@host.example", "ftp://x"):
+        status, answer = await channels.call(
+            "local", "POST", "/v1/pairing/codes", body={"url": refused}
+        )
+        assert status == 400 and answer["error"]["code"] == "invalid_request"
+    # A refused address leaves the code as it was.
+    assert channels.service.devices.pairing()["code"]["state"] == "active"
+
+
+async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
+    paths, owned_addresses, socket_root, monkeypatch
+):
+    from alphaavatar.host.service.management import invitation
+
+    monkeypatch.setattr(invitation, "lan_address", lambda: "192.168.1.20")
+    service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
+    async with serving(service, owned_addresses):
+        owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
+        code, made = await service.devices.new_code()
+        invited = service.invite(code, made.to_dict()["expires_at"], None)
+        port = service.listen.rsplit(":", 1)[1]
+        assert invited["invitation_url"] == f"https://192.168.1.20:{port}"
+        assert f"spki={service.identity()['tls_spki']}" in invited["invitation"]
+
+        monkeypatch.setattr(invitation, "lan_address", lambda: None)
+        assert service.invite(code, made.to_dict()["expires_at"], None)["invitation"] is None
 
 
 async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(channels):
@@ -241,9 +297,35 @@ async def test_a_browser_origin_is_answered_only_when_listed(paths, owned_addres
                 assert "Access-Control-Allow-Origin" not in response.headers
 
 
-def test_a_network_bind_off_loopback_needs_tls():
-    with pytest.raises(ValidationError, match="not loopback"):
-        ManagementConfig(bind="0.0.0.0")
+async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
+    paths, owned_addresses, socket_root
+):
+    import ssl
+
+    from alphaavatar.host.service.management.tls import spki_pin
+
+    service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
+    async with serving(service, owned_addresses):
+        assert service.listen.startswith("https://0.0.0.0:")
+        port = int(service.listen.rsplit(":", 1)[1])
+        owned_addresses.add(("127.0.0.1", port))
+        identity = service.identity()
+        assert identity["tls"] is True and identity["tls_spki"]
+
+        # The certificate a device meets in the handshake is the one whose pin the Host tells,
+        # and the one its fingerprint comes from.
+        trusting_nothing = ssl.create_default_context()
+        trusting_nothing.check_hostname = False
+        trusting_nothing.verify_mode = ssl.CERT_NONE
+        reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=trusting_nothing)
+        served = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+        writer.close()
+        await writer.wait_closed()
+        assert spki_pin(served) == identity["tls_spki"]
+        assert (paths.settings_dir / "management.key").stat().st_mode & 0o077 == 0
+
+
+def test_loopback_needs_no_certificate():
     assert ManagementConfig(bind="::1").loopback
     assert not ManagementConfig(bind="0.0.0.0", tls={"certificate": "c", "key": "k"}).loopback
 

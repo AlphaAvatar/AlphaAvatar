@@ -55,7 +55,8 @@ sets `application.home`, it must name that same home. See
 ├── settings/
 │   ├── settings.yaml              # default_bundle, the stored credentials' name, management.
 │   ├── credentials-<id>.env       # Credentials setup stored, readable only by you.
-│   └── management.json            # The Host's identity and paired devices, readable only by you.
+│   ├── management.json            # The Host's identity and paired devices, readable only by you.
+│   └── management.key, .crt       # Off loopback without tls: the Host's own TLS key and certificate.
 ├── run/                           # The running Host's lock and run file; readable only by you.
 ├── cache/                         # The application cache, unless application.cache_root moves it.
 │   ├── models/                    # Downloaded model files.
@@ -77,7 +78,9 @@ identifier, and the filesystem-safe form of the Avatar ID.
   store what you typed; [credentials](../cli/config.md#credentials) says where else a command
   finds them.
 - **The Host** ([host](../cli/host.md)): `management.json` holds its identity and the devices
-  paired with it, each with its token's hash; `run/` holds the lock one running Host takes and the
+  paired with it, each with its token's hash; `management.key` and `management.crt`, the TLS key
+  and certificate it serves when it listens beyond loopback without `management.tls` (devices pin
+  that key: keep the key with the rest, or pair them again); `run/` holds the lock one running Host takes and the
   file naming its local socket, removed when it stops. The lock file stays.
 - **The cache** keeps model files under `models/`; it can be cleared and downloaded again, unlike
   the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing

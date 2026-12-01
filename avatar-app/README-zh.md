@@ -2,8 +2,8 @@
 
 连接并管理 AlphaAvatar Host 的客户端，用同一套 TypeScript + React Native（Expo）代码覆盖 Web 和
 iOS。目前仍在开发中：已有 App 的基础框架、Host 管理 API 的客户端、已保存的 Host 列表和 App 为它们
-保存的秘密，以及对所选 Host 的连接监督；入口页面只显示 App 的版本，配对和状态页面在后续步骤中加入。
-尚未发布可安装的 App。
+保存的秘密、对所选 Host 的连接监督、通过邀请配对，以及 iOS 上自己的 HTTP 传输层。页面只有配对所需的
+几个，App 的页面在后续步骤中加入。尚未发布可安装的 App。
 
 ## 📦 包结构
 
@@ -12,12 +12,14 @@ avatar-app/
 ├── app.config.ts        # Expo 配置；版本取自 package.json
 ├── package.json         # 依赖和脚本；"version" 由 VERSION 写入
 ├── pnpm-lock.yaml
+├── modules/
+│   └── alphaavatar-transport/  # iOS：基于 URLSession 的 Host 传输层（Swift）
 ├── src/
 │   ├── app/             # 入口与路由（Expo Router）
 │   ├── features/        # 页面及其视图逻辑，不做 I/O
 │   ├── protocol/        # Host 管理 API v1：类型、应答校验、错误
 │   ├── clients/         # 管理面客户端，以及它不外泄的设备令牌和设备密钥
-│   ├── services/        # 已保存的 Host（HostRegistry）；连接监督
+│   ├── services/        # 已保存的 Host（HostRegistry）；连接监督；配对
 │   ├── state/           # 页面读取的状态：已保存的 Host、连接，各条状态分开
 │   └── platform/        # 平台边界：HTTP、存储、时钟、前后台、App 自身的信息
 └── tests/
@@ -40,7 +42,7 @@ pnpm typecheck && pnpm lint && pnpm test
 pnpm build:web           # 把 Web 版本构建为 dist/ 中的静态文件
 ```
 
-App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用要等 App 的原生传输层；`fetchTransport()` 在那里拒绝创建。
+App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用经由 App 自己的传输层（`modules/alphaavatar-transport`，基于 URLSession），它在跟随之前拒绝重定向；`fetchTransport()` 在那里拒绝创建。
 
 ## 已保存的 Host 与秘密
 
@@ -63,14 +65,22 @@ App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内�
 
 App 分别显示以上各项，以及 Avatar 的状态和作为事实的配置情况（运行中配置的来源、bundle、默认 bundle、最近一次失败、是否需要重启）。从未读取的保持未知；连接断开前读取的标为"上次看到"。
 
-401 会停止需要鉴权的读取，并删除被拒绝的令牌；403 表示令牌缺少相应的权限，令牌保留。地址上换成了别的 Host、Host 尚未在当前地址上得到确认、或者经明文 HTTP 连接另一台机器时，令牌一律扣留。没有变化时检查逐渐放缓，Host 不应答时按退避重试，App 在后台时暂停。App 只读取：重连不会重发启动、停止或保存，断开连接也不会停止 Host 上的任何东西。iOS 上的 Host 调用要等 App 的原生传输层。
+401 会停止需要鉴权的读取，并删除被拒绝的令牌；403 表示令牌缺少相应的权限，令牌保留。地址上换成了别的 Host、Host 尚未在当前地址上得到确认、或者经明文 HTTP 连接另一台机器时，令牌一律扣留。没有变化时检查逐渐放缓，Host 不应答时按退避重试，App 在后台时暂停。App 只读取：重连不会重发启动、停止或保存，断开连接也不会停止 Host 上的任何东西。
 
-`pnpm test:integration` 让管理面客户端和连接监督对着真实的 Host 运行：在临时应用目录中执行
+## 配对
+
+Host 的用户运行 `alphaavatar host pair`：它显示一个二维码和其中的邀请链接，手机相机扫码后会在 App 中打开（也可以粘贴链接，或者手动输入地址和配对码）。邀请包含访问 Host 的地址、配对码及其到期时间、Host 的 ID 和指纹，以及 Host 自己的证书的公钥；不含任何令牌。邀请不是网络通道：设备必须能访问那个地址，可以在同一网络中，也可以通过 Host 所有者提供的安全远程地址。
+
+App 先核对再请求，并说明哪一项没通过：地址不可达；传输不可信（证书既不是系统信任的，公钥也与邀请中的不一致；手动输入地址时，由用户与电脑屏幕上的公钥核对）；应答的不是邀请中的 Host；或者请求被拒、未获批准。之后只请求一次 `manage` 权限，显示两边屏幕都要核对的指纹，并在 App 打开期间等待批准。停止等待只在这台设备上停止：请求会留在 Host 上，直到过期或被处理。令牌只交付一次，存入秘密存储；存储失败时，趁令牌还在内存中重试保存。之后选中这个 Host，开始连接监督。
+
+在 iOS 上，系统信任的证书照常校验（证书链与主机名）；系统不信任的证书，只按邀请中或用户确认过的公钥（SPKI）信任。续签的证书公钥不变，照常连接；换了公钥则扣留令牌，直到用户确认。TLS 终端的公钥与 Host 的 ID 分开显示：公开的 `host_id` 一致不是密码学证明。浏览器只接受它自己信任的证书：Host 自己的证书在浏览器中无法连接，远程 Host 需要浏览器信任的证书。
+
+`pnpm test:integration` 让管理面客户端、连接监督和配对对着真实的 Host 运行：在临时应用目录中执行
 `alphaavatar host start`，使用仓库的 `.venv`（或 `ALPHAAVATAR_BIN` 指定的命令）。它不需要
 Avatar 配置、模型或付费服务。设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 时，会重新记录 Host 的应答，
 供契约测试使用。
 
-iOS 版本在装有 Xcode 的 Mac 上构建：`pnpm ios` 根据 `app.config.ts` 生成原生工程并运行开发
+iOS 版本在装有 Xcode 的 Mac 上构建：`pnpm ios` 根据 `app.config.ts` 生成原生工程（包括 App 自己的传输层模块）并运行开发
 构建。模拟器、真机和分发的步骤见 [CONTRIBUTING](../CONTRIBUTING-zh.md#app-开发)。
 
 ## 边界

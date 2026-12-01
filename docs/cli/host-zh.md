@@ -6,7 +6,7 @@
 alphaavatar host start [--bind ADDRESS] [--port PORT]
 alphaavatar host status [--json]
 alphaavatar host stop
-alphaavatar host pair [--approve REQUEST | --reject REQUEST]
+alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
 alphaavatar stop
 ```
@@ -59,7 +59,7 @@ management:
   origins: []            # 允许浏览器从哪些 Web App 来源调用 API
 ```
 
-`bind` 不是回环地址时必须设置 `tls`：设备令牌和凭据会经过那个网络。也可以绑定回环地址，在前面放一个 TLS 代理。`url` 是 `host pair` 和 `/v1/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
+网络监听不在回环地址上时总是使用 TLS：设备令牌和凭据会经过那个网络。没有设置 `tls` 时，Host 使用自己的证书：第一次使用时生成密钥，保存在 `settings/management.key`（只有你能读取），并为它生成证书 `settings/management.crt`，到期前用同一密钥重新签发。没有证书机构为它担保，所以设备按它的公钥信任它：`host pair` 显示为 `tls key`，并写进邀请；续签的证书公钥不变，换了密钥则需要重新确认。设置了 `tls` 时，按原样使用其中的证书。也可以绑定回环地址，在前面放一个 TLS 代理，此时设备看到的是代理的证书。`url` 是 `host pair` 和 `/v1/host` 告诉客户端的地址，例如代理的地址或本机的名称；不设置时就是监听地址，而 Host 监听所有地址（`0.0.0.0`、`::`）时则为未知，因为客户端无法连接这样的地址。由 `start` 启动的 Host 打不开网络监听时（例如端口被占用），会在没有它的情况下继续运行，本地 socket 仍然可用；`host start` 则会停止。
 
 ## `host status`、`host stop` 和 `stop`
 
@@ -73,9 +73,11 @@ management:
 
 一台设备（例如手机上的 App）只需配对一次，之后持有自己的令牌：
 
-1. 在 Host 所在的机器上，`alphaavatar host pair` 创建一个一次性配对码，并显示 Host 的网络 URL 和指纹。配对码 10 分钟内有效；新建一个会替换旧的。
-2. 设备发送配对码，附上名称和一个由它自己生成的密钥。终端会显示这个请求：设备名称、设备指纹和它请求的权限范围。
+1. 在 Host 所在的机器上，`alphaavatar host pair` 创建一个一次性配对码，显示 Host 的网络地址、指纹和 TLS 公钥，并给出邀请：一个二维码及其中的链接（`alphaavatar://pair?...`）。配对码 10 分钟内有效；新建一个会替换旧的。
+2. 设备用相机扫码或打开链接（也可以手动输入地址和配对码），核对地址和 Host 后，发送配对码，附上名称和一个由它自己生成的密钥。终端会显示这个请求：设备名称、设备指纹和它请求的权限范围。
 3. 把指纹与设备上显示的核对一致后，批准或拒绝。没有终端时，`host pair` 打印配对码后退出；用 `--approve REQUEST` 或 `--reject REQUEST` 决定。
+
+邀请包含要访问的地址、配对码及其到期时间、Host 的 ID 和指纹，以及 Host 使用自己的证书时的 TLS 公钥；不含任何令牌或凭据。它不是网络通道：地址必须能从设备访问到，所以可以用 `--url` 指定另一个地址，例如代理的 HTTPS 地址，或设备经私人网络访问 Host 的地址。地址必须是 HTTPS，只有在 Host 本机上才可以是明文 HTTP。Host 监听所有地址时，邀请使用本机在局域网中的地址。
 
 批准后，设备用自己的密钥取回令牌，只能取一次；配对码随即作废。拒绝会使配对码失效，连续输错十次也会。配对码和未决定的请求随 Host 结束。已配对的设备保存在 `settings/management.json` 中，每台只保存令牌的哈希，直到执行 `alphaavatar host devices --revoke DEVICE`。
 
@@ -92,7 +94,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 | 路由 | 权限范围 | 作用 |
 | --- | --- | --- |
-| `GET /v1/host` | 任何人 | 这是哪个 Host：ID、API 与 AlphaAvatar 版本、URL、TLS、指纹、是否开放配对 |
+| `GET /v1/host` | 任何人 | 这是哪个 Host：ID、API 与 AlphaAvatar 版本、URL、TLS、指纹、它自己的证书的公钥（`tls_spki`）、是否开放配对 |
 | `GET /v1/host/status` | manage | Host、它的构建、它的 Avatar，以及正在运行的操作 |
 | `GET /v1/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
 | `POST /v1/avatar/start`、`/v1/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
@@ -104,7 +106,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET`、`PATCH /v1/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
 | `GET /v1/doctor/checks`、`POST /v1/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /v1/operations`、`GET /v1/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
-| `POST /v1/pairing/codes`、`GET /v1/pairing` | pair | 新的配对码；当前配对码及其请求 |
+| `POST /v1/pairing/codes`、`GET /v1/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它）；当前配对码及其请求 |
 | `POST /v1/pairing/requests`、`GET /v1/pairing/requests/{id}` | 任何人 | 设备的配对请求；它的状态，批准后一次性给出令牌（`X-Device-Key`） |
 | `POST /v1/pairing/requests/{id}/approve`、`.../reject` | pair | 决定一个请求 |
 | `GET /v1/devices`、`DELETE /v1/devices/{id}` | pair | 已配对的设备；吊销其中一台 |

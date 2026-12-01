@@ -14,6 +14,7 @@ const IDENTITY = {
   url: "http://127.0.0.1:8091",
   tls: false,
   fingerprint: "79CC-80D5-EC05-CD23",
+  tls_spki: null,
   pairing: { active: false },
 };
 

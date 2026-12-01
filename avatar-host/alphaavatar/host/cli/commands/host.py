@@ -379,9 +379,24 @@ def shutdown() -> int:
     return 0
 
 
-def pair(*, approve: str | None, reject: str | None) -> int:
-    """``alphaavatar host pair``: a pairing code, then each request decided at the terminal;
-    or one request decided by its ID."""
+def _invitation(report: Report, link: str) -> None:
+    """The invitation as a QR code a phone's camera opens, and as its link."""
+    import io
+
+    import segno
+
+    drawn = io.StringIO()
+    segno.make(link, error="m").terminal(out=drawn, compact=True, border=2)
+    report.write()
+    for line in drawn.getvalue().splitlines():
+        report.write(line)
+    report.write()
+    report.wrapped(link, indent=2)
+
+
+def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> int:
+    """``alphaavatar host pair``: a pairing code and its invitation, then each request decided
+    at the terminal; or one request decided by its ID."""
     report = Report()
     report.title("Host pair")
     if (client := _client(report)) is None:
@@ -397,20 +412,37 @@ def pair(*, approve: str | None, reject: str | None) -> int:
         report.write()
         return 0
 
-    status, code = client.call("POST", "/v1/pairing/codes")
+    status, code = client.call("POST", "/v1/pairing/codes", {"url": url} if url else None)
     if status != 201:
         _refused(report, code)
         return 1
 
+    from alphaavatar.host.service.management.tls import pin_for_people
+
+    pin = code.get("tls_spki")
     facts = {
+        "address": code.get("invitation_url") or code["url"] or "unknown",
         "code": code["code"],
-        "url": code["url"] or "unknown: set management.url, or no network listener",
         "fingerprint": code["host_fingerprint"],
+        "tls key": pin_for_people(pin) if pin else "none: a certificate authority or proxy vouches",
         "expires": code["expires_at"],
     }
     column = report.column(list(facts))
     for label, value in facts.items():
         report.row(label, value, column=column)
+    if code.get("invitation"):
+        _invitation(report, code["invitation"])
+        report.wrapped(
+            "Scan it with the phone's camera, or open the link on the device. It holds the "
+            "address, this code and what the device checks the Host by; no token.",
+            indent=2,
+        )
+    else:
+        report.wrapped(
+            f"No invitation: {code.get('invitation_problem')}. Pass --url with the HTTPS "
+            "address devices reach the Host at, or enter the address and code on the device.",
+            indent=2,
+        )
     report.write()
     if not sys.stdin.isatty():
         report.wrapped(

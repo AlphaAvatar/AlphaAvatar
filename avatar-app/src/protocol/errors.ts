@@ -10,6 +10,8 @@ import { errorEnvelopeSchema } from "./v1";
  * - `timeout`, `aborted`: no answer in time; the caller canceled.
  * - `redirected`: the address answered with a redirect, not followed, so nothing meant for the
  *   chosen Host went elsewhere. The App asks for the address that answers itself.
+ * - `untrusted`: its certificate is neither trusted by the system nor the one pinned (native
+ *   transports only); `detail.spki` is the pin of the one it showed.
  * - `unauthorized` (401): no device token, or one the Host no longer accepts (revoked).
  * - `forbidden` (403): the device lacks the route's scope; also a wrong pairing code
  *   (`pairing_refused`).
@@ -24,6 +26,7 @@ export type HostErrorKind =
   | "timeout"
   | "aborted"
   | "redirected"
+  | "untrusted"
   | "unauthorized"
   | "forbidden"
   | "not_found"
@@ -38,6 +41,8 @@ export interface HostErrorDetail {
   readonly status?: number;
   readonly code?: string;
   readonly details?: unknown;
+  /** For `untrusted`: the SPKI pin of the certificate the address showed. */
+  readonly spki?: string;
 }
 
 export class HostError extends Error {
@@ -57,7 +62,8 @@ export class HostError extends Error {
       this.kind === "unreachable" ||
       this.kind === "timeout" ||
       this.kind === "aborted" ||
-      this.kind === "redirected"
+      this.kind === "redirected" ||
+      this.kind === "untrusted"
     );
   }
 }

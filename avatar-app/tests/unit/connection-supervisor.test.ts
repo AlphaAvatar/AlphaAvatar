@@ -98,7 +98,7 @@ describe("a check", () => {
     const seen = view();
     expect(seen).toMatchObject({ supervision: "active", entryId: entry.id, checking: false });
     expect(seen.link).toMatchObject({ state: "reachable", failures: 0 });
-    expect(value(seen.transport)).toBe("plain_loopback");
+    expect(value(seen.transport)).toEqual({ state: "plain_loopback", key: null, hostCertificate: null });
     expect(value(seen.identity)).toMatchObject({ state: "matches", recordedHostId: HOST_A, observedHostId: HOST_A });
     expect(value(seen.compatibility)).toMatchObject({ state: "compatible", api: 1 });
     expect(value(seen.authorization)).toMatchObject({ state: "authorized", scopes: ["manage"] });
@@ -421,7 +421,7 @@ describe("the token", () => {
     supervise().start();
     await settle();
 
-    expect(value(view().transport)).toBe("untrusted");
+    expect(value(view().transport)).toMatchObject({ state: "untrusted" });
     expect(value(view().identity)).toMatchObject({ state: "unverified", recordedHostId: HOST_A, observedHostId: null });
     expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "transport" });
     expect(network.authenticated()).toEqual([]);
@@ -433,7 +433,38 @@ describe("the token", () => {
     supervise().start();
     await settle();
 
-    expect(value(view().transport)).toBe("system_trusted");
+    expect(value(view().transport)).toEqual({ state: "system_trusted", key: "p".repeat(43), hostCertificate: false });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+  });
+
+  it("is sent to a pinned Host while its key stays, renewed or not; a new key holds it back until confirmed", async () => {
+    const pinned = "https://192.168.1.20:8091";
+    const key = "k".repeat(43);
+    const { host, entry } = await pairedHost(pinned, HOST_A, TOKEN_A);
+    host.certificate = { key, trusted: false, own: true };
+    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: key });
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    expect(value(view().transport)).toEqual({ state: "pinned", key, hostCertificate: true });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+
+    host.certificate = { key, trusted: false, own: true }; // Renewed: the same key.
+    await clock.advance(delay());
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+
+    host.certificate = { key: "n".repeat(43), trusted: false, own: true }; // A new key.
+    const sent = network.authenticated().length;
+    await clock.advance(delay());
+    expect(value(view().transport)).toEqual({ state: "untrusted", key: "n".repeat(43), hostCertificate: null });
+    expect(value(view().identity)).toMatchObject({ state: "unverified", recordedHostId: HOST_A });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "transport" });
+    expect(delay()).toBe(60_000); // Waiting for the user, not backing off.
+    await clock.advance(5 * 60_000);
+    expect(network.authenticated().length).toBe(sent);
+
+    await registry.setTransportTrust(entry.id, { kind: "pinned", spki: "n".repeat(43) }); // Confirmed.
+    await settle();
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
   });
 

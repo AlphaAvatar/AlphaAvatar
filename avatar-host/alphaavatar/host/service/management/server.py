@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from . import home
+from . import home, invitation
 from .enums import Scope
 from .operations import ManagementError
 
@@ -345,14 +345,23 @@ class ManagementAPI:
     """Pairing"""
 
     async def _new_code(self, request: web.Request) -> web.Response:
+        # The address the invitation names, when not the Host's own (a remote HTTPS entry):
+        # checked before the code is made, so a refusal leaves the current code as it is.
+        url = _string(await _body(request), "url", required=False)
+        if url is not None:
+            url = invitation.checked_url(url)
+
         code, generated = await self._service.devices.new_code()
         identity = self._service.identity()
+        made = generated.to_dict()
         return web.json_response(
             {
                 "code": code,
-                **generated.to_dict(),
+                **made,
                 "url": identity["url"],
                 "host_fingerprint": identity["fingerprint"],
+                "tls_spki": identity["tls_spki"],
+                **self._service.invite(code, made["expires_at"], url),
             },
             status=201,
         )

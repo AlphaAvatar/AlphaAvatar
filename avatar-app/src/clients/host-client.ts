@@ -38,6 +38,9 @@ export interface HostClientOptions {
   readonly transport: HttpTransport;
   readonly token?: DeviceToken;
   readonly timeouts?: Partial<Timeouts>;
+  /** The SPKI pin the user confirmed for this Host's certificate, if it is not one the system
+   * trusts (see `HttpRequest.pin`). */
+  readonly pin?: string | null;
 }
 
 export interface CallOptions {
@@ -57,6 +60,8 @@ export interface PairingInput {
 export interface IdentityProbe {
   readonly identity: HostIdentity;
   readonly tls: TlsTrust | null;
+  /** The pin of the certificate that answered, when the transport sees it (native). */
+  readonly spki: string | null;
 }
 
 export interface PairingProgress {
@@ -95,6 +100,7 @@ const TRANSPORT_KINDS = {
   timeout: "timeout",
   aborted: "aborted",
   redirected: "redirected",
+  untrusted: "untrusted",
 } as const;
 
 /**
@@ -108,12 +114,14 @@ export class HostClient {
   readonly #transport: HttpTransport;
   readonly #token: DeviceToken | undefined;
   readonly #timeouts: Timeouts;
+  readonly #pin: string | null;
 
   constructor(options: HostClientOptions) {
     this.baseUrl = normalizeHostAddress(options.baseUrl);
     this.#transport = options.transport;
     this.#token = options.token;
     this.#timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
+    this.#pin = options.pin ?? null;
   }
 
   /** Whether this client holds a device token for the routes that need one. */
@@ -128,6 +136,7 @@ export class HostClient {
       transport: this.#transport,
       token,
       timeouts: this.#timeouts,
+      pin: this.#pin,
     });
   }
 
@@ -141,7 +150,7 @@ export class HostClient {
     schema: T,
     timeoutMs: number,
     options: CallOptions & { auth?: boolean; body?: unknown; deviceKey?: DeviceKey },
-  ): Promise<{ value: z.infer<T>; tls: TlsTrust | null }> {
+  ): Promise<{ value: z.infer<T>; tls: TlsTrust | null; spki: string | null }> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.auth) {
       if (this.#token === undefined) {
@@ -168,10 +177,12 @@ export class HostClient {
         body,
         signal: options.signal,
         timeoutMs,
+        pin: this.#pin,
       });
     } catch (error) {
       if (error instanceof TransportError) {
-        throw new HostError(TRANSPORT_KINDS[error.failure], error.message);
+        const detail = error.spki === null ? {} : { spki: error.spki };
+        throw new HostError(TRANSPORT_KINDS[error.failure], error.message, detail);
       }
       throw error;
     }
@@ -201,7 +212,7 @@ export class HostClient {
         details: issues,
       });
     }
-    return { value: checked.data, tls: response.tls };
+    return { value: checked.data, tls: response.tls, spki: response.spki ?? null };
   }
 
   async #call<T extends z.ZodType>(
@@ -220,14 +231,14 @@ export class HostClient {
    * another version still says who it is.
    */
   async probe(options: CallOptions = {}): Promise<IdentityProbe> {
-    const { value, tls } = await this.#exchange(
+    const { value, tls, spki } = await this.#exchange(
       "GET",
       "/v1/host",
       hostIdentitySchema,
       this.#timeouts.identity,
       options,
     );
-    return { identity: value, tls };
+    return { identity: value, tls, spki };
   }
 
   /** `GET /v1/host`: who the Host is. Refuses a Host speaking another API version. */

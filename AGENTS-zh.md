@@ -67,7 +67,7 @@ Python 工作区包含四个基础包和十二个插件包。
 | `avatar-plugins/foundation/` | Context、Loop、Provider 和 Voice 的实现。 | [插件边界](avatar-plugins/README.md)。 |
 | `avatar-plugins/perception/` | Router、Memory、Persona、Character 和 Status。 | [插件目录](README.md#alphaavatar-plugins)。 |
 | `avatar-plugins/tools/` | DeepResearch、MCP 和 RAG。 | [插件边界](avatar-plugins/README.md)。 |
-| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储，以及连接监督；尚未提供可安装的 App。 | [App README](avatar-app/README.md)。 |
+| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储、连接监督、通过邀请配对，以及 iOS 传输层模块（`modules/`）；尚未提供可安装的 App。 | [App README](avatar-app/README.md)。 |
 | `examples/` | 完整配置示例及配套示例。 | [示例 README](examples/README.md)。 |
 | `tests/fixtures/` | 共享小样本及按需启用的大样本清单。 | `conftest.py` 和样本清单。 |
 | `packaging/linux/` | Linux 包构建、安装及能力 wheel。 | [Setup 指南](docs/cli/setup.md)、[升级指南](docs/cli/upgrade.md)、[清理指南](docs/cli/cleanup.md)。 |
@@ -598,7 +598,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
 | 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
 | 管理 API、配对或 Avatar 生命周期 | Host `service/management/` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
-| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol` → `clients` → `features`）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
+| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol` → `clients` → `services` → `features`；iOS 传输层在 `avatar-app/modules`）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。

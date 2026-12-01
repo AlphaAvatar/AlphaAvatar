@@ -11,7 +11,7 @@
   - §13：avatar-app 第一批；
   - §14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；
   - §17：剩余决策；
-  - §19：第一批第 1、2 步的实施记录（第四轮）；§20、§21：其 review 修复（第五、六轮）；§22：第 3 步 Host 列表与安全存储（第七轮）；§23：其 review 修复（第八轮）；§24：第二次 review 的剩余一处 P2（第九轮）；§25：第 4 步连接监督与各条状态轴（第十轮）；§26：其 review 修复（第十一轮）。
+  - §19：第一批第 1、2 步的实施记录（第四轮）；§20、§21：其 review 修复（第五、六轮）；§22：第 3 步 Host 列表与安全存储（第七轮）；§23：其 review 修复（第八轮）；§24：第二次 review 的剩余一处 P2（第九轮）；§25：第 4 步连接监督与各条状态轴（第十轮）；§26：其 review 修复（第十一轮）；§27：第 4 步收尾；§28：第 5 步可信连接与配对（第十二轮），含异地接入方案与 Mac／iPhone 验收步骤。
 
   以上是唯一的现行版本。
 - **历史记录：**
@@ -2347,3 +2347,348 @@ eligible → queued → running(阶段 k) ⇄ paused → completed
 ### 26.4 剩余限制
 
 §25.4 的限制照旧，仍未验证：真实浏览器、iOS 构建与真机、`AppState`。
+
+## 27. 第 4 步收尾（2026-12-01）
+
+第 4 步"连接监督与各条状态轴"已通过 review，CI 全绿。
+
+- **提交：** 实现在 `cac4ddfc`（§25），review 修复在 `fa438be0`（§26）。
+- **最终状态：** App 测试 207 项、真实 Host 集成测试 16 项。
+- **仍未验证：** 浏览器、iOS 构建与真机、`AppState`（§25.4）。
+
+## 28. 第十二轮：第一批第 5 步，可信连接与配对（2026-12-01）
+
+- **基线：** 远端 `dev/v0.7.0` 的 `fa438be0`，开始时工作区干净。
+- **本轮范围：** 包括配对所需的 Host 前置能力（局域网 TLS 与连接邀请）、iOS 原生传输层、配对服务与状态流程，以及本步必需的几个界面。
+- **不在本轮：** 第 6 步的完整页面、实时会话、设备内 runtime；开发机现有的网络入口也没有改动。
+- **依据：** 现行计划 §13.10、§13.14 第 5 步、§13.17，以及 Figma 的现行页面：Setup 的 C16–C26、D00、D03，Host 的 E03，以及三个功能页的 Behavior & contracts。
+
+### 28.1 连接范围
+
+产品不把"同一 Wi‑Fi"当作限制，以下几件事分开判断，互不替代：
+
+| 判断 | 由什么决定 |
+| --- | --- |
+| 网络是否可达 | 地址能否从设备访问到 |
+| TLS 是否可信 | 系统信任的证书，或者用户确认过的公钥 |
+| Host 身份 | 公开的 `host_id`，不是密码学证明 |
+| 配对授权 | Host 用户的批准 |
+
+- 邀请不是网络通道：它只携带地址等信息，不能让地址变得可达。
+- LiveKit 能连接，也不代表管理接口可达。
+- 同一套流程既适用于局域网地址，也适用于任何可达的远程 HTTPS 入口（`host pair --url`）。
+- 家庭 NAT 下的自动异地接入需要外部基础设施，本轮只形成方案，见 §28.7。
+
+### 28.2 Host 前置能力（`avatar-host/.../service/management/`）
+
+**局域网 TLS（`tls.py`，新增）：**
+
+- 监听非回环地址而又没有配置 `management.tls` 时，Host 不再报错，而是使用自己的证书：
+  - 首次使用时生成 EC P-256 密钥，保存为 `settings/management.key`（0600）；
+  - 为它签发自签名证书 `settings/management.crt`，有效期 825 天；到期前 30 天用同一把密钥重新签发，所以设备固定的公钥保持不变；
+  - 手工替换了密钥时，证书随之换新，公钥也随之改变。
+- 配置了 `management.tls` 时，按原样使用其中的证书。
+- `spki_pin` 计算证书公钥的固定值：DER 形式 SubjectPublicKeyInfo 的 SHA-256，base64url 编码、不带填充。
+- `pin_for_people` 把它显示为十六进制、每四位一组，与 App 的显示一致，方便人工核对。
+- `GET /v1/host` 新增 `tls_spki`：Host 自己提供的证书的公钥固定值；在回环地址上，或者位于 TLS 代理之后时为 null。
+
+**连接邀请（`invitation.py`，新增）：**
+
+格式为 `alphaavatar://pair?v=1&url=…&code=…&expires=…&host=…&fp=…[&spki=…]`，只包含：
+
+- 可达的入口地址：必须是 HTTPS；明文 HTTP 只允许回环地址；不含用户信息、查询或片段；
+- 有期限的配对信息：配对码及其到期时间；
+- 身份核对材料：`host_id`、Host 指纹，以及 Host 自己提供证书时的公钥固定值。
+
+不包含设备令牌或任何凭据。
+
+- **地址的来源：**
+  - 调用方给出的 `url`，在生成新配对码之前先校验，所以地址不合格时当前配对码不受影响；
+  - 否则用 Host 的 URL；
+  - Host 监听所有地址时，用本机在局域网中的地址：对 TEST-NET 地址做一次 UDP connect 来选出路由，不发送任何数据。
+- **API：** `POST /v1/pairing/codes` 新增可选请求体 `{"url"}`，应答中新增 `invitation`、`invitation_url`、`invitation_problem` 和 `tls_spki`。
+
+**CLI：**
+
+- `alphaavatar host pair` 新增 `--url`。
+- 输出地址、配对码、Host 指纹、TLS 公钥（人工核对格式）和到期时间，并在终端中显示二维码和邀请链接。
+- 已用真实 CLI 在临时主目录中运行 `host start --bind 0.0.0.0` 和 `host pair --url …` 验证：密钥和证书均为 0600，二维码和链接正常输出。
+
+**依赖：**
+
+- `avatar-host` 直接声明 `cryptography>=43,<47`。锁文件中原本就有 46.0.3（由插件间接引入），版本没有变化。
+- 新增 `segno>=1.6,<2`，用于在终端显示二维码：纯 Python、无其他依赖、BSD 许可。锁文件中新增 segno 1.6.6。
+- 两个下限版本（cryptography 43.0.0、segno 1.6.0）都用 `uv run --with` 验证过本次用到的接口。
+- **请 review 是否接受新增 segno。**
+
+**测试：**
+
+- 管理服务测试 72 项。新增内容：
+  - 自有证书：生成与保存（0600）、续签后公钥不变、换密钥后公钥改变、读取已配置的证书；
+  - 在 0.0.0.0 上实际进行 TLS 握手，核对所提供证书的公钥与 `tls_spki` 一致；
+  - 邀请：内容、`--url`、拒绝不合格的地址、监听所有地址时使用局域网地址；
+  - 人工核对格式。
+- Host 全部测试 803 项通过。
+
+### 28.3 iOS 原生传输层（`avatar-app/modules/alphaavatar-transport`，Swift／URLSession）
+
+这是本地 Expo 模块，Expo 自动链接能识别它（`AlphaAvatarTransport` pod、`AlphaAvatarTransportModule`）。
+
+- **会话与信任：**
+  - 每个"来源 + 公钥固定值"对应一个 `URLSession`。
+  - TLS 连接会复用，证书只在建立连接时评估一次；同一会话中的所有连接都按同一个固定值判断，并记录最近一次的信任方式，复用的连接据此报告。
+  - 固定值变化时，作废该来源原来的会话。
+  - 没有实现会话级的证书挑战处理，所以 URLSession 会把服务器信任挑战交给按任务的处理方法，从而知道挑战属于哪一次请求。
+- **证书校验：**
+  - 先用 `SecTrustEvaluateWithError` 按系统方式校验（证书链与主机名）。
+  - 不通过时，只接受叶证书公钥与固定值一致的情况。
+  - 拒绝时记录对方证书的公钥固定值，报 `untrusted`，供用户核对。
+- **重定向：** 在跟随之前拒绝（`willPerformHTTPRedirection` 返回 nil），3xx 应答报为 `redirected`，只给出目标的来源。所以令牌、配对码、设备密钥和请求体都不会被转发。
+- **超时：** 截止时间覆盖整个交换，包括响应体的读取。
+- **取消：**
+  - JS 调用 `cancel(id)` 时取消对应的任务。
+  - `cancel` 可能先于 `send` 到达（两者经不同队列跨桥），这种情况先记下，`send` 开始时立即以 `aborted` 结束。
+  - 所有结果都以完成的方式返回，从不抛出异常。
+- **SPKI 计算：** 解析 DER，提取 TBSCertificate 中的 SubjectPublicKeyInfo，再用 CryptoKit 计算 SHA-256。
+- **JS 适配层（`src/platform/http/native-transport.ts`）：**
+  - 中止时同时在原生侧取消，之后的迟到结果直接丢弃；
+  - JS 侧另设一个兜底截止时间（原生截止时间再加 2 秒）；
+  - 不转发原生侧的错误消息。
+- **平台选择：** iOS 上的 `platformTransport()` 改用原生传输层，从不使用 React Native 的 fetch。
+- **iOS 配置（`app.config.ts`）：**
+  - `NSLocalNetworkUsageDescription`；
+  - `NSAppTransportSecurity.NSAllowsLocalNetworking`，以便在局域网中经固定公钥访问自签名证书；
+  - 深链 scheme 沿用原有的 `alphaavatar`。
+- **TLS 终端与 Host 应用身份分开表达：**
+  - 传输状态轴改为 `{state, key, hostCertificate}`：`key` 是 TLS 终端证书的公钥，`hostCertificate` 表示它是否就是 Host 自己的证书（与 `tls_spki` 比对）；
+  - 身份状态轴仍是公开的 `host_id`，不称作已验证。
+- **连接监督：** 带上记录中的固定值。传输层报 `untrusted` 时：
+  - 传输状态为 `untrusted`，附对方证书的公钥；
+  - 身份状态为 `unverified`；
+  - 扣留令牌；
+  - 按"等待用户处理"的节奏（60 秒）检查，而不是退避重试。
+
+**传输层契约的变化：**
+
+- `HttpRequest.pin`；
+- `HttpResponse.spki`；
+- 新增失败类型 `untrusted`，`TransportError.spki` 和 `HostError.detail.spki` 携带对方证书的公钥；
+- `HostClient` 的 `pin` 选项，`probe()` 应答新增 `spki`。
+
+### 28.4 配对服务与状态流程（`src/services/pairing.ts`）
+
+流程为：核对 → 确认目标 → 发起请求 → 等待批准 → 安全保存 → 交给连接监督。每次配对是一代，结束时中止它的请求和定时器，迟到的结果直接丢弃。
+
+1. **核对：**
+   - 不带任何秘密请求 `GET /v1/host`。
+   - 传输必须可信：系统信任的证书、邀请中的公钥（或手动输入时用户核对过的公钥），或者本机上的明文 HTTP。
+   - 邀请中的公钥与实际证书不符时，不提供"仍然信任"的选项，只能重新生成邀请。
+   - 来自邀请时，`host_id` 必须与邀请一致，否则报"应答的不是这个 Host"。
+   - 邀请已过期时，什么都不发送。
+2. **确认目标：** 显示地址、传输信任方式、Host 的 ID 与指纹（注明不是密码学证明），以及请求的权限 `manage`。
+3. **发起请求：**
+   - 先在注册表中保存 Host 记录、传输信任（固定公钥、系统证书或回环）和已确认的身份，再只发送一次 `POST /v1/pairing/requests`。
+   - 失败原因分开表达：配对码错误、没有有效的配对码、请求被拒、本机存储失败（此时什么都没发送）、结果未知（没收到应答，不会自动重发）。
+4. **等待：**
+   - 设备密钥和请求 ID 存入秘密存储，App 重启后可以接着等待。
+   - App 在前台时每 2 秒查询一次；网络中断时降低频率继续查询；在后台不查询，回到前台立即查询。
+   - 设备指纹由本机根据设备密钥计算，并且已在真实 Host 上核对与 Host 显示的一致。
+   - 停止等待只停止本机的等待，请求留在 Host 上，可以继续等待。
+   - Host 拒绝、请求过期（本机也按到期时间判断）、Host 重启后查不到请求（404），都作为终止状态。
+5. **保存：**
+   - 令牌只交付一次，取得后写入秘密存储，并记下获准的权限范围。
+   - 存储失败时，令牌只保存在内存中，用户可以重试保存，不会再向 Host 取一次；放弃后只能重新配对。
+   - Host 显示已批准但令牌已被取走时，报"令牌已丢失"，提示重新配对。
+6. **保存成功后：** 清除配对用的秘密，选中这个 Host，连接监督随之接管。
+7. **离开配对：** 只清除本机保存的请求，Host 上的请求保持不变。断开连接不会停止 Avatar。
+
+### 28.5 界面（只做本步必需的部分）
+
+`app/_layout.tsx` 用 `AppServicesProvider`（`state/services.tsx`）统一创建以下服务：
+
+- 注册表；
+- 唯一的平台传输层；
+- 连接监督；
+- 配对服务。
+
+它负责加载注册表、开始连接监督，并接着等待上次未完成的配对请求。
+
+- **起始页：** 增加 D00 的入口"Connect to your computer"，并简要列出所选 Host 的各条状态轴（`features/hosts/connection-lines.ts`）；只有读取过的才显示，以前读到的标注"上次看到"，不出现"已验证"。
+- **`/pair` 路由与 `PairingScreen`：**
+  - 接受深链 `alphaavatar://pair?…`，或者粘贴的邀请、手动输入的地址；
+  - 按 C19–C26、D03、E03 的语义显示各个状态；Web 上有"在此浏览器记住"的开关，默认只保留到本次会话结束。
+- **界面上暂不实现的内容：**
+  - 应用内扫码页 C16／C17 需要相机依赖和权限；目前由系统相机扫描二维码，再打开深链；
+  - D03 上"来自邀请的电脑名称"：按要求邀请不含名称，所以显示地址；
+  - 视觉设计在第 6 步按母版实现。
+
+### 28.6 测试与验证
+
+**单元测试（App 共 250 项：React Native 环境 191 项，Node 环境 59 项）：**
+
+- 配对 16 项：
+  - 邀请中的公钥与 Host 身份、公钥不符时不可覆盖、手动核对后固定公钥；
+  - 地址不可达、不是这个 Host、邀请过期、明文 HTTP 连接其他机器，都不发送任何东西；
+  - 只请求一次，各种失败原因；
+  - 停止等待后在 App 重启时继续等待；
+  - 拒绝、过期、Host 重启；
+  - 网络中断后继续等待；
+  - 只在前台查询；
+  - 离开配对；
+  - 令牌只交付一次：保存失败后重试，令牌已被取走；
+  - 保存后连接监督显示为已授权、固定公钥、Host 自己的证书。
+- 邀请解析 3 项；原生传输适配层 10 项；配对界面 9 项。
+- 连接监督新增 1 项：固定公钥的 Host 续签后照常连接；换公钥后扣留令牌、不发送，按 60 秒节奏等待；用户确认新公钥后恢复。
+- **SPKI 三方核对 4 项：** 用 Host 生成的证书（EC P-256、RSA 2048、RSA 4096，后两者的 DER 使用长格式长度），核对 Host 的 `spki_pin`、Node 的 X.509 解析器，以及 `tests/support/spki.ts` 逐步复刻 Swift 的 DER 解析这三者结果一致。它验证的是算法，不能代替 Swift 代码本身的验证。
+
+**真实 Host 测试 21 项（原有 16 项，新增配对 5 项）：**
+
+1. 从 Host 生成的邀请开始，经批准、保存，到连接监督显示已授权；本机计算的指纹与 Host 显示的一致。
+2. 配对码错误，Host 上没有产生请求。
+3. 停止等待后请求仍在 Host 上；继续等待后完成配对。
+4. 监听 0.0.0.0 的 Host：邀请中的公钥与实际 TLS 握手中的证书一致（Node 与 Swift 解析算法的复刻各核对一次）。
+5. 同一个 Host 用于无法固定公钥的传输层（与浏览器相同）时，显示为不可达，什么都不发送。
+
+**契约测试：** 重新录制了 `identity.json` 和 `host-status.json`，新增 `tls_spki`。其他夹具录制后只有 ID 和时间戳变化，已还原。
+
+**真实 HTTP 下的重定向拦截：** 原有 `tests/http/redirect.test.ts` 已覆盖 fetch 传输层的配对查询、配对请求和令牌。原生传输层的重定向拦截只能在 iOS 上验证，列入 §28.8。
+
+**变异检查：** 改坏后对应的测试都失败，恢复后全部通过。
+
+| 改坏的地方 | 失败的测试 |
+| --- | --- |
+| 不使用邀请中的公钥 | 13 项 |
+| 允许覆盖邀请中的公钥 | 1 项 |
+| 不核对邀请中的 Host | 1 项 |
+| 应答丢失后，在同一次请求中重发 | 1 项 |
+| 保存失败后立即丢弃令牌 | 1 项 |
+| 停止等待时清除本机保存的请求 | 1 项 |
+| 中止时不在原生侧取消 | 1 项 |
+| 连接监督不带固定公钥 | 2 项 |
+| 证书不可信按网络失败退避 | 1 项 |
+
+"应答丢失后自动重发"这项变异第一次是另起一次 `request()`，被"只有确认步骤才能发起请求"这一保护挡住，没有生效。改为在同一次请求中重发后，测试失败。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 250 项通过 |
+| `pnpm test:integration` | 21 项通过；没有残留的进程或临时目录 |
+| `pnpm build:web` | 成功 |
+| `expo install --check`、`pnpm install --frozen-lockfile` | 依赖一致；App 没有新增依赖 |
+| 打包检查 | iOS 包引用原生模块 `AlphaAvatarTransport`，Web 包不引用；两边都包含配对界面 |
+| 自动链接 | `expo-modules-autolinking resolve --platform apple` 能找到本地模块 |
+| Host | `ruff`、格式检查通过；管理服务测试 72 项，Host 全部测试 803 项 |
+| 仓库检查与文档站 | `uv lock --check`、`check_workspace.py`、`version.py check`、ruff（检查与格式）、`git diff --check`、pre-commit（本轮改动和新增的文件；它为 `test_tls.py` 补上许可证头、为 `certificates.json` 补上末尾换行，复跑通过）；文档检查 101 份、0 个问题；文档站用包含本轮改动的固定快照、指定项目的 Python 构建，74 项测试通过，检查了 786 个地址 |
+
+### 28.7 异地接入方案（供 review，本轮不改动开发机的网络入口）
+
+蜂窝网络下的 iPhone 要访问家中电脑或服务器上的 Host，需要一条网络路径，以及用户信得过的 TLS 终端。三类做法：
+
+| 方案 | 做法 | 公网暴露 | 部署依赖 | 信任边界 | 能否自托管 |
+| --- | --- | --- | --- | --- | --- |
+| A. 公网入口 | 路由器端口转发（加 DDNS）或公网 IPv6；Host 使用自己的证书（固定公钥），或由反向代理提供 CA 签发的证书（需要域名，用 ACME） | 管理端口直接暴露在公网 | 有公网 IP（许多家庭网络在 CGNAT 后面，根本没有）、路由器设置、DDNS 或域名 | TLS 终止于 Host 或家中的反向代理；身份和配对接口对公网开放，需要限流 | 能 |
+| B. 出站隧道／中继 | Host 主动向中继建立出站连接：第三方服务（Cloudflare Tunnel、ngrok、Tailscale Funnel），或自建在 VPS 上（frp、rathole） | 中继的地址公开 | 第三方账号，或一台 VPS；如需 CA 证书还要域名 | 中继终止 TLS 时，中继方能看到令牌和全部流量；只做 TLS 透传（按 SNI 转发）时，中继只能看到密文，TLS 仍终止于 Host（固定公钥，或用 DNS-01 签发的 CA 证书） | 自建的 frp／rathole 能 |
+| C. 私人网络（推荐） | WireGuard 叠加网络：Tailscale、自建控制服务器的 Headscale、手动配置的 WireGuard；手机安装 VPN App 加入同一网络 | 无 | 手机和电脑都装客户端；Tailscale 账号，或自建 Headscale | 流量端到端加密（中继只转发 WireGuard 密文）；控制服务器决定哪些节点能加入（可用 Tailnet Lock 或自建 Headscale 收紧） | 能（Headscale、WireGuard） |
+
+**推荐：**
+
+1. **默认用方案 C。**
+   - Host 仍只监听回环地址，在 Mac 上用 `tailscale serve --bg --https=443 http://127.0.0.1:8091` 提供 `https://<设备名>.<tailnet>.ts.net`（证书由 CA 签发，系统信任）。
+   - `alphaavatar host pair --url https://<设备名>.<tailnet>.ts.net` 生成邀请。
+   - App 显示"系统信任的证书"，无需固定公钥；只有私人网络内的设备能访问，管理端口不进入公网。
+   - 想完全自托管时，用 Headscale 替代 Tailscale 的控制服务器。
+2. **另一种用法：** 让 Host 监听 Tailscale 地址（`host start --bind 100.x.y.z`），使用 Host 自己的证书，并在邀请中携带公钥，这样能验证经私人网络使用固定公钥的连接。ATS 是否放行，需要在真机上验证。
+3. **只在无法给手机装 VPN 的场景**（例如对外的 Web Demo）考虑方案 B，并只采用 TLS 透传的自建中继，让 TLS 终止于 Host。在此之前需要：
+   - 给身份与配对接口加限流；
+   - 没有有效配对码时减少对外公开的信息；
+   - 单独评审"中继能看到什么"。
+4. **方案 A** 只适合有公网 IP 和域名、清楚暴露面的用户，不作为默认。
+5. **不推荐** 用会终止 TLS 的第三方隧道承载管理接口：对方能看到设备令牌和凭据。
+6. **产品化（新工作，待 review）：** Host 增加"远程访问"设置步骤，检测 Tailscale、执行 `tailscale serve`、写入 `management.url`；桌面外壳显示二维码。这些需要新的外部依赖，本轮不做。
+
+### 28.8 Mac 与 iPhone 验收步骤（尚未执行，结果请记入本节）
+
+以下每一项在 Linux 上都无法完成，**都没有验证**：
+
+- Swift 代码的编译；
+- iOS 构建与签名；
+- 真机上的 URLSession 信任评估；
+- ATS 对自签名证书和固定公钥的处理（局域网地址、Tailscale 的 100.x 地址）；
+- 本地网络权限弹窗；
+- 系统相机扫码打开深链；
+- 原生侧的重定向拦截；
+- `AppState`；
+- 钥匙串。
+
+JS 包能导出，不代表 iOS 验收通过。
+
+**准备：**
+
+1. Mac 上需要：Expo SDK 58 支持的 Xcode、CocoaPods、Node 22.13+（或 24）、pnpm（`corepack enable`）、uv。
+2. 检出 review 时的提交，执行 `uv sync --all-packages --locked`，然后 `cd avatar-app && pnpm install --frozen-lockfile`。
+3. iPhone 上打开开发者模式。用 Personal Team 签名时，需要在"设置 → 通用 → VPN 与设备管理"中信任开发者证书。
+
+**构建：**
+
+- **同一 Wi‑Fi（开发构建）：** 执行 `pnpm ios --device`，即 `expo run:ios --device`，选择这台 iPhone。首次需要在 Xcode 中打开 `ios/AlphaAvatar.xcworkspace`，为 target 选择签名 Team。开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 与 Mac 要在同一网络。
+- **蜂窝网络：** 手机连不到 Metro，要用内嵌 JS 的 Release 构建：`pnpm expo run:ios --configuration Release --device`。
+
+**路径一：Mac 与 iPhone 在同一 Wi‑Fi**
+
+1. `ALPHAAVATAR_HOME=~/aa-accept uv run alphaavatar host start --bind 0.0.0.0`。
+   - **预期：** `~/aa-accept/settings/` 下生成 `management.key` 和 `management.crt`。
+2. 另开终端，执行 `ALPHAAVATAR_HOME=~/aa-accept uv run alphaavatar host pair`。
+   - **预期：** 显示局域网地址、配对码、指纹、`tls key`、二维码和链接。
+3. 用 iPhone 系统相机扫码，打开 App。
+   - **预期：** 弹出本地网络权限，允许；然后显示"Checking"，再进入"Connect to …?"。
+   - 确认页上应看到："Its certificate key matches the invitation (the Host's own certificate)"、Host ID，以及"not an independent cryptographic proof"。
+4. 点 "Request access"。
+   - **预期：** App 与 Mac 终端显示的请求指纹一致，在 Mac 上输入 `y`；App 显示 "The Host is saved"，Access 为 "Manage this Host"，并显示 Avatar 的状态。
+5. 回到起始页。
+   - **预期：** Network 为 Reachable；Secure transport 为 "The Host's own certificate, by its confirmed key"；Authorization 为 Authorized。
+6. 生命周期：
+   - 彻底退出 App 再打开，自动恢复为已授权；
+   - 切到后台再回到前台，立即恢复；
+   - `alphaavatar host stop`，App 显示 Unreachable（不说"已停止"）；
+   - 重新启动 Host，自动恢复；
+   - `alphaavatar host devices --revoke <ID>`，App 显示 "Refused by the Host: pair again"，之后不再发送令牌。
+7. 换公钥：
+   - 停止 Host，删除 `~/aa-accept/settings/management.key`，再启动；
+   - **预期：** App 显示 "Not trusted: nothing is sent"，Host identity 为 "Cannot be checked over this connection"；
+   - 用新的邀请重新配对后恢复。
+8. 重定向拦截：
+   - 在 Mac 上用 `python3 -m http.server 9001` 起一个记录请求的服务器；
+   - 再起一个对所有请求返回 307、`Location: http://<Mac>:9001/` 的服务器（地址用 https 时需要证书，可以用本地 Caddy 或 mitmproxy 实现）；
+   - 在 App 中手动输入这个地址进行配对；
+   - **预期：** App 显示 "This address redirects"，9001 端口没有收到任何请求（令牌、配对码、设备密钥和请求体都不会被转发）。
+9. 等待配对时停止等待，并重启 App：
+   - 在 Mac 上用 `host pair` 查看，请求仍为 pending；
+   - App 的起始页显示 "Continue pairing"；
+   - 继续等待并在 Mac 上批准后完成配对。
+
+**路径二：iPhone 使用蜂窝网络，经安全的远程入口连接**
+
+1. Mac 和 iPhone 都安装 Tailscale，加入同一个 tailnet。
+2. 在 Mac 上执行 `ALPHAAVATAR_HOME=~/aa-remote uv run alphaavatar host start`（只监听回环地址），然后执行 `tailscale serve --bg --https=443 http://127.0.0.1:8091`。端口以 `host start` 显示的为准；也可以加 `--port 8091` 固定端口。
+3. `ALPHAAVATAR_HOME=~/aa-remote uv run alphaavatar host pair --url https://<Mac 设备名>.<tailnet>.ts.net`。
+4. iPhone 关闭 Wi‑Fi，只用蜂窝网络，开启 Tailscale，扫码。
+   - **预期：** 传输为 "Its certificate is one this device trusts"（系统信任），配对后显示已授权；`tls key` 显示为 none（证书由 CA 担保）。
+5. 关闭 iPhone 上的 Tailscale 再检查。
+   - **预期：** 显示 Unreachable，不发送任何东西。
+6. （可选）固定公钥经私人网络：`host start --bind <Mac 的 Tailscale 100.x 地址>` 后执行 `host pair`。
+   - **预期：** 邀请中带有 `spki`，配对后传输为固定公钥。若被 ATS 拦截，请记录错误。
+
+### 28.9 剩余限制
+
+- **iOS：** §28.8 所列各项都未验证。Swift 代码在这台 Linux 上无法编译，也无法运行。
+- **浏览器：**
+  - Web 无法固定公钥。Host 自己的证书在浏览器中直接表现为不可达，只能列出所有可能的原因（网络、浏览器拦截、证书）。
+  - 远程 Host 在 Web 上需要浏览器信任的证书（方案 C 的 Tailscale Serve，或方案 A、B 的 CA 证书）。
+  - 真实浏览器中的运行同样未验证。
+- **身份核对：** `host_id` 仍是公开的值，Host 没有密码学身份（§13.12 第 5 项）。Host 自己提供证书时，邀请中的公钥把"TLS 终端"和"展示邀请的那台电脑"联系起来，但不等于 Host 应用的签名身份。
+- **邀请内容：** 不含电脑名称，App 显示地址；需要时可另行决定是否加入。
+- **扫码：** 没有应用内扫码页（C16／C17），用系统相机扫码。
+- **重新确认公钥：** 证书换公钥后，目前只能用新邀请重新配对恢复。专门的"确认新公钥"界面在第 6 步与 Host 详情页一起实现。
+- **配对请求的结果未知时：** 不会自动重发，由用户决定是否再次请求；之前的请求可能留在 Host 上直到过期。
+- **新增依赖 segno：** 待 review。

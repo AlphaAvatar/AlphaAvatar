@@ -35,7 +35,6 @@ import ssl
 import sys
 import time
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -44,7 +43,7 @@ from alphaavatar.agents.utils.files.atomic import write_text_atomic
 from alphaavatar.core.ipc import private_socket_path
 from alphaavatar.host.version import __version__
 
-from . import commands, home
+from . import commands, home, invitation, tls
 from .avatar import AvatarService, Runtime
 from .client import LOCK_FILE, RUN_FILE, running_host
 from .config import ManagementConfig
@@ -153,7 +152,10 @@ class HostService:
             load=load,
             launch=launch,
         )
-        self.devices = Devices(paths, certificate=self._certificate(config))
+        # The certificate the network listener serves: a configured one, read now; the Host's
+        # own, made when it starts; none on loopback.
+        self._served = tls.configured_certificate(config.tls) if config.tls is not None else None
+        self.devices = Devices(paths, certificate=self._served and self._served.der)
 
         # Its listeners: the local socket, in a private directory; the network listener's own
         # address, and the URL clients reach it by, which may be another or unknown.
@@ -168,19 +170,6 @@ class HostService:
         self.started_at: float | None = None
         self._stop = asyncio.Event()
 
-    @staticmethod
-    def _certificate(config: ManagementConfig) -> bytes | None:
-        if config.tls is None:
-            return None
-
-        try:
-            pem = Path(config.tls.certificate).expanduser().read_text(encoding="ascii")
-            return ssl.PEM_cert_to_DER_cert(pem)
-        except (OSError, ValueError, UnicodeDecodeError) as error:
-            raise ManagementError(
-                "invalid_settings", f"management.tls.certificate cannot be read: {error}"
-            ) from None
-
     """Host"""
 
     def identity(self) -> dict[str, Any]:
@@ -191,10 +180,48 @@ class HostService:
             "api": API_VERSION,
             "version": __version__,
             "url": self.url,
-            "tls": self.config.tls is not None,
+            "tls": self._served is not None,
             "fingerprint": self.devices.host_fingerprint,
+            # The public key of the certificate it serves itself, which a device may pin; none
+            # when it serves none (on loopback, or behind a TLS proxy).
+            "tls_spki": self._served.spki if self._served is not None else None,
             "pairing": {"active": pairing is not None and pairing["state"] == "active"},
         }
+
+    def invite(self, code: str, expires: str, url: str | None) -> dict[str, Any]:
+        """The invitation for a pairing code, at ``url`` or the address a device reaches: the
+        Host's URL, or on every address this machine's on its network. None, and why, when no
+        address is known."""
+        address = url
+        if address is None and self.url is not None:
+            address = self.url
+        if address is None and self.config.every_address and self.listen is not None:
+            here = invitation.lan_address()
+            port = self.listen.rsplit(":", 1)[1]
+            if here is not None:
+                address = f"{'https' if self._served is not None else 'http'}://{here}:{port}"
+        if address is None:
+            return {
+                "invitation": None,
+                "invitation_problem": "No address a device reaches is known",
+            }
+
+        try:
+            checked = invitation.checked_url(address)
+        except ManagementError as error:
+            if url is not None:
+                raise
+            return {"invitation": None, "invitation_problem": str(error)}
+        identity = self.identity()
+        link = invitation.invitation(
+            url=checked,
+            code=code,
+            expires=expires,
+            host_id=identity["host_id"],
+            fingerprint=identity["fingerprint"],
+            spki=identity["tls_spki"],
+        )
+        return {"invitation": link, "invitation_url": checked, "invitation_problem": None}
 
     async def status(self) -> dict[str, Any]:
         """This Host, its Avatar and its running operations, for its user and its managers."""
@@ -365,9 +392,9 @@ class HostService:
 
         # The network listener: identity and pairing for anyone, the rest for paired devices.
         context = None
-        if (tls := self.config.tls) is not None:
+        if self._served is not None:
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-            context.load_cert_chain(Path(tls.certificate).expanduser(), Path(tls.key).expanduser())
+            context.load_cert_chain(self._served.certificate, self._served.key)
         network = web.AppRunner(api.application("network"), access_log=None, shutdown_timeout=5.0)
         self._runners.append(network)
         await network.setup()
@@ -411,6 +438,9 @@ class HostService:
         await asyncio.to_thread(self._lock_home)
         try:
             self.started_at = time.time()
+            if self.config.own_tls:
+                self._served = await asyncio.to_thread(tls.own_certificate, self.paths.settings_dir)
+                self.devices.use_certificate(self._served.der)
             await self.devices.load()
             await self._listen(ManagementAPI(self))
             await asyncio.to_thread(self._write_run_file)

@@ -119,7 +119,7 @@ describe("supervising real Hosts", () => {
 
     expect(seen.link.state).toBe("reachable");
     expect(stateOf(seen.identity)).toBe("matches");
-    expect(seen.transport).toMatchObject({ value: "plain_loopback" });
+    expect(seen.transport).toMatchObject({ value: { state: "plain_loopback", key: null } });
     expect(stateOf(seen.avatar)).toBe("stopped");
     expect(configurationOf(seen)).toMatchObject({
       avatarState: "stopped",

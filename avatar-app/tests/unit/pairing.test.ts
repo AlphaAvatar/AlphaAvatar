@@ -1,0 +1,349 @@
+/**
+ * Pairing, on a clock and a network the tests control: the address checked before anything is
+ * sent, the target confirmed, one request, the wait (stopped, resumed, after a restart too), the
+ * Host's decision, the token kept once, and the Host handed to supervision. Every Host, code,
+ * key and token here is synthetic.
+ */
+import { createHash, randomBytes } from "node:crypto";
+
+import { beforeEach, describe, expect, it } from "@jest/globals";
+
+import { parseInvitation } from "../../src/clients";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { ConnectionSupervisor } from "../../src/services/connection-supervisor";
+import { HostRegistry } from "../../src/services/host-registry";
+import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing";
+import { FakeClock, settle } from "../support/clock";
+import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+
+const HTTPS = "https://192.168.1.20:8091";
+const HOST_ID = "a".repeat(32);
+const CODE = "ABCD-EFGH";
+const OWN_KEY = "k".repeat(43);
+const TOKEN = "synthetic-token-given-once-0123456789";
+
+let clock: FakeClock;
+let network: FakeNetwork;
+let secrets: MemorySecrets;
+let records: MemoryRecords;
+let registry: HostRegistry;
+let activity: FakeActivity;
+let host: FakeHost;
+let lock = 0;
+
+function pairing(): PairingService {
+  return new PairingService({
+    registry,
+    transport: network,
+    clock,
+    activity,
+    newKey: () => randomBytes(32).toString("base64url"),
+    sha256: async (text) => createHash("sha256").update(text).digest("hex"),
+  });
+}
+
+/** An invitation as the Host makes it, for the fake Host at `url`. */
+function invited(url = HTTPS, more: Partial<PairingTarget> = {}): PairingTarget {
+  const link =
+    `alphaavatar://pair?v=1&url=${encodeURIComponent(url)}&code=${CODE}` +
+    `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&host=${HOST_ID}&fp=FP&spki=${OWN_KEY}`;
+  const invitation = parseInvitation(link);
+  return {
+    address: invitation.url,
+    code: invitation.code,
+    expected: { hostId: invitation.hostId, fingerprint: invitation.fingerprint, spki: invitation.spki, expiresAt: invitation.expiresAt },
+    deviceName: "Test phone",
+    persistence: "remembered",
+    ...more,
+  };
+}
+
+function step(service: PairingService): PairingStep {
+  return service.snapshot();
+}
+
+const posts = () => network.received.filter((request) => request.method === "POST");
+
+async function waitingFor(service: PairingService, target = invited()): Promise<void> {
+  await service.begin(target);
+  await settle();
+  await service.request();
+  await settle();
+}
+
+beforeEach(async () => {
+  clock = new FakeClock();
+  network = new FakeNetwork(clock);
+  secrets = new MemorySecrets();
+  records = new MemoryRecords();
+  lock += 1;
+  let ids = 0;
+  registry = new HostRegistry({
+    records,
+    secrets,
+    newId: () => `id-${(ids += 1)}`,
+    now: () => new Date(clock.now()),
+    lock: runtimeLock(`pairing-${lock}`),
+  });
+  await registry.load();
+  activity = new FakeActivity();
+  host = new FakeHost(HOST_ID);
+  host.certificate = { key: OWN_KEY, trusted: false, own: true }; // Its own, self-signed.
+  host.code = CODE;
+  network.hosts.set(HTTPS, host);
+});
+
+describe("checking the address", () => {
+  it("trusts the Host's own certificate by the invitation's key, and finds the Host it names", async () => {
+    const service = pairing();
+    await service.begin(invited());
+
+    expect(step(service)).toMatchObject({
+      step: "confirm",
+      host: { hostId: HOST_ID },
+      transport: { state: "pinned", key: OWN_KEY, hostCertificate: true },
+      scopes: ["manage"],
+    });
+    expect(network.received.map((request) => [request.method, request.path, request.token])).toEqual([
+      ["GET", "/v1/host", null],
+    ]);
+  });
+
+  it("trusts no other certificate than the invitation's: nothing is sent, and it cannot be overridden", async () => {
+    host.certificate = { key: "x".repeat(43), trusted: false, own: true }; // Another key.
+    const service = pairing();
+    await service.begin(invited());
+
+    expect(step(service)).toMatchObject({ step: "untrusted", shown: "x".repeat(43), expected: OWN_KEY });
+    await service.trustKey("x".repeat(43));
+    expect(step(service).step).toBe("untrusted");
+    expect(posts()).toEqual([]);
+  });
+
+  it("asks the user to compare a self-signed key for an address entered by hand, then pins it", async () => {
+    const service = pairing();
+    await service.begin({ address: HTTPS, code: CODE, expected: null, deviceName: "Test phone", persistence: "session" });
+    expect(step(service)).toMatchObject({ step: "untrusted", shown: OWN_KEY, expected: null });
+
+    await service.trustKey(OWN_KEY);
+    expect(step(service)).toMatchObject({ step: "confirm", transport: { state: "pinned", key: OWN_KEY } });
+  });
+
+  it("tells an unreachable address, another Host and an expired invitation apart, sending nothing", async () => {
+    const service = pairing();
+    await service.begin(invited("https://192.168.1.99:8091"));
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network" });
+
+    host.hostId = "b".repeat(32);
+    await service.begin(invited());
+    expect(step(service)).toMatchObject({ step: "not_this_host", expected: HOST_ID, found: "b".repeat(32) });
+
+    await clock.advance(11 * 60_000);
+    await service.begin(invited());
+    expect(step(service).step).toBe("invitation_expired");
+    expect(posts()).toEqual([]);
+  });
+
+  it("refuses an address over plain HTTP to another machine as untrusted", async () => {
+    network.hosts.set("http://192.168.1.20:8091", host);
+    const service = pairing();
+    await service.begin({ address: "http://192.168.1.20:8091", code: CODE, expected: null, deviceName: "Phone", persistence: "session" });
+
+    expect(step(service)).toMatchObject({ step: "untrusted", shown: null });
+  });
+});
+
+describe("requesting", () => {
+  it("asks once, saves the Host's identity and pinned key, and waits with this device's fingerprint", async () => {
+    const service = pairing();
+    await waitingFor(service);
+
+    const shown = step(service);
+    expect(shown).toMatchObject({ step: "waiting", interrupted: false, request: { scopes: ["manage"], resumable: true } });
+    const key = host.requests.get(host.lastRequest)!.key;
+    const expected = createHash("sha256").update(key).digest("hex").slice(0, 16).toUpperCase();
+    expect(shown.step === "waiting" && shown.request.fingerprint).toBe((expected.match(/.{4}/g) ?? []).join("-"));
+    expect(posts()).toHaveLength(1);
+    expect(registry.snapshot().hosts[0]).toMatchObject({
+      address: HTTPS,
+      identity: { state: "confirmed", hostId: HOST_ID },
+      transport: { kind: "pinned", spki: OWN_KEY },
+      token: { state: "none" },
+      pairing: "kept",
+    });
+  });
+
+  it("says why a request was not made: a wrong code, no code, or an answer that never came", async () => {
+    const service = pairing();
+    await service.begin(invited(HTTPS, { code: "WRONG-CODE" }));
+    await service.request();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "wrong_code" });
+
+    host.code = null;
+    await service.begin(invited());
+    await service.request();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "no_code" });
+
+    host.code = CODE;
+    network.fail("/v1/pairing/requests", "network");
+    await service.begin(invited());
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "unknown" });
+    await clock.advance(5 * 60_000);
+    expect(posts()).toHaveLength(3); // One per request asked for: none sent again on its own.
+  });
+});
+
+describe("waiting", () => {
+  it("keeps the token once approved, chooses the Host, and hands it to supervision", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "saved", scopes: ["manage"], persistence: "remembered" });
+    const saved = registry.snapshot();
+    expect(saved.selectedId).toBe(saved.hosts[0]?.id);
+    expect(saved.hosts[0]).toMatchObject({ token: { state: "held" }, pairing: "none" });
+    expect((await registry.token(saved.hosts[0]!.id))?.reveal()).toBe(TOKEN);
+    expect(JSON.stringify(step(service))).not.toContain(TOKEN);
+
+    const supervisor = new ConnectionSupervisor({ registry, transport: network, clock, activity });
+    supervisor.start();
+    await settle();
+    expect(supervisor.snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+    expect(supervisor.snapshot().transport).toMatchObject({ value: { state: "pinned", hostCertificate: true } });
+    supervisor.stop();
+  });
+
+  it("stops waiting here only: the request stays on the Host, and waiting resumes, after a restart too", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+    await clock.advance(60_000);
+
+    expect(step(service).step).toBe("stopped");
+    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+
+    // The App starts again: a new service, the same registry.
+    const restarted = pairing();
+    await restarted.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(restarted).step).toBe("waiting");
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(restarted).step).toBe("saved");
+  });
+
+  it("ends as the Host decides: rejected, expired, or gone with a restart", async () => {
+    for (const [decision, shown] of [
+      ["rejected", "rejected"],
+      ["expired", "expired"],
+    ] as const) {
+      host.code = CODE;
+      const service = pairing();
+      await waitingFor(service);
+      host.decide(host.lastRequest, decision);
+      await clock.advance(2_000);
+      await settle();
+      expect(step(service).step).toBe(shown);
+      expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+      await service.cancel();
+    }
+
+    host.code = CODE;
+    const service = pairing();
+    await waitingFor(service);
+    host.requests.clear(); // The Host restarted: it knows no request.
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service).step).toBe("invalidated");
+  });
+
+  it("ends a request whose code expired without waiting on", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    await clock.advance(11 * 60_000);
+    await settle();
+    expect(step(service).step).toBe("expired");
+  });
+
+  it("keeps waiting through a network interruption, less often, then carries on", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    network.hosts.delete(HTTPS);
+    await clock.advance(2_000);
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: true });
+
+    network.hosts.set(HTTPS, host);
+    host.approve(host.lastRequest, TOKEN);
+    await clock.advance(8_000);
+    await settle();
+    expect(step(service).step).toBe("saved");
+  });
+
+  it("polls only while the App is in use, and at once when it is again", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    activity.set(false);
+    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+    await clock.advance(60_000);
+    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+
+    activity.set(true);
+    await settle();
+    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls + 1);
+  });
+
+  it("leaving it ends the polling and forgets the request here; the Host keeps it until it ends", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    await service.cancel();
+    const asked = network.received.length;
+    await clock.advance(60_000);
+
+    expect(step(service).step).toBe("idle");
+    expect(network.received.length).toBe(asked);
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("none");
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+  });
+});
+
+describe("the token, given once", () => {
+  it("not kept by the secret store is held in memory, and kept on the next try without asking again", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    secrets.faults.fail("set");
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "save_failed", storage: "write_failed", outcome: "unchanged" });
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+    const polls = network.count(`/v1/pairing/requests/${host.lastRequest}`);
+
+    await service.retrySave();
+    await settle();
+    expect(step(service).step).toBe("saved");
+    expect(network.count(`/v1/pairing/requests/${host.lastRequest}`)).toBe(polls);
+    expect((await registry.token(registry.snapshot().hosts[0]!.id))?.reveal()).toBe(TOKEN);
+  });
+
+  it("already given to another run of the App means pairing again", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    host.poll(host.lastRequest, host.requests.get(host.lastRequest)!.key); // Taken, and lost.
+    await clock.advance(2_000);
+    await settle();
+
+    expect(step(service).step).toBe("token_lost");
+    expect(registry.snapshot().hosts[0]?.token.state).toBe("none");
+  });
+});

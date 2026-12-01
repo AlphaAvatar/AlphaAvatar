@@ -25,6 +25,9 @@ export const hostIdentitySchema = z.object({
   url: z.string().nullable(),
   tls: z.boolean(),
   fingerprint: z.string(),
+  /** The SPKI pin of the certificate the Host serves itself (base64url SHA-256); null when it
+   * serves none (on loopback, or behind a TLS proxy). */
+  tls_spki: z.string().min(1).nullable(),
   pairing: z.object({ active: z.boolean() }),
 });
 export type HostIdentity = z.infer<typeof hostIdentitySchema>;

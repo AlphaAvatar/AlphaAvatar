@@ -41,7 +41,7 @@ def _host(args: argparse.Namespace) -> int:
         if args.action == "stop":
             return host.shutdown()
         if args.action == "pair":
-            return host.pair(approve=args.approve, reject=args.reject)
+            return host.pair(approve=args.approve, reject=args.reject, url=args.url)
         return host.devices(revoke=args.revoke)
     except HostUnavailable as error:
         print(f"The Host does not answer: {error}", file=sys.stderr)
@@ -97,6 +97,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     decision = pair.add_mutually_exclusive_group()
     decision.add_argument("--approve", metavar="REQUEST", help="Approve one pairing request")
     decision.add_argument("--reject", metavar="REQUEST", help="Reject one pairing request")
+    pair.add_argument(
+        "--url",
+        metavar="URL",
+        help="The HTTPS address the invitation names, when devices reach the Host by another",
+    )
     paired = host_actions.add_parser("devices", help="List the paired devices")
     paired.add_argument("--revoke", metavar="DEVICE", help="Stop authorizing one device")
 

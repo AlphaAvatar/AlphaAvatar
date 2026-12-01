@@ -4,15 +4,41 @@
  * holds a request until it lets it go, or makes one fail; the network keeps every request it
  * received, honours each one's cancellation, and ends it at its timeout on the test's clock.
  */
+import { createHash } from "node:crypto";
+
 import { TransportError, type HttpRequest, type HttpResponse, type HttpTransport, type TransportFailure } from "../../src/platform/http";
 import type { AvatarView, Configs } from "../../src/protocol";
 import type { FakeClock } from "./clock";
 
+/** A certificate an HTTPS address serves: its SPKI pin, whether the system trusts it, and
+ * whether it is the Host's own (the Host then names its pin as `tls_spki`). */
+export interface FakeCertificate {
+  readonly key: string;
+  readonly trusted: boolean;
+  readonly own: boolean;
+}
+
+/** A pairing request as the Host keeps it. */
+export interface FakeRequest {
+  state: "pending" | "approved" | "rejected" | "expired" | "invalidated";
+  readonly key: string;
+  readonly scopes: string[];
+  readonly deviceName: string;
+  token: string | null;
+  deviceId: string | null;
+}
+
 export class FakeHost {
   hostId: string;
+  /** The active pairing code, if any; and the requests made, by ID. */
+  code: string | null = null;
+  readonly requests = new Map<string, FakeRequest>();
+  #requested = 0;
   api = 1;
   version = "0.7.0";
   startedAt = "2026-12-01T00:00:00Z";
+  /** What it serves over HTTPS; a CA-signed proxy's by default. */
+  certificate: FakeCertificate = { key: "p".repeat(43), trusted: true, own: false };
   /** Tokens it accepts: any other is refused (401). */
   readonly accepted = new Set<string>();
   /** Tokens it accepts without the scope its reads need (403). */
@@ -31,14 +57,78 @@ export class FakeHost {
     this.hostId = hostId;
   }
 
+  /** The Host's user approves request `id`: a token, given once to the device that polls. */
+  approve(id: string, token: string): void {
+    const request = this.requests.get(id)!;
+    Object.assign(request, { state: "approved", token, deviceId: `device-${id}` });
+    this.accepted.add(token);
+    this.code = null;
+  }
+
+  decide(id: string, state: "rejected" | "expired" | "invalidated"): void {
+    this.requests.get(id)!.state = state;
+  }
+
+  /** The only request made, or the last. */
+  get lastRequest(): string {
+    return [...this.requests.keys()].slice(-1)[0]!;
+  }
+
+  pairingRequest(body: { code?: string; device_name?: string; device_key?: string; scopes?: string[] }) {
+    if (this.code === null) return { status: 409, error: "pairing_unavailable", body: null };
+    if (body.code !== this.code) return { status: 403, error: "pairing_refused", body: null };
+    this.#requested += 1;
+    const id = `request-${this.#requested}`;
+    const key = body.device_key ?? "";
+    this.requests.set(id, {
+      state: "pending",
+      key,
+      scopes: body.scopes ?? ["manage"],
+      deviceName: body.device_name ?? "",
+      token: null,
+      deviceId: null,
+    });
+    const digest = createHash("sha256").update(key).digest("hex").slice(0, 16).toUpperCase();
+    return {
+      status: 201,
+      error: null,
+      body: {
+        id,
+        generation: "g1",
+        device_name: body.device_name,
+        fingerprint: (digest.match(/.{4}/g) ?? []).join("-"),
+        scopes: body.scopes ?? ["manage"],
+        state: "pending",
+        created_at: "2026-12-01T00:00:00Z",
+        expires_at: "2026-12-01T00:10:00Z",
+        decided_at: null,
+        device_id: null,
+        host_fingerprint: `fingerprint-of-${this.hostId.slice(0, 8)}`,
+      },
+    };
+  }
+
+  /** A poll with `key`: the request's state, and its token once. */
+  poll(id: string, key: string | null) {
+    const request = this.requests.get(id);
+    if (request === undefined || request.key !== key) return null;
+    const view: Record<string, unknown> = { id, state: request.state, device_id: request.deviceId };
+    if (request.token !== null) {
+      view.token = request.token;
+      request.token = null;
+    }
+    return view;
+  }
+
   identity(url: string) {
     return {
       host_id: this.hostId,
       api: this.api,
       version: this.version,
       url,
-      tls: url.startsWith("https:"),
+      tls: url.startsWith("https:") && this.certificate.own,
       fingerprint: `fingerprint-of-${this.hostId.slice(0, 8)}`,
+      tls_spki: url.startsWith("https:") && this.certificate.own ? this.certificate.key : null,
       pairing: { active: false },
     };
   }
@@ -106,7 +196,8 @@ export class FakeNetwork implements HttpTransport {
     this.#faults.set(path, [...(this.#faults.get(path) ?? []), ...Array<Fault>(times).fill(fault)]);
   }
 
-  #answer(origin: string, path: string, token: string | null): HttpResponse {
+  #answer(origin: string, path: string, token: string | null, request: HttpRequest): HttpResponse {
+    const pin = request.pin ?? null;
     const fault = this.#faults.get(path)?.shift();
     if (typeof fault === "string") throw new TransportError(fault, `Synthetic ${fault}`);
     if (fault !== undefined && "code" in fault) return envelope(fault.status, fault.code);
@@ -114,9 +205,26 @@ export class FakeNetwork implements HttpTransport {
 
     const host = this.hosts.get(origin);
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
-    const tls = origin.startsWith("https:") ? "system" : null;
-    const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls });
+    // As a native transport judges a certificate: the system's trust, else the request's pin.
+    let tls: "system" | "pinned" | null = null;
+    let spki: string | null = null;
+    if (origin.startsWith("https:")) {
+      const { key, trusted } = host.certificate;
+      if (!trusted && key !== pin) throw new TransportError("untrusted", "Synthetic: untrusted", key);
+      tls = trusted ? "system" : "pinned";
+      spki = key;
+    }
+    const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
     if (path === "/v1/host") return ok(host.identity(origin));
+    if (path === "/v1/pairing/requests" && request.method === "POST") {
+      const made = host.pairingRequest(JSON.parse(request.body ?? "{}"));
+      if (made.error !== null) return { ...envelope(made.status, made.error), tls, spki };
+      return { status: made.status, text: JSON.stringify(made.body), tls, spki };
+    }
+    if (path.startsWith("/v1/pairing/requests/") && request.method === "GET") {
+      const view = host.poll(path.slice("/v1/pairing/requests/".length), request.headers["X-Device-Key"] ?? null);
+      return view === null ? { ...envelope(404, "not_found"), tls, spki } : ok(view);
+    }
     if (token === null || !(host.accepted.has(token) || host.limited.has(token))) {
       return { ...envelope(401, "unauthorized"), tls };
     }
@@ -162,7 +270,7 @@ export class FakeNetwork implements HttpTransport {
           if (held !== undefined) await held;
           if (done) return;
           try {
-            const answer = this.#answer(url.origin, url.pathname, token);
+            const answer = this.#answer(url.origin, url.pathname, token, request);
             finish();
             resolve(answer);
           } catch (error) {

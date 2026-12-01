@@ -65,6 +65,18 @@ export interface Link {
 export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned" | "untrusted";
 
 /**
+ * The TLS endpoint that answered, apart from the Host application behind it: how it is trusted,
+ * the SPKI pin of its certificate when the transport sees it (native; for `untrusted`, the one
+ * it showed, for the user to compare), and whether that certificate is the Host's own (its
+ * pin is the Host's `tls_spki`) or another's, such as a TLS proxy's. Null when not known.
+ */
+export interface TransportValue {
+  readonly state: TransportTrustState;
+  readonly key: string | null;
+  readonly hostCertificate: boolean | null;
+}
+
+/**
  * The Host identity at the address, as `host_id` (a public identifier: comparing it is not a
  * cryptographic proof, and is never shown as "verified").
  * - `new`: no identity recorded for this Host (not paired).
@@ -136,7 +148,7 @@ export interface ConnectionView {
   /** A check is under way. */
   readonly checking: boolean;
   readonly link: Link;
-  readonly transport: Observed<TransportTrustState>;
+  readonly transport: Observed<TransportValue>;
   readonly identity: Observed<IdentityValue>;
   readonly compatibility: Observed<CompatibilityValue>;
   readonly authorization: Observed<AuthorizationValue>;
@@ -188,6 +200,21 @@ export function transportTrust(address: string, tls: TlsTrust | null): Transport
   if (tls === "pinned") return "pinned";
   if (tls === "system") return "system_trusted";
   return LOOPBACK.test(address) ? "plain_loopback" : "untrusted";
+}
+
+/** The transport axis for an answer: its trust, its certificate's pin, and whether that is the
+ * certificate the Host says it serves itself. */
+export function transportOf(
+  address: string,
+  answer: { readonly tls: TlsTrust | null; readonly spki: string | null },
+  hostKey: string | null | undefined,
+): TransportValue {
+  const key = answer.tls === null ? null : answer.spki;
+  return {
+    state: transportTrust(address, answer.tls),
+    key,
+    hostCertificate: key === null || hostKey === undefined ? null : key === hostKey,
+  };
 }
 
 /** The identity axis for what answered at the entry's address, over a trusted transport. */

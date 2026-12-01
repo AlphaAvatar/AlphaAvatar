@@ -21,12 +21,14 @@ dependencies = [
     "alpha-avatar-core",
     "aiohttp>=3.10,<4",
     "certifi>=2024",
+    "cryptography>=43,<47",
     "installer>=0.7,<1",
     "omegaconf>=2.3,<3",
     "packaging>=24,<27",
     "pydantic>=2,<3",
     "python-dotenv>=1.0.1",
     "PyYAML>=6,<7",
+    "segno>=1.6,<2",
 ]
 
 [project.optional-dependencies]
