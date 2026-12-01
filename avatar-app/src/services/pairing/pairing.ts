@@ -139,6 +139,19 @@ export type PairingStep =
       readonly outcome: StorageOutcome | null;
     };
 
+/**
+ * Closing lost a token the Host gave: it could not be kept (one more try included), and the Host
+ * gives a token once. This device must pair again; until the Host's user revokes it there, the
+ * Host lists it as paired. The request stays kept, so the next run shows it as `token_lost`.
+ */
+export class TokenNotKeptError extends Error {
+  override readonly name = "TokenNotKeptError";
+
+  constructor(readonly entryId: string) {
+    super("The token the Host gave could not be kept before closing: this device must pair again");
+  }
+}
+
 /** Pairing as screens borrow it from the App's runtime: they drive it, and never close it
  * (the runtime does). */
 export type BorrowedPairing = Omit<PairingService, "close">;
@@ -820,8 +833,18 @@ export class PairingService {
     // A check or request under way is abandoned; a token being kept is not (its generation).
     if (this.#step.step !== "saving") this.#end();
     while (this.#settling.size > 0) await Promise.all([...this.#settling]);
+    // A token given and not kept yet gets one more try, while the saved Hosts are still open.
+    if (this.#given !== null) await this.#keep();
     this.#end();
     if (this.#pending !== null) this.#forget(this.#pending);
+
+    // Still not kept: it is lost with this service. No retry is offered: nothing could keep it.
+    const lost = this.#given;
+    if (lost !== null) {
+      this.#given = null;
+      this.#show({ step: "token_lost", entryId: lost.entryId });
+      throw new TokenNotKeptError(lost.entryId);
+    }
   }
 
   /**
@@ -829,7 +852,9 @@ export class PairingService {
    * nothing changes on the Host. A check or request under way is abandoned, its answer dropped.
    * A poll under way is let end, and a token it brings is kept, as is a token being kept: the
    * Host gives a token once. A request kept for waiting stays kept, to be waited for again
-   * after a restart. Resolves once that work has ended; closing again waits for the same.
+   * after a restart. Resolves once that work has ended; rejects with `TokenNotKeptError` when a
+   * token given could not be kept (the step is then `token_lost`). Closing again waits for the
+   * same close.
    */
   close(): Promise<void> {
     this.#closing ??= this.#close();

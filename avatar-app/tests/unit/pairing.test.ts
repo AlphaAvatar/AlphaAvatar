@@ -12,7 +12,7 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
-import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
+import { PairingService, TokenNotKeptError, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -608,6 +608,67 @@ describe("polling", () => {
     release();
     await settle();
     expect(step(service).step).toBe("saved");
+  });
+});
+
+describe("closing with a token not kept", () => {
+  /** The Host approved: its answer, the one-time token, is held on its way. */
+  async function approvedOnItsWay(service: PairingService): Promise<() => void> {
+    await waitingFor(service);
+    host.approve(host.lastRequest, TOKEN);
+    const release = network.delay(`/v1/pairing/requests/${host.lastRequest}`);
+    await clock.advance(2_000);
+    return release;
+  }
+
+  const kept = async () => (await registry.token(registry.snapshot().hosts[0]!.id))?.reveal() ?? null;
+
+  it("while open, a save that fails keeps the token in memory, for a retry that keeps it", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    secrets.faults.fail("set");
+    release();
+    await settle();
+    expect(step(service).step).toBe("save_failed");
+
+    await service.retrySave();
+    expect(await kept()).toBe(TOKEN);
+    expect(step(service).step).toBe("saved");
+  });
+
+  it("closing gives a token not kept yet one more try: kept then, the close is clean", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    secrets.faults.fail("set");
+    release();
+    await settle();
+    expect(step(service).step).toBe("save_failed");
+
+    await service.close();
+    expect(await kept()).toBe(TOKEN);
+  });
+
+  it("closing reports a token it could not keep, as the answer came while it closed; no retry is offered", async () => {
+    const service = pairing();
+    const release = await approvedOnItsWay(service);
+    const closing = service.close().catch((error: unknown) => error);
+    await settle();
+    secrets.faults.fail("set", 2); // The save, and its one more try.
+    release();
+
+    const error = await closing;
+    expect(error).toBeInstanceOf(TokenNotKeptError);
+    expect(step(service)).toMatchObject({ step: "token_lost" });
+    expect(await kept()).toBeNull();
+    const writes = records.writes;
+    await service.retrySave(); // Nothing to retry: no write is tried.
+    expect(records.writes).toBe(writes);
+    // The request stays kept: the next run asks the Host, and learns the token was given.
+    expect(registry.snapshot().hosts[0]?.pairing).toBe("kept");
+    const next = pairing();
+    await next.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(next)).toMatchObject({ step: "token_lost" });
   });
 });
 

@@ -50,12 +50,17 @@ export class RuntimeCloseError extends Error {
  * end) and the secret store. A close while starting stops it at its next step. Starting and
  * closing again wait for the same start or close; a closed runtime does not start again.
  *
+ * A runtime that replaces another (Fast Refresh, in development) starts only once the other has
+ * closed (`after`): a pairing the other still waits for, with a one-time token on its way, is
+ * never waited for twice, and the saved Hosts are read as the other left them.
+ *
  * Nothing here changes anything on a Host: ending the runtime never stops a Host or its Avatar.
  */
 export class AppRuntime {
   readonly services: AppServices;
 
   readonly #platform: AppPlatform;
+  readonly #after: Promise<unknown> | null;
   readonly #registry: HostRegistry;
   readonly #supervisor: ConnectionSupervisor;
   readonly #pairing: PairingService;
@@ -64,9 +69,11 @@ export class AppRuntime {
   #closing: Promise<void> | null = null;
   #closed = false;
 
-  constructor(platform: AppPlatform) {
+  /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
+  constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
     const { records, secrets, lock, transport, activity, newId, newKey, sha256, clock } = platform;
     this.#platform = platform;
+    this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
     this.#supervisor = new ConnectionSupervisor({ registry: this.#registry, transport, activity, clock });
     this.#pairing = new PairingService({ registry: this.#registry, transport, activity, newKey, sha256, clock });
@@ -80,6 +87,11 @@ export class AppRuntime {
 
   async #start(): Promise<void> {
     try {
+      // How the replaced runtimes closed is theirs to report (where they were closed).
+      await this.#after?.then(
+        () => undefined,
+        () => undefined,
+      );
       this.#stopIfClosing();
       this.#platform.transport?.open();
       await this.#registry.load();

@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { DeviceToken, parseInvitation } from "../../src/protocol";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
-import type { PairingTarget } from "../../src/services/pairing/pairing";
+import { TokenNotKeptError, type PairingTarget } from "../../src/services/pairing/pairing";
 import { AppRuntime, RuntimeCloseError, type AppPlatform } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeNetwork } from "../support/fake-hosts";
@@ -31,13 +31,15 @@ let host: FakeHost;
 let locks = 0;
 let lockName: string;
 
-function platform(): AppPlatform {
+/** This platform, over the shared storage; `transport` is the runtime's own (each runtime has
+ * one: a runtime's close closes its transport only). */
+function platform(transport: FakeNetwork = network): AppPlatform {
   let ids = 0;
   return {
     records,
     secrets,
     lock: runtimeLock(lockName),
-    transport: network,
+    transport,
     activity: new FakeActivity(),
     newId: () => `id-${(ids += 1)}`,
     newKey: () => randomBytes(32).toString("base64url"),
@@ -87,6 +89,13 @@ function invited(): PairingTarget {
 }
 
 const changes = () => network.received.filter((request) => request.method !== "GET");
+
+/** Another runtime's own transport, to the same Hosts. */
+function anotherTransport(): FakeNetwork {
+  const other = new FakeNetwork(clock);
+  network.hosts.forEach((reached, origin) => other.hosts.set(origin, reached));
+  return other;
+}
 
 beforeEach(() => {
   clock = new FakeClock();
@@ -248,6 +257,74 @@ describe("closing", () => {
     expect(error).toBeInstanceOf(RuntimeCloseError);
     expect((error as RuntimeCloseError).failures).toEqual([expect.objectContaining({ message: "synthetic close failure" })]);
     expect(network.closes).toBe(1);
+  });
+});
+
+describe("a token on its way while closing", () => {
+  /** A runtime waiting for approval; the Host approved, and its answer (the token) is held. */
+  async function approvedOnItsWay(): Promise<{ runtime: AppRuntime; release: () => void; poll: string }> {
+    const runtime = new AppRuntime(platform());
+    await runtime.start();
+    await runtime.services.pairing.begin(invited());
+    await settle();
+    await runtime.services.pairing.request();
+    await settle();
+    host.approve(host.lastRequest, TOKEN);
+    const poll = `/v1/pairing/requests/${host.lastRequest}`;
+    const release = network.delay(poll);
+    await clock.advance(2_000);
+    return { runtime, release, poll };
+  }
+
+  it("that cannot be kept fails the close, naming it; the screen offers no retry", async () => {
+    const { runtime, release } = await approvedOnItsWay();
+    const closing = runtime.close().catch((error: unknown) => error);
+    await settle();
+    secrets.faults.fail("set", 2);
+    release();
+
+    const error = await closing;
+    expect(error).toBeInstanceOf(RuntimeCloseError);
+    expect((error as RuntimeCloseError).failures).toEqual([expect.any(TokenNotKeptError)]);
+    expect(runtime.services.pairing.snapshot().step).toBe("token_lost");
+    expect([network.closes, secrets.closed]).toEqual([1, 1]); // The rest closed all the same.
+  });
+
+  it("a runtime replacing it starts once it has closed: the pairing is not waited for twice, the token is read as kept", async () => {
+    const { runtime: replaced, release, poll } = await approvedOnItsWay();
+    const polled = network.count(poll); // The replaced runtime's, the last one's answer held.
+    const closing = replaced.close();
+    const own = anotherTransport();
+    const next = new AppRuntime(platform(own), { after: closing });
+    const starting = next.start();
+    await settle();
+    await clock.advance(3_000); // Timers run; the held answer's deadline (10 s) is not reached.
+    expect(network.count(poll)).toBe(polled);
+    expect([own.opened, own.received.length]).toEqual([0, 0]); // The next has not begun.
+
+    release();
+    await closing;
+    await starting;
+    await settle();
+    expect(network.count(poll) + own.count(poll)).toBe(polled); // Kept by the replaced one: not asked again.
+    expect(next.services.pairing.snapshot().step).toBe("idle");
+    const [entry] = next.services.registry.snapshot().hosts;
+    expect(entry?.token.state).toBe("held");
+    expect(entry?.pairing).toBe("none");
+  });
+
+  it("a runtime replacing one whose close failed starts all the same", async () => {
+    const { runtime: replaced, release } = await approvedOnItsWay();
+    const closing = replaced.close();
+    secrets.faults.fail("set", 2);
+    release();
+    await expect(closing).rejects.toBeInstanceOf(RuntimeCloseError);
+
+    const next = new AppRuntime(platform(anotherTransport()), { after: closing });
+    await next.start();
+    await settle();
+    expect(next.services.registry.snapshot().state).toBe("ready");
+    expect(next.services.pairing.snapshot().step).toBe("token_lost"); // Resumed: the Host gave it.
   });
 });
 

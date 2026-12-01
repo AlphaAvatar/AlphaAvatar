@@ -18,24 +18,49 @@ function platformResources(): AppPlatform {
   };
 }
 
-let current: AppRuntime | null = null;
+const GENERATIONS = Symbol.for("alphaavatar.app.runtime");
+
+/**
+ * The runtime in use, and the close of those it replaced: on the global object, so that this
+ * module evaluated again (Fast Refresh) finds them. A reload, a new global object, starts afresh.
+ */
+interface Generations {
+  current: AppRuntime | null;
+  closing: Promise<void>;
+}
+
+const generations = ((globalThis as Record<symbol, unknown>)[GENERATIONS] ??= {
+  current: null,
+  closing: Promise.resolve(),
+}) as Generations;
 
 /**
  * The App's runtime over this platform: one per JS runtime, made on first use (the root
- * layout's). It lives as long as its JS runtime: no screen, and no provider, closes it.
+ * layout's). It lives as long as its JS runtime: no screen, and no provider, closes it. One made
+ * after another was retired starts once every runtime before it has closed.
  */
 export function appRuntime(): AppRuntime {
-  current ??= new AppRuntime(platformResources());
-  return current;
+  generations.current ??= new AppRuntime(platformResources(), { after: generations.closing });
+  return generations.current;
 }
 
-// Metro's module object: when Fast Refresh replaces this module in development, the runtime it
-// made closes before the next is made. A reload ends the JS runtime, and the native module
-// reclaims what it left (modules/alphaavatar-transport).
-declare const module: { hot?: { dispose(callback: () => void): void } } | undefined;
-if (typeof module !== "undefined") {
-  module.hot?.dispose(() => {
-    void current?.close().catch(() => undefined);
-    current = null;
+/**
+ * Retire the runtime in use, as Fast Refresh replaces this module: it closes, and the next waits
+ * for that close (and those before it). A close that fails is reported here, in development's
+ * console; the next starts all the same, over resources of its own.
+ */
+export function retireAppRuntime(): void {
+  const retired = generations.current;
+  if (retired === null) return;
+  generations.current = null;
+  const closed = retired.close().catch((error: unknown) => {
+    console.warn("The App's runtime that Fast Refresh replaced did not close cleanly", error);
   });
+  generations.closing = Promise.all([generations.closing, closed]).then(() => undefined);
 }
+
+// Metro's module object: Fast Refresh replacing this module in development retires its runtime.
+// A reload ends the JS runtime, and the native module reclaims what it left
+// (modules/alphaavatar-transport).
+declare const module: { hot?: { dispose(callback: () => void): void } } | undefined;
+if (typeof module !== "undefined") module.hot?.dispose(retireAppRuntime);

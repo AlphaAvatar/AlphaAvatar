@@ -70,9 +70,13 @@ services borrow what is shared and cannot close it; screens borrow the services 
 (transport opened, saved Hosts loaded, supervision, a kept pairing request waited for) and
 closes in reverse: pairing (a poll that may bring the one-time token, or a token being kept, is
 let end), supervision, the saved Hosts (operations admitted are let end), the transport (its
-exchanges end) and the secret store. A start that fails ends what began; a close while starting
-stops it; closing twice is one close; a part that fails to close does not keep the others open.
-Nothing the runtime does changes a Host: it never stops a Host or its Avatar.
+exchanges end) and the secret store. A token not kept yet gets one more try while closing; one that
+still cannot be kept fails the close (the device must pair again, and the screen says so, with no
+retry). A start that fails ends what began; a close while starting stops it; closing twice is one
+close; a part that fails to close does not keep the others open. When Fast Refresh replaces the
+runtime in development, the next starts only once the replaced ones have closed, so a pairing is
+never waited for twice. Nothing the runtime does changes a Host: it never stops a Host or its
+Avatar.
 
 On iOS each transport instance is a native owner with an ID of its own, within its JS runtime's
 code: its exchange IDs are unique in the module, and only it cancels or closes its exchanges and
