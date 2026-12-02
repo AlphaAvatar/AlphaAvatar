@@ -565,12 +565,9 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
-  /** The route taken at `address` (on network `epoch`) proved the identity, then failed with
-   * `error` (`delay`: the next check's, as the failure has it). One that says something of the
-   * route is tried after every other on that network; with others to try, the next check comes
-   * at the backoff, not the wait for the user. */
-  #routeFailed(entry: HostEntry, address: string, epoch: number, error: unknown, delay: number | null): number | null {
-    if (!routeFailed(error)) return delay;
+  /** Give up the route taken at `address` (on network `epoch`): tried after every other there,
+   * and, with others to try, the next check at the backoff. */
+  #givenUp(entry: HostEntry, address: string, epoch: number, delay: number | null): number | null {
     this.#routes.demote(address, epoch);
     this.#route = null;
     if (!entry.routes.some((route) => route.address !== address)) return delay;
@@ -579,6 +576,14 @@ export class ConnectionSupervisor {
       this.#failures += 1;
     }
     return Math.min(delay ?? Number.POSITIVE_INFINITY, this.#backoff(this.#failures));
+  }
+
+  /** The route taken at `address` (on network `epoch`) proved the identity, then failed with
+   * `error` (`delay`: the next check's, as the failure has it). One that says something of the
+   * route is tried after every other on that network; with others to try, the next check comes
+   * at the backoff, not the wait for the user. */
+  #routeFailed(entry: HostEntry, address: string, epoch: number, error: unknown, delay: number | null): number | null {
+    return routeFailed(error) ? this.#givenUp(entry, address, epoch, delay) : delay;
   }
 
   /** No route proved the identity: the most telling failure shown, from its route. None tried
@@ -797,7 +802,10 @@ export class ConnectionSupervisor {
     // 3. Its credential, read only now, and used only once confirmed. A refused one is never
     // sent again; none is not "refused". Reads given up (a 401, a 403, an answer not this
     // protocol's) wait for a refresh or a new generation.
-    if (!this.#reads || this.#withheld.has(address)) return this.#timing.waiting;
+    if (!this.#reads) return this.#timing.waiting;
+    // Taken again though its reads were answered as no Host of this protocol answers them: given
+    // up as a failed route, so that another, which may read, is tried; never kept as the one.
+    if (this.#withheld.has(address)) return this.#givenUp(entry, address, taken.epoch, this.#timing.waiting);
     let held: HeldCredential | null;
     try {
       held = await this.#registry.credential(entry.id);

@@ -1259,6 +1259,33 @@ describe("routes", () => {
     await supervisor.stop();
   });
 
+  it("gives up a route whose reads it withholds when it is taken again, so a recovered one reads", async () => {
+    await twoRoutes("cellular");
+    supervisor.start();
+    await settle();
+    expect(view().route?.address).toBe(REMOTE); // Known and trusted already
+
+    // The LAN answers reads as no Host of this protocol does; the remote route fails once.
+    network.fail(`${LAN}/api/host/status`, { status: 200, body: { not: "a Host's status" } }, 100);
+    network.fail(`${REMOTE}/api/host/status`, { status: 502, body: "Bad Gateway" }, 1);
+    const statuses = (origin: string) => network.at(origin).filter((request) => request.path === "/api/host/status").length;
+    const before = statuses(REMOTE);
+    device.change("wifi");
+    await settle();
+    const authorized = () => value<{ state: string } | undefined>(view().authorization)?.state === "authorized";
+    for (let check = 0; check < 6 && !authorized(); check += 1) await clock.advance(delay());
+
+    // The LAN taken again, alone in its turn: given up at once, never read over again.
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().route?.address).toBe(REMOTE);
+    expect(statuses(LAN)).toBe(1);
+    expect(statuses(REMOTE) - before).toBe(2);
+    await clock.advance(10 * 60_000);
+    expect(view().route?.address).toBe(REMOTE);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    await supervisor.stop();
+  });
+
   it("says so when the Host's latest document withdrew every route it has here", async () => {
     const { host, entry } = await twoRoutes("cellular");
     await registry.removeRoute(entry.id, LAN); // Only the Host's own remote route is left.

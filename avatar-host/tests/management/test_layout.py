@@ -192,6 +192,30 @@ async def test_a_link_to_another_of_the_host_s_files_points_at_its_new_place(pat
     ).resolve()
 
 
+@pytest.mark.parametrize("absolute", [True, False])
+def test_a_link_through_a_linked_directory_names_the_file_the_file_system_finds(
+    paths, tmp_path, absolute
+):
+    earlier_home(paths)
+    settings = paths.settings_dir
+    # `keys` links to a directory elsewhere; `keys/..` is that directory's parent, which holds
+    # this Host's identity key: not the `management.key` beside the settings.
+    outside = tmp_path / "outside"
+    (outside / "keys").mkdir(parents=True)
+    (settings / "identity.key").rename(outside / "management.key")
+    (settings / "keys").symlink_to(outside / "keys")
+    through = f"{settings}/keys/../management.key" if absolute else "keys/../management.key"
+    (settings / "identity.key").symlink_to(through)
+    expected = load_identity(settings).host_id  # As the earlier layout loads it
+
+    layout.migrate(paths)
+    moved = paths.host.settings_dir / "identity.key"
+    assert moved.resolve() == (outside / "management.key").resolve()
+    assert load_identity(paths.host.settings_dir).host_id == expected  # The same Host
+    if absolute:
+        assert os.readlink(moved) == through  # Wherever it is, it names the same file
+
+
 def test_the_tls_key_linked_to_the_identity_key_is_kept_not_made_anew(paths):
     earlier_home(paths)
     settings = paths.settings_dir

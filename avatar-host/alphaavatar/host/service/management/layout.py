@@ -38,12 +38,13 @@ import contextlib
 import errno
 import logging
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .errors import ManagementError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from alphaavatar.host.workspace import ApplicationPaths
 
 logger = logging.getLogger(__name__)
@@ -73,14 +74,26 @@ def _there(path: Path) -> bool:
 def _target(paths: ApplicationPaths, old: Path, new: Path) -> str:
     """What the link ``old``, moving to ``new``, points at from there: the same file, at its new
     place when it is one of the Host's files moving too (``identity.key`` linked to
-    ``management.key``, say); relative still when it was."""
+    ``management.key``, say); relative still when it was.
+
+    Which file a link names is found as the file system finds it: its directory resolved, links
+    in it followed before any ``..`` (``keys/../management.key``, ``keys`` a link elsewhere, is
+    not ``management.key`` here); never by the text alone."""
     given = os.readlink(old)
-    pointed = Path(os.path.normpath(old.parent / given))
-    if pointed.parent == Path(os.path.normpath(paths.settings_dir)) and pointed.name in MOVED:
-        pointed = paths.host.settings_dir / pointed.name
-    elif os.path.isabs(given):
-        return given
-    return str(pointed) if os.path.isabs(given) else os.path.relpath(pointed, new.parent)
+    named = os.path.join(old.parent, given)
+    directory = os.path.realpath(os.path.dirname(named))
+    name = os.path.basename(named)
+    if directory == os.path.realpath(paths.settings_dir) and name in MOVED:
+        moved = paths.host.settings_dir / name
+        if os.path.isabs(given):
+            return str(moved)
+        return os.path.relpath(
+            os.path.realpath(moved.parent) + os.sep + name, os.path.realpath(new.parent)
+        )
+    if os.path.isabs(given):
+        return given  # Wherever the link is, it names the same file.
+    # From the new directory, as the file system walks it: physical paths, not their text.
+    return os.path.relpath(os.path.join(directory, name), os.path.realpath(new.parent))
 
 
 def _move(paths: ApplicationPaths, old: Path, new: Path) -> bool:
