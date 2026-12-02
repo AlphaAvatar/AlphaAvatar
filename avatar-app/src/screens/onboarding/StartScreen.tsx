@@ -9,7 +9,7 @@ export interface StartScreenProps {
   /** The App's release version; null when the build does not say. */
   readonly version: string | null;
   /** The chosen Host and its connection, axis by axis; none when no Host is chosen. */
-  readonly host?: { readonly name: string; readonly address: string; readonly lines: readonly Line[] } | null;
+  readonly host?: { readonly name: string; readonly address: string | null; readonly lines: readonly Line[] } | null;
   /** A pairing request kept from before, still waiting. */
   readonly waiting?: boolean;
   readonly onPair?: () => void;
@@ -28,7 +28,7 @@ export function StartScreen({ version, host = null, waiting = false, onPair }: S
       {version !== null ? <Text style={styles.version}>App {version}</Text> : null}
       {host !== null ? (
         <View style={styles.host}>
-          <Fact label={host.name} value={host.address} />
+          <Fact label={host.name} value={host.address ?? "No address: the Host withdrew its own; pair again"} />
           {host.lines.map((line) => (
             <Fact key={line.label} label={line.label} value={line.value} />
           ))}

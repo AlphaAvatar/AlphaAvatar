@@ -23,7 +23,7 @@ import {
 import { HostClient } from "../../src/services/hosts/host-client";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingTarget } from "../../src/services/pairing/pairing";
-import { testCrypto } from "../support/fake-hosts";
+import { webTestCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type OtherBuild, type RunningHost } from "./support/host";
 
@@ -106,7 +106,7 @@ describe.each(others)("a Host of %s", (_, other, reason) => {
     const pairing = new PairingService({
       registry,
       transport,
-      crypto: testCrypto,
+      crypto: webTestCrypto,
       newKey: (bytes) => randomBytes(bytes).toString("base64url"),
       sha256: async (text) => createHash("sha256").update(text).digest("hex"),
     });

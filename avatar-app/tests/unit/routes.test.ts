@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import type { DeviceNetwork } from "../../src/platform/network";
 import { HostError } from "../../src/protocol";
-import { RouteProber, RoutesFailed, mostTelling, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
+import { RouteProber, RoutesFailed, mostTelling, plainLoopback, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
 import { IdentityError } from "../../src/services/hosts/verify";
 import { FakeClock, settle } from "../support/clock";
 import { FakeDeviceNetwork } from "../support/fake-hosts";
@@ -16,6 +16,7 @@ import { FakeDeviceNetwork } from "../support/fake-hosts";
 const LAN = "https://192.168.1.20:8091";
 const LAN_2 = "https://192.168.1.21:8091";
 const LAN_3 = "https://192.168.1.22:8091";
+const LAN_4 = "https://192.168.1.23:8091";
 const REMOTE = "https://host.example";
 const LOCAL = "http://127.0.0.1:8091";
 
@@ -77,6 +78,14 @@ describe("a route's kind", () => {
     expect(lan.map(routeKind)).toEqual(lan.map(() => "lan"));
     const remote = ["https://172.32.0.1", "https://8.8.8.8", "https://[2001:db8::1]", "https://host.example"];
     expect(remote.map(routeKind)).toEqual(remote.map(() => "remote"));
+  });
+
+  it("is this device's only for a loopback IP address or localhost, never a name that begins like one", () => {
+    const names = ["http://127.attacker.example:8091", "http://127.0.0.1.example:8091", "http://10.0.0.1.example", "http://127.0.0.300:8091"];
+    expect(names.map(routeKind)).toEqual(["remote", "remote", "remote", "remote"]);
+    expect(names.map(plainLoopback)).toEqual([false, false, false, false]);
+    expect(["http://127.0.0.1:8091", "http://127.1.2.3", "http://localhost:8091", "http://[::1]:8091"].map(plainLoopback)).toEqual([true, true, true, true]);
+    expect(plainLoopback("https://127.0.0.1:8091")).toBe(false); // Not plain HTTP
   });
 });
 
@@ -189,6 +198,70 @@ describe("a probe", () => {
     await clock.advance(40);
     expect(tried.started.map(([address]) => address)).toEqual([REMOTE, LAN]);
     expect(probe.value?.address).toBe(REMOTE);
+  });
+
+  it("ends an attempt at its time there and then, its place freed and its late success dropped", async () => {
+    const tried = routes({ [LAN]: { after: 2_000, stubborn: true }, [LAN_2]: { after: 10 } });
+    const probe = outcome(prober({ parallel: 1 }).probe([LAN, LAN_2], tried.attempt));
+    await clock.advance(1_500);
+    expect(tried.started.map(([address, at]) => [address, at - (clock.now() - 1_500)])).toEqual([
+      [LAN, 0],
+      [LAN_2, 1_500], // Its place freed at once, not when the late answer comes.
+    ]);
+    await clock.advance(10);
+    expect(probe.value?.address).toBe(LAN_2);
+
+    const alone = outcome(prober().probe([LAN], routes({ [LAN]: { after: 2_000, stubborn: true } }).attempt));
+    await clock.advance(1_500);
+    expect(alone.error).toMatchObject({ failures: [{ address: LAN, error: expect.objectContaining({ kind: "timeout" }) }] });
+    await clock.advance(1_000); // Its success, late: never taken.
+    expect(alone.value).toBeUndefined();
+
+    // Nor while another route is still being tried: a failure is final.
+    const beside = outcome(prober().probe([LAN, REMOTE], routes({ [LAN]: { after: 2_000, stubborn: true }, [REMOTE]: "silent" }).attempt));
+    await clock.advance(2_000);
+    expect(beside.value).toBeUndefined();
+    await clock.advance(10_000);
+    expect(beside.error).toMatchObject({ failures: [{ address: LAN, error: expect.objectContaining({ kind: "timeout" }) }, { address: REMOTE }] });
+  });
+
+  it("keeps a place for the other routes: four unreachable LAN routes never hold them up", async () => {
+    const tried = routes({ [LAN]: "silent", [LAN_2]: "silent", [LAN_3]: "silent", [LAN_4]: "silent", [REMOTE]: { after: 10 } });
+    const probe = outcome(prober().probe([LAN, LAN_2, LAN_3, LAN_4, REMOTE], tried.attempt));
+    await clock.advance(260);
+    expect(tried.started.find(([address]) => address === REMOTE)?.[1]).toBe(clock.now() - 10); // At 250 ms
+    expect(probe.value?.address).toBe(REMOTE);
+  });
+
+  it("tries a route demoted on this network only once every other failed, until it serves or the network changes", async () => {
+    const probing = prober();
+    probing.demote(LAN); // It proved the Host, then failed its caller.
+    const away = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
+    const first = outcome(probing.probe([LAN, REMOTE], away.attempt));
+    await clock.advance(30);
+    expect(first.value?.address).toBe(REMOTE); // At once: nothing to wait for
+    expect(away.started).toEqual([[REMOTE, clock.now() - 30]]);
+
+    const refused = { after: 5, fails: new HostError("unreachable", "Refused") };
+    const last = routes({ [LAN]: { after: 10 }, [REMOTE]: refused });
+    const second = outcome(probing.probe([LAN, REMOTE], last.attempt));
+    await clock.advance(15);
+    expect(second.value?.address).toBe(LAN); // All that is left: tried after all.
+    expect(last.started.map(([address]) => address)).toEqual([REMOTE, LAN]);
+
+    probing.restore(LAN);
+    const served = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
+    void probing.probe([LAN, REMOTE], served.attempt).catch(() => undefined);
+    await settle();
+    expect(served.started.map(([address]) => address)).toEqual([LAN]);
+    await clock.advance(300);
+
+    probing.demote(LAN);
+    network.change("wifi"); // Another network: what it failed of on the last one says nothing.
+    const fresh = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
+    void probing.probe([LAN, REMOTE], fresh.attempt).catch(() => undefined);
+    await settle();
+    expect(fresh.started.map(([address]) => address)).toEqual([LAN]);
   });
 
   it("tries at most `parallel` routes at once, the next as one ends", async () => {

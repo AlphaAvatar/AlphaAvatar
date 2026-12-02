@@ -238,6 +238,20 @@ describe("checking the address", () => {
     expect(step(service)).toMatchObject({ step: "untrusted", shown: null });
   });
 
+  it("never takes a name beginning like a loopback address for this device: plain HTTP to it gets nothing", async () => {
+    const named = "http://127.attacker.example:8091";
+    network.hosts.set(named, host);
+    const service = pairing();
+    await service.begin({ address: named, routes: [], code: CODE, expected: null, deviceName: "Phone", persistence: "session" });
+    expect(step(service)).toMatchObject({ step: "untrusted", shown: null });
+    await service.request(); // Nothing to request from.
+    await settle();
+
+    expect(puts()).toEqual([]);
+    expect(credentialed()).toEqual([]);
+    expect(registry.snapshot().hosts).toEqual([]);
+  });
+
   it("says a server error is one (reachable, answering with an error), sends nothing, and checks again when asked", async () => {
     network.fail("/hello", { status: 502, body: "<html>Bad Gateway</html>" });
     const service = pairing();
@@ -468,13 +482,14 @@ describe("waiting", () => {
     expect([...host.devices.values()][0]?.confirmed).toBe(true);
   });
 
+  // Eleven minutes of polls each 2 s, each let settle: longer than Jest's 5 s on a busy machine.
   it("ends a request the Host says expired, as it says it", async () => {
     const service = pairing();
     await waitingFor(service);
     await clock.advance(11 * 60_000);
     await settle();
     expect(step(service).step).toBe("expired");
-  });
+  }, 60_000);
 
   it("keeps waiting through a network interruption, less often, then carries on", async () => {
     const service = pairing();
@@ -1232,6 +1247,25 @@ describe("routes", () => {
     device.change("wifi");
     await settle();
     expect(step(service)).toMatchObject({ step: "confirm", target: { address: HTTPS } });
+  });
+
+  it("polls over another route once the one taken keeps failing its poll", async () => {
+    const target = twoRoutes();
+    const service = pairing({ network: device });
+    await service.begin(target);
+    await service.request();
+    await settle();
+    expect(step(service).step).toBe("waiting");
+    const polls = () => network.received.filter((request) => request.method === "GET" && request.path.startsWith("/api/pairing/requests/"));
+
+    network.fail(`${HTTPS}${REQUESTS}`, { status: 502, body: "Bad Gateway" }, 100);
+    await clock.advance(2_000);
+    expect(polls().at(-1)?.origin).toBe(HTTPS);
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: true });
+    await clock.advance(30_000);
+    expect(polls().at(-1)?.origin).toBe(REMOTE);
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: false });
+    expect(puts()).toHaveLength(1);
   });
 
   it("ends a poll under way when the network changes and polls again at once over the new one, sending no change again", async () => {

@@ -48,7 +48,7 @@ import {
 import type { NetworkKind } from "../../platform/network";
 import { DeviceCredential, HostAddressError, normalizeHostAddress } from "../../protocol";
 import { scopeSchema, type Scope } from "../../protocol";
-import { routeKind, type PreferredNetwork } from "./routes";
+import { plainLoopback, type PreferredNetwork } from "./routes";
 
 const RECORDS = "alphaavatar.hosts";
 const CREDENTIAL = "alphaavatar.credential.";
@@ -106,8 +106,9 @@ const networkSchema = z.enum(["wifi", "wired", "cellular", "unknown"]);
 const recordSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  /** Those given here first. */
-  routes: z.array(routeSchema).min(1).max(ROUTE_LIMIT),
+  /** Those given here first. None when the Host's latest document withdrew every route of its
+   * and none was given here: the Host is reached again once one is (`addRoute`, pairing). */
+  routes: z.array(routeSchema).max(ROUTE_LIMIT),
   /** The route taken on each kind of network, last time: tried first there. */
   preferred: z.partialRecord(networkSchema, z.string()),
   addedAt: timestamp,
@@ -190,8 +191,8 @@ export type CredentialState = "none" | "pairing" | "held" | "unknown";
 export interface HostEntry {
   readonly id: string;
   readonly name: string;
-  /** The address shown for it: its first route given here, else its first. */
-  readonly address: string;
+  /** The address shown for it: its first route given here, else its first; null with none. */
+  readonly address: string | null;
   /** Every route to it, those given here first. */
   readonly routes: readonly HostRoute[];
   /** The route taken on each kind of network, last time: tried first there. */
@@ -403,7 +404,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
   return {
     id: record.id,
     name: record.name,
-    address: (record.routes.find((route) => route.source === "manual") ?? record.routes[0]!).address,
+    address: (record.routes.find((route) => route.source === "manual") ?? record.routes[0])?.address ?? null,
     routes: record.routes,
     preferred: record.preferred,
     addedAt: record.addedAt,
@@ -950,8 +951,9 @@ export class HostRegistry {
    * (`replayed`).
    *
    * With it go: the trust of the route checked over; the routes and keys the document lists, as
-   * the Host's (a route of its it no longer lists dropped, a key it no longer lists unpinned
-   * from every route); and the route, as the one to try first on the network it was taken on.
+   * the Host's (a route of its it no longer lists dropped, the last one too, and the one checked
+   * over unless given here; a key it no longer lists unpinned from every route); and the route,
+   * as the one to try first on the network it was taken on.
    */
   #placed(data: Records, target: ConfirmedIdentity): { readonly record: HostRecord; readonly known: boolean; readonly changed: boolean } {
     const address = checkAddress(target.address);
@@ -962,7 +964,7 @@ export class HostRegistry {
     if ((trust.kind === "pinned") !== trust.pins.length > 0) {
       throw new HostRegistryError("invalid", "A pinned server, and only one, has keys");
     }
-    if ((trust.kind === "loopback") !== (address.startsWith("http://") && routeKind(address) === "local")) {
+    if ((trust.kind === "loopback") !== plainLoopback(address)) {
       throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only, and only it");
     }
 
@@ -1038,8 +1040,9 @@ export class HostRegistry {
       source: target.manual || before?.source === "manual" ? "manual" : "host",
       trust: same ? before!.trust : { ...found, confirmedAt: now },
     };
+    // One of the Host's it no longer lists is gone, even its last: the Host withdrew it.
     if (before !== null) routes[at] = reached;
-    else if (target.manual || routes.length === 0) routes.push(reached);
+    else if (target.manual) routes.push(reached);
     routes = ordered(routes);
 
     const preferred: HostRecord["preferred"] = Object.fromEntries(

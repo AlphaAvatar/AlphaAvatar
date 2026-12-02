@@ -144,6 +144,11 @@ def _start(target: str | None, overrides: Sequence[str]) -> int:
                 logs = None
                 return attach(client, target, overrides)
             raise
+        except ManagementError as error:  # Its settings or its files, as it starts: said as is.
+            if not logs.active:
+                logs.activate()
+            logging.getLogger(__name__).error("Cannot start the Host: %s", error.message)
+            return 2
 
         run = service.avatar.run
         failure = run.failure if run is not None else None

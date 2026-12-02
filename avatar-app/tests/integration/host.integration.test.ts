@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { fetchTransport } from "../../src/platform/http";
 import { DeviceCredential, HostError, RELEASE_VERSION, readChallenge, readDocument } from "../../src/protocol";
 import { HostClient } from "../../src/services/hosts/host-client";
-import { testCrypto } from "../support/fake-hosts";
+import { webTestCrypto } from "../support/fake-hosts";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -59,25 +59,25 @@ describe("a real Host with no configuration", () => {
   it("tells who it is to anyone who reaches it: a document its identity key signed", async () => {
     const { signed } = await client.identity();
     identityKey = (JSON.parse(signed.document) as { identity_key: string }).identity_key;
-    const document = await readDocument(signed, { identityKey, sequence: 0, now: Date.now() }, testCrypto);
+    const document = await readDocument(signed, { identityKey, sequence: 0, now: Date.now() }, webTestCrypto);
     hostId = document.host_id;
     await save("identity");
 
     expect(document).toMatchObject({ v: 1, version: RELEASE_VERSION, tls_spki: [], routes: [host.url] });
     expect(document.sequence).toBeGreaterThanOrEqual(1);
     // Signed by its key only: the same text under another key, or changed, is refused.
-    await expect(readDocument({ ...signed, document: signed.document.replace(RELEASE_VERSION, "9.9.9") }, { identityKey, sequence: 0, now: Date.now() }, testCrypto)).rejects.toMatchObject({ problem: "signature" });
+    await expect(readDocument({ ...signed, document: signed.document.replace(RELEASE_VERSION, "9.9.9") }, { identityKey, sequence: 0, now: Date.now() }, webTestCrypto)).rejects.toMatchObject({ problem: "signature" });
   });
 
   it("signs a fresh nonce bound to the origin it is reached at, and to no other", async () => {
     const nonce = randomBytes(32).toString("base64url");
     const { signed } = await client.challenge(nonce, new URL(host.url).origin, null);
     await save("challenge");
-    const challenge = await readChallenge(signed, { identityKey, hostId, nonce, binding: { origin: new URL(host.url).origin } }, testCrypto);
+    const challenge = await readChallenge(signed, { identityKey, hostId, nonce, binding: { origin: new URL(host.url).origin } }, webTestCrypto);
     expect(challenge).toMatchObject({ purpose: "alphaavatar.challenge", nonce, tls_spki: null });
 
     const elsewhere = await client.challenge(nonce, "https://relay.example", null);
-    await expect(readChallenge(elsewhere.signed, { identityKey, hostId, nonce, binding: { origin: "https://relay.example" } }, testCrypto)).rejects.toMatchObject({ problem: "binding" });
+    await expect(readChallenge(elsewhere.signed, { identityKey, hostId, nonce, binding: { origin: "https://relay.example" } }, webTestCrypto)).rejects.toMatchObject({ problem: "binding" });
 
     // A key it does not serve, claimed: not signed (on loopback it serves none).
     const claimed = await client.challenge(nonce, new URL(host.url).origin, "k".repeat(43));

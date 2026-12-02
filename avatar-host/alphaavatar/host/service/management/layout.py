@@ -27,7 +27,8 @@ settings in both with other values, stops the Host with ``invalid_settings`` nam
 moved further. Each file moves by a link and an unlink, so a migration cut short leaves every file
 in one place or the other (or, at worst, the same file in both, which the next one finishes), and
 the Host never makes a new identity, certificate or store while an earlier one is still to move
-(``unmoved``).
+(``unmoved``). A symbolic link moves as a link pointing where it did: a relative one is written
+anew relative to ``settings/host``.
 """
 
 from __future__ import annotations
@@ -53,13 +54,27 @@ SECTION = "management"
 
 
 def _same(one: Path, other: Path) -> bool:
-    return one.read_bytes() == other.read_bytes()
+    """Whether two entries hold the same: one file (links to it), or the same bytes. One that
+    cannot be read is not the same."""
+    try:
+        return (
+            os.path.realpath(one) == os.path.realpath(other)
+            or one.read_bytes() == other.read_bytes()
+        )
+    except OSError:
+        return False
+
+
+def _there(path: Path) -> bool:
+    """Whether an entry is at ``path``: a file, or a link, even one pointing at nothing."""
+    return os.path.lexists(path)
 
 
 def _move(old: Path, new: Path) -> bool:
     """``old`` to ``new``, never over another file: whether it moved. The same file in both (a
-    migration cut short after its link): the earlier one goes."""
-    if new.exists():
+    migration cut short after its link): the earlier one goes. A symbolic link stays one,
+    pointing where it did."""
+    if _there(new):
         if not _same(old, new):
             raise ManagementError(
                 "invalid_settings",
@@ -70,6 +85,13 @@ def _move(old: Path, new: Path) -> bool:
         return False
 
     new.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if old.is_symlink():
+        target = os.readlink(old)
+        if not os.path.isabs(target):
+            target = os.path.relpath(os.path.join(old.parent, target), new.parent)
+        os.symlink(target, new)  # Fails if one appeared meanwhile: never replaced.
+        old.unlink()
+        return True
     try:
         os.link(old, new)  # Fails if one appeared meanwhile: never replaced.
     except OSError as error:
@@ -130,7 +152,7 @@ def management_settings(paths: ApplicationPaths) -> dict[str, Any]:
 def unmoved(paths: ApplicationPaths) -> list[str]:
     """The Host's files still in their earlier place: the Host makes none of them anew while
     its earlier one is there."""
-    return [name for name in MOVED if (paths.settings_dir / name).exists()]
+    return [name for name in MOVED if _there(paths.settings_dir / name)]
 
 
 def migrate(paths: ApplicationPaths) -> list[str]:
@@ -140,7 +162,7 @@ def migrate(paths: ApplicationPaths) -> list[str]:
     from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
     from alphaavatar.host.configs.settings import remove_setting
 
-    moved = [name for name in MOVED if (paths.settings_dir / name).exists()]
+    moved = [name for name in MOVED if _there(paths.settings_dir / name)]
     for name in list(moved):
         if not _move(paths.settings_dir / name, paths.host.settings_dir / name):
             moved.remove(name)

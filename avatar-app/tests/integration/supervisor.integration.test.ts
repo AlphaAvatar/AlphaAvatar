@@ -17,7 +17,7 @@ import { ConnectionSupervisor } from "../../src/services/connection/connection-s
 import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { PairingService } from "../../src/services/pairing/pairing";
-import { testCrypto } from "../support/fake-hosts";
+import { webTestCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -50,7 +50,7 @@ const registry = new HostRegistry({
 const supervisor = new ConnectionSupervisor({
   registry,
   transport,
-  crypto: testCrypto,
+  crypto: webTestCrypto,
   newKey,
   timing: {
     transitional: 100,
@@ -82,7 +82,7 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
   const pairing = new PairingService({
     registry,
     transport: fetchTransport(),
-    crypto: testCrypto,
+    crypto: webTestCrypto,
     newKey,
     sha256: async (text) => createHash("sha256").update(text).digest("hex"),
   });

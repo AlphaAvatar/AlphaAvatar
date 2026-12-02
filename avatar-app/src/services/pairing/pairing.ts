@@ -34,7 +34,9 @@
  * goes once, over that route: whatever became of it, it is never sent again over another by
  * itself. An answer lost leaves it kept, as far as it went, for the user to go on with: the
  * same request ID again, which the Host finds as the same request (or, after a Host restart,
- * the credential confirming it), never a second one. A change of the device's network ends a
+ * the credential confirming it), never a second one. A route that proved the identity and then
+ * failed a step (its challenge, its request, not the Host's own refusal) is tried after every
+ * other on this network from then on. A change of the device's network ends a
  * check or a poll under way, which begins again over the new network; a step sending a change
  * runs its course.
  *
@@ -68,7 +70,7 @@ import {
   type HostEntry,
 } from "../hosts/host-registry";
 import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
-import { RouteProber, RoutesFailed, mostTelling, type Taken } from "../hosts/routes";
+import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
 import { IdentityError, prove, type Expected, type IdentityProblem } from "../hosts/verify";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
@@ -424,7 +426,7 @@ export class PairingService {
     held: HeldCredential,
     signal: AbortSignal,
     askHello = false,
-  ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null }> {
+  ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null; readonly address: string }> {
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     if (entry === undefined) throw new HostRegistryError("not_found", "The saved Host is gone");
     const pinOf = (address: string) => {
@@ -434,6 +436,9 @@ export class PairingService {
     const network = this.#routes.network;
     const preferred = network === "none" ? null : (entry.preferred[network] ?? null);
     const expected = { identityKey: held.identityKey, sequence: entry.identity.sequence };
+    if (entry.routes.length === 0) {
+      throw new HostError("unreachable", "The saved Host has no address: it withdrew its own", { code: "no_route" });
+    }
     let taken: Taken<RouteReached>;
     try {
       taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal });
@@ -442,7 +447,16 @@ export class PairingService {
     }
     const { reached, versions } = taken.value;
     await recordReached(this.#registry, entry, taken.address, reached, taken.network);
-    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null };
+    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null, address: taken.address };
+  }
+
+  /** A step over the route `via` (null: none taken yet) ended with `error`, or served (`null`):
+   * a route that failed it (`routeFailed`) is tried after every other on this network, one that
+   * served as any other again. */
+  #after(via: string | null, error: unknown | null): void {
+    if (via === null) return;
+    if (error === null) this.#routes.restore(via);
+    else if (routeFailed(error)) this.#routes.demote(via);
   }
 
   /** Prove, right before a secret goes over `client`, that the identity answers there. */
@@ -631,8 +645,10 @@ export class PairingService {
   async #submit(entryId: string, held: HeldCredential, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
     let made;
     let asked = false;
+    let via: string | null = null;
     try {
-      const { sending } = await this.#reach(entryId, held, signal);
+      const { sending, address } = await this.#reach(entryId, held, signal);
+      via = address;
       if (!fresh()) return;
       await this.#prove(sending, held, signal);
       if (!fresh()) return;
@@ -643,7 +659,9 @@ export class PairingService {
         { code: held.code, deviceName: held.deviceName, scopes: held.scopes, credentialSha256 },
         { signal },
       );
+      this.#after(via, null);
     } catch (error) {
+      this.#after(via, error);
       if (!fresh()) return;
       // Dropped only when the Host refused it for good, answering it (not the identity or the
       // challenge before it): then nothing of it is on the Host. Any other outcome keeps it, to
@@ -843,9 +861,11 @@ export class PairingService {
     let differs: CompatibilityValue | null = null;
     let gone = false;
     let asked = false;
+    let via: string | null = null;
     try {
       // The Host as it is now: its identity, and a TLS key it changed followed.
-      const { sending, compatibility } = await this.#reach(request.entryId, held, signal, !waiting.confirmed);
+      const { sending, compatibility, address } = await this.#reach(request.entryId, held, signal, !waiting.confirmed);
+      via = address;
       if (compatibility?.state === "compatible") waiting.confirmed = true;
       else if (compatibility !== null) differs = compatibility;
       if (differs === null) {
@@ -854,11 +874,13 @@ export class PairingService {
         const polled = await sending.withCredential(held.credential).pollPairing(request.requestId, { signal });
         state = polled.state;
         deviceId = polled.device_id;
+        this.#after(via, null);
       }
     } catch (error) {
       differs = versionProblem(error);
       // No such request, as the poll itself answers (a Host restarted): not any other 404.
       gone = asked && error instanceof HostError && error.kind === "not_found";
+      if (!gone) this.#after(via, error);
       if (differs === null && !gone) {
         waiting.polling = false;
         if (this.#pending !== waiting) return;
@@ -975,12 +997,16 @@ export class PairingService {
 
     let device;
     let asked = false;
+    let via: string | null = null;
     try {
-      const { sending } = await this.#reach(entryId, held, signal);
+      const { sending, address } = await this.#reach(entryId, held, signal);
+      via = address;
       await this.#prove(sending, held, signal);
       asked = true;
       device = await sending.withCredential(held.credential).confirmSelf({ signal });
+      this.#after(via, null);
     } catch (error) {
+      this.#after(via, error);
       if (!fresh()) return;
       if (asked && error instanceof HostError && error.kind === "unauthorized") {
         // The Host does not know the credential, as confirming it answers (not the identity or
@@ -1033,8 +1059,10 @@ export class PairingService {
     }
 
     let withdrawn = false;
+    let via: string | null = null;
     try {
-      const { sending } = await this.#reach(entryId, held, signal);
+      const { sending, address } = await this.#reach(entryId, held, signal);
+      via = address;
       const authorized = sending.withCredential(held.credential);
       await this.#prove(sending, held, signal);
       try {
@@ -1056,10 +1084,12 @@ export class PairingService {
         }
       }
     } catch (error) {
+      this.#after(via, error);
       if (fresh()) this.#show(this.#kept(entryId, error) ?? { step: "leaving", entryId, interrupted: true });
       this.#next();
       return;
     }
+    this.#after(via, null);
     if (!fresh()) return;
 
     try {

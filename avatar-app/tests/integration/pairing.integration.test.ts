@@ -17,7 +17,7 @@ import { parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
-import { testCrypto } from "../support/fake-hosts";
+import { webTestCrypto } from "../support/fake-hosts";
 import { pinOf } from "../support/spki";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
@@ -34,7 +34,7 @@ const registry = new HostRegistry({
   lock: runtimeLock("pairing-integration"),
 });
 const transport = fetchTransport();
-const made = () => new PairingService({ registry, transport, crypto: testCrypto, newKey, sha256 });
+const made = () => new PairingService({ registry, transport, crypto: webTestCrypto, newKey, sha256 });
 let pairing = made();
 
 async function until(what: string, holds: (step: PairingStep) => boolean, ms = 20_000): Promise<PairingStep> {
@@ -78,7 +78,7 @@ async function deadRoute(): Promise<string> {
 
 /** Supervise the saved Host until its authorization is read, then stop: what it found. */
 async function supervised() {
-  const supervisor = new ConnectionSupervisor({ registry, transport, crypto: testCrypto, newKey });
+  const supervisor = new ConnectionSupervisor({ registry, transport, crypto: webTestCrypto, newKey });
   supervisor.start();
   for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) {
     await delay(50);
@@ -117,7 +117,7 @@ describe("pairing with a real Host on this machine", () => {
     expect((await requests(host))[0]?.state).toBe("completed");
     expect((await devices(host))[0]?.confirmed_at).not.toBeNull();
 
-    const supervisor = new ConnectionSupervisor({ registry, transport, crypto: testCrypto, newKey });
+    const supervisor = new ConnectionSupervisor({ registry, transport, crypto: webTestCrypto, newKey });
     supervisor.start();
     for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) {
       await delay(50);

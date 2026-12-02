@@ -24,7 +24,10 @@
  *    due, `GET /api/configs`.
  *
  * So every authenticated request follows, in the same check, a proof of the identity over the
- * connection it goes on. A route that fails is given up: the next check probes them all.
+ * connection it goes on. A route that fails is given up: the next check probes them all. One
+ * that proved the identity and then failed (its challenge, a read, not the Host's own refusal)
+ * is tried after every other on this network from then on, and, with others to try, soon: a
+ * route that keeps proving itself and failing never keeps another from being tried.
  *
  * Ownership. Supervising one Host is one generation: its `AbortController`, its one timer, its
  * one check in flight, its route probes. Stopping, choosing another Host, a change of the Host's
@@ -51,7 +54,7 @@ import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versio
 import { HostClient, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
 import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
-import { RouteProber, RoutesFailed, mostTelling, type Taken } from "../hosts/routes";
+import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
 import { IdentityError, prove, type Expected } from "../hosts/verify";
 import {
   EMPTY_VIEW,
@@ -555,15 +558,33 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
+  /** The route taken at `address` proved the identity, then failed with `error` (`delay`: the
+   * next check's, as the failure has it). One that says something of the route is tried after
+   * every other on this network; with others to try, the next check comes at the backoff, not
+   * the wait for the user. */
+  #routeFailed(entry: HostEntry, address: string, error: unknown, delay: number | null): number | null {
+    if (!routeFailed(error)) return delay;
+    this.#routes.demote(address);
+    this.#route = null;
+    if (!entry.routes.some((route) => route.address !== address)) return delay;
+    if (!this.#failing) {
+      this.#failing = true;
+      this.#failures += 1;
+    }
+    return Math.min(delay ?? Number.POSITIVE_INFINITY, this.#backoff(this.#failures));
+  }
+
   /** No route proved the identity: the most telling failure shown, from its route. None tried
-   * (offline, no route of this device): nothing is, until the network changes. */
+   * (offline with no route of this device, or a Host with no route at all): nothing is, until
+   * the network or the saved Host changes. */
   #unreached(entry: HostEntry, error: unknown): number | null {
     if (!(error instanceof RoutesFailed)) return this.#identityFailed(entry, error);
     this.#route = null;
     const failure = mostTelling(error.failures);
     if (failure === null) {
       const now = this.#clock.now();
-      const link = this.#link({ state: "unreachable", reason: "offline", detail: null, checkedAt: now });
+      const reason = entry.routes.length === 0 ? "no_route" : "offline";
+      const link = this.#link({ state: "unreachable", reason, detail: null, checkedAt: now });
       this.#update({ ...this.#staled(), link });
       return this.#timing.waiting;
     }
@@ -808,7 +829,7 @@ export class ConnectionSupervisor {
     try {
       await prove(sending, held, crypto, this.#newKey(32), { signal });
     } catch (error) {
-      return fresh() ? this.#identityFailed(entry, error, document.host_id) : null;
+      return fresh() ? this.#routeFailed(entry, address, error, this.#identityFailed(entry, error, document.host_id)) : null;
     }
     if (!fresh()) return null;
 
@@ -829,8 +850,10 @@ export class ConnectionSupervisor {
       ...(configs.status === "rejected" ? [{ error: configs.reason, during: "configs" as const }] : []),
     ];
     if (status.status === "rejected" || configs.status === "rejected") {
-      return this.#refused(failed, entry, held);
+      const telling = [...failed].sort((a, b) => rank(a.error) - rank(b.error))[0]!.error;
+      return this.#routeFailed(entry, address, telling, this.#refused(failed, entry, held));
     }
+    if (status.value.host_id === entry.identity.hostId) this.#routes.restore(address); // It served
     return this.#read(entry, versions, status.value, configs.value, now);
   }
 

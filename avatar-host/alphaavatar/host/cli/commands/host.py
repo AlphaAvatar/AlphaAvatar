@@ -306,6 +306,9 @@ def serve(bind: str | None, port: int | None) -> int:
                 f"{error}; it answers at {found.get('url') or found.get('socket')}", file=sys.stderr
             )
             return HOST_RUNNING
+        except ManagementError as error:  # Its settings or its files, as it starts: said as is.
+            print(f"Cannot start the Host: {error.message}", file=sys.stderr)
+            return 2
         except OSError as error:
             print(f"Cannot start the Host:\n{format_error(error)}", file=sys.stderr)
             return 2

@@ -35,6 +35,8 @@ export function connectionLines(state: ConnectionState): Line[] {
     unreachable:
       state.link.reason === "offline"
         ? "Unreachable: this device is offline"
+        : state.link.reason === "no_route"
+          ? "No address: the Host withdrew its own; pair again or add one"
         : state.link.reason === "timeout"
           ? "Unreachable: no answer in time"
           : "Unreachable (the Host may be stopped)",

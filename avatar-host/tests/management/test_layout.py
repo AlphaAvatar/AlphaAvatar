@@ -154,6 +154,42 @@ async def test_an_earlier_home_starts_as_the_same_host_its_devices_still_paired(
         assert again.host_id == before["host_id"]
 
 
+async def test_a_linked_file_moves_as_a_link_pointing_where_it_did(paths, socket_root):
+    before = earlier_home(paths)
+    # The identity key kept beside the settings, linked relatively; the certificate absolutely.
+    kept = paths.settings_dir / "keys"
+    kept.mkdir()
+    (paths.settings_dir / "identity.key").rename(kept / "identity.key")
+    (paths.settings_dir / "identity.key").symlink_to("keys/identity.key")
+    elsewhere = paths.root / "certificate.pem"
+    (paths.settings_dir / "management.crt").rename(elsewhere)
+    (paths.settings_dir / "management.crt").symlink_to(elsewhere)
+
+    async with serving(host(paths)) as service:
+        assert service.host_id == before["host_id"]  # The same identity, read through its link
+    moved = paths.host.settings_dir / "identity.key"
+    assert moved.is_symlink() and os.readlink(moved) == "../keys/identity.key"
+    assert moved.resolve() == (kept / "identity.key").resolve()
+    certificate = paths.host.settings_dir / "management.crt"
+    assert certificate.is_symlink() and os.readlink(certificate) == str(elsewhere)
+    assert not os.path.lexists(paths.settings_dir / "identity.key")
+    assert not os.path.lexists(paths.settings_dir / "management.crt")
+
+
+def test_a_link_moved_before_a_move_was_cut_short_is_finished(paths):
+    earlier_home(paths)
+    kept = paths.settings_dir / "keys"
+    kept.mkdir()
+    (paths.settings_dir / "identity.key").rename(kept / "identity.key")
+    (paths.settings_dir / "identity.key").symlink_to("keys/identity.key")
+    paths.host.settings_dir.mkdir(parents=True)
+    (paths.host.settings_dir / "identity.key").symlink_to("../keys/identity.key")  # Made, then cut
+
+    layout.migrate(paths)
+    assert not os.path.lexists(paths.settings_dir / "identity.key")
+    assert os.readlink(paths.host.settings_dir / "identity.key") == "../keys/identity.key"
+
+
 def test_a_move_cut_short_is_finished(paths):
     earlier_home(paths)
     # Cut short: the key linked to its new place, not yet unlinked; the rest not moved; the

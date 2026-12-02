@@ -15,9 +15,12 @@ final class NetworkPath: @unchecked Sendable {
 
   var current: String { lock.withLock { kind } }
 
-  /// The kind of a path: `none` when not satisfied; else the kind of interface it uses.
+  /// The kind of a path: `none` only when it cannot be satisfied (`unsatisfied`); `unknown` for one
+  /// a connection may bring up (`requiresConnection`, a VPN on demand say), so that the routes are
+  /// tried and can bring it up; else the kind of interface it uses.
   static func kind(of path: NWPath) -> String {
-    guard path.status == .satisfied else { return "none" }
+    if path.status == .unsatisfied { return "none" }
+    guard path.status == .satisfied else { return "unknown" }
     if path.usesInterfaceType(.wifi) { return "wifi" }
     if path.usesInterfaceType(.wiredEthernet) { return "wired" }
     if path.usesInterfaceType(.cellular) { return "cellular" }

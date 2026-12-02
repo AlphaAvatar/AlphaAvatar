@@ -20,7 +20,7 @@ import type { NetworkKind } from "../../platform/network";
 import { APP_VERSIONS, HostError, normalizeHostAddress, relation, versionsOf, type Versions } from "../../protocol";
 import type { CallOptions, HostClient } from "./host-client";
 import type { BorrowedRegistry, HostEntry } from "./host-registry";
-import { routeKind } from "./routes";
+import { plainLoopback } from "./routes";
 import { bound, keyed, observeIdentity, verifyIdentity, type Expected, type Verified } from "./verify";
 
 export type TrustKind = "system" | "pinned" | "loopback";
@@ -127,7 +127,7 @@ export async function reachRoute(
   const { document } = reached.verified;
   versions ??= { version: document.version, protocol: document.protocol };
   if (askHello) refuseOther(versions);
-  if (reached.trust.kind === "loopback" && routeKind(client.baseUrl) !== "local") {
+  if (reached.trust.kind === "loopback" && !plainLoopback(client.baseUrl)) {
     throw new HostError("untrusted", "Plain HTTP to another machine is never trusted");
   }
   return { versions, reached };

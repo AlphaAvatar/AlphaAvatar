@@ -1187,6 +1187,56 @@ describe("routes", () => {
     await supervisor.stop();
   });
 
+  it("tries another route soon when the one taken proves the identity but not its challenge", async () => {
+    await twoRoutes();
+    // Over the LAN the challenge comes back signed by no one: the identity is not proved there.
+    network.fail(`${LAN}/api/host/challenge`, { status: 200, body: { challenge: "e30", signature: "AAAA" } }, 100);
+    supervisor.start();
+    await settle();
+    expect(value(view().identity)).toMatchObject({ state: "unverified" });
+    expect(network.authenticated()).toEqual([]);
+    expect(delay()).toBe(1_000); // The backoff, not the wait for the user: another route is there.
+
+    await clock.advance(delay());
+    expect(view().route?.address).toBe(REMOTE);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(network.authenticated().every((request) => request.origin === REMOTE)).toBe(true);
+    await clock.advance(60_000);
+    expect(view().route?.address).toBe(REMOTE); // The LAN is not taken again on this network.
+    await supervisor.stop();
+  });
+
+  it("tries another route when the one taken keeps answering its reads with an error", async () => {
+    await twoRoutes();
+    network.fail(`${LAN}/api/host/status`, { status: 502, body: "Bad Gateway" }, 100);
+    supervisor.start();
+    await settle();
+    expect(view().link).toMatchObject({ state: "reachable", reason: "server" });
+
+    await clock.advance(delay());
+    expect(view().route?.address).toBe(REMOTE);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().avatar.freshness).toBe("current");
+    await supervisor.stop();
+  });
+
+  it("says so when the Host's latest document withdrew every route it has here", async () => {
+    const { host, entry } = await twoRoutes("cellular");
+    await registry.removeRoute(entry.id, LAN); // Only the Host's own remote route is left.
+    supervisor.start();
+    await settle();
+    expect(view().route?.address).toBe(REMOTE);
+
+    host.routes = [];
+    host.sequence = 2;
+    await clock.advance(delay());
+    await settle();
+    expect(saved().routes).toEqual([]);
+    expect(saved().address).toBeNull();
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "no_route" });
+    await supervisor.stop();
+  });
+
   it("offline with no route of this device, tries nothing until the network comes back", async () => {
     await twoRoutes("none");
     supervisor.start();

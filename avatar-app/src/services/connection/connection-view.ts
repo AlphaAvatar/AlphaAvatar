@@ -38,7 +38,8 @@ export const UNKNOWN: Observed<never> = { freshness: "unknown" };
  * Whether the Host's address answers.
  * - `unreachable`: no answer (`network`: refused, no route, or in a browser also a refused
  *   cross-origin request or certificate; `timeout`; `offline`: the device has no network, and
- *   the Host no route on this device). Not "stopped": nothing tells them apart.
+ *   the Host no route on this device; `no_route`: the saved Host has no route at all, its
+ *   latest document having withdrawn its own). Not "stopped": nothing tells them apart.
  * - `stopping`: the Host answered that it is shutting down.
  * - `redirected`: the address answers with a redirect, never followed; the user changes it.
  * - `unsupported`: this platform has no Host transport yet (iOS before its native one), or no
@@ -54,9 +55,9 @@ export type LinkState =
 
 export interface Link {
   readonly state: LinkState;
-  /** Why the last check failed: `network`, `timeout`, `offline` or `server` (it answered with
-   * an error). */
-  readonly reason: "network" | "timeout" | "offline" | "server" | null;
+  /** Why the last check failed: `network`, `timeout`, `offline`, `no_route` or `server` (it
+   * answered with an error). */
+  readonly reason: "network" | "timeout" | "offline" | "no_route" | "server" | null;
   /** For `redirected`: where it points, as an origin only. */
   readonly detail: string | null;
   readonly checkedAt: number | null;

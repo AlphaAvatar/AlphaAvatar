@@ -125,8 +125,9 @@ address, a route given here, their pairing kept.
 
 A Host's routes are its management URLs: those given on this device (entered, or the invitation
 route a pairing went over), kept until changed here, and those its latest signed document lists,
-which follow the Host: one a newer document no longer lists is dropped at once, and a TLS key it
-no longer lists is held to on no route any more. A new route or an address that changed keeps the
+which follow the Host: one a newer document no longer lists is dropped at once (its last one too:
+the Host is then reached again once a route is given here, or it is paired again), and a TLS key
+it no longer lists is held to on no route any more. A new route or an address that changed keeps the
 Host's identity and credential: the credential goes over a route once the same identity proves
 itself there, on that very connection. Another identity key at an address is another Host, and
 never gets it; a route only a document lists never names a Host by itself. Forgetting a Host removes its record and secrets from this device only:
@@ -143,7 +144,12 @@ failed), every route is probed, each over its own connection, steps 1 and 2 chec
 
 - a route of a local network at once, given 1.5 s; the others 250 ms later, or at once when a
   local network's route already failed on this network, or for the route taken last time on this
-  kind of network; the first to prove the identity is taken and the others ended;
+  kind of network; at most four at once, one place always kept for the routes of no local
+  network; the first to prove the identity is taken and the others ended, and one whose time is
+  up has failed there and then, whatever it still gets;
+- a route that proved the identity and then failed (its challenge, a read, not the Host's own
+  refusal) is tried after every other on this network, and with others to try the next check
+  comes at the backoff, so it never keeps another route from being tried;
 - on iOS the network's kind is known (`NWPathMonitor`): on cellular no local network's route is
   tried, and offline only a route of this device; a browser cannot tell Wi‑Fi from cellular, so
   there every route is tried, a local network's first;
@@ -179,7 +185,9 @@ marked as last seen.
 
 A 401 stops authenticated reads and removes the refused credential; a 403 means it lacks a scope,
 and it is kept. Another identity at the address, a document expired or replayed, a challenge not
-bound to the connection, or plain HTTP to another machine holds the credential back. Checks slow
+bound to the connection, or plain HTTP to another machine holds the credential back (plain HTTP
+is trusted only to `localhost` or a loopback IP address, never to a name that merely begins like
+one). Checks slow
 down while nothing changes, back off when the Host does not answer, and pause while the App is in
 the background. The App only reads (and asks the identity to sign its challenges): reconnecting,
 over the same route or another, never repeats a start, stop or save, and disconnecting stops

@@ -132,6 +132,25 @@ def test_a_host_without_configuration_runs_once_and_stops_on_request(host, envir
     assert cli("host", "status", environ=environ).returncode == 1  # None runs now
 
 
+def test_a_host_that_cannot_move_its_files_says_where_both_are_and_what_to_do(environ):
+    settings = Path(environ["ALPHAAVATAR_HOME"]) / "settings"
+    (settings / "host").mkdir(parents=True)
+    (settings / "identity.key").write_text("synthetic earlier key\n")  # An earlier layout's
+    (settings / "host" / "identity.key").write_text("synthetic other key\n")  # Another Host's
+
+    for command in (("host", "start", "--port", "0"), ("start", "absent")):
+        started = cli(*command, environ=environ)
+        assert started.returncode == 2, started.stdout + started.stderr
+        said = started.stderr
+        assert (
+            str(settings / "identity.key") in said
+            and str(settings / "host" / "identity.key") in said
+        )
+        assert "keep the one this Host is" in said and "Traceback" not in said
+    assert (settings / "identity.key").read_text() == "synthetic earlier key\n"  # Neither touched
+    assert (settings / "host" / "identity.key").read_text() == "synthetic other key\n"
+
+
 def test_start_on_a_running_host_says_why_its_avatar_failed_and_the_host_stays(host, environ):
     assert cli("config", "init", "demo", "--avatar-id", "demo", environ=environ).returncode == 0
     started = cli("start", "demo", environ=environ)

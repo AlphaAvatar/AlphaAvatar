@@ -8,7 +8,7 @@
  * network keeps every request it received, honours each one's cancellation, and ends it at its
  * timeout on the test's clock.
  */
-import { createHash, generateKeyPairSync, sign, webcrypto, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, sign, verify as verifySignature, webcrypto, type KeyObject } from "node:crypto";
 
 import { webCrypto, type PlatformCrypto } from "../../src/platform/web-crypto";
 import {
@@ -24,15 +24,31 @@ import type { DeviceNetwork, NetworkKind, NetworkState } from "../../src/platfor
 import type { SecretPersistence } from "../../src/platform/storage/types";
 import { APP_VERSIONS, DeviceCredential, PROTOCOL_HEADER, VERSION_HEADER, type AvatarView, type ConfigList, type Scope } from "../../src/protocol";
 import type { HostEntry, HostRegistry } from "../../src/services/hosts/host-registry";
-import { tracked, type FakeClock } from "./clock";
+import type { FakeClock } from "./clock";
 
-const nodeCrypto = webCrypto(webcrypto.subtle as unknown as SubtleCrypto);
+/** The platform's cryptography as a browser has it, run by Node: WebCrypto, whose work runs off
+ * the event loop (on a thread pool). What the integration tests use, and the identity vectors
+ * hold to. */
+export const webTestCrypto: PlatformCrypto = webCrypto(webcrypto.subtle as unknown as SubtleCrypto);
 
-/** The platform's cryptography as tests run it: Node's WebCrypto, each operation one `settle`
- * waits for. */
+/**
+ * The same checks with Node's own crypto, settled within the event loop's turn: what tests on a
+ * `FakeClock` use, so that `settle` never waits on a thread pool a busy machine slows. Held to the
+ * same identity vectors as WebCrypto (identity.test.ts): a P-256 key, a P1363 signature.
+ */
 export const testCrypto: PlatformCrypto = {
-  sha256: (data) => tracked(nodeCrypto.sha256(data)),
-  verify: (spki, signature, data) => tracked(nodeCrypto.verify(spki, signature, data)),
+  async sha256(data) {
+    return new Uint8Array(createHash("sha256").update(data).digest());
+  },
+  async verify(spki, signature, data) {
+    try {
+      const key = createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" });
+      if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") return false;
+      return verifySignature("sha256", data, { key, dsaEncoding: "ieee-p1363" }, signature);
+    } catch {
+      return false;
+    }
+  },
 };
 
 export function sha256Hex(text: string): string {

@@ -14,9 +14,14 @@
  *   (`preferred`). A local network's route that fails starts the others waiting at once, so an
  *   unreachable LAN never holds them up.
  * - How long: `lan` ms (1.5 s) for a local network's route or this device's, `remote` ms for
- *   another; then it is given up (`timeout`), its requests aborted.
- * - At most `parallel` attempts at once. The first that proves the identity ends the others,
- *   and so does the caller's signal: what they still get is dropped.
+ *   another; then it has failed (`timeout`) there and then, its requests aborted and whatever
+ *   it still gets dropped.
+ * - At most `parallel` attempts at once, one place kept for the routes of no local network, so
+ *   that unreachable LAN routes never hold them up. The first that proves the identity ends the
+ *   others, and so does the caller's signal: what they still get is dropped.
+ * - A route that proved the identity and then failed its caller (the challenge, a read: `demote`)
+ *   is tried on this network only once every other route has failed, until it serves again
+ *   (`restore`): another route is never held back by one that keeps proving itself and failing.
  *
  * It only reads. A change is its caller's to send, once, over the route taken: never again over
  * another route, whatever became of it.
@@ -72,11 +77,20 @@ export interface Taken<T> {
   readonly network: NetworkKind;
 }
 
-const PRIVATE_V4 = /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.)/;
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const LOCAL_V6 = /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/i;
 
-/** What kind of route `address` is, by its host: loopback; a private or link-local address,
- * a `.local` name or a single-label one; or any other. */
+/** An IPv4 address's four numbers, as a URL's host writes it; null for anything else (a name,
+ * even one beginning `127.`). */
+function ipv4(host: string): readonly number[] | null {
+  const found = IPV4.exec(host);
+  const numbers = found === null ? null : found.slice(1).map(Number);
+  return numbers !== null && numbers.every((number) => number <= 255) ? numbers : null;
+}
+
+/** What kind of route `address` is, by its host: this device (`localhost`, a loopback IP
+ * address: never a name that only begins like one); a private or link-local address, a `.local`
+ * name or a single-label one; or any other. */
 export function routeKind(address: string): RouteKind {
   let host: string;
   try {
@@ -84,10 +98,32 @@ export function routeKind(address: string): RouteKind {
   } catch {
     return "remote";
   }
-  if (host === "localhost" || host === "[::1]" || /^127\./.test(host)) return "local";
-  if (PRIVATE_V4.test(host) || LOCAL_V6.test(host) || host.endsWith(".local")) return "lan";
-  const ip = /^[\d.]+$/.test(host) || host.startsWith("[");
-  return !ip && !host.includes(".") ? "lan" : "remote";
+  if (host === "localhost" || host === "[::1]") return "local";
+  const v4 = ipv4(host);
+  if (v4 !== null) {
+    const [a, b] = v4 as [number, number];
+    if (a === 127) return "local";
+    const near = a === 10 || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31);
+    return near ? "lan" : "remote";
+  }
+  if (host.startsWith("[")) return LOCAL_V6.test(host) ? "lan" : "remote";
+  return host.endsWith(".local") || !host.includes(".") ? "lan" : "remote";
+}
+
+/** Whether `address` is plain HTTP to this very device: the only plain HTTP a Host is trusted
+ * over. */
+export function plainLoopback(address: string): boolean {
+  return address.startsWith("http://") && routeKind(address) === "local";
+}
+
+/** Whether a failure after a route proved the identity (its challenge, a read) says something
+ * of the route, which another may not share: no answer, an error answered, an answer not this
+ * protocol's, a certificate, a challenge not bound to it. Not the Host's own decision (a
+ * credential refused, a scope missing, its version), which every route would give alike. */
+export function routeFailed(error: unknown): boolean {
+  if (error instanceof IdentityError) return true;
+  if (!(error instanceof HostError)) return false;
+  return !["aborted", "unauthorized", "forbidden", "version_mismatch", "unconfirmed", "conflict", "invalid_request"].includes(error.kind);
 }
 
 /** How telling a route's failure is, most first: the identity's own document refused (old,
@@ -128,8 +164,10 @@ export class RouteProber {
   readonly #network: DeviceNetwork;
   readonly #clock: Clock;
   readonly #timing: RouteTiming;
-  // A local network's routes that failed, by the network (`epoch`) they failed on.
+  // A local network's routes that failed, and the routes that proved the identity and then
+  // failed their caller, by the network (`epoch`) they failed on.
   readonly #failed = new Map<string, number>();
+  readonly #demoted = new Map<string, number>();
 
   constructor(options: RouteProberOptions) {
     this.#network = options.network;
@@ -142,8 +180,18 @@ export class RouteProber {
     return this.#network.current().kind;
   }
 
+  /** `address` proved the identity, then failed its caller (its challenge, a read:
+   * `routeFailed`): on this network it is tried only once every other route has failed. */
+  demote(address: string): void {
+    this.#demoted.set(address, this.#network.current().epoch);
+  }
+
+  /** `address` served its caller: tried as any other again. */
+  restore(address: string): void {
+    this.#demoted.delete(address);
+  }
+
   #plan(routes: readonly string[], network: NetworkKind, epoch: number, preferred: string | null): Planned[] {
-    for (const [address, at] of this.#failed) if (at !== epoch) this.#failed.delete(address);
     const allowed = [...new Set(routes)]
       .map((address) => ({ address, kind: routeKind(address) }))
       .filter(({ kind }) => (network === "none" ? kind === "local" : network !== "cellular" || kind !== "lan"));
@@ -162,22 +210,19 @@ export class RouteProber {
     }));
   }
 
-  /**
-   * The first of `routes` over which `attempt` succeeds, the route last taken on this kind of
-   * network (`preferred`) first; `RoutesFailed` when none does. Ends, its attempts with it, when
-   * `signal` aborts (rejecting with `aborted`).
-   */
-  probe<T>(
-    routes: readonly string[],
+  /** One round over `planned`: the first that proves the identity, or why each failed. */
+  #round<T>(
+    planned: readonly Planned[],
     attempt: (address: string, signal: AbortSignal) => Promise<T>,
-    { preferred = null, signal }: { readonly preferred?: string | null; readonly signal?: AbortSignal } = {},
+    network: NetworkKind,
+    epoch: number,
+    signal: AbortSignal | undefined,
   ): Promise<Taken<T>> {
-    const { kind: network, epoch } = this.#network.current();
-    const planned = this.#plan(routes, network, epoch, preferred);
-    if (planned.length === 0) return Promise.reject(new RoutesFailed([], network));
-    if (signal?.aborted) return Promise.reject(new HostError("aborted", "The probe was ended"));
     const clock = this.#clock;
     const { parallel } = this.#timing;
+    // One place kept for the others, so that a local network's routes never fill them all.
+    const others = planned.some(({ kind }) => kind === "remote");
+    const nearLimit = Math.max(1, parallel - (others ? 1 : 0));
 
     return new Promise<Taken<T>>((resolve, reject) => {
       const failures: (RouteFailure | undefined)[] = [];
@@ -186,6 +231,7 @@ export class RouteProber {
       const waiting = new Map<number, unknown>();
       const queued: number[] = [];
       let running = 0;
+      let runningNear = 0;
       let ended = 0;
       let done = false;
 
@@ -209,51 +255,63 @@ export class RouteProber {
         now.forEach((index) => run(index));
       };
 
+      const fits = (index: number) => running < parallel && (planned[index]!.kind === "remote" || runningNear < nearLimit);
+      const next = () => {
+        const at = queued.findIndex(fits);
+        if (at >= 0) run(queued.splice(at, 1)[0]!);
+      };
+
       const run = (index: number) => {
         if (done) return;
-        if (running >= parallel) {
+        if (!fits(index)) {
           queued.push(index);
           return;
         }
-        running += 1;
         const route = planned[index]!;
+        const near = route.kind !== "remote";
+        running += 1;
+        if (near) runningNear += 1;
         const controller = new AbortController();
         controllers.add(controller);
-        let late = false;
+        // Settled once: by its answer, its failure, or its time, whichever comes first.
+        let over = false;
+        const release = () => {
+          over = true;
+          clock.clearTimeout(budget);
+          budgets.delete(budget);
+          controllers.delete(controller);
+          running -= 1;
+          if (near) runningNear -= 1;
+        };
+        const failed = (error: unknown) => {
+          if (over) return;
+          release();
+          if (done) return;
+          failures[index] = { address: route.address, kind: route.kind, error };
+          if (route.kind === "lan") {
+            this.#failed.set(route.address, epoch);
+            hurry();
+          }
+          ended += 1;
+          if (ended === planned.length) {
+            const all = failures.filter((failure): failure is RouteFailure => failure !== undefined);
+            finish(() => reject(new RoutesFailed(all, network)));
+          } else {
+            next();
+          }
+        };
+        // Its time up, it has failed now: what it still gets is dropped.
         const budget = clock.setTimeout(() => {
-          late = true;
           controller.abort();
+          failed(new HostError("timeout", `No proof of the identity within ${route.budget} ms`));
         }, route.budget);
         budgets.add(budget);
 
-        attempt(route.address, controller.signal).then(
-          (value) => {
-            clock.clearTimeout(budget);
-            budgets.delete(budget);
-            controllers.delete(controller); // Taken: the others end, not it.
-            if (!done) finish(() => resolve({ address: route.address, kind: route.kind, value, network }));
-          },
-          (error: unknown) => {
-            clock.clearTimeout(budget);
-            budgets.delete(budget);
-            controllers.delete(controller);
-            running -= 1;
-            if (done) return;
-            const given = late ? new HostError("timeout", `No proof of the identity within ${route.budget} ms`) : error;
-            failures[index] = { address: route.address, kind: route.kind, error: given };
-            if (route.kind === "lan") {
-              this.#failed.set(route.address, epoch);
-              hurry();
-            }
-            ended += 1;
-            if (ended === planned.length) {
-              const all = failures.filter((failure): failure is RouteFailure => failure !== undefined);
-              finish(() => reject(new RoutesFailed(all, network)));
-            } else if (queued.length > 0) {
-              run(queued.shift()!);
-            }
-          },
-        );
+        attempt(route.address, controller.signal).then((value) => {
+          if (over) return;
+          release();
+          if (!done) finish(() => resolve({ address: route.address, kind: route.kind, value, network }));
+        }, failed);
       };
 
       planned.forEach((route, index) => {
@@ -264,5 +322,43 @@ export class RouteProber {
         }, route.at));
       });
     });
+  }
+
+  /**
+   * The first of `routes` over which `attempt` succeeds, the route last taken on this kind of
+   * network (`preferred`) first; `RoutesFailed` when none does. Routes demoted on this network
+   * are tried only once the others have all failed. Ends, its attempts with it, when `signal`
+   * aborts (rejecting with `aborted`).
+   */
+  async probe<T>(
+    routes: readonly string[],
+    attempt: (address: string, signal: AbortSignal) => Promise<T>,
+    { preferred = null, signal }: { readonly preferred?: string | null; readonly signal?: AbortSignal } = {},
+  ): Promise<Taken<T>> {
+    const { kind: network, epoch } = this.#network.current();
+    for (const kept of [this.#failed, this.#demoted]) {
+      for (const [address, at] of kept) if (at !== epoch) kept.delete(address);
+    }
+    const planned = this.#plan(routes, network, epoch, preferred);
+    if (planned.length === 0) throw new RoutesFailed([], network);
+    if (signal?.aborted) throw new HostError("aborted", "The probe was ended");
+
+    // Each round planned from its own routes: one held back never makes another wait.
+    const later = planned.filter(({ address }) => this.#demoted.has(address)).map(({ address }) => address);
+    const first = planned.filter(({ address }) => !this.#demoted.has(address)).map(({ address }) => address);
+    if (first.length === 0 || later.length === 0) return this.#round(planned, attempt, network, epoch, signal);
+    try {
+      return await this.#round(this.#plan(first, network, epoch, preferred), attempt, network, epoch, signal);
+    } catch (error) {
+      if (!(error instanceof RoutesFailed)) throw error;
+      // Every other route failed: the demoted ones, at once, as they are all that is left.
+      const again = this.#plan(later, network, epoch, preferred).map((route) => ({ ...route, at: 0 }));
+      try {
+        return await this.#round(again, attempt, network, epoch, signal);
+      } catch (last) {
+        if (!(last instanceof RoutesFailed)) throw last;
+        throw new RoutesFailed([...error.failures, ...last.failures], network);
+      }
+    }
   }
 }
