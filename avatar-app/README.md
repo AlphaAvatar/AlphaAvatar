@@ -149,7 +149,9 @@ failed), every route is probed, each over its own connection, steps 1 and 2 chec
   up has failed there and then, whatever it still gets;
 - a route that proved the identity and then failed (its challenge, a read, not the Host's own
   refusal) is tried after every other on this network, and with others to try the next check
-  comes at the backoff, so it never keeps another route from being tried;
+  comes at the backoff, so it never keeps another route from being tried; when every route has
+  failed so, each is tried alone in turn, the one that failed longest ago first; reads a route
+  answered as no Host of this protocol does are withheld over that route only;
 - on iOS the network's kind is known (`NWPathMonitor`): on cellular no local network's route is
   tried, and offline only a route of this device; a browser cannot tell Wi‑Fi from cellular, so
   there every route is tried, a local network's first;

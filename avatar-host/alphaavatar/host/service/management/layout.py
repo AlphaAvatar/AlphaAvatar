@@ -27,8 +27,9 @@ settings in both with other values, stops the Host with ``invalid_settings`` nam
 moved further. Each file moves by a link and an unlink, so a migration cut short leaves every file
 in one place or the other (or, at worst, the same file in both, which the next one finishes), and
 the Host never makes a new identity, certificate or store while an earlier one is still to move
-(``unmoved``). A symbolic link moves as a link pointing where it did: a relative one is written
-anew relative to ``settings/host``.
+(``unmoved``). A symbolic link moves as a link pointing where it did: at the same file, or, when
+that is one of the Host's files moving with it, at its new place; a relative one stays relative
+(``_target``).
 """
 
 from __future__ import annotations
@@ -37,13 +38,12 @@ import contextlib
 import errno
 import logging
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .errors import ManagementError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from alphaavatar.host.workspace import ApplicationPaths
 
 logger = logging.getLogger(__name__)
@@ -70,12 +70,28 @@ def _there(path: Path) -> bool:
     return os.path.lexists(path)
 
 
-def _move(old: Path, new: Path) -> bool:
+def _target(paths: ApplicationPaths, old: Path, new: Path) -> str:
+    """What the link ``old``, moving to ``new``, points at from there: the same file, at its new
+    place when it is one of the Host's files moving too (``identity.key`` linked to
+    ``management.key``, say); relative still when it was."""
+    given = os.readlink(old)
+    pointed = Path(os.path.normpath(old.parent / given))
+    if pointed.parent == Path(os.path.normpath(paths.settings_dir)) and pointed.name in MOVED:
+        pointed = paths.host.settings_dir / pointed.name
+    elif os.path.isabs(given):
+        return given
+    return str(pointed) if os.path.isabs(given) else os.path.relpath(pointed, new.parent)
+
+
+def _move(paths: ApplicationPaths, old: Path, new: Path) -> bool:
     """``old`` to ``new``, never over another file: whether it moved. The same file in both (a
     migration cut short after its link): the earlier one goes. A symbolic link stays one,
-    pointing where it did."""
+    pointing where it did (``_target``)."""
     if _there(new):
-        if not _same(old, new):
+        linked = (
+            old.is_symlink() and new.is_symlink() and os.readlink(new) == _target(paths, old, new)
+        )
+        if not linked and not _same(old, new):
             raise ManagementError(
                 "invalid_settings",
                 f"The Host's {old.name} is in both {old} and {new}, and they differ: keep the one "
@@ -86,10 +102,9 @@ def _move(old: Path, new: Path) -> bool:
 
     new.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if old.is_symlink():
-        target = os.readlink(old)
-        if not os.path.isabs(target):
-            target = os.path.relpath(os.path.join(old.parent, target), new.parent)
-        os.symlink(target, new)  # Fails if one appeared meanwhile: never replaced.
+        os.symlink(
+            _target(paths, old, new), new
+        )  # Fails if one appeared meanwhile: never replaced.
         old.unlink()
         return True
     try:
@@ -164,7 +179,7 @@ def migrate(paths: ApplicationPaths) -> list[str]:
 
     moved = [name for name in MOVED if _there(paths.settings_dir / name)]
     for name in list(moved):
-        if not _move(paths.settings_dir / name, paths.host.settings_dir / name):
+        if not _move(paths, paths.settings_dir / name, paths.host.settings_dir / name):
             moved.remove(name)
 
     # The management settings: written to the Host's file first, then removed from the user's,

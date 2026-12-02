@@ -1268,6 +1268,34 @@ describe("routes", () => {
     expect(puts()).toHaveLength(1);
   });
 
+  it("lets a change answered late, after the network changed, demote nothing on the new network", async () => {
+    const target = twoRoutes();
+    network.silent.add(REMOTE); // Only the LAN answers.
+    const service = pairing({ network: device });
+    void service.begin(target);
+    await settle();
+    await clock.advance(10);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: HTTPS } });
+
+    // The request goes over the LAN; the network changes; then its answer comes: a 502.
+    const late = network.hold(`${HTTPS}${REQUESTS}`);
+    network.fail(`${HTTPS}${REQUESTS}`, { status: 502, body: "Bad Gateway" });
+    const requesting = service.request();
+    await settle();
+    device.change("wifi");
+    late();
+    await requesting;
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "unknown" });
+
+    // Going on, on the new network: the LAN still first, not after the remote route's 10 s.
+    void service.resume(entryId());
+    await settle();
+    await clock.advance(10);
+    expect(step(service).step).toBe("waiting");
+    expect(puts().map((request) => request.origin)).toEqual([HTTPS, HTTPS]);
+    expect(host.requests.size).toBe(1);
+  });
+
   it("ends a poll under way when the network changes and polls again at once over the new one, sending no change again", async () => {
     const target = twoRoutes("cellular");
     const service = pairing({ network: device });

@@ -235,7 +235,7 @@ describe("a probe", () => {
 
   it("tries a route demoted on this network only once every other failed, until it serves or the network changes", async () => {
     const probing = prober();
-    probing.demote(LAN); // It proved the Host, then failed its caller.
+    probing.demote(LAN, 0); // It proved the Host, then failed its caller, on this network.
     const away = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
     const first = outcome(probing.probe([LAN, REMOTE], away.attempt));
     await clock.advance(30);
@@ -249,19 +249,77 @@ describe("a probe", () => {
     expect(second.value?.address).toBe(LAN); // All that is left: tried after all.
     expect(last.started.map(([address]) => address)).toEqual([REMOTE, LAN]);
 
-    probing.restore(LAN);
+    probing.restore(LAN, 0);
     const served = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
     void probing.probe([LAN, REMOTE], served.attempt).catch(() => undefined);
     await settle();
     expect(served.started.map(([address]) => address)).toEqual([LAN]);
     await clock.advance(300);
 
-    probing.demote(LAN);
+    probing.demote(LAN, 0);
     network.change("wifi"); // Another network: what it failed of on the last one says nothing.
     const fresh = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
     void probing.probe([LAN, REMOTE], fresh.attempt).catch(() => undefined);
     await settle();
     expect(fresh.started.map(([address]) => address)).toEqual([LAN]);
+  });
+
+  it("gives every route its turn once all are demoted: one at a time, the one demoted longest ago first", async () => {
+    const probing = prober();
+    probing.demote(LAN, 0); // The LAN's reads keep failing...
+    probing.demote(REMOTE, 0); // ...the remote route's failed once.
+    const both = { [LAN]: { after: 5 }, [REMOTE]: { after: 50 } };
+
+    const first = routes(both);
+    const lan = outcome(probing.probe([LAN, REMOTE], first.attempt));
+    await clock.advance(5);
+    expect(lan.value?.address).toBe(LAN); // Its turn: alone, though the faster
+    expect(first.started.map(([address]) => address)).toEqual([LAN]);
+
+    probing.demote(LAN, 0); // It failed its caller again: the remote route's turn now.
+    const second = routes(both);
+    const remote = outcome(probing.probe([LAN, REMOTE], second.attempt));
+    await clock.advance(50);
+    expect(remote.value?.address).toBe(REMOTE);
+    expect(second.started.map(([address]) => address)).toEqual([REMOTE]);
+  });
+
+  it("counts a demotion or restoration only on the network its probe was on", async () => {
+    const probing = prober();
+    network.change("wifi"); // Epoch 1: a late answer from epoch 0 says nothing of it.
+    probing.demote(LAN, 0);
+    const tried = routes({ [LAN]: { after: 5 }, [REMOTE]: { after: 50 } });
+    void probing.probe([LAN, REMOTE], tried.attempt).catch(() => undefined);
+    await settle();
+    expect(tried.started.map(([address]) => address)).toEqual([LAN]);
+    await clock.advance(300);
+
+    probing.demote(LAN, 1);
+    probing.restore(LAN, 0); // Late, from the earlier network: the demotion stays.
+    const again = routes({ [LAN]: { after: 5 }, [REMOTE]: { after: 50 } });
+    void probing.probe([LAN, REMOTE], again.attempt).catch(() => undefined);
+    await settle();
+    expect(again.started.map(([address]) => address)).toEqual([REMOTE]);
+  });
+
+  it("starts no further round once its caller's signal aborted between two", async () => {
+    const probing = prober();
+    probing.demote(LAN, 0);
+    const controller = new AbortController();
+    const started: string[] = [];
+    const attempt = (address: string, signal: AbortSignal) => {
+      started.push(address);
+      if (address === LAN) return Promise.resolve({ signal });
+      // The remote route fails; the caller gives up right as its round ends, before the next.
+      const failed = Promise.reject(new HostError("unreachable", "Refused"));
+      failed.catch(() => queueMicrotask(() => controller.abort()));
+      return failed;
+    };
+    const probe = outcome(probing.probe([LAN, REMOTE], attempt, { signal: controller.signal }));
+    await settle();
+    expect(controller.signal.aborted).toBe(true);
+    expect(started).toEqual([REMOTE]);
+    expect(probe.error).toMatchObject({ kind: "aborted" });
   });
 
   it("tries at most `parallel` routes at once, the next as one ends", async () => {

@@ -22,6 +22,10 @@
  * - A route that proved the identity and then failed its caller (the challenge, a read: `demote`)
  *   is tried on this network only once every other route has failed, until it serves again
  *   (`restore`): another route is never held back by one that keeps proving itself and failing.
+ *   Demoted routes are then tried one at a time, the one demoted longest ago first, so that each
+ *   gets its turn: a fast one that keeps failing never keeps a slower one from being taken. A
+ *   demotion or restoration counts only on the network its probe was on (`epoch`): a late answer
+ *   from an earlier network changes nothing of this one.
  *
  * It only reads. A change is its caller's to send, once, over the route taken: never again over
  * another route, whatever became of it.
@@ -73,8 +77,9 @@ export interface Taken<T> {
   readonly address: string;
   readonly kind: RouteKind;
   readonly value: T;
-  /** The network it was taken on. */
+  /** The network it was taken on, and which (`epoch`): what then fails over it counts there. */
   readonly network: NetworkKind;
+  readonly epoch: number;
 }
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -167,7 +172,8 @@ export class RouteProber {
   // A local network's routes that failed, and the routes that proved the identity and then
   // failed their caller, by the network (`epoch`) they failed on.
   readonly #failed = new Map<string, number>();
-  readonly #demoted = new Map<string, number>();
+  readonly #demoted = new Map<string, { readonly epoch: number; readonly order: number }>();
+  #demotions = 0;
 
   constructor(options: RouteProberOptions) {
     this.#network = options.network;
@@ -180,15 +186,18 @@ export class RouteProber {
     return this.#network.current().kind;
   }
 
-  /** `address` proved the identity, then failed its caller (its challenge, a read:
-   * `routeFailed`): on this network it is tried only once every other route has failed. */
-  demote(address: string): void {
-    this.#demoted.set(address, this.#network.current().epoch);
+  /** `address`, taken on network `epoch`, proved the identity, then failed its caller (its
+   * challenge, a read: `routeFailed`): on that network, if it is still the current one, it is
+   * tried only once every other route has failed, after those demoted before it. */
+  demote(address: string, epoch: number): void {
+    if (epoch !== this.#network.current().epoch) return;
+    this.#demotions += 1;
+    this.#demoted.set(address, { epoch, order: this.#demotions });
   }
 
-  /** `address` served its caller: tried as any other again. */
-  restore(address: string): void {
-    this.#demoted.delete(address);
+  /** `address`, taken on network `epoch`, served its caller: tried as any other again there. */
+  restore(address: string, epoch: number): void {
+    if (this.#demoted.get(address)?.epoch === epoch) this.#demoted.delete(address);
   }
 
   #plan(routes: readonly string[], network: NetworkKind, epoch: number, preferred: string | null): Planned[] {
@@ -218,6 +227,8 @@ export class RouteProber {
     epoch: number,
     signal: AbortSignal | undefined,
   ): Promise<Taken<T>> {
+    // Ended before this round began (between two): nothing of it starts.
+    if (signal?.aborted) return Promise.reject(new HostError("aborted", "The probe was ended"));
     const clock = this.#clock;
     const { parallel } = this.#timing;
     // One place kept for the others, so that a local network's routes never fill them all.
@@ -310,7 +321,7 @@ export class RouteProber {
         attempt(route.address, controller.signal).then((value) => {
           if (over) return;
           release();
-          if (!done) finish(() => resolve({ address: route.address, kind: route.kind, value, network }));
+          if (!done) finish(() => resolve({ address: route.address, kind: route.kind, value, network, epoch }));
         }, failed);
       };
 
@@ -327,8 +338,9 @@ export class RouteProber {
   /**
    * The first of `routes` over which `attempt` succeeds, the route last taken on this kind of
    * network (`preferred`) first; `RoutesFailed` when none does. Routes demoted on this network
-   * are tried only once the others have all failed. Ends, its attempts with it, when `signal`
-   * aborts (rejecting with `aborted`).
+   * are tried only once the others have all failed, one at a time, the one demoted longest ago
+   * first. Ends, its attempts with it, when `signal` aborts (rejecting with `aborted`), before a
+   * round as within one.
    */
   async probe<T>(
     routes: readonly string[],
@@ -336,29 +348,28 @@ export class RouteProber {
     { preferred = null, signal }: { readonly preferred?: string | null; readonly signal?: AbortSignal } = {},
   ): Promise<Taken<T>> {
     const { kind: network, epoch } = this.#network.current();
-    for (const kept of [this.#failed, this.#demoted]) {
-      for (const [address, at] of kept) if (at !== epoch) kept.delete(address);
-    }
+    for (const [address, at] of this.#failed) if (at !== epoch) this.#failed.delete(address);
+    for (const [address, { epoch: at }] of this.#demoted) if (at !== epoch) this.#demoted.delete(address);
     const planned = this.#plan(routes, network, epoch, preferred);
     if (planned.length === 0) throw new RoutesFailed([], network);
     if (signal?.aborted) throw new HostError("aborted", "The probe was ended");
 
-    // Each round planned from its own routes: one held back never makes another wait.
-    const later = planned.filter(({ address }) => this.#demoted.has(address)).map(({ address }) => address);
-    const first = planned.filter(({ address }) => !this.#demoted.has(address)).map(({ address }) => address);
-    if (first.length === 0 || later.length === 0) return this.#round(planned, attempt, network, epoch, signal);
-    try {
-      return await this.#round(this.#plan(first, network, epoch, preferred), attempt, network, epoch, signal);
-    } catch (error) {
-      if (!(error instanceof RoutesFailed)) throw error;
-      // Every other route failed: the demoted ones, at once, as they are all that is left.
-      const again = this.#plan(later, network, epoch, preferred).map((route) => ({ ...route, at: 0 }));
+    // Each round planned from its own routes: one held back never makes another wait. The
+    // demoted, after the others, one at a time, the one demoted longest ago first.
+    const demoted = (address: string) => this.#demoted.get(address)?.order ?? 0;
+    const first = planned.filter(({ address }) => demoted(address) === 0).map(({ address }) => address);
+    const later = planned.map(({ address }) => address).filter((address) => demoted(address) > 0).sort((a, b) => demoted(a) - demoted(b));
+    const failures: RouteFailure[] = [];
+    const rounds = [...(first.length > 0 ? [first] : []), ...later.map((address) => [address])];
+    for (const [index, round] of rounds.entries()) {
+      const timed = this.#plan(round, network, epoch, preferred);
       try {
-        return await this.#round(again, attempt, network, epoch, signal);
-      } catch (last) {
-        if (!(last instanceof RoutesFailed)) throw last;
-        throw new RoutesFailed([...error.failures, ...last.failures], network);
+        return await this.#round(index === 0 ? timed : timed.map((route) => ({ ...route, at: 0 })), attempt, network, epoch, signal);
+      } catch (error) {
+        if (!(error instanceof RoutesFailed)) throw error;
+        failures.push(...error.failures);
       }
     }
+    throw new RoutesFailed(failures, network);
   }
 }

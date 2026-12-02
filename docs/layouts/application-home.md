@@ -96,7 +96,8 @@ identifier, and the filesystem-safe form of the Avatar ID.
 - **An earlier layout** kept the Host's files directly in `settings/` (its `management` settings in
   `settings/settings.yaml`) and `run/`. The Host moves them once as it starts, keeping them as
   they were: the same Host, its devices still paired. A symbolic link moves as a link pointing
-  where it did (a relative one is rewritten for its new directory). It never overwrites: a file in
+  where it did (a relative one is rewritten for its new directory), or, when it points at another
+  of these files, at that file's new place. It never overwrites: a file in
   both places with other contents, or `management` settings in both with other values, stops it
   with an error naming both, for you to keep one. A Host of that layout still running (from before an upgrade)
   holds `run/host.lock`: the new one does not start beside it, and `alphaavatar host stop` stops

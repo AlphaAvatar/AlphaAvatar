@@ -176,6 +176,54 @@ async def test_a_linked_file_moves_as_a_link_pointing_where_it_did(paths, socket
     assert not os.path.lexists(paths.settings_dir / "management.crt")
 
 
+async def test_a_link_to_another_of_the_host_s_files_points_at_its_new_place(paths, socket_root):
+    earlier_home(paths)
+    settings = paths.settings_dir
+    # The identity key is the TLS key: one file, linked by name, as this Host had it.
+    (settings / "identity.key").unlink()
+    (settings / "identity.key").symlink_to("management.key")
+    expected = load_identity(settings).host_id
+
+    async with serving(host(paths)) as service:
+        assert service.host_id == expected
+    assert os.readlink(paths.host.settings_dir / "identity.key") == "management.key"
+    assert (paths.host.settings_dir / "identity.key").resolve() == (
+        paths.host.settings_dir / "management.key"
+    ).resolve()
+
+
+def test_the_tls_key_linked_to_the_identity_key_is_kept_not_made_anew(paths):
+    earlier_home(paths)
+    settings = paths.settings_dir
+    (settings / "management.key").unlink()
+    (settings / "management.key").symlink_to("identity.key")
+    served = tls.own_certificate(settings).spki  # As this Host served it before the move
+    identity = load_identity(settings).host_id
+
+    layout.migrate(paths)
+    moved = paths.host.settings_dir
+    assert os.readlink(moved / "management.key") == "identity.key"
+    # Off loopback, the Host serves the same key: devices pinned to it still are.
+    assert tls.own_certificate(moved).spki == served
+    assert load_identity(moved).host_id == identity
+
+
+def test_a_link_to_a_file_not_moved_yet_when_cut_short_is_finished(paths):
+    earlier_home(paths)
+    settings = paths.settings_dir
+    (settings / "identity.key").unlink()
+    (settings / "identity.key").symlink_to("management.key")
+    paths.host.settings_dir.mkdir(parents=True)
+    # Cut short: the link made in its new place, the old one not removed, its target not moved.
+    (paths.host.settings_dir / "identity.key").symlink_to("management.key")
+
+    layout.migrate(paths)
+    assert not os.path.lexists(settings / "identity.key")
+    assert (paths.host.settings_dir / "identity.key").resolve() == (
+        paths.host.settings_dir / "management.key"
+    ).resolve()
+
+
 def test_a_link_moved_before_a_move_was_cut_short_is_finished(paths):
     earlier_home(paths)
     kept = paths.settings_dir / "keys"

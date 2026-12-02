@@ -255,6 +255,12 @@ function nameOf(address: string): string {
   return (host || "Host").slice(0, 64);
 }
 
+/** The route a step went over, and the network (`epoch`) it was taken on. */
+interface Via {
+  readonly address: string;
+  readonly epoch: number;
+}
+
 /** A request waited for: its own controller and timer, ended only when the pairing is left. */
 interface Waiting {
   readonly request: PendingRequest;
@@ -426,7 +432,7 @@ export class PairingService {
     held: HeldCredential,
     signal: AbortSignal,
     askHello = false,
-  ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null; readonly address: string }> {
+  ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null; readonly via: Via }> {
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     if (entry === undefined) throw new HostRegistryError("not_found", "The saved Host is gone");
     const pinOf = (address: string) => {
@@ -447,16 +453,18 @@ export class PairingService {
     }
     const { reached, versions } = taken.value;
     await recordReached(this.#registry, entry, taken.address, reached, taken.network);
-    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null, address: taken.address };
+    const via = { address: taken.address, epoch: taken.epoch };
+    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null, via };
   }
 
   /** A step over the route `via` (null: none taken yet) ended with `error`, or served (`null`):
-   * a route that failed it (`routeFailed`) is tried after every other on this network, one that
-   * served as any other again. */
-  #after(via: string | null, error: unknown | null): void {
+   * a route that failed it (`routeFailed`) is tried after every other on the network it was
+   * taken on, one that served as any other again there. A step ending after the network changed
+   * (a change running its course) changes nothing of the new one. */
+  #after(via: Via | null, error: unknown | null): void {
     if (via === null) return;
-    if (error === null) this.#routes.restore(via);
-    else if (routeFailed(error)) this.#routes.demote(via);
+    if (error === null) this.#routes.restore(via.address, via.epoch);
+    else if (routeFailed(error)) this.#routes.demote(via.address, via.epoch);
   }
 
   /** Prove, right before a secret goes over `client`, that the identity answers there. */
@@ -645,10 +653,11 @@ export class PairingService {
   async #submit(entryId: string, held: HeldCredential, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
     let made;
     let asked = false;
-    let via: string | null = null;
+    let via: Via | null = null;
     try {
-      const { sending, address } = await this.#reach(entryId, held, signal);
-      via = address;
+      const reached = await this.#reach(entryId, held, signal);
+      const { sending } = reached;
+      via = reached.via;
       if (!fresh()) return;
       await this.#prove(sending, held, signal);
       if (!fresh()) return;
@@ -861,11 +870,12 @@ export class PairingService {
     let differs: CompatibilityValue | null = null;
     let gone = false;
     let asked = false;
-    let via: string | null = null;
+    let via: Via | null = null;
     try {
       // The Host as it is now: its identity, and a TLS key it changed followed.
-      const { sending, compatibility, address } = await this.#reach(request.entryId, held, signal, !waiting.confirmed);
-      via = address;
+      const reached = await this.#reach(request.entryId, held, signal, !waiting.confirmed);
+      const { sending, compatibility } = reached;
+      via = reached.via;
       if (compatibility?.state === "compatible") waiting.confirmed = true;
       else if (compatibility !== null) differs = compatibility;
       if (differs === null) {
@@ -997,10 +1007,11 @@ export class PairingService {
 
     let device;
     let asked = false;
-    let via: string | null = null;
+    let via: Via | null = null;
     try {
-      const { sending, address } = await this.#reach(entryId, held, signal);
-      via = address;
+      const reached = await this.#reach(entryId, held, signal);
+      const { sending } = reached;
+      via = reached.via;
       await this.#prove(sending, held, signal);
       asked = true;
       device = await sending.withCredential(held.credential).confirmSelf({ signal });
@@ -1059,10 +1070,11 @@ export class PairingService {
     }
 
     let withdrawn = false;
-    let via: string | null = null;
+    let via: Via | null = null;
     try {
-      const { sending, address } = await this.#reach(entryId, held, signal);
-      via = address;
+      const reached = await this.#reach(entryId, held, signal);
+      const { sending } = reached;
+      via = reached.via;
       const authorized = sending.withCredential(held.credential);
       await this.#prove(sending, held, signal);
       try {

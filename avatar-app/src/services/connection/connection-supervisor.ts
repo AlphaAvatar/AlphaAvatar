@@ -231,6 +231,9 @@ export class ConnectionSupervisor {
   #cycle: Promise<void> | null = null;
   #again = false;
   #reads = true;
+  // Routes whose authenticated reads were answered as this protocol never answers (a proxy, say):
+  // no read goes over them again until a refresh or a new generation. Another route's are its own.
+  readonly #withheld = new Set<string>();
   #failing = false;
   #stableDelay: number;
   #configsDue = true;
@@ -371,6 +374,7 @@ export class ConnectionSupervisor {
     this.#end();
     this.#controller = new AbortController();
     this.#reads = true;
+    this.#withheld.clear();
     this.#stableDelay = this.#timing.stable;
     this.#configsDue = true;
     this.#update({ supervision: "active" });
@@ -435,11 +439,13 @@ export class ConnectionSupervisor {
 
   // Checks
 
-  /** An authenticated read answered as this protocol never answers: the credential is not sent to
-   * it again until a check (asked for, or a new generation's) finds it answered as it. */
-  #incompatibleAt(entry: HostEntry, value: CompatibilityValue, now: number): number {
+  /** An authenticated read over the route `over` answered as this protocol never answers: the
+   * credential is not sent over that route again until a check (asked for, or a new
+   * generation's) finds it answered as it; another route reads as before. */
+  #incompatibleAt(entry: HostEntry, value: CompatibilityValue, now: number, over: string | null): number {
     const found = current(value, now);
-    this.#reads = false;
+    if (over !== null) this.#withheld.add(over);
+    else this.#reads = false;
     this.#incompatible.set(entry.id, found);
     this.#update({
       ...this.#staled(),
@@ -466,6 +472,7 @@ export class ConnectionSupervisor {
     const now = this.#clock.now();
     const kind = error instanceof HostError ? error.kind : "unreachable";
     // What failed over the route taken gives it up: the next check probes every route.
+    const over = this.#route;
     this.#route = null;
 
     // No version readable, or another (a Host changed since its /hello: refused before anything
@@ -475,7 +482,7 @@ export class ConnectionSupervisor {
     if (NOT_THIS_PROTOCOL.has(kind)) {
       const value = unreadable(during);
       this.#update({ link: reachable(now, this.#failures) });
-      if (during !== "identity") return this.#incompatibleAt(entry, value, now);
+      if (during !== "identity") return this.#incompatibleAt(entry, value, now, over);
       this.#update({ ...this.#staled(), compatibility: current(value, now) });
       return this.#timing.waiting;
     }
@@ -558,13 +565,13 @@ export class ConnectionSupervisor {
     return this.#timing.waiting;
   }
 
-  /** The route taken at `address` proved the identity, then failed with `error` (`delay`: the
-   * next check's, as the failure has it). One that says something of the route is tried after
-   * every other on this network; with others to try, the next check comes at the backoff, not
-   * the wait for the user. */
-  #routeFailed(entry: HostEntry, address: string, error: unknown, delay: number | null): number | null {
+  /** The route taken at `address` (on network `epoch`) proved the identity, then failed with
+   * `error` (`delay`: the next check's, as the failure has it). One that says something of the
+   * route is tried after every other on that network; with others to try, the next check comes
+   * at the backoff, not the wait for the user. */
+  #routeFailed(entry: HostEntry, address: string, epoch: number, error: unknown, delay: number | null): number | null {
     if (!routeFailed(error)) return delay;
-    this.#routes.demote(address);
+    this.#routes.demote(address, epoch);
     this.#route = null;
     if (!entry.routes.some((route) => route.address !== address)) return delay;
     if (!this.#failing) {
@@ -790,7 +797,7 @@ export class ConnectionSupervisor {
     // 3. Its credential, read only now, and used only once confirmed. A refused one is never
     // sent again; none is not "refused". Reads given up (a 401, a 403, an answer not this
     // protocol's) wait for a refresh or a new generation.
-    if (!this.#reads) return this.#timing.waiting;
+    if (!this.#reads || this.#withheld.has(address)) return this.#timing.waiting;
     let held: HeldCredential | null;
     try {
       held = await this.#registry.credential(entry.id);
@@ -829,7 +836,7 @@ export class ConnectionSupervisor {
     try {
       await prove(sending, held, crypto, this.#newKey(32), { signal });
     } catch (error) {
-      return fresh() ? this.#routeFailed(entry, address, error, this.#identityFailed(entry, error, document.host_id)) : null;
+      return fresh() ? this.#routeFailed(entry, address, taken.epoch, error, this.#identityFailed(entry, error, document.host_id)) : null;
     }
     if (!fresh()) return null;
 
@@ -851,9 +858,9 @@ export class ConnectionSupervisor {
     ];
     if (status.status === "rejected" || configs.status === "rejected") {
       const telling = [...failed].sort((a, b) => rank(a.error) - rank(b.error))[0]!.error;
-      return this.#routeFailed(entry, address, telling, this.#refused(failed, entry, held));
+      return this.#routeFailed(entry, address, taken.epoch, telling, this.#refused(failed, entry, held));
     }
-    if (status.value.host_id === entry.identity.hostId) this.#routes.restore(address); // It served
+    if (status.value.host_id === entry.identity.hostId) this.#routes.restore(address, taken.epoch); // It served
     return this.#read(entry, versions, status.value, configs.value, now);
   }
 
@@ -864,6 +871,7 @@ export class ConnectionSupervisor {
   refresh(): void {
     if (!this.#started || this.#view.supervision !== "active") return;
     this.#reads = true;
+    this.#withheld.clear();
     this.#configsDue = true;
     if (this.#timer !== null) {
       this.#clock.clearTimeout(this.#timer);

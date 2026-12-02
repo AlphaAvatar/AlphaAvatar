@@ -1220,6 +1220,45 @@ describe("routes", () => {
     await supervisor.stop();
   });
 
+  it("gives each failing route its turn, so one that recovers is taken though a faster one keeps failing", async () => {
+    await twoRoutes();
+    network.fail(`${LAN}/api/host/status`, { status: 502, body: "Bad Gateway" }, 100);
+    network.fail(`${REMOTE}/api/host/status`, { status: 502, body: "Bad Gateway" }, 1); // Once
+    const statuses = (origin: string) => network.at(origin).filter((request) => request.path === "/api/host/status").length;
+    supervisor.start();
+    await settle();
+    for (let check = 0; check < 6 && view().authorization.freshness !== "current"; check += 1) {
+      await clock.advance(delay());
+    }
+
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().route?.address).toBe(REMOTE);
+    expect(statuses(LAN)).toBe(2); // Its own turns only, not every check
+    expect(statuses(REMOTE)).toBe(2);
+    await clock.advance(5 * 60_000);
+    expect(view().route?.address).toBe(REMOTE);
+    await supervisor.stop();
+  });
+
+  it("keeps reading over a healthy route when another answered its reads as this protocol never does", async () => {
+    await twoRoutes("cellular");
+    supervisor.start();
+    await settle();
+    expect(view().route?.address).toBe(REMOTE); // Known and trusted already: nothing new to record
+
+    network.fail(`${LAN}/api/host/status`, { status: 200, body: { not: "a Host's status" } }, 100);
+    device.change("wifi");
+    await settle();
+    expect(view().route?.address).toBe(LAN);
+    expect(value(view().compatibility)).toMatchObject({ state: "incompatible", where: "status" });
+
+    await clock.advance(delay()); // No refresh asked: the remote route reads on its own.
+    expect(view().route?.address).toBe(REMOTE);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(value(view().compatibility)).toMatchObject({ state: "compatible" });
+    await supervisor.stop();
+  });
+
   it("says so when the Host's latest document withdrew every route it has here", async () => {
     const { host, entry } = await twoRoutes("cellular");
     await registry.removeRoute(entry.id, LAN); // Only the Host's own remote route is left.
