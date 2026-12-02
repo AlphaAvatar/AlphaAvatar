@@ -40,6 +40,8 @@ function standIn(answer: (id: string, request: NativeRequest) => Promise<NativeO
     close: async () => undefined,
     observe: () => Promise.reject(new Error("Not observed here")),
     verifyP256: async () => false,
+    networkKind: () => "unknown",
+    addListener: () => ({ remove: () => undefined }),
   };
   return { module, sent, cancelled };
 }

@@ -21,9 +21,10 @@ one link (shown as a QR code too) its user shows or shares. Version 2:
   then a fresh challenge before anything secret is sent).
 - ``code``, ``expires``: the pairing code and when it ends (ISO 8601). A request made with it
   still waits for approval at the Host.
-- ``r``: where the device reaches the Host, first the one to use: an ``https://`` address, or
-  ``http://`` on loopback (the same machine). An invitation is no network path: a route must be
-  reachable.
+- ``r``: the routes a device reaches the Host by, the one asked for (or reached) first, then its
+  others: each an ``https://`` address, or ``http://`` on loopback (the same machine). A device
+  probes them all and takes the first that proves the identity. An invitation is no network
+  path: a route must be reachable.
 - ``spki``: when the Host serves its own certificate, its public key's SHA-256 (base64url), which
   the device pins at first; a later key is followed once the identity signs a document naming it.
 
@@ -32,6 +33,7 @@ Never a credential, or anything that outlives the code: the device makes its own
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import socket
 from typing import TYPE_CHECKING, Any
@@ -124,8 +126,8 @@ def routes(
     *, reached: str | None, listen: str | None, config: ManagementConfig, tls: bool
 ) -> list[str]:
     """The URLs a client reaches this Host by: the one it is told (``url``, or where it
-    listens), and on every address, this machine's on its network. Multiple routes and their
-    probing are later work: these are what the Host knows of itself now."""
+    listens), and on every address, this machine's on its network. A device probes them all,
+    and takes the first that proves the Host's identity (the App's route probing)."""
     found = [reached] if reached is not None else []
     here, _ = _here(config, listen, tls)
     if here is not None and here not in found:
@@ -159,7 +161,8 @@ def invite(
 ) -> dict[str, Any]:
     """The invitation for a pairing code, at ``url`` or the address a device reaches: the
     Host's URL (``reached``), or on every address this machine's on its network, of the family
-    it listens on (``::`` IPv6, else IPv4). None, and why, when no address is known."""
+    it listens on (``::`` IPv6, else IPv4). None, and why, when no address is known. After it,
+    the Host's other routes an invitation may name (``routes``): a device tries them all."""
     address = url
     if address is None and reached is not None:
         address = reached
@@ -175,7 +178,12 @@ def invite(
         if url is not None:
             raise
         return {"invitation": None, "invitation_url": None, "invitation_problem": str(error)}
+    listed = [checked]
+    for route in routes(reached=reached, listen=listen, config=config, tls=tls_spki is not None):
+        with contextlib.suppress(ManagementError):
+            if (other := checked_url(route)) not in listed:
+                listed.append(other)
     link = invitation(
-        routes=[checked], code=code, expires=expires, identity_key=identity_key, spki=tls_spki
+        routes=listed, code=code, expires=expires, identity_key=identity_key, spki=tls_spki
     )
     return {"invitation": link, "invitation_url": checked, "invitation_problem": None}

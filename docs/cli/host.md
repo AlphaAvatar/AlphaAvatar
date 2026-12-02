@@ -40,7 +40,8 @@ execution processes and shared inference.
 
 Runs the management service in the foreground. It listens in two places:
 
-- **A local socket**, in a private directory that `run/host.json` in the application home names.
+- **A local socket**, in a private directory that `run/host/host.json` in the application home
+  names.
   Whoever reaches it is the Host's own user: the CLI commands below use it.
 - **A network listener**, `127.0.0.1:8091` by default. Anyone reaching it learns only who the Host
   is, [as its identity signs it](#the-hosts-identity), and how to pair; everything else needs a
@@ -57,7 +58,9 @@ Runs the management service in the foreground. It listens in two places:
 
 ### Settings
 
-The `management` section of the application home's `settings/settings.yaml`, read before any
+The `management` section of the Host's own settings, `settings/host/settings.yaml` in the
+application home (apart from your settings; an earlier layout's, in `settings/settings.yaml`, is
+moved there once), read before any
 Avatar configuration:
 
 ```yaml
@@ -74,8 +77,8 @@ management:
 
 Off loopback, the network listener always speaks TLS: device and provider credentials cross that
 network. Without `tls`, the Host serves a certificate of its own: it makes a key on first use, kept
-in `settings/management.key` (readable only by you), and a certificate for it,
-`settings/management.crt`, made again for the same key before it ends. No certificate authority
+in `settings/host/management.key` (readable only by you), and a certificate for it,
+`settings/host/management.crt`, made again for the same key before it ends. No certificate authority
 vouches for it, so devices trust it by its public key, which `host pair` shows as `tls key` and
 puts in its invitations, and which the Host's identity signs: a renewed certificate keeps the key,
 and a new key is followed by the App on a phone once the Host's identity signs it, without
@@ -112,7 +115,7 @@ this CLI, so the CLI sends its process SIGTERM, which stops a Host of any versio
 ## The Host's identity
 
 A Host is its identity key: a P-256 key it makes on its first start, kept in
-`settings/identity.key` (readable only by you) and never replaced. Its ID (`host_id`) and its
+`settings/host/identity.key` (readable only by you) and never replaced. Its ID (`host_id`) and its
 fingerprint, which `host pair` and `host status` show as `identity`, follow from the key. A key
 that cannot be read stops the Host (invalid settings) rather than making it another Host;
 removing the file makes it a new Host, which every device must pair with again.
@@ -121,7 +124,7 @@ removing the file makes it a new Host, which every device must pair with again.
   key, the TLS keys its clients see (its listener's certificate's, or its proxy's), its routes (`url`, or its listening address, and on every address
   this machine's address on its local network), its release version and protocol revision, a
   sequence number and its validity (24 hours, issued again every 12). The sequence grows whenever
-  the keys, routes or versions change; it is kept in `settings/identity.json`. A device refuses a
+  the keys, routes or versions change; it is kept in `settings/host/identity.json`. A device refuses a
   document that has expired, one older than one it has seen, and, over a pinned connection, one
   that does not list the TLS key that connection presented.
 - **Its challenges.** Before every request that carries a device's credential, the device sends a
@@ -167,7 +170,11 @@ network path: an address must be reachable from the device, so `--url` names ano
 as the HTTPS address of a proxy or a private network the device reaches the Host by. An address
 is HTTPS, or plain HTTP on the Host's own machine only. A Host listening on every address names
 this machine's address on its local network, of the family it listens on (`::`: IPv6); when there
-is none a device can reach, it makes no invitation and says so.
+is none a device can reach, it makes no invitation and says so. After that address come the
+Host's other routes an invitation may name (`url`, and its local network address): the App tries
+them all, a local network's first, and takes the first over which the Host proves its identity;
+it keeps the routes the Host's signed document lists, so a changed local address is followed
+without pairing again.
 
 A request is the device's: the same request ID with the same content, sent again after an answer
 was lost, finds the same request (a wrong code is not counted twice); the same ID with other
@@ -183,7 +190,7 @@ meanwhile: expired if its time is up, invalidated if its code was lost (wrong co
 still pending. The code is used up by the approval. Rejecting invalidates the code, as do ten
 wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
 approved confirms by its credential alone, and one that was not is told it is unknown. Paired
-devices are kept in `settings/management.json` (format 2), each with its credential's hash only,
+devices are kept in `settings/host/management.json` (format 2), each with its credential's hash only,
 until `alphaavatar host devices --revoke DEVICE` or the device revokes itself; devices of an
 earlier development build's format are dropped when the Host starts, and pair again.
 

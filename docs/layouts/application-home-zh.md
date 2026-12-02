@@ -38,13 +38,18 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 │   ├── bundles/<name>.yaml        # 可直接启动的配置。
 │   └── profiles/<name>.yaml       # 供多个 bundle 共用的配置段；名称可以含 / 分段。
 ├── settings/
-│   ├── settings.yaml              # default_bundle、已保存凭据的文件名，以及 management。
-│   ├── credentials-<id>.env       # setup 保存的凭据，仅你本人可读。
-│   ├── identity.key               # Host 的身份密钥：Host 本身。仅你本人可读。
-│   ├── identity.json              # 它签名的身份文档的序号。仅你本人可读。
-│   ├── management.json            # 已配对的设备，仅你本人可读。
-│   └── management.key、.crt       # 不在回环地址且未设置 tls 时，Host 自己的 TLS 密钥和证书。
-├── run/                           # 正在运行的 Host 的锁和运行文件；仅你本人可读。
+│   ├── settings.yaml              # default_bundle、已保存凭据的文件名、用户偏好。
+│   ├── credentials-<id>.env       # 模型及其他服务的凭据，仅你本人可读。
+│   └── host/                      # Host 自己的文件；仅你本人可读。
+│       ├── settings.yaml          # Host 的管理设置（management:）。
+│       ├── identity.key           # Host 的身份密钥：Host 本身。
+│       ├── identity.json          # 它签名的身份文档的序号。
+│       ├── management.json        # 已配对的设备。
+│       └── management.key、.crt   # 不在回环地址且未设置 tls 时，Host 自己的 TLS 密钥和证书。
+├── run/
+│   └── host/                      # 正在运行的 Host 的锁和运行文件；仅你本人可读。
+│       ├── host.lock
+│       └── host.json
 ├── cache/                         # 应用缓存，除非 application.cache_root 将其移到别处。
 │   ├── models/                    # 已下载的模型文件。
 │   ├── downloads/                 # 预留。
@@ -58,14 +63,15 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 `<name>`、`<id>` 和 `<avatar_key>` 代表实际名称：bundle 或 profile 的名称、一个随机标识，以及 Avatar ID 适合用作文件名的形式。
 
 - **bundle 与 profile** 由 `alphaavatar config init` 和 `alphaavatar setup` 写入，也可以手动编辑；见 [config](../cli/config-zh.md#bundle-与-profile)。
-- **设置**：`settings.yaml` 指明默认 bundle 和已保存凭据所在的文件；`config init` 和 setup 会写入它。只有在 setup 中同意保存所输入的凭据后，才会有凭据文件；命令还会从哪里读取凭据，见[凭据](../cli/config-zh.md#凭据)。
-- **Host**（[host](../cli/host-zh.md)）：`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备，每台设备只保存凭据的哈希；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）；`run/` 保存正在运行的 Host 持有的锁，以及指明其本地 socket 的文件，后者在 Host 停止时删除。锁文件会保留。
+- **设置**：`settings.yaml` 指明默认 bundle 和已保存凭据所在的文件，并保存你的偏好；`config init` 和 setup 会写入它。只有在 setup 中同意保存所输入的凭据后，才会有凭据文件；命令还会从哪里读取凭据，见[凭据](../cli/config-zh.md#凭据)。
+- **Host**（[host](../cli/host-zh.md)）把自己的文件与你的设置分开，放在 `settings/host/` 中：`settings.yaml` 保存它的 `management` 设置；`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备，每台设备只保存凭据的哈希；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）。`run/host/` 保存正在运行的 Host 持有的锁，以及 `host.json`，它指明 Host 的本地 socket（在别处的一个私有短路径），Host 停止时删除。锁文件会保留。
+- **早先的布局**把 Host 的文件直接放在 `settings/`（`management` 设置写在 `settings/settings.yaml` 中）和 `run/` 下。Host 启动时把它们移动一次，内容保持不变：仍是同一个 Host，已配对的设备无需重新配对。它从不覆盖：同一个文件在两处而内容不同，或者两处都有 `management` 设置而值不同，Host 会停下并报错，指明两处，由你保留其一。仍在运行的旧布局 Host（升级前启动的）持有 `run/host.lock`：新 Host 不会在它旁边启动，`alphaavatar host stop` 能停止它。这个锁文件会保留，由运行中的 Host 持有。
 - **缓存**把模型文件保存在 `models/` 下；与应用主目录的其他内容不同，它可以清除后重新下载。移动、复用和清理缓存见[模型与缓存](models-cache-zh.md)。
 - **Avatar 工作区**保存无法重新下载的私有数据；见 [Avatar 工作区](avatar-workspace-zh.md)。
 
 ## 按需创建与预留目录
 
-`start` 和 `dev` 会在 Host 启动前创建上图中的所有目录，以及 Avatar 工作区自身的目录；`config init` 和 setup 会创建它们要写入的内容。文件只有在有内容写入时才会出现：`models/` 为空表示尚未下载任何模型，某个目录存在也不能证明相应功能已经运行过。
+`start` 和 `dev` 会在 Host 启动前创建上图中除 Host 自己的目录以外的所有目录，以及 Avatar 工作区自身的目录；Host 第一次启动时创建 `settings/host/` 和 `run/host/`；`config init` 和 setup 会创建它们要写入的内容。文件只有在有内容写入时才会出现：`models/` 为空表示尚未下载任何模型，某个目录存在也不能证明相应功能已经运行过。
 
 **预留**目录会被创建，但当前版本不使用：缓存中的 `downloads/`、`providers/`、`diagnostics/` 和 `avatars/`。工作区有自己的预留目录，列在其[目录说明](avatar-workspace-zh.md#各目录的内容)中。不要把其他文件放进这些目录。
 

@@ -1,0 +1,286 @@
+/**
+ * Route probing on a clock and a network the tests control (log §46): which routes a network
+ * allows, when each starts and how long it has, that the first to prove the Host is taken and
+ * every other ended (what they get late, dropped), and what a failure on this network changes
+ * for the next probe. Then the device's network as iOS reports it. All synthetic.
+ */
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+
+import type { DeviceNetwork } from "../../src/platform/network";
+import { HostError } from "../../src/protocol";
+import { RouteProber, RoutesFailed, mostTelling, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
+import { IdentityError } from "../../src/services/hosts/verify";
+import { FakeClock, settle } from "../support/clock";
+import { FakeDeviceNetwork } from "../support/fake-hosts";
+
+const LAN = "https://192.168.1.20:8091";
+const LAN_2 = "https://192.168.1.21:8091";
+const LAN_3 = "https://192.168.1.22:8091";
+const REMOTE = "https://host.example";
+const LOCAL = "http://127.0.0.1:8091";
+
+let clock: FakeClock;
+let network: FakeDeviceNetwork;
+
+beforeEach(() => {
+  clock = new FakeClock();
+  network = new FakeDeviceNetwork("wifi");
+});
+
+/** What each route does when tried: answers (or fails) `after` ms, or never (`silent`); one
+ * that ignores being ended answers all the same (`stubborn`). */
+type Plan = { readonly after: number; readonly fails?: unknown; readonly stubborn?: boolean } | "silent";
+
+function routes(plans: Record<string, Plan>) {
+  const started: [string, number][] = [];
+  const ended: string[] = [];
+  const attempt = (address: string, signal: AbortSignal) =>
+    new Promise<string>((resolve, reject) => {
+      started.push([address, clock.now()]);
+      const plan = plans[address]!;
+      let timer: unknown = null;
+      const stubborn = plan !== "silent" && plan.stubborn === true;
+      signal.addEventListener(
+        "abort",
+        () => {
+          ended.push(address);
+          if (stubborn) return;
+          if (timer !== null) clock.clearTimeout(timer);
+          reject(new HostError("aborted", "Ended"));
+        },
+        { once: true },
+      );
+      if (plan === "silent") return;
+      timer = clock.setTimeout(() => (plan.fails === undefined ? resolve(`over ${address}`) : reject(plan.fails)), plan.after);
+    });
+  return { attempt, started, ended };
+}
+
+function prober(timing: Partial<RouteTiming> = {}, on: DeviceNetwork = network): RouteProber {
+  return new RouteProber({ network: on, clock, timing });
+}
+
+/** A probe's outcome once settled: what it took (route, when), or why it failed. */
+function outcome<T>(probe: Promise<T>) {
+  const seen: { value?: T; error?: unknown; at?: number } = {};
+  void probe.then(
+    (value) => Object.assign(seen, { value, at: clock.now() }),
+    (error: unknown) => Object.assign(seen, { error, at: clock.now() }),
+  );
+  return seen;
+}
+
+describe("a route's kind", () => {
+  it("is this device's, a local network's or another's, by its host", () => {
+    expect([LOCAL, "http://localhost:8091", "http://[::1]:8091", "http://127.0.0.2:8091"].map(routeKind)).toEqual(["local", "local", "local", "local"]);
+    const lan = ["https://10.0.0.5", "https://172.16.4.1", "https://172.31.0.1", "https://192.168.0.2", "https://169.254.3.3", "https://[fd12::1]", "https://[fe80::1]", "https://mac.local", "https://mac"];
+    expect(lan.map(routeKind)).toEqual(lan.map(() => "lan"));
+    const remote = ["https://172.32.0.1", "https://8.8.8.8", "https://[2001:db8::1]", "https://host.example"];
+    expect(remote.map(routeKind)).toEqual(remote.map(() => "remote"));
+  });
+});
+
+describe("a probe", () => {
+  it("takes the first route that proves the Host, ends the others, and drops what they still get", async () => {
+    const tried = routes({ [LAN]: { after: 400 }, [LAN_2]: { after: 300, stubborn: true }, [REMOTE]: { after: 100 } });
+    const probe = outcome(prober().probe([REMOTE, LAN, LAN_2], tried.attempt));
+    await clock.advance(1_000);
+
+    // Several routes reach it: the first to prove it is taken, not the first begun.
+    expect(probe).toMatchObject({ value: { address: LAN_2, kind: "lan", value: `over ${LAN_2}`, network: "wifi" }, at: clock.now() - 700 });
+    expect(tried.started).toEqual([
+      [LAN, clock.now() - 1_000],
+      [LAN_2, clock.now() - 1_000],
+      [REMOTE, clock.now() - 750],
+    ]);
+    expect(tried.ended.sort()).toEqual([LAN, REMOTE]);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("starts a local network's routes at once and the others 250 ms later: an unreachable LAN holds nothing up", async () => {
+    const tried = routes({ [LAN]: "silent", [REMOTE]: { after: 50 } });
+    const probe = outcome(prober().probe([LAN, REMOTE], tried.attempt));
+    await clock.advance(249);
+    expect(tried.started.map(([address]) => address)).toEqual([LAN]);
+    await clock.advance(51);
+
+    expect(probe.value?.address).toBe(REMOTE); // At 300 ms, never waiting for the LAN's 1.5 s.
+    expect(tried.ended).toEqual([LAN]);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("gives a LAN route 1.5 s; failed on this network, the others start at once next time; another network forgets it", async () => {
+    const probing = prober();
+    const lost = outcome(probing.probe([LAN], routes({ [LAN]: "silent" }).attempt));
+    await clock.advance(1_499);
+    expect(lost.error).toBeUndefined();
+    await clock.advance(1);
+    expect(lost.error).toBeInstanceOf(RoutesFailed);
+    expect((lost.error as RoutesFailed).failures).toEqual([{ address: LAN, kind: "lan", error: expect.objectContaining({ kind: "timeout" }) }]);
+
+    // The same network: the remote route at once, the LAN tried beside it.
+    const fast = routes({ [LAN]: "silent", [REMOTE]: { after: 50 } });
+    const next = outcome(probing.probe([LAN, REMOTE], fast.attempt));
+    await clock.advance(50);
+    expect(next.value?.address).toBe(REMOTE);
+    expect(fast.started).toEqual([
+      [LAN, clock.now() - 50],
+      [REMOTE, clock.now() - 50],
+    ]);
+
+    // Another network (its epoch): what failed before says nothing; the LAN first again.
+    network.change("wifi");
+    const again = routes({ [LAN]: "silent", [REMOTE]: { after: 50 } });
+    void probing.probe([LAN, REMOTE], again.attempt).catch(() => undefined);
+    await clock.advance(300);
+    expect(again.started.map(([address, at]) => [address, at - (clock.now() - 300)])).toEqual([
+      [LAN, 0],
+      [REMOTE, 250],
+    ]);
+  });
+
+  it("starts the others at once when a LAN route fails before its time", async () => {
+    const tried = routes({ [LAN]: { after: 20, fails: new HostError("unreachable", "Refused") }, [REMOTE]: { after: 50 } });
+    const probe = outcome(prober().probe([LAN, REMOTE], tried.attempt));
+    await clock.advance(70);
+    expect(tried.started.map(([address, at]) => [address, at - (clock.now() - 70)])).toEqual([
+      [LAN, 0],
+      [REMOTE, 20],
+    ]);
+    expect(probe.value?.address).toBe(REMOTE);
+  });
+
+  it("on cellular tries no LAN route; offline only this device's; with none to try, fails at once saying so", async () => {
+    network.change("cellular");
+    const away = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 30 } });
+    const taken = outcome(prober().probe([LAN, REMOTE], away.attempt));
+    await clock.advance(30);
+    expect(taken.value?.address).toBe(REMOTE);
+    expect(away.started).toEqual([[REMOTE, clock.now() - 30]]); // At once: no LAN to wait for
+
+    network.change("none");
+    const offline = routes({ [LAN]: { after: 10 }, [REMOTE]: { after: 10 }, [LOCAL]: { after: 10 } });
+    const here = outcome(prober().probe([LAN, REMOTE, LOCAL], offline.attempt));
+    await clock.advance(10);
+    expect(here.value?.address).toBe(LOCAL);
+    expect(offline.started.map(([address]) => address)).toEqual([LOCAL]);
+
+    const nothing = outcome(prober().probe([LAN, REMOTE], offline.attempt));
+    await settle();
+    expect(nothing.error).toBeInstanceOf(RoutesFailed);
+    expect(nothing.error).toMatchObject({ failures: [], network: "none" });
+  });
+
+  it("on a network of a kind not told tries every route, a local network's first: never taken for no LAN", async () => {
+    network.change("unknown");
+    const tried = routes({ [LAN]: { after: 1_000 }, [REMOTE]: "silent" });
+    const probe = outcome(prober().probe([REMOTE, LAN], tried.attempt));
+    await clock.advance(1_000);
+    expect(tried.started.map(([address, at]) => [address, at - (clock.now() - 1_000)])).toEqual([
+      [LAN, 0],
+      [REMOTE, 250],
+    ]);
+    expect(probe.value).toMatchObject({ address: LAN, network: "unknown" });
+  });
+
+  it("tries the route preferred on this network at once, whatever its kind", async () => {
+    const tried = routes({ [LAN]: "silent", [REMOTE]: { after: 40 } });
+    const probe = outcome(prober().probe([LAN, REMOTE], tried.attempt, { preferred: REMOTE }));
+    await clock.advance(40);
+    expect(tried.started.map(([address]) => address)).toEqual([REMOTE, LAN]);
+    expect(probe.value?.address).toBe(REMOTE);
+  });
+
+  it("tries at most `parallel` routes at once, the next as one ends", async () => {
+    const refused = { after: 100, fails: new HostError("unreachable", "Refused") };
+    const tried = routes({ [LAN]: refused, [LAN_2]: refused, [LAN_3]: { after: 10 } });
+    const probe = outcome(prober({ parallel: 2 }).probe([LAN, LAN_2, LAN_3], tried.attempt));
+    await clock.advance(110);
+    expect(tried.started.map(([address, at]) => [address, at - (clock.now() - 110)])).toEqual([
+      [LAN, 0],
+      [LAN_2, 0],
+      [LAN_3, 100],
+    ]);
+    expect(probe.value?.address).toBe(LAN_3);
+  });
+
+  it("ends every attempt and timer when its caller's signal aborts, and gets nothing after", async () => {
+    const tried = routes({ [LAN]: "silent", [REMOTE]: { after: 1_000, stubborn: true } });
+    const controller = new AbortController();
+    const probe = outcome(prober().probe([LAN, REMOTE], tried.attempt, { signal: controller.signal }));
+    await clock.advance(300);
+    controller.abort();
+    await settle();
+    expect(probe.error).toMatchObject({ kind: "aborted" });
+    expect(tried.ended.sort()).toEqual([LAN, REMOTE]);
+    expect(clock.pending).toBe(1); // The stubborn attempt's own answer, which nothing takes.
+    await clock.advance(1_000);
+    expect(probe.value).toBeUndefined();
+  });
+
+  it("says why no route proved the Host by its most telling failure", () => {
+    const failure = (address: string, error: unknown) => ({ address, kind: routeKind(address), error });
+    const timeout = failure(LAN, new HostError("timeout", "Late"));
+    const refused = failure(REMOTE, new HostError("unreachable", "Refused"));
+    const another = failure(LAN_2, new IdentityError("identity", "Another Host"));
+    const version = failure(LAN_3, new HostError("version_mismatch", "Another version"));
+    const replayed = failure(REMOTE, new IdentityError("replayed", "Old"));
+    expect(mostTelling([refused, timeout])).toBe(timeout);
+    expect(mostTelling([timeout, another])).toBe(another);
+    expect(mostTelling([another, version])).toBe(version);
+    expect(mostTelling([version, replayed])).toBe(replayed);
+    expect(mostTelling([])).toBeNull();
+  });
+});
+
+describe("the device's network on iOS", () => {
+  type Listener = (change: { readonly kind: string }) => void;
+
+  it("is the native path's kind, listened to only while someone listens, each report a change", () => {
+    const listeners = new Set<Listener>();
+    let kind = "wifi";
+    jest.doMock("../../modules/alphaavatar-transport", () => ({
+      nativeTransportModule: () => ({
+        networkKind: () => kind,
+        addListener: (_event: string, listener: Listener) => {
+          listeners.add(listener);
+          return { remove: () => listeners.delete(listener) };
+        },
+      }),
+    }));
+    let made: DeviceNetwork | null = null;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      made = (require("../../src/platform/network") as typeof import("../../src/platform/network")).deviceNetwork();
+    });
+    const device = made! as DeviceNetwork;
+    expect(device.current()).toEqual({ kind: "wifi", epoch: 0 });
+    expect(listeners.size).toBe(0);
+
+    const seen: unknown[] = [];
+    const stop = device.subscribe((state) => seen.push(state));
+    expect(listeners.size).toBe(1);
+    kind = "cellular";
+    listeners.forEach((listener) => listener({ kind }));
+    kind = "sideways"; // Not a kind this App knows: of a kind not told.
+    listeners.forEach((listener) => listener({ kind }));
+    expect(seen).toEqual([
+      { kind: "cellular", epoch: 1 },
+      { kind: "unknown", epoch: 2 },
+    ]);
+    stop();
+    expect(listeners.size).toBe(0);
+    jest.dontMock("../../modules/alphaavatar-transport");
+  });
+
+  it("without the native module (Expo Go), is of a kind not told and never changes", () => {
+    let made: DeviceNetwork | null = null;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      made = (require("../../src/platform/network") as typeof import("../../src/platform/network")).deviceNetwork();
+    });
+    const device = made! as DeviceNetwork;
+    expect(device.current()).toEqual({ kind: "unknown", epoch: 0 });
+    expect(() => device.subscribe(() => undefined)()).not.toThrow();
+  });
+});

@@ -16,7 +16,7 @@ import { configurationOf, type ConnectionView } from "../../src/services/connect
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { useConnection } from "../../src/services/react";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const A = "http://127.0.0.1:8091";
@@ -216,13 +216,15 @@ describe("a Host that does not answer", () => {
     expect(delay()).toBe(1_000);
   });
 
-  it("times out after 5 s, ending the request, and is back as soon as it answers", async () => {
+  it("gives a route of this device 1.5 s to prove the Host, ending its request, and is back as soon as it answers", async () => {
     const { entry } = await pairedHost(A, ID_A, CRED_A);
     await registry.select(entry.id);
     const release = network.hold("/api/host/identity");
     supervise().start();
     await settle();
-    await clock.advance(5_000);
+    await clock.advance(1_499);
+    expect(view()).toMatchObject({ checking: true, link: { state: "unknown" } }); // Not given up yet.
+    await clock.advance(1);
 
     expect(view().link).toMatchObject({ state: "unreachable", reason: "timeout", failures: 1 });
     expect(network.inFlight).toBe(0);
@@ -408,7 +410,8 @@ describe("the credential", () => {
   it("follows the Host to a new address once its identity signs there; another Host there gets nothing", async () => {
     const { host, entry } = await pairedHost(A, ID_A, CRED_A);
     network.hosts.set(B, host); // The same Host, reached at another address.
-    await registry.changeAddress(entry.id, B);
+    await registry.addRoute(entry.id, B);
+    await registry.removeRoute(entry.id, A);
     await registry.select(entry.id);
     supervise().start();
     await settle();
@@ -430,7 +433,8 @@ describe("the credential", () => {
     const { host, entry } = await pairedHost("http://127.0.0.1:8091", ID_A, CRED_A);
     const far = "http://192.0.2.10:8091";
     network.hosts.set(far, host);
-    await registry.changeAddress(entry.id, far);
+    await registry.addRoute(entry.id, far);
+    await registry.removeRoute(entry.id, "http://127.0.0.1:8091");
     await registry.select(entry.id);
     supervise().start();
     await settle();
@@ -454,7 +458,7 @@ describe("the credential", () => {
     // The challenge and every request with the credential went held to that key.
     expect(challenge.pin).toBe("p".repeat(43));
     expect(network.authenticated().every((request) => request.pin === "p".repeat(43))).toBe(true);
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: ["p".repeat(43)] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ kind: "pinned", pins: ["p".repeat(43)] });
   });
 
   it("is never sent natively over a certificate the system trusts whose key the identity does not list (a mis-issued one)", async () => {
@@ -467,7 +471,7 @@ describe("the credential", () => {
     expect(value(view().identity)).toMatchObject({ state: "unverified", problem: "not_listed" });
     expect(network.authenticated()).toEqual([]);
     expect(network.paths()).not.toContain("/api/host/challenge");
-    expect(JSON.stringify(registry.snapshot().hosts[0]?.transport)).not.toContain("m".repeat(43)); // Never recorded
+    expect(JSON.stringify(registry.snapshot().hosts[0]?.routes[0]?.trust)).not.toContain("m".repeat(43)); // Never recorded
   });
 
   it("natively, holds the challenge and the credential to the bound key even when recording the key fails", async () => {
@@ -480,7 +484,7 @@ describe("the credential", () => {
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
     expect(network.authenticated().length).toBeGreaterThan(0);
     expect(network.authenticated().every((request) => request.pin === "p".repeat(43))).toBe(true);
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "system" });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ kind: "system" });
   });
 
   it("is never sent natively when the challenge is signed for another key than the connection's", async () => {
@@ -507,7 +511,7 @@ describe("the credential", () => {
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
     const challenge = network.received.find((request) => request.path === "/api/host/challenge")!;
     expect(JSON.parse(challenge.body!)).toEqual({ nonce: expect.any(String), origin: "https://host.example" });
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "system", pins: [] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ kind: "system", pins: [] });
   });
 
   it("is sent to a pinned Host while its key stays, renewed or not, and follows a new key its identity signs for", async () => {
@@ -532,7 +536,7 @@ describe("the credential", () => {
     await clock.advance(delay());
     await settle();
     expect(network.received.filter((request) => request.observed).map((request) => [request.path, request.credential])).toEqual([["/api/host/identity", null]]);
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: [renewed] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ kind: "pinned", pins: [renewed] });
     expect(registry.snapshot().hosts[0]?.identity.sequence).toBe(2);
     expect(value(view().transport)).toEqual({ state: "pinned", key: renewed, listed: true });
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
@@ -562,7 +566,7 @@ describe("the credential", () => {
     expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "identity" });
     await clock.advance(5 * 60_000);
     expect(network.authenticated().length).toBe(sent);
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ kind: "pinned", pins: [key] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ kind: "pinned", pins: [key] });
   });
 
   it("in a browser, over a certificate it does not trust, cannot reach the Host: nothing sent", async () => {
@@ -1010,5 +1014,189 @@ describe("the Host's version", () => {
     await settle();
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
     supervisor.stop();
+  });
+});
+
+describe("routes", () => {
+  const LAN = "https://192.168.1.20:8091";
+  const REMOTE = "https://host.example";
+  const OWN = "k".repeat(43);
+  const PROXY = "p".repeat(43);
+  let device: FakeDeviceNetwork;
+
+  /** Host A on two routes: its own certificate on the LAN, a proxy's (an authority's) on the
+   * remote route, both keys its identity's; paired over the LAN, as pairing leaves it. */
+  async function twoRoutes(kind: ConstructorParameters<typeof FakeDeviceNetwork>[0] = "wifi") {
+    device = new FakeDeviceNetwork(kind);
+    const host = new FakeHost(ID_A);
+    host.certificate = { key: OWN, trusted: false, own: true };
+    host.routes = [LAN, REMOTE];
+    host.vouches = [OWN, PROXY];
+    network.hosts.set(LAN, host);
+    network.hosts.set(REMOTE, host);
+    network.certificates.set(REMOTE, { key: PROXY, trusted: true, own: false });
+    const entry = await savePaired(registry, host, LAN, CRED_A);
+    await registry.select(entry.id);
+    supervisor = new ConnectionSupervisor({ registry, transport: network, crypto: testCrypto, newKey: counterKey(), clock, activity, network: device, random: () => 1 });
+    return { host, entry };
+  }
+
+  /** Requests that change something on a Host: none (a challenge only asks for a signature). */
+  const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge");
+  const saved = () => registry.snapshot().hosts[0]!;
+
+  it("takes the first route that proves the Host: an unreachable LAN holds the others up 250 ms, never its 1.5 s", async () => {
+    await twoRoutes();
+    network.silent.add(LAN); // Nothing answers there now.
+    supervisor.start();
+    await clock.advance(249);
+    expect(view().authorization.freshness).toBe("unknown");
+    await clock.advance(1);
+
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().route).toEqual({ address: REMOTE, kind: "remote", network: "wifi" });
+    expect(value(view().transport)).toEqual({ state: "pinned", key: PROXY, listed: true });
+    // The credential went over the remote route only, held to the key it showed there.
+    expect(network.authenticated().every((request) => request.origin === REMOTE && request.pin === PROXY)).toBe(true);
+    expect(network.at(LAN).every((request) => request.credential === null)).toBe(true);
+    expect(saved().preferred).toEqual({ wifi: REMOTE });
+    expect(saved().routes.map((route) => [route.address, route.trust?.pins[0] ?? null])).toEqual([
+      [LAN, OWN],
+      [REMOTE, PROXY],
+    ]);
+    expect(changes()).toEqual([]);
+    await supervisor.stop();
+  });
+
+  it("falls back fast once the LAN route stops answering: 1.5 s for it, then the remote route at once", async () => {
+    await twoRoutes();
+    supervisor.start();
+    await settle();
+    expect(view().route?.address).toBe(LAN);
+    expect(saved().preferred).toEqual({ wifi: LAN });
+
+    network.silent.add(LAN);
+    await clock.advance(delay());
+    await clock.advance(1_499);
+    expect(view().route?.address).toBe(LAN); // Still the one taken: not given up yet.
+    await clock.advance(1);
+    expect(view().route?.address).toBe(REMOTE); // At once: the LAN failed on this network.
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(saved().preferred).toEqual({ wifi: REMOTE });
+    expect(changes()).toEqual([]);
+    await supervisor.stop();
+  });
+
+  it("on a network of a kind not told (a browser), tries the LAN route too, then the remote one", async () => {
+    network.asBrowser(); // It refuses the LAN's own certificate, and sees no key.
+    await twoRoutes("unknown");
+    supervisor.start();
+    await clock.advance(250);
+
+    expect(network.refused).toContain(LAN); // Tried, not skipped as "no LAN".
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(view().route).toMatchObject({ address: REMOTE, network: "unknown" });
+    const challenge = network.received.find((request) => request.path === "/api/host/challenge")!;
+    expect(JSON.parse(challenge.body!)).toMatchObject({ origin: REMOTE }); // Bound to its origin.
+    await supervisor.stop();
+  });
+
+  it("on a network change, ends the old network's reads and drops their late answers, probes again, and changes nothing", async () => {
+    await twoRoutes("cellular");
+    supervisor.start();
+    await settle();
+    expect(view().route).toMatchObject({ address: REMOTE, network: "cellular" });
+    expect(network.at(LAN)).toEqual([]); // No local network: its route is never tried.
+
+    network.honoursAborts = false; // The old read's answer comes, late, all the same.
+    const late = network.hold("/api/host/status");
+    await clock.advance(delay());
+    expect(network.inFlight).toBe(1);
+    device.change("wifi"); // Home: the generation ends, the routes are probed again.
+    await settle();
+    expect(view().route).toMatchObject({ address: LAN, network: "wifi" });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+
+    late();
+    await settle();
+    expect(view().route).toMatchObject({ address: LAN, network: "wifi" }); // Not the late one's.
+    expect(changes()).toEqual([]); // Nothing started, stopped or saved: the Avatar runs on.
+    expect(saved().preferred).toEqual({ cellular: REMOTE, wifi: LAN });
+    await supervisor.stop();
+  });
+
+  it("goes over another route when another identity answers at one: it gets nothing", async () => {
+    await twoRoutes();
+    network.hosts.set(LAN, new FakeHost(ID_B)); // The LAN address is another Host's now.
+    supervisor.start();
+    await settle();
+
+    expect(view().route?.address).toBe(REMOTE); // At once: the LAN's answer failed.
+    expect(value(view().identity)).toMatchObject({ state: "verified", observedHostId: HOST_A });
+    expect(network.at(LAN).every((request) => request.credential === null && request.path !== "/api/host/challenge")).toBe(true);
+    expect(saved().routes.map((route) => route.address)).toEqual([LAN, REMOTE]); // Given here: kept.
+  });
+
+  it("refuses a route whose key the Host's newer document no longer lists, at once and from then on", async () => {
+    const { host } = await twoRoutes("cellular");
+    supervisor.start();
+    await settle();
+    expect(view().route?.address).toBe(REMOTE);
+
+    // The proxy's key withdrawn: the proxy still shows it, the identity no longer lists it.
+    host.vouches = [OWN];
+    host.sequence = 2;
+    const sent = network.authenticated().length;
+    await clock.advance(delay());
+    expect(value(view().identity)).toMatchObject({ state: "unverified", problem: "not_listed" });
+    expect(network.authenticated().length).toBe(sent);
+
+    // Over the LAN the newer document is recorded: the remote route is held to no key now.
+    device.change("wifi");
+    await settle();
+    expect(view().route?.address).toBe(LAN);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(saved().identity.sequence).toBe(2);
+    expect(saved().routes.map((route) => [route.address, route.trust?.pins ?? null])).toEqual([
+      [LAN, [OWN]],
+      [REMOTE, null],
+    ]);
+    device.change("cellular");
+    await settle();
+    expect(value(view().identity)).toMatchObject({ state: "unverified", problem: "not_listed" });
+    // Since the key was withdrawn, the credential went over the LAN route only.
+    expect(network.authenticated().slice(sent).every((request) => request.origin === LAN)).toBe(true);
+    await supervisor.stop();
+  });
+
+  it("keeps to the route taken until the App returns to the foreground, then probes every route again", async () => {
+    await twoRoutes();
+    network.silent.add(LAN);
+    supervisor.start();
+    await clock.advance(250);
+    expect(view().route?.address).toBe(REMOTE);
+    const asked = () => network.at(LAN).length;
+    const before = asked();
+    await clock.advance(60_000); // Checks go over the route taken: the LAN is not asked again.
+    expect(asked()).toBe(before);
+
+    activity.set(false);
+    activity.set(true);
+    await settle();
+    expect(asked()).toBeGreaterThan(before);
+    await supervisor.stop();
+  });
+
+  it("offline with no route of this device, tries nothing until the network comes back", async () => {
+    await twoRoutes("none");
+    supervisor.start();
+    await settle();
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "offline" });
+    expect(network.received).toEqual([]);
+
+    device.change("wifi");
+    await settle();
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    await supervisor.stop();
   });
 });

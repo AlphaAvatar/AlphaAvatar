@@ -14,9 +14,11 @@
 """How the CLI finds the Host running for an application home and talks to it, through its
 local socket, as the Host's own user.
 
-A running Host holds an exclusive lock on ``run/host.lock`` for its whole life and names its
-socket in ``run/host.json``. The lock, not the file, says whether one runs: a file a killed
-Host left names nothing, and is replaced by the next.
+A running Host holds an exclusive lock on ``run/host/host.lock`` for its whole life and names its
+socket in ``run/host/host.json``. The lock, not the file, says whether one runs: a file a killed
+Host left names nothing, and is replaced by the next. A Host of an earlier layout (one still
+running from before an upgrade) holds ``run/host.lock`` and names its socket in ``run/host.json``:
+it is found there too (``layout``).
 
 The CLI is a client like any other: each request carries its release version and protocol
 revision, and a Host of another (one still running from before an upgrade) refuses it. The CLI
@@ -101,12 +103,12 @@ class _LocalConnection(http.client.HTTPConnection):
 
 
 @contextlib.contextmanager
-def lock_file(paths: ApplicationPaths) -> Iterator[int]:
-    """The Host lock's descriptor, the file made private and never removed: removing it while
-    another process waits on it would let two Hosts run."""
-    paths.run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+def lock_file(run_dir: Path) -> Iterator[int]:
+    """The Host lock's descriptor in ``run_dir``, the file made private and never removed:
+    removing it while another process waits on it would let two Hosts run."""
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor = os.open(
-        paths.run_dir / LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600
+        run_dir / LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600
     )
     try:
         yield descriptor
@@ -145,18 +147,15 @@ def _current(found: Any) -> bool:
     return Path(found["socket"]).is_socket()
 
 
-def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any] | None:
-    """The run file of the Host running for ``paths``, or None when none runs. A Host that
-    holds the lock but has not named its own socket yet is waited for, ``wait`` seconds at
-    most; a file an earlier Host left is never taken for it."""
-    if not (paths.run_dir / LOCK_FILE).exists():
+def _running_in(run_dir: Path, wait: float) -> dict[str, Any] | None:
+    if not (run_dir / LOCK_FILE).exists():
         return None
 
     deadline = time.monotonic() + wait
-    with lock_file(paths) as descriptor:
+    with lock_file(run_dir) as descriptor:
         while locked(descriptor):
             try:
-                found = json.loads((paths.run_dir / RUN_FILE).read_text(encoding="utf-8"))
+                found = json.loads((run_dir / RUN_FILE).read_text(encoding="utf-8"))
                 if _current(found):
                     return found
             except (OSError, ValueError):
@@ -166,6 +165,15 @@ def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any
 
             time.sleep(0.1)
     return None
+
+
+def running_host(paths: ApplicationPaths, *, wait: float = 5.0) -> dict[str, Any] | None:
+    """The run file of the Host running for ``paths``, or None when none runs: in its place
+    now, or an earlier layout's (one running from before an upgrade). A Host that holds the
+    lock but has not named its own socket yet is waited for, ``wait`` seconds at most; a file
+    an earlier Host left is never taken for it."""
+    found = _running_in(paths.host.run_dir, wait)
+    return found if found is not None else _running_in(paths.run_dir, wait)
 
 
 class HostClient:

@@ -8,6 +8,9 @@
  * exchanges and URLSessions are its own: only it cancels or closes them. One JS runtime runs at
  * a time, so the first open from a new one reclaims everything every other runtime's owners
  * left; the module reclaims its runtimes' owners when it is destroyed too.
+ *
+ * It also watches the device's network path (`NWPathMonitor`) for as long as it lives: its kind,
+ * and each change of it, which route probing follows (src/platform/network.native.ts).
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 
@@ -57,6 +60,12 @@ export interface NativeTransportModule {
   /** Whether `signature` (P1363, base64url) is the P-256 key `spki`'s (DER, base64url) over
    * `data` (base64url): CryptoKit's verification, for the Host identity's signatures. */
   verifyP256(spki: string, signature: string, data: string): Promise<boolean>;
+  /** The network path's kind as last reported: `wifi`, `wired`, `cellular`, `none` (not
+   * satisfied), or `unknown` (another kind, or none reported yet). */
+  networkKind(): string;
+  /** `onNetworkChange`: each change of the path (its kind or its interfaces) after the first
+   * report, which is what it was when the module began. */
+  addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };
 }
 
 /** An observing exchange's request: nothing in it can carry a secret. */

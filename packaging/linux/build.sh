@@ -228,15 +228,15 @@ run() { (cd / && env ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env"
     && run "$tree/bin/alphaavatar" doctor --list > /dev/null
 } || die "The base does not run"
 # The management service runs bare too: a Host off loopback, serving its own certificate, and an
-# invitation for a device (version 2: the Host's identity key, its route, its certificate's key,
-# as its status says them), before any setup. The Host is this script's child, in its own process
+# invitation for a device (version 2: the Host's identity key, its routes, the one asked for
+# first, its certificate's key, as its status says them), before any setup. The Host is this script's child, in its own process
 # group (setsid execs, the script has no job control): held, and reaped by cleanup however the
 # script ends.
 setsid env -C / ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env" \
   "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 < /dev/null > "$smoke/host.log" 2>&1 &
 host_pid=$!
 for _ in $(seq 1 300); do
-  [[ -f "$smoke/home/run/host.json" ]] && break
+  [[ -f "$smoke/home/run/host/host.json" ]] && break
   kill -0 "$host_pid" 2> /dev/null || break
   sleep 0.2
 done
@@ -258,7 +258,9 @@ link = re.search(r"alphaavatar://pair\?\S+", sys.argv[1]).group(0)
 status = json.loads(sys.argv[2])
 fields = parse_qs(urlsplit(link).query, strict_parsing=True)
 assert sorted(fields) == ["code", "expires", "ik", "r", "spki", "v"], sorted(fields)
-assert fields["v"] == ["2"] and fields["r"] == ["https://host.example:8091"], fields
+assert fields["v"] == ["2"] and fields["r"][0] == "https://host.example:8091", fields
+routes = fields["r"]  # Then its own, on this machine's network address: each once, each HTTPS.
+assert len(set(routes)) == len(routes) and all(r.startswith("https://") for r in routes), routes
 assert fields["ik"] == [status["identity_key"]], "not the Host's identity key"
 assert host_id_of(unb64url(status["identity_key"])) == status["host_id"], "not its host_id"
 assert status["tls_spki"] and fields["spki"] == [status["tls_spki"]], "not its certificate's key"

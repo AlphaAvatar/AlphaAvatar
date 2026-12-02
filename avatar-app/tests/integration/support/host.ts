@@ -111,7 +111,7 @@ async function launch(home: string, port: number, bind: string, other: OtherBuil
     PYTHONDONTWRITEBYTECODE: "1",
     NO_COLOR: "1",
   };
-  const runFile = join(home, "run", "host.json");
+  const runFile = join(home, "run", "host", "host.json");
   await rm(runFile, { force: true });
   const arguments_ = ["host", "start", "--bind", bind, "--port", String(port)];
   const patched = [

@@ -13,7 +13,7 @@ import { HostRegistry } from "../../src/services/hosts/host-registry";
 import type { PairingTarget } from "../../src/services/pairing/pairing";
 import { AppRuntime, RuntimeCloseError, type AppPlatform } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeHost, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HTTPS = "https://192.168.1.20:8091";
@@ -40,6 +40,7 @@ function platform(transport: FakeNetwork = network): AppPlatform {
     lock: runtimeLock(lockName),
     transport,
     activity: new FakeActivity(),
+    network: new FakeDeviceNetwork(),
     newId: () => `id-${(ids += 1)}`,
     newKey: keys,
     sha256: async (text) => sha256Hex(text),
@@ -68,8 +69,8 @@ function invited(): PairingTarget {
     `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}` +
       `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`,
   );
-  const { url, code, identityKey, spki, expiresAt } = invitation;
-  return { address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
+  const { url, routes, code, identityKey, spki, expiresAt } = invitation;
+  return { address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
 }
 
 /** Requests that change something on a Host: none are reads, or a challenge its identity signs. */

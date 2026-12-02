@@ -13,12 +13,29 @@ import Foundation
 /// `PinningTransport`): its exchanges and sessions are its own. This module instance reclaims
 /// the owners of the runtimes it served when it is destroyed; and the first open from a new
 /// runtime reclaims every other runtime's owners, whether or not a module was destroyed.
-public final class AlphaAvatarTransportModule: Module {
+///
+/// For as long as it lives it watches the device's network path (`NetworkPath`): `networkKind`
+/// reads it, and `onNetworkChange` reports each change, sent from the path monitor's queue (so
+/// the module is Sendable: `served` is under its lock, the rest never changes).
+public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   private let lock = NSLock()
   private var served: Set<String> = []
+  private let network = NetworkPath()
 
   public func definition() -> ModuleDefinition {
     Name("AlphaAvatarTransport")
+
+    Events("onNetworkChange")
+
+    OnCreate {
+      self.network.start { [weak self] kind in
+        self?.sendEvent("onNetworkChange", ["kind": kind])
+      }
+    }
+
+    Function("networkKind") {
+      self.network.current
+    }
 
     Function("open") { (runtime: String, owner: String) in
       self.lock.withLock { _ = self.served.insert(runtime) }
@@ -46,6 +63,7 @@ public final class AlphaAvatarTransportModule: Module {
     }
 
     OnDestroy {
+      self.network.stop()
       let runtimes = self.lock.withLock { self.served }
       PinningTransport.shared.reclaim(runtimes: runtimes)
     }

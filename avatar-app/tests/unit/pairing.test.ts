@@ -14,7 +14,7 @@ import { ConnectionSupervisor } from "../../src/services/connection/connection-s
 import { HostRegistry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingServiceOptions, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeHost, FakeIdentity, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeIdentity, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HTTPS = "https://192.168.1.20:8091";
@@ -57,6 +57,7 @@ function invited(url = HTTPS, more: Partial<PairingTarget> = {}, of: FakeHost = 
   const invitation = parseInvitation(link);
   return {
     address: invitation.url,
+    routes: invitation.routes,
     code: invitation.code,
     expected: { identityKey: invitation.identityKey, spki: invitation.spki, expiresAt: invitation.expiresAt },
     deviceName: "Test phone",
@@ -178,7 +179,7 @@ describe("checking the address", () => {
 
   it("for an address entered by hand, shows the identity's fingerprint to compare with the Host's screen", async () => {
     const service = pairing();
-    await service.begin({ address: HTTPS, code: CODE, expected: null, deviceName: "Test phone", persistence: "session" });
+    await service.begin({ address: HTTPS, routes: [HTTPS], code: CODE, expected: null, deviceName: "Test phone", persistence: "session" });
 
     expect(step(service)).toMatchObject({
       step: "confirm",
@@ -214,7 +215,15 @@ describe("checking the address", () => {
     host.issuedAt = null;
     host.sequence = 5;
     const { hostId, identityKey, fingerprint } = host.identity;
-    await registry.confirmIdentity({ address: HTTPS, record: null, name: "Mac", identity: { hostId, identityKey, fingerprint, sequence: 5 }, trust: { kind: "pinned", pins: [OWN_KEY] } });
+    await registry.confirmIdentity({
+      address: HTTPS,
+      manual: true,
+      record: null,
+      name: "Mac",
+      identity: { hostId, identityKey, fingerprint, sequence: 5 },
+      trust: { kind: "pinned", pins: [OWN_KEY] },
+      listed: { routes: [HTTPS], tlsSpki: [OWN_KEY] },
+    });
     host.sequence = 3;
     await service.begin(invited());
     expect(step(service)).toMatchObject({ step: "unverified", problem: "replayed" });
@@ -224,7 +233,7 @@ describe("checking the address", () => {
   it("refuses an address over plain HTTP to another machine as untrusted", async () => {
     network.hosts.set("http://192.168.1.20:8091", host);
     const service = pairing();
-    await service.begin({ address: "http://192.168.1.20:8091", code: CODE, expected: null, deviceName: "Phone", persistence: "session" });
+    await service.begin({ address: "http://192.168.1.20:8091", routes: [], code: CODE, expected: null, deviceName: "Phone", persistence: "session" });
 
     expect(step(service)).toMatchObject({ step: "untrusted", shown: null });
   });
@@ -278,7 +287,7 @@ describe("requesting", () => {
     expect(registry.snapshot().hosts[0]).toMatchObject({
       address: HTTPS,
       identity: { state: "confirmed", hostId: host.hostId, identityKey: host.identity.identityKey, sequence: 1 },
-      transport: { kind: "pinned", pins: [OWN_KEY] },
+      routes: [{ address: HTTPS, source: "manual", trust: { kind: "pinned", pins: [OWN_KEY] } }],
       credential: { state: "pairing", stage: "sent" },
     });
     expect(JSON.stringify(registry.snapshot())).not.toContain(credential);
@@ -551,7 +560,14 @@ describe("waiting", () => {
       } else {
         const { hostId, identityKey, fingerprint } = host.identity;
         await registry.beginPairing(
-          { address: HTTPS, record: id, identity: { hostId, identityKey, fingerprint, sequence: 1 }, trust: { kind: "pinned", pins: [OWN_KEY] } },
+          {
+            address: HTTPS,
+            manual: true,
+            record: id,
+            identity: { hostId, identityKey, fingerprint, sequence: 1 },
+            trust: { kind: "pinned", pins: [OWN_KEY] },
+            listed: { routes: [HTTPS], tlsSpki: [OWN_KEY] },
+          },
           { requestId: "another-request-000001", credential: new DeviceCredential("another-synthetic-credential-0123456789"), code: CODE, deviceName: "Other tab", scopes: ["manage"], persistence: "session", expiresAt: null },
         );
       }
@@ -582,7 +598,7 @@ describe("waiting", () => {
 
     expect(step(restarted).step).toBe("saved");
     expect(network.received.some((request) => request.observed && request.path === "/api/host/identity")).toBe(true);
-    expect(registry.snapshot().hosts[0]).toMatchObject({ transport: { kind: "pinned", pins: ["n".repeat(43)] }, identity: { sequence: 2 } });
+    expect(registry.snapshot().hosts[0]).toMatchObject({ routes: [{ trust: { kind: "pinned", pins: ["n".repeat(43)] } }], identity: { sequence: 2 } });
     const afterChange = network.received.slice(network.received.findIndex((request) => request.observed));
     expect(afterChange.filter((request) => request.credential !== null).every((request) => request.pin === "n".repeat(43))).toBe(true);
     expect(afterChange.some((request) => request.path === "/api/devices/self/confirm")).toBe(true);
@@ -604,7 +620,7 @@ describe("waiting", () => {
     await settle();
     expect(step(restarted).step).toBe("saved");
     expect([...host.devices.values()][0]?.confirmed).toBe(true);
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ pins: ["n".repeat(43)] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ pins: ["n".repeat(43)] });
   });
 
   it("keeps an approved pairing whose identity request is refused (a 401) before confirming: only confirming's own 401 drops it", async () => {
@@ -709,7 +725,7 @@ describe("waiting", () => {
     expect(step(restarted)).toMatchObject({ step: "waiting", interrupted: true });
     expect(credentialed().length).toBe(sent);
     expect((await kept())?.stage).toBe("sent");
-    expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ pins: [OWN_KEY] });
+    expect(registry.snapshot().hosts[0]?.routes[0]?.trust).toMatchObject({ pins: [OWN_KEY] });
   });
 
   it("never sends its credential to another identity that answers at the address", async () => {
@@ -827,14 +843,16 @@ describe("the Host checked", () => {
     return tab;
   }
 
-  it("ends, sending nothing, when the saved Host it was made for is pointed elsewhere after it", async () => {
+  it("ends, sending nothing, when the saved Host it was made for no longer has the route checked", async () => {
     const saved = await registry.add({ name: "Mac", address: HTTPS });
     const service = pairing();
     await service.begin(invited());
     expect(step(service).step).toBe("confirm");
 
     // After the check, another tab points the saved record elsewhere.
-    await (await otherTab()).changeAddress(saved.id, OTHER);
+    const tab = await otherTab();
+    await tab.addRoute(saved.id, OTHER);
+    await tab.removeRoute(saved.id, HTTPS);
     await service.request();
     await settle();
 
@@ -842,7 +860,7 @@ describe("the Host checked", () => {
     expect(puts()).toEqual([]);
     expect(network.received.some((request) => request.path === "/api/host/challenge")).toBe(false);
     expect(registry.snapshot().hosts).toEqual([
-      expect.objectContaining({ id: saved.id, address: OTHER, identity: expect.objectContaining({ state: "unconfirmed" }), transport: null }),
+      expect.objectContaining({ id: saved.id, address: OTHER, identity: expect.objectContaining({ state: "unconfirmed" }), routes: [{ address: OTHER, source: "manual", trust: null }] }),
     ]);
 
     // Checking again is the user's choice: made for no saved record, it saves the Host anew.
@@ -1120,5 +1138,125 @@ describe("the Host's version", () => {
     await clock.advance(30_000);
     await settle();
     expect(step(restarted)).toMatchObject({ step: "saved" });
+  });
+});
+
+describe("routes", () => {
+  const REMOTE = "https://host.example";
+  const PROXY = "p".repeat(43);
+  let device: FakeDeviceNetwork;
+
+  /** The Host on two routes: its own certificate on the LAN (`HTTPS`), a proxy's (an
+   * authority's) on the remote route, both keys its identity's; an invitation naming both. */
+  function twoRoutes(kind: ConstructorParameters<typeof FakeDeviceNetwork>[0] = "wifi"): PairingTarget {
+    device = new FakeDeviceNetwork(kind);
+    host.routes = [HTTPS, REMOTE];
+    host.vouches = [OWN_KEY, PROXY];
+    network.hosts.set(REMOTE, host);
+    network.certificates.set(REMOTE, { key: PROXY, trusted: true, own: false });
+    const link =
+      `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&expires=${encodeURIComponent(EXPIRES)}` +
+      `&r=${encodeURIComponent(HTTPS)}&r=${encodeURIComponent(REMOTE)}&spki=${OWN_KEY}`;
+    const read = parseInvitation(link);
+    return { ...invited(), address: read.url, routes: read.routes };
+  }
+
+  it("checks over every route the invitation names, an unreachable LAN holding nothing up, and saves the Host with them", async () => {
+    const target = twoRoutes();
+    network.silent.add(HTTPS);
+    const service = pairing({ network: device });
+    void service.begin(target);
+    await settle(); // Its saved Hosts read: the probe begins.
+    await clock.advance(249);
+    expect(step(service).step).toBe("checking");
+    await clock.advance(1);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: REMOTE }, transport: { state: "pinned", key: PROXY } });
+
+    await service.request();
+    await settle();
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service).step).toBe("saved");
+    expect(network.at(HTTPS).every((request) => request.credential === null)).toBe(true);
+    expect(registry.snapshot().hosts[0]).toMatchObject({
+      routes: [
+        { address: REMOTE, source: "manual", trust: { kind: "pinned", pins: [PROXY, OWN_KEY] } },
+        { address: HTTPS, source: "host", trust: null },
+      ],
+      preferred: { wifi: REMOTE },
+      credential: { state: "held" },
+    });
+  });
+
+  it("never sends a change whose answer was lost again over another route by itself: the same request found when the user goes on", async () => {
+    const target = twoRoutes();
+    const service = pairing({ network: device });
+    await service.begin(target);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: HTTPS } });
+    network.delay(`${HTTPS}${REQUESTS}`); // The Host takes it over the LAN; its answer never arrives.
+    const requesting = service.request();
+    await settle();
+    await clock.advance(15_000);
+    await requesting;
+
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "unknown", entryId: entryId() });
+    expect(puts().map((request) => request.origin)).toEqual([HTTPS]); // Once, over one route.
+    expect(host.requests.size).toBe(1);
+    await clock.advance(60_000);
+    expect(puts()).toHaveLength(1); // Nothing sends it again by itself.
+
+    // The user goes on, the LAN gone: the same request ID over the remote route, which the
+    // Host finds as the same request; never a second one.
+    network.silent.add(HTTPS);
+    const resuming = service.resume(entryId());
+    await settle();
+    await clock.advance(250);
+    await resuming;
+    expect(step(service)).toMatchObject({ step: "waiting" });
+    expect(puts().map((request) => request.origin)).toEqual([HTTPS, REMOTE]);
+    expect(new Set(puts().map((request) => `${request.path} ${request.body}`)).size).toBe(1);
+    expect(host.requests.size).toBe(1);
+  });
+
+  it("checks again over the new network when it changes during a check", async () => {
+    const target = twoRoutes("cellular");
+    network.silent.add(REMOTE); // Away, the only route tried does not answer.
+    const service = pairing({ network: device });
+    void service.begin(target);
+    await settle();
+    await clock.advance(1_000);
+    expect(step(service).step).toBe("checking");
+    expect(network.at(HTTPS)).toEqual([]);
+
+    device.change("wifi");
+    await settle();
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: HTTPS } });
+  });
+
+  it("ends a poll under way when the network changes and polls again at once over the new one, sending no change again", async () => {
+    const target = twoRoutes("cellular");
+    const service = pairing({ network: device });
+    await service.begin(target);
+    await service.request();
+    await settle();
+    expect(step(service).step).toBe("waiting");
+    const polls = () => network.received.filter((request) => request.method === "GET" && request.path.startsWith("/api/pairing/requests/"));
+    const before = polls().length;
+
+    network.hold(`${REMOTE}${REQUESTS}`); // The next poll, over the remote route, gets no answer.
+    await clock.advance(2_000);
+    expect(polls()).toHaveLength(before + 1);
+    device.change("wifi");
+    await settle();
+    expect(polls()).toHaveLength(before + 2); // At once, not after its backoff.
+    expect(polls().at(-1)?.origin).toBe(HTTPS);
+    expect(step(service)).toMatchObject({ step: "waiting", interrupted: false });
+    expect(puts()).toHaveLength(1);
+
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service).step).toBe("saved");
   });
 });

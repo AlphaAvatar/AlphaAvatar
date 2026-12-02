@@ -32,13 +32,23 @@ export function connectionLines(state: ConnectionState): Line[] {
   const link = {
     unknown: "Not checked yet",
     reachable: "Reachable",
-    unreachable: state.link.reason === "timeout" ? "Unreachable: no answer in time" : "Unreachable (the Host may be stopped)",
+    unreachable:
+      state.link.reason === "offline"
+        ? "Unreachable: this device is offline"
+        : state.link.reason === "timeout"
+          ? "Unreachable: no answer in time"
+          : "Unreachable (the Host may be stopped)",
     stopping: "The Host is shutting down",
     redirected: "The address redirects: not followed",
     unsupported: "This platform cannot check a Host (no Host transport, or no secure context)",
   }[state.link.state];
+  const route =
+    state.route === null
+      ? "None taken yet"
+      : `${{ local: "This device", lan: "Local network", remote: "Remote" }[state.route.kind]}: ${state.route.address}`;
   return [
     { label: "Network", value: link },
+    { label: "Route", value: route },
     {
       label: "Secure transport",
       value: shown(state.transport, (value) =>

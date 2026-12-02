@@ -1,32 +1,37 @@
 /**
- * Supervision of the connection to the Host chosen in the registry: who answers at its address,
- * whether to trust it, whether to send it this device's credential, and what it then says,
+ * Supervision of the connection to the Host chosen in the registry: which of its routes reaches
+ * it, whether to trust it, whether to send it this device's credential, and what it then says,
  * checked again and again for as long as the App is in use (plan §13.10, §13.14 step 4).
  *
  * Every check runs in order and stops at the first thing that fails:
  *
- * 1. `GET /hello`, with nothing secret: is the address reachable, and is the Host's release
- *    version and protocol revision this App's. Another, or none readable, ends the check: the
- *    credential is kept, never sent, and only `/hello` is asked again, at the waiting cadence.
- * 2. `GET /api/host/identity`, with nothing secret: the Host's document, signed by the
- *    recorded identity key, valid now, no older than one seen, and over a pinned connection
- *    listing the TLS key it presented (log §42.2). A certificate nothing vouches for is
- *    observed (native only): a Host that changed its TLS key is followed when its identity
- *    signs a document listing the new one; its address can change the same way. A newer
- *    document's sequence and keys are recorded.
+ * 1–2. A route (log §46): the one taken in this generation, else every route of the Host,
+ *    probed (services/hosts/routes.ts: a local network's first, the others 250 ms later or at
+ *    once when it failed on this network, each within its time), and the first that proves the
+ *    identity taken. Over each route's own connection, with nothing secret: `GET /hello`, the
+ *    Host's release version and protocol revision, which must be this App's; then
+ *    `GET /api/host/identity`, the Host's document, signed by the recorded identity key, valid
+ *    now, no older than one seen, and over a pinned connection listing the TLS key it
+ *    presented (log §42.2). A certificate nothing vouches for is observed (native only): a Host
+ *    that changed its TLS key is followed when its identity signs a document listing the new
+ *    one. No route proving it, the most telling failure is shown: a version not this App's
+ *    keeps the credential, never sent; offline with no route on this device, nothing is tried
+ *    until the network changes. The document's sequence, routes and keys are recorded, with
+ *    the route taken, tried first on this kind of network next time.
  * 3. Only then is the credential read from the registry, and only a confirmed one is used:
  *    a fresh challenge the identity signs, bound to this connection, then at once
  *    `GET /api/host/status` (the Host, its Avatar, its operations, when it started) and, when
  *    due, `GET /api/configs`.
  *
  * So every authenticated request follows, in the same check, a proof of the identity over the
- * connection it goes on.
+ * connection it goes on. A route that fails is given up: the next check probes them all.
  *
- * Ownership. Supervising one Host is one generation: its `AbortController`, its one timer and
- * its one check in flight. Stopping, choosing another Host, a change of the Host's record and
- * the App going to the background end the generation: its requests are aborted, its timer
- * cleared, and whatever it still receives is dropped. Checks never overlap: `refresh` during
- * one runs another after it.
+ * Ownership. Supervising one Host is one generation: its `AbortController`, its one timer, its
+ * one check in flight, its route probes. Stopping, choosing another Host, a change of the Host's
+ * record, a change of the device's network and the App going to the background end the
+ * generation: its requests and probes are aborted, its timer cleared, its route given up, and
+ * whatever it still receives is dropped. Checks never overlap: `refresh` during one runs
+ * another after it.
  *
  * Cadence. Each 1 s while the Avatar or an operation is between states, each 5 s otherwise,
  * slowing to 30 s while nothing changes; after a failure, backoff from 1 s to 60 s with
@@ -34,18 +39,20 @@
  * credential, a credential refused. Nothing runs in the background.
  *
  * It only reads, and records what the Host's identity signed. It never sends a start, stop,
- * save or any other change, so reconnecting never replays one, and stopping supervision or
- * switching Hosts stops nothing on a Host.
+ * save or any other change, so reconnecting or another route never replays one, and stopping
+ * supervision, switching Hosts or networks stops nothing on a Host.
  */
 import type { AppActivity } from "../../platform/activity";
 import { systemClock, type Clock } from "../../platform/clock";
 import type { PlatformCrypto } from "../../platform/crypto";
 import type { HttpTransport } from "../../platform/http";
-import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions, versionsOf } from "../../protocol";
-import { HostClient, type HelloProbe, type Timeouts } from "../hosts/host-client";
+import { unchangingNetwork, type DeviceNetwork } from "../../platform/network";
+import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions } from "../../protocol";
+import { HostClient, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
-import { reach, recordReached, untrusted, type Reached } from "../hosts/reach";
-import { IdentityError, prove } from "../hosts/verify";
+import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
+import { RouteProber, RoutesFailed, mostTelling, type Taken } from "../hosts/routes";
+import { IdentityError, prove, type Expected } from "../hosts/verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
@@ -110,6 +117,11 @@ export interface ConnectionSupervisorOptions {
   readonly newKey: (bytes: number) => string;
   readonly clock?: Clock;
   readonly activity?: AppActivity;
+  /** The device's network: each change probes the routes again. */
+  readonly network?: DeviceNetwork;
+  /** The route prober, borrowed from the App's runtime (shared with pairing); one of its own,
+   * on `network`, when none is given. */
+  readonly routes?: RouteProber;
   /** In [0, 1): spreads the retries of many Apps apart. */
   readonly random?: () => number;
   readonly timing?: Partial<SupervisorTiming>;
@@ -119,23 +131,23 @@ export interface ConnectionSupervisorOptions {
 /** What of the chosen Host's record a connection depends on: when it changes, so does the
  * connection. */
 function targetKey(entry: HostEntry): string {
-  // Not the document's sequence: recording a newer one changes nothing of the connection.
+  // Not the document's sequence, nor the route preferred: recording them changes nothing of the
+  // connection. Its routes, and the key each is held to, do.
   return JSON.stringify([
     entry.id,
-    entry.address,
     entry.identity.state,
     entry.identity.identityKey,
     entry.credential.state,
     entry.credential.stage,
     entry.credential.generation,
-    entry.transport?.kind ?? null,
-    entry.transport?.pins[0] ?? null,
+    entry.routes.map((route) => [route.address, route.trust?.kind ?? null, route.trust?.pins[0] ?? null]),
   ]);
 }
 
-/** The key a connection to `entry` is pinned to: the first its record lists. */
-function pinOf(entry: HostEntry): string | null {
-  return entry.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null;
+/** The key a connection over `entry`'s route `address` is held to: the first it lists. */
+function pinOf(entry: HostEntry, address: string): string | null {
+  const trust = entry.routes.find((route) => route.address === address)?.trust;
+  return trust?.kind === "pinned" ? (trust.pins[0] ?? null) : null;
 }
 
 function authorization(
@@ -189,6 +201,8 @@ export class ConnectionSupervisor {
   readonly #newKey: (bytes: number) => string;
   readonly #clock: Clock;
   readonly #activity: AppActivity;
+  readonly #network: DeviceNetwork;
+  readonly #routes: RouteProber;
   readonly #random: () => number;
   readonly #timing: SupervisorTiming;
   readonly #timeouts: Partial<Timeouts> | undefined;
@@ -202,6 +216,10 @@ export class ConnectionSupervisor {
   #unsubscribe: (() => void)[] = [];
   #entry: HostEntry | null = null;
   #key: string | null = null;
+
+  // The route taken: every check goes over it until one fails, a generation ends, or the
+  // network changes; then every route is probed again.
+  #route: string | null = null;
 
   // The current generation, and all it owns: requests, a timer, a check in flight.
   #generation = 0;
@@ -232,6 +250,8 @@ export class ConnectionSupervisor {
     this.#newKey = options.newKey;
     this.#clock = options.clock ?? systemClock;
     this.#activity = options.activity ?? ALWAYS_ACTIVE;
+    this.#network = options.network ?? unchangingNetwork();
+    this.#routes = options.routes ?? new RouteProber({ network: this.#network, clock: this.#clock });
     this.#random = options.random ?? Math.random;
     this.#timing = { ...DEFAULT_TIMING, ...options.timing };
     this.#timeouts = options.timeouts;
@@ -363,9 +383,9 @@ export class ConnectionSupervisor {
     const key = entry === null ? null : targetKey(entry);
     const switched = entry?.id !== this.#entry?.id;
     const changed = key !== this.#key;
-    const moved = !switched && entry !== null && entry.address !== this.#entry?.address;
     this.#entry = entry;
     this.#key = key;
+    if (switched || changed) this.#route = null;
 
     if (entry === null) {
       if (switched || this.#view.supervision !== "idle") {
@@ -381,18 +401,15 @@ export class ConnectionSupervisor {
       this.#failures = 0;
       this.#update({ ...EMPTY_VIEW, supervision: "paused", entryId: entry.id, address: entry.address });
     } else if (changed) {
-      // The same Host, its record changed (an address, an identity, a credential): what was seen
-      // was seen under the old one.
+      // The same Host, its record changed (its routes or keys, an identity, a credential): what
+      // was seen was seen under the old one.
       this.#end();
-      this.#update({
-        ...this.#staled(),
-        address: entry.address,
-        checking: false,
-        ...(moved ? { link: NO_LINK } : {}),
-      });
+      this.#update({ ...this.#staled(), checking: false });
     }
 
     if (!active) {
+      // Back in the foreground, the routes are probed again.
+      this.#route = null;
       if (this.#view.supervision !== "paused" || this.#controller !== null) {
         this.#end();
         this.#update({ ...this.#staled(), supervision: "paused", checking: false });
@@ -400,6 +417,17 @@ export class ConnectionSupervisor {
       return;
     }
     if (switched || changed || this.#view.supervision !== "active") this.#begin();
+  };
+
+  /** The device's network changed: what was found over the old one ends with it, and the routes
+   * are probed again. Nothing on the Host changes. */
+  readonly #networkChanged = (): void => {
+    if (!this.#started) return;
+    this.#route = null;
+    if (this.#entry === null || this.#view.supervision !== "active") return;
+    this.#end();
+    this.#update({ ...this.#staled(), checking: false });
+    this.#begin();
   };
 
   // Checks
@@ -431,15 +459,17 @@ export class ConnectionSupervisor {
   }
 
   /** A request that got no answer from the Host, or one not this protocol's. */
-  #failed(entry: HostEntry, error: unknown, during: "hello" | "identity" | "status" | "configs"): number | null {
+  #failed(entry: HostEntry, error: unknown, during: "identity" | "status" | "configs"): number | null {
     const now = this.#clock.now();
     const kind = error instanceof HostError ? error.kind : "unreachable";
+    // What failed over the route taken gives it up: the next check probes every route.
+    this.#route = null;
 
     // No version readable, or another (a Host changed since its /hello: refused before anything
     // ran, the credential unread).
     const versions = versionProblem(error);
     if (versions !== null) return this.#versions(entry, versions, now);
-    if (during !== "hello" && NOT_THIS_PROTOCOL.has(kind)) {
+    if (NOT_THIS_PROTOCOL.has(kind)) {
       const value = unreadable(during);
       this.#update({ link: reachable(now, this.#failures) });
       if (during !== "identity") return this.#incompatibleAt(entry, value, now);
@@ -523,6 +553,22 @@ export class ConnectionSupervisor {
     });
     void this.#clear(entry.id, requestId);
     return this.#timing.waiting;
+  }
+
+  /** No route proved the identity: the most telling failure shown, from its route. None tried
+   * (offline, no route of this device): nothing is, until the network changes. */
+  #unreached(entry: HostEntry, error: unknown): number | null {
+    if (!(error instanceof RoutesFailed)) return this.#identityFailed(entry, error);
+    this.#route = null;
+    const failure = mostTelling(error.failures);
+    if (failure === null) {
+      const now = this.#clock.now();
+      const link = this.#link({ state: "unreachable", reason: "offline", detail: null, checkedAt: now });
+      this.#update({ ...this.#staled(), link });
+      return this.#timing.waiting;
+    }
+    this.#update({ address: failure.address, route: { address: failure.address, kind: failure.kind, network: error.network } });
+    return this.#identityFailed(entry, failure.error);
   }
 
   /** What answered did not show the recorded identity: nothing is sent to it. */
@@ -632,6 +678,33 @@ export class ConnectionSupervisor {
     return this.#stableDelay;
   }
 
+  /** A route that reaches `entry` and proves its identity: the one taken, else every route
+   * probed, the one preferred on this network first (services/hosts/routes.ts). */
+  async #probe(entry: HostEntry, expected: Expected, signal: AbortSignal): Promise<Taken<RouteReached>> {
+    const crypto = this.#crypto!;
+    const transport = this.#transport!;
+    // A certificate nothing vouches for (another key than the one held to, say) is observed
+    // (native), for a Host whose identity is known: what it says counts only once signed.
+    const observe = expected.identityKey !== null;
+    const attempt = (address: string, probing: AbortSignal) => {
+      const client = new HostClient({ baseUrl: address, transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
+      return reachRoute(client, expected, crypto, () => this.#clock.now(), { observe, signal: probing });
+    };
+
+    const taken = this.#route;
+    if (taken !== null && entry.routes.some((route) => route.address === taken)) {
+      try {
+        return await this.#routes.probe([taken], attempt, { signal });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        this.#route = null; // Given up: every route, at once.
+      }
+    }
+    const network = this.#routes.network;
+    const preferred = network === "none" ? null : (entry.preferred[network] ?? null);
+    return this.#routes.probe(entry.routes.map((route) => route.address), attempt, { preferred, signal });
+  }
+
   /** One check; the delay until the next, or null for none. */
   async #check(entry: HostEntry, generation: number, signal: AbortSignal): Promise<number | null> {
     const fresh = () => generation === this.#generation;
@@ -640,65 +713,35 @@ export class ConnectionSupervisor {
       return null;
     }
     const crypto = this.#crypto;
-    const client = new HostClient({
-      baseUrl: entry.address,
-      transport: this.#transport,
-      timeouts: this.#timeouts,
-      pin: pinOf(entry),
+    const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
+
+    // 1–2. A route, its version this App's, and over it the document its identity signed, asked
+    // with nothing secret (`reachRoute`).
+    let taken: Taken<RouteReached>;
+    try {
+      taken = await this.#probe(entry, expected, signal);
+    } catch (error) {
+      return fresh() ? this.#unreached(entry, error) : null;
+    }
+    if (!fresh()) return null;
+    const { address, value } = taken;
+    const { reached, versions } = value;
+    this.#route = address;
+    let now = this.#clock.now();
+    const compatibility = compatibilityOf(versions);
+    this.#update({
+      address,
+      route: { address, kind: taken.kind, network: taken.network },
+      link: reachable(now, this.#failures),
     });
 
-    // A certificate nothing vouches for (another key than the one held to, say) is observed
-    // (native), for a Host whose identity is known: what it says counts only once signed.
-    const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
-    const observe = expected.identityKey !== null && client.canObserve;
-
-    // 1. The Host's version, asked with nothing secret: this App's, or nothing more is sent.
-    let hello: HelloProbe | null = null;
-    try {
-      hello = await client.hello({ signal });
-    } catch (error) {
-      if (!(observe && untrusted(error))) return fresh() ? this.#failed(entry, error, "hello") : null;
-    }
-    if (!fresh()) return null;
-    let now = this.#clock.now();
-    // Observed, the version is the one the identity's document signs (an `/api/` request of
-    // another version is refused before anything else).
-    let versions = hello === null ? null : versionsOf(hello.hello);
-    if (versions !== null) {
-      const found = compatibilityOf(versions);
-      if (found.state !== "compatible") return this.#versions(entry, found, now);
-      this.#update({ link: reachable(now, this.#failures) });
-    }
-
-    // 2. Who answers: the document its identity signed, asked with nothing secret (`reach`).
-    let reached: Reached;
-    try {
-      reached = await reach(client, expected, crypto, this.#clock.now(), { signal, observe, observeFirst: hello === null });
-    } catch (error) {
-      return fresh() ? this.#identityFailed(entry, error) : null;
-    }
-    if (!fresh()) return null;
+    // Over what. Where keys are seen (native), the connection is held to the key the document
+    // listed: pinned. Plain HTTP to another machine was refused before (`reachRoute`).
     const { verified } = reached;
-    now = this.#clock.now();
-    versions ??= { version: verified.document.version, protocol: verified.document.protocol };
-    const compatibility = compatibilityOf(versions);
-    if (compatibility.state !== "compatible") return this.#versions(entry, compatibility, now);
-
-    // Over what. An answer over an untrusted transport is no evidence of who answered. Where
-    // keys are seen (native), the connection is held to the key the document listed: pinned.
     const { document } = verified;
     const trust: TransportValue = reached.held
       ? { state: "pinned", key: verified.spki, listed: true }
-      : transportOf(entry.address, verified, document.tls_spki);
-    if (trust.state === "untrusted") {
-      this.#update({
-        ...this.#staled(),
-        transport: current(trust, now),
-        identity: current(unverified(entry, "transport"), now),
-        authorization: current(notSent(entry, "transport"), now),
-      });
-      return this.#timing.waiting;
-    }
+      : transportOf(address, verified, document.tls_spki);
 
     // Who: the recorded identity (or, not paired, the one that answered, shown only). An
     // authenticated read found not this protocol's stays so until that read is answered as
@@ -717,7 +760,7 @@ export class ConnectionSupervisor {
       return this.#timing.waiting;
     }
     this.#update(checked);
-    await recordReached(this.#registry, entry, reached);
+    await recordReached(this.#registry, entry, address, reached, taken.network);
     if (!fresh()) return null;
     // Every request from here on, the challenge and each with the credential, over the key the
     // document listed (native), or to the origin it reached (a browser).
@@ -813,6 +856,7 @@ export class ConnectionSupervisor {
     this.#unsubscribe = [
       this.#registry.subscribe(this.#retarget),
       this.#activity.subscribe(this.#retarget),
+      this.#network.subscribe(this.#networkChanged),
     ];
     this.#retarget();
   }
@@ -830,6 +874,7 @@ export class ConnectionSupervisor {
     this.#end();
     this.#entry = null;
     this.#key = null;
+    this.#route = null;
     this.#update({
       ...this.#staled(),
       supervision: "stopped",

@@ -87,8 +87,8 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
     sha256: async (text) => createHash("sha256").update(text).digest("hex"),
   });
   const made = await host.local("POST", "/api/pairing/codes");
-  const { url, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
-  await pairing.begin({ address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: name, persistence: "session" });
+  const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
+  await pairing.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: name, persistence: "session" });
   await pairing.request();
   const listed = (await host.local("GET", "/api/pairing")).json as { requests: { id: string }[] };
   expect((await host.local("POST", `/api/pairing/requests/${listed.requests.at(-1)!.id}/approve`)).status).toBe(200);

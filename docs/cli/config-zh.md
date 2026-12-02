@@ -11,6 +11,7 @@
 | `<home>/configs/bundles/<name>.yaml` | `avatar`（以及任何内联设置的部分），外加 `profiles` |
 | `<home>/configs/profiles/<name>.yaml` | 一个部分的正文，例如 `voice`；`<name>` 可以包含以 `/` 分隔的多段 |
 | `<home>/settings/settings.yaml` | `default_bundle`、已存储凭据的文件（`credentials`）及其他用户设置 |
+| `<home>/settings/host/settings.yaml` | Host 的 `management` 设置（[host](host-zh.md#设置)） |
 | `<home>/settings/credentials-<id>.env` | [`alphaavatar setup`](setup.md) 存储的凭据，只有你可读 |
 
 ```yaml

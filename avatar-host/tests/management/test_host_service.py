@@ -184,7 +184,11 @@ async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http
         "local", "POST", "/api/pairing/codes", body={"url": "https://host.example:8443/"}
     )
     assert status == 201
-    assert parse_qs(urlsplit(code["invitation"]).query)["r"] == ["https://host.example:8443"]
+    # The address asked for first, then the Host's own (on loopback: this machine's only).
+    assert parse_qs(urlsplit(code["invitation"]).query)["r"] == [
+        "https://host.example:8443",
+        channels.service.listen,
+    ]
 
     for refused in ("http://192.168.1.20:8091", "https://user:secret@host.example", "ftp://x"):
         status, answer = await channels.call(
@@ -214,6 +218,39 @@ async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
         assert service.invite(code, made.to_dict()["expires_at"], None)["invitation"] is None
 
 
+async def test_an_invitation_lists_every_route_of_the_host_the_one_asked_for_first(
+    paths, owned_addresses, socket_root, monkeypatch
+):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from alphaavatar.host.service.management.access import invitation
+
+    monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
+    config = ManagementConfig(bind="0.0.0.0", port=0, url="https://host.example:8443")
+    service = HostService(paths, config, environ={})
+    async with serving(service, owned_addresses):
+        owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
+        lan = f"https://192.168.1.20:{service.listen.rsplit(':', 1)[1]}"
+        code, made = await service.pairing.new_code(OWNER)
+        expires = made.to_dict()["expires_at"]
+
+        def routes(asked):
+            return parse_qs(urlsplit(service.invite(code, expires, asked)["invitation"]).query)["r"]
+
+        # Its own routes, as its document lists them (sorted); one asked for first, never twice.
+        assert json.loads(service.signed_document()[0])["routes"] == sorted(
+            ["https://host.example:8443", lan]
+        )
+        assert routes(None) == ["https://host.example:8443", lan]
+        assert routes("https://other.example") == [
+            "https://other.example",
+            "https://host.example:8443",
+            lan,
+        ]
+        assert routes(lan) == [lan, "https://host.example:8443"]
+
+
 async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_never_ipv4(
     paths, owned_addresses, socket_root, monkeypatch
 ):
@@ -234,7 +271,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
         code, made = await service.pairing.new_code(OWNER)
         invited = service.invite(code, made.to_dict()["expires_at"], None)
         assert invited["invitation_url"] == f"https://[2001:db8::5]:{port}"
-        assert asked == [socket.AF_INET6]
+        assert set(asked) == {socket.AF_INET6}
 
         # No IPv6 address a device reaches: no invitation, and why; never an IPv4 one.
         monkeypatch.setattr(invitation, "lan_address", lambda family: None)
@@ -425,7 +462,7 @@ async def test_one_host_runs_per_home(paths, owned_addresses, socket_root):
         with pytest.raises(HostRunning) as refused:
             await host(paths).run()
         assert refused.value.found["pid"] > 0
-    assert not (paths.run_dir / RUN_FILE).exists() and running_host(paths) is None
+    assert not (paths.host.run_dir / RUN_FILE).exists() and running_host(paths) is None
     async with serving(host(paths), owned_addresses) as running:  # The home free again.
         assert not running.done()
 
@@ -510,7 +547,7 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
                 )
             )
             assert verified(service, challenge, signature)["tls_spki"] == signed_key
-        assert (paths.settings_dir / "management.key").stat().st_mode & 0o077 == 0
+        assert (paths.host.settings_dir / "management.key").stat().st_mode & 0o077 == 0
 
 
 async def test_behind_a_tls_proxy_it_signs_the_proxy_s_key_as_read_from_its_certificate(
@@ -582,11 +619,11 @@ async def test_a_run_file_a_killed_host_left_is_never_taken_for_the_next(
         [sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True
     )
     stale = {"pid": int(gone.stdout), "socket": str(paths.root / "gone.sock")}
-    paths.run_dir.mkdir(parents=True)
-    (paths.run_dir / RUN_FILE).write_text(json.dumps(stale))
+    paths.host.run_dir.mkdir(parents=True)
+    (paths.host.run_dir / RUN_FILE).write_text(json.dumps(stale))
 
     # A Host starting holds the lock, but has not named its socket yet.
-    descriptor = os.open(paths.run_dir / "host.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    descriptor = os.open(paths.host.run_dir / "host.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(descriptor, fcntl.LOCK_EX)
     try:
         with pytest.raises(HostUnavailable):

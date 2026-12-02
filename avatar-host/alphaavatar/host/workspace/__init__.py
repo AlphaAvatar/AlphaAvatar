@@ -12,12 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from .operations import check_workspace_continuity, prepare_application
-from .schemas import ApplicationPaths, CachePaths, ConfigPaths
+from .schemas import ApplicationPaths, CachePaths, ConfigPaths, HostPaths
 
 __all__ = [
     "ApplicationPaths",
     "CachePaths",
     "ConfigPaths",
+    "HostPaths",
     "prepare_application",
     "check_workspace_continuity",
 ]

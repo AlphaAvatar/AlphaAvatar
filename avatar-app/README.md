@@ -100,11 +100,12 @@ transport of the same runtime leaves the first alone.
 ## Saved Hosts and their secrets
 
 A saved Host is a Host identity (its identity key, `host_id`, fingerprint, the highest document
-sequence seen) reached at an address that can change, with the transport trust its latest
-connection was checked by (the TLS keys its signed document lists, for a pinned connection). These
-are ordinary records (AsyncStorage). The device's credential, made by the device when it pairs,
-is a secret, bound to the Host identity it was made for (never to an address) and kept, with
-what its pairing request is made of, only in the platform's secret store:
+sequence seen) reached by one or more routes that can change, each with the transport trust its
+latest connection was checked by (for a pinned connection, the TLS key it is held to, which the
+signed document lists), and the route last taken on each kind of network. These are ordinary
+records (AsyncStorage). The device's credential, made by the device when it pairs, is a secret,
+bound to the Host identity it was made for (never to a route) and kept, with what its pairing
+request is made of, only in the platform's secret store:
 
 - **iOS:** the Keychain, readable after first unlock and on this device only, never
   synchronized through iCloud.
@@ -119,11 +120,16 @@ could overwrite. A credential is written under a new name each time, and the rec
 in use with how far its pairing went (`unsent`, `sent`, `approved`, `confirmed`, `leaving`), so the
 two change together. A failed change says whether it changed nothing, part of it, or an unknown
 amount until the next load. Saved Hosts of an earlier development build (tokens a Host gave) read
-as none, and their secrets are removed.
+as none, and their secrets are removed; those saved before routes (one address each) read as that
+address, a route given here, their pairing kept.
 
-Changing a Host's address keeps its identity and credential: the credential goes to the new
-address once the same identity proves itself there. Another identity key at an address is another
-Host, and never gets it. Forgetting a Host removes its record and secrets from this device only:
+A Host's routes are its management URLs: those given on this device (entered, or the invitation
+route a pairing went over), kept until changed here, and those its latest signed document lists,
+which follow the Host: one a newer document no longer lists is dropped at once, and a TLS key it
+no longer lists is held to on no route any more. A new route or an address that changed keeps the
+Host's identity and credential: the credential goes over a route once the same identity proves
+itself there, on that very connection. Another identity key at an address is another Host, and
+never gets it; a route only a document lists never names a Host by itself. Forgetting a Host removes its record and secrets from this device only:
 the device stays paired on the Host until revoked there (or until it leaves, withdrawing or
 revoking itself), and the Avatar keeps running.
 
@@ -131,9 +137,20 @@ revoking itself), and the Avatar keeps running.
 
 The connection supervisor follows the Host chosen in the list. Each check asks the Host's version
 and identity with nothing secret, then proves the identity over the connection and reads the
-Host's status and configurations with the credential:
+Host's status and configurations with the credential. It goes over the route taken; with none
+taken (at start, back in the foreground, after the network changed, or once the route taken
+failed), every route is probed, each over its own connection, steps 1 and 2 checked on each:
 
-1. Is the address reachable, and are the Host's release version and protocol revision this
+- a route of a local network at once, given 1.5 s; the others 250 ms later, or at once when a
+  local network's route already failed on this network, or for the route taken last time on this
+  kind of network; the first to prove the identity is taken and the others ended;
+- on iOS the network's kind is known (`NWPathMonitor`): on cellular no local network's route is
+  tried, and offline only a route of this device; a browser cannot tell Wi‑Fi from cellular, so
+  there every route is tried, a local network's first;
+- a change of network ends the generation's probes and reads (their late answers dropped) and
+  probes again; it changes nothing on the Host, and the Avatar runs on.
+
+1. Is the route reachable, and are the Host's release version and protocol revision this
    App's (`GET /hello`).
 2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid,
    and no older than one seen. Its transport must be trusted: HTTPS the system or browser trusts,
@@ -164,17 +181,20 @@ A 401 stops authenticated reads and removes the refused credential; a 403 means 
 and it is kept. Another identity at the address, a document expired or replayed, a challenge not
 bound to the connection, or plain HTTP to another machine holds the credential back. Checks slow
 down while nothing changes, back off when the Host does not answer, and pause while the App is in
-the background. The App only reads (and asks the identity to sign its challenges): reconnecting
-never repeats a start, stop or save, and disconnecting stops nothing on the Host.
+the background. The App only reads (and asks the identity to sign its challenges): reconnecting,
+over the same route or another, never repeats a start, stop or save, and disconnecting stops
+nothing on the Host.
 
 ## Pairing
 
 The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which
 the phone's camera opens in the App (or which is pasted; an address and code can also be entered
 by hand). An invitation holds the Host's identity key, the pairing code and when it ends, the
-routes to reach the Host, and the key of the certificate the Host serves itself; never a
-credential. It is no network path: the device must reach that address, on the same network or
-through a secure remote address the Host's owner provides.
+routes to reach the Host (the one asked for first, then the others it knows), and the key of the
+certificate the Host serves itself; never a credential. It is no network path: the device must
+reach one of those routes, on the same network or through a secure remote address the Host's
+owner provides. The App probes them all, as supervision does, and pairs over the first that
+proves the identity.
 
 The App checks before it asks, and says which check failed: the address not reachable, or
 answering with an error; the Host's version not this App's (nothing but `/hello` is sent: no code,
@@ -198,9 +218,14 @@ withdrawn, and one approved first stays approved while the device revokes itself
 answer, what leaving needs is kept, and it goes on later. Each step is kept before it is taken,
 so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for
 the identity the credential was made for. Each step first reaches the Host as it is now, as
-supervision does (`services/hosts/reach.ts`): its signed document, and a TLS key it changed
-meanwhile followed once its identity lists it, so a pairing finishes without starting again. A new invitation that comes while a request is being
-sent or waited for waits until that ends; the App says so.
+supervision does (`services/hosts/reach.ts`, over its routes, probed again): its signed
+document, and a TLS key it changed meanwhile followed once its identity lists it, so a pairing
+finishes without starting again. A change (the request, confirming, leaving) goes once, over the
+route taken: whatever became of it, it is never sent again over another route by itself; an
+answer lost leaves it kept, and going on sends the same request ID, which the Host finds as the
+same request. A change of network ends a check or a poll under way, which begins again over the
+new network. A new invitation that comes while a request is being sent or waited for waits until
+that ends; the App says so.
 
 On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its
 certificate: at first contact by the key the connection presented, once the document lists it

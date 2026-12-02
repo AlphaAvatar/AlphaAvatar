@@ -83,7 +83,7 @@ def held_write(devices, monkeypatch):
 
 def reloaded(devices) -> Devices:
     """The same store as a restarted Host reads it."""
-    again = Devices(ApplicationPaths.from_root(devices._path.parents[1]))
+    again = Devices(ApplicationPaths.from_root(devices._path.parents[2]))
     again._load()
     return again
 
@@ -111,7 +111,7 @@ async def test_a_device_pairs_with_its_own_credential_which_the_host_only_ever_h
     assert (await devices.confirm_self(as_device(device))).confirmed_at == confirmed.confirmed_at
 
     # Kept with its credential's hash alone, privately, across a restart.
-    store = tmp_path / "home" / "settings" / "management.json"
+    store = ApplicationPaths.from_root(tmp_path / "home").host.settings_dir / "management.json"
     assert CREDENTIAL not in store.read_text() and stat.S_IMODE(store.stat().st_mode) == 0o600
     kept = json.loads(store.read_text())
     assert kept["version"] == 2 and kept["devices"][0]["credential_sha256"] == digest(CREDENTIAL)
@@ -410,7 +410,7 @@ async def test_a_store_that_fails_changes_nothing_and_a_cancelled_revocation_sti
 
 async def test_an_earlier_build_s_devices_are_not_kept(tmp_path):
     paths = ApplicationPaths.from_root(tmp_path / "home")
-    store = paths.settings_dir / "management.json"
+    store = paths.host.settings_dir / "management.json"
     store.parent.mkdir(parents=True)
     earlier = {"host_id": "abc", "devices": [{"id": "d1", "token_sha256": digest("old-token")}]}
     store.write_text(json.dumps(earlier))

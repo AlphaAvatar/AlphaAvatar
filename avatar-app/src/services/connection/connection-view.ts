@@ -5,6 +5,7 @@
  * before the connection was lost is `last_seen`, never shown as current.
  */
 import type { TlsTrust } from "../../platform/http";
+import type { NetworkKind } from "../../platform/network";
 import type { StorageFailure, StorageOutcome } from "../../platform/storage/types";
 import {
   APP_VERSIONS,
@@ -22,6 +23,7 @@ import {
   type Versions,
 } from "../../protocol";
 import type { HostEntry } from "../hosts/host-registry";
+import type { RouteKind } from "../hosts/routes";
 import type { IdentityProblem } from "../hosts/verify";
 
 /** A fact read from the Host: never read, read by the current check, or read before and not
@@ -35,7 +37,8 @@ export const UNKNOWN: Observed<never> = { freshness: "unknown" };
 /**
  * Whether the Host's address answers.
  * - `unreachable`: no answer (`network`: refused, no route, or in a browser also a refused
- *   cross-origin request or certificate; `timeout`). Not "stopped": nothing tells them apart.
+ *   cross-origin request or certificate; `timeout`; `offline`: the device has no network, and
+ *   the Host no route on this device). Not "stopped": nothing tells them apart.
  * - `stopping`: the Host answered that it is shutting down.
  * - `redirected`: the address answers with a redirect, never followed; the user changes it.
  * - `unsupported`: this platform has no Host transport yet (iOS before its native one), or no
@@ -51,8 +54,9 @@ export type LinkState =
 
 export interface Link {
   readonly state: LinkState;
-  /** Why the last check failed: `network`, `timeout` or `server` (it answered with an error). */
-  readonly reason: "network" | "timeout" | "server" | null;
+  /** Why the last check failed: `network`, `timeout`, `offline` or `server` (it answered with
+   * an error). */
+  readonly reason: "network" | "timeout" | "offline" | "server" | null;
   /** For `redirected`: where it points, as an origin only. */
   readonly detail: string | null;
   readonly checkedAt: number | null;
@@ -174,7 +178,11 @@ export interface ConnectionView {
    * is in the background. `stopped`: not supervising. */
   readonly supervision: "stopped" | "idle" | "active" | "paused";
   readonly entryId: string | null;
+  /** The route the facts below were read over, once one was; the Host's shown address before. */
   readonly address: string | null;
+  /** The route last taken (or, none proving the identity, the one whose failure is shown), of
+   * what kind, on what network. */
+  readonly route: { readonly address: string; readonly kind: RouteKind; readonly network: NetworkKind } | null;
   /** A check is under way. */
   readonly checking: boolean;
   readonly link: Link;
@@ -203,6 +211,7 @@ export const EMPTY_VIEW: ConnectionView = {
   supervision: "stopped",
   entryId: null,
   address: null,
+  route: null,
   checking: false,
   link: NO_LINK,
   transport: UNKNOWN,

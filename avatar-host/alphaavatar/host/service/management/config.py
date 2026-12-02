@@ -11,9 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The Host management service's settings: ``management`` in the application home's settings
-(``settings/settings.yaml``), read before any Avatar configuration, which may be missing or
-invalid.
+"""The Host management service's settings: ``management`` in the Host's settings
+(``settings/host/settings.yaml``, apart from the user's: ``layout``), read before any Avatar
+configuration, which may be missing or invalid.
 
     management:
       bind: 127.0.0.1      # The network listener's address; off loopback, always over TLS
@@ -95,16 +95,13 @@ class ManagementConfig(BaseModel):
 
 
 def management_config(paths: ApplicationPaths, **changes: Any) -> ManagementConfig:
-    """The ``management`` settings of the home, with ``changes`` (such as the CLI's ``bind``
-    and ``port``) over them."""
+    """The ``management`` settings of the home (``layout.management_settings``), with
+    ``changes`` (such as the CLI's ``bind`` and ``port``) over them."""
     from pydantic import ValidationError
 
-    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
+    from .layout import management_settings
 
-    try:
-        settings = read_settings(paths).get("management") or {}
-    except ConfigReferenceError as error:
-        raise ManagementError("invalid_settings", str(error)) from None
+    settings = management_settings(paths)
     if not isinstance(settings, dict):
         raise ManagementError("invalid_settings", "management in the settings is a mapping")
 

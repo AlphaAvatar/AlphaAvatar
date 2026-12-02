@@ -29,9 +29,9 @@ import pytest
 
 HANG_GUARD = 120
 
-# A Host from before /hello, as an upgrade can leave one running: it holds the home's lock and
-# names its socket, which answers every request with a plain 404, as aiohttp answers a route
-# it does not have. It stops on SIGTERM.
+# A Host from before /hello, as an upgrade can leave one running: of the earlier layout, it holds
+# the home's lock in run/ (not run/host/) and names its socket in run/host.json, which answers
+# every request with a plain 404, as aiohttp answers a route it does not have. It stops on SIGTERM.
 OLD_HOST = """
 import fcntl, json, os, signal, socket, sys
 from pathlib import Path

@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
+import type { NetworkKind } from "../../src/platform/network";
 import { runtimeLock, type StorageLock } from "../../src/platform/storage/lock";
 import { DeviceCredential } from "../../src/protocol";
 import {
@@ -50,14 +51,36 @@ async function loaded(store?: MemorySecrets, lock?: StorageLock): Promise<HostRe
 }
 
 /**
- * What a check found at `address`, as pairing records it: the Host identity, and how the
- * connection was trusted (plain HTTP on loopback, else the system's, unless a key was pinned).
- * Made for no saved record unless `record` is given.
+ * What a check found over the route `address`, as pairing records it: the Host identity, how
+ * the connection was trusted (plain HTTP on loopback, else the system's, unless a key was
+ * pinned), and what its document lists (by default, that route and the key pinned). Made for
+ * no saved record unless `record` is given; over a route given here (as pairing's) unless
+ * `manual` is false (as supervision's).
  */
-function found(address: string, identity: FakeIdentity, { pin = null as string | null, sequence = 1, record = null as string | null } = {}): ConfirmedIdentity {
+function found(
+  address: string,
+  identity: FakeIdentity,
+  {
+    pin = null as string | null,
+    sequence = 1,
+    record = null as string | null,
+    manual = true,
+    routes = [address] as string[],
+    keys = null as string[] | null,
+    network = null as NetworkKind | null,
+  } = {},
+): ConfirmedIdentity {
   const kind = pin !== null ? "pinned" : address.startsWith("http://") ? "loopback" : "system";
   const { hostId, identityKey, fingerprint } = identity;
-  return { address, record, identity: { hostId, identityKey, fingerprint, sequence }, trust: { kind, pins: pin === null ? [] : [pin] } };
+  return {
+    address,
+    manual,
+    record,
+    identity: { hostId, identityKey, fingerprint, sequence },
+    trust: { kind, pins: pin === null ? [] : [pin] },
+    listed: { routes, tlsSpki: keys ?? (pin === null ? [] : [pin]) },
+    network,
+  };
 }
 
 /** A pairing as this device begins it, with credential `value`. */
@@ -299,7 +322,7 @@ describe("secrets", () => {
   });
 });
 
-describe("a changed address", () => {
+describe("another route", () => {
   let hosts: HostRegistry;
   let host: HostEntry;
 
@@ -308,27 +331,112 @@ describe("a changed address", () => {
     host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
   });
 
-  it("keeps the identity and the credential, which go where the identity proves itself; trust is set again", async () => {
-    const moved = await hosts.changeAddress(host.id, "http://127.0.0.1:9000");
-    expect(moved.identity).toMatchObject({ state: "confirmed", hostId: HOST_A });
-    expect(moved.credential).toMatchObject({ state: "held", stage: "confirmed" });
-    expect(moved.transport).toBeNull();
+  it("keeps the identity and the credential, which go where the identity proves itself; each route has its own trust", async () => {
+    const added = await hosts.addRoute(host.id, "http://127.0.0.1:9000");
+    expect(added.identity).toMatchObject({ state: "confirmed", hostId: HOST_A });
+    expect(added.credential).toMatchObject({ state: "held", stage: "confirmed" });
+    expect(added.routes.map(({ address, trust }) => [address, trust?.kind ?? null])).toEqual([
+      ["http://127.0.0.1:8091", "loopback"],
+      ["http://127.0.0.1:9000", null],
+    ]);
 
-    const confirmed = await hosts.confirmIdentity(found("http://127.0.0.1:9000", ID_A, { record: host.id }));
-    expect(confirmed.transport).toMatchObject({ kind: "loopback" });
+    const routes = ["http://127.0.0.1:8091", "http://127.0.0.1:9000"];
+    const confirmed = await hosts.confirmIdentity(found("http://127.0.0.1:9000", ID_A, { record: host.id, manual: false, routes }));
+    expect(confirmed.routes.map((route) => route.trust?.kind)).toEqual(["loopback", "loopback"]);
     expect(await reveal(hosts, host.id)).toBe(CRED_A);
   });
 
-  it("is refused when another saved Host has it", async () => {
+  it("is refused when another saved Host has it as a route given here; never the last removed", async () => {
     await hosts.add({ name: "Other", address: "http://127.0.0.1:9000" });
-    expect((await failure(hosts.changeAddress(host.id, "http://127.0.0.1:9000/"))).kind).toBe("exists");
+    expect((await failure(hosts.addRoute(host.id, "http://127.0.0.1:9000/"))).kind).toBe("exists");
+    expect((await failure(hosts.removeRoute(host.id, "http://127.0.0.1:8091"))).kind).toBe("invalid");
+    expect(hosts.snapshot().hosts.find((saved) => saved.id === host.id)?.routes).toHaveLength(1);
   });
 
   it("is followed by a check made for no record that finds this identity elsewhere", async () => {
-    const elsewhere = await hosts.confirmIdentity({ ...found("http://127.0.0.1:9100", ID_A), name: "Found" });
-    expect(elsewhere.id).toBe(host.id); // The identity's record, at the address it was found.
-    expect(elsewhere.address).toBe("http://127.0.0.1:9100");
+    const elsewhere = await hosts.confirmIdentity({ ...found("http://127.0.0.1:9100", ID_A, { network: "wifi" }), name: "Found" });
+    expect(elsewhere.id).toBe(host.id); // The identity's record, with the route it was found over.
+    expect(elsewhere.routes.map((route) => [route.address, route.source])).toEqual([
+      ["http://127.0.0.1:8091", "manual"],
+      ["http://127.0.0.1:9100", "manual"],
+    ]);
+    expect(elsewhere.preferred).toEqual({ wifi: "http://127.0.0.1:9100" });
     expect(elsewhere.credential.state).toBe("held");
+  });
+});
+
+describe("the routes and keys a Host's document lists", () => {
+  const LAN = "https://192.168.1.20:8091";
+  const REMOTE = "https://host.example";
+  const OWN = "o".repeat(43);
+  const PROXY = "p".repeat(43);
+
+  it("are the Host's: added, and dropped once a newer document no longer lists them; those given here stay", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(LAN, ID_A, { pin: OWN, routes: [LAN, REMOTE], keys: [OWN, PROXY] }), name: "Mac" });
+    expect(host.routes.map((route) => [route.address, route.source])).toEqual([
+      [LAN, "manual"],
+      [REMOTE, "host"],
+    ]);
+
+    // A newer document over the remote route lists another LAN address: the old one, given
+    // here, stays; the new one is the Host's.
+    const moved = "https://192.168.1.30:8091";
+    const later = found(REMOTE, ID_A, { record: host.id, manual: false, sequence: 2, routes: [moved, REMOTE], keys: [OWN, PROXY] });
+    const next = await hosts.confirmIdentity({ ...later, trust: { kind: "system", pins: [] } });
+    expect(next.routes.map((route) => [route.address, route.source])).toEqual([
+      [LAN, "manual"],
+      [REMOTE, "host"],
+      [moved, "host"],
+    ]);
+
+    // Then one without the remote route: it goes, at once, whatever it was trusted by.
+    const latest = found(LAN, ID_A, { pin: OWN, record: host.id, manual: false, sequence: 3, routes: [moved], keys: [OWN] });
+    expect((await hosts.confirmIdentity(latest)).routes.map((route) => route.address)).toEqual([LAN, moved]);
+  });
+
+  it("unpin every route held to a key a newer document no longer lists, and refuse an older document", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(LAN, ID_A, { pin: OWN, routes: [LAN, REMOTE], keys: [OWN, PROXY] }), name: "Mac" });
+    const proxied = found(REMOTE, ID_A, { pin: PROXY, record: host.id, manual: false, routes: [LAN, REMOTE], keys: [OWN, PROXY] });
+    expect((await hosts.confirmIdentity(proxied)).routes.map((route) => route.trust?.pins)).toEqual([[OWN], [PROXY]]);
+
+    // The proxy's key withdrawn (sequence 2), read over the LAN route: the remote route is held
+    // to no key any more, and its next connection proves itself again.
+    const withdrawn = found(LAN, ID_A, { pin: OWN, record: host.id, manual: false, sequence: 2, routes: [LAN, REMOTE], keys: [OWN] });
+    const after = await hosts.confirmIdentity(withdrawn);
+    expect(after.routes.map((route) => [route.address, route.trust?.pins ?? null])).toEqual([
+      [LAN, [OWN]],
+      [REMOTE, null],
+    ]);
+    // The document that still listed it is older now: a replay.
+    expect((await failure(hosts.confirmIdentity({ ...proxied, identity: { ...proxied.identity, sequence: 1 } }))).kind).toBe("replayed");
+  });
+
+  it("prefer the route taken on each network; a route removed is preferred no more", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(LAN, ID_A, { pin: OWN, routes: [LAN, REMOTE], keys: [OWN, PROXY], network: "wifi" }), name: "Mac" });
+    const away = found(REMOTE, ID_A, { record: host.id, manual: false, routes: [LAN, REMOTE], keys: [OWN, PROXY], network: "cellular" });
+    const both = await hosts.confirmIdentity({ ...away, trust: { kind: "system", pins: [] } });
+    expect(both.preferred).toEqual({ wifi: LAN, cellular: REMOTE });
+
+    const written = records.writes;
+    await hosts.confirmIdentity({ ...away, trust: { kind: "system", pins: [] } }); // Nothing new.
+    expect(records.writes).toBe(written);
+    expect((await hosts.removeRoute(host.id, REMOTE)).preferred).toEqual({ wifi: LAN });
+  });
+
+  it("never name a Host by a route only a document lists: another identity there is a Host of its own", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(LAN, ID_A, { pin: OWN, routes: [LAN, REMOTE], keys: [OWN, PROXY] }), name: "Mac" });
+    expect(await hosts.recordAt(REMOTE)).toBeNull();
+    expect(await hosts.recordAt(LAN)).toBe(host.id);
+
+    // Another Host reached at the remote address, its route now (an address reassigned).
+    const other = await hosts.confirmIdentity({ ...found(REMOTE, ID_B), name: "Other" });
+    expect(other.id).not.toBe(host.id);
+    expect(other.routes.map((route) => [route.address, route.source])).toEqual([[REMOTE, "manual"]]);
+    expect(await reveal(hosts, host.id)).toBeNull(); // Nothing of the first moved to it.
   });
 });
 
@@ -392,7 +500,7 @@ describe("what a check found", () => {
     expect(hosts.snapshot().hosts).toEqual([]);
 
     const pinned = await hosts.confirmIdentity({ ...remote, trust: { kind: "pinned", pins: ["c3BraS1kaWdlc3Q", "b3RoZXI"] } });
-    expect(pinned.transport?.pins).toEqual(["c3BraS1kaWdlc3Q", "b3RoZXI"]);
+    expect(pinned.routes[0]?.trust?.pins).toEqual(["c3BraS1kaWdlc3Q", "b3RoZXI"]);
   });
 
   it("records a newer document's sequence, and refuses an older one as replayed", async () => {
@@ -414,7 +522,7 @@ describe("what a check found", () => {
     expect(records.writes).toBe(written);
   });
 
-  it("made for a saved record, goes on it only while storage holds it at that address", async () => {
+  it("made for a saved record, goes on it only while storage holds it with that route", async () => {
     const hosts = await loaded();
     const kept = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
     const forgotten = await hosts.add({ name: "Old", address: "https://192.168.1.21:8091" });
@@ -423,14 +531,15 @@ describe("what a check found", () => {
 
     expect((await failure(hosts.confirmIdentity(found(forgotten.address, ID_A, { record: forgotten.id })))).kind).toBe("forgotten");
     expect((await failure(hosts.confirmIdentity(found("https://192.168.1.22:8091", ID_A, { record: "never-saved" })))).kind).toBe("not_found");
-    await hosts.changeAddress(kept.id, "https://192.168.1.30:8091");
+    await hosts.addRoute(kept.id, "https://192.168.1.30:8091");
+    await hosts.removeRoute(kept.id, "https://192.168.1.20:8091");
     expect((await failure(hosts.confirmIdentity(found("https://192.168.1.20:8091", ID_A, { record: kept.id })))).kind).toBe("target_changed");
 
-    // Nothing written but the address change; no record made for any of them.
-    expect(records.writes).toBe(written + 1);
+    // Nothing written but the route changes; no record made for any of them.
+    expect(records.writes).toBe(written + 2);
     expect(hosts.snapshot().hosts.map((host) => host.address)).toEqual(["https://192.168.1.30:8091"]);
 
-    const confirmed = await hosts.confirmIdentity(found("https://192.168.1.30:8091", ID_A, { record: kept.id }));
+    const confirmed = await hosts.confirmIdentity(found("https://192.168.1.30:8091", ID_A, { record: kept.id, manual: false }));
     expect(confirmed).toMatchObject({ id: kept.id, identity: { state: "confirmed", hostId: HOST_A } });
   });
 
@@ -439,7 +548,8 @@ describe("what a check found", () => {
     const saved = await hosts.add({ name: "Mac", address: "https://192.168.1.20:8091" });
     const otherTab = await loaded();
     // Another tab points the record elsewhere after this tab's check of the first address.
-    await otherTab.changeAddress(saved.id, "https://192.168.1.30:8091");
+    await otherTab.addRoute(saved.id, "https://192.168.1.30:8091");
+    await otherTab.removeRoute(saved.id, "https://192.168.1.20:8091");
     const written = records.writes;
 
     const entry = await hosts.confirmIdentity({ ...found("https://192.168.1.20:8091", ID_A, { pin: "k".repeat(43) }), name: "Checked" });
@@ -447,7 +557,8 @@ describe("what a check found", () => {
     expect(entry.id).not.toBe(saved.id); // A record of its own for the address checked.
     expect(entry).toMatchObject({ address: "https://192.168.1.20:8091", name: "Checked", identity: { hostId: HOST_A } });
     const moved = hosts.snapshot().hosts.find((host) => host.id === saved.id);
-    expect(moved).toMatchObject({ address: "https://192.168.1.30:8091", identity: { state: "unconfirmed" }, transport: null });
+    expect(moved).toMatchObject({ address: "https://192.168.1.30:8091", identity: { state: "unconfirmed" } });
+    expect(moved?.routes).toEqual([{ address: "https://192.168.1.30:8091", source: "manual", trust: null }]);
   });
 });
 
@@ -804,7 +915,7 @@ describe("storage that fails", () => {
 
     records.values.set("alphaavatar.hosts", "{not json");
     expect((await failure(registry().load())).storage).toBe("corrupt");
-    records.values.set("alphaavatar.hosts", JSON.stringify({ version: 3, hosts: [] }));
+    records.values.set("alphaavatar.hosts", JSON.stringify({ version: 4, hosts: [] }));
     expect((await failure(registry().load())).storage).toBe("corrupt");
   });
 });
@@ -836,7 +947,25 @@ describe("loading", () => {
     expect(hosts.snapshot()).toMatchObject({ state: "ready", hosts: [], selectedId: null });
     expect([...secrets.values.keys()]).toEqual(["someone.elses"]);
     await hosts.add({ name: "New", address: "http://127.0.0.1:8092" }); // The next write replaces it.
-    expect(JSON.parse(records.values.get("alphaavatar.hosts")!).version).toBe(2);
+    expect(JSON.parse(records.values.get("alphaavatar.hosts")!).version).toBe(3);
+  });
+
+  it("reads the list before routes (one address per Host) as that address, a route given here, its pairing kept", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "https://192.168.1.20:8091", ID_A, CRED_A);
+    await hosts.select(host.id);
+    // As the build before routes wrote it: `address` and `transport` in place of the routes.
+    const stored = JSON.parse(records.values.get("alphaavatar.hosts")!);
+    const { routes, preferred, ...rest } = stored.hosts[0];
+    expect(preferred).toEqual({});
+    stored.version = 2;
+    stored.hosts[0] = { ...rest, address: routes[0].address, transport: routes[0].trust };
+    records.values.set("alphaavatar.hosts", JSON.stringify(stored));
+
+    const again = await loaded();
+    expect(again.snapshot()).toMatchObject({ selectedId: host.id, hosts: [{ id: host.id, identity: { hostId: HOST_A }, credential: { state: "held" } }] });
+    expect(again.snapshot().hosts[0]?.routes).toEqual([{ address: "https://192.168.1.20:8091", source: "manual", trust: routes[0].trust }]);
+    expect(await reveal(again, host.id)).toBe(CRED_A);
   });
 
   it("shows a credential it could not check as unknown, and still loads", async () => {

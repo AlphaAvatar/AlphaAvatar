@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Writes to the application settings: the default bundle and the stored credentials they name.
+"""Writes to the application settings: the default bundle and the stored credentials they name,
+and a setting's removal (the Host's, moved to its own settings: ``management.layout``).
 
 Each write reads the settings again under their lock and commits by one replacement of the
 file, every setting it does not change kept. Reading them is ``bundles.read_settings``.
@@ -91,6 +92,52 @@ def _replace_settings_locked(
     if mode is not None:
         temporary.chmod(mode)
     os.replace(temporary, target)
+
+
+def _without(text: str, key: str) -> str:
+    """``text`` without the top-level ``key`` and the lines under it."""
+    kept, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        if line[:1] not in ("", " ", "\t", "#", "\n", "\r"):
+            skipping = line.startswith(f"{key}:")
+        if not skipping:
+            kept.append(line)
+    return "".join(kept)
+
+
+def remove_setting(paths: ApplicationPaths, key: str) -> None:
+    """Remove the top-level setting ``key``, every other kept (with its comments, when the text
+    without it still holds the same values), by one replacement under the settings lock. None
+    there: nothing written."""
+    import yaml
+
+    from alphaavatar.agents.utils.files.atomic import locked_directory
+
+    created: list[Path] = []
+    target = paths.settings_file
+    with locked_directory(_settings_lock(paths, created)):
+        settings = read_settings(paths)
+        if key not in settings:
+            return
+        expected = {name: value for name, value in settings.items() if name != key}
+        text = _without(target.read_text(encoding="utf-8"), key)
+        try:
+            kept = yaml.safe_load(text) or {}
+        except yaml.YAMLError:
+            kept = None
+        if kept != expected:
+            text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True) if expected else ""
+
+        temporary = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
+        try:
+            with temporary.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.chmod(target.stat().st_mode)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def commit_default(

@@ -30,6 +30,17 @@ class ConfigPaths:
 
 
 @dataclass(frozen=True, slots=True)
+class HostPaths:
+    """The Host's own files, apart from the user's settings: its management settings, identity,
+    paired devices and certificate (``settings/host``), and the running Host's lock and the file
+    naming its local socket (``run/host``)."""
+
+    settings_dir: Path
+    settings_file: Path
+    run_dir: Path
+
+
+@dataclass(frozen=True, slots=True)
 class CachePaths:
     root: Path
     models_dir: Path
@@ -46,11 +57,14 @@ class CachePaths:
 class ApplicationPaths:
     root: Path
     configs: ConfigPaths
+    # The user's settings: the default bundle, the stored credentials they name, preferences.
     settings_dir: Path
     settings_file: Path
+    host: HostPaths
     cache: CachePaths
     avatars_dir: Path
-    # The running Host's lock and the file naming its local socket; nothing kept across runs.
+    # What runs: the Host's (`host.run_dir`), nothing kept across runs. An earlier layout kept the
+    # Host's lock and run file here directly (`management.layout`).
     run_dir: Path
 
     @classmethod
@@ -61,11 +75,13 @@ class ApplicationPaths:
         cache = absolute_root(cache_root) if cache_root is not None else root / "cache"
         configs = root / "configs"
         settings = root / "settings"
+        run = root / "run"
         return cls(
             root=root,
             configs=ConfigPaths(configs, configs / "profiles", configs / "bundles"),
             settings_dir=settings,
             settings_file=settings / "settings.yaml",
+            host=HostPaths(settings / "host", settings / "host" / "settings.yaml", run / "host"),
             cache=CachePaths(
                 cache,
                 cache / "models",
@@ -75,7 +91,7 @@ class ApplicationPaths:
                 cache / "avatars",
             ),
             avatars_dir=root / "avatars",
-            run_dir=root / "run",
+            run_dir=run,
         )
 
     def workspace(self, avatar_id: str) -> WorkspacePaths:

@@ -1,9 +1,25 @@
 /** A clock tests move themselves: its timers fire only when `advance` reaches them. */
 import type { Clock } from "../../src/platform/clock";
 
-/** Let every promise that can settle now settle. */
+/** Work tests wait for that runs off the event loop (WebCrypto, on Node's thread pool, which a
+ * busy machine slows): `settle` waits for it too. */
+const offLoop = { pending: 0 };
+
+export function tracked<T>(work: Promise<T>): Promise<T> {
+  offLoop.pending += 1;
+  return work.finally(() => {
+    offLoop.pending -= 1;
+  });
+}
+
+/** Let every promise that can settle now settle: until ten turns of the event loop in a row pass
+ * with nothing off it still running. */
 export async function settle(): Promise<void> {
-  for (let round = 0; round < 10; round += 1) await new Promise((done) => setTimeout(done, 0));
+  for (let round = 0, quiet = 0; quiet < 10; round += 1) {
+    if (round > 100_000) throw new Error("Work off the event loop never ended");
+    await new Promise((done) => setTimeout(done, 0));
+    quiet = offLoop.pending > 0 ? 0 : quiet + 1;
+  }
 }
 
 export class FakeClock implements Clock {

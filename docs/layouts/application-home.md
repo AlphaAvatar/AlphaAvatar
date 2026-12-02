@@ -53,13 +53,18 @@ sets `application.home`, it must name that same home. See
 │   ├── bundles/<name>.yaml        # Startable configurations.
 │   └── profiles/<name>.yaml       # Sections that bundles share; a name may have / parts.
 ├── settings/
-│   ├── settings.yaml              # default_bundle, the stored credentials' name, management.
-│   ├── credentials-<id>.env       # Credentials setup stored, readable only by you.
-│   ├── identity.key               # The Host's identity key: the Host itself. Readable only by you.
-│   ├── identity.json              # Its signed document's sequence. Readable only by you.
-│   ├── management.json            # The paired devices, readable only by you.
-│   └── management.key, .crt       # Off loopback without tls: the Host's own TLS key and certificate.
-├── run/                           # The running Host's lock and run file; readable only by you.
+│   ├── settings.yaml              # default_bundle, the stored credentials' name, preferences.
+│   ├── credentials-<id>.env       # Credentials for models and other services, readable only by you.
+│   └── host/                      # The Host's own; readable only by you.
+│       ├── settings.yaml          # Its management settings (management:).
+│       ├── identity.key           # Its identity key: the Host itself.
+│       ├── identity.json          # Its signed document's sequence.
+│       ├── management.json        # The paired devices.
+│       └── management.key, .crt   # Off loopback without tls: its own TLS key and certificate.
+├── run/
+│   └── host/                      # The running Host's lock and run file; readable only by you.
+│       ├── host.lock
+│       └── host.json
 ├── cache/                         # The application cache, unless application.cache_root moves it.
 │   ├── models/                    # Downloaded model files.
 │   ├── downloads/                 # Reserved.
@@ -75,17 +80,26 @@ identifier, and the filesystem-safe form of the Avatar ID.
 
 - **Bundles and profiles** are written by `alphaavatar config init` and `alphaavatar setup`, and
   can be edited by hand; [config](../cli/config.md#bundles-and-profiles) describes them.
-- **Settings**: `settings.yaml` names the default bundle and the stored credentials file;
-  `config init` and setup write it. A credentials file exists only once you agreed in setup to
+- **Settings**: `settings.yaml` names the default bundle and the stored credentials file, and holds
+  your preferences; `config init` and setup write it. A credentials file exists only once you agreed in setup to
   store what you typed; [credentials](../cli/config.md#credentials) says where else a command
   finds them.
-- **The Host** ([host](../cli/host.md)): `identity.key` is its identity: lose or replace it and it
-  is another Host, which every device pairs with again, so back it up with the rest;
-  `identity.json` keeps its signed document's sequence; `management.json` holds the devices
-  paired with it, each with its credential's hash; `management.key` and `management.crt`, the TLS
-  key and certificate it serves when it listens beyond loopback without `management.tls` (a new
-  key is followed by paired devices once the identity signs it); `run/` holds the lock one running Host takes and the
-  file naming its local socket, removed when it stops. The lock file stays.
+- **The Host** ([host](../cli/host.md)) keeps its own files apart from your settings, in
+  `settings/host/`: `settings.yaml` holds its `management` settings; `identity.key` is its
+  identity: lose or replace it and it is another Host, which every device pairs with again, so
+  back it up with the rest; `identity.json` keeps its signed document's sequence;
+  `management.json` holds the devices paired with it, each with its credential's hash;
+  `management.key` and `management.crt`, the TLS key and certificate it serves when it listens
+  beyond loopback without `management.tls` (a new key is followed by paired devices once the
+  identity signs it). `run/host/` holds the lock one running Host takes and `host.json`, naming its
+  local socket (a short private path elsewhere), removed when it stops. The lock file stays.
+- **An earlier layout** kept the Host's files directly in `settings/` (its `management` settings in
+  `settings/settings.yaml`) and `run/`. The Host moves them once as it starts, keeping them as
+  they were: the same Host, its devices still paired. It never overwrites: a file in both places
+  with other contents, or `management` settings in both with other values, stops it with an error
+  naming both, for you to keep one. A Host of that layout still running (from before an upgrade)
+  holds `run/host.lock`: the new one does not start beside it, and `alphaavatar host stop` stops
+  it. That lock file stays, held by the running Host.
 - **The cache** keeps model files under `models/`; it can be cleared and downloaded again, unlike
   the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing
   it.
@@ -94,8 +108,9 @@ identifier, and the filesystem-safe form of the Avatar ID.
 
 ## Created on demand, and reserved
 
-`start` and `dev` create every directory in the tree above, and the Avatar workspace's own
-directories, before Host starts; `config init` and `setup` create what they write. Files appear
+`start` and `dev` create every directory in the tree above but the Host's own, and the Avatar
+workspace's own directories, before Host starts; the Host makes `settings/host/` and `run/host/`
+when it first starts; `config init` and `setup` create what they write. Files appear
 only when something writes them: an empty `models/` means no model has been downloaded yet, and an
 existing directory is no evidence that a feature has run.
 

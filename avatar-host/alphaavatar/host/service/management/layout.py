@@ -1,0 +1,173 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Where the Host's files are in the application home, apart from the user's settings
+(``ApplicationPaths.host``):
+
+    settings/host/settings.yaml   its management settings (``management:``)
+    settings/host/identity.key, identity.json, management.json, management.key, management.crt
+    run/host/host.lock, host.json
+
+An earlier layout kept them directly under ``settings/`` (its management settings as
+``management:`` in ``settings/settings.yaml``) and ``run/``. ``migrate`` moves such a home's, once,
+under the Host's lock and the earlier lock (``service._lock_home``): the same Host starts from the
+new places, its identity, document sequence, paired devices and certificate as they were, so no
+device pairs again. It never overwrites: a file in both places with other contents, or management
+settings in both with other values, stops the Host with ``invalid_settings`` naming both, nothing
+moved further. Each file moves by a link and an unlink, so a migration cut short leaves every file
+in one place or the other (or, at worst, the same file in both, which the next one finishes), and
+the Host never makes a new identity, certificate or store while an earlier one is still to move
+(``unmoved``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import logging
+import os
+from typing import TYPE_CHECKING, Any
+
+from .errors import ManagementError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from alphaavatar.host.workspace import ApplicationPaths
+
+logger = logging.getLogger(__name__)
+
+# The Host's files that moved from settings/ to settings/host/, the identity key first.
+MOVED = ("identity.key", "identity.json", "management.json", "management.key", "management.crt")
+SECTION = "management"
+
+
+def _same(one: Path, other: Path) -> bool:
+    return one.read_bytes() == other.read_bytes()
+
+
+def _move(old: Path, new: Path) -> bool:
+    """``old`` to ``new``, never over another file: whether it moved. The same file in both (a
+    migration cut short after its link): the earlier one goes."""
+    if new.exists():
+        if not _same(old, new):
+            raise ManagementError(
+                "invalid_settings",
+                f"The Host's {old.name} is in both {old} and {new}, and they differ: keep the one "
+                "this Host is, remove the other, and start it again",
+            )
+        old.unlink()
+        return False
+
+    new.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.link(old, new)  # Fails if one appeared meanwhile: never replaced.
+    except OSError as error:
+        if error.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV):
+            raise
+        os.rename(old, new)  # No hard links here: the lock keeps anyone else out.
+        return True
+    old.unlink()
+    return True
+
+
+def host_settings(paths: ApplicationPaths) -> dict[str, Any]:
+    """The Host's settings file (``settings/host/settings.yaml``) as a mapping; empty when it
+    is not there."""
+    import yaml
+
+    from alphaavatar.host.configs.bundles import read_regular
+
+    path = paths.host.settings_file
+    try:
+        text = read_regular(path)
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as error:
+        raise ManagementError("invalid_settings", f"{path} cannot be read: {error}") from None
+    try:
+        read = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ManagementError("invalid_settings", f"{path} is not valid YAML") from None
+    read = {} if read is None else read
+    if not isinstance(read, dict):
+        raise ManagementError("invalid_settings", f"{path} must be a mapping")
+    return read
+
+
+def management_settings(paths: ApplicationPaths) -> dict[str, Any]:
+    """The ``management`` settings: from the Host's settings file; before a home is migrated,
+    from the user's settings, read only. In both, with other values: ``invalid_settings``."""
+    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
+
+    own = host_settings(paths)
+    try:
+        earlier = read_settings(paths).get(SECTION)
+    except ConfigReferenceError as error:
+        raise ManagementError("invalid_settings", str(error)) from None
+    if SECTION in own:
+        if earlier is not None and earlier != own[SECTION]:
+            raise ManagementError(
+                "invalid_settings",
+                f"management settings are in both {paths.host.settings_file} and "
+                f"{paths.settings_file}, with other values: keep them in "
+                f"{paths.host.settings_file} only",
+            )
+        return own[SECTION] or {}
+    return earlier or {}
+
+
+def unmoved(paths: ApplicationPaths) -> list[str]:
+    """The Host's files still in their earlier place: the Host makes none of them anew while
+    its earlier one is there."""
+    return [name for name in MOVED if (paths.settings_dir / name).exists()]
+
+
+def migrate(paths: ApplicationPaths) -> list[str]:
+    """Move an earlier home's Host files to their places now, under the Host's lock and the
+    earlier lock (the caller's): what moved, by name. Already moved, or a new home: nothing."""
+    from alphaavatar.agents.utils.files.atomic import write_text_atomic
+    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
+    from alphaavatar.host.configs.settings import remove_setting
+
+    moved = [name for name in MOVED if (paths.settings_dir / name).exists()]
+    for name in list(moved):
+        if not _move(paths.settings_dir / name, paths.host.settings_dir / name):
+            moved.remove(name)
+
+    # The management settings: written to the Host's file first, then removed from the user's,
+    # so that a migration cut short leaves them in both, the same (``management_settings``).
+    try:
+        earlier = read_settings(paths).get(SECTION)
+    except ConfigReferenceError as error:
+        raise ManagementError("invalid_settings", str(error)) from None
+    if earlier is not None:
+        own = host_settings(paths)
+        if SECTION not in own:
+            import yaml
+
+            paths.host.settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            text = yaml.safe_dump({**own, SECTION: earlier}, sort_keys=False, allow_unicode=True)
+            write_text_atomic(paths.host.settings_file, text)
+            paths.host.settings_file.chmod(0o600)
+            moved.append("settings")
+        elif own[SECTION] != earlier:
+            management_settings(paths)  # Raises, naming both.
+        remove_setting(paths, SECTION)
+
+    # The earlier run file names nothing: the earlier lock is the caller's, so none runs there.
+    with contextlib.suppress(FileNotFoundError):
+        (paths.run_dir / "host.json").unlink()
+    if moved:
+        logger.info("The Host's files moved to %s: %s", paths.host.settings_dir, ", ".join(moved))
+    return moved

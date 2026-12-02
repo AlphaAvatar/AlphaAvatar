@@ -9,13 +9,18 @@
  *   observing connection (native): evidence only once signed and listing the key it showed;
  * - then how the connection is trusted from now on, and the client every request after it goes
  *   over (held to the key the document listed, where keys are seen);
- * - `recordReached`: what changed (a newer document, the keys it lists, how it is trusted)
- *   recorded on the saved Host, whose identity and credential stay as they are.
+ * - `reachRoute`: the same over one route, its version asked first: what a route probe tries
+ *   (services/hosts/routes.ts), each route over its own connection, nothing reused from another;
+ * - `recordReached`: what changed (a newer document, the routes and keys it lists, how the
+ *   route is trusted, the route to try first on this network) recorded on the saved Host, whose
+ *   identity and credential stay as they are.
  */
 import type { PlatformCrypto } from "../../platform/crypto";
-import { HostError } from "../../protocol";
+import type { NetworkKind } from "../../platform/network";
+import { APP_VERSIONS, HostError, normalizeHostAddress, relation, versionsOf, type Versions } from "../../protocol";
 import type { CallOptions, HostClient } from "./host-client";
 import type { BorrowedRegistry, HostEntry } from "./host-registry";
+import { routeKind } from "./routes";
 import { bound, keyed, observeIdentity, verifyIdentity, type Expected, type Verified } from "./verify";
 
 export type TrustKind = "system" | "pinned" | "loopback";
@@ -72,21 +77,105 @@ export async function reach(
   return { verified, observed, held, trust: { kind, pins }, sending: bound(client, verified) };
 }
 
-/** Record on the saved Host `entry` what `reached` found that it does not have: a newer
- * document's sequence, the keys it lists, how it is trusted. A change of the key requests are
- * held to changes the connection, which supervision follows. A failure to record changes
- * nothing: the next reach records it again. */
-export async function recordReached(registry: BorrowedRegistry, entry: HostEntry, reached: Reached): Promise<void> {
+/** A version not this App's: refused before anything else is asked. */
+function refuseOther(versions: Versions): void {
+  if (relation(versions) === "same") return;
+  throw new HostError("version_mismatch", "The Host's version is not this App's", { versions: { host: versions, client: APP_VERSIONS } });
+}
+
+/** A refusal at `/hello` that is no Host's answer to it (another server, a proxy, a limit): an
+ * error answered, to retry, never taken for another protocol. */
+function atHello(error: unknown): unknown {
+  if (!(error instanceof HostError) || error.transport) return error;
+  if (["unconfirmed", "version_mismatch", "host_stopping", "server"].includes(error.kind)) return error;
+  return new HostError("server", error.message, error.detail);
+}
+
+/** What one route says (`reachRoute`): the Host's versions (its `/hello`'s, or its document's
+ * when observed, or not asked), and the Host reached over it. */
+export interface RouteReached {
+  readonly versions: Versions;
+  readonly reached: Reached;
+}
+
+/**
+ * Reach the Host `client` is for over its one route, nothing secret sent: its version first
+ * (`/hello`, when `askHello`), then `reach`. Refused, nothing more asked or sent: a version not
+ * this App's (`version_mismatch`); plain HTTP to another machine than this one (`untrusted`).
+ * A certificate refused at `/hello` is observed at once, where `observe` allows it.
+ */
+export async function reachRoute(
+  client: HostClient,
+  expected: Expected,
+  crypto: PlatformCrypto,
+  now: () => number,
+  { observe, askHello = true, signal }: CallOptions & { readonly observe: boolean; readonly askHello?: boolean },
+): Promise<RouteReached> {
+  let versions: Versions | null = null;
+  let observeFirst = false;
+  if (askHello) {
+    try {
+      versions = versionsOf((await client.hello({ signal })).hello);
+    } catch (error) {
+      // Refused in the handshake: the key changed, or a Host's own certificate at first.
+      if (!(observe && untrusted(error) && client.canObserve)) throw atHello(error);
+    }
+    if (versions !== null) refuseOther(versions);
+    observeFirst = versions === null;
+  }
+  const reached = await reach(client, expected, crypto, now(), { signal, observe, observeFirst });
+  const { document } = reached.verified;
+  versions ??= { version: document.version, protocol: document.protocol };
+  if (askHello) refuseOther(versions);
+  if (reached.trust.kind === "loopback" && routeKind(client.baseUrl) !== "local") {
+    throw new HostError("untrusted", "Plain HTTP to another machine is never trusted");
+  }
+  return { versions, reached };
+}
+
+/** The routes a document lists, as the registry keeps them; those it cannot use left out. */
+function listedRoutes(routes: readonly string[]): string[] {
+  return routes.flatMap((route) => {
+    try {
+      return [normalizeHostAddress(route)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * Record on the saved Host `entry` what reaching it over `address` found that it does not have:
+ * a newer document's sequence, the routes and keys it lists, how that route is trusted, and the
+ * route, as the one to try first on `network`. A change of the key requests are held to changes
+ * the connection, which supervision follows. A failure to record changes nothing: the next
+ * reach records it again.
+ */
+export async function recordReached(
+  registry: BorrowedRegistry,
+  entry: HostEntry,
+  address: string,
+  reached: Reached,
+  network: NetworkKind | null,
+): Promise<void> {
   const { document } = reached.verified;
   const { kind, pins } = reached.trust;
+  const route = entry.routes.find((known) => known.address === address);
+  const listed = listedRoutes(document.routes);
+  const keys = new Set(document.tls_spki);
   const same =
     entry.identity.sequence === document.sequence &&
-    entry.transport?.kind === kind &&
-    JSON.stringify(entry.transport.pins) === JSON.stringify(pins);
+    route?.trust?.kind === kind &&
+    JSON.stringify(route.trust.pins) === JSON.stringify(pins) &&
+    (network === null || network === "none" || entry.preferred[network] === address) &&
+    listed.every((known) => entry.routes.some((saved) => saved.address === known)) &&
+    entry.routes.every((saved) => saved.source === "manual" || listed.includes(saved.address)) &&
+    entry.routes.every((saved) => saved.trust?.kind !== "pinned" || saved.trust.pins.every((pin) => keys.has(pin)));
   if (same || entry.identity.fingerprint === null) return;
   try {
     await registry.confirmIdentity({
-      address: entry.address,
+      address,
+      manual: false,
       record: entry.id,
       identity: {
         hostId: document.host_id,
@@ -95,6 +184,8 @@ export async function recordReached(registry: BorrowedRegistry, entry: HostEntry
         sequence: document.sequence,
       },
       trust: { kind, pins },
+      listed: { routes: document.routes, tlsSpki: document.tls_spki },
+      network,
     });
   } catch {
     // Kept as it was: the next reach records it again.

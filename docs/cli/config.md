@@ -12,6 +12,7 @@ reference and may share. Both live in the application home:
 | `<home>/configs/bundles/<name>.yaml` | `avatar` (and any section set inline), plus `profiles` |
 | `<home>/configs/profiles/<name>.yaml` | One section's body, for example `voice`; `<name>` may have `/` parts |
 | `<home>/settings/settings.yaml` | `default_bundle`, the stored credentials' file (`credentials`) and other user settings |
+| `<home>/settings/host/settings.yaml` | The Host's `management` settings ([host](host.md#settings)) |
 | `<home>/settings/credentials-<id>.env` | Credentials [`alphaavatar setup`](setup.md) stored, readable only by you |
 
 ```yaml

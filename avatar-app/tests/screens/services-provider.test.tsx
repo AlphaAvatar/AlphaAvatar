@@ -13,7 +13,7 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { AppServicesProvider, useServices } from "../../src/services/react";
 import { AppRuntime, type AppServices } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
-import { FakeActivity, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { FakeActivity, FakeDeviceNetwork, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 describe("the services provider", () => {
@@ -28,6 +28,7 @@ describe("the services provider", () => {
       lock: runtimeLock("provider"),
       transport: network,
       activity: new FakeActivity(),
+      network: new FakeDeviceNetwork(),
       newId: () => `id-${(ids += 1)}`,
       newKey: counterKey(),
       sha256: async (text) => sha256Hex(text),

@@ -1,10 +1,12 @@
 import type { AppActivity } from "../platform/activity";
-import type { Clock } from "../platform/clock";
+import { systemClock, type Clock } from "../platform/clock";
 import type { PlatformCrypto } from "../platform/crypto";
 import type { OwnedTransport } from "../platform/http";
+import type { DeviceNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { ConnectionSupervisor, type BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
+import { RouteProber } from "./hosts/routes";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
 
 /** What the App's runtime runs on. It owns these: the services only borrow them. */
@@ -16,6 +18,8 @@ export interface AppPlatform {
   /** Null where the platform has no Host transport (an iOS build without its native module). */
   readonly transport: OwnedTransport | null;
   readonly activity: AppActivity;
+  /** The device's network, which route probing follows. */
+  readonly network: DeviceNetwork;
   readonly newId: () => string;
   /** `bytes` random bytes, base64url: request IDs, credentials, nonces. */
   readonly newKey: (bytes: number) => string;
@@ -76,13 +80,15 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, newId, newKey, sha256, crypto, clock } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
     const registry = this.#registry;
-    this.#supervisor = new ConnectionSupervisor({ registry, transport, crypto, newKey, activity, clock });
-    this.#pairing = new PairingService({ registry, transport, crypto, activity, newKey, sha256, clock });
+    // One prober: what a route failed of on this network, supervision and pairing both know.
+    const routes = new RouteProber({ network, clock: clock ?? systemClock });
+    this.#supervisor = new ConnectionSupervisor({ registry, transport, crypto, newKey, activity, network, routes, clock });
+    this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock });
     this.services = { registry: this.#registry, supervisor: this.#supervisor, pairing: this.#pairing };
   }
 

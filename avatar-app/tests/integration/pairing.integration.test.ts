@@ -6,6 +6,7 @@
  * nothing is real.
  */
 import { X509Certificate, createHash, randomBytes } from "node:crypto";
+import { createServer, type AddressInfo } from "node:net";
 import { connect } from "node:tls";
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
@@ -48,8 +49,8 @@ async function until(what: string, holds: (step: PairingStep) => boolean, ms = 2
 async function invitation(host: RunningHost): Promise<PairingTarget> {
   const answer = await host.local("POST", "/api/pairing/codes");
   expect(answer.status).toBe(201);
-  const { url, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
-  return { address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
+  const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
+  return { address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
 }
 
 async function requests(host: RunningHost): Promise<{ id: string; state: string; fingerprint: string }[]> {
@@ -64,6 +65,26 @@ async function devices(host: RunningHost): Promise<{ id: string; confirmed_at: s
 async function forgetAll(): Promise<void> {
   pairing.cancel();
   for (const saved of registry.snapshot().hosts) await registry.forget(saved.id);
+}
+
+/** A route nothing listens at: a port on this machine just closed. */
+async function deadRoute(): Promise<string> {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((done) => server.close(() => done()));
+  return `http://127.0.0.1:${port}`;
+}
+
+/** Supervise the saved Host until its authorization is read, then stop: what it found. */
+async function supervised() {
+  const supervisor = new ConnectionSupervisor({ registry, transport, crypto: testCrypto, newKey });
+  supervisor.start();
+  for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) {
+    await delay(50);
+  }
+  await supervisor.stop();
+  return supervisor.snapshot();
 }
 
 describe("pairing with a real Host on this machine", () => {
@@ -110,9 +131,39 @@ describe("pairing with a real Host on this machine", () => {
     await forgetAll();
   });
 
-  it("says a code the Host does not know is wrong, having made no request and kept nothing", async () => {
-    const before = (await requests(host)).length;
+  it("probes every route: a dead one holds nothing up, and one the Host does not list never carries the credential", async () => {
+    const dead = await deadRoute();
     const target = await invitation(host);
+    await pairing.begin({ ...target, routes: [dead, ...target.routes] });
+    expect(pairing.snapshot()).toMatchObject({ step: "confirm", target: { address: host.url } });
+    await pairing.request();
+    await until("waiting", (step) => step.step === "waiting");
+    const [request] = await requests(host);
+    expect((await host.local("POST", `/api/pairing/requests/${request!.id}/approve`)).status).toBe(200);
+    await until("saved", (step) => step.step === "saved");
+    const id = registry.snapshot().hosts[0]!.id;
+
+    // Three routes: the dead one, the Host's, and another name of this machine it does not list.
+    const other = host.url.replace("127.0.0.1", "localhost");
+    await registry.addRoute(id, dead);
+    await registry.addRoute(id, other);
+    const over = await supervised();
+    expect(over.route?.address).toBe(host.url);
+    expect(over.authorization).toMatchObject({ value: { state: "authorized" } });
+
+    // Without the Host's own: the other name proves the document, but in a browser the challenge
+    // is bound to the origin reached, which the Host signs only as one of its routes.
+    await registry.removeRoute(id, host.url);
+    const unlisted = await supervised();
+    expect(unlisted.route?.address).toBe(other);
+    expect(unlisted.identity).toMatchObject({ value: { state: "unverified", problem: "binding" } });
+    expect(unlisted.authorization).toMatchObject({ value: { state: "withheld", because: "identity" } });
+    await forgetAll();
+  });
+
+  it("says a code the Host does not know is wrong, having made no request and kept nothing", async () => {
+    const target = await invitation(host);
+    const before = (await requests(host)).length; // Those of its code: a new one starts afresh
     await pairing.begin({ ...target, code: "WRON-GCOD" });
     await pairing.request();
 
@@ -233,9 +284,9 @@ describe("a real Host off loopback", () => {
 
   it("is unreachable to a transport that can neither pin nor observe, as in a browser: nothing is sent", async () => {
     const answer = await host.local("POST", "/api/pairing/codes", { url: host.url.replace("http://", "https://") });
-    const { url, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
+    const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
     const browser = made();
-    await browser.begin({ address: url, code, expected: { identityKey, spki, expiresAt }, deviceName: "Browser", persistence: "session" });
+    await browser.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Browser", persistence: "session" });
 
     expect(browser.snapshot()).toMatchObject({ step: "unreachable" });
     expect(await requests(host)).toEqual([]);

@@ -27,8 +27,8 @@ export function PairingEntry({
   const openInvitation = () => {
     try {
       const read = parseInvitation(invitation);
-      const { url, code: given, identityKey, spki, expiresAt } = read;
-      start({ address: url, code: given, expected: { identityKey, spki, expiresAt } }, name, remember);
+      const { url, routes, code: given, identityKey, spki, expiresAt } = read;
+      start({ address: url, routes, code: given, expected: { identityKey, spki, expiresAt } }, name, remember);
     } catch (error) {
       if (!(error instanceof InvitationError)) throw error;
       setInvalid(error.problem === "not_invitation" ? "This is not a connection invitation" : error.message);
@@ -78,7 +78,7 @@ export function PairingEntry({
       {remembering}
       <Fact label="No provider credentials" value="A device connection never asks for a model API key." note="A remote Host needs a secure address its owner provides." />
       <Actions>
-        <Button primary title="Check connection" onPress={() => start({ address, code, expected: null }, name, remember)} disabled={address.trim() === "" || code.trim() === ""} />
+        <Button primary title="Check connection" onPress={() => start({ address, routes: [address], code, expected: null }, name, remember)} disabled={address.trim() === "" || code.trim() === ""} />
         <Button title="Open invitation" onPress={() => setMode("invite")} />
       </Actions>
     </Screen>

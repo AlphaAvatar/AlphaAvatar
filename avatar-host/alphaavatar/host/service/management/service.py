@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 from alphaavatar.agents.utils.files.atomic import write_text_atomic
 from alphaavatar.host.version import __version__
 
+from . import layout
 from .access import invitation
 from .access.listeners import Listeners
 from .api import ManagementAPI
@@ -53,6 +54,7 @@ from .components.configuration import ConfigurationService
 from .components.devices import Devices
 from .components.operations import Operations
 from .components.pairing import Pairing
+from .errors import ManagementError
 from .security import tls
 from .security.access import OWNER, permit
 from .security.enums import Action
@@ -61,6 +63,7 @@ from .timestamps import stamp
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
 
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
     from alphaavatar.host.log.log_config import LogConfig
@@ -144,6 +147,8 @@ class HostService:
 
         # Lifecycle: the home's lock, when it started and from which build, and its stop request.
         self._lock: int | None = None
+        # An earlier layout's lock, held too: no Host of that layout runs beside this one.
+        self._earlier_lock: int | None = None
         self.started_at: float | None = None
         self.build: dict[str, Any] | None = None
         self._stop = asyncio.Event()
@@ -296,19 +301,21 @@ class HostService:
 
     """Lifecycle"""
 
-    def _lock_home(self) -> None:
-        """Take the home's lock, waiting a moment for a CLI probing it to let go."""
-        self.paths.run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        descriptor = os.open(
-            self.paths.run_dir / LOCK_FILE,
-            os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
-            0o600,
-        )
+    def _take(self, run_dir: Path, *, create: bool) -> int | None:
+        """The lock in ``run_dir``, held: waiting a moment for a CLI probing it to let go. One
+        not there and not to be made: None. Another Host holds it: ``HostRunning``."""
+        flags = os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | (os.O_CREAT if create else 0)
+        if create:
+            run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(run_dir / LOCK_FILE, flags, 0o600)
+        except FileNotFoundError:
+            return None
         deadline = time.monotonic() + 1.0
         while True:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
+                return descriptor
             except OSError as error:
                 if error.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
                     os.close(descriptor)
@@ -322,9 +329,23 @@ class HostService:
                     raise HostRunning(found) from None
 
                 time.sleep(0.05)
-        self._lock = descriptor
+
+    def _lock_home(self) -> None:
+        """Take the home's lock (``run/host``), then an earlier layout's (``run``), if its file
+        is there, held as long as this Host runs: a Host of that layout running from before an
+        upgrade stops this one before anything moves, and none starts beside it."""
+        self._lock = self._take(self.paths.host.run_dir, create=True)
+        try:
+            self._earlier_lock = self._take(self.paths.run_dir, create=False)
+        except BaseException:
+            if self._lock is not None:
+                os.close(self._lock)
+            self._lock = None
+            raise
         with contextlib.suppress(FileNotFoundError):
-            (self.paths.run_dir / RUN_FILE).unlink()  # An earlier Host's, killed: it names nothing
+            (
+                self.paths.host.run_dir / RUN_FILE
+            ).unlink()  # An earlier Host's, killed: it names nothing
 
     def _write_run_file(self) -> None:
         found = {
@@ -338,21 +359,32 @@ class HostService:
             "bound": self._bound,
             "executable": sys.executable,
         }
-        write_text_atomic(self.paths.run_dir / RUN_FILE, json.dumps(found, indent=2) + "\n")
+        write_text_atomic(self.paths.host.run_dir / RUN_FILE, json.dumps(found, indent=2) + "\n")
 
     async def prepare(self) -> None:
-        """Read the Host's identity, made on its first start: before it answers anyone."""
+        """Read the Host's identity, made on its first start: before it answers anyone. Never
+        made while an earlier one is still to move (``layout``): that would be another Host."""
         if self._documents is None:
-            identity = await asyncio.to_thread(load_identity, self.paths.settings_dir)
-            self._documents = Documents(identity, self.paths.settings_dir)
+            if left := layout.unmoved(self.paths):
+                raise ManagementError(
+                    "invalid_settings",
+                    f"The Host's {', '.join(left)} are still in {self.paths.settings_dir}: "
+                    "start the Host to move them",
+                )
+            settings_dir = self.paths.host.settings_dir
+            identity = await asyncio.to_thread(load_identity, settings_dir)
+            self._documents = Documents(identity, settings_dir)
 
     async def _start(self) -> None:
         await asyncio.to_thread(self._lock_home)
         try:
+            # An earlier layout's files moved first, under both locks: the same Host starts.
+            await asyncio.to_thread(layout.migrate, self.paths)
             self.started_at = time.time()
             self.build = await asyncio.to_thread(_build)
             if self.config.own_tls:
-                self._served = await asyncio.to_thread(tls.own_certificate, self.paths.settings_dir)
+                settings_dir = self.paths.host.settings_dir
+                self._served = await asyncio.to_thread(tls.own_certificate, settings_dir)
             await self.prepare()
             await self.devices.load()
             await self.listeners.start(ManagementAPI(self).application, self._served)
@@ -371,11 +403,14 @@ class HostService:
         # The run file first, so that it never names a socket already gone; the lock last.
         if self._lock is not None:
             with contextlib.suppress(OSError):
-                (self.paths.run_dir / RUN_FILE).unlink()
+                (self.paths.host.run_dir / RUN_FILE).unlink()
         await self.listeners.close()
         if self._lock is not None:
-            os.close(self._lock)  # The lock file stays: see client.lock_file.
+            os.close(self._lock)  # The lock files stay: see client.lock_file.
             self._lock = None
+        if self._earlier_lock is not None:
+            os.close(self._earlier_lock)
+            self._earlier_lock = None
 
     def _exit_code(self) -> int:
         """0, stopped; for a Host start began, start's code for how its Avatar ended."""

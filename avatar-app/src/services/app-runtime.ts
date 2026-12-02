@@ -1,6 +1,7 @@
 import { appActivity } from "../platform/activity";
 import { platformCrypto } from "../platform/crypto";
 import { platformTransport } from "../platform/http";
+import { deviceNetwork } from "../platform/network";
 import { randomId, randomKey, sha256Hex } from "../platform/random";
 import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
 import { AppRuntime, type AppPlatform } from "./runtime";
@@ -13,6 +14,7 @@ function platformResources(): AppPlatform {
     lock: storageLock("alphaavatar.hosts"),
     transport: platformTransport(),
     activity: appActivity(),
+    network: deviceNetwork(),
     newId: randomId,
     newKey: randomKey,
     sha256: sha256Hex,

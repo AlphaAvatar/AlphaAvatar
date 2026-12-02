@@ -1,13 +1,19 @@
 /**
  * The Hosts saved on this device: what the App remembers of each, and the credential it holds
- * for it. Records (name, address, the Host's identity, transport trust, the credential's
+ * for it. Records (name, routes and how each was trusted, the Host's identity, the credential's
  * stage) go to ordinary storage; the credential itself, with what its pairing request needs,
  * goes only to the secret store.
  *
- * A record is a Host identity (`host_id` and its identity key), reached at an address that can
- * change: the credential is bound to the identity, never to an address. It goes to a Host only
- * once that Host proved the identity on the connection it is sent over (services/hosts/
- * verify.ts); another identity key at an address is another Host, and never gets it.
+ * A record is a Host identity (`host_id` and its identity key), reached by routes that can
+ * change (log §46): the credential is bound to the identity, never to a route. It goes to a
+ * Host only once that Host proved the identity on the connection it is sent over (services/
+ * hosts/verify.ts); another identity key at an address is another Host, and never gets it.
+ *
+ * Routes are management URLs: those given on this device (entered, or the invitation route a
+ * pairing went over: `manual`), kept until changed here; and those the Host's latest verified
+ * document lists (`host`), dropped once a later one no longer lists them. Each has the trust of
+ * its own last connection: a key the Host's latest document no longer lists unpins it. Which
+ * route was taken first on each kind of network is kept too (`preferred`), to try it first.
  *
  * Every registry on the device, in every tab, shares what storage holds:
  *
@@ -39,8 +45,10 @@ import {
   type StorageFailure,
   type StorageOutcome,
 } from "../../platform/storage/types";
+import type { NetworkKind } from "../../platform/network";
 import { DeviceCredential, HostAddressError, normalizeHostAddress } from "../../protocol";
 import { scopeSchema, type Scope } from "../../protocol";
+import { routeKind, type PreferredNetwork } from "./routes";
 
 const RECORDS = "alphaavatar.hosts";
 const CREDENTIAL = "alphaavatar.credential.";
@@ -48,6 +56,7 @@ const CREDENTIAL = "alphaavatar.credential.";
 const EARLIER = ["alphaavatar.token.", "alphaavatar.pairing."];
 const NAME_LIMIT = 64;
 const FORGOTTEN_LIMIT = 200;
+const ROUTE_LIMIT = 8;
 
 const timestamp = z.string().min(1);
 const stageSchema = z.enum(["unsent", "sent", "approved", "confirmed", "leaving"]);
@@ -83,19 +92,33 @@ const credentialSchema = z.object({
   expiresAt: z.number().nullable(),
   storedAt: timestamp,
 });
+const routeSchema = z.object({
+  /** A management URL, as `normalizeHostAddress` gives it. */
+  address: z.string().min(1),
+  /** `manual`: given on this device, kept until changed here. `host`: the Host's latest
+   * verified document lists it; dropped once a later one does not. */
+  source: z.enum(["manual", "host"]),
+  /** How a connection over it was trusted when it last proved the identity; null before, and
+   * once the key it was held to is no longer one the Host's latest document lists. */
+  trust: transportTrustSchema.nullable(),
+});
+const networkSchema = z.enum(["wifi", "wired", "cellular", "unknown"]);
 const recordSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  address: z.string(),
+  /** Those given here first. */
+  routes: z.array(routeSchema).min(1).max(ROUTE_LIMIT),
+  /** The route taken on each kind of network, last time: tried first there. */
+  preferred: z.partialRecord(networkSchema, z.string()),
   addedAt: timestamp,
   updatedAt: timestamp,
   identity: identitySchema.nullable(),
-  transport: transportTrustSchema.nullable(),
   credential: credentialSchema.nullable(),
 });
 type HostRecord = z.infer<typeof recordSchema>;
+type Route = z.infer<typeof routeSchema>;
 const recordsSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   /** Changed by every write, so that a write whose result storage could not tell can be read
    * back; empty before the first. */
   revision: z.string(),
@@ -105,7 +128,27 @@ const recordsSchema = z.object({
   forgotten: z.array(z.string()),
 });
 type Records = z.infer<typeof recordsSchema>;
-const EMPTY: Records = { version: 2, revision: "", hosts: [], selected: null, forgotten: [] };
+const EMPTY: Records = { version: 3, revision: "", hosts: [], selected: null, forgotten: [] };
+
+// The list as the build before routes kept it (version 2: one address per Host, and how it was
+// trusted): read as that address, a route given here, so that no pairing is lost.
+const earlierSchema = recordsSchema.extend({
+  version: z.literal(2),
+  hosts: z.array(
+    recordSchema
+      .omit({ routes: true, preferred: true })
+      .extend({ address: z.string().min(1), transport: transportTrustSchema.nullable() }),
+  ),
+});
+
+function upgraded(earlier: z.infer<typeof earlierSchema>): Records {
+  const hosts = earlier.hosts.map(({ address, transport, ...host }) => ({
+    ...host,
+    routes: [{ address, source: "manual" as const, trust: transport }],
+    preferred: {},
+  }));
+  return { ...earlier, version: 3, hosts };
+}
 
 // The secret: the credential, and what its pairing request is made of, with whom it is for.
 const credentialSecretSchema = z.object({
@@ -129,6 +172,7 @@ const NOTHING: Held = { credential: null };
 
 export type TransportTrust = z.infer<typeof transportTrustSchema>;
 export type CredentialStage = z.infer<typeof stageSchema>;
+export type HostRoute = Readonly<Route>;
 
 /** - `unconfirmed`: no Host identity was checked for it. - `confirmed`: one was, and it is
  * this record's: every connection is checked by it again. */
@@ -146,7 +190,12 @@ export type CredentialState = "none" | "pairing" | "held" | "unknown";
 export interface HostEntry {
   readonly id: string;
   readonly name: string;
+  /** The address shown for it: its first route given here, else its first. */
   readonly address: string;
+  /** Every route to it, those given here first. */
+  readonly routes: readonly HostRoute[];
+  /** The route taken on each kind of network, last time: tried first there. */
+  readonly preferred: Readonly<Partial<Record<PreferredNetwork, string>>>;
   readonly addedAt: string;
   readonly updatedAt: string;
   readonly identity: {
@@ -157,7 +206,6 @@ export interface HostEntry {
     readonly sequence: number;
     readonly confirmedAt: string | null;
   };
-  readonly transport: TransportTrust | null;
   readonly credential: {
     readonly state: CredentialState;
     readonly stage: CredentialStage | null;
@@ -183,12 +231,12 @@ export interface RegistrySnapshot {
  * - `not_ready`: the list has not been loaded.
  * - `closed`: the list was closed (the App's runtime ended): no operation is admitted.
  * - `not_found`, `forgotten`: no such Host here; `forgotten` when this device forgot it.
- * - `exists`: another saved Host has that address.
+ * - `exists`: another saved Host has that address as a route given here.
  * - `invalid`: a name, address, identity or trust that cannot be used.
  * - `identity_changed`: another identity than the record's: another Host, never given its
  *   credential.
  * - `replayed`: a document older than one already seen from this Host.
- * - `target_changed`: the record was pointed at another address since the check began.
+ * - `target_changed`: the record no longer has the route the check went over.
  * - `paired`: the Host already has a credential here, confirmed or past approval: a new
  *   pairing would lose track of a device the Host authorized.
  * - `superseded`: the credential is no longer the one an operation was for.
@@ -237,10 +285,13 @@ export interface HostRegistryOptions {
   readonly lock: StorageLock;
 }
 
-/** The Host identity one check verified at one address, and how that connection was trusted. */
+/** The Host identity one check verified over one route, and how that connection was trusted. */
 export interface ConfirmedIdentity {
-  /** The address the check went to. */
+  /** The route the check went over. */
   readonly address: string;
+  /** Whether that route was given on this device (entered, or an invitation's): one new to the
+   * record is kept as given here; else as the Host's. */
+  readonly manual: boolean;
   /**
    * The saved record the check was made for (the one at `address`, or of this identity, when
    * it began); null when none was. A check made for a record is that record's or nothing's: it
@@ -255,6 +306,10 @@ export interface ConfirmedIdentity {
     readonly sequence: number;
   };
   readonly trust: { readonly kind: TransportTrust["kind"]; readonly pins: readonly string[] };
+  /** What the verified document lists: the Host's routes, and the TLS keys it vouches for. */
+  readonly listed: { readonly routes: readonly string[]; readonly tlsSpki: readonly string[] };
+  /** The network the route was taken on: the one tried first there from now on. */
+  readonly network?: NetworkKind | null;
   /** The name of a record made for it, when none is found. */
   readonly name?: string;
 }
@@ -332,13 +387,25 @@ function credentialState(record: HostRecord, presence: Presence): CredentialStat
   return record.credential.stage === "confirmed" ? "held" : "pairing";
 }
 
+/** Whether `host` has `address` as a route given on this device. */
+function given(host: HostRecord, address: string): boolean {
+  return host.routes.some((route) => route.source === "manual" && route.address === address);
+}
+
+/** Routes given here first, at most `ROUTE_LIMIT`. */
+function ordered(routes: readonly Route[]): Route[] {
+  return [...routes.filter((route) => route.source === "manual"), ...routes.filter((route) => route.source === "host")].slice(0, ROUTE_LIMIT);
+}
+
 function entry(record: HostRecord, held: Held): HostEntry {
   const state = credentialState(record, held.credential);
   const credential = state === "none" ? null : record.credential;
   return {
     id: record.id,
     name: record.name,
-    address: record.address,
+    address: (record.routes.find((route) => route.source === "manual") ?? record.routes[0]!).address,
+    routes: record.routes,
+    preferred: record.preferred,
     addedAt: record.addedAt,
     updatedAt: record.updatedAt,
     identity: {
@@ -349,7 +416,6 @@ function entry(record: HostRecord, held: Held): HostEntry {
       sequence: record.identity?.sequence ?? 0,
       confirmedAt: record.identity?.confirmedAt ?? null,
     },
-    transport: record.transport,
     credential: {
       state,
       stage: credential?.stage ?? null,
@@ -384,8 +450,6 @@ function checkAddress(address: string): string {
 function replace(data: Records, record: HostRecord): Records {
   return { ...data, hosts: data.hosts.map((host) => (host.id === record.id ? record : host)) };
 }
-
-const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
 
 export class HostRegistry {
   readonly #records: KeyValueStore;
@@ -496,6 +560,8 @@ export class HostRegistry {
     // longer of use: its Hosts dropped every such device. It reads as none; the load removes
     // its secrets, and the next write replaces it.
     if (typeof parsed === "object" && parsed !== null && (parsed as { version?: unknown }).version === 1) return EMPTY;
+    const earlier = earlierSchema.safeParse(parsed);
+    if (earlier.success) return upgraded(earlier.data);
     const checked = recordsSchema.safeParse(parsed);
     if (!checked.success) {
       throw new StorageError("corrupt", "The saved Host list is not in a known form");
@@ -709,14 +775,15 @@ export class HostRegistry {
   }
 
   /**
-   * The ID of the Host saved at `address` as storage holds it now, read under the storage lock
-   * (another tab's changes included, unlike `snapshot()`); null when none is. Fails as any read
-   * does: a failure is never "none".
+   * The ID of the Host saved with `address` as a route given here, as storage holds it now,
+   * read under the storage lock (another tab's changes included, unlike `snapshot()`); null when
+   * none is. A route only a Host's document lists names no Host: the identity that answers
+   * there says which. Fails as any read does: a failure is never "none".
    */
   recordAt(address: string): Promise<string | null> {
     return this.#run(async (data) => {
       const checked = checkAddress(address);
-      return data.hosts.find((host) => host.address === checked)?.id ?? null;
+      return data.hosts.find((host) => given(host, checked))?.id ?? null;
     });
   }
 
@@ -725,12 +792,12 @@ export class HostRegistry {
     return this.#run(async (data) => data.hosts.find((host) => host.identity?.hostId === hostId)?.id ?? null);
   }
 
-  /** Save a new Host by its name and management address. */
+  /** Save a new Host by its name and management address (a route given here). */
   add(input: { readonly name: string; readonly address: string }): Promise<HostEntry> {
     return this.#run(async (data) => {
       const name = checkName(input.name);
       const address = checkAddress(input.address);
-      if (data.hosts.some((host) => host.address === address)) {
+      if (data.hosts.some((host) => given(host, address))) {
         throw new HostRegistryError("exists", "A saved Host already has this address");
       }
 
@@ -738,11 +805,11 @@ export class HostRegistry {
       const record: HostRecord = {
         id: this.#newId(),
         name,
-        address,
+        routes: [{ address, source: "manual", trust: null }],
+        preferred: {},
         addedAt: now,
         updatedAt: now,
         identity: null,
-        transport: null,
         credential: null,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
@@ -759,21 +826,47 @@ export class HostRegistry {
   }
 
   /**
-   * Point a saved Host at another address. Its identity and credential stay its own: they are
-   * the Host's, not the address's, and the credential goes there only once the Host there
-   * proves that identity. Transport trust belongs to a connection and is set again.
+   * Give a saved Host another route here (one its document lists is kept as given here from
+   * now on). Its identity and credential stay its own: they are the Host's, not a route's, and
+   * the credential goes over the route only once the Host there proves that identity, on that
+   * connection; its trust is that connection's, set when it does.
    */
-  changeAddress(id: string, address: string): Promise<HostEntry> {
+  addRoute(id: string, address: string): Promise<HostEntry> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
-      const changed = checkAddress(address);
-      if (changed === record.address) return this.#entry(record);
-      if (data.hosts.some((host) => host.id !== id && host.address === changed)) {
+      const added = checkAddress(address);
+      if (data.hosts.some((host) => host.id !== id && given(host, added))) {
         throw new HostRegistryError("exists", "A saved Host already has this address");
       }
+      const known = record.routes.find((route) => route.address === added);
+      if (known?.source === "manual") return this.#entry(record);
+      if (known === undefined && record.routes.length >= ROUTE_LIMIT) {
+        throw new HostRegistryError("invalid", `A Host has at most ${ROUTE_LIMIT} routes`);
+      }
 
-      const next = { ...record, address: changed, transport: null, updatedAt: this.#stamp() };
-      await this.#commit(data, replace(data, next), "Changing the Host's address");
+      const routes =
+        known === undefined
+          ? [...record.routes, { address: added, source: "manual" as const, trust: null }]
+          : record.routes.map((route) => (route.address === added ? { ...route, source: "manual" as const } : route));
+      const next = { ...record, routes: ordered(routes), updatedAt: this.#stamp() };
+      await this.#commit(data, replace(data, next), "Adding a route to the Host");
+      return this.#entry(next);
+    });
+  }
+
+  /** Remove a route of a saved Host: never its last (`invalid`). One its document lists comes
+   * back with the next document that still lists it. */
+  removeRoute(id: string, address: string): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      const removed = checkAddress(address);
+      if (!record.routes.some((route) => route.address === removed)) return this.#entry(record);
+      if (record.routes.length === 1) throw new HostRegistryError("invalid", "A saved Host keeps one route at least");
+
+      const preferred = Object.fromEntries(Object.entries(record.preferred).filter(([, route]) => route !== removed));
+      const routes = record.routes.filter((route) => route.address !== removed);
+      const next = { ...record, routes, preferred, updatedAt: this.#stamp() };
+      await this.#commit(data, replace(data, next), "Removing a route of the Host");
       return this.#entry(next);
     });
   }
@@ -850,34 +943,39 @@ export class HostRegistry {
   /**
    * The record a verified identity goes on, as it would be with it, from what storage holds now;
    * not written. A check made for a record goes on that record only while storage still holds it
-   * at that address (forgotten since: `forgotten`; pointed elsewhere: `target_changed`); one made
-   * for none goes on the record of that identity, wherever it was reached, or the one saved at
-   * that address without an identity, or a new one. Another identity key than a record's is
-   * another Host (`identity_changed`); an older document than one seen, a replay (`replayed`).
+   * with the route checked over (forgotten since: `forgotten`; the route gone: `target_changed`);
+   * one made for none goes on the record of that identity, wherever it was reached, or the one
+   * with that route given here and no identity, or a new one. Another identity key than a
+   * record's is another Host (`identity_changed`); an older document than one seen, a replay
+   * (`replayed`).
+   *
+   * With it go: the trust of the route checked over; the routes and keys the document lists, as
+   * the Host's (a route of its it no longer lists dropped, a key it no longer lists unpinned
+   * from every route); and the route, as the one to try first on the network it was taken on.
    */
   #placed(data: Records, target: ConfirmedIdentity): { readonly record: HostRecord; readonly known: boolean; readonly changed: boolean } {
     const address = checkAddress(target.address);
-    const { identity, trust } = target;
+    const { identity, trust, listed } = target;
     if (identity.hostId.length === 0 || identity.identityKey.length === 0) {
       throw new HostRegistryError("invalid", "A Host identity is not empty");
     }
     if ((trust.kind === "pinned") !== trust.pins.length > 0) {
       throw new HostRegistryError("invalid", "A pinned server, and only one, has keys");
     }
-    if ((trust.kind === "loopback") !== LOOPBACK.test(address)) {
+    if ((trust.kind === "loopback") !== (address.startsWith("http://") && routeKind(address) === "local")) {
       throw new HostRegistryError("invalid", "Plain HTTP is trusted on a loopback address only, and only it");
     }
 
     let saved: HostRecord | undefined;
     if (target.record !== null) {
       saved = this.#find(data, target.record);
-      if (saved.address !== address) {
-        throw new HostRegistryError("target_changed", "The saved Host was pointed at another address since it was checked");
+      if (!saved.routes.some((route) => route.address === address)) {
+        throw new HostRegistryError("target_changed", "The saved Host no longer has the route it was checked over");
       }
     } else {
       saved = data.hosts.find((host) => host.identity?.hostId === identity.hostId);
       if (saved === undefined) {
-        const there = data.hosts.find((host) => host.address === address);
+        const there = data.hosts.find((host) => given(host, address));
         if (there?.identity != null) {
           throw new HostRegistryError("identity_changed", "Another Host is saved at this address");
         }
@@ -890,7 +988,7 @@ export class HostRegistry {
     if (saved?.identity != null && identity.sequence < saved.identity.sequence) {
       throw new HostRegistryError("replayed", "The Host's document is older than one already seen");
     }
-    if (saved !== undefined && saved.address !== address && data.hosts.some((host) => host.id !== saved.id && host.address === address)) {
+    if (target.manual && data.hosts.some((host) => host.id !== saved?.id && given(host, address))) {
       throw new HostRegistryError("exists", "A saved Host already has this address");
     }
 
@@ -898,36 +996,75 @@ export class HostRegistry {
     const base: HostRecord = saved ?? {
       id: this.#newId(),
       name: checkName(target.name ?? address),
-      address,
+      routes: [],
+      preferred: {},
       addedAt: now,
       updatedAt: now,
       identity: null,
-      transport: null,
       credential: null,
     };
-    const unchanged =
-      saved !== undefined &&
-      saved.address === address &&
-      saved.identity?.sequence === identity.sequence &&
-      saved.identity.fingerprint === identity.fingerprint &&
-      saved.transport?.kind === trust.kind &&
-      JSON.stringify(saved.transport.pins) === JSON.stringify([...trust.pins]);
-    const record: HostRecord = unchanged
-      ? base
-      : {
-          ...base,
-          address,
-          identity: { ...identity, confirmedAt: now },
-          transport: { kind: trust.kind, pins: [...trust.pins], confirmedAt: now },
-          updatedAt: now,
-        };
-    return { record, known: saved !== undefined, changed: !unchanged };
+
+    // The keys the document vouches for: a route held to another is held to none any more.
+    const keys = new Set(listed.tlsSpki);
+    const vouched = (found: TransportTrust | null): TransportTrust | null => {
+      if (found?.kind !== "pinned") return found;
+      if (!keys.has(found.pins[0]!)) return null;
+      const pins = found.pins.filter((pin) => keys.has(pin));
+      return pins.length === found.pins.length ? found : { ...found, pins };
+    };
+    // The Host's routes, as the document lists them; those given here stay.
+    const hosts: string[] = [];
+    for (const route of listed.routes) {
+      try {
+        hosts.push(checkAddress(route));
+      } catch {
+        // Not one this App can reach: not kept.
+      }
+    }
+    let routes: Route[] = base.routes
+      .filter((route) => route.source === "manual" || hosts.includes(route.address))
+      .map((route) => ({ ...route, trust: vouched(route.trust) }));
+    for (const route of hosts) {
+      if (!routes.some((known) => known.address === route)) routes.push({ address: route, source: "host", trust: null });
+    }
+
+    // The route checked over, trusted as it was just now: given here, kept as such.
+    const found = { kind: trust.kind, pins: [...trust.pins] };
+    const at = routes.findIndex((route) => route.address === address);
+    const before = at < 0 ? null : routes[at]!;
+    const same = before?.trust?.kind === found.kind && JSON.stringify(before.trust.pins) === JSON.stringify(found.pins);
+    const reached: Route = {
+      address,
+      source: target.manual || before?.source === "manual" ? "manual" : "host",
+      trust: same ? before!.trust : { ...found, confirmedAt: now },
+    };
+    if (before !== null) routes[at] = reached;
+    else if (target.manual || routes.length === 0) routes.push(reached);
+    routes = ordered(routes);
+
+    const preferred: HostRecord["preferred"] = Object.fromEntries(
+      Object.entries(base.preferred).filter(([, route]) => routes.some((known) => known.address === route)),
+    );
+    const network = target.network ?? null;
+    if (network !== null && network !== "none" && routes.some((route) => route.address === address)) {
+      preferred[network] = address;
+    }
+    const sameIdentity =
+      saved?.identity != null && saved.identity.sequence === identity.sequence && saved.identity.fingerprint === identity.fingerprint;
+    const confirmed = sameIdentity ? saved!.identity : { ...identity, confirmedAt: now };
+
+    const changed =
+      saved === undefined ||
+      !sameIdentity ||
+      JSON.stringify([routes, preferred]) !== JSON.stringify([base.routes, base.preferred]);
+    const record: HostRecord = changed ? { ...base, routes, preferred, identity: confirmed, updatedAt: now } : base;
+    return { record, known: saved !== undefined, changed };
   }
 
   /**
-   * Record a Host identity verified at an address and how that connection was trusted, under
+   * Record a Host identity verified over a route and how that connection was trusted, under
    * the storage lock, in one write (none when nothing changed): see `#placed`. Its credential,
-   * the identity's, stays with it whatever the address.
+   * the identity's, stays with it whatever the route.
    */
   confirmIdentity(target: ConfirmedIdentity): Promise<HostEntry> {
     return this.#run(async (data) => {

@@ -93,8 +93,8 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
     // Each new one goes to the pairing service, which begins it, or queues it while the pairing
     // under way is sending or waiting.
     handled.current = invitation;
-    const { url, code, identityKey, spki, expiresAt } = given.read;
-    void actions.begin({ address: url, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
+    const { url, routes, code, identityKey, spki, expiresAt } = given.read;
+    void actions.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
   }, [actions, deviceName, given, invitation]);
 
   // The countdown while waiting.
@@ -184,7 +184,17 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
       }
       return (
         <Screen>
-          <Heading eyebrow="Connection" title={`Cannot reach ${host}`} lead={step.reason === "timeout" ? "No answer came in time." : "Nothing answered at this address."} />
+          <Heading
+            eyebrow="Connection"
+            title={`Cannot reach ${host}`}
+            lead={
+              step.reason === "offline"
+                ? "This device has no network connection. Nothing was sent."
+                : step.reason === "timeout"
+                  ? "No answer came in time over any of its addresses."
+                  : "Nothing answered at its addresses."
+            }
+          />
           <Fact
             label="Address not reachable"
             value={web ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content)" : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar"}

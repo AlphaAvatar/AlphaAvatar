@@ -20,13 +20,20 @@ import {
   type TransportFailure,
 } from "../../src/platform/http";
 import { Exchanges } from "../../src/platform/http/types";
+import type { DeviceNetwork, NetworkKind, NetworkState } from "../../src/platform/network";
 import type { SecretPersistence } from "../../src/platform/storage/types";
 import { APP_VERSIONS, DeviceCredential, PROTOCOL_HEADER, VERSION_HEADER, type AvatarView, type ConfigList, type Scope } from "../../src/protocol";
 import type { HostEntry, HostRegistry } from "../../src/services/hosts/host-registry";
-import type { FakeClock } from "./clock";
+import { tracked, type FakeClock } from "./clock";
 
-/** The platform's cryptography as tests run it: Node's WebCrypto. */
-export const testCrypto: PlatformCrypto = webCrypto(webcrypto.subtle as unknown as SubtleCrypto);
+const nodeCrypto = webCrypto(webcrypto.subtle as unknown as SubtleCrypto);
+
+/** The platform's cryptography as tests run it: Node's WebCrypto, each operation one `settle`
+ * waits for. */
+export const testCrypto: PlatformCrypto = {
+  sha256: (data) => tracked(nodeCrypto.sha256(data)),
+  verify: (spki, signature, data) => tracked(nodeCrypto.verify(spki, signature, data)),
+};
 
 export function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -143,6 +150,9 @@ export class FakeHost {
   /** The keys of its proxy's certificates, which its identity signs as its own
    * (`management.proxy_certificate`): the default proxy's. */
   proxyKeys: string[] = ["p".repeat(43)];
+  /** Set: every TLS key its identity signs as its own, whatever route it is reached by (its own
+   * listener's and a proxy's, for a Host with routes of both). */
+  vouches: string[] | null = null;
   /** Set: the key its challenges sign whatever is claimed, as a challenge answered for another
    * connection would be. */
   signsKey: string | null = null;
@@ -283,6 +293,7 @@ export class FakeHost {
   /** The TLS keys its identity signs as its own: its listener's certificate's when it serves
    * its own (no proxy before it then), else its proxy's. */
   #tlsKeys(origin: string): string[] {
+    if (this.vouches !== null) return [...this.vouches];
     if (origin.startsWith("https:") && this.certificate.own) return [this.certificate.key];
     return [...this.proxyKeys];
   }
@@ -405,8 +416,22 @@ export class FakeNetwork implements OwnedTransport {
   readonly #holds = new Map<string, Promise<void>[]>();
   readonly #delays = new Map<string, Promise<void>[]>();
   readonly #faults = new Map<string, (Fault | null)[]>();
+  /** Origins that take every request and never answer (a LAN address nothing routes to, a
+   * firewall dropping it): each ends at its timeout, or when aborted. */
+  readonly silent = new Set<string>();
+  /** The certificate each origin presents, where not its Host's own (a route through a proxy). */
+  readonly certificates = new Map<string, FakeCertificate>();
 
   constructor(private readonly clock: FakeClock) {}
+
+  #certificate(origin: string): FakeCertificate | null {
+    return this.certificates.get(origin) ?? this.hosts.get(origin)?.certificate ?? null;
+  }
+
+  /** The requests sent to `origin`. */
+  at(origin: string): Received[] {
+    return this.received.filter((request) => request.origin === origin);
+  }
 
   /** The requests that carried a credential, to `origin` if given. */
   authenticated(origin?: string): Received[] {
@@ -422,8 +447,8 @@ export class FakeNetwork implements OwnedTransport {
     return this.received.filter((request) => request.path === path).length;
   }
 
-  /** The next request to `path` (or to a path it is a prefix of, given as `/api/x/*`) waits
-   * until the returned function is called. */
+  /** The next request to `path` (or to a path it is a prefix of, given as `/api/x/*`; or,
+   * given with its origin, to that origin only) waits until the returned function is called. */
   hold(path: string): () => void {
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
@@ -440,8 +465,8 @@ export class FakeNetwork implements OwnedTransport {
     return release;
   }
 
-  /** After `skip` requests to `path` (or under a `/api/x/*` prefix) that pass, the next
-   * `times` fail so. */
+  /** After `skip` requests to `path` (or under a `/api/x/*` prefix; or, given with its origin,
+   * such as `https://host:8443/hello`, to that origin only) that pass, the next `times` fail so. */
   fail(path: string, fault: Fault, times = 1, skip = 0): void {
     const planned = [...Array<null>(skip).fill(null), ...Array<Fault>(times).fill(fault)];
     this.#faults.set(path, [...(this.#faults.get(path) ?? []), ...planned]);
@@ -449,7 +474,7 @@ export class FakeNetwork implements OwnedTransport {
 
   #answer(origin: string, path: string, credential: string | null, request: HttpRequest): HttpResponse {
     const pin = request.pin ?? null;
-    const fault = planned(this.#faults, path) ?? undefined;
+    const fault = planned(this.#faults, `${origin}${path}`) ?? planned(this.#faults, path) ?? undefined;
     if (typeof fault === "string") throw new TransportError(fault, `Synthetic ${fault}`);
     if (fault !== undefined && "code" in fault) return envelope(fault.status, fault.code);
     if (fault !== undefined) return { status: fault.status, text: JSON.stringify(fault.body), tls: null };
@@ -457,7 +482,7 @@ export class FakeNetwork implements OwnedTransport {
     const host = this.hosts.get(origin);
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
     const tls = this.#trust(origin, pin);
-    const spki = tls === null || !this.seesKeys ? null : host.certificate.key;
+    const spki = tls === null || !this.seesKeys ? null : this.#certificate(origin)!.key;
     const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body), tls, spki });
     const refused = (status: number, code: string): HttpResponse => ({ ...envelope(status, code), tls, spki });
     if (path === "/hello") {
@@ -524,9 +549,9 @@ export class FakeNetwork implements OwnedTransport {
    * Throws `untrusted` otherwise. Null for plain HTTP.
    */
   #trust(origin: string, pin: string | null): "system" | "pinned" | null {
-    const host = this.hosts.get(origin);
-    if (!origin.startsWith("https:") || host === undefined) return null;
-    const { key, trusted } = host.certificate;
+    const certificate = this.#certificate(origin);
+    if (!origin.startsWith("https:") || certificate === null) return null;
+    const { key, trusted } = certificate;
     if (!this.seesKeys) {
       // A browser: its own trust only, no pin; a certificate it does not trust is a failed
       // request, saying nothing of the key.
@@ -566,8 +591,9 @@ export class FakeNetwork implements OwnedTransport {
     }
 
     this.inFlight += 1;
-    const held = planned(this.#holds, url.pathname);
-    const delayed = planned(this.#delays, url.pathname);
+    const at = `${url.origin}${url.pathname}`;
+    const held = this.silent.has(url.origin) ? new Promise<void>(() => undefined) : (planned(this.#holds, at) ?? planned(this.#holds, url.pathname));
+    const delayed = planned(this.#delays, at) ?? planned(this.#delays, url.pathname);
     try {
       return await new Promise<HttpResponse>((resolve, reject) => {
         let done = false;
@@ -620,8 +646,11 @@ export class FakeNetwork implements OwnedTransport {
     const host = this.hosts.get(request.origin);
     this.received.push({ method: "GET", origin: request.origin, path: request.path, credential: null, body: null, observed: true, pin: null });
     if (request.signal?.aborted) throw new TransportError("aborted", "Canceled before it was sent");
+    if (this.silent.has(request.origin)) {
+      await new Promise<never>((_, reject) => request.signal?.addEventListener("abort", () => reject(new TransportError("aborted", "Canceled")), { once: true }));
+    }
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
-    const spki = request.origin.startsWith("https:") ? host.certificate.key : null;
+    const spki = request.origin.startsWith("https:") ? this.#certificate(request.origin)!.key : null;
     const answer = this.#answer(request.origin, request.path, null, {
       method: "GET",
       url: `${request.origin}${request.path}`,
@@ -648,6 +677,32 @@ export class FakeNetwork implements OwnedTransport {
     } finally {
       forget();
     }
+  }
+}
+
+/** The device's network, as the test says: each `change` is one, of the kind given. */
+export class FakeDeviceNetwork implements DeviceNetwork {
+  #state: NetworkState;
+  readonly #listeners = new Set<(state: NetworkState) => void>();
+
+  constructor(kind: NetworkKind = "wifi") {
+    this.#state = { kind, epoch: 0 };
+  }
+
+  current = (): NetworkState => this.#state;
+
+  subscribe = (listener: (state: NetworkState) => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  change(kind: NetworkKind): void {
+    this.#state = { kind, epoch: this.#state.epoch + 1 };
+    [...this.#listeners].forEach((listener) => listener(this.#state));
+  }
+
+  get listeners(): number {
+    return this.#listeners.size;
   }
 }
 
@@ -695,9 +750,11 @@ export async function savePaired(
   const entry = await registry.beginPairing(
     {
       address: url,
+      manual: true,
       record: null,
       name: `Host at ${url}`,
       identity: { hostId, identityKey, fingerprint, sequence: host.sequence },
+      listed: { routes: host.routes ?? [url], tlsSpki: host.vouches ?? (own ? [host.certificate.key] : host.proxyKeys) },
       trust: { kind, pins: kind === "pinned" ? [host.certificate.key] : [] },
     },
     {

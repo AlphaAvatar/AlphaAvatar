@@ -55,6 +55,9 @@ export class FakeNativeModule implements NativeTransportModule {
   /** Sessions invalidated, by owner: what closing or reclaiming released. */
   readonly invalidated: { owner: string; sessions: number; why: "closed" | "reclaimed" }[] = [];
   readonly closes: string[] = [];
+  /** The network path's kind, as the module reports it, and who listens for its changes. */
+  kind = "wifi";
+  readonly #networkListeners = new Set<(change: { readonly kind: string }) => void>();
 
   #end(id: string, owner: Owner, why: "closed" | "reclaimed"): void {
     owner.running.forEach((exchange) => exchange.resolve(ended("Canceled")));
@@ -113,6 +116,26 @@ export class FakeNativeModule implements NativeTransportModule {
     if (owner.cancelledEarly.delete(id)) return Promise.resolve(ended("Canceled before it was sent"));
     // Its own ephemeral session: none of the owner's is made or used.
     return new Promise((resolve) => owner.running.set(id, { request, resolve }));
+  }
+
+  networkKind(): string {
+    return this.kind;
+  }
+
+  addListener(_event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void } {
+    this.#networkListeners.add(listener);
+    return { remove: () => this.#networkListeners.delete(listener) };
+  }
+
+  /** The path changes to `kind`, as `NWPathMonitor` reports it. */
+  pathChanged(kind: string): void {
+    this.kind = kind;
+    this.#networkListeners.forEach((listener) => listener({ kind }));
+  }
+
+  /** Listeners of its network changes. */
+  get networkListeners(): number {
+    return this.#networkListeners.size;
   }
 
   async verifyP256(spki: string, signature: string, data: string): Promise<boolean> {

@@ -13,6 +13,7 @@ const INVITATION =
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}&spki=${PIN}`;
 const TARGET: PairingTarget = {
   address: "https://192.168.1.20:8091",
+  routes: ["https://192.168.1.20:8091"],
   code: "ABCD-EFGH",
   expected: { identityKey: KEY, spki: PIN, expiresAt: Date.parse("2026-12-01T00:10:00Z") },
   deviceName: "Phone",
@@ -53,6 +54,7 @@ describe("the pairing screens", () => {
     const given = await show({ step: "idle" }, actions(), { invitation: INVITATION });
     expect(given.begin).toHaveBeenCalledWith({
       address: "https://192.168.1.20:8091",
+      routes: ["https://192.168.1.20:8091"],
       code: "ABCD-EFGH",
       expected: { expiresAt: Date.parse("2026-12-01T00:10:00Z"), identityKey: KEY, spki: PIN },
       deviceName: "Phone",

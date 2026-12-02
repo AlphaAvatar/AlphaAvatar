@@ -16,7 +16,7 @@ credential it made and holds, never the credential, until revoked. A device is a
 pairing (``components/pairing``), confirms it holds its credential, and can revoke itself;
 authentication finds a credential's device here.
 
-The store is ``settings/management.json``, ``{"version": 2, "devices": [...]}``. One from an
+The store is ``settings/host/management.json``, ``{"version": 2, "devices": [...]}``. One from an
 earlier development build (devices with tokens the Host gave) is not this format: its devices
 are dropped, as revoked, and the file written again, so no earlier hash stays behind.
 """
@@ -69,7 +69,7 @@ class Devices:
 
     def __init__(self, paths: ApplicationPaths) -> None:
         # Where they are kept.
-        self._path = paths.settings_dir / STORE
+        self._path = paths.host.settings_dir / STORE
 
         # The devices, by ID and by credential hash.
         self._devices: dict[str, Device] = {}

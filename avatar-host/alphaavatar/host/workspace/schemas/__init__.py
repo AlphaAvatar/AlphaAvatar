@@ -11,6 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .paths import ApplicationPaths, CachePaths, ConfigPaths
+from .paths import ApplicationPaths, CachePaths, ConfigPaths, HostPaths
 
-__all__ = ["ApplicationPaths", "CachePaths", "ConfigPaths"]
+__all__ = ["ApplicationPaths", "CachePaths", "ConfigPaths", "HostPaths"]

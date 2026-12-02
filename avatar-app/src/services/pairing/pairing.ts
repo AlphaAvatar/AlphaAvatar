@@ -3,12 +3,14 @@
  * ask for access with a credential this device made, wait for the Host's user to approve,
  * confirm, and hand the Host to connection supervision.
  *
- * 1. Checking, with nothing secret sent: the Host's version (`GET /hello`: this App's, or
- *    nothing more), then its identity (`GET /api/host/identity`): a document signed by the key
- *    the invitation names (or, entered by hand, its own key, whose fingerprint the user then
- *    compares), valid, no older than one seen, listing the TLS key the connection presents. A
- *    self-signed certificate is first observed (native): trusted only when the signed document
- *    lists its key.
+ * 1. Checking, with nothing secret sent, over each route the invitation lists (or the one
+ *    entered), probed as supervision probes them (services/hosts/routes.ts), the first that
+ *    proves the identity taken: the Host's version (`GET /hello`: this App's, or nothing more),
+ *    then its identity (`GET /api/host/identity`): a document signed by the key the invitation
+ *    names (or, entered by hand, its own key, whose fingerprint the user then compares), valid,
+ *    no older than one seen, listing the TLS key the connection presents. A self-signed
+ *    certificate is first observed (native): trusted only when the signed document lists its
+ *    key.
  * 2. Confirming: the user sees the address, how its transport is trusted, the Host's identity
  *    fingerprint and the access asked for.
  * 3. Requesting: a request ID and a credential, made here and kept (with the code, name and
@@ -27,6 +29,15 @@
  * polled, confirmed, or left. Nothing is ever handed to this device by the Host, so nothing can
  * be lost between an answer and its saving.
  *
+ * Routes (log §46). Before each step the saved Host's routes are probed again (`#reach`), and
+ * the step's requests go over the route taken. A change (the request, a confirmation, leaving)
+ * goes once, over that route: whatever became of it, it is never sent again over another by
+ * itself. An answer lost leaves it kept, as far as it went, for the user to go on with: the
+ * same request ID again, which the Host finds as the same request (or, after a Host restart,
+ * the credential confirming it), never a second one. A change of the device's network ends a
+ * check or a poll under way, which begins again over the new network; a step sending a change
+ * runs its course.
+ *
  * One pairing at a time, its own generation: whatever is started for it (requests, a timer)
  * ends with it, and what an ended one still receives is dropped. Leaving the screen stops
  * nothing on the Host and keeps what a later run needs.
@@ -35,8 +46,9 @@ import type { AppActivity } from "../../platform/activity";
 import { systemClock, type Clock } from "../../platform/clock";
 import type { PlatformCrypto } from "../../platform/crypto";
 import type { HttpTransport } from "../../platform/http";
+import { unchangingNetwork, type DeviceNetwork, type NetworkKind } from "../../platform/network";
 import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../platform/storage/types";
-import { DeviceCredential, HostError, fingerprintOf, hostIdOf, normalizeHostAddress, versionsOf } from "../../protocol";
+import { DeviceCredential, HostError, fingerprintOf, hostIdOf, normalizeHostAddress } from "../../protocol";
 import type { Scope } from "../../protocol";
 import {
   NOT_THIS_PROTOCOL,
@@ -55,8 +67,9 @@ import {
   type HeldCredential,
   type HostEntry,
 } from "../hosts/host-registry";
-import { reach, recordReached, untrusted, type Reached } from "../hosts/reach";
-import { IdentityError, prove, type IdentityProblem } from "../hosts/verify";
+import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
+import { RouteProber, RoutesFailed, mostTelling, type Taken } from "../hosts/routes";
+import { IdentityError, prove, type Expected, type IdentityProblem } from "../hosts/verify";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
@@ -66,7 +79,10 @@ const POLL_MAX_MS = 30_000;
 
 /** Where to pair, and what to expect there: from an invitation, or entered by hand. */
 export interface PairingTarget {
+  /** The address shown: the first route, until one is taken; then that one. */
   readonly address: string;
+  /** Every route to try: the invitation's, or the address entered. */
+  readonly routes: readonly string[];
   readonly code: string;
   /** From an invitation: the Host's identity key, the key of the certificate it serves itself,
    * and when its code ends. */
@@ -108,9 +124,10 @@ export type PairingStep =
   | {
       readonly step: "unreachable";
       /** `server`: something answered, with an error (the Host failing or restarting, a proxy
-       * before it): nothing was sent. `unsupported`: this build of the App has no Host
-       * transport, or no cryptography to check a Host by (a page that is not a secure context). */
-      readonly reason: "network" | "timeout" | "server" | "unsupported";
+       * before it): nothing was sent. `offline`: the device has no network, and no route is of
+       * this device. `unsupported`: this build of the App has no Host transport, or no
+       * cryptography to check a Host by (a page that is not a secure context). */
+      readonly reason: "network" | "timeout" | "server" | "offline" | "unsupported";
       readonly target: PairingTarget;
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
@@ -204,6 +221,11 @@ export interface PairingServiceOptions {
   readonly sha256: (text: string) => Promise<string>;
   readonly clock?: Clock;
   readonly activity?: AppActivity;
+  /** The device's network: a change begins a check or a poll under way again. */
+  readonly network?: DeviceNetwork;
+  /** The route prober, borrowed from the App's runtime (shared with supervision); one of its
+   * own, on `network`, when none is given. */
+  readonly routes?: RouteProber;
   readonly timeouts?: Partial<Timeouts>;
 }
 
@@ -217,6 +239,13 @@ const REFUSED: Readonly<Record<string, "wrong_code" | "no_code" | "conflict" | "
   request_conflict: "conflict",
   invalid_request: "refused",
 };
+
+/** What a probe that no route passed failed of, most telling first, as a single route's failure
+ * reads: the error of the route that says the most, or none tried (offline). */
+function unwrapped(error: unknown): unknown {
+  if (!(error instanceof RoutesFailed)) return error;
+  return mostTelling(error.failures)?.error ?? new HostError("unreachable", "No route of the Host can be tried on this network", { code: "offline" });
+}
 
 /** A name for a Host saved by its address: the address's host. */
 function nameOf(address: string): string {
@@ -235,16 +264,22 @@ interface Waiting {
   /** The Host's version found this App's in this wait: until then, nothing but `/hello`. */
   confirmed: boolean;
   timer: unknown;
+  /** The poll under way's own: a change of network ends it, and it is asked again at once. */
+  poll: AbortController | null;
   unsubscribe: () => void;
 }
 
 /** What a check verified: kept between confirming and requesting. */
 interface Found {
   readonly target: PairingTarget;
+  /** The route taken, and the network it was taken on. */
+  readonly address: string;
+  readonly network: NetworkKind;
   /** The saved record the check was made for; null when none was. */
   readonly record: string | null;
   readonly identity: ConfirmedIdentity["identity"];
   readonly trust: ConfirmedIdentity["trust"];
+  readonly listed: ConfirmedIdentity["listed"];
   readonly transport: TransportValue;
 }
 
@@ -256,7 +291,9 @@ export class PairingService {
   readonly #sha256: (text: string) => Promise<string>;
   readonly #clock: Clock;
   readonly #activity: AppActivity;
+  readonly #routes: RouteProber;
   readonly #timeouts: Partial<Timeouts> | undefined;
+  readonly #unsubscribe: () => void;
 
   // The step shown, and who listens to it.
   #step: PairingStep = { step: "idle" };
@@ -283,7 +320,10 @@ export class PairingService {
     this.#sha256 = options.sha256;
     this.#clock = options.clock ?? systemClock;
     this.#activity = options.activity ?? ALWAYS_ACTIVE;
+    const network = options.network ?? unchangingNetwork();
+    this.#routes = options.routes ?? new RouteProber({ network, clock: this.#clock });
     this.#timeouts = options.timeouts;
+    this.#unsubscribe = network.subscribe(this.#networkChanged);
   }
 
   /** For `useSyncExternalStore`: called after every change. */
@@ -356,14 +396,28 @@ export class PairingService {
     return new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin });
   }
 
+  /** Probe `routes` (`reachRoute` over each, the one `preferred` on this network first): the
+   * first that proves the identity `expected`. */
+  #probe(
+    routes: readonly string[],
+    pinOf: (address: string) => string | null,
+    expected: Expected,
+    { askHello, preferred = null, signal }: { readonly askHello: boolean; readonly preferred?: string | null; readonly signal: AbortSignal },
+  ): Promise<Taken<RouteReached>> {
+    const attempt = (address: string, probing: AbortSignal) =>
+      reachRoute(this.#client(address, pinOf(address)), expected, this.#crypto!, () => this.#clock.now(), { observe: true, askHello, signal: probing });
+    return this.#routes.probe(routes, attempt, { preferred, signal });
+  }
+
   /**
-   * The kept pairing's Host as it is now, right before a step of it (`reach`): at its saved
-   * Host's address, its identity (the one the credential was made for) shown by its signed
-   * document, a TLS key it changed followed once that identity lists it (observed, where the
-   * platform can) and recorded on the saved Host, which keeps its identity and the credential.
-   * `askHello`: its version asked first (`/hello`), as a wait does once. Returns the client the
-   * step's requests go over (held to the key, where keys are seen), and the Host's versions
-   * when asked: another's than this App's ends it there, nothing more sent.
+   * The kept pairing's Host as it is now, right before a step of it: over one of its saved
+   * Host's routes, probed again, its identity (the one the credential was made for) shown by
+   * its signed document, a TLS key it changed followed once that identity lists it (observed,
+   * where the platform can) and recorded on the saved Host, which keeps its identity and the
+   * credential. `askHello`: its version asked first (`/hello`), as a wait does once: another's
+   * than this App's ends it there (`version_mismatch`), nothing more sent. Returns the client
+   * the step's requests go over (held to the key, where keys are seen). No route proving the
+   * identity: the most telling failure, thrown.
    */
   async #reach(
     entryId: string,
@@ -373,28 +427,22 @@ export class PairingService {
   ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null }> {
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     if (entry === undefined) throw new HostRegistryError("not_found", "The saved Host is gone");
-    const pin = entry.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null;
-    const client = this.#client(entry.address, pin);
-
-    let observeFirst = false;
-    if (askHello) {
-      try {
-        const { hello } = await client.hello({ signal });
-        const compatibility = compatibilityOf(versionsOf(hello));
-        if (compatibility.state !== "compatible") return { sending: client, compatibility };
-      } catch (error) {
-        // Refused in the handshake: the key changed. The identity's document says whether to follow.
-        if (!(untrusted(error) && client.canObserve)) throw error;
-        observeFirst = true;
-      }
-    }
+    const pinOf = (address: string) => {
+      const trust = entry.routes.find((route) => route.address === address)?.trust;
+      return trust?.kind === "pinned" ? (trust.pins[0] ?? null) : null;
+    };
+    const network = this.#routes.network;
+    const preferred = network === "none" ? null : (entry.preferred[network] ?? null);
     const expected = { identityKey: held.identityKey, sequence: entry.identity.sequence };
-    const reached = await reach(client, expected, this.#crypto!, this.#clock.now(), { signal, observe: true, observeFirst });
-    const { document } = reached.verified;
-    const compatibility = askHello ? compatibilityOf({ version: document.version, protocol: document.protocol }) : null;
-    if (compatibility !== null && compatibility.state !== "compatible") return { sending: client, compatibility };
-    await recordReached(this.#registry, entry, reached);
-    return { sending: reached.sending, compatibility };
+    let taken: Taken<RouteReached>;
+    try {
+      taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal });
+    } catch (error) {
+      throw unwrapped(error);
+    }
+    const { reached, versions } = taken.value;
+    await recordReached(this.#registry, entry, taken.address, reached, taken.network);
+    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null };
   }
 
   /** Prove, right before a secret goes over `client`, that the identity answers there. */
@@ -427,7 +475,12 @@ export class PairingService {
   }
 
   /** The step an error says the check ended at, when it is not one to continue past. */
-  #checkFailed(error: unknown, target: PairingTarget, asked: "hello" | "identity"): PairingStep {
+  #checkFailed(error: unknown, target: PairingTarget): PairingStep {
+    if (error instanceof RoutesFailed) {
+      const failure = mostTelling(error.failures);
+      if (failure === null) return { step: "unreachable", reason: "offline", target };
+      return this.#checkFailed(failure.error, { ...target, address: failure.address });
+    }
     const kind = error instanceof HostError ? error.kind : "unreachable";
     const answered = error instanceof HostError && error.detail.status !== undefined;
     const versions = versionProblem(error);
@@ -442,7 +495,7 @@ export class PairingService {
       return { step: "untrusted", shown, target };
     }
     if (kind === "redirected") return { step: "redirected", detail: (error as HostError).message, target };
-    if (asked === "identity" && NOT_THIS_PROTOCOL.has(kind)) {
+    if (NOT_THIS_PROTOCOL.has(kind)) {
       return { step: "incompatible", compatibility: unreadable("identity"), target, entryId: null };
     }
     // A failure to retry: no answer, or an error answered (the Host failing or restarting).
@@ -493,76 +546,56 @@ export class PairingService {
       return;
     }
     const expected = { identityKey: expectedKey, sequence: entry?.identity.sequence ?? 0 };
-    const pin = target.expected?.spki ?? (entry?.transport?.kind === "pinned" ? (entry.transport.pins[0] ?? null) : null);
-    const client = this.#client(target.address, pin);
+    const pinOf = (address: string) => {
+      const trust = entry?.routes.find((route) => route.address === address)?.trust;
+      return target.expected?.spki ?? (trust?.kind === "pinned" ? (trust.pins[0] ?? null) : null);
+    };
 
-    // The Host's version, then its identity, asked with nothing secret. A certificate nothing
-    // vouches for (or another key than the one pinned) is observed (native): trusted only if
-    // the identity's signed document lists the key it shows (`reach`).
-    let asked: "hello" | "identity" = "hello";
-    let reached: Reached;
-    let observeFirst = false;
+    // Over each route, the Host's version, then its identity, asked with nothing secret. A
+    // certificate nothing vouches for (or another key than the one pinned) is observed
+    // (native): trusted only if the identity's signed document lists the key it shows
+    // (`reachRoute`).
+    let taken: Taken<RouteReached>;
     try {
-      try {
-        const { hello } = await client.hello({ signal });
-        if (!fresh()) return;
-        const compatibility = compatibilityOf(versionsOf(hello));
-        if (compatibility.state !== "compatible") {
-          this.#show({ step: "incompatible", compatibility, target, entryId: null });
-          return;
-        }
-      } catch (error) {
-        if (!(untrusted(error) && client.canObserve)) throw error;
-        observeFirst = true;
-      }
-      asked = "identity";
-      reached = await reach(client, expected, crypto, this.#clock.now(), { signal, observe: true, observeFirst });
+      taken = await this.#probe(target.routes, pinOf, expected, { askHello: true, signal });
     } catch (error) {
-      if (fresh()) this.#show(this.#checkFailed(error, target, asked));
+      if (fresh()) this.#show(this.#checkFailed(error, target));
       return;
     }
     if (!fresh()) return;
-
-    // Observed, the version is the one the identity's document signs (an `/api/` request of
-    // another version is refused before anything else).
+    const { address, network } = taken;
+    const { reached } = taken.value;
     const { verified } = reached;
     const { document } = verified;
-    if (reached.observed) {
-      const compatibility = compatibilityOf({ version: document.version, protocol: document.protocol });
-      if (compatibility.state !== "compatible") {
-        this.#show({ step: "incompatible", compatibility, target, entryId: null });
-        return;
-      }
-    }
+    const shown = { ...target, address };
 
     // Over what: plain HTTP to another machine is never trusted, whatever answered. Where keys
     // are seen (native), the connection is held to the key the document listed from now on:
     // pinned, whoever vouched for its certificate.
     const transport: TransportValue = reached.held
       ? { state: "pinned", key: verified.spki, listed: true }
-      : transportOf(target.address, { tls: verified.tls, spki: verified.spki }, document.tls_spki);
-    if (transport.state === "untrusted") {
-      this.#show({ step: "untrusted", shown: transport.key, target });
-      return;
-    }
+      : transportOf(address, { tls: verified.tls, spki: verified.spki }, document.tls_spki);
     const fingerprint = (await fingerprintOf(document.identity_key, crypto)) ?? "";
     if (!fresh()) return;
     if (entry?.identity.identityKey != null && entry.identity.identityKey !== document.identity_key) {
-      this.#show({ step: "not_this_host", target });
+      this.#show({ step: "not_this_host", target: shown });
       return;
     }
 
     this.#found = {
-      target,
+      target: shown,
+      address,
+      network,
       record,
       identity: { hostId: document.host_id, identityKey: document.identity_key, fingerprint, sequence: document.sequence },
       // The key this connection showed first: the one the native transport pins.
       trust: { kind: reached.trust.kind, pins: [...reached.trust.pins] },
+      listed: { routes: document.routes, tlsSpki: document.tls_spki },
       transport,
     };
     this.#show({
       step: "confirm",
-      target,
+      target: shown,
       host: { hostId: document.host_id, fingerprint, version: document.version },
       transport,
       scopes: PAIRING_SCOPES,
@@ -576,14 +609,14 @@ export class PairingService {
    */
   begin(target: PairingTarget): Promise<void> {
     if (this.#closed) return Promise.resolve();
-    let address: string;
+    let routes: string[];
     try {
-      address = normalizeHostAddress(target.address);
+      routes = [...new Set([target.address, ...target.routes].map((route) => normalizeHostAddress(route)))];
     } catch {
       this.#show({ step: "unreachable", reason: "network", target });
       return Promise.resolve();
     }
-    const checked = { ...target, address };
+    const checked = { ...target, address: routes[0]!, routes };
     if (this.#busy()) {
       this.#queued = checked;
       this.#listeners.forEach((listener) => listener());
@@ -670,7 +703,16 @@ export class PairingService {
     let entry: HostEntry;
     try {
       entry = await this.#registry.beginPairing(
-        { address: target.address, record: found.record, name: nameOf(target.address), identity: found.identity, trust: found.trust },
+        {
+          address: found.address,
+          manual: true,
+          record: found.record,
+          name: nameOf(found.address),
+          identity: found.identity,
+          trust: found.trust,
+          listed: found.listed,
+          network: found.network,
+        },
         {
           requestId,
           credential,
@@ -790,7 +832,12 @@ export class PairingService {
     if (waiting.stopped || this.#pending !== waiting) return;
 
     waiting.polling = true;
-    const signal = waiting.controller.signal;
+    // Its own: a change of network ends it, and it is asked again at once, over the new one.
+    const poll = new AbortController();
+    const ended = () => poll.abort();
+    waiting.controller.signal.addEventListener("abort", ended, { once: true });
+    waiting.poll = poll;
+    const signal = poll.signal;
     let state: string | null = null;
     let deviceId: string | null = null;
     let differs: CompatibilityValue | null = null;
@@ -814,9 +861,17 @@ export class PairingService {
       gone = asked && error instanceof HostError && error.kind === "not_found";
       if (differs === null && !gone) {
         waiting.polling = false;
-        if (this.#pending === waiting) this.#pollFailed(waiting);
+        if (this.#pending !== waiting) return;
+        if (poll.signal.aborted && !waiting.controller.signal.aborted && !waiting.stopped) {
+          this.#settle(this.#poll(waiting)); // Ended by a change of network: asked again now.
+        } else {
+          this.#pollFailed(waiting);
+        }
         return;
       }
+    } finally {
+      waiting.controller.signal.removeEventListener("abort", ended);
+      waiting.poll = null;
     }
     waiting.polling = false;
     if (this.#pending !== waiting) return;
@@ -862,6 +917,7 @@ export class PairingService {
       stopped: false,
       confirmed: false,
       timer: null,
+      poll: null,
       unsubscribe: () => undefined,
     };
     waiting.unsubscribe = this.#activity.subscribe((active) => {
@@ -881,6 +937,27 @@ export class PairingService {
     this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null });
     if (this.#activity.active()) this.#settle(this.#poll(waiting));
   }
+
+  /** The device's network changed: a check under way begins again over the new network, and a
+   * wait's poll under way (or its next) is asked again at once. A step sending a change runs
+   * its course: it is never sent again by itself. */
+  readonly #networkChanged = (): void => {
+    if (this.#closed) return;
+    const step = this.#step;
+    if (step.step === "checking") {
+      void this.#check(step.target);
+      return;
+    }
+    const waiting = this.#pending;
+    if (waiting === null || waiting.stopped || !this.#activity.active()) return;
+    if (waiting.poll !== null) {
+      waiting.poll.abort();
+    } else if (waiting.timer !== null) {
+      this.#clock.clearTimeout(waiting.timer);
+      waiting.timer = null;
+      this.#settle(this.#poll(waiting));
+    }
+  };
 
   // Confirming
 
@@ -1097,6 +1174,7 @@ export class PairingService {
 
   async #close(): Promise<void> {
     this.#closed = true;
+    this.#unsubscribe();
     this.#queued = null;
     const waiting = this.#pending;
     if (waiting !== null) {
