@@ -178,7 +178,9 @@ withdrawn first, the request cannot be approved; approved first, withdrawing is 
 (`already_approved`) and the device revokes itself instead. An approval is decided as it begins,
 and storing the device is its commit: it neither lapses nor is undone by wrong codes meanwhile,
 and once its write begins it is finished, approved and stored alike, even if its caller is
-interrupted; a write that fails changes nothing. The code is used up by the approval. Rejecting invalidates the code, as do ten
+interrupted; a write that fails approves nothing, and the request then ends as it would have
+meanwhile: expired if its time is up, invalidated if its code was lost (wrong codes), else
+still pending. The code is used up by the approval. Rejecting invalidates the code, as do ten
 wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
 approved confirms by its credential alone, and one that was not is told it is unknown. Paired
 devices are kept in `settings/management.json` (format 2), each with its credential's hash only,

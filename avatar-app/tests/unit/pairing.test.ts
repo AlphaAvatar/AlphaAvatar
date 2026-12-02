@@ -607,6 +607,69 @@ describe("waiting", () => {
     expect(registry.snapshot().hosts[0]?.transport).toMatchObject({ pins: ["n".repeat(43)] });
   });
 
+  it("keeps an approved pairing whose identity request is refused (a 401) before confirming: only confirming's own 401 drops it", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest);
+    network.fail("/api/devices/self/confirm", "network");
+    await clock.advance(2_000);
+    await settle();
+    expect((await kept())?.stage).toBe("approved");
+
+    network.fail("/api/host/identity", { status: 401, code: "unauthorized" }); // Not confirming's.
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "interrupted" });
+    expect((await kept())?.stage).toBe("approved");
+
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted).step).toBe("saved");
+  });
+
+  it("keeps an unsent pairing whose identity request is refused (a 400): only submitting's own refusal drops it", async () => {
+    const service = pairing();
+    await service.begin(invited());
+    network.delay(REQUESTS); // Its answer never comes: kept, unsent.
+    const requesting = service.request();
+    await settle();
+    await clock.advance(15_000);
+    await requesting;
+    expect((await kept())?.stage).toBe("unsent");
+
+    network.fail("/api/host/identity", { status: 400, code: "invalid_request" });
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "not_requested", reason: "unknown", entryId: entryId() });
+    expect((await kept())?.stage).toBe("unsent");
+
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted).step).toBe("waiting");
+    expect(host.requests.size).toBe(1);
+  });
+
+  it("keeps a pairing whose challenge is refused (a 401) before revoking itself: only revoking's own 401 drops it", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.approve(host.lastRequest);
+    network.fail("/api/host/challenge", { status: 401, code: "unauthorized" }, 1, 1); // The second: before revoking.
+    await service.withdraw(entryId());
+    await settle();
+
+    expect(step(service)).toMatchObject({ step: "leaving", interrupted: true });
+    expect((await kept())?.stage).toBe("leaving");
+    expect(host.devices.size).toBe(1); // Still authorized there: not "left".
+
+    await service.withdraw(entryId());
+    await settle();
+    expect(step(service).step).toBe("left");
+    expect(host.devices.size).toBe(0);
+  });
+
   it("withdraws through a TLS key the Host changed, once its identity signs it", async () => {
     const service = pairing();
     await waitingFor(service);

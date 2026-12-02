@@ -404,7 +404,7 @@ export class FakeNetwork implements OwnedTransport {
   readonly #exchanges = new Exchanges();
   readonly #holds = new Map<string, Promise<void>[]>();
   readonly #delays = new Map<string, Promise<void>[]>();
-  readonly #faults = new Map<string, Fault[]>();
+  readonly #faults = new Map<string, (Fault | null)[]>();
 
   constructor(private readonly clock: FakeClock) {}
 
@@ -440,14 +440,16 @@ export class FakeNetwork implements OwnedTransport {
     return release;
   }
 
-  /** The next `times` requests to `path` (or under a `/api/x/*` prefix) fail so. */
-  fail(path: string, fault: Fault, times = 1): void {
-    this.#faults.set(path, [...(this.#faults.get(path) ?? []), ...Array<Fault>(times).fill(fault)]);
+  /** After `skip` requests to `path` (or under a `/api/x/*` prefix) that pass, the next
+   * `times` fail so. */
+  fail(path: string, fault: Fault, times = 1, skip = 0): void {
+    const planned = [...Array<null>(skip).fill(null), ...Array<Fault>(times).fill(fault)];
+    this.#faults.set(path, [...(this.#faults.get(path) ?? []), ...planned]);
   }
 
   #answer(origin: string, path: string, credential: string | null, request: HttpRequest): HttpResponse {
     const pin = request.pin ?? null;
-    const fault = planned(this.#faults, path);
+    const fault = planned(this.#faults, path) ?? undefined;
     if (typeof fault === "string") throw new TransportError(fault, `Synthetic ${fault}`);
     if (fault !== undefined && "code" in fault) return envelope(fault.status, fault.code);
     if (fault !== undefined) return { status: fault.status, text: JSON.stringify(fault.body), tls: null };

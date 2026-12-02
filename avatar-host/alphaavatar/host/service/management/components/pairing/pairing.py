@@ -236,18 +236,21 @@ class Pairing:
 
     def _held_off(self, request: PairingRequest) -> None:
         """What was held off ``request`` while its approval was stored, applied once it is no
-        longer being approved: not approved after all (its store failed), it lapses if its time
-        is up, and is invalidated if its code was meanwhile (wrong codes)."""
+        longer being approved, if it was not approved after all (its store failed): its time
+        up, it expired, however its code ended meanwhile (and whether or not anything asked in
+        between, which expires a code, not the request being approved); else, its code lost
+        meanwhile (wrong codes), it is invalidated."""
         if request.state != PairingRequestState.PENDING:
             return
+        self._expire()
         code = self._code
-        if (
+        lost = (
             code is None
             or code.generation != request.generation
             or code.state != PairingCodeState.ACTIVE
-        ):
+        )
+        if request.state == PairingRequestState.PENDING and lost:
             request.state = PairingRequestState.INVALIDATED
-        self._expire()
 
     async def _approved(self, request: PairingRequest) -> Device:
         """The approval of ``request``, decided: its device stored, then the request approved

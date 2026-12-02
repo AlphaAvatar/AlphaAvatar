@@ -328,6 +328,38 @@ async def test_an_approval_whose_store_fails_then_takes_what_was_held_off_and_is
     assert devices.authorize(CREDENTIAL) is None and reloaded(devices).authorize(CREDENTIAL) is None
 
 
+@pytest.mark.parametrize("polled", [False, True], ids=["not-polled", "polled-meanwhile"])
+async def test_an_approval_whose_store_fails_past_its_time_ends_expired_however_it_was_polled(
+    devices, pairing, monkeypatch, polled
+):
+    code, generation = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    writing, release = threading.Event(), threading.Event()
+
+    def failing(kept):
+        writing.set()
+        release.wait(10)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(devices, "_write", failing)
+    approving = asyncio.create_task(pairing.approve(OWNER, REQUEST))
+    await asyncio.to_thread(writing.wait, 10)
+    pairing._requests[REQUEST].expires_at = generation.expires_at = (
+        0  # Its time up, as it is stored
+    )
+    if polled:  # Asked meanwhile: the code expires then; the request being approved does not.
+        assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.PENDING
+        assert generation.state == PairingCodeState.EXPIRED
+    release.set()
+    with pytest.raises(OSError):
+        await approving
+
+    assert pairing.poll(REQUEST, CREDENTIAL).state == PairingRequestState.EXPIRED
+    with pytest.raises(ManagementError) as refused:
+        await pairing.approve(OWNER, REQUEST)
+    assert refused.value.code == "pairing_decided"
+
+
 async def test_an_approval_whose_caller_is_cancelled_finishes_before_anything_else_decides(
     devices, pairing, monkeypatch
 ):

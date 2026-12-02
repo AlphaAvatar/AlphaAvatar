@@ -597,12 +597,14 @@ export class PairingService {
   /** Send the kept request, as it was made; its outcome decides what is kept. */
   async #submit(entryId: string, held: HeldCredential, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
     let made;
+    let asked = false;
     try {
       const { sending } = await this.#reach(entryId, held, signal);
       if (!fresh()) return;
       await this.#prove(sending, held, signal);
       if (!fresh()) return;
       const credentialSha256 = await this.#sha256(held.credential.reveal());
+      asked = true;
       made = await sending.submitPairing(
         held.requestId,
         { code: held.code, deviceName: held.deviceName, scopes: held.scopes, credentialSha256 },
@@ -610,10 +612,11 @@ export class PairingService {
       );
     } catch (error) {
       if (!fresh()) return;
-      // Dropped only when the Host refused it for good: then nothing of it is on the Host. Any
-      // other outcome keeps it, to be sent again as it was (the Host finds the same request):
-      // a version not this App's, an identity not shown, no answer.
-      const code = error instanceof HostError ? error.detail.code : undefined;
+      // Dropped only when the Host refused it for good, answering it (not the identity or the
+      // challenge before it): then nothing of it is on the Host. Any other outcome keeps it, to
+      // be sent again as it was (the Host finds the same request): a version not this App's,
+      // an identity not shown, another request's refusal, no answer.
+      const code = asked && error instanceof HostError ? error.detail.code : undefined;
       const reason = code === undefined ? undefined : REFUSED[code];
       if (reason !== undefined) {
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
@@ -894,14 +897,17 @@ export class PairingService {
     }
 
     let device;
+    let asked = false;
     try {
       const { sending } = await this.#reach(entryId, held, signal);
       await this.#prove(sending, held, signal);
+      asked = true;
       device = await sending.withCredential(held.credential).confirmSelf({ signal });
     } catch (error) {
       if (!fresh()) return;
-      if (error instanceof HostError && error.kind === "unauthorized") {
-        // The Host does not know the credential: never approved (or revoked since).
+      if (asked && error instanceof HostError && error.kind === "unauthorized") {
+        // The Host does not know the credential, as confirming it answers (not the identity or
+        // the challenge before it): never approved, or revoked since.
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
         if (fresh()) this.#show({ step: "invalidated", entryId });
       } else {
@@ -963,11 +969,12 @@ export class PairingService {
         if (code !== "already_approved" && !(error instanceof HostError && error.kind === "not_found")) throw error;
       }
       if (!withdrawn) {
+        await this.#prove(sending, held, signal);
         try {
-          await this.#prove(sending, held, signal);
           await authorized.revokeSelf({ signal });
         } catch (error) {
-          // A credential the Host does not know: no device to revoke, as after an answer lost.
+          // A credential the Host does not know, as revoking answers (not the challenge before
+          // it): no device to revoke, as after an answer lost.
           if (!(error instanceof HostError && error.kind === "unauthorized")) throw error;
         }
       }

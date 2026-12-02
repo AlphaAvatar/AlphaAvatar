@@ -184,8 +184,9 @@ invitation's. For an address entered by hand, the user compares the identity fin
 found with the computer's screen. Then the App makes a request ID and a credential and keeps them
 (with the code, name and scopes) before anything carries them, has the identity sign a fresh
 challenge, and asks for `manage` under its own request ID with the credential's hash. An answer
-lost leaves the request kept, to be sent again as it was: the Host finds the same request; only
-the Host's refusal (a wrong code, no code, a conflicting ID, an invalid request) drops it, never a
+lost leaves the request kept, to be sent again as it was: the Host finds the same request. Only
+the Host's refusal of the request itself drops it (a wrong code, no code, a conflicting ID, an
+invalid request); a refusal of the identity or challenge request before it does not, nor a
 version not this App's, which is said and waited out. The App shows the fingerprint to compare on
 both screens and waits while it is open, a challenge before every poll; whether the request
 expired is the Host's answer, never this device's clock. Approved, the device confirms with its credential, and the Host is chosen and
