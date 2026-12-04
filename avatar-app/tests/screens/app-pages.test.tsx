@@ -20,7 +20,7 @@ import { colors } from "../../src/theme";
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockWidth = { value: 1440 };
 
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [] }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/components/shell/layout", () => {
   const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");

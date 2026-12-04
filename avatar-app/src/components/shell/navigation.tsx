@@ -10,10 +10,11 @@
  * opened from another stays over it: Settings opened from getting started closes back to it, and
  * getting started opened from Settings closes back to that Settings page. Getting started ends
  * in Settings only when it finishes (`finish`: a Host just paired, opened), handing over its
- * entry. A flow shown without being opened here (a link, the first page, the history's Back)
- * has no entry: closing it goes to where it belongs.
+ * entry. Each open flow is tied to the place its pages hold in the history: going back past it,
+ * by any number of entries at once, leaves it. A flow shown without being opened here (a link,
+ * the first page) has no entry: closing it goes to where it belongs.
  */
-import { useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
+import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export const paths = {
@@ -41,13 +42,21 @@ export function flowOf(path: string): Flow | null {
   return null;
 }
 
+/** An open flow: the page it was opened from (null: not opened from a page here), and the place
+ * its pages hold in the history (null until its first page is shown). */
+interface OpenFlow {
+  readonly flow: Flow;
+  readonly entry: string | null;
+  at: number | null;
+}
+
 /**
- * The flows open, outermost first, each with the page it was opened from (null: not opened from a
- * page here). The same flow may be open twice (Settings over getting started over Settings): the
- * innermost is the one shown and closed. One per App: the root layout holds it.
+ * The flows open, outermost first, each tied to its place in the history. The same flow may be
+ * open twice (Settings over getting started over Settings): the innermost is the one shown and
+ * closed. One per App: the root layout holds it.
  */
 export class OpenFlows {
-  #open: { readonly flow: Flow; readonly entry: string | null }[] = [];
+  #open: OpenFlow[] = [];
 
   /** Where the innermost `flow` is, or -1. */
   #innermost(flow: Flow): number {
@@ -63,63 +72,115 @@ export class OpenFlows {
       return;
     }
     if (this.#open.at(-1)?.flow === flow) return;
-    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from }];
+    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from, at: null }];
   }
 
   /**
-   * `flow` finished, going on to `to`: it closes, and the page it was opened from becomes the
-   * entry of `to`'s flow, unless that flow is the one it was opened over.
+   * `flow` finished, going on to `to` in its place: it closes, and the page it was opened from
+   * becomes the entry of `to`'s flow, unless that flow is the one it was opened over.
    */
   finished(flow: Flow, to: string): void {
-    const at = this.#innermost(flow);
-    const entry = at < 0 ? null : this.#open[at]!.entry;
-    if (at >= 0) this.#open = this.#open.slice(0, at);
+    const index = this.#innermost(flow);
+    const finished = index < 0 ? null : this.#open[index]!;
+    if (index >= 0) this.#open = this.#open.slice(0, index);
     const next = flowOf(to);
     if (next === null) this.#open = [];
-    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry }];
+    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry: finished?.entry ?? null, at: finished?.at ?? null }];
   }
 
-  /** A page of `flow` (null: a primary section) shown, however it was reached. */
-  shown(flow: Flow | null): void {
+  /**
+   * A page of `flow` (null: a primary section) shown at place `at` in the history, however it was
+   * reached: flows whose pages are later in the history were left (going back past them).
+   */
+  shown(flow: Flow | null, at: number): void {
+    const left = this.#open.findIndex((open) => open.at !== null && open.at > at);
+    if (left >= 0) this.#open = this.#open.slice(0, left);
     if (flow === null) {
       this.#open = [];
       return;
     }
-    if (this.#open.at(-1)?.flow === flow) return;
-    const at = this.#innermost(flow);
-    this.#open = at >= 0 ? this.#open.slice(0, at + 1) : [...this.#open, { flow, entry: null }];
+    const top = this.#open.at(-1);
+    if (top?.flow === flow && (top.at === null || top.at === at)) {
+      top.at = at;
+      return;
+    }
+    // Reached another way (a link, the history): this flow's innermost open at this place or before
+    // (its own place kept: closing it then takes this page's place), or one opened from nowhere.
+    const index = this.#innermost(flow);
+    if (index < 0) {
+      this.#open = [...this.#open, { flow, entry: null, at }];
+      return;
+    }
+    this.#open = this.#open.slice(0, index + 1);
+    this.#open[index]!.at ??= at;
   }
 
-  /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any. */
-  close(flow: Flow): string | null {
-    const at = this.#innermost(flow);
-    if (at < 0) return null;
-    const { entry } = this.#open[at]!;
-    this.#open = this.#open.slice(0, at);
-    return entry;
+  /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any, and
+   * whether that page is the history's previous entry (it was opened from it here). */
+  close(flow: Flow, at: number): { readonly entry: string | null; readonly previous: boolean } {
+    const index = this.#innermost(flow);
+    if (index < 0) return { entry: null, previous: false };
+    const { entry, at: own } = this.#open[index]!;
+    this.#open = this.#open.slice(0, index);
+    return { entry, previous: entry !== null && own === at };
   }
 }
 
-const FlowsContext = createContext<OpenFlows | null>(null);
+/** Where the page shown is in the history: the innermost navigator's index and its entry's key. */
+function placeOf(state: unknown): { readonly at: number; readonly key: string | null } {
+  let at = 0;
+  let key: string | null = null;
+  let level = state as { index?: number; routes?: { key: string; state?: unknown }[] } | undefined;
+  while (level?.routes !== undefined && level.routes.length > 0) {
+    const index = level.index ?? level.routes.length - 1;
+    const route = level.routes[index]!;
+    if (route.state === undefined) {
+      at = index;
+      key = route.key;
+    }
+    level = route.state as typeof level;
+  }
+  return { at, key };
+}
+
+/** The App's open flows, and the history entries a page has acted on once (an invitation taken). */
+interface Navigation {
+  readonly flows: OpenFlows;
+  readonly done: Set<string>;
+}
+
+const NavigationContext = createContext<Navigation | null>(null);
 
 /**
- * The App's open flows, for the pages below (the root layout). What is shown is taken from the
- * router's current path, here only: a page still on its way out (re-rendered as it leaves) never
- * reports a flow it no longer shows.
+ * The App's open flows, for the pages below (the root layout). What is shown, and where in the
+ * history, is taken from the router's state, here only: a page still on its way out (re-rendered
+ * as it leaves) never reports a flow it no longer shows.
  */
 export function NavigationFlows({ children }: { readonly children: ReactNode }) {
-  const [flows] = useState(() => new OpenFlows());
+  const [navigation] = useState<Navigation>(() => ({ flows: new OpenFlows(), done: new Set() }));
   const pathname = usePathname();
-  useEffect(() => flows.shown(flowOf(pathname)), [flows, pathname]);
-  return <FlowsContext.Provider value={flows}>{children}</FlowsContext.Provider>;
+  const { at } = placeOf(useRootNavigationState());
+  useEffect(() => navigation.flows.shown(flowOf(pathname), at), [navigation, pathname, at]);
+  return <NavigationContext.Provider value={navigation}>{children}</NavigationContext.Provider>;
 }
 
-/** The App's open flows; without the root layout (a page rendered alone), flows of the page's own,
- * which nothing opened. */
-function useFlows(): OpenFlows {
-  const shared = useContext(FlowsContext);
-  const [own] = useState(() => new OpenFlows());
+/** The App's navigation; without the root layout (a page rendered alone), the page's own, which
+ * nothing opened. */
+function useNavigation(): Navigation {
+  const shared = useContext(NavigationContext);
+  const [own] = useState<Navigation>(() => ({ flows: new OpenFlows(), done: new Set() }));
   return shared ?? own;
+}
+
+/**
+ * Whether the page has already acted once for the history entry it is shown in (`first` false),
+ * and marking that it has. Coming back to the same entry (the history's Back, a Close returning
+ * to it) finds it done; the same page reached anew is another entry.
+ */
+export function useOncePerEntry(): { readonly first: boolean; readonly done: () => void } {
+  const { done } = useNavigation();
+  const { key } = placeOf(useRootNavigationState());
+  return { first: key === null || !done.has(key), done: () => key !== null && done.add(key) };
 }
 
 /** Pairing's own parameters: an invitation's are its pairing's, which the service holds; going
@@ -155,7 +216,8 @@ export function useNavigate(): Navigate {
   const pathname = usePathname();
   const params = useGlobalSearchParams();
   const segments = useSegments();
-  const flows = useFlows();
+  const { at } = placeOf(useRootNavigationState());
+  const { flows } = useNavigation();
   const from = here(pathname, params, segments);
   return useMemo(
     () => ({
@@ -168,14 +230,16 @@ export function useNavigate(): Navigate {
         router.replace(path);
       },
       close: (flow: Flow, fallback: string) => {
-        const entry = flows.close(flow);
-        router.replace(entry ?? fallback);
+        const { entry, previous } = flows.close(flow, at);
+        // Opened from the history's previous entry: back to it, as it was; else in this one's place.
+        if (previous && router.canGoBack()) router.back();
+        else router.replace(entry ?? fallback);
       },
       finish: (flow: Flow, path: string) => {
         flows.finished(flow, path);
         router.replace(path);
       },
     }),
-    [flows, from, router],
+    [at, flows, from, router],
   );
 }

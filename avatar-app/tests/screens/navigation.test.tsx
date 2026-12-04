@@ -7,7 +7,7 @@
  * (Figma Navigation ownership 3401:4237).
  */
 import { describe, expect, it, jest } from "@jest/globals";
-import { Slot } from "expo-router";
+import { Slot, router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, testRouter } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 
@@ -155,6 +155,7 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/settings");
     await press("Close Settings");
     expect(screen).toHavePathname("/interaction");
+    expect(testRouter.canGoBack()).toBe(false); // Closed by going back: no copy of Interaction left behind.
   });
 
   it("hands getting started's entry to Settings when it ends on the Host just paired", async () => {
@@ -251,45 +252,151 @@ describe("Settings opened from getting started", () => {
     expect(services.withdraw).not.toHaveBeenCalled();
   });
 
-  it("returns to a pairing opened from an invitation without its invitation: the same pairing, not begun again", async () => {
-    const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
-    const invitation = `v=2&ik=${key}&code=ABCD-EFGH&expires=${encodeURIComponent("2099-01-01T00:00:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}`;
-    const { runtime } = await app(`/pair?${invitation}`);
+});
+
+/** An invitation link's query, with its own code. */
+function invitation(code: string): string {
+  const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
+  return `v=2&ik=${key}&code=${code}&expires=${encodeURIComponent("2099-01-01T00:00:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}`;
+}
+
+describe("an invitation, once per history entry", () => {
+  it("is not begun again coming back to its entry, by Close or by the history's Back; a new one is", async () => {
+    const { runtime, pairing } = await app("/interaction");
     const begin = (runtime.services.pairing as unknown as { begin: jest.Mock }).begin;
+    await testRouter.push(`/pair?${invitation("ABCD-EFGH")}`);
     expect(begin).toHaveBeenCalledTimes(1);
+    const request = { entryId: "host-a", requestId: "request-1", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+    await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
+
+    // Settings over it, closed: back to the same entry.
     await press("Settings");
     await press("Close Settings");
     expect(screen).toHavePathname("/pair");
-    expect(screen).toHaveSearchParams({});
+    expect(screen.getByText("Approve on the computer")).toBeTruthy();
     expect(begin).toHaveBeenCalledTimes(1);
+
+    // Settings over it, left by the history's Back: the same entry again.
+    await press("Settings");
+    await testRouter.back();
+    expect(screen).toHavePathname("/pair"); // The entry as it was: its invitation in its address.
+    expect(screen.getByText("Approve on the computer")).toBeTruthy();
+    expect(begin).toHaveBeenCalledTimes(1);
+
+    // A new invitation is a new entry: begun (the service decides whether it waits).
+    await testRouter.push(`/pair?${invitation("WXYZ-2345")}`);
+    expect(begin).toHaveBeenCalledTimes(2);
+    expect(begin).toHaveBeenLastCalledWith(expect.objectContaining({ code: "WXYZ-2345" }));
+  });
+});
+
+describe("closing a flow whose page was reached by a link (not the history's next entry)", () => {
+  it("returns to its caller's address: a pairing's mode and address kept, an invitation not (never begun again)", async () => {
+    await app("/pair?mode=manual&address=https%3A%2F%2Fmy-mac.local%3A8091");
+    await press("Settings");
+    await testRouter.push("/settings/hosts"); // A link to another of its pages: a later entry.
+    await press("Close Settings");
+    expect(screen).toHavePathname("/pair");
+    expect(screen).toHaveSearchParams({ mode: "manual", address: "https://my-mac.local:8091" });
+
+    const { runtime } = await app(`/pair?${invitation("ABCD-EFGH")}&mode=manual`);
+    const begin = (runtime.services.pairing as unknown as { begin: jest.Mock }).begin;
+    expect(begin).toHaveBeenCalledTimes(1);
+    await press("Settings");
+    await testRouter.push("/settings/hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/pair");
+    expect(screen).toHaveSearchParams({ mode: "manual" }); // Its invitation is its pairing's, held by the service.
+    expect(begin).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("going back past flows", () => {
+  it("leaves the inner Settings going back two entries at once to the outer one: Close returns to the outer one's caller", async () => {
+    await app("/workbench");
+    await press("Settings");
+    await press("Set up a device");
+    await press("Settings"); // Inner Settings, over getting started.
+    expect(screen).toHavePathname("/settings");
+    await act(() => {
+      router.back();
+      router.back();
+    });
+    expect(screen).toHavePathname("/settings");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+
+  it("tells an outer Settings page from an inner one by its place, not its path", async () => {
+    await app("/workbench");
+    await press("Settings");
+    await press("Open Hosts"); // Outer Settings, at its Hosts.
+    await press("Add Host");
+    await press("Settings"); // Inner Settings, at its overview.
+    await act(() => {
+      router.back();
+      router.back();
+    });
+    expect(screen).toHavePathname("/settings/hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+
+  it("going back one entry at a time, closes each flow back to its own caller", async () => {
+    await app("/workbench");
+    await press("Settings");
+    await press("Set up a device");
+    await press("Settings");
+    await testRouter.back("/welcome");
+    await press("Close Onboarding");
+    expect(screen).toHavePathname("/settings");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
   });
 });
 
 describe("the open flows", () => {
   it("remember where each was opened from, keep a flow opened from another over it, and hand over only on finishing", () => {
     const flows = new OpenFlows();
+    const entry = (closed: { entry: string | null }) => closed.entry;
     flows.moved("/workbench", "/settings");
+    flows.shown("settings", 1);
     flows.moved("/settings", "/settings/hosts"); // Within Settings.
     flows.moved("/settings/hosts", "/pair");
+    flows.shown("onboarding", 2);
     flows.moved("/pair", "/install"); // Within getting started.
     flows.moved("/install", "/settings"); // Settings over it.
-    expect(flows.close("settings")).toBe("/install");
-    expect(flows.close("onboarding")).toBe("/settings/hosts");
-    expect(flows.close("settings")).toBe("/workbench");
+    flows.shown("settings", 3);
+    expect(flows.close("settings", 3)).toEqual({ entry: "/install", previous: true });
+    expect(entry(flows.close("onboarding", 2))).toBe("/settings/hosts");
+    expect(entry(flows.close("settings", 1))).toBe("/workbench");
 
     flows.moved("/interaction", "/welcome");
+    flows.shown("onboarding", 1);
     flows.finished("onboarding", "/settings/host/x"); // A Host just paired, opened: Settings returns where getting started would have.
-    expect(flows.close("settings")).toBe("/interaction");
+    expect(flows.close("settings", 1)).toEqual({ entry: "/interaction", previous: true });
     flows.moved("/workbench", "/settings/hosts");
+    flows.shown("settings", 1);
     flows.moved("/settings/hosts", "/pair");
+    flows.shown("onboarding", 2);
     flows.finished("onboarding", "/settings/host/x"); // Opened from Settings: back into it, its entry kept.
-    expect(flows.close("settings")).toBe("/workbench");
-    expect(flows.close("onboarding")).toBeNull();
+    expect(entry(flows.close("settings", 2))).toBe("/workbench");
+    expect(entry(flows.close("onboarding", 2))).toBeNull();
+
+    // Going back past flows leaves them, by their place in the history.
+    flows.moved("/workbench", "/settings");
+    flows.shown("settings", 1);
+    flows.moved("/settings", "/welcome");
+    flows.shown("onboarding", 2);
+    flows.moved("/welcome", "/settings");
+    flows.shown("settings", 3);
+    flows.shown("settings", 1); // Two entries back at once.
+    expect(flows.close("settings", 1)).toEqual({ entry: "/workbench", previous: true });
 
     flows.moved("/interaction", "/settings");
-    flows.shown(null); // A primary page shown, however.
-    expect(flows.close("settings")).toBeNull();
-    flows.shown("settings"); // Shown without being opened here.
-    expect(flows.close("settings")).toBeNull();
+    flows.shown(null, 0); // A primary page shown, however.
+    expect(entry(flows.close("settings", 0))).toBeNull();
+    flows.shown("settings", 0); // Shown without being opened here.
+    expect(entry(flows.close("settings", 0))).toBeNull();
   });
 });

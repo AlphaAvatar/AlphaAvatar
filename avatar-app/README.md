@@ -288,7 +288,9 @@ connect and where installing is explained; pairing shows each step of the pairin
 Settings or getting started returns to the page that opened it, however many of its pages were
 visited (opened directly, to where it belongs); Settings opened from getting started closes back
 to it, and getting started hands over to Settings only when it finishes on the Host just paired; a
-Host's pages go back to the Hosts.
+Host's pages go back to the Hosts. Each open flow is tied to its place in the history, so going
+back past it, by any number of entries, leaves it; an invitation's page begins its pairing once,
+not again when the page is returned to.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a
