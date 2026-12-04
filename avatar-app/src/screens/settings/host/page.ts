@@ -10,10 +10,13 @@ export interface HostPageProps {
   readonly web: boolean;
   /** Why it could not be made the Host Settings manages. */
   readonly problem: string | null;
+  /** Choose it again, after `problem`. */
+  readonly onRetry: () => void;
   readonly onRefresh: () => void;
 }
 
-/** Check again: offered while supervision runs (not in the background, not stopped). */
+/** Check again: offered while supervision runs over this Host (not before it is the one chosen, not
+ * in the background, not stopped). */
 export function refreshAction(connection: ConnectionState, onRefresh: () => void): ButtonProps {
   return { label: connection.checking ? "Checking…" : "Check now", onPress: onRefresh, icon: "refresh", disabled: connection.supervision !== "active" || connection.checking };
 }

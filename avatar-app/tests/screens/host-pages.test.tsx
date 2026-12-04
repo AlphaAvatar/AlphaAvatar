@@ -7,14 +7,19 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
+import HostConfiguration from "../../src/app/settings/host/[id]/configuration";
+import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
+import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostConfigurationScreen } from "../../src/screens/settings/host/configuration/HostConfigurationScreen";
 import { HostConnectionScreen } from "../../src/screens/settings/host/connection/HostConnectionScreen";
 import { HostOverviewScreen } from "../../src/screens/settings/host/overview/HostOverviewScreen";
 import type { HostPageProps } from "../../src/screens/settings/host/page";
 import { HostsScreen } from "../../src/screens/settings/hosts/HostsScreen";
 import { EMPTY_VIEW, connectionState, current, type ConnectionState, type ConnectionView } from "../../src/services/connection/connection-view";
-import type { HostEntry, RegistrySnapshot } from "../../src/services/hosts/host-registry";
+import { HostRegistry, type HostEntry, type RegistrySnapshot } from "../../src/services/hosts/host-registry";
+import { settle } from "../support/clock";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn() };
@@ -34,7 +39,7 @@ beforeEach(() => {
 });
 
 function pageProps(entry: HostEntry, connection: ConnectionState, more: Partial<HostPageProps> = {}): HostPageProps {
-  return { entry, connection, now: NOW, web: false, problem: null, onRefresh: jest.fn(), ...more };
+  return { entry, connection, now: NOW, web: false, problem: null, onRetry: jest.fn(), onRefresh: jest.fn(), ...more };
 }
 
 const buttons = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
@@ -45,13 +50,14 @@ describe("a Host's overview", () => {
   it("shows each axis on its own card, and offers only checking again and the connection's details", async () => {
     const entry = savedHost();
     await render(<HostOverviewScreen {...pageProps(entry, connected(entry))} onContinuePairing={jest.fn()} />);
-    for (const title of ["Connected", "My Mac verified", "Compatible", "Management access allowed", "Stopped", "Not running", "No bundles found", "Running settings have not changed", "Managing My Mac"]) {
+    for (const title of ["Connected", "My Mac verified", "Compatible", "Management access allowed", "Stopped", "Not running", "No bundles found", "Not applicable", "Managing My Mac"]) {
       expect(screen.getByText(title)).toBeTruthy();
     }
     expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0); // The diagnostic input.
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
     expect(buttons()).toEqual(expect.arrayContaining(["Check now", "Connection details"]));
     expect(buttons()).not.toContain("Pair again");
+    expect(screen.queryByText(/have not changed/)).toBeNull();
   });
 
   it("checks again on request, and not while the App is in the background", async () => {
@@ -136,7 +142,8 @@ describe("a Host's configuration page", () => {
     expect(screen.getByText("lab")).toBeTruthy();
     expect(screen.queryByText("lab — default bundle")).toBeNull();
     expect(screen.getByText("Bundle · lab")).toBeTruthy();
-    expect(screen.getByText(/not the default bundle/)).toBeTruthy();
+    expect(screen.getByText("Running · Started by name.")).toBeTruthy();
+    expect(screen.getByText("The saved default bundle is home.")).toBeTruthy();
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
   });
 });
@@ -160,7 +167,8 @@ describe("a Host's connection page", () => {
     await fireEvent.press(screen.getByLabelText("Forget on this device"));
     await fireEvent.press(within(screen.getByTestId("dialog")).getByText("Forget"));
     expect(given.onForget).toHaveBeenCalledTimes(1);
-    expect(mockRouter.replace).toHaveBeenCalledWith("/settings/hosts");
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(mockRouter.replace).not.toHaveBeenCalled(); // Where to go next is the route's.
   });
 
   it("says why forgetting failed, and stays", async () => {
@@ -188,6 +196,16 @@ describe("a Host's connection page", () => {
     await fireEvent.changeText(screen.getByLabelText("Add a route"), " https://backup.local:8091 ");
     await fireEvent.press(screen.getByLabelText("Add route"));
     expect(given.onAddRoute).toHaveBeenCalledWith("https://backup.local:8091");
+  });
+});
+
+describe("a Host's saved access", () => {
+  it("is unknown, not \"Not paired\", when secure storage cannot say whether the credential is there", async () => {
+    const entry = savedHost({ credential: { state: "unknown", persistence: null, scopes: [] } });
+    await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} onForget={jest.fn(async () => undefined)} onAddRoute={jest.fn(async () => undefined)} onRemoveRoute={jest.fn(async () => undefined)} />);
+    expect(screen.getByText("Saved access")).toBeTruthy();
+    expect(screen.queryByText("Not paired")).toBeNull();
+    expect(screen.getByText("Secure storage could not say whether it is here.")).toBeTruthy();
   });
 });
 
@@ -233,14 +251,14 @@ describe("the Host page's management target", () => {
     const a = savedHost();
     const b = savedHost({ id: "host-b", name: "Lab Mac", address: "https://lab.local:8091" });
     const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [a, b], selectedId: "host-a" });
-    const select = jest.fn(async (id: string | null) => registry.set({ ...registry.snapshot(), selectedId: id }));
+    const select = jest.fn(async (id: string | null, _options?: { readonly signal?: AbortSignal }) => registry.set({ ...registry.snapshot(), selectedId: id }));
     const running = connected(a, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) });
     const supervisor = store<ConnectionView>(running);
     mockServices.current = { registry: { ...registry, select }, supervisor: { ...supervisor, refresh: jest.fn() }, pairing: {} };
     mockParams.id = "host-b";
 
     await render(<HostOverview />);
-    expect(select).toHaveBeenCalledWith("host-b");
+    expect(select).toHaveBeenCalledWith("host-b", { signal: expect.any(AbortSignal) });
     expect(screen.getByText("Lab Mac")).toBeTruthy();
     expect(screen.getAllByText("Checking routes").length).toBeGreaterThan(0);
     expect(screen.queryByText("Running")).toBeNull();
@@ -258,17 +276,75 @@ describe("the Host page's management target", () => {
     expect(select).toHaveBeenCalledTimes(1);
   });
 
-  it("says when the Host could not be chosen", async () => {
+  it.each([
+    ["overview", HostOverview],
+    ["configuration", HostConfiguration],
+    ["connection", HostConnection],
+  ] as const)("says on its %s page when the Host could not be chosen, and chooses it again on request", async (_page, Page) => {
     const a = savedHost();
     const b = savedHost({ id: "host-b", name: "Lab Mac" });
     const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [a, b], selectedId: "host-a" });
-    const select = jest.fn(async () => Promise.reject(new Error("Choosing the Host failed: storage could not be written")));
-    mockServices.current = { registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh: jest.fn() }, pairing: {} };
+    let fail = true;
+    const select = jest.fn(async (id: string | null) => {
+      if (fail) throw new Error("Choosing the Host failed: storage could not be written");
+      registry.set({ ...registry.snapshot(), selectedId: id });
+    });
+    const refresh = jest.fn();
+    mockServices.current = { registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {} };
     mockParams.id = "host-b";
 
-    await render(<HostOverview />);
-    expect(await screen.findByText("Couldn't manage this Host from Settings")).toBeTruthy();
+    await render(<Page />);
+    expect(await screen.findByText("Couldn't manage Lab Mac from Settings")).toBeTruthy();
     expect(screen.getByText(/storage could not be written/)).toBeTruthy();
+    // Nothing is being checked for it, and checking again would check another Host.
+    expect(screen.queryByText("Checking routes")).toBeNull();
+    expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+
+    fail = false;
+    await fireEvent.press(screen.getByLabelText("Try again"));
+    await settle();
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Couldn't manage Lab Mac from Settings")).toBeNull();
+  });
+
+  it("aborts the choice of a page left before it is written, keeping the Host managed then", async () => {
+    const records = new MemoryRecords();
+    let ids = 0;
+    const real = new HostRegistry({ records, secrets: new MemorySecrets(), newId: () => `id-${(ids += 1)}`, lock: runtimeLock("pages") });
+    await real.load();
+    const a = await real.add({ name: "My Mac", address: "http://127.0.0.1:8091" });
+    const b = await real.add({ name: "Lab Mac", address: "http://127.0.0.1:8092" });
+    await real.select(b.id);
+    const select = jest.spyOn(real, "select");
+    mockServices.current = { registry: real, supervisor: { ...store<ConnectionView>(connected(b)), refresh: jest.fn() }, pairing: {} };
+
+    // Another write holds the storage lock: opening A's page waits for it to choose A.
+    const release = records.faults.hold("set");
+    const renaming = real.rename(b.id, "Lab Mac mini");
+    await settle();
+    mockParams.id = a.id;
+    const shown = await render(<HostOverview />);
+    expect(select).toHaveBeenCalledWith(a.id, { signal: expect.any(AbortSignal) });
+
+    // Back to B's page before the lock is released.
+    mockParams.id = b.id;
+    await shown.rerender(<HostOverview />);
+    release();
+    await renaming;
+    await settle();
+
+    expect(real.snapshot().selectedId).toBe(b.id);
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the saved Hosts could not be read: whether the Host is saved is unknown, not \"not saved\"", async () => {
+    const registry = store<RegistrySnapshot>({ state: "failed", failure: "read_failed", hosts: [], selectedId: null });
+    mockServices.current = { registry: { ...registry, select: jest.fn() }, supervisor: { ...store<ConnectionView>(EMPTY_VIEW), refresh: jest.fn() }, pairing: {} };
+    mockParams.id = "host-a";
+    await render(<HostOverview />);
+    expect(screen.getByText("Couldn't read the saved Hosts")).toBeTruthy();
+    expect(screen.getByText(/Whether this Host is saved here is unknown/)).toBeTruthy();
+    expect(screen.queryByText("This Host is not saved here")).toBeNull();
   });
 
   it("says a Host not saved here is not found", async () => {
@@ -277,5 +353,59 @@ describe("the Host page's management target", () => {
     mockParams.id = "gone";
     await render(<HostOverview />);
     expect(screen.getByText("This Host is not saved here")).toBeTruthy();
+  });
+});
+
+describe("forgetting a Host from its connection page", () => {
+  /** A registry whose `forget` ends when the test says: then the Host is gone from the list. */
+  function forgetting() {
+    const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [savedHost(), savedHost({ id: "host-b", name: "Lab Mac" })], selectedId: "host-a" });
+    let finish = () => undefined as void;
+    const forget = jest.fn(
+      (id: string) =>
+        new Promise<void>((done) => {
+          finish = () => {
+            registry.set({ ...registry.snapshot(), hosts: registry.snapshot().hosts.filter((host) => host.id !== id), selectedId: null });
+            done();
+          };
+        }),
+    );
+    mockServices.current = { registry: { ...registry, select: jest.fn(async () => undefined), forget }, supervisor: { ...store<ConnectionView>(connected(savedHost())), refresh: jest.fn() }, pairing: {} };
+    mockParams.id = "host-a";
+    return { forget, finish: () => finish() };
+  }
+
+  async function ask() {
+    await fireEvent.press(screen.getByLabelText("Forget on this device"));
+    await fireEvent.press(within(screen.getByTestId("dialog")).getByText("Forget"));
+  }
+
+  it("goes on to the Hosts once forgotten, from the page still showing it", async () => {
+    const { forget, finish } = forgetting();
+    await render(<HostConnection />);
+    await ask();
+    expect(forget).toHaveBeenCalledWith("host-a");
+    await act(async () => finish());
+    expect(screen.getByText("This Host is not saved here")).toBeTruthy();
+    expect(mockRouter.replace).toHaveBeenCalledWith("/settings/hosts");
+  });
+
+  it("goes nowhere when the page was left before forgetting ended", async () => {
+    const { finish } = forgetting();
+    const shown = await render(<HostConnection />);
+    await ask();
+    await shown.unmount();
+    await act(async () => finish());
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("goes nowhere when another Host's page took its place", async () => {
+    const { finish } = forgetting();
+    const shown = await render(<HostConnection />);
+    await ask();
+    mockParams.id = "host-b";
+    await shown.rerender(<HostConnection />);
+    await act(async () => finish());
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

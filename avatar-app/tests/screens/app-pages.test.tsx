@@ -7,7 +7,7 @@ import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking, StyleSheet, Text } from "react-native";
 
-import { Button } from "../../src/components/controls/inputs";
+import { Button, Toggle } from "../../src/components/controls/inputs";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
 import { InstallScreen, QUICK_START } from "../../src/screens/onboarding/InstallScreen";
@@ -106,6 +106,33 @@ describe("controls", () => {
 
     await render(<Button label="Add route" onPress={jest.fn()} disabled />);
     expect(screen.getByLabelText("Add route").props.accessibilityState.disabled).toBe(true);
+  });
+});
+
+describe("the switch", () => {
+  it("is a switch whose checked state follows its value, turned by Space without scrolling the page", async () => {
+    const onChange = jest.fn();
+    const shown = await render(<Toggle label="Remember this browser" value={false} onChange={onChange} />);
+    const toggle = screen.getByLabelText("Remember this browser");
+    expect(toggle.props.role).toBe("switch");
+    // Its ARIA state, as iOS reads it (the Web page's aria-checked is React Native Web's of the same prop).
+    expect(toggle.props.accessibilityState).toEqual({ checked: false });
+
+    const preventDefault = jest.fn();
+    await fireEvent(toggle, "keyDown", { nativeEvent: { key: " " }, preventDefault });
+    expect(onChange).toHaveBeenCalledWith(true);
+    expect(preventDefault).toHaveBeenCalled();
+
+    // Held down, Space repeats: still one turn. Other keys are not the switch's.
+    await fireEvent(toggle, "keyDown", { nativeEvent: { key: " ", repeat: true }, preventDefault });
+    await fireEvent(toggle, "keyDown", { nativeEvent: { key: "Tab" }, preventDefault: jest.fn() });
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(toggle);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    await shown.rerender(<Toggle label="Remember this browser" value onChange={onChange} />);
+    expect(screen.getByLabelText("Remember this browser").props.accessibilityState).toEqual({ checked: true });
+    expect(screen.getByText("On")).toBeTruthy();
   });
 });
 

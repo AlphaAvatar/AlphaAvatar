@@ -8,11 +8,11 @@ import { diagnosticFact, freshness, restartFact, runningConfigFact, savedConfigF
 import { HostShell } from "../../shells";
 import { refreshAction, type HostPageProps } from "../page";
 
-export function HostConfigurationScreen({ entry, connection, now, onRefresh }: HostPageProps) {
+export function HostConfigurationScreen({ entry, connection, now, problem, onRetry, onRefresh }: HostPageProps) {
   const { configs } = connection;
   const list = configs.freshness === "unknown" ? null : configs.value;
   return (
-    <HostShell id={entry.id} name={entry.name} page="configuration" footer={{ status: "Read-only configuration facts", actions: [refreshAction(connection, onRefresh)] }}>
+    <HostShell id={entry.id} name={entry.name} page="configuration" problem={problem} onRetry={onRetry} footer={{ status: "Read-only configuration facts", actions: [refreshAction(connection, onRefresh)] }}>
       <PageHeading
         eyebrow={`${entry.name} · Configuration`}
         title="Configuration facts"

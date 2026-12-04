@@ -12,7 +12,7 @@ export default function HostConfiguration() {
   const { supervisor } = useServices();
   const managed = useManagedHost(id);
   const now = useNow();
-  if (managed.entry === null || managed.connection === null) return <HostMissing loading={managed.list.state !== "ready" && managed.list.state !== "failed"} />;
+  if (managed.entry === null || managed.connection === null) return <HostMissing list={managed.list} />;
   return (
     <HostConfigurationScreen
       entry={managed.entry}
@@ -20,6 +20,7 @@ export default function HostConfiguration() {
       now={now}
       web={Platform.OS === "web"}
       problem={managed.problem}
+      onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}
     />
   );

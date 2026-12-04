@@ -6,6 +6,8 @@
  */
 import type { ReactNode } from "react";
 
+import { ButtonRow, FactCard, Panel } from "../../components/content/blocks";
+import { Button } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { Shell, type ShellProps } from "../../components/shell/shell";
 
@@ -45,16 +47,25 @@ export function AppSettingsShell({
   );
 }
 
+/**
+ * A managed Host's frame. Every one of its pages shows, first, that the Host could not be made the
+ * one Settings manages (`problem`), with a way to choose it again: its facts are none of its own
+ * until it is.
+ */
 export function HostShell({
   id,
   name,
   page,
+  problem,
+  onRetry,
   footer,
   children,
 }: {
   readonly id: string;
   readonly name: string;
   readonly page: "overview" | "configuration" | "connection";
+  readonly problem: string | null;
+  readonly onRetry: () => void;
   readonly footer?: Footer;
   readonly children: ReactNode;
 }) {
@@ -75,6 +86,16 @@ export function HostShell({
         note: "These pages manage this Host only.",
       }}
       footer={footer}
+      banner={
+        problem === null ? undefined : (
+          <Panel>
+            <FactCard fact={{ caption: "Management target", title: `Couldn't manage ${name} from Settings`, lines: [problem, "Nothing below is read from it until it is chosen."], tone: "failed" }} />
+            <ButtonRow>
+              <Button label="Try again" onPress={onRetry} primary />
+            </ButtonRow>
+          </Panel>
+        )
+      }
     >
       {children}
     </Shell>

@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52：第 6 步的 review 修复（第三十六轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 第 6 步"页面"已实施（§51，基于 `f7cc5b7b`，未提交），等待 review 与 CI；通过后再进入第 7 步"整体联调与记录"。
+- **下一步：** 第 6 步"页面"已实施并提交为 `8afedbad`（§51）；review 的 7 项 P2 已修复（§52，未提交），等待 review 与 CI；通过后再进入第 7 步"整体联调与记录"。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -2949,3 +2949,33 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 - **真实浏览器：** 只用了 headless Chromium；Safari、Firefox 和真实设备浏览器未验证；Web 截图不等于设备验收。
 - **真实 Avatar 运行：** 见上；Figma 画面只作对照，不作为验收。
 - **第 7 步：** 整体联调（两个 Host 切换、前后台、四种尺寸与 Figma 逐页对照）尚未开始。
+
+
+## 52. 第三十六轮：第 6 步的 review 修复（2026-12-04）
+
+基于远端 `8afedbad`（第 6 步，§51）。review 提出 7 项 P2，全部在页面层修复；服务层与协议仍未改动。
+
+### 52.1 修复
+
+1. **离开的 Host 页面仍改变管理对象。** `useManagedHost` 调用 `registry.select(id, { signal })`，页面卸载或换成另一个 Host 时中止信号；注册表在存储锁内、写入前检查信号（已有的契约，`host-registry.test.ts`"choosing a Host"），所以尚未写入的选择不再生效。
+2. **忘记 Host 后的迟到跳转。** 跳转从页面组件移到路由：`registry.forget(id)` 完成后，只有路由仍在显示这个 Host 时（`useStillShowing`：仍挂载且路径中的 ID 未变）才转到 Hosts。删除记录后路由仍在，显示"This Host is not saved here"，随后跳转；已离开或已换成另一个 Host 的页面，不跳转。已接受的删除照常完成。
+3. **读取失败显示成不存在。** Host 路由：注册表 `failed` 显示"Couldn't read the saved Hosts"，这个 Host 是否已保存为 Unknown，不再显示"not saved here"。连接页"Saved access"：凭据 `unknown` 显示 Unknown，`pairing` 显示"Pairing not finished"，不再一律显示"Not paired"。
+4. **配置页、连接页漏掉选择失败。** 失败改由 Host 的框架（`HostShell`）在三个页面统一显示，附"Try again"（重新选择，`useManagedHost` 的 `retry`）。选择失败时待定状态不再显示"检查中"（`pendingState(…, { checking: false })`，监督为 `idle`），"Check now"不可用，因为此时监督的是另一个 Host。
+5. **按名称启动默认 bundle 被标为"非默认"。** Host 的 `source.default` 表示"未给名称、按默认选择"（`select_configuration` 中 `default = target is None`），不表示这个 bundle 是否为默认 bundle。现在显示"Started by name."或"Chosen as the default bundle (no name given)."；它是否为已保存的默认 bundle，只在读到配置列表时另起一行说明（"The saved default bundle is this one／is home／No default bundle is saved"）。
+6. **`restart_required=false` 被过度解释。** 有运行时显示"No restart reported"；没有运行（停止、失败、尚无运行）时显示"Not applicable"；未读取时为 Unknown。不再出现"Running settings have not changed"。`starting` 且没有来源时，标题为"Starting"，不再是"Running"。
+7. **"Remember this browser"开关。** 使用 ARIA 的 `role="switch"` 与 `aria-checked`（React Native Web 写入 DOM，iOS 读作 `accessibilityState.checked`）；按 Space 切换并阻止页面滚动（React Native Web 只对 button 角色把 Space 当作按下），按住不重复切换；Enter 与点击照常切换。
+
+### 52.2 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 28 个测试套件，526 个测试全部通过 |
+| 变异检查（11 处） | 全部被测试发现：选择不带信号；忘记后无条件跳转；读取失败当作不存在；凭据未知当作未配对；不显示选择失败；选择失败仍显示检查中；按名称启动写成"非默认"；没有运行也说无需重启；启动中标题为 Running；Space 不阻止滚动；没有 `aria-checked` |
+| protocol 两侧 `--check`、`pnpm build:web` | 最新；成功 |
+| 真实浏览器引擎（headless Chromium 159，Web 导出） | 开关在 DOM 中为 `role="switch"`、`aria-checked` 随值变化；Tab 可聚焦，焦点环为 2px 蓝色；Space 与 Enter 切换，Space 不滚动页面；没有脚本错误 |
+| 真实 Host（临时主目录，只监听 127.0.0.1） | 重新配对并重拍四种尺寸截图；对 `lab` 启动后的真实配置阶段失败显示为"Asked to start: lab"、阶段与消息原样，重启项为"Not applicable" |
+
+新增的回归测试：真实 `HostRegistry` 在存储锁被占用时，离开 A 的页面回到 B，A 的选择不写入（第 1 项）；忘记完成时页面仍在、已离开、已换成另一个 Host 三种情况（第 2 项）；读取失败与凭据未知（第 3 项）；三个 Host 页面的选择失败与重试（第 4 项）；按名称／按默认启动与已保存默认的组合（第 5 项）；重启项与启动中的标题（第 6 项）；开关的角色、状态、Space、重复按键（第 7 项）。原有测试中固定了错误文案的断言（"not the default bundle""Running settings have not changed"、页面自行跳转）已改为正确的预期。
+
+服务层未改，本轮没有重跑 App 集成测试和 Python 测试。未验证的平台与 §51.8 相同：iOS、Safari／Firefox、真实设备浏览器、可运行的 Avatar（LiveKit 与凭据）。

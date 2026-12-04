@@ -277,8 +277,10 @@ in [CONTRIBUTING](../CONTRIBUTING.md#app-development).
 The App has three sections: Interaction, Workbench and Settings. Settings holds this App's pages
 (its preferences, the Hosts saved here) apart from the Hosts it manages: a Host's pages
 (overview, configuration, connection) name it in their path, and opening one makes it the
-registry's chosen Host, the Host Settings manages and supervision checks. That choice is a
-management target only: Interaction and Workbench do not follow it. First use explains how to
+registry's chosen Host, the Host Settings manages and supervision checks. That choice is the page's
+only while it shows that Host (leaving before it is written abandons it), and a management target
+only: Interaction and Workbench do not follow it. Saved Hosts that cannot be read leave whether a
+Host is saved unknown, never "not saved". First use explains how to
 connect and where installing is explained; pairing shows each step of the pairing service.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is

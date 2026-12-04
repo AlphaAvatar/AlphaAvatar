@@ -153,13 +153,30 @@ describe("a Host's facts", () => {
     expect(text(saved)).not.toMatch(/not configured|unconfigured\./);
   });
 
-  it("never label a bundle started by name the default", () => {
+  it("say how a bundle was chosen (by name, or as the default) apart from which bundle the saved default is", () => {
     const entry = savedHost();
-    const named = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "lab", default: false, file: null }, target: "lab" }) }), NOW) });
-    expect(runningConfigFact(named, NOW).title).toBe("Bundle · lab");
-    expect(text(runningConfigFact(named, NOW))).toContain("not the default bundle");
-    const byDefault = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) });
-    expect(text(runningConfigFact(byDefault, NOW))).toContain("Started as the default bundle.");
+    const saved = current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "1" }], default_bundle: "home" }), NOW);
+    const started = (bundle: string, chosenAsDefault: boolean) =>
+      runningConfigFact(connected(entry, { configs: saved, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle, default: chosenAsDefault, file: null }, target: chosenAsDefault ? null : bundle }) }), NOW) }), NOW);
+
+    // The default bundle, named explicitly: started by name, and it is the saved default.
+    const named = started("home", false);
+    expect(named.title).toBe("Bundle · home");
+    expect(named.lines).toEqual(expect.arrayContaining(["Running · Started by name.", "The saved default bundle is this one."]));
+    expect(text(named)).not.toMatch(/not the default/);
+
+    expect(started("home", true).lines).toEqual(expect.arrayContaining(["Running · Chosen as the default bundle (no name given).", "The saved default bundle is this one."]));
+    expect(started("lab", false).lines).toEqual(expect.arrayContaining(["Running · Started by name.", "The saved default bundle is home."]));
+
+    // The saved configuration not read: nothing said of which bundle is the default.
+    const unread = runningConfigFact(connected(entry, { configs: { freshness: "unknown" }, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "lab", default: false, file: null } }) }), NOW) }), NOW);
+    expect(text(unread)).not.toMatch(/default bundle is/);
+  });
+
+  it("title a run starting with no source reported as starting, never running", () => {
+    const entry = savedHost();
+    const starting = connected(entry, { avatar: current(avatarView({ state: "starting", run: runOf({ state: "starting", source: null, target: "lab" }) }), NOW) });
+    expect(runningConfigFact(starting, NOW)).toMatchObject({ title: "Starting", lines: expect.arrayContaining(["Starting · Asked to start: lab"]) });
   });
 
   it("show a failure during configuration by its stage and reported message, and nothing more", () => {
@@ -174,9 +191,26 @@ describe("a Host's facts", () => {
 
   it("say saved changes need a restart, and keep the diagnostic input unknown", () => {
     const entry = savedHost();
-    const state = connected(entry, { avatar: current(avatarView({ restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW) });
+    const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf(), restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW) });
     expect(restartFact(state, NOW)).toMatchObject({ title: "Saved changes require restart", lines: expect.arrayContaining(["Changed: bundles/home.yaml"]) });
     expect(diagnosticFact()).toMatchObject({ caption: "Diagnostic input · Unknown", title: "Unknown" });
+  });
+
+  it("read no restart required as none reported for a run, as not applicable with none, and unknown before it is read", () => {
+    const entry = savedHost();
+    expect(restartFact(connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) }), NOW).title).toBe("No restart reported");
+    // A new, empty Host: stopped, nothing run.
+    expect(restartFact(connected(entry), NOW).title).toBe("Not applicable");
+    expect(restartFact(connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ state: "failed" }) }), NOW) }), NOW).title).toBe("Not applicable");
+    expect(restartFact(pendingState(entry), NOW).title).toBe("Unknown");
+    for (const state of [connected(entry), pendingState(entry)]) expect(text(restartFact(state, NOW))).not.toMatch(/have not changed/);
+  });
+
+  it("show a Host whose choice failed as not being checked, with nothing to check again", () => {
+    const entry = savedHost();
+    const pending = pendingState(entry, { checking: false });
+    expect(routesFact(pending, entry, NOW, false).title).toBe("Not checked yet");
+    expect(pending.supervision).toBe("idle");
   });
 
   it("show another Host's state for no saved Host but its own", () => {

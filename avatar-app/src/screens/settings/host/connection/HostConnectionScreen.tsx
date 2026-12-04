@@ -3,7 +3,8 @@
  * access this device holds, the Host behind it, and its routes, each checked apart. Routes are
  * this device's: one entered here can be added or removed (the Host lists its own). Forgetting
  * the Host is this device's too, asked first: it does not stop the Avatar, and does not revoke
- * this device on the Host.
+ * this device on the Host. Where to go once it is forgotten is the route's to decide (`onForget`):
+ * only while it still shows this Host.
  */
 import { useState } from "react";
 
@@ -11,12 +12,15 @@ import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } f
 import { Button, Field } from "../../../../components/controls/inputs";
 import { Dialog } from "../../../../components/controls/dialog";
 import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../components/host/facts";
-import { paths, useNavigate } from "../../../../components/shell/navigation";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import { HostShell } from "../../shells";
 import { refreshAction, type HostPageProps } from "../page";
 
 const TRUST = { system: "a certificate this device trusts", pinned: "a TLS key the Host's identity lists", loopback: "plain HTTP on this device" } as const;
+
+/** What this device holds for the Host: a credential secure storage could not read is unknown, not
+ * absent. */
+const SAVED_ACCESS = { none: "Not paired", pairing: "Pairing not finished", held: "Paired", unknown: "Unknown" } as const;
 
 const PERSISTENCE = { session: "for this browser session", remembered: "remembered on this device" } as const;
 
@@ -40,6 +44,8 @@ export function HostConnectionScreen({
   connection,
   now,
   web,
+  problem,
+  onRetry,
   onRefresh,
   onForget,
   onAddRoute,
@@ -49,7 +55,6 @@ export function HostConnectionScreen({
   readonly onAddRoute: (address: string) => Promise<void>;
   readonly onRemoveRoute: (address: string) => Promise<void>;
 }) {
-  const navigate = useNavigate();
   const [forgetting, setForgetting] = useState(false);
   const [address, setAddress] = useState("");
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
@@ -76,6 +81,8 @@ export function HostConnectionScreen({
       id={entry.id}
       name={entry.name}
       page="connection"
+      problem={problem}
+      onRetry={onRetry}
       footer={{
         actions: [
           { label: "Forget on this device", onPress: () => setForgetting(true) },
@@ -105,7 +112,7 @@ export function HostConnectionScreen({
           }}
         />
         <FactCard fact={authorizationFact(connection, entry, now)} />
-        <FactCard fact={{ caption: "Saved access", title: entry.credential.state === "held" ? "Paired" : "Not paired", lines: savedAccess(entry) }} />
+        <FactCard fact={{ caption: "Saved access", title: SAVED_ACCESS[entry.credential.state], lines: savedAccess(entry) }} />
         <FactCard fact={hostFact(connection, now)} />
       </Panel>
 
@@ -157,7 +164,7 @@ export function HostConnectionScreen({
             label: "Forget",
             primary: true,
             disabled: busy,
-            onPress: () => void run(onForget, setForgetProblem, () => { setForgetting(false); navigate.replace(paths.hosts); }),
+            onPress: () => void run(onForget, setForgetProblem, () => setForgetting(false)),
           },
         ]}
       >

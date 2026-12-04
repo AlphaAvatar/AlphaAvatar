@@ -342,8 +342,13 @@ function basename(file: string): string {
   return file.split(/[\\/]/).filter(Boolean).pop() ?? file;
 }
 
-/** What the run in progress (or the last one) was started with, as the Host reports it. */
+/**
+ * What the run in progress (or the last one) was started with, as the Host reports it. A run's
+ * `source.default` says how it was chosen (no name given: the default bundle), not whether the
+ * bundle is the default: that is the saved configuration's fact, said apart when it was read.
+ */
 export function runningConfigFact(state: ConnectionState, now: number): FactModel {
+  const saved = state.configs.freshness === "unknown" ? null : state.configs.value;
   return observedFact("Running configuration", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) => {
     const source = avatar.run?.source ?? null;
     const live = avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping";
@@ -358,10 +363,20 @@ export function runningConfigFact(state: ConnectionState, now: number): FactMode
         : source.file !== null
           ? `Source: ${source.file}`
           : source.default
-            ? "Started as the default bundle."
-            : "Started by name: not the default bundle.";
-    if (live) return { title: started ?? "Running", lines: [`${AVATAR_STATES[avatar.state].title} · ${origin}`] };
-    return { title: "Not running", lines: [started === null ? origin : `Last run: ${started}. ${origin}`, failure].filter((line): line is string => line !== null) };
+            ? "Chosen as the default bundle (no name given)."
+            : "Started by name.";
+    const lines: (string | null)[] = [];
+    if (source?.bundle != null && saved !== null) {
+      lines.push(
+        saved.default_bundle === source.bundle
+          ? "The saved default bundle is this one."
+          : saved.default_bundle === null
+            ? "No default bundle is saved."
+            : `The saved default bundle is ${saved.default_bundle}.`,
+      );
+    }
+    if (live) return { title: started ?? AVATAR_STATES[avatar.state].title, lines: [`${AVATAR_STATES[avatar.state].title} · ${origin}`, ...lines].filter((line): line is string => line !== null) };
+    return { title: "Not running", lines: [started === null ? origin : `Last run: ${started}. ${origin}`, ...lines, failure].filter((line): line is string => line !== null) };
   });
 }
 
@@ -382,13 +397,20 @@ export function savedConfigFact(state: ConnectionState, now: number): FactModel 
   });
 }
 
-/** Whether saved changes wait for a restart. */
+/**
+ * Whether saved changes wait for a restart: said for a run in progress only. With none running it
+ * does not apply; `restart_required` false is "none reported", never "nothing changed".
+ */
 export function restartFact(state: ConnectionState, now: number): FactModel {
-  return observedFact("Configuration snapshots", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) =>
-    avatar.restart_required
-      ? { title: "Saved changes require restart", lines: avatar.changed_files.length > 0 ? [`Changed: ${avatar.changed_files.join(", ")}`] : [] }
-      : { title: "Running settings have not changed", lines: [] },
-  );
+  return observedFact("Configuration snapshots", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) => {
+    if (avatar.restart_required) {
+      return { title: "Saved changes require restart", lines: avatar.changed_files.length > 0 ? [`Changed: ${avatar.changed_files.join(", ")}`] : [] };
+    }
+    const live = avatar.run !== null && (avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping");
+    return live
+      ? { title: "No restart reported", lines: ["The Host reports no saved change waiting for this run to restart."] }
+      : { title: "Not applicable", lines: ["No Avatar is running, so no restart applies."] };
+  });
 }
 
 /** Doctor's input: never taken to be the running or the saved configuration. */
@@ -412,16 +434,17 @@ export function hostFact(state: ConnectionState, now: number): FactModel {
 
 /**
  * The state shown for a Host before the supervisor's state is about it (just chosen, or the
- * state still the Host managed before): every fact unknown, a check under way.
+ * state still the Host managed before): every fact unknown; a check under way, unless (`checking`
+ * false) choosing it failed and none will be.
  */
-export function pendingState(entry: HostEntry): ConnectionState {
+export function pendingState(entry: HostEntry, { checking = true }: { readonly checking?: boolean } = {}): ConnectionState {
   const unknown = { freshness: "unknown" } as const;
   return {
-    supervision: "active",
+    supervision: checking ? "active" : "idle",
     entryId: entry.id,
     address: entry.address,
     route: null,
-    checking: true,
+    checking,
     link: { state: "unknown", reason: null, detail: null, checkedAt: null, lastReachableAt: null, failures: 0, nextCheckAt: null },
     transport: unknown,
     identity: unknown,

@@ -195,6 +195,12 @@ export function Field({
   );
 }
 
+/**
+ * A switch: the whole row is its target. Its role and state are the ARIA ones (`role`,
+ * `aria-checked`), which React Native Web writes to the page and iOS reads as a switch's; Space
+ * turns it as a switch's does (React Native Web presses only buttons with Space), without
+ * scrolling the page, and Enter or a press too.
+ */
 export function Toggle({
   label,
   value,
@@ -207,14 +213,21 @@ export function Toggle({
   readonly note?: string;
 }) {
   const { focused, handlers } = useInteraction();
+  const onKeyDown = (event: { readonly nativeEvent: { readonly key?: string; readonly repeat?: boolean }; preventDefault(): void }) => {
+    const { key, repeat } = event.nativeEvent;
+    if (key !== " " && key !== "Spacebar") return;
+    event.preventDefault();
+    if (!repeat) onChange(!value);
+  };
   return (
     <Pressable
       {...handlers}
       onPress={() => onChange(!value)}
-      accessibilityRole="switch"
+      onKeyDown={onKeyDown}
+      role="switch"
+      aria-checked={value}
       accessibilityLabel={label}
       accessibilityHint={note}
-      accessibilityState={{ checked: value }}
       style={[styles.toggle, focused && FOCUS_RING]}
     >
       <View style={styles.toggleText}>

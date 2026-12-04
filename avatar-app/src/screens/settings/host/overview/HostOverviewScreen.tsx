@@ -37,7 +37,7 @@ export function nextStep(entry: HostEntry, connection: ConnectionState, navigate
   return null;
 }
 
-export function HostOverviewScreen({ entry, connection, now, web, problem, onRefresh, onContinuePairing }: HostPageProps & { readonly onContinuePairing: () => void }) {
+export function HostOverviewScreen({ entry, connection, now, web, problem, onRetry, onRefresh, onContinuePairing }: HostPageProps & { readonly onContinuePairing: () => void }) {
   const navigate = useNavigate();
   const routes = routesFact(connection, entry, now, web);
   const next = nextStep(entry, connection, navigate, onContinuePairing);
@@ -48,6 +48,8 @@ export function HostOverviewScreen({ entry, connection, now, web, problem, onRef
       id={entry.id}
       name={entry.name}
       page="overview"
+      problem={problem}
+      onRetry={onRetry}
       footer={{
         status: "Read-only Host details",
         actions: [refreshAction(connection, onRefresh), { label: "Connection details", onPress: () => navigate.go(paths.hostConnection(entry.id)) }, ...(next === null ? [] : [next])],
@@ -55,11 +57,6 @@ export function HostOverviewScreen({ entry, connection, now, web, problem, onRef
     >
       <PageHeading title={entry.name} lead={lead} />
       <Grid>
-        {problem !== null ? (
-          <GridCell full>
-            <FactCard outlined fact={{ caption: "Management target", title: "Couldn't manage this Host from Settings", lines: [problem] }} />
-          </GridCell>
-        ) : null}
         <GridCell full>
           <FactCard outlined fact={routes} />
         </GridCell>
