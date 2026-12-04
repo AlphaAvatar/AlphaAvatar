@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）；§55–§59：第 7 步的五轮 review 修复（第三十九至四十三轮）。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）；§55–§60：第 7 步的六轮 review 修复（第三十九至四十四轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"：`7ac68822`（§54）、review 修复 `87de03ec`（§55）、`59582743`（§56）、`34c79cf0`（§57）、`ffdaa0eb`（§58）；第五次 review 的 1 项 P2 已修复（§59，未提交），等待 review 与 CI；不进入第 8 步。
+- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"：`7ac68822`（§54）、review 修复 `87de03ec`（§55）、`59582743`（§56）、`34c79cf0`（§57）、`ffdaa0eb`（§58）、`fd7e52c4`（§59）；第六次 review 的 1 项既有 P2 已修复（§60，未提交），等待 review 与 CI；不进入第 8 步。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -3348,6 +3348,57 @@ review 所在环境中，真实 Host 集成测试受 Unix datagram socket 权限
 | `pnpm test:integration`（真实 Host，本机） | 5 个测试套件，41 个测试全部通过 |
 | `node scripts/protocol.mjs --check`、`pnpm build:web` | 最新；成功 |
 | 浏览器端到端 | 29/29 |
+| `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
+
+§54.10 的未验收事项不变。
+
+
+## 60. 第四十四轮：第 7 步第六次 review 的修复（2026-12-05）
+
+基于远端 `fd7e52c4`（§59），该提交的 Quality 和 Docs site 均成功。review 确认 §59 的 P2 已关闭、§58.1 的更正正确，另补查出 1 项既有 P2：`ffdaa0eb` 上同样失败，不是 §59 引入的。服务层和协议没有改动，README 描述的约定不变。
+
+### 60.1 问题：配对完成后，历史前进丢失 Settings 的原入口（P2）
+
+**复现：**
+1. Workbench → Settings → Set up a device → Open invitation → 配对成功 → Open Host overview；
+2. 历史后退两条回到 Workbench，再前进两条回到 Host 页面；
+3. Back to Hosts → Close Settings：回到 Interaction，而不是 Workbench。
+
+**原因：**
+- `finish` 把 Host 页面并入下面已经打开的外层 Settings。那个 Settings 只记着位置 1（Settings 概览），Host 页面却在位置 2（首次使用占的位置）。
+- 后退两条时，外层 Settings 被暂存；前进两条到位置 2 时，恢复条件要求最后一个暂存流程的位置等于当前位置（1 ≠ 2），因此没有恢复。
+- 于是 Host 页面被当作一个没有入口的 Settings 打开，Close 去了默认的 Interaction。
+
+### 60.2 改法
+
+- **交接不再合并：** `finish` 后显示的 Settings 页面作为一个独立的打开流程，占用首次使用原来的历史位置。外层 Settings 留在它自己的位置上，后退、前进时两者各自按位置暂存和恢复。
+- **交接后流程的入口：** 首次使用是从 Settings 打开的，就沿用那个 Settings 的入口（它的调用页，此处为 Workbench）；否则沿用首次使用自己的入口。
+- **Close 何时后退：** 交接后流程的入口不一定是历史中的前一条（此处前一条是 Settings 概览，入口却是 Workbench）。打开的流程新增 `over`，表示入口是否就是它压在上面的那一条：
+  - Close 只在 `over` 为真且位置相符时用 `router.back()`，否则 `replace` 到入口；
+  - 用 `go` 打开的流程 `over` 为真；交接后的流程只有沿用首次使用自己的入口时，才继承首次使用的 `over`。
+- **`replace` 的约定：** 写明 `replace` 只用于流程内移动或去主分区，打开流程用 `go`。全部 `replace` 调用都已核对：要么在流程内，要么是 shell 切换主分区（清空所有流程）。最初曾让 `replace` 打开的流程标为 `over` 为假，但没有页面走这条路径、变异测不到，所以删掉了这个参数，改为写明约定。
+
+### 60.3 测试
+
+- **真实路由测试（`tests/screens/navigation.test.tsx`，24 项）：**
+  - 新增 review 的复现：配对完成、打开 Host 后，保存根状态；后退两条后，用路由器的导航容器把根状态 RESET 回保存的状态。这与 Expo 在浏览器前进时恢复已跟踪条目相同，条目 key 也一并恢复。之后 Back to Hosts → Close Settings 回到 Workbench；
+  - `OpenFlows` 规则测试中原来的交接用例改为：交接后的 Settings 关闭到 Workbench，`previous` 为假。
+- **浏览器（Web 导出，真实 Host）新增一项：**
+  - 路径：Workbench → Settings → Set up a device → I have a Host address → 在 Host A 上批准 → Open Host overview → `history.go(-2)` → `history.go(2)` → Back to Hosts → Close Settings，回到 Workbench；
+  - Web 的 Welcome 没有 Open invitation，所以用 I have a Host address；页面显示的是上一项检查留下、仍在等待批准的 Host A 配对。历史的形状与原生路径相同（首次使用内都是替换）；
+  - **对照：** 把交接改回"并入下面的 Settings"后构建，同一检查失败，停在 `/interaction`，与 review 一致；
+  - 修复后共 30/30。
+- **变异检查：** 本轮 2 处都被发现：交接时并入下面的 Settings（review 指出的行为）；Close 不看 `over`。§56、§58、§59 的 11 处重跑，全部被发现。
+
+### 60.4 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 29 个测试套件，556 个测试全部通过 |
+| `pnpm test:integration`（真实 Host，本机） | 5 个测试套件，41 个测试全部通过 |
+| `node scripts/protocol.mjs --check`、`pnpm build:web` | 最新；成功 |
+| 浏览器端到端 | 30/30 |
 | `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
 
 §54.10 的未验收事项不变。

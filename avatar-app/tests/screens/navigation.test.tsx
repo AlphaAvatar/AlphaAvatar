@@ -7,9 +7,9 @@
  * (Figma Navigation ownership 3401:4237).
  */
 import { describe, expect, it, jest } from "@jest/globals";
-import { Slot, router } from "expo-router";
+import { Slot, router, useNavigationContainerRef } from "expo-router";
 import { act, fireEvent, renderRouter, screen, testRouter } from "expo-router/testing-library";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import Start from "../../src/app/index";
 import Install from "../../src/app/install";
@@ -81,11 +81,24 @@ function services() {
   return { runtime, pairing };
 }
 
+/** The router's navigation container, to restore a history state as the browser's Forward does
+ * (a RESET to the state saved for that entry, its keys included). */
+const container: { current: ReturnType<typeof useNavigationContainerRef> | null } = { current: null };
+
+function Container() {
+  const ref = useNavigationContainerRef();
+  useEffect(() => {
+    container.current = ref;
+  }, [ref]);
+  return null;
+}
+
 /** The App's routes, under the root layout's providers (no fonts, stand-in services). */
 async function app(initialUrl: string) {
   const made = services();
   const Layout = ({ children }: { readonly children?: ReactNode }) => (
     <AppServicesProvider runtime={made.runtime}>
+      <Container />
       <NavigationFlows>{children ?? <Slot />}</NavigationFlows>
     </AppServicesProvider>
   );
@@ -373,6 +386,30 @@ describe("links the system opens after going back", () => {
   });
 });
 
+describe("the history's Forward to a Host just paired", () => {
+  it("returns to the Settings it was handed to, closing to that Settings' caller", async () => {
+    const { pairing } = await app("/workbench");
+    await press("Settings");
+    await press("Set up a device");
+    await press("Open invitation");
+    await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
+    await press("Open Host overview");
+    expect(screen).toHavePathname("/settings/host/host-a");
+    const saved = container.current!.getRootState();
+
+    await act(() => {
+      router.back();
+      router.back();
+    });
+    expect(screen).toHavePathname("/workbench");
+    await act(() => container.current!.reset(saved)); // Forward two: the very entries again.
+    expect(screen).toHavePathname("/settings/host/host-a");
+    await press("Back to Hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+});
+
 describe("going back past flows", () => {
   it("leaves the inner Settings going back two entries at once to the outer one: Close returns to the outer one's caller", async () => {
     await app("/workbench");
@@ -447,9 +484,12 @@ describe("the open flows", () => {
     flows.shown("settings", 1, history(1));
     flows.moved("/settings/hosts", "/pair");
     flows.shown("onboarding", 2, history(2));
-    flows.finished("onboarding", "/settings/host/x"); // Opened from Settings: back into it, its entry kept.
-    expect(entry(flows.close("settings", 2))).toBe("/workbench");
+    flows.finished("onboarding", "/settings/host/x"); // Opened from Settings: that Settings' caller, from the finished flow's place.
+    flows.shown("settings", 2, history(2));
+    expect(flows.close("settings", 2)).toEqual({ entry: "/workbench", previous: false }); // Not the previous entry: in its place.
+    flows.shown(null, 2, history(2)); // Workbench, in its place.
     expect(entry(flows.close("onboarding", 2))).toBeNull();
+    expect(entry(flows.close("settings", 2))).toBeNull();
 
     // Going back past flows leaves them, by their place in the history.
     flows.moved("/workbench", "/settings");

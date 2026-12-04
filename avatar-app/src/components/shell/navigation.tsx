@@ -9,11 +9,12 @@
  * a flow takes the place of the page shown, so a flow holds one place in the history). A flow
  * opened from another stays over it: Settings opened from getting started closes back to it, and
  * getting started opened from Settings closes back to that Settings page. Getting started ends
- * in Settings only when it finishes (`finish`: a Host just paired, opened), handing over its
- * entry. Each open flow is tied to the place its pages hold in the history: going back past it,
- * by any number of entries at once, leaves it, and going forward to it again returns to it. A
- * flow shown without being opened here (a link, the first page) has no entry: closing it goes to
- * where it belongs.
+ * in Settings only when it finishes (`finish`: a Host just paired, opened): the Settings page
+ * shown takes its place in the history, closing where the Settings it was opened from would
+ * (its caller's), else where getting started would. Each open flow is tied to the place its pages
+ * hold in the history: going back past it, by any number of entries at once, leaves it, and
+ * going forward to those same entries again returns to it. A flow shown without being opened
+ * here (a link, the first page) has no entry: closing it goes to where it belongs.
  */
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -43,11 +44,13 @@ export function flowOf(path: string): Flow | null {
   return null;
 }
 
-/** An open flow: the page it was opened from (null: not opened from a page here), the place its
- * pages hold in the history and the key of the entry there (null until its first page is shown). */
+/** An open flow: the page it was opened from (null: not opened from a page here), whether that
+ * page is the history's entry just before it (it was opened over it), the place its pages hold
+ * in the history and the key of the entry there (null until its first page is shown). */
 interface OpenFlow {
   readonly flow: Flow;
   readonly entry: string | null;
+  readonly over: boolean;
   at: number | null;
   key: string | null;
 }
@@ -79,12 +82,14 @@ export class OpenFlows {
       return;
     }
     if (this.#open.at(-1)?.flow === flow) return;
-    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from, at: null, key: null }];
+    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from, over: true, at: null, key: null }];
   }
 
   /**
-   * `flow` finished, going on to `to` in its place: it closes, and the page it was opened from
-   * becomes the entry of `to`'s flow, unless that flow is the one it was opened over.
+   * `flow` finished, going on to `to` in its place: it closes, and `to`'s flow opens in its place
+   * in the history. That flow returns where the flow it was opened over would have, when it is the
+   * same (getting started opened from Settings: Settings' own caller); else where the finished one
+   * would have.
    */
   finished(flow: Flow, to: string): void {
     this.#ahead = [];
@@ -92,8 +97,23 @@ export class OpenFlows {
     const finished = index < 0 ? null : this.#open[index]!;
     if (index >= 0) this.#open = this.#open.slice(0, index);
     const next = flowOf(to);
-    if (next === null) this.#open = [];
-    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry: finished?.entry ?? null, at: finished?.at ?? null, key: null }];
+    if (next === null) {
+      this.#open = [];
+      return;
+    }
+    const under = this.#open.at(-1);
+    const continued = under?.flow === next ? under : null;
+    this.#open = [
+      ...this.#open,
+      {
+        flow: next,
+        entry: continued !== null ? continued.entry : (finished?.entry ?? null),
+        // Its entry is the history's previous entry only when the finished flow's was it.
+        over: continued === null && (finished?.over ?? false),
+        at: finished?.at ?? null,
+        key: null,
+      },
+    ];
   }
 
   /**
@@ -134,7 +154,7 @@ export class OpenFlows {
     // (its own place kept: closing it then takes this page's place), or one opened from nowhere.
     const index = this.#innermost(flow);
     if (index < 0) {
-      this.#open = [...this.#open, { flow, entry: null, at, key: keys[at] ?? null }];
+      this.#open = [...this.#open, { flow, entry: null, over: false, at, key: keys[at] ?? null }];
       return;
     }
     this.#open = this.#open.slice(0, index + 1);
@@ -151,9 +171,9 @@ export class OpenFlows {
     this.#ahead = [];
     const index = this.#innermost(flow);
     if (index < 0) return { entry: null, previous: false };
-    const { entry, at: own } = this.#open[index]!;
+    const { entry, over, at: own } = this.#open[index]!;
     this.#open = this.#open.slice(0, index);
-    return { entry, previous: entry !== null && own === at };
+    return { entry, previous: entry !== null && over && own === at };
   }
 }
 
@@ -242,7 +262,8 @@ function here(pathname: string, params: Record<string, string | string[] | undef
 export interface Navigate {
   /** Open a page over this one: entering a flow, or within a primary section. */
   readonly go: (path: string) => void;
-  /** Show a page in this one's place: moving within a flow, or to a primary section. */
+  /** Show a page in this one's place: moving within a flow, or to a primary section (a flow is
+   * opened with `go`, over the page it is opened from). */
   readonly replace: (path: string) => void;
   /** Close `flow`: back to the page it was opened from, else to `fallback`. */
   readonly close: (flow: Flow, fallback: string) => void;
