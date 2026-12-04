@@ -289,7 +289,8 @@ Settings or getting started returns to the page that opened it, however many of 
 visited (opened directly, to where it belongs); Settings opened from getting started closes back
 to it, and getting started hands over to Settings only when it finishes on the Host just paired; a
 Host's pages go back to the Hosts. Each open flow is tied to its place in the history, so going
-back past it, by any number of entries, leaves it, and going forward to it again returns to it. The
+back past it, by any number of entries, leaves it, and going forward to its very entries again
+returns to it (a link opened there instead makes new entries, and leaves it gone). The
 pairing page remembers which invitation each history entry took: coming back to the entry does
 not begin it again, while another invitation, even one the system opens on the page shown, is
 taken.

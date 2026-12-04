@@ -352,6 +352,27 @@ describe("an invitation the system gives the page shown", () => {
   });
 });
 
+describe("links the system opens after going back", () => {
+  it("make new entries, not the history's Forward: Close returns to the outer Settings' caller", async () => {
+    await app("/workbench");
+    await press("Settings");
+    await press("Set up a device");
+    await press("Settings"); // Inner Settings, over getting started.
+    await act(() => {
+      router.back();
+      router.back();
+    });
+    expect(screen).toHavePathname("/settings");
+    for (const page of ["settings/hosts", "settings/preferences"]) {
+      await act(async () => system.link!({ url: `alphaavatar://${page}` }));
+      await act(async () => jest.runOnlyPendingTimers());
+    }
+    expect(screen).toHavePathname("/settings/preferences");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+});
+
 describe("going back past flows", () => {
   it("leaves the inner Settings going back two entries at once to the outer one: Close returns to the outer one's caller", async () => {
     await app("/workbench");
@@ -396,71 +417,89 @@ describe("going back past flows", () => {
   });
 });
 
+/** A history `at` + 1 entries long, its entries' keys as the router gives them (`branch`: from that
+ * place on, entries made anew). */
+function history(at: number, branch?: number): string[] {
+  return Array.from({ length: at + 1 }, (_, place) => (branch !== undefined && place >= branch ? `new-${place}` : `entry-${place}`));
+}
+
 describe("the open flows", () => {
   it("remember where each was opened from, keep a flow opened from another over it, and hand over only on finishing", () => {
     const flows = new OpenFlows();
     const entry = (closed: { entry: string | null }) => closed.entry;
     flows.moved("/workbench", "/settings");
-    flows.shown("settings", 1);
+    flows.shown("settings", 1, history(1));
     flows.moved("/settings", "/settings/hosts"); // Within Settings.
     flows.moved("/settings/hosts", "/pair");
-    flows.shown("onboarding", 2);
+    flows.shown("onboarding", 2, history(2));
     flows.moved("/pair", "/install"); // Within getting started.
     flows.moved("/install", "/settings"); // Settings over it.
-    flows.shown("settings", 3);
+    flows.shown("settings", 3, history(3));
     expect(flows.close("settings", 3)).toEqual({ entry: "/install", previous: true });
     expect(entry(flows.close("onboarding", 2))).toBe("/settings/hosts");
     expect(entry(flows.close("settings", 1))).toBe("/workbench");
 
     flows.moved("/interaction", "/welcome");
-    flows.shown("onboarding", 1);
+    flows.shown("onboarding", 1, history(1));
     flows.finished("onboarding", "/settings/host/x"); // A Host just paired, opened: Settings returns where getting started would have.
     expect(flows.close("settings", 1)).toEqual({ entry: "/interaction", previous: true });
     flows.moved("/workbench", "/settings/hosts");
-    flows.shown("settings", 1);
+    flows.shown("settings", 1, history(1));
     flows.moved("/settings/hosts", "/pair");
-    flows.shown("onboarding", 2);
+    flows.shown("onboarding", 2, history(2));
     flows.finished("onboarding", "/settings/host/x"); // Opened from Settings: back into it, its entry kept.
     expect(entry(flows.close("settings", 2))).toBe("/workbench");
     expect(entry(flows.close("onboarding", 2))).toBeNull();
 
     // Going back past flows leaves them, by their place in the history.
     flows.moved("/workbench", "/settings");
-    flows.shown("settings", 1);
+    flows.shown("settings", 1, history(1));
     flows.moved("/settings", "/welcome");
-    flows.shown("onboarding", 2);
+    flows.shown("onboarding", 2, history(2));
     flows.moved("/welcome", "/settings");
-    flows.shown("settings", 3);
-    flows.shown("settings", 1); // Two entries back at once.
+    flows.shown("settings", 3, history(3));
+    flows.shown("settings", 1, history(1)); // Two entries back at once.
     expect(flows.close("settings", 1)).toEqual({ entry: "/workbench", previous: true });
 
     // The history's Forward returns to the flows left by going back; a move made here ends that.
     flows.moved("/workbench", "/settings");
-    flows.shown("settings", 1);
+    flows.shown("settings", 1, history(1));
     flows.moved("/settings", "/welcome");
-    flows.shown("onboarding", 2);
+    flows.shown("onboarding", 2, history(2));
     flows.moved("/welcome", "/settings");
-    flows.shown("settings", 3);
-    flows.shown("settings", 1); // Back two.
-    flows.shown("onboarding", 2); // Forward one, then another.
-    flows.shown("settings", 3);
+    flows.shown("settings", 3, history(3));
+    flows.shown("settings", 1, history(1)); // Back two.
+    flows.shown("onboarding", 2, history(2)); // Forward one, then another.
+    flows.shown("settings", 3, history(3));
     expect(flows.close("settings", 3)).toEqual({ entry: "/welcome", previous: true });
     expect(entry(flows.close("onboarding", 2))).toBe("/settings");
     expect(entry(flows.close("settings", 1))).toBe("/workbench");
     flows.moved("/workbench", "/settings");
-    flows.shown("settings", 1);
+    flows.shown("settings", 1, history(1));
     flows.moved("/settings", "/welcome");
-    flows.shown("onboarding", 2);
-    flows.shown("settings", 1); // Back one; then a move made here: what was ahead is gone.
+    flows.shown("onboarding", 2, history(2));
+    flows.shown("settings", 1, history(1)); // Back one; then a move made here: what was ahead is gone.
     flows.moved("/settings", "/settings/hosts");
-    flows.shown("onboarding", 2); // Reached by a link: opened from nowhere here.
+    flows.shown("onboarding", 2, history(2)); // Reached by a link: opened from nowhere here.
     expect(entry(flows.close("onboarding", 2))).toBeNull();
     expect(entry(flows.close("settings", 2))).toBe("/workbench");
 
+    // A new entry where a flow was left (a link opened there) is no Forward: what was left is gone.
+    flows.moved("/workbench", "/settings");
+    flows.shown("settings", 1, history(1));
+    flows.moved("/settings", "/welcome");
+    flows.shown("onboarding", 2, history(2));
+    flows.moved("/welcome", "/settings");
+    flows.shown("settings", 3, history(3));
+    flows.shown("settings", 1, history(1)); // Back two.
+    flows.shown("settings", 2, history(2, 2)); // A link: /settings/hosts, a new entry.
+    flows.shown("settings", 3, history(3, 2)); // Another: /settings/preferences, at the place the inner Settings had.
+    expect(flows.close("settings", 3)).toEqual({ entry: "/workbench", previous: false });
+
     flows.moved("/interaction", "/settings");
-    flows.shown(null, 0); // A primary page shown, however.
+    flows.shown(null, 0, history(0)); // A primary page shown, however.
     expect(entry(flows.close("settings", 0))).toBeNull();
-    flows.shown("settings", 0); // Shown without being opened here.
+    flows.shown("settings", 0, history(0)); // Shown without being opened here.
     expect(entry(flows.close("settings", 0))).toBeNull();
   });
 });

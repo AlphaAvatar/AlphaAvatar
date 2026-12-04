@@ -43,12 +43,13 @@ export function flowOf(path: string): Flow | null {
   return null;
 }
 
-/** An open flow: the page it was opened from (null: not opened from a page here), and the place
- * its pages hold in the history (null until its first page is shown). */
+/** An open flow: the page it was opened from (null: not opened from a page here), the place its
+ * pages hold in the history and the key of the entry there (null until its first page is shown). */
 interface OpenFlow {
   readonly flow: Flow;
   readonly entry: string | null;
   at: number | null;
+  key: string | null;
 }
 
 /**
@@ -58,8 +59,9 @@ interface OpenFlow {
  */
 export class OpenFlows {
   #open: OpenFlow[] = [];
-  // Flows left by going back, later in the history: the history's Forward may return to them;
-  // any move made here ends them.
+  // Flows left by going back, later in the history, each on the entry it was left on: the
+  // history's Forward to those very entries returns to them; a new entry in their place (a link,
+  // a navigation) or any move made here ends them.
   #ahead: OpenFlow[] = [];
 
   /** Where the innermost `flow` is, or -1. */
@@ -77,7 +79,7 @@ export class OpenFlows {
       return;
     }
     if (this.#open.at(-1)?.flow === flow) return;
-    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from, at: null }];
+    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from, at: null, key: null }];
   }
 
   /**
@@ -91,20 +93,25 @@ export class OpenFlows {
     if (index >= 0) this.#open = this.#open.slice(0, index);
     const next = flowOf(to);
     if (next === null) this.#open = [];
-    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry: finished?.entry ?? null, at: finished?.at ?? null }];
+    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry: finished?.entry ?? null, at: finished?.at ?? null, key: null }];
   }
 
   /**
-   * A page of `flow` (null: a primary section) shown at place `at` in the history, however it was
-   * reached: flows whose pages are later in the history were left (going back past them).
+   * A page of `flow` (null: a primary section) shown at place `at` in the history, whose entries
+   * have `keys`, however it was reached: flows whose pages are later in the history were left
+   * (going back past them).
    */
-  shown(flow: Flow | null, at: number): void {
+  shown(flow: Flow | null, at: number, keys: readonly string[]): void {
     const left = this.#open.findIndex((open) => open.at !== null && open.at > at);
     if (left >= 0) {
       this.#ahead = [...this.#open.slice(left), ...this.#ahead];
       this.#open = this.#open.slice(0, left);
     }
-    // Forward again to where flows were left: they return, as they were.
+    // Another entry where a flow was left (a link, a navigation there): the history branched, and
+    // what was left there and after it is gone.
+    const branched = this.#ahead.findIndex((open) => open.at === null || open.key === null || (open.at < keys.length && keys[open.at] !== open.key));
+    if (branched >= 0) this.#ahead = this.#ahead.slice(0, branched);
+    // Forward again to the very entries flows were left on (all that remain): they return, as they were.
     const later = this.#ahead.findIndex((open) => open.at !== null && open.at > at);
     const returning = later < 0 ? this.#ahead : this.#ahead.slice(0, later);
     const last = returning.at(-1);
@@ -120,17 +127,22 @@ export class OpenFlows {
     const top = this.#open.at(-1);
     if (top?.flow === flow && (top.at === null || top.at === at)) {
       top.at = at;
+      top.key = keys[at] ?? null;
       return;
     }
     // Reached another way (a link, the history): this flow's innermost open at this place or before
     // (its own place kept: closing it then takes this page's place), or one opened from nowhere.
     const index = this.#innermost(flow);
     if (index < 0) {
-      this.#open = [...this.#open, { flow, entry: null, at }];
+      this.#open = [...this.#open, { flow, entry: null, at, key: keys[at] ?? null }];
       return;
     }
     this.#open = this.#open.slice(0, index + 1);
-    this.#open[index]!.at ??= at;
+    const found = this.#open[index]!;
+    if (found.at === null) {
+      found.at = at;
+      found.key = keys[at] ?? null;
+    }
   }
 
   /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any, and
@@ -145,21 +157,18 @@ export class OpenFlows {
   }
 }
 
-/** Where the page shown is in the history: the innermost navigator's index and its entry's key. */
-function placeOf(state: unknown): { readonly at: number; readonly key: string | null } {
-  let at = 0;
-  let key: string | null = null;
+/** Where the page shown is in the history: the innermost navigator's index, its entry's key, and
+ * the keys of that navigator's entries. */
+function placeOf(state: unknown): { readonly at: number; readonly key: string | null; readonly keys: readonly string[] } {
+  let place: { at: number; key: string | null; keys: readonly string[] } = { at: 0, key: null, keys: [] };
   let level = state as { index?: number; routes?: { key: string; state?: unknown }[] } | undefined;
   while (level?.routes !== undefined && level.routes.length > 0) {
     const index = level.index ?? level.routes.length - 1;
     const route = level.routes[index]!;
-    if (route.state === undefined) {
-      at = index;
-      key = route.key;
-    }
+    if (route.state === undefined) place = { at: index, key: route.key, keys: level.routes.map((entry) => entry.key) };
     level = route.state as typeof level;
   }
-  return { at, key };
+  return place;
 }
 
 /** The App's open flows, and what a page noted for a history entry (the invitation it took there).
@@ -179,8 +188,9 @@ const NavigationContext = createContext<Navigation | null>(null);
 export function NavigationFlows({ children }: { readonly children: ReactNode }) {
   const [navigation] = useState<Navigation>(() => ({ flows: new OpenFlows(), notes: new Map() }));
   const pathname = usePathname();
-  const { at } = placeOf(useRootNavigationState());
-  useEffect(() => navigation.flows.shown(flowOf(pathname), at), [navigation, pathname, at]);
+  const { at, keys } = placeOf(useRootNavigationState());
+  const entries = keys.join("\n");
+  useEffect(() => navigation.flows.shown(flowOf(pathname), at, entries === "" ? [] : entries.split("\n")), [navigation, pathname, at, entries]);
   return <NavigationContext.Provider value={navigation}>{children}</NavigationContext.Provider>;
 }
 
