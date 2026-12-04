@@ -1,0 +1,170 @@
+/**
+ * A Host's connection and its verification (Figma C33, C40): the transport, the identity, the
+ * access this device holds, the Host behind it, and its routes, each checked apart. Routes are
+ * this device's: one entered here can be added or removed (the Host lists its own). Forgetting
+ * the Host is this device's too, asked first: it does not stop the Avatar, and does not revoke
+ * this device on the Host.
+ */
+import { useState } from "react";
+
+import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../components/content/blocks";
+import { Button, Field } from "../../../../components/controls/inputs";
+import { Dialog } from "../../../../components/controls/dialog";
+import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../components/host/facts";
+import { paths, useNavigate } from "../../../../components/shell/navigation";
+import type { HostEntry } from "../../../../services/hosts/host-registry";
+import { HostShell } from "../../shells";
+import { refreshAction, type HostPageProps } from "../page";
+
+const TRUST = { system: "a certificate this device trusts", pinned: "a TLS key the Host's identity lists", loopback: "plain HTTP on this device" } as const;
+
+const PERSISTENCE = { session: "for this browser session", remembered: "remembered on this device" } as const;
+
+function savedAccess(entry: HostEntry): string[] {
+  const { credential } = entry;
+  const lines = [
+    {
+      none: "No credential on this device.",
+      pairing: `Pairing not finished (${credential.stage ?? "not sent"}).`,
+      held: `Held ${credential.persistence === null ? "on this device" : PERSISTENCE[credential.persistence]}.`,
+      unknown: "Secure storage could not say whether it is here.",
+    }[credential.state],
+  ];
+  if (credential.scopes.length > 0) lines.push(`Scopes: ${credential.scopes.join(", ")}.`);
+  if (credential.deviceId !== null) lines.push(`Device ID on the Host: ${credential.deviceId}.`);
+  return lines;
+}
+
+export function HostConnectionScreen({
+  entry,
+  connection,
+  now,
+  web,
+  onRefresh,
+  onForget,
+  onAddRoute,
+  onRemoveRoute,
+}: HostPageProps & {
+  readonly onForget: () => Promise<void>;
+  readonly onAddRoute: (address: string) => Promise<void>;
+  readonly onRemoveRoute: (address: string) => Promise<void>;
+}) {
+  const navigate = useNavigate();
+  const [forgetting, setForgetting] = useState(false);
+  const [address, setAddress] = useState("");
+  const [routeProblem, setRouteProblem] = useState<string | null>(null);
+  const [forgetProblem, setForgetProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // One change at a time; what failed is said beside where it was asked.
+  const run = async (work: () => Promise<void>, report: (problem: string | null) => void, after?: () => void) => {
+    setBusy(true);
+    report(null);
+    try {
+      await work();
+      after?.();
+    } catch (error) {
+      report(error instanceof Error ? error.message : "It did not finish");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const manual = entry.routes.filter((route) => route.source === "manual").length;
+
+  return (
+    <HostShell
+      id={entry.id}
+      name={entry.name}
+      page="connection"
+      footer={{
+        actions: [
+          { label: "Forget on this device", onPress: () => setForgetting(true) },
+          refreshAction(connection, onRefresh),
+        ],
+      }}
+    >
+      <PageHeading eyebrow={`${entry.name} · Technical details`} title="Connection & verification" lead="Identity, transport and authorization are checked separately." />
+      <Panel
+        side={
+          <>
+            {web ? (
+              <Note title="Browser guarantee">{"A browser cannot inspect or pin the actual TLS key: HTTPS plus the Host's signed identity is weaker than the native check. There is no certificate bypass."}</Note>
+            ) : null}
+            <Note title="Invitation contents">{"An invitation carries routes, the Host's identity key, its expiry and the pairing code. Never a long-lived credential or a provider key."}</Note>
+          </>
+        }
+      >
+        <FactCard fact={transportFact(connection, now, web)} />
+        <FactCard fact={identityFact(connection, entry, now)} />
+        <FactCard
+          fact={{
+            caption: "Saved identity",
+            title: entry.identity.state === "confirmed" ? "Confirmed" : "Not confirmed",
+            code: entry.identity.fingerprint,
+            lines: [`Host ID ${entry.identity.hostId ?? "unknown"}.`, ...(entry.identity.confirmedAt === null ? [] : [`Confirmed ${dateTime(entry.identity.confirmedAt)}.`])],
+          }}
+        />
+        <FactCard fact={authorizationFact(connection, entry, now)} />
+        <FactCard fact={{ caption: "Saved access", title: entry.credential.state === "held" ? "Paired" : "Not paired", lines: savedAccess(entry) }} />
+        <FactCard fact={hostFact(connection, now)} />
+      </Panel>
+
+      <SectionCaption>Routes</SectionCaption>
+      <Panel
+        side={
+          <Note title="One Host, several routes">{"Every route must prove the same Host identity before this device's access is used. A new address is not a new Host."}</Note>
+        }
+      >
+        {entry.routes.length === 0 ? <FactCard fact={{ caption: "Routes", title: "No saved route", lines: ["Add an address the Host can be reached at."] }} /> : null}
+        {entry.routes.map((route) => {
+          const preferred = Object.entries(entry.preferred)
+            .filter(([, taken]) => taken === route.address)
+            .map(([network]) => network);
+          return (
+            <FactCard
+              key={route.address}
+              fact={{
+                caption: `${route.source === "manual" ? "Entered on this device" : "Listed by the Host"}${connection.route?.address === route.address ? " · taken by the last check" : ""}`,
+                title: route.address,
+                lines: [
+                  route.trust === null ? "Not reached yet." : `Trusted by ${TRUST[route.trust.kind]}.`,
+                  ...(preferred.length > 0 ? [`Tried first on: ${preferred.join(", ")}.`] : []),
+                ],
+              }}
+            />
+          );
+        })}
+        <ButtonRow>
+          {entry.routes
+            .filter((route) => route.source === "manual" && (manual > 1 || entry.routes.length > 1))
+            .map((route) => (
+              <Button key={route.address} label={`Remove ${route.address}`} disabled={busy} onPress={() => void run(() => onRemoveRoute(route.address), setRouteProblem)} />
+            ))}
+        </ButtonRow>
+        <Field label="Add a route" value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" note="An address of this same Host: it is checked against the saved identity before anything is sent." problem={routeProblem} />
+        <ButtonRow>
+          <Button label="Add route" disabled={busy || address.trim() === ""} onPress={() => void run(() => onAddRoute(address.trim()), setRouteProblem, () => setAddress(""))} />
+        </ButtonRow>
+      </Panel>
+
+      <Dialog
+        visible={forgetting}
+        title={`Forget ${entry.name} on this device?`}
+        lead="This removes the saved connection and this device's credential from this device."
+        onCancel={{ label: "Keep it", onPress: () => { setForgetting(false); setForgetProblem(null); } }}
+        actions={[
+          {
+            label: "Forget",
+            primary: true,
+            disabled: busy,
+            onPress: () => void run(onForget, setForgetProblem, () => { setForgetting(false); navigate.replace(paths.hosts); }),
+          },
+        ]}
+      >
+        <FactCard fact={{ caption: `Avatar on ${entry.name}`, title: "Keeps its current state", lines: ["Forgetting, closing the App and stopping the Avatar are different actions."] }} />
+        <FactCard fact={{ caption: "This device on the Host", title: "Stays authorized until revoked there", code: "alphaavatar host devices --revoke DEVICE" }} />
+        {forgetProblem !== null ? <Body>{forgetProblem}</Body> : null}
+      </Dialog>
+    </HostShell>
+  );
+}

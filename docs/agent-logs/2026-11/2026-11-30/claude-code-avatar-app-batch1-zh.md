@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 回到本批第 6 步"页面"（§13.14），尚未开始；开始后接着记录在本日志。
+- **下一步：** 第 6 步"页面"已实施（§51，基于 `f7cc5b7b`，未提交），等待 review 与 CI；通过后再进入第 7 步"整体联调与记录"。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -2862,3 +2862,90 @@ JS 包能导出，不代表 iOS 验收通过。
 - **完整安装包构建：** 本机没有执行（磁盘空间不足），只验证了以同样方式安装的基础环境和新增的冒烟检查。
 - **异地接入：** 只有方案，尚未实现；蜂窝网络下的验收依赖中继。
 - **IPv6：** 这台开发机没有 IPv6 路由，邀请中的 IPv6 地址只用测试替身验证过，真实的 IPv6 局域网未验证。
+
+
+## 51. 第三十五轮：第一批第 6 步，页面（2026-12-04）
+
+### 51.1 基线与范围
+
+- **基线：** 远端 `dev/v0.7.0` 的 `f7cc5b7b`（只更新 R6 收尾日志；最后一次通过 review 的生产代码是 `48ec20f7`，Quality、Linux package、Docs site 三个 CI 全绿）。开始时工作区干净。
+- **依据：** AGENTS.md；App README；`docs/cli/host-zh.md`；本日志 §13.10、§13.14–§13.17；联合重构日志 §46–§50；Roadmap；`docs/layouts/application-home-zh.md`；Figma 的 Current implementation entry、Current development handoff（3912:5672）和配置事实映射。协议以现行代码和生成的契约为准（`/hello`、`/api/`、配对 v2、修订 `1ab774d358a65ff4`）。
+- **实施：** 首次使用与安装指引；Host 列表、添加与配对、Host 详情；配对的等待、确认、继续、停止等待和撤回；路由、身份、兼容、授权、Avatar 与配置事实；失败原因与下一步、浏览器限制、无可用路由；共用 tokens 与组件、四种尺寸、键盘与焦点、无障碍。
+- **不在范围（未做）：** 配置与凭据编辑、Doctor 执行、Avatar 启停／更新／回滚、安装按钮、Host 一侧的邀请与批准、LiveKit 会话与媒体、跨设备能力来源选择、设备端 runtime、分布式执行。服务层（`services/`）与协议没有改动。
+
+### 51.2 结构
+
+- **路由（`src/app/`）：** `/` 只做分流（没有已保存的 Host 时进入 `/welcome`，否则 `/interaction`）；`/interaction`、`/workbench`；`/welcome`、`/install`、`/pair`；`/settings`、`/settings/preferences`、`/settings/hosts`；`/settings/host/[id]`、`…/configuration`、`…/connection`。
+- **页面（`src/screens/`，按功能分层，与路由一致）：** `onboarding/`（WelcomeScreen、InstallScreen、OnboardingShell）、`pairing/`（PairingScreen、`components/PairingEntry`）、`interaction/`、`workbench/`、`settings/`（`shells.tsx`；`overview/`、`preferences/`、`hosts/`；`host/` 下是所管理 Host 的 `overview/`、`configuration/`、`connection/`，以及共用的 `page.ts`、`managed.ts`、`now.ts`、`HostMissing`）。
+- **共用组件（`src/components/`，按功能分层）：** `shell/`（外壳、导航路径、四种布局与减少动态效果）、`controls/`（按钮与输入、图标、对话框）、`content/`（标题、玻璃面板、事实卡片、说明、状态标签）、`host/`（`facts.ts` 把各条状态轴写成文字，`versions.ts` 写版本建议）。原 `connection-lines.ts`、`blocks.tsx`、`StartScreen` 由它们取代。
+- **主题（`src/theme/`）：** 按 Figma 变量命名的颜色、运行状态色（只用于运行状态，并且总与名称同时出现）、Geist 字体样式、间距、圆角、44 点控件、2 点焦点环。
+- **资源：** `assets/fonts/` 是 Geist、Geist Mono 和 SIL OFL 1.1 许可（`OFL.txt`），由根布局经 `expo-font` 加载（加载失败时用系统字体）；`expo-font` 原本就随 `expo` 安装，本轮写入 `package.json` 的直接依赖（`~58.0.12`，锁文件只增加这一条导入记录）。`assets/icons/` 是设计稿 App / Icon 中 back、close、refresh、settings 四个图标：从设计稿下载的矢量（`source/`）按 16 点组件的布局绘制成 1x／2x／3x PNG，App 不需要新增 SVG 渲染依赖。
+- **层级规则：** 不变；ESLint 规则本身按递归通配匹配，`tests/lint` 增加了嵌套目录（`settings/host/overview`、`components/host`）的用例。
+
+### 51.3 页面与 Figma 的对应
+
+| 页面 | Figma | 说明 |
+| --- | --- | --- |
+| Host 概览 `/settings/host/[id]` | 规范画板 Large 3914:13841、Laptop 3914:14030、Tablet 3914:14219、Mobile 3914:14408 | 路由（整行）、身份｜兼容、授权｜Avatar、运行配置｜配置快照、已保存 bundle｜诊断输入、管理对象（整行）；底栏"只读 Host 详情" |
+| 连接 `/settings/host/[id]/connection` | C33、C40 | 传输、身份、已保存身份、授权、已保存的访问、Host；路由列表与本机录入的路由；"在本机忘记"走对话框 |
+| 配置 `/settings/host/[id]/configuration` | 配置事实映射 | 运行、已保存、诊断输入分开；bundle 与 profile 列表，只有默认 bundle 标"默认" |
+| Host 列表 `/settings/hosts` | C04（Large 3389:12413、Tablet 3389:12601、Mobile 2939:38183） | 按句柄说明删去"分别选择能力来源"提示 |
+| 设置 `/settings`、偏好 `/settings/preferences` | S00（3389:3641 等）、S01（3389:3683 等） | 偏好只显示事实（深色、English、跟随系统的动态效果与文字大小），没有麦克风与扬声器项 |
+| 首次使用 `/welcome` | D00（原生）、D01（Web） | 原生：`alphaavatar host pair`、打开邀请、手动输入；Web：安装指引与已安装 Host 的连接 |
+| 安装指引 `/install` | D00 的"安装"入口 | 只有指引：README 的安装命令与系统要求，按钮只打开快速开始文档 |
+| 配对 `/pair` | C16、C19–C26、D03、E03、P10 | 每个配对步骤一页；离开确认是对话框（C24） |
+| 失败与恢复 | E01、E02、E21、E26、C27、C31、C34–C38 | 由概览的各卡片与底栏的下一步呈现 |
+| Interaction、Workbench | App / Shell | 只保留位置，不显示会话、媒体、任务或运行数据 |
+
+Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferences、Hosts（没有 App updates）；所管理 Host 下是 Overview、Configuration、Connection（没有 Diagnostics、Host updates）。
+
+### 51.4 状态的显示
+
+- **逐轴、新旧分开：** 每张卡片的标题注明"Current""Last seen HH:MM"或"Unknown"；上次看到的值前加"Last seen:"，状态色退为灰色。Avatar 只有当前应答说 stopped 才显示 Stopped；管理连接断开时显示"上次看到"，并说明这不表示 Avatar 已停止。
+- **版本：** Host 较旧——"Update the Host to match this App"；App 较旧——"Update this App to match the Host"；同版本不同协议——"These builds do not match. Use matching App and Host builds."；`/hello` 读不懂——"Compatibility unknown"，不猜升级目标；5xx（包括 `/hello` 的）——"The connection is temporarily unavailable"，不给升级建议，兼容卡片保持原样。
+- **路由：** 同一身份的多条路由：首选路由没被采用而备用路由连上——"Connected via backup route"，列出当前路由和"Not taken this time"；全部失败——"No route answered"，写明试了几条；没有任何路由——"No available route"，下一步是添加路由；浏览器网络错误——"The browser could not connect"，原因不确定，没有绕过方式。
+- **授权：** 403——"This device lacks management permission"，明确说重新配对不是解决办法，不提供配对按钮；401——"authorization was rejected"，凭据清除结果已知且为 `cleared` 时才提供"Pair again"；读不出凭据——不当作"未配对"。
+- **配对：** "Sending saved request"、等待、"Approved: confirming"、已保存各自成页；提交结果未知——"Request result unknown"，只提供继续同一请求或撤回；`interrupted` 按已保存的阶段显示"Confirmation result unknown""Request result unknown"或"Withdrawal result unknown"，存储失败与它留下的结果（unchanged／partial／unknown）另列；撤回无应答——"Withdrawal result unknown"；"Couldn't prepare pairing"注明没有发送任何内容。结果未知的步骤都不写成失败、取消或未执行。
+- **配置事实：** 没有 bundle——"No bundles found"，并说明这不能证明 Host 未配置；显式文件运行——"Explicit file · 文件名"，"Running · Source: 路径"；非默认 bundle 不标默认；配置阶段失败——"Last attempt failed during 阶段 · 消息"，原样显示，不断言配置无效；`restart_required`——"Saved changes require restart"并列出文件；诊断输入始终为 Unknown，不默认为运行配置。恢复连接只重新读取，不要求配置，也不运行 Doctor。
+
+### 51.5 接口边界与适配
+
+- **页面只用现有服务：** 经 `services/react` 的 `useServices`、`useHostRegistry`、`useConnection`、`usePairing`；不创建网络客户端，不复制连接或配对状态机。服务由 AppRuntime 持有，切换页面不重建运行时、不关闭服务；离开配对页不取消进行中的配对。
+- **管理对象：** 打开 `/settings/host/[id]` 调用 `registry.select(id)`，使它成为设置所管理、连接监督所检查的 Host（`screens/settings/host/managed.ts`）。没有扩展 `select()` 的含义：Interaction 和 Workbench 不读取它，也不绑定任何能力。
+- **同一 Host 的检查：** Host 页面只显示 `entryId` 等于路径中 Host 的连接状态，否则所有事实显示为未知（`pendingState`）；之前管理的 Host 迟到的状态不会进入新页面。配对结果页只在连接状态属于刚保存的 Host（`entryId` 相同）时显示 Avatar。
+- **字段名按现行契约：** 例如 `AvatarView.run.failure.stage／message`、`run.source.default`、`restart_required`、`changed_files`、`ConfigList.default_bundle／settings_problem`；Figma 示例中的字段名不照搬。
+- **最小的适配：**
+  - `pair.tsx` 打开时，若配对停在已结束的结果（saved、rejected、expired、invalidated、withdrawn、left）且没有带邀请，就回到入口；等待中、继续中的配对原样显示。
+  - 配对页增加 `stageOf(entryId)`（取自已保存 Host 的 `credential.stage`），只用来给 `interrupted` 选择措辞。
+  - "在本机忘记"调用 `registry.forget`；本机录入路由的添加与删除调用 `registry.addRoute／removeRoute`；"Check now"调用 `supervisor.refresh()`，在后台暂停时不可用。
+  - 应用内没有扫码器：相机扫描邀请后打开 App 的配对页，页面只给出这样的指引。
+- **只显示能执行的操作：** 没有安装、更新、启动、停止、诊断、扫码按钮；安装只有指引（README 中的命令，`docs.alphaavatar.io` 的快速开始）。
+
+### 51.6 布局与无障碍
+
+- **四种尺寸：** 按"窗口宽度 ÷ 文字缩放"选择：≥1680 Large（侧栏 272）、≥1180 Laptop（侧栏 232）、≥720 Tablet（无侧栏，≥900 时两列）、其余 Mobile（一栏）。文字放大到 200% 时，笔记本上的页面变为平板的一栏布局。没有侧栏时，设置的子页面显示为标题下的一行；配对的步骤只是展示，手机上不显示。
+- **键盘与焦点：** 焦点顺序为侧栏、页头、页面、底栏；获得焦点的控件有 2 点蓝色焦点环；对话框（React Native `Modal`）在 Web 上把焦点留在其中、Escape 关闭、关闭后焦点回到打开它的控件；取消按钮排在第一个，焦点从不改变任何东西的选项开始。
+- **其他：** 控件至少 44×44；长地址与长错误可以在任意位置换行；底栏在滚动区之外；安全区由 `react-native-safe-area-context` 提供；减少动态效果时页面没有动画（本轮没有动画）；状态色总与状态名称同时出现。
+
+### 51.7 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint`（含层级规则） | 通过 |
+| `pnpm test` | 28 个测试套件，514 个测试全部通过；新增 `tests/unit/host-facts.test.ts`、`tests/screens/host-pages.test.tsx`、`tests/screens/app-pages.test.tsx`，重写 `tests/screens/pairing-screen.test.tsx`，删除 `start-screen.test.tsx` |
+| `pnpm test:integration`（真实 Host） | 4 个测试套件，31 个测试全部通过（服务层未改，仍运行一次） |
+| `node scripts/protocol.mjs --check`、`python scripts/protocol/export.py --check` | 都是最新 |
+| `pnpm build:web` | 成功 |
+| 变异检查（7 处） | 全部被测试发现：去掉同一 Host 检查（Host 页面、配对结果）、401 未清除时也提供配对、去掉"Last seen"标记、未知兼容性给出升级建议、对话框取消按钮不在首位、手机上显示配对步骤 |
+| 文档 | `scripts/docs/check_docs.py` 与文档站本地构建，见 §51.8 |
+
+页面测试覆盖：首次使用、没有 Host、添加／配对／继续；两个 Host 之间切换且迟到的状态被隔离；未知／当前／上次看到；版本与协议不匹配、临时失败、没有路由、401／403；配对提交、确认、撤回结果未知；配置事实的组合；不支持的操作不出现；键盘焦点环、对话框的取消与关闭、手机布局、长内容。
+
+**四种尺寸的截图（Web 导出，真实 Host）：** 在临时应用主目录（scratchpad，只监听 127.0.0.1）运行 `alphaavatar host start`，Web 导出由本机 127.0.0.1 上的静态服务提供，`management.origins` 只允许该来源；用 Playwright 驱动的 Chromium headless shell 159 完成邀请、请求、在 Host 上批准、保存，再截取各页面在 1920×1200、1440×900、1024×1366、390×844 下的画面，以及 Host 停止后的"上次看到"、对 `lab` 启动后配置阶段的真实失败、Tab 焦点、200% 文字（720×450 CSS 像素）。页面没有脚本错误。截图只在本机，不入库。没有可运行的 Avatar（需要 LiveKit 与凭据），所以显式文件运行、非默认 bundle 运行和 `restart_required` 只由页面测试的合成数据验证，真实运行留到第 7 步。
+
+### 51.8 未验证与遗留
+
+- **iOS：** 没有在 Xcode、模拟器或 iPhone 上运行；Geist 字体、PNG 图标、安全区、`Modal` 的无障碍焦点和 Local Network 提示在 iOS 上的表现都未验证。
+- **真实浏览器：** 只用了 headless Chromium；Safari、Firefox 和真实设备浏览器未验证；Web 截图不等于设备验收。
+- **真实 Avatar 运行：** 见上；Figma 画面只作对照，不作为验收。
+- **第 7 步：** 整体联调（两个 Host 切换、前后台、四种尺寸与 Figma 逐页对照）尚未开始。

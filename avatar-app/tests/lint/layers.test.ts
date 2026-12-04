@@ -28,7 +28,7 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ["src/components", 'import { HostRegistry as probe } from "../services/hosts/host-registry";', true],
   ["src/components", 'import type { HostEntry as probe } from "../services/hosts/host-registry";', false],
   ["src/components", 'import { useServices as probe } from "../services/react";', false],
-  ["src/components", 'import { StartScreen as probe } from "../screens/onboarding/StartScreen";', true],
+  ["src/components", 'import { WelcomeScreen as probe } from "../screens/onboarding/WelcomeScreen";', true],
   ["src/components", 'import { colors as probe } from "../theme";', false],
   // Screens: the same, but other screens and shared components are theirs to use.
   ["src/screens/settings", 'import { appVersion as probe } from "../../platform/app-info";', true],
@@ -36,11 +36,16 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ["src/screens/settings", 'import type { PairingStep as probe } from "../../services/pairing/pairing";', false],
   ["src/screens/settings", 'import { usePairing as probe } from "../../services/react";', false],
   ["src/screens/settings", 'import { PairingScreen as probe } from "../pairing/PairingScreen";', false],
-  ["src/screens/settings", 'import { Button as probe } from "../../components/blocks";', false],
+  ["src/screens/settings", 'import { Button as probe } from "../../components/controls/inputs";', false],
+  // The same at any depth: a Host's page, a component of one function.
+  ["src/screens/settings/host/overview", 'import { appVersion as probe } from "../../../../platform/app-info";', true],
+  ["src/screens/settings/host/overview", 'import { useServices as probe } from "../../../../services/react";', false],
+  ["src/components/host", 'import { HostRegistry as probe } from "../../services/hosts/host-registry";', true],
+  ["src/components/host", 'import type { HostEntry as probe } from "../../services/hosts/host-registry";', false],
   ["src/screens/settings", 'import probe from "../../app/index";', true],
   // Below the screens: none reaches a screen, a component or the theme.
   ["src/services", 'import { PairingScreen as probe } from "../screens/pairing/PairingScreen";', true],
-  ["src/services", 'import { Button as probe } from "../components/blocks";', true],
+  ["src/services", 'import { Button as probe } from "../components/controls/inputs";', true],
   ["src/services", 'import { colors as probe } from "../theme";', true],
   ["src/services", 'import { systemClock as probe } from "../platform/clock";', false],
   ["src/platform", 'import { HostRegistry as probe } from "../services/hosts/host-registry";', true],

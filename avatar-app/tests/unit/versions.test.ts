@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "@jest/globals";
 
-import { versionAdvice } from "../../src/components/versions";
+import { versionAdvice } from "../../src/components/host/versions";
 import { APP_VERSIONS, PROTOCOL, RELEASE_VERSION, relation, release } from "../../src/protocol";
 import { UNCONFIRMED, compatibilityOf, unreadable } from "../../src/services/connection/connection-view";
 
@@ -27,15 +27,16 @@ describe("versions", () => {
 });
 
 describe("what the App says to do", () => {
-  it("names which to upgrade, a build mismatch, or that compatibility cannot be confirmed", () => {
+  it("names which side to update, a build mismatch, or that compatibility is unknown, with no target guessed", () => {
     const host = (version: string, protocol = PROTOCOL) => compatibilityOf({ version, protocol });
-    expect(versionAdvice(host("0.0.1")).title).toBe("Upgrade the Host");
-    expect(versionAdvice(host("0.0.1")).text).toContain(`Upgrade the Host to ${RELEASE_VERSION}`);
-    expect(versionAdvice(host("99.0.0")).title).toBe("Upgrade this App");
-    expect(versionAdvice(host("99.0.0")).text).toContain("Upgrade the App to 99.0.0");
-    expect(versionAdvice(host(RELEASE_VERSION, "0".repeat(16))).title).toBe("Development builds do not match");
-    expect(versionAdvice(UNCONFIRMED).title).toBe("Compatibility cannot be confirmed");
-    expect(versionAdvice(UNCONFIRMED).text).toContain("Nothing was sent");
+    expect(versionAdvice(host("0.0.1")).title).toBe("Update the Host to match this App");
+    expect(versionAdvice(host("0.0.1")).text).toBe(`The Host runs 0.0.1; this App is ${RELEASE_VERSION}.`);
+    expect(versionAdvice(host("99.0.0")).title).toBe("Update this App to match the Host");
+    expect(versionAdvice(host("99.0.0")).text).toBe(`This App is ${RELEASE_VERSION}; the Host runs 99.0.0.`);
+    expect(versionAdvice(host(RELEASE_VERSION, "0".repeat(16))).title).toBe("These builds do not match");
+    expect(versionAdvice(UNCONFIRMED).title).toBe("Compatibility unknown");
+    expect(versionAdvice(UNCONFIRMED).text).toContain("Nothing was sent but the version check");
+    expect(versionAdvice(UNCONFIRMED).text).not.toContain(RELEASE_VERSION);
     expect(versionAdvice(unreadable("status")).title).toBe("Unexpected answer");
   });
 });

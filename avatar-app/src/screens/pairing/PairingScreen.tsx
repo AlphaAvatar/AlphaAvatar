@@ -1,20 +1,23 @@
 /**
- * Pairing, as the plan's step 5 needs it (Figma Setup C19–C26, D03, E03; their layout comes with
- * the design system, step 6): open an invitation or enter an address and code, see what the
- * check found, confirm the Host by its identity's fingerprint, wait for approval, and the
- * result. Each failure says what it is: the address not reachable or answering with an error,
- * its transport not trusted, its identity not shown, another Host, or the request not made or
- * not approved. Nothing here sends a request on its own.
+ * Pairing (Figma Setup C19–C26, D03, E03): open an invitation or enter an address and code, see
+ * what the check found, confirm the Host by its identity, wait for approval, and the result. Each
+ * failure says what it is, and an outcome not known is said to be unknown, never failed,
+ * cancelled or not done: the same request is resumed or checked, never sent as a second one.
+ * Stopping waiting (only on this device) and withdrawing (on the Host) are two actions. Nothing
+ * here sends a request on its own, and leaving this page does not end a pairing under way.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
 
-import { Actions, Button, Fact, Heading, Screen } from "../../components/blocks";
-import { versionAdvice } from "../../components/versions";
-import { IDENTITY_PROBLEMS } from "../../components/connection-lines";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../components/content/blocks";
+import type { ButtonProps } from "../../components/controls/inputs";
+import { Dialog } from "../../components/controls/dialog";
+import { avatarFact, IDENTITY_PROBLEMS } from "../../components/host/facts";
+import { versionAdvice } from "../../components/host/versions";
 import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../protocol";
+import type { ConnectionState } from "../../services/connection/connection-view";
+import type { CredentialStage } from "../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../services/pairing/pairing";
-import { colors, radius, space } from "../../theme";
+import { OnboardingShell } from "../onboarding/OnboardingShell";
 import { PairingEntry } from "./components/PairingEntry";
 
 export interface PairingActions {
@@ -33,12 +36,18 @@ export interface PairingScreenProps {
   readonly actions: PairingActions;
   /** An invitation the App was opened with (a scanned code, a link). */
   readonly invitation?: string;
+  /** Open on the address and code, filled with this address (pairing a saved Host again). */
+  readonly manual?: { readonly address: string };
   /** The Web keeps a credential for the browser session unless the user asks to be remembered. */
   readonly web: boolean;
   readonly deviceName: string;
   readonly now: () => number;
-  /** The Avatar as supervision reads it, once saved; null when not read yet. */
-  readonly avatar: string | null;
+  /** The managed Host's connection: shown on the result only when it is the Host just saved. */
+  readonly connection: ConnectionState;
+  /** The stage a saved pairing reached, by its saved Host: what an unknown outcome was of. */
+  readonly stageOf: (entryId: string) => CredentialStage | null;
+  readonly onClose: () => void;
+  readonly onOpenHost: (entryId: string) => void;
   readonly onDone: () => void;
 }
 
@@ -46,35 +55,439 @@ const MANAGE = "Manage this Host";
 
 const MANAGE_NOTE = "May change configuration, credentials and Avatar state. Does not approve other devices or join media sessions.";
 
+const STORAGE = {
+  unavailable: "Secure storage is not available here",
+  read_failed: "Secure storage could not be read",
+  write_failed: "Secure storage could not be written",
+  corrupt: "What secure storage holds cannot be read",
+} as const;
+
+const LEFT = {
+  unchanged: "Nothing it was asked to change was changed.",
+  partial: "Part of it was saved.",
+  unknown: "What it left is unknown: it is read back before it is relied on.",
+} as const;
+
 function hostOf(address: string): string {
   return address.replace(/^https?:\/\//, "");
 }
 
 function countdown(until: number | null, now: number): string {
-  if (until === null) return "until the Host decides or it expires";
+  if (until === null) return "Until the Host decides or the code expires";
   const left = Math.max(0, Math.round((until - now) / 1000));
   return `Expires in ${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
 }
 
-export function PairingScreen(props: PairingScreenProps) {
-  const notice = props.queued ? (
-    <View style={styles.queued}>
-      <Text>A new invitation is waiting: it is checked once this pairing ends.</Text>
-    </View>
-  ) : null;
-  return (
-    <>
-      {notice}
-      <Steps {...props} />
-    </>
-  );
+/** One step's page: the onboarding step it belongs to, what it says, and what may be done. */
+interface Page {
+  readonly stage: 0 | 1 | 2;
+  readonly eyebrow: string;
+  readonly title: string;
+  readonly lead?: string;
+  readonly facts?: readonly FactModel[];
+  readonly notes?: readonly { readonly title: string; readonly text: string }[];
+  readonly actions?: readonly ButtonProps[];
+  readonly status?: string;
 }
 
-function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone }: PairingScreenProps) {
+interface Context {
+  readonly actions: PairingActions;
+  readonly web: boolean;
+  readonly now: number;
+  readonly connection: ConnectionState;
+  readonly stageOf: (entryId: string) => CredentialStage | null;
+  readonly again: () => void;
+  readonly leave: () => void;
+  readonly close: () => void;
+  readonly onOpenHost: (entryId: string) => void;
+  readonly onDone: () => void;
+}
+
+function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context): Page {
+  const { actions, web, now, again, close } = context;
+  const back: ButtonProps = { label: "Back", onPress: again };
+
+  switch (step.step) {
+    case "checking":
+      return {
+        stage: 1,
+        eyebrow: "Check the target",
+        title: `Checking ${hostOf(step.target.address)}`,
+        lead: "Checking the Host's version and identity. Nothing secret is sent yet.",
+        facts: [
+          { caption: "1 · Network", title: "Connecting", tone: "waiting", lines: ["An invitation is not a network path."] },
+          { caption: "2 · Secure transport", title: "Pending", lines: ["A certificate this device trusts, or one the Host's identity signs for."] },
+          { caption: "3 · Host identity", title: "Not checked yet", lines: ["A document the Host's identity key signs, checked on this device."] },
+        ],
+        status: "Checking…",
+        actions: [{ label: "Stop checking", onPress: again }],
+      };
+
+    case "invitation_expired":
+      return {
+        stage: 0,
+        eyebrow: "Connection",
+        title: "Invitation expired",
+        lead: "Show a new code on the computer (alphaavatar host pair), and open it here.",
+        facts: [{ caption: "Pairing code", title: "Expired", lines: ["A new code, a rejection or a Host restart also ends a pending attempt."] }],
+        actions: [{ label: "Open a new invitation", onPress: again, primary: true }],
+      };
+
+    case "unreachable": {
+      const host = hostOf(step.target.address);
+      const retry: ButtonProps = { label: "Try again", onPress: () => void actions.begin(step.target), primary: true };
+      if (step.reason === "unsupported") {
+        return {
+          stage: 0,
+          eyebrow: "Connection",
+          title: "This App cannot pair here",
+          lead: web
+            ? "This page cannot check a Host's identity: open the App over https:// (or on the Host's own computer). Nothing was sent."
+            : "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent.",
+          actions: [back],
+        };
+      }
+      if (step.reason === "server") {
+        return {
+          stage: 1,
+          eyebrow: "Connection",
+          title: `${host} answered with an error`,
+          lead: "The connection is temporarily unavailable: the Host may be failing or restarting, or something in front of it refused. Nothing was sent, and no update is needed for this.",
+          facts: [{ caption: "What to do", title: "Check that the Host runs", code: "alphaavatar host status", lines: ["Then try again."] }],
+          actions: [back, retry],
+        };
+      }
+      return {
+        stage: 1,
+        eyebrow: "Connection",
+        title: `Cannot reach ${host}`,
+        lead:
+          step.reason === "offline"
+            ? "This device has no network connection. Nothing was sent."
+            : step.reason === "timeout"
+              ? "No answer came in time over any of its addresses. Nothing was sent."
+              : "Nothing answered at its addresses. Nothing was sent.",
+        facts: [
+          {
+            caption: "Address not reachable",
+            title: "Unknown cause",
+            lines: [
+              web
+                ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content). There is no bypass."
+                : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
+            ],
+          },
+        ],
+        notes: [{ title: "Remote Hosts", text: "A Host outside this network needs a secure address its owner provides: an invitation is not a network path." }],
+        actions: [back, retry],
+      };
+    }
+
+    case "redirected":
+      return {
+        stage: 1,
+        eyebrow: "Connection",
+        title: "This address redirects",
+        lead: `It points to ${step.detail}. Not followed: nothing was sent there.`,
+        notes: [{ title: "What to do", text: "Ask for the address that answers itself." }],
+        actions: [back],
+      };
+
+    case "untrusted":
+      return step.shown === null
+        ? {
+            stage: 1,
+            eyebrow: "Connection",
+            title: "This connection is not secure",
+            lead: web
+              ? "No certificate this browser trusts, or plain HTTP to another machine: a credential would cross the network unprotected. Nothing was sent."
+              : "Over plain HTTP to another machine, a credential would cross the network readable. Nothing was sent.",
+            notes: [{ title: "What to do", text: "Use the https:// address the computer shows." }],
+            actions: [back],
+          }
+        : {
+            stage: 1,
+            eyebrow: "Connection",
+            title: "Not a certificate the Host signs for",
+            lead: "The address answered with a certificate key that no certificate authority vouches for and the Host's identity does not list. Nothing was sent.",
+            facts: [{ caption: "Key the address showed", title: "Not trusted", code: pinForPeople(step.shown) }],
+            notes: [{ title: "What to do", text: "Show a new invitation on the computer, and check the network you are on." }],
+            actions: [back],
+          };
+
+    case "unverified": {
+      const { target, entryId } = step;
+      const retry: ButtonProps | null =
+        entryId !== null
+          ? { label: "Try again", onPress: () => void actions.resume(entryId), primary: true }
+          : target !== null
+            ? { label: "Try again", onPress: () => void actions.begin(target), primary: true }
+            : null;
+      return {
+        stage: 1,
+        eyebrow: "Connection",
+        title: step.problem === "not_listed" ? "Connection key not authorized" : "Couldn't verify this Host",
+        lead: `What answered is not shown to be the Host: ${IDENTITY_PROBLEMS[step.problem]}. Nothing secret was sent.`,
+        notes: [
+          {
+            title: "What to do",
+            text: `Check the address and this device's clock, then try again; or show a new invitation on the computer.${entryId !== null ? " The pairing is kept: trying again goes on with it." : ""}`,
+          },
+        ],
+        actions: retry === null ? [back] : [back, retry],
+      };
+    }
+
+    case "incompatible": {
+      const advice = versionAdvice(step.compatibility);
+      const { entryId } = step;
+      return {
+        stage: 1,
+        eyebrow: "Connection · version",
+        title: advice.title,
+        lead: advice.text,
+        facts: [
+          entryId !== null
+            ? { caption: "The pairing is kept", title: "With this device's credential, nothing more sent", lines: ["Once the versions match it is sent again as it was, or waited for."] }
+            : { caption: "Sent to this Host", title: "Nothing but a version check", lines: ["No pairing code or credential was sent. Check again once the versions match."] },
+        ],
+        actions: entryId !== null ? [back, { label: "Check again", onPress: () => void actions.resume(entryId), primary: true }] : [back],
+      };
+    }
+
+    case "not_this_host":
+      return {
+        stage: 1,
+        eyebrow: "Connection",
+        title: "Another Host answered",
+        lead:
+          step.target.expected !== null
+            ? "Its identity key is not the one the invitation names, or not the saved Host's. Nothing was sent."
+            : "Its identity key is not the saved Host's: it is another Host. Nothing was sent.",
+        notes: [{ title: "What to do", text: "Check the address. A Host that was reinstalled is a new Host: forget the saved one, then pair again." }],
+        actions: [back],
+      };
+
+    case "already_paired":
+      return {
+        stage: 1,
+        eyebrow: "Connection",
+        title: "Already paired with this Host",
+        lead: "This device holds access to this Host already, or a pairing of it is still finishing. Nothing was sent.",
+        notes: [{ title: "To pair again", text: "Leave the saved Host first (revoking this device on it), or forget it on this device." }],
+        actions: [back, { label: "Go on with it", onPress: () => void actions.resume(step.entryId), primary: true }],
+      };
+
+    case "confirm": {
+      const transport =
+        step.transport.state === "pinned"
+          ? "A certificate key the Host's identity signs for, held to for everything sent"
+          : step.transport.state === "system_trusted"
+            ? "A certificate this device trusts"
+            : "Plain HTTP on this device only";
+      return {
+        stage: 1,
+        eyebrow: "Check the target · 2 of 3",
+        title: `Connect to ${hostOf(step.target.address)}?`,
+        lead: "Confirm this is the computer showing the invitation before requesting access.",
+        facts: [
+          {
+            caption: "Host identity",
+            title: `Fingerprint ${step.host.fingerprint} · version ${step.host.version}`,
+            lines: [
+              step.compare
+                ? "Compare the fingerprint with the computer's screen (alphaavatar host pair): this device trusts the Host it shows."
+                : "Signed by the identity key the invitation names, checked on this device.",
+            ],
+          },
+          { caption: "Requested access", title: MANAGE, lines: [MANAGE_NOTE] },
+        ],
+        notes: [{ title: "Connection checked", text: transport }],
+        actions: [
+          { label: "Choose another Host", onPress: again },
+          { label: "Request access", onPress: () => void actions.request(), primary: true },
+        ],
+      };
+    }
+
+    case "requesting":
+      return {
+        stage: 1,
+        eyebrow: "Pairing",
+        title: "Sending saved request",
+        lead: "This device made its own credential and saved the request before sending it; the Host receives only the credential's hash.",
+        status: "Sending…",
+      };
+
+    case "not_requested": {
+      const reasons = {
+        wrong_code: ["That is not the Host's pairing code", "Check the code on the computer. Too many wrong codes end it."],
+        no_code: ["No pairing code is active", "It expired, was used, or a new one replaced it. Show a new code on the computer."],
+        conflict: ["The Host already has another request with this ID", "Nothing of this one was kept. Ask again: a new request gets a new ID."],
+        refused: ["The Host refused the request", "Check the device name and try again."],
+        storage: ["Couldn't prepare pairing", "Nothing was sent: this device could not keep what pairing needs. Check its storage and try again."],
+        saved_changed: ["The saved Host was forgotten or changed", "Nothing was sent: it was forgotten, pointed at another address or answered as another Host after it was checked. Check it again to pair with it."],
+        unknown: ["Request result unknown", "No answer came: it may have reached the Host. It is kept: resuming sends the same request again, never a second one; or withdraw it."],
+      } as const;
+      const [title, lead] = reasons[step.reason];
+      const { entryId, target } = step;
+      const actionsFor: ButtonProps[] =
+        step.reason === "unknown" && entryId !== null
+          ? [
+              { label: "Withdraw request", onPress: () => void actions.withdraw(entryId) },
+              { label: "Resume this request", onPress: () => void actions.resume(entryId), primary: true },
+            ]
+          : target !== null
+            ? [back, { label: "Ask again", onPress: () => void actions.begin(target), primary: true }]
+            : [back];
+      return { stage: 1, eyebrow: "Pairing", title, lead, actions: actionsFor };
+    }
+
+    case "waiting": {
+      const { request, compatibility, interrupted } = step;
+      const facts: FactModel[] = [];
+      if (request.deviceName !== "") facts.push({ caption: "This device", title: request.deviceName, lines: [`Saved request ${request.requestId.slice(0, 8)}…`] });
+      if (request.fingerprint !== null) facts.push({ caption: "Request code", title: request.fingerprint, lines: ["It must match the computer's screen."] });
+      facts.push({ caption: "Requested access", title: MANAGE, lines: ["Does not grant pairing authority or media and session access."] });
+      if (compatibility !== null) {
+        const advice = versionAdvice(compatibility);
+        facts.push({ caption: "Version", title: advice.title, lines: [advice.text, "The request is kept. Its credential is not sent until the versions match."] });
+      }
+      facts.push({
+        caption: "Waiting",
+        title: compatibility !== null ? "Paused for the version" : interrupted ? "The Host does not answer: still trying" : countdown(request.expiresAt, now),
+        tone: compatibility !== null || interrupted ? "waiting" : "running",
+        lines: ["The same request is resumed after an interruption. Approval is followed by this device's confirmation, then the connection."],
+      });
+      return {
+        stage: 1,
+        eyebrow: "Pairing · waiting for approval",
+        title: "Approve on the computer",
+        lead: "The request and credential are saved on this device. Waiting for the Host's owner to approve.",
+        facts,
+        actions: [{ label: "Stop waiting", onPress: context.leave, primary: true }],
+      };
+    }
+
+    case "stopped":
+      return {
+        stage: 1,
+        eyebrow: "Pairing",
+        title: "Waiting stopped",
+        lead: "Only this device stopped checking: the request stays pending on the computer until it is decided, withdrawn or expires.",
+        actions: [
+          { label: "Withdraw request", onPress: () => void actions.withdraw(step.request.entryId) },
+          { label: "Resume waiting", onPress: () => void actions.resume(), primary: true },
+        ],
+      };
+
+    case "rejected":
+    case "expired":
+    case "invalidated":
+    case "withdrawn":
+    case "left": {
+      const outcomes = {
+        rejected: ["Request rejected", "The computer's owner rejected this device."],
+        expired: ["Request expired", "No decision came before it expired. Show a new code on the computer."],
+        invalidated: ["Request no longer valid", "A new code, a Host restart or a revocation ended it: the Host does not know this device's credential."],
+        withdrawn: ["Request withdrawn", "The computer no longer lists it."],
+        left: ["This device left the Host", "It was approved first; it has revoked itself on the Host."],
+      } as const;
+      const [title, lead] = outcomes[step.step];
+      return { stage: 1, eyebrow: "Pairing", title, lead, actions: [{ label: "Pair again", onPress: again, primary: true }] };
+    }
+
+    case "confirming":
+      return { stage: 1, eyebrow: "Pairing", title: "Approved: confirming", lead: "Telling the Host this device holds its credential.", status: "Confirming…" };
+
+    case "leaving":
+      return step.interrupted
+        ? {
+            stage: 1,
+            eyebrow: "Pairing",
+            title: "Withdrawal result unknown",
+            lead: "The Host did not answer: whether the request was withdrawn is unknown. This device keeps what it needs, and withdraws again when asked (or when the App starts).",
+            actions: [
+              { label: "Close", onPress: close },
+              { label: "Withdraw again", onPress: () => void actions.withdraw(step.entryId), primary: true },
+            ],
+          }
+        : {
+            stage: 1,
+            eyebrow: "Pairing",
+            title: "Withdrawing",
+            lead: "Asking the Host to end the request, or to revoke this device if it was approved first.",
+            status: "Withdrawing…",
+          };
+
+    case "interrupted": {
+      const stage = context.stageOf(step.entryId);
+      const of =
+        stage === "approved"
+          ? "Confirmation result unknown"
+          : stage === "sent"
+            ? "Request result unknown"
+            : stage === "leaving"
+              ? "Withdrawal result unknown"
+              : "Pairing result unknown";
+      const facts: FactModel[] = [
+        {
+          caption: "The Host's answer",
+          title: step.storage === null ? "None came" : "Not the problem",
+          lines: [step.storage === null ? "Not a failure: the result is unknown, and what pairing needs is kept." : "The step stopped on this device."],
+        },
+      ];
+      if (step.storage !== null) {
+        facts.push({ caption: "This device's storage", title: STORAGE[step.storage], lines: [step.outcome === null ? "What it left is unknown." : LEFT[step.outcome]] });
+      }
+      return {
+        stage: 1,
+        eyebrow: "Pairing",
+        title: step.storage === null ? of : "Couldn't save on this device",
+        lead: step.storage === null ? "Resume checks that same request; nothing is sent as a second one." : "Go on once storage works again: the same request is resumed.",
+        facts,
+        actions: [
+          { label: "Withdraw request", onPress: () => void actions.withdraw(step.entryId) },
+          { label: "Resume", onPress: () => void actions.resume(step.entryId), primary: true },
+        ],
+      };
+    }
+
+    case "saved": {
+      const same = context.connection.entryId === step.entryId;
+      const avatar: FactModel = same
+        ? avatarFact(context.connection, now)
+        : { caption: "Avatar · Unknown", title: "Not read yet", lines: ["Read once this Host's connection is checked."] };
+      return {
+        stage: 2,
+        eyebrow: "Ready",
+        title: "The Host is saved",
+        lead: "This device is authorized, and its connection is saved securely.",
+        facts: [
+          { caption: "Access granted", title: step.scopes.includes("manage") ? MANAGE : step.scopes.join(", ") },
+          {
+            caption: "Connection",
+            title: step.persistence === "session" ? "For this browser session" : web ? "Remembered in this browser" : "Saved on this device",
+            lines: [web ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash."],
+          },
+          { ...avatar, lines: [...(avatar.lines ?? []), "Disconnecting never stops it."] },
+        ],
+        actions: [
+          { label: "Done", onPress: () => { actions.cancel(); context.onDone(); } },
+          { label: "Open Host overview", onPress: () => { actions.cancel(); context.onOpenHost(step.entryId); }, primary: true },
+        ],
+      };
+    }
+  }
+}
+
+export function PairingScreen(props: PairingScreenProps) {
+  const { step, actions, invitation, web, deviceName, now, queued } = props;
   // The invitation link last acted on: a new one (another code, a new key) is acted on too.
   const handled = useRef<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [stopping, setStopping] = useState(false);
+  // The request a "leave?" question was asked about: it closes when the wait it was asked in ends.
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [, tick] = useState(0);
 
   // An invitation the App was opened with, read once; checked at once, as checking sends
@@ -104,418 +517,67 @@ function Steps({ step, actions, invitation, web, deviceName, now, avatar, onDone
     return () => clearInterval(timer);
   }, [step.step]);
 
-  const start = (target: Omit<PairingTarget, "persistence" | "deviceName">, name: string, remember: boolean) => {
-    try {
-      void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember ? "remembered" : "session" });
-    } catch (error) {
-      if (error instanceof HostAddressError) setProblem(error.message);
-      else throw error;
-    }
-  };
-  const again = () => void actions.cancel();
+  const banner = queued ? <Notice>A new invitation is waiting: it is checked once this pairing ends.</Notice> : undefined;
 
-  switch (step.step) {
-    case "idle":
-      return (
-        <PairingEntry
-          key={problem ?? given?.problem ?? "entry"}
-          web={web}
-          deviceName={deviceName}
-          start={start}
-          problem={problem ?? given?.problem ?? null}
-        />
-      );
-
-    case "checking":
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title={`Checking ${hostOf(step.target.address)}`} lead="Checking the Host's version and identity. Nothing secret is sent yet." />
-          <Fact label="1 · Network" value="Connecting" note="An invitation is not a network tunnel." />
-          <Fact label="2 · Secure transport" value="Pending" note="A certificate this device trusts, or one the Host's identity signs for." />
-          <Fact label="3 · Host identity" value="Not checked yet" note="A document the Host's identity key signs, checked on this device." />
-          <Actions>
-            <Button title="Stop checking" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "invitation_expired":
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="Invitation expired" lead="Ask the owner to create a fresh invitation on the computer." />
-          <Fact label="Pairing code" value="Expired" note="A new code, a rejection or a Host restart can also invalidate a pending attempt." />
-          <Actions>
-            <Button primary title="Open a new invitation" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "unreachable": {
-      const host = hostOf(step.target.address);
-      if (step.reason === "unsupported") {
-        return (
-          <Screen>
-            <Heading
-              eyebrow="Connection"
-              title="This App cannot pair here"
-              lead={
-                web
-                  ? "This page cannot check a Host's identity: open the App over https:// (or on this computer). Nothing was sent."
-                  : "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent."
-              }
-            />
-            <Actions>
-              <Button title="Back" onPress={again} />
-            </Actions>
-          </Screen>
-        );
+  if (step.step === "idle") {
+    const start = (target: Omit<PairingTarget, "persistence" | "deviceName">, name: string, remember: boolean) => {
+      try {
+        void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember ? "remembered" : "session" });
+      } catch (error) {
+        if (error instanceof HostAddressError) setProblem(error.message);
+        else throw error;
       }
-      if (step.reason === "server") {
-        return (
-          <Screen>
-            <Heading eyebrow="Connection" title={`${host} answered with an error`} lead="The address is reachable: the Host may be failing or restarting, or something in front of it refused. Nothing was sent." />
-            <Fact label="What to do" value="Check that the Host runs (alphaavatar host status) and try again." />
-            <Actions>
-              <Button primary title="Try again" onPress={() => void actions.begin(step.target)} />
-              <Button title="Back" onPress={again} />
-            </Actions>
-          </Screen>
-        );
-      }
-      return (
-        <Screen>
-          <Heading
-            eyebrow="Connection"
-            title={`Cannot reach ${host}`}
-            lead={
-              step.reason === "offline"
-                ? "This device has no network connection. Nothing was sent."
-                : step.reason === "timeout"
-                  ? "No answer came in time over any of its addresses."
-                  : "Nothing answered at its addresses."
-            }
-          />
-          <Fact
-            label="Address not reachable"
-            value={web ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content)" : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar"}
-            note="A Host outside this network needs a secure address its owner provides: an invitation is not a network path."
-          />
-          <Actions>
-            <Button primary title="Try again" onPress={() => void actions.begin(step.target)} />
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "redirected":
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="This address redirects" lead={step.detail} />
-          <Fact label="Nothing was sent there" value="Ask for the address that answers itself." />
-          <Actions>
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "untrusted":
-      if (step.shown === null) {
-        return (
-          <Screen>
-            <Heading
-              eyebrow="Connection"
-              title="This connection is not secure"
-              lead={
-                web
-                  ? "No certificate this browser trusts, or plain HTTP to another machine: a credential would cross the network unprotected. Nothing was sent."
-                  : "Over plain HTTP to another machine, a credential would cross the network readable. Nothing was sent."
-              }
-            />
-            <Fact label="What to do" value="Use the https:// address the computer shows." />
-            <Actions>
-              <Button title="Back" onPress={again} />
-            </Actions>
-          </Screen>
-        );
-      }
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="Not a certificate the Host signs for" lead="The address answered with a certificate key that no certificate authority vouches for and the Host's identity does not list. Nothing was sent." />
-          <Fact label="Key the address showed" value={pinForPeople(step.shown)} />
-          <Fact label="What to do" value="Create a new invitation on the computer, and check the network you are on." />
-          <Actions>
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "unverified": {
-      const { target, entryId } = step;
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="The Host's identity was not shown" lead={`What answered is not shown to be the Host: ${IDENTITY_PROBLEMS[step.problem]}. Nothing secret was sent.`} />
-          <Fact
-            label="What to do"
-            value="Check the address and this device's clock, then try again; or create a new invitation on the computer."
-            note={entryId !== null ? "The pairing is kept: trying again goes on with it." : undefined}
-          />
-          <Actions>
-            {entryId !== null ? (
-              <Button primary title="Try again" onPress={() => void actions.resume(entryId)} />
-            ) : target !== null ? (
-              <Button primary title="Try again" onPress={() => void actions.begin(target)} />
-            ) : null}
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "incompatible": {
-      const advice = versionAdvice(step.compatibility);
-      const { entryId } = step;
-      return (
-        <Screen>
-          <Heading eyebrow="Connection · version" title={advice.title} lead={advice.text} />
-          {entryId !== null ? (
-            <Fact label="The pairing is kept" value="With this device's credential, nothing more sent" note="Go on once the versions match: it is sent again as it was, or waited for." />
-          ) : (
-            <Fact label="Sent to this Host" value="Nothing but a version check" note="No pairing code or credential was sent. Check again once the versions match." />
-          )}
-          <Actions>
-            {entryId !== null ? <Button primary title="Check again" onPress={() => void actions.resume(entryId)} /> : null}
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "not_this_host":
-      return (
-        <Screen>
-          <Heading
-            eyebrow="Connection"
-            title="Another Host answers here"
-            lead={step.target.expected !== null ? "Its identity key is not the one the invitation names, or not the saved Host's. Nothing was sent." : "Its identity key is not the saved Host's: it is another Host. Nothing was sent."}
-          />
-          <Fact label="What to do" value="Check the address. A Host that was reinstalled is a new Host: forget the saved one, then pair again." />
-          <Actions>
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "already_paired":
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="Already paired with this Host" lead="This device holds access to this Host already, or a pairing of it is still finishing. Nothing was sent." />
-          <Fact label="To pair again" value="Leave the saved Host first (revoking this device on it), or forget it on this device." />
-          <Actions>
-            <Button primary title="Go on with it" onPress={() => void actions.resume(step.entryId)} />
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "confirm": {
-      const transport =
-        step.transport.state === "pinned"
-          ? "A certificate key the Host's identity signs for, held to for everything sent"
-          : step.transport.state === "system_trusted"
-            ? "A certificate this device trusts"
-            : "Plain HTTP on this device only";
-      return (
-        <Screen>
-          <Heading eyebrow="Check the target" title={`Connect to ${hostOf(step.target.address)}?`} lead="Confirm this is the computer showing the invitation before requesting access." />
-          <Fact label="Connection checked" value={transport} />
-          <Fact
-            label="Host identity"
-            value={`Fingerprint ${step.host.fingerprint} · version ${step.host.version}`}
-            note={step.compare ? "Compare the fingerprint with the computer's screen (alphaavatar host pair): this device trusts the Host it shows." : "Signed by the identity key the invitation names, checked on this device."}
-          />
-          <Fact label="Requested access" value={MANAGE} note={MANAGE_NOTE} />
-          <Actions>
-            <Button primary title="Request access" onPress={() => void actions.request()} />
-            <Button title="Choose another Host" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "requesting":
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing" title="Requesting access" lead="This device made its own credential and kept it; the Host receives only its hash." />
-        </Screen>
-      );
-
-    case "not_requested": {
-      const reasons = {
-        wrong_code: ["That is not the Host's pairing code", "Check the code on the computer. Too many wrong codes end it."],
-        no_code: ["No pairing code is active", "It expired, was used, or a new one replaced it. Create a new code on the computer."],
-        conflict: ["The Host already has another request with this ID", "Nothing of this one was kept. Ask again: a new request gets a new ID."],
-        refused: ["The Host refused the request", "Check the device name and try again."],
-        storage: ["This device could not keep what pairing needs", "Nothing was sent. Check the device's storage and try again."],
-        saved_changed: ["The saved Host was forgotten or changed", "Nothing was sent: it was forgotten, pointed at another address or answered as another Host after it was checked. Check it again to pair with it."],
-        unknown: ["No answer came to the request", "It may have reached the Host. It is kept: sending it again finds the same request, never a second one."],
-      } as const;
-      const [title, lead] = reasons[step.reason];
-      const entryId = step.entryId;
-      const target = step.target;
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing" title={title} lead={lead} />
-          <Actions>
-            {step.reason === "unknown" && entryId !== null ? (
-              <>
-                <Button primary title="Send it again" onPress={() => void actions.resume(entryId)} />
-                <Button title="Withdraw it" onPress={() => void actions.withdraw(entryId)} />
-              </>
-            ) : target !== null ? (
-              <Button primary title="Ask again" onPress={() => void actions.begin(target)} />
-            ) : null}
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "waiting":
-      if (stopping) {
-        return (
-          <Screen>
-            <Heading eyebrow="Pairing" title="Stop waiting for approval?" lead="Stopping only stops checking on this device: the request stays pending on the computer. Withdrawing cancels it there." />
-            <Fact label="If the computer approved it first" value="Withdrawing revokes this device again" note="Until the Host answers, this device keeps what it needs to finish withdrawing." />
-            <Actions>
-              <Button primary title="Withdraw the request" onPress={() => { setStopping(false); void actions.withdraw(); }} />
-              <Button title="Only stop waiting" onPress={() => { setStopping(false); actions.stopWaiting(); }} />
-              <Button title="Keep waiting" onPress={() => setStopping(false)} />
-            </Actions>
-          </Screen>
-        );
-      }
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing · waiting for approval" title="Approve on the computer" lead="Keep this screen open while the computer's owner checks and approves this request." />
-          {step.request.deviceName !== "" ? <Fact label="This device" value={step.request.deviceName} /> : null}
-          {step.request.fingerprint !== null ? <Fact label="Request fingerprint" value={step.request.fingerprint} note="It must match the computer's screen." /> : null}
-          <Fact label="Requested access" value={MANAGE} note="Does not grant pairing authority or media and session access." />
-          {step.compatibility !== null ? (
-            <Fact label={versionAdvice(step.compatibility).title} value={versionAdvice(step.compatibility).text} note="The request is kept. Its credential is not sent until the versions match." />
-          ) : null}
-          <Fact
-            label="Waiting"
-            value={step.compatibility !== null ? "Paused for the version" : step.interrupted ? "The Host does not answer: still trying" : countdown(step.request.expiresAt, now())}
-            note="Checked while this App is open, each time after the Host's identity signs a fresh challenge."
-          />
-          <Actions>
-            <Button title="Stop waiting" onPress={() => setStopping(true)} />
-          </Actions>
-        </Screen>
-      );
-
-    case "stopped":
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing" title="Waiting stopped" lead="The request stays pending on the computer until it is decided, withdrawn or expires." />
-          <Actions>
-            <Button primary title="Wait again" onPress={() => void actions.resume()} />
-            <Button title="Withdraw the request" onPress={() => void actions.withdraw(step.request.entryId)} />
-            <Button title="Leave" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "rejected":
-    case "expired":
-    case "invalidated":
-    case "withdrawn":
-    case "left": {
-      const outcomes = {
-        rejected: ["Request rejected", "The computer's owner rejected this device."],
-        expired: ["Request expired", "No decision came before it expired. Create a new code on the computer."],
-        invalidated: ["Request no longer valid", "A new code, a Host restart or a revocation ended it: the Host does not know this device's credential."],
-        withdrawn: ["Request withdrawn", "The computer no longer lists it."],
-        left: ["This device left the Host", "It was approved first; it has revoked itself on the Host."],
-      } as const;
-      const [title, lead] = outcomes[step.step];
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing" title={title} lead={lead} />
-          <Actions>
-            <Button primary title="Pair again" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-    }
-
-    case "confirming":
-      return (
-        <Screen>
-          <Heading eyebrow="Pairing" title="Approved: finishing" lead="Telling the Host this device holds its credential." />
-        </Screen>
-      );
-
-    case "leaving":
-      return (
-        <Screen>
-          <Heading
-            eyebrow="Pairing"
-            title={step.interrupted ? "Withdrawing did not finish" : "Withdrawing"}
-            lead={step.interrupted ? "The Host did not answer. This device keeps what it needs, and withdraws again when you ask (or when the App starts)." : "Asking the Host to cancel the request, or to revoke this device if it was approved first."}
-          />
-          {step.interrupted ? (
-            <Actions>
-              <Button primary title="Try again" onPress={() => void actions.withdraw(step.entryId)} />
-              <Button title="Back" onPress={again} />
-            </Actions>
-          ) : null}
-        </Screen>
-      );
-
-    case "interrupted":
-      return (
-        <Screen>
-          <Heading
-            eyebrow="Pairing"
-            title="Pairing did not finish"
-            lead={step.storage !== null ? "This device's storage failed. What pairing needs is still kept: go on when it works again." : "The Host did not answer. What pairing needs is kept: go on now, or when the App starts again."}
-          />
-          <Actions>
-            <Button primary title="Go on" onPress={() => void actions.resume(step.entryId)} />
-            <Button title="Withdraw" onPress={() => void actions.withdraw(step.entryId)} />
-            <Button title="Back" onPress={again} />
-          </Actions>
-        </Screen>
-      );
-
-    case "saved":
-      return (
-        <Screen>
-          <Heading eyebrow="Connection" title="The Host is saved" lead="This device is authorized and its connection has been saved securely." />
-          <Fact label="Access granted" value={step.scopes.includes("manage") ? MANAGE : step.scopes.join(", ")} />
-          <Fact
-            label="Connection"
-            value={step.persistence === "session" ? "For this browser session" : web ? "Remembered in this browser" : "Saved on this device"}
-            note={web ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash."}
-          />
-          <Fact label="Avatar" value={avatar ?? "Not read yet"} note="Disconnecting never stops it." />
-          <Actions>
-            <Button primary title="Done" onPress={() => { actions.cancel(); onDone(); }} />
-          </Actions>
-        </Screen>
-      );
+    };
+    return (
+      <PairingEntry
+        key={problem ?? given?.problem ?? "entry"}
+        web={web}
+        deviceName={deviceName}
+        start={start}
+        problem={problem ?? given?.problem ?? null}
+        manual={props.manual !== undefined}
+        address={props.manual?.address}
+        onClose={props.onClose}
+        banner={banner}
+      />
+    );
   }
-}
 
-const styles = StyleSheet.create({
-  queued: {
-    padding: space.lg,
-    marginHorizontal: space.xxl,
-    marginTop: space.xl,
-    borderRadius: radius.field,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-});
+  const page = pageOf(step, {
+    actions,
+    web,
+    now: now(),
+    connection: props.connection,
+    stageOf: props.stageOf,
+    again: () => actions.cancel(),
+    leave: () => setLeaving(step.step === "waiting" ? step.request.requestId : null),
+    close: props.onClose,
+    onOpenHost: props.onOpenHost,
+    onDone: props.onDone,
+  });
+  const notes = page.notes ?? [];
+  return (
+    <OnboardingShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: page.actions ?? [] }}>
+      <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
+      {(page.facts ?? []).length + notes.length > 0 ? (
+        <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
+          {(page.facts ?? []).map((fact) => (
+            <FactCard key={fact.caption} fact={fact} />
+          ))}
+        </Panel>
+      ) : null}
+      <Dialog
+        visible={step.step === "waiting" && leaving === step.request.requestId}
+        title="Leave this pairing request?"
+        lead="Stopping waiting pauses this device only: the request stays pending on the computer, to resume later. Withdrawing asks the Host to end it."
+        onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
+        actions={[
+          { label: "Withdraw request", onPress: () => { setLeaving(null); void actions.withdraw(); } },
+          { label: "Stop waiting", onPress: () => { setLeaving(null); actions.stopWaiting(); }, primary: true },
+        ]}
+      >
+        <FactCard fact={{ caption: "If the computer approved it first", title: "Withdrawing revokes this device again", lines: ["Until the Host answers, this device keeps what it needs to finish withdrawing."] }} />
+      </Dialog>
+    </OnboardingShell>
+  );
+}

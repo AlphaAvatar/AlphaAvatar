@@ -1,24 +1,35 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Actions, Button, Fact, Field, Heading, Screen, Toggle } from "../../../components/blocks";
+import { FactCard, Note, PageHeading, Panel } from "../../../components/content/blocks";
+import { Field, Toggle } from "../../../components/controls/inputs";
 import { InvitationError, parseInvitation } from "../../../protocol";
 import type { PairingTarget } from "../../../services/pairing/pairing";
+import { OnboardingShell } from "../../onboarding/OnboardingShell";
 
-/** Where to start: an invitation, or an address and code entered by hand. */
+/** Where to start (Figma C21, C16): an invitation, or an address and code entered by hand. */
 export function PairingEntry({
   web,
   deviceName,
   start,
   problem,
+  manual = false,
+  address: given = "",
+  onClose,
+  banner,
 }: {
   readonly web: boolean;
   readonly deviceName: string;
   readonly start: (target: Omit<PairingTarget, "persistence" | "deviceName">, deviceName: string, remember: boolean) => void;
   readonly problem: string | null;
+  /** Open on the address and code, with an address already filled in (pairing a saved Host again). */
+  readonly manual?: boolean;
+  readonly address?: string;
+  readonly onClose: () => void;
+  readonly banner?: ReactNode;
 }) {
-  const [mode, setMode] = useState<"invite" | "manual">("invite");
+  const [mode, setMode] = useState<"invite" | "manual">(manual ? "manual" : "invite");
   const [invitation, setInvitation] = useState("");
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(given);
   const [code, setCode] = useState("");
   const [name, setName] = useState(deviceName);
   const [remember, setRemember] = useState(false);
@@ -27,8 +38,8 @@ export function PairingEntry({
   const openInvitation = () => {
     try {
       const read = parseInvitation(invitation);
-      const { url, routes, code: given, identityKey, spki, expiresAt } = read;
-      start({ address: url, routes, code: given, expected: { identityKey, spki, expiresAt } }, name, remember);
+      const { url, routes, code: shown, identityKey, spki, expiresAt } = read;
+      start({ address: url, routes, code: shown, expected: { identityKey, spki, expiresAt } }, name, remember);
     } catch (error) {
       if (!(error instanceof InvitationError)) throw error;
       setInvalid(error.problem === "not_invitation" ? "This is not a connection invitation" : error.message);
@@ -46,41 +57,79 @@ export function PairingEntry({
 
   if (invalid !== null) {
     return (
-      <Screen>
-        <Heading eyebrow="Connection" title={invalid} lead="The code or link could not be read as a supported AlphaAvatar invitation." />
-        <Fact label="Nothing was sent" value="Scan the code shown by alphaavatar host pair" note="Do not take arbitrary links as trusted Host addresses." />
-        <Actions>
-          <Button primary title="Try again" onPress={() => setInvalid(null)} />
-          <Button title="Enter address & code" onPress={() => { setInvalid(null); setMode("manual"); }} />
-        </Actions>
-      </Screen>
+      <OnboardingShell
+        step={0}
+        onClose={onClose}
+        banner={banner}
+        footer={{
+          actions: [
+            { label: "Try again", onPress: () => setInvalid(null), primary: true },
+            { label: "Enter address & code", onPress: () => { setInvalid(null); setMode("manual"); } },
+          ],
+        }}
+      >
+        <PageHeading eyebrow="Connection" title={invalid} lead="The code or link could not be read as an AlphaAvatar invitation." />
+        <Panel>
+          <FactCard fact={{ caption: "Nothing was sent", title: "Use the code alphaavatar host pair shows", lines: ["Do not take other links as trusted Host addresses."] }} />
+        </Panel>
+      </OnboardingShell>
     );
   }
 
-  return mode === "invite" ? (
-    <Screen>
-      <Heading eyebrow="Connection" title="Open a connection invitation" lead="Paste the invitation the computer shows, or scan its code with the camera. Treat it as temporary private information." />
-      <Field label="Invitation" value={invitation} onChange={setInvitation} placeholder="alphaavatar://pair?…" multiline />
-      <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
-      {remembering}
-      <Fact label="Check before connecting" value="An invitation supplies connection details." note="It does not make the address reachable or trusted: both are checked next." />
-      <Actions>
-        <Button primary title="Check invitation" onPress={openInvitation} disabled={invitation.trim() === ""} />
-        <Button title="Enter address & code" onPress={() => setMode("manual")} />
-      </Actions>
-    </Screen>
-  ) : (
-    <Screen>
-      <Heading eyebrow="Connection" title="Enter connection details" lead="Use this when you cannot scan or open the invitation." />
-      <Field label="Host address" value={address} onChange={setAddress} placeholder="https://my-mac.local:8091" note="The exact reachable HTTPS address shown on the computer." />
-      <Field label="Pairing code" value={code} onChange={setCode} placeholder="ABCD-EFGH" note="Temporary code from alphaavatar host pair." />
-      <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
-      {remembering}
-      <Fact label="No provider credentials" value="A device connection never asks for a model API key." note="A remote Host needs a secure address its owner provides." />
-      <Actions>
-        <Button primary title="Check connection" onPress={() => start({ address, routes: [address], code, expected: null }, name, remember)} disabled={address.trim() === "" || code.trim() === ""} />
-        <Button title="Open invitation" onPress={() => setMode("invite")} />
-      </Actions>
-    </Screen>
+  if (mode === "invite") {
+    return (
+      <OnboardingShell
+        step={0}
+        onClose={onClose}
+        banner={banner}
+        footer={{
+          actions: [
+            { label: "Enter address & code", onPress: () => setMode("manual") },
+            { label: "Check invitation", onPress: openInvitation, primary: true, disabled: invitation.trim() === "" },
+          ],
+        }}
+      >
+        <PageHeading eyebrow="Connection" title="Open a connection invitation" lead="Paste the invitation link the computer shows. Scanning its code with the Camera app opens this page with it." />
+        <Panel side={<Note title="Check before connecting">An invitation supplies connection details. It does not make the address reachable or trusted: both are checked next, and nothing secret is sent before.</Note>}>
+          <Field label="Invitation" value={invitation} onChange={setInvitation} placeholder="alphaavatar://pair?…" multiline note="Treat it as temporary private information." />
+          <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
+          {remembering}
+        </Panel>
+      </OnboardingShell>
+    );
+  }
+
+  return (
+    <OnboardingShell
+      step={0}
+      onClose={onClose}
+      banner={banner}
+      footer={{
+        actions: [
+          { label: "Open invitation", onPress: () => setMode("invite") },
+          {
+            label: "Check connection",
+            onPress: () => start({ address, routes: [address], code, expected: null }, name, remember),
+            primary: true,
+            disabled: address.trim() === "" || code.trim() === "",
+          },
+        ],
+      }}
+    >
+      <PageHeading eyebrow="Connection" title="Enter connection details" lead="Use this when you cannot scan or open the invitation." />
+      <Panel
+        side={
+          <>
+            <Note title="No provider credentials">A device connection never asks for a model API key.</Note>
+            <Note title="Remote Hosts">A Host outside this network needs a secure address its owner provides: an invitation is not a network path.</Note>
+          </>
+        }
+      >
+        <Field label="Host address" value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" note="The exact reachable HTTPS address shown on the computer (or http://localhost on the Host's own computer)." />
+        <Field label="Pairing code" value={code} onChange={setCode} placeholder="ABCD-EFGH" note="The temporary code alphaavatar host pair shows." />
+        <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
+        {remembering}
+      </Panel>
+    </OnboardingShell>
   );
 }

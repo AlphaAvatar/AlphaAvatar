@@ -1,0 +1,86 @@
+/**
+ * First use (Figma D00 on a device, D01 in a browser): how to connect this App to a Host, and
+ * where installing one is explained. Nothing here acts on a Host. The App has no camera scanner:
+ * the system camera opens an invitation's code, which opens the App's pairing page; an invitation
+ * can be pasted, or an address and code entered by hand.
+ */
+import { Body, FactCard, Note, PageHeading, Panel } from "../../components/content/blocks";
+import { Button } from "../../components/controls/inputs";
+import { paths, useNavigate } from "../../components/shell/navigation";
+import { OnboardingShell } from "./OnboardingShell";
+
+export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readonly hasHosts: boolean }) {
+  const navigate = useNavigate();
+  const close = () => navigate.replace(paths.interaction);
+  const manual = () => navigate.go(paths.pair({}));
+  const invitation = () => navigate.go(paths.pair());
+  const install = () => navigate.go(paths.install);
+
+  if (web) {
+    return (
+      <OnboardingShell
+        step={0}
+        onClose={close}
+        footer={{
+          actions: [
+            { label: "I have a Host address", onPress: manual },
+            { label: "Open installation guide", onPress: install, primary: true },
+          ],
+        }}
+      >
+        <PageHeading eyebrow="Welcome to AlphaAvatar" title="Connect from your browser" lead="Install the Host on a computer, then return here to connect." />
+        <Panel
+          side={
+            <>
+              <Note title="Your browser cannot install a Host">Follow the guide on the computer that will run AlphaAvatar. Keep this page open while you finish.</Note>
+              <Note title="Connection requirements">{"A Host address this browser trusts: HTTPS with a certificate it accepts, or the Host on this same computer. A browser cannot see a Host's own TLS key, and there is no bypass."}</Note>
+            </>
+          }
+        >
+          <FactCard fact={{ caption: "Guide", title: "Install the Host", lines: ["What to run on the computer, from the release package."] }} />
+          <FactCard fact={{ caption: "Connect", title: "Host already installed?", lines: ["Open its invitation, or enter its address and pairing code, and pair this browser."] }} />
+          {hasHosts ? <Button label="Saved Hosts" onPress={() => navigate.go(paths.hosts)} /> : null}
+        </Panel>
+      </OnboardingShell>
+    );
+  }
+
+  return (
+    <OnboardingShell
+      step={0}
+      onClose={close}
+      footer={{
+        actions: [
+          { label: "Open invitation", onPress: invitation, primary: true },
+          { label: "Enter address & code", onPress: manual },
+        ],
+      }}
+    >
+      <PageHeading eyebrow="Welcome to AlphaAvatar" title="Connect to your computer" lead="Use your computer's Host from this App. Start with both devices on the same Wi-Fi." />
+      <Panel
+        side={
+          <>
+            <Note title="No Host yet?">
+              <Body>The Host runs on the computer: this App cannot install it.</Body>
+              <Button label="Installation guide" onPress={install} />
+            </Note>
+            {hasHosts ? (
+              <Note title="Already connected before?">
+                <Button label="Saved Hosts" onPress={() => navigate.go(paths.hosts)} />
+              </Note>
+            ) : null}
+          </>
+        }
+      >
+        <FactCard fact={{ caption: "Step 1", title: "Show the code on your computer", lines: ["Run this on the computer where the Host runs:"], code: "alphaavatar host pair" }} />
+        <FactCard
+          fact={{
+            caption: "Step 2",
+            title: "Scan and approve",
+            lines: ["Scan its code with the Camera app: it opens this App's pairing page. Or open the invitation link it shows.", "Then compare the codes, and approve this device on the computer."],
+          }}
+        />
+      </Panel>
+    </OnboardingShell>
+  );
+}

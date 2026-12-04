@@ -1,0 +1,170 @@
+/**
+ * First use, the primary sections and this App's Settings; the shell, its four layouts and what
+ * keyboard and assistive technology rely on. No page offers an action this App cannot take: no
+ * install, update, scan, start or stop button, and no invented session, task or run.
+ */
+import { describe, expect, it, jest, beforeEach } from "@jest/globals";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { Linking, StyleSheet, Text } from "react-native";
+
+import { Button } from "../../src/components/controls/inputs";
+import { layoutFor } from "../../src/components/shell/layout";
+import { Shell } from "../../src/components/shell/shell";
+import { InstallScreen, QUICK_START } from "../../src/screens/onboarding/InstallScreen";
+import { WelcomeScreen } from "../../src/screens/onboarding/WelcomeScreen";
+import { InteractionScreen } from "../../src/screens/interaction/InteractionScreen";
+import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
+import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
+import { colors } from "../../src/theme";
+
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+const mockWidth = { value: 1440 };
+
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+jest.mock("../../src/components/shell/layout", () => {
+  const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
+  return { ...actual, useLayout: () => actual.layoutFor(mockWidth.value) };
+});
+
+beforeEach(() => {
+  mockRouter.push.mockClear();
+  mockRouter.replace.mockClear();
+  mockWidth.value = 1440;
+});
+
+const buttons = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+
+const UNSUPPORTED = /^(Install on|Scan|Start|Stop|Update|Upgrade|Check for updates|Run Doctor|Microphone)/;
+
+describe("the four layouts", () => {
+  it("follow the design's sizes, and reflow text enlarged to 200% into fewer columns", () => {
+    expect(layoutFor(1920)).toMatchObject({ size: "large", sidebar: 272, columns: 2 });
+    expect(layoutFor(1440)).toMatchObject({ size: "laptop", sidebar: 232, columns: 2 });
+    expect(layoutFor(1024)).toMatchObject({ size: "tablet", sidebar: null, columns: 2 });
+    expect(layoutFor(390)).toMatchObject({ size: "mobile", sidebar: null, columns: 1, compact: true });
+    // Between them, the nearest smaller; text at 200% halves the room.
+    expect(layoutFor(1280).size).toBe("laptop");
+    expect(layoutFor(800)).toMatchObject({ size: "tablet", columns: 1 });
+    expect(layoutFor(1440, 2)).toMatchObject({ size: "tablet", columns: 1 });
+    expect(layoutFor(1920, 2)).toMatchObject({ size: "tablet", columns: 2 });
+    expect(layoutFor(390, 2).size).toBe("mobile");
+  });
+});
+
+describe("the shell", () => {
+  it("names the page, keeps Interaction, Workbench and Settings, and marks the section shown", async () => {
+    await render(
+      <Shell section="settings" location={{ title: "Settings / Hosts", subtitle: "Settings · Saved connections" }}>
+        <Text>Page</Text>
+      </Shell>,
+    );
+    expect(screen.getByText("Settings / Hosts")).toBeTruthy();
+    expect(screen.getByLabelText("Settings").props.accessibilityState.selected).toBe(true);
+    expect(screen.getByLabelText("Interaction").props.accessibilityState.selected).toBe(false);
+    await fireEvent.press(screen.getByLabelText("Workbench"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/workbench");
+  });
+
+  it("on a laptop lists a section's pages in its column; on a phone, as a row, and drops pairing's steps", async () => {
+    const nav = { caption: "This App", items: [{ key: "a", label: "Overview", current: true, onPress: jest.fn() }, { key: "b", label: "Hosts", current: false, onPress: jest.fn() }] };
+    const shown = await render(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
+    expect(screen.getByText("THIS APP")).toBeTruthy();
+    expect(screen.getByText("01")).toBeTruthy();
+
+    mockWidth.value = 390;
+    await shown.rerender(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
+    expect(screen.queryByText("THIS APP")).toBeNull();
+    expect(screen.getByText("02 Hosts")).toBeTruthy();
+
+    const steps = { caption: "Get started", items: [{ key: "c", label: "Connect", current: true, onPress: null }] };
+    await shown.rerender(<Shell section="onboarding" location={{ title: "This device" }} nav={steps}><Text>Page</Text></Shell>);
+    expect(screen.queryByText("01 Connect")).toBeNull();
+  });
+
+  it("keeps the footer's actions outside the scrolling page", async () => {
+    await render(
+      <Shell section="settings" location={{ title: "Settings" }} footer={{ status: "Read-only", actions: [{ label: "Done", onPress: jest.fn(), primary: true }] }}>
+        <Text>Page</Text>
+      </Shell>,
+    );
+    const done = screen.getByLabelText("Done");
+    let parent = done.parent;
+    while (parent !== null && parent.type !== "RCTScrollView") parent = parent.parent;
+    expect(parent).toBeNull();
+  });
+});
+
+describe("controls", () => {
+  it("ring the one with focus in 2 points of blue, are at least 44 points, and say when disabled", async () => {
+    await render(<Button label="Check now" onPress={jest.fn()} />);
+    const button = screen.getByLabelText("Check now");
+    expect(StyleSheet.flatten(button.props.style)).toMatchObject({ minHeight: 44, minWidth: 44 });
+    expect(StyleSheet.flatten(button.props.style).outlineWidth).toBeUndefined();
+    await fireEvent(button, "focus");
+    expect(StyleSheet.flatten(screen.getByLabelText("Check now").props.style)).toMatchObject({ outlineWidth: 2, outlineColor: colors.focus, outlineStyle: "solid" });
+
+    await render(<Button label="Add route" onPress={jest.fn()} disabled />);
+    expect(screen.getByLabelText("Add route").props.accessibilityState.disabled).toBe(true);
+  });
+});
+
+describe("first use", () => {
+  it("on a device: show the code on the computer, open the invitation or enter it by hand; installing is guidance", async () => {
+    await render(<WelcomeScreen web={false} hasHosts={false} />);
+    expect(screen.getByText("Connect to your computer")).toBeTruthy();
+    expect(screen.getByText("alphaavatar host pair")).toBeTruthy();
+    expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
+    expect(buttons()).not.toContain("Saved Hosts");
+    await fireEvent.press(screen.getByLabelText("Enter address & code"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/pair?mode=manual");
+    await fireEvent.press(screen.getByLabelText("Installation guide"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/install");
+  });
+
+  it("in a browser: install guidance, and connecting to a Host already installed, with no bypass", async () => {
+    await render(<WelcomeScreen web hasHosts />);
+    expect(screen.getByText("Connect from your browser")).toBeTruthy();
+    expect(screen.getByText(/there is no bypass/)).toBeTruthy();
+    expect(buttons()).toContain("Saved Hosts");
+    await fireEvent.press(screen.getByLabelText("I have a Host address"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/pair?mode=manual");
+  });
+
+  it("guide installing with the release's commands, and offer no install button", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(<InstallScreen />);
+    expect(screen.getByText(/releases\/latest\/download\/install.sh \| bash$/)).toBeTruthy();
+    expect(screen.getByText(/Linux x86_64 with glibc 2.28/)).toBeTruthy();
+    expect(buttons().filter((label) => /Install/.test(label))).toEqual([]);
+    await fireEvent.press(screen.getByLabelText("Open the quick start"));
+    expect(open).toHaveBeenCalledWith(QUICK_START);
+  });
+});
+
+describe("Interaction and Workbench", () => {
+  it("keep their places with no invented session, media, task or run, and no Host of Settings'", async () => {
+    await render(<InteractionScreen hasHosts />);
+    expect(screen.getByText("Not available in this App yet")).toBeTruthy();
+    expect(screen.queryByText(/My Mac|Running|Connected/)).toBeNull();
+    expect(buttons().filter((label) => /Start|Join|Call|Talk/.test(label))).toEqual([]);
+
+    await render(<InteractionScreen hasHosts={false} />);
+    await fireEvent.press(screen.getByLabelText("Connect a Host"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/welcome");
+
+    await render(<WorkbenchScreen />);
+    expect(screen.getByText(/does not read tasks or runs, so none are shown/)).toBeTruthy();
+  });
+});
+
+describe("Settings", () => {
+  it("are this App's, apart from any Host's, with its version and no update to run", async () => {
+    await render(<SettingsScreen version="0.6.9" hostCount={2} />);
+    expect(screen.getByText("Version 0.6.9")).toBeTruthy();
+    expect(screen.getByText("Hosts · 2 saved")).toBeTruthy();
+    expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
+    await fireEvent.press(screen.getByLabelText("Open Hosts"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/settings/hosts");
+  });
+});

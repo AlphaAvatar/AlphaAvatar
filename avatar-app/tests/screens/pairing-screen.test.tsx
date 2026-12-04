@@ -1,9 +1,15 @@
 /** The pairing screens: what each step says and offers, with stand-in actions. */
 import { describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 
-import { PairingScreen, type PairingActions } from "../../src/screens/pairing/PairingScreen";
+import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/pairing/PairingScreen";
+import type { CredentialStage } from "../../src/services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
+import { avatarView, connected, savedHost } from "../support/screens";
+import { current } from "../../src/services/connection/connection-view";
+
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
 const KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
@@ -32,20 +38,29 @@ function actions(): PairingActions & Record<string, jest.Mock> {
   } as unknown as PairingActions & Record<string, jest.Mock>;
 }
 
-async function show(step: PairingStep, given = actions(), more: { invitation?: string; web?: boolean; queued?: boolean } = {}) {
-  await render(
-    <PairingScreen
-      step={step}
-      queued={more.queued ?? false}
-      actions={given}
-      invitation={more.invitation}
-      web={more.web ?? false}
-      deviceName="Phone"
-      now={() => Date.parse("2026-12-01T00:06:12Z")}
-      avatar="running"
-      onDone={() => undefined}
-    />,
-  );
+/** The Host just saved ("e"), its Avatar running as read now. */
+const SAVED = savedHost({ id: "e" });
+const RUNNING = connected(SAVED, { avatar: current(avatarView({ state: "running" }), Date.parse("2026-12-01T00:06:10Z")) });
+
+function props(step: PairingStep, given: PairingActions, more: Partial<PairingScreenProps> = {}): PairingScreenProps {
+  return {
+    step,
+    queued: false,
+    actions: given,
+    web: false,
+    deviceName: "Phone",
+    now: () => Date.parse("2026-12-01T00:06:12Z"),
+    connection: RUNNING,
+    stageOf: () => null,
+    onClose: () => undefined,
+    onOpenHost: () => undefined,
+    onDone: () => undefined,
+    ...more,
+  };
+}
+
+async function show(step: PairingStep, given = actions(), more: Partial<PairingScreenProps> = {}) {
+  await render(<PairingScreen {...props(step, given, more)} />);
   return given;
 }
 
@@ -65,9 +80,7 @@ describe("the pairing screens", () => {
   it("pass each new invitation the same screen is given to the service once, whatever the step", async () => {
     const given = actions();
     const NEXT = INVITATION.replace("ABCD-EFGH", "WXYZ-2345");
-    const screenWith = (step: PairingStep, invitation: string) => (
-      <PairingScreen step={step} queued={false} actions={given} invitation={invitation} web={false} deviceName="Phone" now={() => 0} avatar={null} onDone={() => undefined} />
-    );
+    const screenWith = (step: PairingStep, invitation: string) => <PairingScreen {...props(step, given, { invitation, now: () => 0 })} />;
     const shown = await render(screenWith({ step: "idle" }, INVITATION));
     expect(given.begin).toHaveBeenCalledTimes(1);
 
@@ -178,30 +191,91 @@ describe("the pairing screens", () => {
     expect(screen.getByText("B742-9A18-0000-0000")).toBeTruthy();
     expect(screen.getByText("Expires in 03:48")).toBeTruthy();
 
+    // Stopping asks first: stop here only (the request kept on the computer), or withdraw it there.
     await fireEvent.press(screen.getByText("Stop waiting"));
-    expect(screen.getByText(/the request stays pending on the computer. Withdrawing cancels it there/)).toBeTruthy();
-    await fireEvent.press(screen.getByText("Only stop waiting"));
+    let dialog = within(screen.getByTestId("dialog"));
+    expect(dialog.getByText(/stays pending on the computer, to resume later. Withdrawing asks the Host to end it/)).toBeTruthy();
+    await fireEvent.press(dialog.getByText("Stop waiting"));
     expect(given.stopWaiting).toHaveBeenCalled();
+    expect(given.withdraw).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByText("Stop waiting"));
-    await fireEvent.press(screen.getByText("Withdraw the request"));
+    dialog = within(screen.getByTestId("dialog"));
+    await fireEvent.press(dialog.getByText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalled();
   });
 
-  it("offer to send a request whose answer never came again, or to withdraw it", async () => {
+  it("close the question about leaving as keeping waiting, by its cancel or Escape (the system's request to close)", async () => {
+    const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST });
+    await fireEvent.press(screen.getByText("Stop waiting"));
+    // The cancel comes first, so focus starts on the choice that changes nothing.
+    const buttons = within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel);
+    expect(buttons).toEqual(["Keep waiting", "Withdraw request", "Stop waiting"]);
+    // Escape on the Web, the back gesture elsewhere: the modal's request to close, from inside it.
+    await fireEvent(screen.getByTestId("dialog"), "requestClose");
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(given.stopWaiting).not.toHaveBeenCalled();
+    expect(given.withdraw).not.toHaveBeenCalled();
+  });
+
+  it("say a request whose answer never came is of unknown result, and resume that same request or withdraw it", async () => {
     const given = await show({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" });
-    expect(screen.getByText(/sending it again finds the same request, never a second one/)).toBeTruthy();
-    await fireEvent.press(screen.getByText("Send it again"));
+    expect(screen.getByText("Request result unknown")).toBeTruthy();
+    expect(screen.getByText(/resuming sends the same request again, never a second one/)).toBeTruthy();
+    expect(screen.queryByText(/failed|cancelled|not sent/i)).toBeNull();
+    await fireEvent.press(screen.getByText("Resume this request"));
     expect(given.resume).toHaveBeenCalledWith("e");
-    await fireEvent.press(screen.getByText("Withdraw it"));
+    await fireEvent.press(screen.getByText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e");
   });
 
-  it("say when withdrawing did not finish, keeping what it needs, and offer to go on", async () => {
+  it("say pairing could not be prepared when nothing was sent", async () => {
+    await show({ step: "not_requested", reason: "storage", target: TARGET, entryId: null });
+    expect(screen.getByText("Couldn't prepare pairing")).toBeTruthy();
+    expect(screen.getByText(/Nothing was sent/)).toBeTruthy();
+  });
+
+  it("show the saved request being sent, and a confirmation under way, as their own steps", async () => {
+    await show({ step: "requesting", target: TARGET });
+    expect(screen.getByText("Sending saved request")).toBeTruthy();
+    await show({ step: "confirming", entryId: "e" });
+    expect(screen.getByText("Approved: confirming")).toBeTruthy();
+  });
+
+  it("say a withdrawal without an answer is of unknown result, keeping what it needs, and offer to withdraw again", async () => {
     const given = await show({ step: "leaving", entryId: "e", interrupted: true });
-    expect(screen.getByText("Withdrawing did not finish")).toBeTruthy();
-    await fireEvent.press(screen.getByText("Try again"));
+    expect(screen.getByText("Withdrawal result unknown")).toBeTruthy();
+    expect(screen.queryByText(/Request withdrawn/)).toBeNull();
+    await fireEvent.press(screen.getByText("Withdraw again"));
     expect(given.withdraw).toHaveBeenCalledWith("e");
+  });
+
+  it.each([
+    ["approved", "Confirmation result unknown"],
+    ["sent", "Request result unknown"],
+    ["leaving", "Withdrawal result unknown"],
+  ] as const)("say an interruption at the %s stage is of unknown result, and resume it", async (stage: CredentialStage, title: string) => {
+    const given = await show({ step: "interrupted", entryId: "e", storage: null, outcome: null }, actions(), { stageOf: () => stage });
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByText(/Not a failure: the result is unknown/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Resume"));
+    expect(given.resume).toHaveBeenCalledWith("e");
+  });
+
+  it("show a storage failure and what it left apart from the Host's answer", async () => {
+    await show({ step: "interrupted", entryId: "e", storage: "write_failed", outcome: "partial" }, actions(), { stageOf: () => "approved" });
+    expect(screen.getByText("Couldn't save on this device")).toBeTruthy();
+    expect(screen.getByText("Secure storage could not be written")).toBeTruthy();
+    expect(screen.getByText("Part of it was saved.")).toBeTruthy();
+  });
+
+  it("leave the page without ending the pairing under way", async () => {
+    const onClose = jest.fn();
+    const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST }, actions(), { onClose });
+    await fireEvent.press(screen.getByLabelText("Close Onboarding"));
+    expect(onClose).toHaveBeenCalled();
+    expect(given.cancel).not.toHaveBeenCalled();
+    expect(given.stopWaiting).not.toHaveBeenCalled();
   });
 
   it("say this Host is already paired here, and offer to go on with it", async () => {
@@ -211,9 +285,20 @@ describe("the pairing screens", () => {
   });
 
   it("show the access granted and the Avatar as read, once saved", async () => {
-    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" });
+    const onOpenHost = jest.fn();
+    const given = await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { onOpenHost });
     expect(screen.getByText("Manage this Host")).toBeTruthy();
     expect(screen.getByText("Saved on this device")).toBeTruthy();
-    expect(screen.getByText("running")).toBeTruthy();
+    expect(screen.getByText("Running")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Open Host overview"));
+    expect(given.cancel).toHaveBeenCalled();
+    expect(onOpenHost).toHaveBeenCalledWith("e");
+  });
+
+  it("show no Avatar state on the result while the connection read is another Host's", async () => {
+    const other = connected(savedHost({ id: "another" }), { avatar: current(avatarView({ state: "running" }), 0) });
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { connection: other });
+    expect(screen.getByText("Not read yet")).toBeTruthy();
+    expect(screen.queryByText("Running")).toBeNull();
   });
 });

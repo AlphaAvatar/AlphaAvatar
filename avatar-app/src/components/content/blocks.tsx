@@ -1,0 +1,187 @@
+/**
+ * What a page is made of (Figma App / Connection / Evidence): a heading, glass panels holding
+ * fact cards and notes, side by side where there is room and in one column where there is not.
+ * Text wraps, long addresses and keys break, and a state's color always stands beside its label.
+ */
+import type { ReactNode } from "react";
+import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
+
+import { colors, radius, space, stateColors, type, type StateTone } from "../../theme";
+import { useLayout } from "../shell/layout";
+
+/** One fact as a card shows it: what it is (and how fresh), what it says, and more lines. */
+export interface FactModel {
+  readonly caption: string;
+  readonly title: string;
+  readonly lines?: readonly string[];
+  /** A runtime state, drawn as a dot beside the title (the title says it in words). */
+  readonly tone?: StateTone;
+  /** An identifier to compare or copy (a fingerprint, an address), in the code face. */
+  readonly code?: string | null;
+  readonly testID?: string;
+}
+
+/** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
+const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
+
+export function PageHeading({ eyebrow, title, lead }: { readonly eyebrow?: string; readonly title: string; readonly lead?: string }) {
+  const { compact } = useLayout();
+  return (
+    <View style={styles.heading}>
+      {eyebrow !== undefined ? <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text> : null}
+      <Text accessibilityRole="header" style={[compact ? type.headingMedium : type.headingLarge, styles.title, BREAK]}>
+        {title}
+      </Text>
+      {lead !== undefined ? <Text style={[styles.lead, BREAK]}>{lead}</Text> : null}
+    </View>
+  );
+}
+
+/** A glass panel: the evidence of one question, cards on one side and notes on the other. */
+export function Panel({ children, side }: { readonly children: ReactNode; readonly side?: ReactNode }) {
+  const { columns, compact } = useLayout();
+  const wide = columns === 2 && side !== undefined;
+  return (
+    <View style={[styles.panel, compact && styles.panelCompact, wide && styles.panelWide]}>
+      <View style={[styles.stack, wide && styles.main]}>{children}</View>
+      {side !== undefined ? <View style={[styles.stack, wide && styles.side]}>{side}</View> : null}
+    </View>
+  );
+}
+
+/** Cards two by two where there is room; a card marked `full` takes the whole row. */
+export function Grid({ children }: { readonly children: ReactNode }) {
+  return <View style={styles.grid}>{children}</View>;
+}
+
+export function GridCell({ children, full = false }: { readonly children: ReactNode; readonly full?: boolean }) {
+  const { columns } = useLayout();
+  return <View style={columns === 2 && !full ? styles.half : styles.whole}>{children}</View>;
+}
+
+export function StateDot({ tone }: { readonly tone: StateTone }) {
+  return <View style={[styles.dot, { backgroundColor: stateColors[tone] }]} accessible={false} />;
+}
+
+/** A runtime state: its color and its name, together. */
+export function StateLabel({ tone, label }: { readonly tone: StateTone; readonly label: string }) {
+  return (
+    <View style={styles.stateLabel}>
+      <StateDot tone={tone} />
+      <Text style={styles.stateText}>{label}</Text>
+    </View>
+  );
+}
+
+export function FactCard({ fact, outlined = false }: { readonly fact: FactModel; readonly outlined?: boolean }) {
+  return (
+    <View testID={fact.testID} style={[styles.card, outlined && styles.outlined]}>
+      <Text style={styles.caption}>{fact.caption}</Text>
+      <View style={styles.titleRow}>
+        {fact.tone !== undefined ? <StateDot tone={fact.tone} /> : null}
+        <Text style={[styles.cardTitle, BREAK]}>{fact.title}</Text>
+      </View>
+      {fact.code ? (
+        <Text selectable style={[styles.code, BREAK]}>
+          {fact.code}
+        </Text>
+      ) : null}
+      {(fact.lines ?? []).map((line, index) => (
+        <Text key={index} style={[styles.body, BREAK]}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+/** A note beside the cards: advice or a boundary, never a fact read from the Host. */
+export function Note({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <View style={styles.note}>
+      <Text style={[type.readingMedium, styles.text, BREAK]}>{title}</Text>
+      {typeof children === "string" ? <Text style={[styles.body, BREAK]}>{children}</Text> : children}
+    </View>
+  );
+}
+
+export function Body({ children, code = false }: { readonly children: ReactNode; readonly code?: boolean }) {
+  return (
+    <Text selectable={code} style={[code ? styles.code : styles.body, BREAK]}>
+      {children}
+    </Text>
+  );
+}
+
+/** A heading between groups of cards. */
+export function SectionCaption({ children }: { readonly children: string }) {
+  return (
+    <Text accessibilityRole="header" style={styles.eyebrow}>
+      {children.toUpperCase()}
+    </Text>
+  );
+}
+
+/** A notice above the page: something under way elsewhere that this page does not show. */
+export function Notice({ children }: { readonly children: string }) {
+  return (
+    <View style={styles.notice} accessibilityRole="alert">
+      <Text style={[styles.body, styles.text, BREAK]}>{children}</Text>
+    </View>
+  );
+}
+
+/** Buttons in a row, wrapping onto more rows where there is no room. */
+export function ButtonRow({ children }: { readonly children: ReactNode }) {
+  return <View style={styles.buttons}>{children}</View>;
+}
+
+const styles = StyleSheet.create({
+  heading: { gap: space.sm, marginBottom: space.lg },
+  eyebrow: { ...type.overline, color: colors.textSecondary },
+  title: { color: colors.text },
+  lead: { ...type.reading, color: colors.textSecondary },
+  text: { color: colors.text },
+  panel: {
+    backgroundColor: colors.glass,
+    borderColor: colors.glassEdge,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: space.lg,
+    gap: space.lg,
+    marginBottom: space.md,
+  },
+  panelCompact: { padding: space.md },
+  panelWide: { flexDirection: "row", alignItems: "flex-start" },
+  stack: { gap: space.sm },
+  main: { flex: 3, minWidth: 0 },
+  side: { flex: 2, minWidth: 0, gap: space.lg },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -space.xs },
+  half: { width: "50%", paddingHorizontal: space.xs, paddingBottom: space.md },
+  whole: { width: "100%", paddingHorizontal: space.xs, paddingBottom: space.md },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    padding: space.md,
+    gap: space.xs,
+    flexGrow: 1,
+  },
+  outlined: { borderWidth: 1, borderColor: colors.glassEdge },
+  caption: { ...type.caption, color: colors.textSecondary },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  cardTitle: { ...type.reading, color: colors.text, flexShrink: 1 },
+  body: { ...type.body, color: colors.textSecondary },
+  code: { ...type.codeSmall, color: colors.text },
+  note: { gap: space.xs },
+  dot: { width: 8, height: 8, borderRadius: radius.full },
+  stateLabel: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  stateText: { ...type.labelSmall, color: colors.text },
+  notice: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    padding: space.md,
+    marginBottom: space.md,
+  },
+  buttons: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+});

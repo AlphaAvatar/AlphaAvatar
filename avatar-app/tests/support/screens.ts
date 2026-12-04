@@ -1,0 +1,111 @@
+/**
+ * Saved Hosts and connection states for page tests: test data only, never part of the App. The
+ * facts are built with the connection view's own constructors, as supervision builds them.
+ */
+import { APP_VERSIONS, type AvatarView, type ConfigList } from "../../src/protocol";
+import {
+  EMPTY_VIEW,
+  NO_LINK,
+  compatibilityOf,
+  connectionState,
+  current,
+  lastSeen,
+  type ConnectionState,
+  type ConnectionView,
+} from "../../src/services/connection/connection-view";
+import type { HostEntry } from "../../src/services/hosts/host-registry";
+
+export const NOW = Date.parse("2026-12-01T10:42:00Z");
+
+export const FINGERPRINT = "A0FB-1E7B-5FA4-7F22";
+
+export function savedHost(change: Omit<Partial<HostEntry>, "credential"> & { readonly credential?: Partial<HostEntry["credential"]> } = {}): HostEntry {
+  const { credential, ...rest } = change;
+  return {
+    id: "host-a",
+    name: "My Mac",
+    address: "https://my-mac.local:8091",
+    routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: { kind: "pinned", pins: ["k"], confirmedAt: "2026-12-01T00:00:00Z" } }],
+    preferred: {},
+    addedAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+    identity: { state: "confirmed", hostId: "hostid-a", identityKey: "key-a", fingerprint: FINGERPRINT, sequence: 1, confirmedAt: "2026-12-01T00:00:00Z" },
+    ...rest,
+    credential: {
+      state: "held",
+      stage: "confirmed",
+      persistence: "remembered",
+      requestId: "r",
+      deviceId: "d",
+      scopes: ["manage"],
+      expiresAt: null,
+      generation: "g",
+      ...credential,
+    },
+  };
+}
+
+export function avatarView(change: Partial<AvatarView> = {}): AvatarView {
+  return { changed_files: [], operation: null, restart_required: false, run: null, state: "stopped", status: null, ...change };
+}
+
+export function runOf(change: Partial<NonNullable<AvatarView["run"]>> = {}): NonNullable<AvatarView["run"]> {
+  return {
+    avatar_id: "a",
+    ended_at: null,
+    failure: null,
+    files: {},
+    id: "run-1",
+    override_keys: [],
+    phase: "ready",
+    ready_at: null,
+    requested_at: "2026-12-01T10:00:00Z",
+    run: "run-1",
+    source: { bundle: "home", default: true, file: null },
+    state: "running",
+    stop_requested: false,
+    target: "home",
+    ...change,
+  };
+}
+
+export function configList(change: Partial<ConfigList> = {}): ConfigList {
+  return { bundles: [], default_bundle: null, profiles: [], settings_problem: null, ...change };
+}
+
+/** A Host read just now over its first route, authorized, compatible, the Avatar stopped. */
+export function connected(entry: HostEntry, change: Partial<ConnectionView> = {}): ConnectionState {
+  const at = NOW - 5_000;
+  const address = entry.routes[0]?.address ?? "https://my-mac.local:8091";
+  return connectionState({
+    ...EMPTY_VIEW,
+    supervision: "active",
+    entryId: entry.id,
+    address,
+    route: { address, kind: "lan", network: "wifi" },
+    link: { ...NO_LINK, state: "reachable", checkedAt: at, lastReachableAt: at },
+    transport: current({ state: "pinned", key: "k", listed: true }, at),
+    identity: current({ state: "verified", recordedHostId: "hostid-a", observedHostId: "hostid-a", fingerprint: FINGERPRINT, problem: null }, at),
+    compatibility: current(compatibilityOf(APP_VERSIONS), at),
+    authorization: current({ state: "authorized", scopes: ["manage"], because: null, cleanup: null, storage: null }, at),
+    avatar: current(avatarView(), at),
+    configs: current(configList(), at),
+    ...change,
+  });
+}
+
+/** The same, the connection since lost: every fact last seen. */
+export function lost(state: ConnectionState, reason: "network" | "timeout" | "offline" | "no_route" = "network"): ConnectionState {
+  return connectionState({
+    ...state,
+    checking: false,
+    link: { ...state.link, state: "unreachable", reason, checkedAt: NOW - 1_000, failures: 2 },
+    transport: lastSeen(state.transport),
+    identity: lastSeen(state.identity),
+    compatibility: lastSeen(state.compatibility),
+    authorization: lastSeen(state.authorization),
+    host: lastSeen(state.host),
+    avatar: lastSeen(state.avatar),
+    configs: lastSeen(state.configs),
+  });
+}

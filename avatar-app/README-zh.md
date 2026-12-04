@@ -2,8 +2,8 @@
 
 连接并管理 AlphaAvatar Host 的客户端，用同一套 TypeScript + React Native（Expo）代码覆盖 Web 和
 iOS。目前仍在开发中：已有 App 的基础框架、Host 管理 API 的客户端、已保存的 Host 列表和 App 为它们
-保存的秘密、对所选 Host 的连接监督、通过邀请配对，以及 iOS 上自己的 HTTP 传输层。页面只有配对所需的
-几个，App 的页面在后续步骤中加入。尚未发布可安装的 App。
+保存的秘密、对所选 Host 的连接监督、通过邀请配对、iOS 上自己的 HTTP 传输层，以及页面：首次使用、
+配对，以及本 App 和所管理 Host 的设置。Interaction 和 Workbench 为后续批次保留位置。尚未发布可安装的 App。
 
 ## 📦 包结构
 
@@ -12,15 +12,21 @@ avatar-app/
 ├── app.config.ts        # Expo 配置；版本取自 package.json
 ├── package.json         # 依赖和脚本；"version" 由 VERSION 写入
 ├── pnpm-lock.yaml
+├── assets/
+│   ├── fonts/           # Geist 与 Geist Mono（SIL OFL 1.1，见 OFL.txt）
+│   └── icons/           # 设计稿的 App 图标，由其矢量（source/）绘制
 ├── modules/
 │   └── alphaavatar-transport/  # iOS：基于 URLSession 的 Host 传输层（Swift）
 ├── scripts/
 │   └── protocol.mjs     # 从 Host 的契约生成 src/protocol/generated.ts
 ├── src/
 │   ├── app/             # 路由（Expo Router）与页面组合；根布局取得运行时
-│   ├── screens/         # 按功能组织的页面（onboarding/、pairing/），各自的专用组件放在 components/
-│   ├── components/      # 多个功能共用的界面组件
-│   ├── theme/           # 颜色、字号、间距
+│   ├── screens/         # 按功能组织的页面，与路由层级一致：onboarding/、pairing/、interaction/、
+│   │                    # workbench/、settings/（overview/、preferences/、hosts/，以及设置所管理
+│   │                    # Host 的 host/：overview/、configuration/、connection/）；页面专用组件放在其旁的 components/
+│   ├── components/      # 按功能组织的共用组件：shell/（外壳、导航、布局）、controls/（输入、图标、
+│   │                    # 对话框）、content/（面板、卡片）、host/（把 Host 的事实与版本写成文字）
+│   ├── theme/           # 设计稿的变量：颜色、状态色、字体、间距
 │   ├── services/        # App 的运行时（runtime.ts、app-runtime.ts）；已保存的 Host 与管理面客户端
 │   │                    # （hosts/）、连接监督（connection/）、配对（pairing/）；react.tsx 把它们借给页面
 │   ├── protocol/        # Host 的管理协议（generated.ts）与版本、邀请、地址、秘密值：类型与校验
@@ -107,6 +113,23 @@ Avatar 配置、模型或付费服务。设置 `ALPHAAVATAR_RECORD_FIXTURES=1` �
 
 iOS 版本在装有 Xcode 的 Mac 上构建：`pnpm ios` 根据 `app.config.ts` 生成原生工程（包括 App 自己的传输层模块）并运行开发
 构建。模拟器、真机和分发的步骤见 [CONTRIBUTING](../CONTRIBUTING-zh.md#app-开发)。
+
+## 页面
+
+App 有三个部分：Interaction、Workbench 和设置。设置里本 App 的页面（偏好、本机保存的 Host）与它所
+管理的 Host 分开：Host 的页面（概览、配置、连接）在路径中写明是哪个 Host，打开它就让它成为已保存列表
+所选的 Host，也就是设置所管理、连接监督所检查的 Host。这个选择只是管理对象：Interaction 和 Workbench
+不随它改变。首次使用说明如何连接，以及哪里有安装说明；配对页面按配对服务的每一步显示。
+
+Host 的事实逐轴显示（`components/host/facts.ts`）：从未读到的显示为未知，连接断开前读到的标为
+“上次看到”并附时间，页面只显示关于它所写明那个 Host 的状态（之前管理的 Host 迟到的状态不会出现）。
+页面只提供本 App 能做的操作：重新检查；本机未配对或被拒的凭据已删除时重新配对（403 不提供）；
+本机录入的路由；在本机忘记 Host。没有安装、更新、启动、停止或诊断按钮。结果未知的，显示为未知，
+不显示为失败。
+
+布局对应设计稿的 Large、Laptop、Tablet 和 Mobile 四种尺寸，按文字可用的宽度选择（文字放大到 200%
+时，笔记本上的页面会重排为一栏）。控件至少 44 点，键盘焦点所在的控件有 2 点蓝色焦点环，对话框打开时
+焦点留在其中，按 Escape 关闭并把焦点还回去，状态的颜色总与状态名称一起出现。
 
 ## 边界
 

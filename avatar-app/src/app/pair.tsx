@@ -1,9 +1,10 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo } from "react";
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
 
+import { paths, useNavigate } from "../components/shell/navigation";
 import { PairingScreen } from "../screens/pairing/PairingScreen";
-import { useConnection, usePairing, useServices } from "../services/react";
+import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
 
 /** The invitation the App was opened with (alphaavatar://pair?…), rebuilt from the route's
  * query; none when the route was opened by hand. */
@@ -16,15 +17,23 @@ function invitationOf(params: Record<string, string | string[] | undefined>): st
   return `alphaavatar://pair?${query.toString()}`;
 }
 
+/** Outcomes that end a pairing: opening this page again starts afresh from them. */
+const FINISHED = new Set(["saved", "rejected", "expired", "invalidated", "withdrawn", "left"]);
+
 export default function Pair() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const params = useLocalSearchParams();
-  const { pairing, supervisor } = useServices();
+  const { pairing, supervisor, registry } = useServices();
   const { step, queued } = usePairing(pairing);
   const connection = useConnection(supervisor);
+  const saved = useHostRegistry(registry);
   const invitation = useMemo(() => invitationOf(params), [params]);
-  const avatar =
-    connection.avatar.freshness === "current" ? connection.avatar.value.state : null;
+  // A pairing under way (checking, waiting, kept) is shown as it is: leaving the page never ended it.
+  useEffect(() => {
+    if (invitation === undefined && FINISHED.has(pairing.snapshot().step)) pairing.cancel();
+  }, [invitation, pairing]);
+
+  const manual = params.mode === "manual" ? { address: typeof params.address === "string" ? params.address : "" } : undefined;
 
   return (
     <PairingScreen
@@ -32,11 +41,15 @@ export default function Pair() {
       queued={queued}
       actions={pairing}
       invitation={invitation}
+      manual={manual}
       web={Platform.OS === "web"}
       deviceName={Platform.OS === "web" ? "AlphaAvatar in a browser" : "AlphaAvatar on iPhone"}
       now={Date.now}
-      avatar={avatar}
-      onDone={() => router.replace("/")}
+      connection={connection}
+      stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}
+      onClose={() => navigate.replace(paths.interaction)}
+      onOpenHost={(entryId) => navigate.replace(paths.host(entryId))}
+      onDone={() => navigate.replace(paths.interaction)}
     />
   );
 }

@@ -4,8 +4,9 @@ The client that connects to and manages AlphaAvatar Hosts, for the Web and iOS f
 TypeScript + React Native (Expo) code base. It is under development: today it holds the
 App's framework, its client for the Host management API, the list of saved Hosts with the
 secrets the App keeps for them, the supervision of the connection to the chosen Host, pairing
-by invitation, and on iOS its own HTTP transport. Its screens are the few pairing needs; the App's
-pages come next. No installable App is released yet.
+by invitation, on iOS its own HTTP transport, and its pages: first use, pairing, and Settings for
+this App and for the Hosts it manages. Interaction and Workbench keep their places for later
+batches. No installable App is released yet.
 
 ## 📦 Package structure
 
@@ -14,15 +15,23 @@ avatar-app/
 ├── app.config.ts        # Expo configuration; its version is package.json's
 ├── package.json         # Dependencies and scripts; "version" is written from VERSION
 ├── pnpm-lock.yaml
+├── assets/
+│   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
+│   └── icons/           # The design's App icons, drawn from their vectors (source/)
 ├── modules/
 │   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
 ├── scripts/
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
 │   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
-│   ├── screens/         # Screens by function (onboarding/, pairing/), each with its own components/
-│   ├── components/      # Components more than one function shares
-│   ├── theme/           # Colors, text, spacing
+│   ├── screens/         # Pages by function, as the routes are: onboarding/, pairing/, interaction/,
+│   │                    # workbench/, settings/ (overview/, preferences/, hosts/, and host/ for the
+│   │                    # Host Settings manages: overview/, configuration/, connection/); a page's
+│   │                    # own components beside it in components/
+│   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/
+│   │                    # (inputs, icons, dialog), content/ (panels, cards), host/ (a Host's facts
+│   │                    # and versions in words)
+│   ├── theme/           # The design's variables: colors, state colors, type, spacing
 │   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts and the
 │   │                    # management client (hosts/), supervision (connection/), pairing/;
 │   │                    # react.tsx lends them to screens
@@ -262,6 +271,28 @@ It needs no Avatar configuration, model or paid service. With
 The iOS version builds on a Mac with Xcode: `pnpm ios` generates the native project from
 `app.config.ts`, with the App's own transport module, and runs a development build. Simulator, device and distribution steps are
 in [CONTRIBUTING](../CONTRIBUTING.md#app-development).
+
+## Pages
+
+The App has three sections: Interaction, Workbench and Settings. Settings holds this App's pages
+(its preferences, the Hosts saved here) apart from the Hosts it manages: a Host's pages
+(overview, configuration, connection) name it in their path, and opening one makes it the
+registry's chosen Host, the Host Settings manages and supervision checks. That choice is a
+management target only: Interaction and Workbench do not follow it. First use explains how to
+connect and where installing is explained; pairing shows each step of the pairing service.
+
+A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
+unknown, what was read before the connection was lost is "last seen" with its time, and only a
+state about the Host a page names reaches it (a late state of the Host managed before does not).
+A page offers only what this App can do: checking again, pairing where the device is not paired
+or its refused credential was removed (never for a 403), routes entered here, and forgetting a
+Host on this device; there is no install, update, start, stop or diagnosis button. Outcomes not
+known are said to be unknown, never failed.
+
+The layouts follow the design's Large, Laptop, Tablet and Mobile frames, chosen by the width the
+text has (text at 200% reflows a laptop's page into one column). Controls are at least 44 points,
+the one with keyboard focus has a 2-point blue ring, dialogs keep focus while open, close on
+Escape and return focus, and a state's color always stands beside its name.
 
 ## Boundary
 
