@@ -143,7 +143,8 @@ describe("a Host's configuration page", () => {
     expect(screen.queryByText("lab — default bundle")).toBeNull();
     expect(screen.getByText("Bundle · lab")).toBeTruthy();
     expect(screen.getByText("Running · Started by name.")).toBeTruthy();
-    expect(screen.getByText("The saved default bundle is home.")).toBeTruthy();
+    expect(screen.getByText("Default bundle: home.")).toBeTruthy(); // On the saved bundles' own card.
+    expect(screen.queryByText(/saved default bundle is/)).toBeNull();
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
   });
 });
@@ -396,6 +397,42 @@ describe("forgetting a Host from its connection page", () => {
     await ask();
     await shown.unmount();
     await act(async () => finish());
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("gives another Host's page in its place none of the first one's dialog, input or result", async () => {
+    const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [savedHost(), savedHost({ id: "host-b", name: "Lab Mac" })], selectedId: "host-a" });
+    let fail = (_: Error) => undefined as void;
+    const forget = jest.fn(
+      (id: string) =>
+        new Promise<void>((_done, failed) => {
+          if (id === "host-a") fail = failed;
+        }),
+    );
+    mockServices.current = { registry: { ...registry, select: jest.fn(async () => undefined), forget }, supervisor: { ...store<ConnectionView>(connected(savedHost())), refresh: jest.fn() }, pairing: {} };
+    mockParams.id = "host-a";
+    const shown = await render(<HostConnection />);
+    await fireEvent.changeText(screen.getByLabelText("Add a route"), "https://typed-for-a.local:8091");
+    await ask();
+    expect(forget).toHaveBeenCalledWith("host-a");
+
+    // The same route, now Lab Mac's: no dialog, nothing typed, nothing under way.
+    mockParams.id = "host-b";
+    await shown.rerender(<HostConnection />);
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(screen.getByLabelText("Add a route").props.value).toBe("");
+
+    // My Mac's forgetting fails afterwards: it reports to no page.
+    await act(async () => fail(new Error("Forgetting the Host failed: its credential could not be removed")));
+    expect(screen.queryByText(/its credential could not be removed/)).toBeNull();
+    expect(screen.queryByTestId("dialog")).toBeNull();
+
+    // Lab Mac's own dialog asks about Lab Mac, and forgets Lab Mac only.
+    await fireEvent.press(screen.getByLabelText("Forget on this device"));
+    expect(within(screen.getByTestId("dialog")).getByText("Forget Lab Mac on this device?")).toBeTruthy();
+    expect(within(screen.getByTestId("dialog")).queryByText(/could not be removed/)).toBeNull();
+    await fireEvent.press(within(screen.getByTestId("dialog")).getByText("Forget"));
+    expect(forget.mock.calls).toEqual([["host-a"], ["host-b"]]);
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 

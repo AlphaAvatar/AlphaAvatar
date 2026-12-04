@@ -39,7 +39,13 @@ function savedAccess(entry: HostEntry): string[] {
   return lines;
 }
 
-export function HostConnectionScreen({
+type ConnectionPageProps = HostPageProps & {
+  readonly onForget: () => Promise<void>;
+  readonly onAddRoute: (address: string) => Promise<void>;
+  readonly onRemoveRoute: (address: string) => Promise<void>;
+};
+
+function ConnectionPage({
   entry,
   connection,
   now,
@@ -50,11 +56,7 @@ export function HostConnectionScreen({
   onForget,
   onAddRoute,
   onRemoveRoute,
-}: HostPageProps & {
-  readonly onForget: () => Promise<void>;
-  readonly onAddRoute: (address: string) => Promise<void>;
-  readonly onRemoveRoute: (address: string) => Promise<void>;
-}) {
+}: ConnectionPageProps) {
   const [forgetting, setForgetting] = useState(false);
   const [address, setAddress] = useState("");
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
@@ -174,4 +176,13 @@ export function HostConnectionScreen({
       </Dialog>
     </HostShell>
   );
+}
+
+/**
+ * The page is one Host's: its dialog, the route being typed, what is under way and what failed
+ * are that Host's. Another Host shown in its place (the same route, another ID) is a page of its
+ * own: an operation still under way for the first ends as it does, and reports to no page.
+ */
+export function HostConnectionScreen(props: ConnectionPageProps) {
+  return <ConnectionPage key={props.entry.id} {...props} />;
 }

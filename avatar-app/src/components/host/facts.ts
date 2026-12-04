@@ -343,12 +343,13 @@ function basename(file: string): string {
 }
 
 /**
- * What the run in progress (or the last one) was started with, as the Host reports it. A run's
- * `source.default` says how it was chosen (no name given: the default bundle), not whether the
- * bundle is the default: that is the saved configuration's fact, said apart when it was read.
+ * What the run in progress (or the last one) was started with, as the Host's Avatar answer
+ * reports it, and only that: the card's freshness is that answer's. A run's `source.default` says
+ * how it was chosen (no name given: the default bundle), not whether the bundle is the default:
+ * that is the saved configuration's fact, read apart and shown on its own card with its own
+ * freshness (`savedConfigFact`).
  */
 export function runningConfigFact(state: ConnectionState, now: number): FactModel {
-  const saved = state.configs.freshness === "unknown" ? null : state.configs.value;
   return observedFact("Running configuration", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) => {
     const source = avatar.run?.source ?? null;
     const live = avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping";
@@ -365,18 +366,8 @@ export function runningConfigFact(state: ConnectionState, now: number): FactMode
           : source.default
             ? "Chosen as the default bundle (no name given)."
             : "Started by name.";
-    const lines: (string | null)[] = [];
-    if (source?.bundle != null && saved !== null) {
-      lines.push(
-        saved.default_bundle === source.bundle
-          ? "The saved default bundle is this one."
-          : saved.default_bundle === null
-            ? "No default bundle is saved."
-            : `The saved default bundle is ${saved.default_bundle}.`,
-      );
-    }
-    if (live) return { title: started ?? AVATAR_STATES[avatar.state].title, lines: [`${AVATAR_STATES[avatar.state].title} · ${origin}`, ...lines].filter((line): line is string => line !== null) };
-    return { title: "Not running", lines: [started === null ? origin : `Last run: ${started}. ${origin}`, ...lines, failure].filter((line): line is string => line !== null) };
+    if (live) return { title: started ?? AVATAR_STATES[avatar.state].title, lines: [`${AVATAR_STATES[avatar.state].title} · ${origin}`] };
+    return { title: "Not running", lines: [started === null ? origin : `Last run: ${started}. ${origin}`, failure].filter((line): line is string => line !== null) };
   });
 }
 

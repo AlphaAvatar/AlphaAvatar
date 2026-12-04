@@ -21,7 +21,7 @@ import {
 } from "../../src/components/host/facts";
 import { versionAdvice } from "../../src/components/host/versions";
 import { APP_VERSIONS } from "../../src/protocol";
-import { UNCONFIRMED, compatibilityOf, current, unreadable } from "../../src/services/connection/connection-view";
+import { UNCONFIRMED, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
 import { NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");
@@ -153,24 +153,39 @@ describe("a Host's facts", () => {
     expect(text(saved)).not.toMatch(/not configured|unconfigured\./);
   });
 
-  it("say how a bundle was chosen (by name, or as the default) apart from which bundle the saved default is", () => {
+  it("say how a bundle was chosen (by name, or as the default), and leave which bundle the saved default is to the saved bundles", () => {
     const entry = savedHost();
     const saved = current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "1" }], default_bundle: "home" }), NOW);
     const started = (bundle: string, chosenAsDefault: boolean) =>
-      runningConfigFact(connected(entry, { configs: saved, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle, default: chosenAsDefault, file: null }, target: chosenAsDefault ? null : bundle }) }), NOW) }), NOW);
+      connected(entry, { configs: saved, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle, default: chosenAsDefault, file: null }, target: chosenAsDefault ? null : bundle }) }), NOW) });
 
-    // The default bundle, named explicitly: started by name, and it is the saved default.
-    const named = started("home", false);
+    // The default bundle, named explicitly: started by name; the saved default said by its own card.
+    const named = runningConfigFact(started("home", false), NOW);
     expect(named.title).toBe("Bundle · home");
-    expect(named.lines).toEqual(expect.arrayContaining(["Running · Started by name.", "The saved default bundle is this one."]));
-    expect(text(named)).not.toMatch(/not the default/);
+    expect(named.lines).toContain("Running · Started by name.");
+    expect(text(named)).not.toMatch(/default/);
+    expect(savedConfigFact(started("home", false), NOW).lines).toContain("Default bundle: home.");
 
-    expect(started("home", true).lines).toEqual(expect.arrayContaining(["Running · Chosen as the default bundle (no name given).", "The saved default bundle is this one."]));
-    expect(started("lab", false).lines).toEqual(expect.arrayContaining(["Running · Started by name.", "The saved default bundle is home."]));
+    expect(runningConfigFact(started("home", true), NOW).lines).toContain("Running · Chosen as the default bundle (no name given).");
+    expect(text(runningConfigFact(started("lab", false), NOW))).not.toMatch(/default/);
+  });
 
-    // The saved configuration not read: nothing said of which bundle is the default.
-    const unread = runningConfigFact(connected(entry, { configs: { freshness: "unknown" }, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "lab", default: false, file: null } }) }), NOW) }), NOW);
-    expect(text(unread)).not.toMatch(/default bundle is/);
+  it("never show the saved configuration under the Avatar answer's freshness: an Avatar read now, bundles read before", () => {
+    const entry = savedHost();
+    const before = NOW - 5 * 60_000;
+    const state = connected(entry, {
+      avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "home", default: false, file: null }, target: "home" }) }), NOW),
+      configs: lastSeen(current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), before)),
+    });
+    const running = runningConfigFact(state, NOW);
+    expect(running.caption).toBe("Running configuration · Current");
+    expect(text(running)).not.toMatch(/default bundle|saved/i);
+
+    const saved = savedConfigFact(state, NOW);
+    expect(saved.caption).toBe(`Saved bundles · Last seen ${clockTime(before)}`);
+    expect(saved.title).toBe("Last seen: 1 bundle");
+    expect(saved.lines).toContain("Default bundle: home.");
+    expect(text(saved)).not.toContain("Checked just now.");
   });
 
   it("title a run starting with no source reported as starting, never running", () => {
