@@ -36,6 +36,10 @@ export interface PairingScreenProps {
   readonly actions: PairingActions;
   /** An invitation the App was opened with (a scanned code, a link). */
   readonly invitation?: string;
+  /** Whether this invitation was already taken where the page is shown (its route keeps that across
+   * the page coming back); taking one says so. Without them, each link is taken once per page. */
+  readonly taken?: (invitation: string) => boolean;
+  readonly onTaken?: (invitation: string) => void;
   /** Open on the address and code, filled with this address (pairing a saved Host again). */
   readonly manual?: { readonly address: string };
   /** The Web keeps a credential for the session of the tab that paired (sessionStorage: a reload
@@ -506,14 +510,17 @@ export function PairingScreen(props: PairingScreenProps) {
       throw error;
     }
   }, [invitation]);
+  const { taken, onTaken } = props;
   useEffect(() => {
     if (invitation === undefined || given?.read == null || handled.current === invitation) return;
+    handled.current = invitation;
+    if (taken?.(invitation)) return;
     // Each new one goes to the pairing service, which begins it, or queues it while the pairing
     // under way is sending or waiting.
-    handled.current = invitation;
+    onTaken?.(invitation);
     const { url, routes, code, identityKey, spki, expiresAt } = given.read;
     void actions.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
-  }, [actions, deviceName, given, invitation]);
+  }, [actions, deviceName, given, invitation, onTaken, taken]);
 
   // The countdown while waiting.
   useEffect(() => {

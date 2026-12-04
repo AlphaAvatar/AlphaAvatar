@@ -33,6 +33,21 @@ import { connected, savedHost } from "../support/screens";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
+// The system's links: the router subscribes to them through expo-linking (which the router's
+// test library stands in for); the URL handling after it is the router's own.
+const system: { link: ((event: { url: string }) => void) | null } = { link: null };
+jest.requireMock<Record<string, unknown>>("expo-linking").addEventListener = (_type: string, listener: (event: { url: string }) => void) => {
+  system.link = listener;
+  return { remove: () => undefined };
+};
+
+/** Where the page shown is in the history: its entry's key. */
+function entryKey(shown: { getRouterState(): unknown }): string | undefined {
+  const state = shown.getRouterState() as { routes: { state?: { index: number; routes: { key: string }[] } }[] };
+  const pages = state.routes[0]?.state;
+  return pages?.routes[pages.index]?.key;
+}
+
 function store<T>(initial: T) {
   let value = initial;
   const listeners = new Set<() => void>();
@@ -311,6 +326,32 @@ describe("closing a flow whose page was reached by a link (not the history's nex
   });
 });
 
+describe("an invitation the system gives the page shown", () => {
+  it("is taken on the same entry, even after coming back to an old one; coming back again takes neither again", async () => {
+    const { runtime, pairing, shown } = await app(`/pair?${invitation("ABCD-EFGH")}`);
+    const begin = (runtime.services.pairing as unknown as { begin: jest.Mock }).begin;
+    expect(begin).toHaveBeenCalledTimes(1);
+    const request = { entryId: "host-a", requestId: "request-1", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+    await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
+    await press("Settings");
+    await testRouter.back();
+    expect(begin).toHaveBeenCalledTimes(1); // Its own invitation, noted: not again.
+    const entry = entryKey(shown);
+
+    // A new invitation, opened by the system on the page shown: the same entry, new parameters.
+    await act(async () => system.link!({ url: `alphaavatar://pair?${invitation("WXYZ-2345")}` }));
+    await act(async () => jest.runOnlyPendingTimers());
+    expect(entryKey(shown)).toBe(entry);
+    expect(shown.getSearchParams().code).toBe("WXYZ-2345");
+    expect(begin).toHaveBeenCalledTimes(2);
+    expect(begin).toHaveBeenLastCalledWith(expect.objectContaining({ code: "WXYZ-2345" }));
+
+    await press("Settings");
+    await testRouter.back();
+    expect(begin).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("going back past flows", () => {
   it("leaves the inner Settings going back two entries at once to the outer one: Close returns to the outer one's caller", async () => {
     await app("/workbench");
@@ -392,6 +433,29 @@ describe("the open flows", () => {
     flows.shown("settings", 3);
     flows.shown("settings", 1); // Two entries back at once.
     expect(flows.close("settings", 1)).toEqual({ entry: "/workbench", previous: true });
+
+    // The history's Forward returns to the flows left by going back; a move made here ends that.
+    flows.moved("/workbench", "/settings");
+    flows.shown("settings", 1);
+    flows.moved("/settings", "/welcome");
+    flows.shown("onboarding", 2);
+    flows.moved("/welcome", "/settings");
+    flows.shown("settings", 3);
+    flows.shown("settings", 1); // Back two.
+    flows.shown("onboarding", 2); // Forward one, then another.
+    flows.shown("settings", 3);
+    expect(flows.close("settings", 3)).toEqual({ entry: "/welcome", previous: true });
+    expect(entry(flows.close("onboarding", 2))).toBe("/settings");
+    expect(entry(flows.close("settings", 1))).toBe("/workbench");
+    flows.moved("/workbench", "/settings");
+    flows.shown("settings", 1);
+    flows.moved("/settings", "/welcome");
+    flows.shown("onboarding", 2);
+    flows.shown("settings", 1); // Back one; then a move made here: what was ahead is gone.
+    flows.moved("/settings", "/settings/hosts");
+    flows.shown("onboarding", 2); // Reached by a link: opened from nowhere here.
+    expect(entry(flows.close("onboarding", 2))).toBeNull();
+    expect(entry(flows.close("settings", 2))).toBe("/workbench");
 
     flows.moved("/interaction", "/settings");
     flows.shown(null, 0); // A primary page shown, however.

@@ -289,8 +289,10 @@ Settings or getting started returns to the page that opened it, however many of 
 visited (opened directly, to where it belongs); Settings opened from getting started closes back
 to it, and getting started hands over to Settings only when it finishes on the Host just paired; a
 Host's pages go back to the Hosts. Each open flow is tied to its place in the history, so going
-back past it, by any number of entries, leaves it; an invitation's page begins its pairing once,
-not again when the page is returned to.
+back past it, by any number of entries, leaves it, and going forward to it again returns to it. The
+pairing page remembers which invitation each history entry took: coming back to the entry does
+not begin it again, while another invitation, even one the system opens on the page shown, is
+taken.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a

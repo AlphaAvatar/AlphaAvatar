@@ -11,8 +11,9 @@
  * getting started opened from Settings closes back to that Settings page. Getting started ends
  * in Settings only when it finishes (`finish`: a Host just paired, opened), handing over its
  * entry. Each open flow is tied to the place its pages hold in the history: going back past it,
- * by any number of entries at once, leaves it. A flow shown without being opened here (a link,
- * the first page) has no entry: closing it goes to where it belongs.
+ * by any number of entries at once, leaves it, and going forward to it again returns to it. A
+ * flow shown without being opened here (a link, the first page) has no entry: closing it goes to
+ * where it belongs.
  */
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -57,6 +58,9 @@ interface OpenFlow {
  */
 export class OpenFlows {
   #open: OpenFlow[] = [];
+  // Flows left by going back, later in the history: the history's Forward may return to them;
+  // any move made here ends them.
+  #ahead: OpenFlow[] = [];
 
   /** Where the innermost `flow` is, or -1. */
   #innermost(flow: Flow): number {
@@ -67,6 +71,7 @@ export class OpenFlows {
   /** A move here from `from` to `to`: moving within the flow shown, or opening one over it. */
   moved(from: string, to: string): void {
     const flow = flowOf(to);
+    this.#ahead = [];
     if (flow === null) {
       this.#open = [];
       return;
@@ -80,6 +85,7 @@ export class OpenFlows {
    * becomes the entry of `to`'s flow, unless that flow is the one it was opened over.
    */
   finished(flow: Flow, to: string): void {
+    this.#ahead = [];
     const index = this.#innermost(flow);
     const finished = index < 0 ? null : this.#open[index]!;
     if (index >= 0) this.#open = this.#open.slice(0, index);
@@ -94,7 +100,19 @@ export class OpenFlows {
    */
   shown(flow: Flow | null, at: number): void {
     const left = this.#open.findIndex((open) => open.at !== null && open.at > at);
-    if (left >= 0) this.#open = this.#open.slice(0, left);
+    if (left >= 0) {
+      this.#ahead = [...this.#open.slice(left), ...this.#ahead];
+      this.#open = this.#open.slice(0, left);
+    }
+    // Forward again to where flows were left: they return, as they were.
+    const later = this.#ahead.findIndex((open) => open.at !== null && open.at > at);
+    const returning = later < 0 ? this.#ahead : this.#ahead.slice(0, later);
+    const last = returning.at(-1);
+    if (last !== undefined && last.at === at && last.flow === flow) {
+      this.#open = [...this.#open, ...returning];
+      this.#ahead = later < 0 ? [] : this.#ahead.slice(later);
+      return;
+    }
     if (flow === null) {
       this.#open = [];
       return;
@@ -118,6 +136,7 @@ export class OpenFlows {
   /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any, and
    * whether that page is the history's previous entry (it was opened from it here). */
   close(flow: Flow, at: number): { readonly entry: string | null; readonly previous: boolean } {
+    this.#ahead = [];
     const index = this.#innermost(flow);
     if (index < 0) return { entry: null, previous: false };
     const { entry, at: own } = this.#open[index]!;
@@ -143,10 +162,11 @@ function placeOf(state: unknown): { readonly at: number; readonly key: string | 
   return { at, key };
 }
 
-/** The App's open flows, and the history entries a page has acted on once (an invitation taken). */
+/** The App's open flows, and what a page noted for a history entry (the invitation it took there).
+ * Both are this JS runtime's: a reload starts without them. */
 interface Navigation {
   readonly flows: OpenFlows;
-  readonly done: Set<string>;
+  readonly notes: Map<string, string>;
 }
 
 const NavigationContext = createContext<Navigation | null>(null);
@@ -157,7 +177,7 @@ const NavigationContext = createContext<Navigation | null>(null);
  * as it leaves) never reports a flow it no longer shows.
  */
 export function NavigationFlows({ children }: { readonly children: ReactNode }) {
-  const [navigation] = useState<Navigation>(() => ({ flows: new OpenFlows(), done: new Set() }));
+  const [navigation] = useState<Navigation>(() => ({ flows: new OpenFlows(), notes: new Map() }));
   const pathname = usePathname();
   const { at } = placeOf(useRootNavigationState());
   useEffect(() => navigation.flows.shown(flowOf(pathname), at), [navigation, pathname, at]);
@@ -168,19 +188,28 @@ export function NavigationFlows({ children }: { readonly children: ReactNode }) 
  * nothing opened. */
 function useNavigation(): Navigation {
   const shared = useContext(NavigationContext);
-  const [own] = useState<Navigation>(() => ({ flows: new OpenFlows(), done: new Set() }));
+  const [own] = useState<Navigation>(() => ({ flows: new OpenFlows(), notes: new Map() }));
   return shared ?? own;
 }
 
 /**
- * Whether the page has already acted once for the history entry it is shown in (`first` false),
- * and marking that it has. Coming back to the same entry (the history's Back, a Close returning
- * to it) finds it done; the same page reached anew is another entry.
+ * What the page noted for the history entry it is shown in, read when asked, and noting it. Coming
+ * back to the same entry (the history's Back, a Close returning to it) finds the note; the same
+ * entry given new parameters (a link the system opens on the page shown) is told apart by
+ * comparing them with it.
  */
-export function useOncePerEntry(): { readonly first: boolean; readonly done: () => void } {
-  const { done } = useNavigation();
+export function useEntryNote(): { readonly noted: () => string | undefined; readonly note: (value: string) => void } {
+  const { notes } = useNavigation();
   const { key } = placeOf(useRootNavigationState());
-  return { first: key === null || !done.has(key), done: () => key !== null && done.add(key) };
+  return useMemo(
+    () => ({
+      noted: () => (key === null ? undefined : notes.get(key)),
+      note: (value: string) => {
+        if (key !== null) notes.set(key, value);
+      },
+    }),
+    [key, notes],
+  );
 }
 
 /** Pairing's own parameters: an invitation's are its pairing's, which the service holds; going

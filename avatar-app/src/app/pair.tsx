@@ -1,8 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
 
-import { paths, useNavigate, useOncePerEntry } from "../components/shell/navigation";
+import { paths, useNavigate, useEntryNote } from "../components/shell/navigation";
 import { PairingScreen } from "../screens/pairing/PairingScreen";
 import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
 
@@ -27,16 +27,11 @@ export default function Pair() {
   const { step, queued } = usePairing(pairing);
   const connection = useConnection(supervisor);
   const saved = useHostRegistry(registry);
-  // An invitation is taken once per history entry: coming back to this one (the history's Back, a
-  // Close returning here) shows the pairing it began, never begins it again; a new invitation is
-  // another entry.
-  const once = useOncePerEntry();
-  const [first] = useState(once.first);
-  const linked = useMemo(() => invitationOf(params), [params]);
-  const invitation = first ? linked : undefined;
-  useEffect(() => {
-    if (linked !== undefined) once.done();
-  }, [linked, once]);
+  const invitation = useMemo(() => invitationOf(params), [params]);
+  // The invitation this history entry took: coming back to the entry (the history's Back, a Close
+  // returning here) shows the pairing it began and never begins it again; another invitation,
+  // even given to this same entry (a link the system opens on this page), is taken.
+  const entry = useEntryNote();
   // A pairing under way (checking, waiting, kept) is shown as it is: leaving the page never ended it.
   useEffect(() => {
     if (invitation === undefined && FINISHED.has(pairing.snapshot().step)) pairing.cancel();
@@ -50,6 +45,8 @@ export default function Pair() {
       queued={queued}
       actions={pairing}
       invitation={invitation}
+      taken={(link) => entry.noted() === link}
+      onTaken={entry.note}
       manual={manual}
       web={Platform.OS === "web"}
       deviceName={Platform.OS === "web" ? "AlphaAvatar in a browser" : "AlphaAvatar on iPhone"}
