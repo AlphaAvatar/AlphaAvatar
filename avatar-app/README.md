@@ -286,7 +286,9 @@ only: Interaction and Workbench do not follow it. Saved Hosts that cannot be rea
 Host is saved unknown, never "not saved". First use explains how to
 connect and where installing is explained; pairing shows each step of the pairing service. Closing
 Settings or getting started returns to the page that opened it, however many of its pages were
-visited (opened directly, to where it belongs); a Host's pages go back to the Hosts.
+visited (opened directly, to where it belongs); Settings opened from getting started closes back
+to it, and getting started hands over to Settings only when it finishes on the Host just paired; a
+Host's pages go back to the Hosts.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a

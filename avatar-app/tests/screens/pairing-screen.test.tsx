@@ -8,7 +8,7 @@ import type { PairingStep, PairingTarget } from "../../src/services/pairing/pair
 import { avatarView, connected, savedHost } from "../support/screens";
 import { current } from "../../src/services/connection/connection-view";
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair" }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair", useGlobalSearchParams: () => ({}), useSegments: () => [] }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";

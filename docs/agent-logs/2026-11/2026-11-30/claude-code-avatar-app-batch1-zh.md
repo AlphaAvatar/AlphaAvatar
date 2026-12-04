@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）；§55：第 7 步的 review 修复（第三十九轮）。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）；§55–§56：第 7 步的两轮 review 修复（第三十九、四十轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"提交为 `7ac68822`（§54），review 的 3 项 P2 已修复（§55，未提交），等待 review 与 CI；不进入第 8 步。
+- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"：`7ac68822`（§54）、review 修复 `87de03ec`（§55）；第二次 review 的 1 项 P2 已修复（§56，未提交），等待 review 与 CI；不进入第 8 步。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -3155,7 +3155,7 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
   - 五种直接打开；
   - 从外部到达的页面（链接、浏览器返回）；
   - `OpenFlows` 的规则。
-  React Native 的 Slot 没有历史栈，测试环境中的"浏览器返回"以外部导航（`testRouter.navigate`）代替。
+  React Native 的 Slot 没有历史栈，测试环境中的"浏览器返回"以外部导航（`testRouter.navigate`）代替。（§56 更正：这个判断不对。当时 `testRouter.back` 失败，是因为调用时外面又包了一层 `act`；直接调用时 `canGoBack()` 为 true，`back()` 可以执行。Back 的回归已在 §56 补上。）
 - **页面测试：** 单独渲染时 Close 回到所属位置；设置打开时按 Settings 不导航；流程内的移动是替换；Host 页面的"Back to Hosts"；保存方式文案不做绝对承诺。
 - **浏览器（Web 导出，真实 Host）：** 新增一项检查，即 review 的路径：Workbench → Settings（连按三次）→ Set up a device → Install → Connect to a Host → Install → Close 回到 `/settings`；Hosts → 概览 → Connection details → Back to Hosts 回到 `/settings/hosts`；Close Settings 回到 `/workbench`。共 25/25 通过。
 - **变异检查（6 处，在全绿基线上逐一运行）：** 全部被发现：Close 改回单步返回、首次使用的页面改为压入、"Back to Hosts"按历史返回、设置打开时按 Settings 再次进入、首次使用结束于设置时保留自己的入口、文案改回绝对表述。
@@ -3172,3 +3172,52 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 | `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
 
 证据已用本轮的运行结果更新：仓库内 `docs/agent-logs/2026-12/2026-12-04/avatar-app-step7/`（D01 与保存结果的对照已更新），仓库外 `~/alphaavatar-app-eval/step7/`。§54.10 的未验收事项不变。
+
+
+## 56. 第四十轮：第 7 步第二次 review 的修复（2026-12-05）
+
+基于远端 `87de03ec`（§55）。review 确认原先三项 P2 的指定复现已经通过，保存方式文案一项可以关闭，D01 已恢复并排。另提出 1 项 P2，并指出 §55.2 的一处错误判断。服务层和协议仍然没有改动。
+
+### 56.1 修复：从未完成的首次使用打开设置，被当成"配对完成"
+
+**问题：** `OpenFlows.moved()` 把所有"首次使用 → 设置"的跳转都当成流程完成并交接。review 用实际路由复现了三处错误：
+- `Pair（手动输入）→ Settings → Close Settings` 回到 Interaction，没有回到 Pair；
+- `Welcome → Saved Hosts → Close Settings` 回到 Interaction，没有回到 Welcome；
+- `Workbench → Settings → Welcome → Install → Settings → Close Settings` 直接回到 Workbench，没有回到 Install。
+
+**改法：**
+- **"完成并交接"是一个单独的导航动作 `finish`，** 只有配对页的"Open Host overview"使用：首次使用关闭，它的入口交给设置；如果首次使用是从设置中打开的，就回到那个设置，并保留其入口。
+- **普通打开设置，在首次使用之上打开一个新的设置流程。** 同一种流程可以同时打开两次（设置 → 首次使用 → 设置），Close 关闭最内层的那个。
+- **入口是打开它的页面的完整地址：** 路径加查询参数，不含已经在路径中的路由参数。配对页只保留 `mode` 和 `address`；邀请的参数属于那次配对，状态由配对服务持有，所以不保留，回到配对页时不会用同一个邀请再开始一次配对。离开页面仍然不取消进行中的配对。
+
+**同时发现并修复：** 加回归测试时，有一处变异（"Open Host overview"不走 `finish`）没有被测试发现。追查原因：点击后配对页又渲染了一次（步骤回到 idle），这次渲染发生在它卸载之前，它的外壳此时上报"首次使用正在显示"，把刚打开的设置移除了。现在只有根布局的 `NavigationFlows` 根据路由器的当前路径上报"正在显示哪个流程"，正在离开的页面不再上报。没有根布局时（单独渲染的页面），每个页面有自己的流程记录，不再共用一个。
+
+### 56.2 测试
+
+- **真实路由（`tests/screens/navigation.test.tsx`，17 项）新增：**
+  - review 的三条路径：Pair 的 `mode` 与 `address` 保留，输入框中的地址也在；
+  - 等待批准时打开设置再关闭，仍在等待，没有取消、停止等待或撤回；
+  - 从邀请打开的配对页回来时没有邀请参数，配对没有再开始一次；
+  - `testRouter.back` 直接调用的 Back 回归；
+  - `OpenFlows` 的嵌套与交接规则。
+- **浏览器（Web 导出，真实 Host）：** 新增一项，三条路径全部通过，共 26/26。
+- **变异检查：** 本轮 5 处，在全绿基线上运行，全部被发现：
+  - 打开设置即交接（review 指出的问题）；
+  - 入口不带查询参数；
+  - 入口保留邀请参数；
+  - 打开刚配对的 Host 不走 `finish`（追查后才被发现，见 §56.1）；
+  - Close 关闭最外层而不是最内层。
+  §55 的变异中，"首次使用结束于设置时保留自己的入口"针对的代码已删除，由上面第 4 处代替；其余 5 处重新运行，都被发现。
+
+### 56.3 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 29 个测试套件，549 个测试全部通过 |
+| `pnpm test:integration`（真实 Host，本机） | 5 个测试套件，41 个测试全部通过 |
+| `node scripts/protocol.mjs --check`、`pnpm build:web` | 最新；成功 |
+| 浏览器端到端 | 26/26 |
+| `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
+
+review 所在环境中，真实 Host 集成测试受 Unix datagram socket 权限限制，浏览器复验也受阻；以上两项结果来自这台开发机。§54.10 的未验收事项不变。

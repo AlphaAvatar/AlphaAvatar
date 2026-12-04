@@ -4,14 +4,16 @@
  *
  * Interaction and Workbench are the App's primary sections. Settings (this App's pages and the
  * Hosts it manages) and getting started (welcome, installing, pairing) are flows opened from a
- * page: each remembers the page it was opened from, and closing it returns there, however many
- * of its own pages were visited (moving within a flow takes the place of the page shown, so a
- * flow holds one place in the history). Getting started opened from Settings returns to that
- * Settings page; getting started ending on a Host's page hands its entry to Settings. A flow shown
- * without being opened here (a link, the first page, the browser's Back) has no entry: closing it
- * goes to where it belongs.
+ * page: each remembers the page it was opened from, as it was (a pairing's `mode` and `address`
+ * kept), and closing it returns there, however many of its own pages were visited (moving within
+ * a flow takes the place of the page shown, so a flow holds one place in the history). A flow
+ * opened from another stays over it: Settings opened from getting started closes back to it, and
+ * getting started opened from Settings closes back to that Settings page. Getting started ends
+ * in Settings only when it finishes (`finish`: a Host just paired, opened), handing over its
+ * entry. A flow shown without being opened here (a link, the first page, the history's Back)
+ * has no entry: closing it goes to where it belongs.
  */
-import { usePathname, useRouter } from "expo-router";
+import { useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export const paths = {
@@ -41,29 +43,40 @@ export function flowOf(path: string): Flow | null {
 
 /**
  * The flows open, outermost first, each with the page it was opened from (null: not opened from a
- * page here). One per App: the root layout holds it.
+ * page here). The same flow may be open twice (Settings over getting started over Settings): the
+ * innermost is the one shown and closed. One per App: the root layout holds it.
  */
 export class OpenFlows {
   #open: { readonly flow: Flow; readonly entry: string | null }[] = [];
 
-  /** A move here from `from` to `to`: a flow entered remembers `from`. */
+  /** Where the innermost `flow` is, or -1. */
+  #innermost(flow: Flow): number {
+    for (let at = this.#open.length - 1; at >= 0; at -= 1) if (this.#open[at]!.flow === flow) return at;
+    return -1;
+  }
+
+  /** A move here from `from` to `to`: moving within the flow shown, or opening one over it. */
   moved(from: string, to: string): void {
     const flow = flowOf(to);
     if (flow === null) {
       this.#open = [];
       return;
     }
-    const top = this.#open.at(-1);
-    const at = this.#open.findIndex((open) => open.flow === flow);
-    if (at >= 0) {
-      this.#open = this.#open.slice(0, at + 1);
-    } else if (top?.flow === "onboarding" && flow === "settings") {
-      // Getting started ending in Settings (a Host just paired, opened): Settings returns where
-      // getting started would have.
-      this.#open = [...this.#open.slice(0, -1), { flow, entry: top.entry }];
-    } else {
-      this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from }];
-    }
+    if (this.#open.at(-1)?.flow === flow) return;
+    this.#open = [...this.#open, { flow, entry: flowOf(from) === flow ? null : from }];
+  }
+
+  /**
+   * `flow` finished, going on to `to`: it closes, and the page it was opened from becomes the
+   * entry of `to`'s flow, unless that flow is the one it was opened over.
+   */
+  finished(flow: Flow, to: string): void {
+    const at = this.#innermost(flow);
+    const entry = at < 0 ? null : this.#open[at]!.entry;
+    if (at >= 0) this.#open = this.#open.slice(0, at);
+    const next = flowOf(to);
+    if (next === null) this.#open = [];
+    else if (this.#open.at(-1)?.flow !== next) this.#open = [...this.#open, { flow: next, entry }];
   }
 
   /** A page of `flow` (null: a primary section) shown, however it was reached. */
@@ -72,13 +85,14 @@ export class OpenFlows {
       this.#open = [];
       return;
     }
-    const at = this.#open.findIndex((open) => open.flow === flow);
+    if (this.#open.at(-1)?.flow === flow) return;
+    const at = this.#innermost(flow);
     this.#open = at >= 0 ? this.#open.slice(0, at + 1) : [...this.#open, { flow, entry: null }];
   }
 
-  /** Close `flow`, and any opened from it: the page it was opened from, if any. */
+  /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any. */
   close(flow: Flow): string | null {
-    const at = this.#open.findIndex((open) => open.flow === flow);
+    const at = this.#innermost(flow);
     if (at < 0) return null;
     const { entry } = this.#open[at]!;
     this.#open = this.#open.slice(0, at);
@@ -88,23 +102,41 @@ export class OpenFlows {
 
 const FlowsContext = createContext<OpenFlows | null>(null);
 
-/** The App's open flows, for the pages below (the root layout). */
+/**
+ * The App's open flows, for the pages below (the root layout). What is shown is taken from the
+ * router's current path, here only: a page still on its way out (re-rendered as it leaves) never
+ * reports a flow it no longer shows.
+ */
 export function NavigationFlows({ children }: { readonly children: ReactNode }) {
   const [flows] = useState(() => new OpenFlows());
+  const pathname = usePathname();
+  useEffect(() => flows.shown(flowOf(pathname)), [flows, pathname]);
   return <FlowsContext.Provider value={flows}>{children}</FlowsContext.Provider>;
 }
 
-// Without the root layout (a page rendered alone): flows of its own, which nothing else shares.
-const ALONE = new OpenFlows();
-
+/** The App's open flows; without the root layout (a page rendered alone), flows of the page's own,
+ * which nothing opened. */
 function useFlows(): OpenFlows {
-  return useContext(FlowsContext) ?? ALONE;
+  const shared = useContext(FlowsContext);
+  const [own] = useState(() => new OpenFlows());
+  return shared ?? own;
 }
 
-/** Tell the open flows a page of `flow` is shown (the shell does, for every page). */
-export function useShownFlow(flow: Flow | null): void {
-  const flows = useFlows();
-  useEffect(() => flows.shown(flow), [flow, flows]);
+/** Pairing's own parameters: an invitation's are its pairing's, which the service holds; going
+ * back to the page needs none of them. */
+const PAIRING_KEPT = new Set(["mode", "address"]);
+
+/** The page shown, as an address to return to: its path and its query, without the route's own
+ * parameters (in the path already), and for pairing only what the page opens with. */
+function here(pathname: string, params: Record<string, string | string[] | undefined>, segments: readonly string[]): string {
+  const inPath = new Set(segments.filter((segment) => segment.startsWith("[")).map((segment) => segment.replace(/^\[\.{0,3}|\]$/g, "")));
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (inPath.has(key) || (pathname === "/pair" && !PAIRING_KEPT.has(key))) continue;
+    for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, item);
+  }
+  const search = query.toString();
+  return search === "" ? pathname : `${pathname}?${search}`;
 }
 
 export interface Navigate {
@@ -114,27 +146,36 @@ export interface Navigate {
   readonly replace: (path: string) => void;
   /** Close `flow`: back to the page it was opened from, else to `fallback`. */
   readonly close: (flow: Flow, fallback: string) => void;
+  /** `flow` finished: go on to `path`, which returns where `flow` would have. */
+  readonly finish: (flow: Flow, path: string) => void;
 }
 
 export function useNavigate(): Navigate {
   const router = useRouter();
   const pathname = usePathname();
+  const params = useGlobalSearchParams();
+  const segments = useSegments();
   const flows = useFlows();
+  const from = here(pathname, params, segments);
   return useMemo(
     () => ({
       go: (path: string) => {
-        flows.moved(pathname, path);
+        flows.moved(from, path);
         router.push(path);
       },
       replace: (path: string) => {
-        flows.moved(pathname, path);
+        flows.moved(from, path);
         router.replace(path);
       },
       close: (flow: Flow, fallback: string) => {
         const entry = flows.close(flow);
         router.replace(entry ?? fallback);
       },
+      finish: (flow: Flow, path: string) => {
+        flows.finished(flow, path);
+        router.replace(path);
+      },
     }),
-    [flows, pathname, router],
+    [flows, from, router],
   );
 }

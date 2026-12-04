@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, radius, size, space, type } from "../../theme";
 import { Button, IconButton, PressableCard, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "./layout";
-import { paths, useNavigate, useShownFlow } from "./navigation";
+import { paths, useNavigate } from "./navigation";
 
 export type Section = "interaction" | "workbench" | "settings" | "onboarding";
 
@@ -168,7 +168,6 @@ function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]>
 }
 
 export function Shell({ section, location, leave, nav, footer, banner, children }: ShellProps) {
-  useShownFlow(section === "settings" || section === "onboarding" ? section : null);
   const layout = useLayout();
   const insets = useSafeAreaInsets();
   return (
