@@ -20,7 +20,7 @@ import { colors } from "../../src/theme";
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockWidth = { value: 1440 };
 
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/" }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/components/shell/layout", () => {
   const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
@@ -146,9 +146,9 @@ describe("first use", () => {
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
     expect(buttons()).not.toContain("Saved Hosts");
     await fireEvent.press(screen.getByLabelText("Enter address & code"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/pair?mode=manual");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/pair?mode=manual"); // Within getting started: in its place.
     await fireEvent.press(screen.getByLabelText("Installation guide"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/install");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/install");
   });
 
   it("in a browser: install guidance, and connecting to a Host already installed, with no bypass", async () => {
@@ -157,7 +157,7 @@ describe("first use", () => {
     expect(screen.getByText(/there is no bypass/)).toBeTruthy();
     expect(buttons()).toContain("Saved Hosts");
     await fireEvent.press(screen.getByLabelText("I have a Host address"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/pair?mode=manual");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/pair?mode=manual"); // Within getting started: in its place.
   });
 
   it("guide installing with the release's commands, and offer no install button", async () => {
@@ -187,27 +187,22 @@ describe("Interaction and Workbench", () => {
   });
 });
 
-describe("leaving a page", () => {
-  it("returns to what opened it (Figma Navigation ownership), else to where it belongs", async () => {
-    // Settings, and getting started, opened from another page: back to it.
-    mockRouter.canGoBack.mockReturnValue(true);
+describe("leaving a page shown alone", () => {
+  it("goes to where it belongs when no page opened it (history is the router's: tests/screens/navigation.test.tsx)", async () => {
     const shown = await render(<SettingsScreen version="0.6.9" hostCount={0} />);
     await fireEvent.press(screen.getByLabelText("Close Settings"));
-    expect(mockRouter.back).toHaveBeenCalledTimes(1);
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     await shown.rerender(<WelcomeScreen web={false} hasHosts={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
-    expect(mockRouter.back).toHaveBeenCalledTimes(2);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
 
-    // Opened directly (a link, the App's first page): nowhere to return to.
-    mockRouter.canGoBack.mockReturnValue(false);
-    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
-    await fireEvent.press(screen.getByLabelText("Close Settings"));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
-    await shown.rerender(<WelcomeScreen web={false} hasHosts={false} />);
-    await fireEvent.press(screen.getByLabelText("Close Onboarding"));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
-    expect(mockRouter.back).toHaveBeenCalledTimes(2);
+  it("does nothing when Settings is pressed while Settings is open", async () => {
+    await render(<SettingsScreen version="0.6.9" hostCount={0} />);
+    await fireEvent.press(screen.getByLabelText("Settings"));
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });
 

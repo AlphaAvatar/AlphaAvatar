@@ -119,8 +119,9 @@ request is made of, only in the platform's secret store:
 - **iOS:** the Keychain, readable after first unlock and on this device only, never
   synchronized through iCloud.
 - **Web:** sealed with AES-GCM under one non-extractable WebCrypto key kept in IndexedDB. By
-  default a credential is kept in the tab that paired (a reload keeps it; another tab does
-  not); the user can choose to have this browser remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
+  default a credential is kept for the session of the tab that paired (sessionStorage: a reload
+  keeps it, a new tab usually starts without it, and a page that tab opens may be given a copy);
+  the user can choose to have this browser remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
 
 Every change to the saved Hosts runs under one exclusive lock (Web Locks across the browser's
 tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot
@@ -283,8 +284,9 @@ registry's chosen Host, the Host Settings manages and supervision checks. That c
 only while it shows that Host (leaving before it is written abandons it), and a management target
 only: Interaction and Workbench do not follow it. Saved Hosts that cannot be read leave whether a
 Host is saved unknown, never "not saved". First use explains how to
-connect and where installing is explained; pairing shows each step of the pairing service. Back
-and Close return to the page that opened them, or, opened directly, to where the page belongs.
+connect and where installing is explained; pairing shows each step of the pairing service. Closing
+Settings or getting started returns to the page that opened it, however many of its pages were
+visited (opened directly, to where it belongs); a Host's pages go back to the Hosts.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a

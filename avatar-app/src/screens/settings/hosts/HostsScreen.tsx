@@ -44,7 +44,7 @@ export function HostsScreen({ list, connection }: { readonly list: RegistrySnaps
     body = (
       <Panel side={<Note title="Managing one Host">Opening a Host makes it the one Settings manages. Interaction and Workbench do not follow this choice.</Note>}>
         {list.hosts.map((entry) => (
-          <PressableCard key={entry.id} label={`${entry.name}, manage`} hint="Opens this Host's overview" onPress={() => navigate.go(paths.host(entry.id))} testID={`host-${entry.id}`}>
+          <PressableCard key={entry.id} label={`${entry.name}, manage`} hint="Opens this Host's overview" onPress={() => navigate.replace(paths.host(entry.id))} testID={`host-${entry.id}`}>
             <FactCard
               fact={{
                 ...hostSummary(entry, connection),

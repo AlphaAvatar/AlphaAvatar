@@ -44,6 +44,7 @@ jest.mock("expo-router", () => {
   const { Text } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
     useRouter: () => mockRouter,
+    usePathname: () => "/",
     useLocalSearchParams: () => mockParams.current,
     Redirect: ({ href }: { href: string }) => createElement(Text, { testID: "redirect" }, href),
   };

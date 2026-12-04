@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）；§55：第 7 步的 review 修复（第三十九轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"已完成（§54，未提交），等待 review 与 CI；不进入第 8 步。
+- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"提交为 `7ac68822`（§54），review 的 3 项 P2 已修复（§55，未提交），等待 review 与 CI；不进入第 8 步。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -3048,8 +3048,8 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 
 ### 54.5 发现并修复的问题
 
-1. **默认保存方式的文案与实际不符：** 浏览器默认把凭据放在 sessionStorage 中，它属于单个标签页：刷新后仍在，新标签页中没有（浏览器端到端实测）。页面写的是"For this browser session"，容易理解为整个浏览器会话中的所有标签页。改为"Kept in this tab only"（保存结果）、"in the tab that paired only"（连接页）、"Off: only this tab keeps the connection (a reload keeps it; another tab does not)"（开关说明），两份 README 同步。服务和平台层的注释未改。
-2. **返回／关闭不回到入口：** 最新 Figma 的 Navigation ownership（3401:4237）："Close returns to its entry context. Settings and Hosts return to their caller; … history-based Back." 原实现总是回到 Interaction（设置、首次使用、安装、配对）或 Hosts（Host 页面）。新增 `navigate.back(fallback)`：有历史时返回打开它的页面，直接打开时回到所属位置。配对的"Done"仍回到 Interaction。
+1. **默认保存方式的文案与实际不符：** 浏览器默认把凭据放在 sessionStorage 中，它属于单个标签页：刷新后仍在，新标签页中没有（浏览器端到端实测）。页面写的是"For this browser session"，容易理解为整个浏览器会话中的所有标签页。改为"Kept in this tab only"（保存结果）、"in the tab that paired only"（连接页）、"Off: only this tab keeps the connection (a reload keeps it; another tab does not)"（开关说明），两份 README 同步。服务和平台层的注释未改。（§55 更正：sessionStorage 属于标签页的会话，由该标签页打开的页面可能得到一份副本，"新标签页中没有"只是通常情况；这些文案的绝对表述已在 §55 改掉。）
+2. **返回／关闭不回到入口：** 最新 Figma 的 Navigation ownership（3401:4237）："Close returns to its entry context. Settings and Hosts return to their caller; … history-based Back." 原实现总是回到 Interaction（设置、首次使用、安装、配对）或 Hosts（Host 页面）。新增 `navigate.back(fallback)`：有历史时返回打开它的页面，直接打开时回到所属位置。配对的"Done"仍回到 Interaction。（§55 更正：单步的历史返回不能退出整个流程，也让"Back to Hosts"可能回到 Host 概览；已按 §55 改为记录流程入口。）
 3. **Host 子页面的路径标题：** Figma Sidebar header / Instance review（3956:6063）为"Settings / Hosts / My Mac / Configuration"。配置页和连接页的标题加上页面名。
 
 修复后：页面测试新增 4 项（返回／关闭的两种情况、Host 路径标题、标签页文案），变异检查 3 处（返回忽略历史、文案改回、路径标题去掉页面名）都被发现。
@@ -3061,7 +3061,7 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 **已对齐：**
 - Host 概览规范画板 Large 3914:13841、Laptop 3914:14030、Tablet 3914:14219、Mobile 3914:14408：结构、卡片顺序、侧栏、页头与底栏，四种尺寸的布局；
 - Current state reference cards（3914:14156 等）：语义一致，包括无路线、版本方向、5xx 不是升级、401／403、三种结果未知、配置事实、长内容；措辞个别不同；
-- Settings S00（3372:3502）、S01（3372:3547），Hosts C04（2498:15318），D01（2497:14961），C19（2900:30418），C21（2900:30468），D03（2497:15107），C23（2900:30537），C25（2900:30589），C33（2900:30796），E01／C36（2542:3982、2900:30890），E02（2542:4004）：页面结构与导航；
+- Settings S00（3372:3502）、S01（3372:3547），Hosts C04（2498:15318），D01（2497:14961；§55 更正：当时两张卡片竖排，与设计的并排不同，未登记），C19（2900:30418），C21（2900:30468），D03（2497:15107），C23（2900:30537），C25（2900:30589），C33（2900:30796），E01／C36（2542:3982、2900:30890），E02（2542:4004）：页面结构与导航；
 - Settings 按钮（3371:4208，"Selected while Settings is open"）：设置中带蓝色描边；
 - tokens、Geist、焦点环、44 点控件。
 
@@ -3121,3 +3121,54 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 | 备用路由恢复 | 只有回环拓扑，Host 不列出的路由不携带凭据 | Host 监听局域网地址（自带证书、原生传输）或经可信 TLS 代理的第二条路由 |
 | 403 | 设备只申请 `manage`，真实 Host 的监督读取不会返回 403 | Host 以较窄的范围授予设备（目前没有这条路径），仍由页面测试覆盖 |
 | Figma 中设计方未定稿或待确认的项 | 见 §54.6 | 设计方定稿 Interaction 的外壳、保存方式的文案和首次使用中 Settings 按钮的状态 |
+
+
+## 55. 第三十九轮：第 7 步的 review 修复（2026-12-04）
+
+基于远端 `7ac68822`（§54）。review 提出 3 项 P2，另指出 §54.6 没有登记 D01 的布局差异。服务层和协议仍然没有改动。
+
+### 55.1 修复
+
+1. **首次使用的 Close 没有退出整个流程。** 原先单步返回，`Settings → Welcome → Install／Pair → Close` 回到 Welcome，`Welcome → Install → Connect to a Host → Close` 仍显示 Welcome（历史中有两份 Welcome）。现在由 `components/shell/navigation.tsx` 的 `OpenFlows`（根布局的 `NavigationFlows` 持有，每个 App 一份）记住每个打开的流程（设置、首次使用）是从哪个页面进入的：
+   - Close 回到入口，无论在流程中经过了几页；直接打开（链接、第一个页面）时回到所属位置。
+   - 流程内的移动改为替换当前页（Welcome、Install、Pair 之间；设置内的各页之间），一个流程在历史中只占一个位置。
+   - 从设置打开首次使用时，嵌套在设置之内，Close 回到那个设置页面。
+   - 首次使用在刚配对的 Host 页面结束时，把入口交给设置。
+   - 不是从这里进入的页面（链接、浏览器的返回）由外壳上报（`useShownFlow`）：主要部分清空所有流程；回到外层流程时，内层流程结束。
+   - 配对的"Done"也回到入口。离开页面仍然不取消进行中的配对。
+2. **"Back to Hosts"可能回到 Host 概览。** 原先单步返回，而概览中的"Connection details"是压入新页。现在"Back to Hosts"总是转到 Hosts 列表，按钮文字与目标一致。Host 各页之间（侧栏、"Connection details"、"Add a route"、"Review Host identity"）以及从列表打开 Host，都替换当前页。设置打开时再按 Settings 按钮不做任何事，不再累积历史。
+3. **默认保存方式的文案说得太绝对。** sessionStorage 属于标签页的会话，由该标签页打开的页面可能得到一份副本（HTML 标准规定的克隆）；同源的 IndexedDB 密钥可以解开它。"其他标签页绝不会有"不成立。现在的文案：
+   - 保存结果："Kept for this tab's session"，以及"A reload keeps it; a new tab usually starts without it."；
+   - 连接页："for the session of the tab that paired (a new tab usually starts without it)"；
+   - 开关说明和两份 README 也作相应修改。
+   没有新增存储机制。§54.5 的相应说法已标注更正。
+4. **D01 的两张卡片：** 设计（2497:14961）中并排，实现中原为竖排，§54.6 没有登记。现在有两栏空间时并排。仍有的差异：设计中卡片外没有玻璃面板，说明是三张独立卡片，还有"Web setup"说明和页脚提示；实现中说明在面板右侧，没有"Web setup"。
+
+### 55.2 测试
+
+- **真实路由（新增 `tests/screens/navigation.test.tsx`，12 项）：** expo-router 的 `renderRouter` 渲染 App 自己的路由模块，套上与根布局相同的流程层，服务为替身。覆盖：
+  - review 的三条路径；
+  - 从 Hosts 打开配对后 Close；
+  - 概览与侧栏两种方式进入连接页后"Back to Hosts"；
+  - 连按三次 Settings 后一次 Close 即离开；
+  - 首次使用在 Host 页面结束；
+  - 五种直接打开；
+  - 从外部到达的页面（链接、浏览器返回）；
+  - `OpenFlows` 的规则。
+  React Native 的 Slot 没有历史栈，测试环境中的"浏览器返回"以外部导航（`testRouter.navigate`）代替。
+- **页面测试：** 单独渲染时 Close 回到所属位置；设置打开时按 Settings 不导航；流程内的移动是替换；Host 页面的"Back to Hosts"；保存方式文案不做绝对承诺。
+- **浏览器（Web 导出，真实 Host）：** 新增一项检查，即 review 的路径：Workbench → Settings（连按三次）→ Set up a device → Install → Connect to a Host → Install → Close 回到 `/settings`；Hosts → 概览 → Connection details → Back to Hosts 回到 `/settings/hosts`；Close Settings 回到 `/workbench`。共 25/25 通过。
+- **变异检查（6 处，在全绿基线上逐一运行）：** 全部被发现：Close 改回单步返回、首次使用的页面改为压入、"Back to Hosts"按历史返回、设置打开时按 Settings 再次进入、首次使用结束于设置时保留自己的入口、文案改回绝对表述。
+
+### 55.3 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 29 个测试套件，544 个测试全部通过 |
+| `pnpm test:integration`（真实 Host） | 5 个测试套件，41 个测试全部通过 |
+| `node scripts/protocol.mjs --check`、`pnpm build:web` | 最新；成功 |
+| 浏览器端到端 | 25/25 |
+| `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
+
+证据已用本轮的运行结果更新：仓库内 `docs/agent-logs/2026-12/2026-12-04/avatar-app-step7/`（D01 与保存结果的对照已更新），仓库外 `~/alphaavatar-app-eval/step7/`。§54.10 的未验收事项不变。

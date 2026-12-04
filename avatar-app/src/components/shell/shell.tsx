@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, radius, size, space, type } from "../../theme";
 import { Button, IconButton, PressableCard, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "./layout";
-import { paths, useNavigate } from "./navigation";
+import { paths, useNavigate, useShownFlow } from "./navigation";
 
 export type Section = "interaction" | "workbench" | "settings" | "onboarding";
 
@@ -140,7 +140,7 @@ function Header({ section, location, leave, showLeave }: Pick<ShellProps, "secti
             onPress={() => navigate.replace(paths[target])}
           />
         ))}
-        <IconButton icon="settings" label="Settings" round current={section === "settings"} onPress={() => navigate.go(paths.settings)} />
+        <IconButton icon="settings" label="Settings" round current={section === "settings"} onPress={() => section !== "settings" && navigate.go(paths.settings)} />
       </View>
     </View>
   );
@@ -168,6 +168,7 @@ function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]>
 }
 
 export function Shell({ section, location, leave, nav, footer, banner, children }: ShellProps) {
+  useShownFlow(section === "settings" || section === "onboarding" ? section : null);
   const layout = useLayout();
   const insets = useSafeAreaInsets();
   return (

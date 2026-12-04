@@ -4,17 +4,17 @@
  * the system camera opens an invitation's code, which opens the App's pairing page; an invitation
  * can be pasted, or an address and code entered by hand.
  */
-import { Body, FactCard, Note, PageHeading, Panel } from "../../components/content/blocks";
+import { Body, FactCard, Grid, GridCell, Note, PageHeading, Panel } from "../../components/content/blocks";
 import { Button } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { OnboardingShell } from "./OnboardingShell";
 
 export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readonly hasHosts: boolean }) {
   const navigate = useNavigate();
-  const close = () => navigate.back(paths.interaction);
-  const manual = () => navigate.go(paths.pair({}));
-  const invitation = () => navigate.go(paths.pair());
-  const install = () => navigate.go(paths.install);
+  const close = () => navigate.close("onboarding", paths.interaction);
+  const manual = () => navigate.replace(paths.pair({}));
+  const invitation = () => navigate.replace(paths.pair());
+  const install = () => navigate.replace(paths.install);
 
   if (web) {
     return (
@@ -37,8 +37,15 @@ export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readon
             </>
           }
         >
-          <FactCard fact={{ caption: "Guide", title: "Install the Host", lines: ["What to run on the computer, from the release package."] }} />
-          <FactCard fact={{ caption: "Connect", title: "Host already installed?", lines: ["Open its invitation, or enter its address and pairing code, and pair this browser."] }} />
+          {/* Side by side where there is room (Figma D01, 2497:14961). */}
+          <Grid>
+            <GridCell>
+              <FactCard fact={{ caption: "Guide", title: "Install the Host", lines: ["What to run on the computer, from the release package."] }} />
+            </GridCell>
+            <GridCell>
+              <FactCard fact={{ caption: "Connect", title: "Host already installed?", lines: ["Open its invitation, or enter its address and pairing code, and pair this browser."] }} />
+            </GridCell>
+          </Grid>
           {hasHosts ? <Button label="Saved Hosts" onPress={() => navigate.go(paths.hosts)} /> : null}
         </Panel>
       </OnboardingShell>

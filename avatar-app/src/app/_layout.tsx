@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { NavigationFlows } from "../components/shell/navigation";
 import { appRuntime } from "../services/app-runtime";
 import { AppServicesProvider } from "../services/react";
 import { colors, fonts } from "../theme";
@@ -22,7 +23,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider style={{ backgroundColor: colors.canvas }}>
       <StatusBar style="light" />
-      <AppServicesProvider runtime={appRuntime()}>{loaded || failed !== null ? <Slot /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />}</AppServicesProvider>
+      <AppServicesProvider runtime={appRuntime()}>
+        <NavigationFlows>{loaded || failed !== null ? <Slot /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />}</NavigationFlows>
+      </AppServicesProvider>
     </SafeAreaProvider>
   );
 }

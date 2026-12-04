@@ -26,7 +26,7 @@ const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGo
 const mockParams: { id: string } = { id: "host-b" };
 const mockServices: { current: unknown } = { current: null };
 
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => mockParams }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useLocalSearchParams: () => mockParams }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/services/react", () => ({
   ...jest.requireActual<object>("../../src/services/react"),
@@ -106,7 +106,7 @@ describe("a Host's overview", () => {
     const shown = await render(<HostOverviewScreen {...pageProps(none, lost(connected(none), "no_route"))} onContinuePairing={jest.fn()} />);
     expect(screen.getByText("No available route")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Add a route"));
-    expect(mockRouter.push).toHaveBeenLastCalledWith("/settings/host/host-a/connection");
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/connection");
 
     const entry = savedHost();
     const changed = connected(entry, { identity: current({ state: "changed", recordedHostId: "hostid-a", observedHostId: "x", fingerprint: null, problem: null }, NOW) });
@@ -132,7 +132,7 @@ describe("a Host's overview", () => {
 });
 
 describe("a Host's pages", () => {
-  it("name the page in their path (Figma Sidebar header), and go back to their caller, else to the Hosts", async () => {
+  it("name the page in their path (Figma Sidebar header); \"Back to Hosts\" goes to the Hosts, whatever came before", async () => {
     const entry = savedHost();
     const shown = await render(<HostConfigurationScreen {...pageProps(entry, connected(entry))} />);
     expect(screen.getByText("Settings / Hosts / My Mac / Configuration")).toBeTruthy();
@@ -141,9 +141,11 @@ describe("a Host's pages", () => {
 
     await fireEvent.press(screen.getByLabelText("Back to Hosts"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
-    mockRouter.canGoBack.mockReturnValueOnce(true);
-    await fireEvent.press(screen.getByLabelText("Back to Hosts"));
-    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    // A Host's own pages take one another's place: none stacks over another.
+    await fireEvent.press(screen.getByLabelText("Connection details"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/connection");
+    expect(mockRouter.push).not.toHaveBeenCalled();
   });
 });
 
@@ -237,7 +239,7 @@ describe("the saved Hosts", () => {
     expect(screen.getByText(/My Mac · https:\/\/my-mac.local:8091$/)).toBeTruthy();
     expect(screen.getByText("Lab Mac · https://lab.local:8091 · Managed in Settings")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("My Mac, manage"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/settings/host/host-a");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/settings/host/host-a");
   });
 
   it("say when they cannot be read, without calling the device unpaired", async () => {

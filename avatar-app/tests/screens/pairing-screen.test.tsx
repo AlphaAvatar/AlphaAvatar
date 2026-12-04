@@ -8,7 +8,7 @@ import type { PairingStep, PairingTarget } from "../../src/services/pairing/pair
 import { avatarView, connected, savedHost } from "../support/screens";
 import { current } from "../../src/services/connection/connection-view";
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair" }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
@@ -295,10 +295,12 @@ describe("the pairing screens", () => {
     expect(onOpenHost).toHaveBeenCalledWith("e");
   });
 
-  it("say a browser keeps the credential in the tab that paired, unless asked to remember it", async () => {
+  it("say a browser keeps the credential for the session of the tab that paired, unless asked to remember it", async () => {
     await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "session" }, actions(), { web: true });
-    expect(screen.getByText("Kept in this tab only")).toBeTruthy();
-    expect(screen.queryByText(/browser session/)).toBeNull();
+    expect(screen.getByText("Kept for this tab's session")).toBeTruthy();
+    expect(screen.getByText("A reload keeps it; a new tab usually starts without it.")).toBeTruthy();
+    // No promise a browser does not keep: a page this tab opens may be given a copy of its session.
+    expect(screen.queryByText(/browser session|only this tab|this tab only|another tab does not|other tabs never/)).toBeNull();
     await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { web: true });
     expect(screen.getByText("Remembered in this browser")).toBeTruthy();
   });
