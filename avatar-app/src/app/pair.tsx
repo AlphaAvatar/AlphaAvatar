@@ -47,7 +47,7 @@ export default function Pair() {
       now={Date.now}
       connection={connection}
       stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}
-      onClose={() => navigate.replace(paths.interaction)}
+      onClose={() => navigate.back(paths.interaction)}
       onOpenHost={(entryId) => navigate.replace(paths.host(entryId))}
       onDone={() => navigate.replace(paths.interaction)}
     />

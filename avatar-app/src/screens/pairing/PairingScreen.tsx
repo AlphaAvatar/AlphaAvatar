@@ -38,7 +38,8 @@ export interface PairingScreenProps {
   readonly invitation?: string;
   /** Open on the address and code, filled with this address (pairing a saved Host again). */
   readonly manual?: { readonly address: string };
-  /** The Web keeps a credential for the browser session unless the user asks to be remembered. */
+  /** The Web keeps a credential in the tab that paired (sessionStorage: a reload keeps it, another
+   * tab does not) unless the user asks this browser to remember it. */
   readonly web: boolean;
   readonly deviceName: string;
   readonly now: () => number;
@@ -467,7 +468,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           { caption: "Access granted", title: step.scopes.includes("manage") ? MANAGE : step.scopes.join(", ") },
           {
             caption: "Connection",
-            title: step.persistence === "session" ? "For this browser session" : web ? "Remembered in this browser" : "Saved on this device",
+            title: step.persistence === "session" ? "Kept in this tab only" : web ? "Remembered in this browser" : "Saved on this device",
             lines: [web ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash."],
           },
           { ...avatar, lines: [...(avatar.lines ?? []), "Disconnecting never stops it."] },

@@ -22,7 +22,7 @@ const TRUST = { system: "a certificate this device trusts", pinned: "a TLS key t
  * absent. */
 const SAVED_ACCESS = { none: "Not paired", pairing: "Pairing not finished", held: "Paired", unknown: "Unknown" } as const;
 
-const PERSISTENCE = { session: "for this browser session", remembered: "remembered on this device" } as const;
+const PERSISTENCE = { session: "in the tab that paired only", remembered: "remembered on this device" } as const;
 
 function savedAccess(entry: HostEntry): string[] {
   const { credential } = entry;

@@ -17,7 +17,7 @@ import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
 import { colors } from "../../src/theme";
 
-const mockRouter = { push: jest.fn(), replace: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockWidth = { value: 1440 };
 
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
@@ -30,6 +30,8 @@ jest.mock("../../src/components/shell/layout", () => {
 beforeEach(() => {
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
+  mockRouter.back.mockClear();
+  mockRouter.canGoBack.mockReturnValue(false);
   mockWidth.value = 1440;
 });
 
@@ -182,6 +184,30 @@ describe("Interaction and Workbench", () => {
 
     await render(<WorkbenchScreen />);
     expect(screen.getByText(/does not read tasks or runs, so none are shown/)).toBeTruthy();
+  });
+});
+
+describe("leaving a page", () => {
+  it("returns to what opened it (Figma Navigation ownership), else to where it belongs", async () => {
+    // Settings, and getting started, opened from another page: back to it.
+    mockRouter.canGoBack.mockReturnValue(true);
+    const shown = await render(<SettingsScreen version="0.6.9" hostCount={0} />);
+    await fireEvent.press(screen.getByLabelText("Close Settings"));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await shown.rerender(<WelcomeScreen web={false} hasHosts={false} />);
+    await fireEvent.press(screen.getByLabelText("Close Onboarding"));
+    expect(mockRouter.back).toHaveBeenCalledTimes(2);
+
+    // Opened directly (a link, the App's first page): nowhere to return to.
+    mockRouter.canGoBack.mockReturnValue(false);
+    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
+    await fireEvent.press(screen.getByLabelText("Close Settings"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
+    await shown.rerender(<WelcomeScreen web={false} hasHosts={false} />);
+    await fireEvent.press(screen.getByLabelText("Close Onboarding"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
+    expect(mockRouter.back).toHaveBeenCalledTimes(2);
   });
 });
 

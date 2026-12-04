@@ -11,7 +11,7 @@ import { OnboardingShell } from "./OnboardingShell";
 
 export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readonly hasHosts: boolean }) {
   const navigate = useNavigate();
-  const close = () => navigate.replace(paths.interaction);
+  const close = () => navigate.back(paths.interaction);
   const manual = () => navigate.go(paths.pair({}));
   const invitation = () => navigate.go(paths.pair());
   const install = () => navigate.go(paths.install);

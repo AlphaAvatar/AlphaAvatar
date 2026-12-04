@@ -17,7 +17,7 @@ export function InstallScreen() {
   return (
     <OnboardingShell
       step={0}
-      onClose={() => navigate.replace(paths.interaction)}
+      onClose={() => navigate.back(paths.interaction)}
       footer={{
         actions: [
           { label: "Open the quick start", onPress: () => void Linking.openURL(QUICK_START).catch(() => undefined) },

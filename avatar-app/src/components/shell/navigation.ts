@@ -26,9 +26,22 @@ export interface Navigate {
   readonly go: (path: string) => void;
   /** Show a page in this one's place. */
   readonly replace: (path: string) => void;
+  /**
+   * Leave this page for the one that opened it (Figma Navigation ownership: Close returns to its
+   * entry context, Settings and Hosts to their caller); `fallback` when nothing opened it here (a
+   * link opened directly, the App's first page).
+   */
+  readonly back: (fallback: string) => void;
 }
 
 export function useNavigate(): Navigate {
   const router = useRouter();
-  return useMemo(() => ({ go: (path: string) => router.push(path), replace: (path: string) => router.replace(path) }), [router]);
+  return useMemo(
+    () => ({
+      go: (path: string) => router.push(path),
+      replace: (path: string) => router.replace(path),
+      back: (fallback: string) => (router.canGoBack() ? router.back() : router.replace(fallback)),
+    }),
+    [router],
+  );
 }

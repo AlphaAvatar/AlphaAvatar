@@ -22,7 +22,7 @@ import { settle } from "../support/clock";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
 
-const mockRouter = { push: jest.fn(), replace: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockParams: { id: string } = { id: "host-b" };
 const mockServices: { current: unknown } = { current: null };
 
@@ -36,6 +36,7 @@ jest.mock("../../src/services/react", () => ({
 beforeEach(() => {
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
+  mockRouter.back.mockClear();
 });
 
 function pageProps(entry: HostEntry, connection: ConnectionState, more: Partial<HostPageProps> = {}): HostPageProps {
@@ -127,6 +128,22 @@ describe("a Host's overview", () => {
     await render(<HostOverviewScreen {...pageProps(entry, connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ state: "failed", failure }) }), NOW) }))} onContinuePairing={jest.fn()} />);
     expect(screen.getByText(long)).toBeTruthy();
     expect(screen.getAllByText(new RegExp("y{400}")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a Host's pages", () => {
+  it("name the page in their path (Figma Sidebar header), and go back to their caller, else to the Hosts", async () => {
+    const entry = savedHost();
+    const shown = await render(<HostConfigurationScreen {...pageProps(entry, connected(entry))} />);
+    expect(screen.getByText("Settings / Hosts / My Mac / Configuration")).toBeTruthy();
+    await shown.rerender(<HostOverviewScreen {...pageProps(entry, connected(entry))} onContinuePairing={jest.fn()} />);
+    expect(screen.getByText("Settings / Hosts / My Mac")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Back to Hosts"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
+    mockRouter.canGoBack.mockReturnValueOnce(true);
+    await fireEvent.press(screen.getByLabelText("Back to Hosts"));
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
   });
 });
 

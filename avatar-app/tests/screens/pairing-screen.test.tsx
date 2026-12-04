@@ -8,7 +8,7 @@ import type { PairingStep, PairingTarget } from "../../src/services/pairing/pair
 import { avatarView, connected, savedHost } from "../support/screens";
 import { current } from "../../src/services/connection/connection-view";
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }) }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
@@ -293,6 +293,14 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByText("Open Host overview"));
     expect(given.cancel).toHaveBeenCalled();
     expect(onOpenHost).toHaveBeenCalledWith("e");
+  });
+
+  it("say a browser keeps the credential in the tab that paired, unless asked to remember it", async () => {
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "session" }, actions(), { web: true });
+    expect(screen.getByText("Kept in this tab only")).toBeTruthy();
+    expect(screen.queryByText(/browser session/)).toBeNull();
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { web: true });
+    expect(screen.getByText("Remembered in this browser")).toBeTruthy();
   });
 
   it("show no Avatar state on the result while the connection read is another Host's", async () => {

@@ -51,7 +51,7 @@ export function PairingEntry({
       label="Remember this browser"
       value={remember}
       onChange={setRemember}
-      note="Off: this browser keeps the connection for this session only. Browser storage does not defend against a compromised page."
+      note="Off: only this tab keeps the connection (a reload keeps it; another tab does not). Browser storage does not defend against a compromised page."
     />
   ) : null;
 

@@ -34,7 +34,7 @@ export function AppSettingsShell({
     <Shell
       section="settings"
       location={{ title, subtitle: page === "hosts" ? "Settings · Saved connections" : "This device · AlphaAvatar App" }}
-      leave={{ label: "Close Settings", icon: "back", onPress: () => navigate.replace(paths.interaction) }}
+      leave={{ label: "Close Settings", icon: "back", onPress: () => navigate.back(paths.interaction) }}
       nav={{
         caption: "This App",
         items: items.map((item) => ({ key: item.key, label: item.label, current: item.key === page, onPress: () => navigate.replace(item.path) })),
@@ -78,8 +78,8 @@ export function HostShell({
   return (
     <Shell
       section="settings"
-      location={{ title: `Settings / Hosts / ${name}`, subtitle: `${name} · Host management` }}
-      leave={{ label: "Back to Hosts", icon: "back", onPress: () => navigate.replace(paths.hosts) }}
+      location={{ title: `Settings / Hosts / ${name}${page === "overview" ? "" : ` / ${items.find((item) => item.key === page)!.label}`}`, subtitle: `${name} · Host management` }}
+      leave={{ label: "Back to Hosts", icon: "back", onPress: () => navigate.back(paths.hosts) }}
       nav={{
         caption: "Selected Host",
         items: items.map((item) => ({ key: item.key, label: item.label, current: item.key === page, onPress: () => navigate.replace(item.path) })),

@@ -8,10 +8,10 @@
   - Figma 文件 `WuFvjjtdGfjuVLSPXl6Rfr` 的 APP 页：H00–H08、C27、C28，`App / Behavior` 中的 E00–E40 和 S00–S03，以及 Setup／Host 两组界面的四种尺寸。
 - **现行入口：**
   - §13：第一批的现行计划（§13.14 列出第 1–8 步）；§14–§16：v0.8.0 的生命周期语义、Reflection 与 Dream 的设计和编号清单，与中英 Roadmap 一致；§17：剩余决策；
-  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）。
+  - §19–§21：第 1、2 步（第四至六轮）；§22–§24：第 3 步 Host 列表与安全存储（第七至九轮）；§25–§27：第 4 步连接监督与各条状态轴（第十、十一轮及收尾）；§28–§29：第 5 步可信连接与配对（第十二、十三轮），Mac／iPhone 验收步骤在 §28.8；§51：第 6 步页面（第三十五轮）；§52–§53：第 6 步的两轮 review 修复（第三十六、三十七轮）；§54：第 7 步整体联调与记录（第三十八轮）。
 - **历史记录：** §0–§11 是第一版计划的原文，已被取代，保留不改；§12 是第二轮的修订说明，§12.1 列出被取代的第一版决定；§18 是第三轮的修订说明。
 - **之后：** 第 5 步此后的 review 修复与 App／Host 联合重构同轮进行，记录在 [App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md) 日志中（§30 起）。联合重构（R1–R6 与应用主目录布局调整）已在 `48ec20f7` 收尾（该日志 §50），尚未完成的后续事项见该日志 §50.3。
-- **下一步：** 第 6 步"页面"已实施并提交为 `8afedbad`（§51），第一轮 review 修复提交为 `27ef195a`（§52）；第二轮 review 的 2 项 P2 已修复（§53，未提交），等待 review 与 CI；通过后再进入第 7 步"整体联调与记录"。
+- **下一步：** 第 6 步"页面"已收尾：实施 `8afedbad`（§51），review 修复 `27ef195a`（§52）、`293660e0`（§53），review 通过、CI 全绿。第 7 步"整体联调与记录"已完成（§54，未提交），等待 review 与 CI；不进入第 8 步。
 - **拆分说明：** 原为单一日志 `2026-11/2026-11-30/claude-code-avatar-app-zh.md`，2026-12-01 按批次拆成两份：[avatar-app 第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29）和[App／Host 联合重构](../../2026-12/2026-12-01/claude-code-app-host-refactor-zh.md)（§30 起）。章节原文与编号不变，跨日志的引用按编号查找。
 
 
@@ -3002,3 +3002,122 @@ Settings 侧栏只列已实现的页面：本 App 下是 Overview、App preferen
 新增的回归测试：同一路由从 A 换到 B 时，没有遗留的对话框和输入；A 的删除之后失败，B 的页面不显示它的错误；B 的对话框询问 B、只删除 B，路由不跳转。Avatar 刚读到而配置列表是五分钟前读到时，运行配置卡片为"Current"且不提默认 bundle；"Saved bundles"卡片为"Last seen 时间"，标题带"Last seen:"，并列出默认 bundle。
 
 本轮只改了页面层，没有重跑 App 集成测试、Python 测试和 Web 截图；没有改动已发布的文档，因此没有构建文档站。未验证的平台与 §51.8 相同。
+
+
+## 54. 第三十八轮：第一批第 7 步，整体联调与记录（2026-12-04）
+
+### 54.1 基线与范围
+
+- **基线：** 远端 `dev/v0.7.0` 的 `293660e0`（第 6 步最后的修复，review 通过，CI 全绿），没有后续提交；开始时工作区干净。
+- **范围：** 用真实 Host 联调已实现的页面：首次使用到配对、状态展示、两个 Host 的切换与隔离、断开与恢复、配置事实；对照最新 Figma；修复联调发现的问题。没有加入配置编辑、Doctor、Avatar 启停、更新或第 8 步的配对审批；服务层和协议没有改动；没有部署，没有改变开发机的网络入口；只用隔离的临时应用主目录和合成凭据。
+
+### 54.2 联调方式
+
+| 方式 | 内容 | 性质 |
+| --- | --- | --- |
+| 页面集成测试 `tests/integration/pages.integration.test.tsx`（新增，10 项） | 按路由组合渲染页面，运行在 App 真实的 `AppRuntime`（注册表、监督、配对）上，对着真实 Host（临时主目录中的 `alphaavatar host start`）和真实 HTTP。替身只有：路由的导航（expo-router 的 router 与参数，记录页面请求的跳转）、安全区、设备网络类型、前后台（`FakeActivity`）和内存存储 | 自动化、真实 Host |
+| 浏览器端到端 `~/alphaavatar-app-eval/step7/e2e.py`（24 项检查） | Web 导出（`pnpm build:web`）由 127.0.0.1 上的静态服务提供，两个真实 Host 各在临时主目录、只监听 127.0.0.1，`management.origins` 只允许该来源；Playwright 驱动 Chromium headless shell 159 | 自动化、真实 Host、headless 浏览器引擎 |
+| 已有的服务集成测试（31 项）与单元／页面测试 | 复用，未重复编写只镜像实现的测试 | 自动化 |
+
+页面集成测试在 React Native 的测试环境中运行（`jest.integration.config.js` 新增 `pages` 项目）。Expo 在该环境中安装的全局 `fetch` 由被桩替的原生模块实现，不能访问网络，所以新增 `tests/integration/support/environment.js`：在任何 setup 文件运行之前保留 Node 自带的 `fetch`（`nodeFetch`），测试把它交给 `fetchTransport`。
+
+### 54.3 联调场景与结果
+
+1. **首次使用 → 配对 → 状态展示（真实 Host）：** 没有已保存的 Host 时进入首次使用；安装指引只有说明，没有安装按钮；Interaction／Workbench 不编造会话或任务。从邀请配对：确认、请求、Host 批准、保存，进入概览、配置事实和连接详情。浏览器中邀请以页面 URL 打开，也以粘贴方式打开。
+2. **页面动作走现有服务、不重建运行时、不擅自取消配对：** 等待批准时离开配对页、再手动打开，仍是同一请求（Host 上只有一个请求）。等待时切断到该 Host 的路径（请求改发到已关闭的端口），页面显示"The Host does not answer: still trying"；期间在 Host 上批准；恢复后同一请求完成确认，始终只有一个请求 ID（`PUT /api/pairing/requests/{id}` 只出现一个 ID），Host 上一个已确认的设备。
+3. **关闭／重新打开：** 页面集成测试关闭运行时、在同一份存储上新建运行时（相当于 App 重新启动），Host 仍在、重新检查后仍为已授权。浏览器中：刷新页面后仍授权；默认保存方式（sessionStorage）下，新标签页不持有凭据，显示"Not paired"；选择"Remember this browser"后，新标签页仍授权。
+4. **两个 Host 的切换与隔离（两个身份不同的真实 Host）：** 在同一路由中由 B 切到 A，采样期间 A 的页面从未出现 B 的身份；发给每个 Host 的凭据各自只有一个且不同。存储锁被另一个写入占住时打开 A 的页面、在写入前回到 B：选择未写入，之后没有任何请求发往 A。Connection 页上 B 输入了路由、确认 Forget 且删除被存储挂起，同一路由换成 A：没有对话框，输入为空；B 的删除随后完成，A 的页面不受影响、不跳转。Interaction／Workbench 不显示任何 Host。浏览器中两个 Host 的概览各自显示自己的身份指纹。
+5. **断开、恢复与前后台：** Host 停止后，页面显示"No route answered"（浏览器中为"The browser could not connect"），各事实为"Last seen"，Avatar 显示为"Last seen: Failed"并说明不代表 Avatar 已停止，没有出现"Stopped"；Host 重新启动后读到"Connected"，连接页显示"Restarted 1× while managed"。后台：页面集成测试用 `FakeActivity`，浏览器中 headless Chromium 切换标签页后页面仍为 visible，所以改为模拟 `visibilitychange`；两者都显示暂停并在回到前台后恢复。**这两项都是模拟，不是 iOS 或真实浏览器的前后台验收。**
+6. **401／版本／5xx：** 在 Host 上撤销设备后检查：显示"This device's authorization was rejected"，本机凭据已清除，并提供"Pair again"。旧版本的 Host（`version` 打补丁为 0.0.1）：配对页显示"Update the Host to match this App"，该 Host 只收到 `/hello`，没有请求。一个总是返回 503 的本地服务（代替出错的前置代理）：显示"answered with an error"，说明无需更新。403 无法用真实 Host 产生（设备只申请 `manage`，监督只读 `manage` 范围内的接口），仍由页面测试覆盖。
+7. **路由恢复：** 本机只有回环拓扑，Host 文档只列出它自己的 `url`，而 Host 不列出的路由不会携带凭据（已有集成测试"probes every route"），没有搭建备用路由的真实拓扑，因此没有验证路线恢复。修改请求不跨路线自动重发由已有单元测试（`routes.test.ts`、配对测试）覆盖。
+
+### 54.4 配置事实与真实 Host
+
+在 Host A 的临时主目录中用 `alphaavatar config init` 建两个 bundle（先建的 `lab` 成为默认，另一个是 `home`），通过本地套接字启动：
+
+| 启动 | Host 报告的来源 | 页面显示 |
+| --- | --- | --- |
+| `home`（非默认，按名称） | `bundle: home, default: false` | "Last run: Bundle · home. Started by name."；"Default bundle: lab." 在已保存 bundle 卡片上 |
+| `lab`（当前默认，按名称） | `bundle: lab, default: false` | "Started by name."，不说"非默认" |
+| 不给名称 | `bundle: lab, default: true` | "Chosen as the default bundle (no name given)." |
+| 文件路径 | `file: …/lab.yaml` | "Explicit file · lab.yaml. Source: <路径>" |
+
+每次运行都在 `construct Host` 阶段失败（没有 LiveKit 设置）：页面在 Avatar 卡片和运行配置卡片上按原样显示阶段与消息，不断言配置无效；配置页只在 `lab` 后标"default bundle"。空主目录显示"No bundles found"，并说明这不能证明未配置。Avatar 与配置列表的新旧：一次完整检查后约 5 秒，Avatar 重新读取，配置列表没有重新读取，概览显示"Running configuration · Current"和"Saved bundles · Last seen HH:MM"（真实监督节奏，页面集成测试断言）。
+
+**未验收：** Avatar 实际处于"运行中"、运行中修改已读取的配置后的 `restart_required`。需要可用的 LiveKit 服务（本机没有 `livekit-server`，也没有 Docker）以及经授权的模型提供方凭据；仓库根目录的 `.env.*` 是用户的，没有使用。合成状态的页面测试不作为这两项的验收。
+
+### 54.5 发现并修复的问题
+
+1. **默认保存方式的文案与实际不符：** 浏览器默认把凭据放在 sessionStorage 中，它属于单个标签页：刷新后仍在，新标签页中没有（浏览器端到端实测）。页面写的是"For this browser session"，容易理解为整个浏览器会话中的所有标签页。改为"Kept in this tab only"（保存结果）、"in the tab that paired only"（连接页）、"Off: only this tab keeps the connection (a reload keeps it; another tab does not)"（开关说明），两份 README 同步。服务和平台层的注释未改。
+2. **返回／关闭不回到入口：** 最新 Figma 的 Navigation ownership（3401:4237）："Close returns to its entry context. Settings and Hosts return to their caller; … history-based Back." 原实现总是回到 Interaction（设置、首次使用、安装、配对）或 Hosts（Host 页面）。新增 `navigate.back(fallback)`：有历史时返回打开它的页面，直接打开时回到所属位置。配对的"Done"仍回到 Interaction。
+3. **Host 子页面的路径标题：** Figma Sidebar header / Instance review（3956:6063）为"Settings / Hosts / My Mac / Configuration"。配置页和连接页的标题加上页面名。
+
+修复后：页面测试新增 4 项（返回／关闭的两种情况、Host 路径标题、标签页文案），变异检查 3 处（返回忽略历史、文案改回、路径标题去掉页面名）都被发现。
+
+### 54.6 Figma 与实现的对照
+
+重新读取 Figma `WuFvjjtdGfjuVLSPXl6Rfr`（2026-12-04）。文件已按功能拆成多个页面：`02 — APP — Onboarding`、`— Settings`、`— Settings — Hosts`、`— Components`、`— Interaction` 等。对照所用节点和截图见 §54.8。
+
+**已对齐：**
+- Host 概览规范画板 Large 3914:13841、Laptop 3914:14030、Tablet 3914:14219、Mobile 3914:14408：结构、卡片顺序、侧栏、页头与底栏，四种尺寸的布局；
+- Current state reference cards（3914:14156 等）：语义一致，包括无路线、版本方向、5xx 不是升级、401／403、三种结果未知、配置事实、长内容；措辞个别不同；
+- Settings S00（3372:3502）、S01（3372:3547），Hosts C04（2498:15318），D01（2497:14961），C19（2900:30418），C21（2900:30468），D03（2497:15107），C23（2900:30537），C25（2900:30589），C33（2900:30796），E01／C36（2542:3982、2900:30890），E02（2542:4004）：页面结构与导航；
+- Settings 按钮（3371:4208，"Selected while Settings is open"）：设置中带蓝色描边；
+- tokens、Geist、焦点环、44 点控件。
+
+**存在偏差（有原因，保留）：**
+- **侧栏页面：** Host 侧栏是 Overview／Configuration／Connection，设计是 Overview／Configuration／Diagnostics／Host updates。诊断和更新尚未实现，所以隐藏；连接详情另设为一页。本 App 侧栏没有 App updates，原因相同。
+- **概览卡片：** "Saved bundles"和"Diagnostic input"是独立卡片，"Configuration snapshots"在没有运行时显示"Not applicable"。设计把它们并入运行配置／快照卡片，并写"Running settings have not changed"。按 §52、§53 的 review，各事实保留自己的新旧，`restart_required=false` 不解释成"未变化"。
+- **底栏：** 多一个"Check now"（真实的 `supervisor.refresh()`）。Hosts 列表中，每张卡片本身可以按，底栏只有"Add Host"；设计是行旁的"Connection details／Add Host"和底栏的"Manage …"。
+- **离开配对请求（C24）、忘记 Host（C40）：** 设计是整页，实现是对话框，以满足焦点留在对话框内、Escape 关闭、焦点返还的要求。
+- **浏览器保存方式：** 设计（Browser persistence 2920:40623）在保存之后提供"Continue for this session／Remember this browser"，文案是"browser session"。实现在配对前用开关选择（配对服务在开始时确定保存方式，保存后没有改变保存方式的接口），文案改为标签页（§54.5 第 1 项）。设计的文案需要设计方按 sessionStorage 的实际语义确认。
+- **首次使用（D01）：** 设计的"Install on a Mac or PC"改为"Install the Host"，并说明发布包为 Linux x86_64（README 中的实际安装条件）。"Web setup"说明没有实现。
+- **配对"Done"：** 仍回到 Interaction，没有返回调用页。
+
+**设计未定稿或设计内部不一致：**
+- **Interaction：** 正在优化。当前主画板（1697:9308）的页头是左侧品牌标识、居中的 Interaction／Workbench 分段切换、右侧图标按钮（任务、会话、Settings）。手机上 Settings 收进"More"菜单（3467:35398）。新增组件有 Header lockup（3835:6174）、Liquid selection（3851:5363）、Conversation button（3982:6095）。对共享外壳的影响：Interaction／Workbench 的页头届时与现在和 Settings 共用的页头不同，手机上 Settings 入口的位置也会改变。本轮保留现有入口和占位页，没有实现。
+- **首次使用画板中 Settings 按钮显示为选中：** 与组件说明"只在 Settings 打开时选中"不一致。实现按组件说明，首次使用时不选中。
+
+**尚未实际验证：**
+- D00（原生首次使用）、相机与本地网络权限（C16–C18 等）只在页面测试中渲染，或不在本轮范围内，没有 iOS 运行画面。
+
+### 54.7 平台验证
+
+| 平台 | 结果 |
+| --- | --- |
+| Web（Chromium headless shell 159，Web 导出，真实 Host） | 24/24 项检查通过：首次使用、配对（邀请链接与粘贴）、对话框（焦点从取消开始、Tab 不离开对话框、Escape 关闭并返还焦点）、刷新与新标签页、Remember 开关（Space、`aria-checked`）、两个 Host、断开与恢复、401、键盘顺序（侧栏 → 页头 → 页面 → 底栏）、2px 蓝色焦点环、200% 文字（720×450 CSS 像素）、没有脚本错误。页面可见性为**模拟**。 |
+| 真实浏览器（桌面 Chrome、Safari、Firefox，手机浏览器） | **未验证**：本机只有 headless 引擎。 |
+| iOS（Xcode、模拟器、iPhone） | **未验证**：本机是 Linux，没有 Xcode 和设备。原生传输、钥匙串、前后台、Local Network 提示、安全区和字体在 iOS 上的表现均未验收。 |
+
+### 54.8 证据位置
+
+- **仓库内（精简）：** `docs/agent-logs/2026-12/2026-12-04/avatar-app-step7/`，10 张 WebP，共约 272 KB：
+  - `host-overview-four-sizes.webp`：Host 概览的四种尺寸；
+  - `figma-vs-app-*.webp`：Figma（左）与实现（右），对应 overview-laptop、c25-saved、c24-leave、c04-hosts、e02-rejected、d01-welcome-web、c33-connection、c36-unreachable；
+  - `real-run-configuration-facts.webp`：真实运行失败时的概览和配置页。
+- **仓库外（完整，非临时目录）：** `~/alphaavatar-app-eval/step7/`：`e2e.py`、`serve.py`、`report.json`、`shots/`（每页四种尺寸）、`figma/`（本次读取的 Figma 截图）、`compare/`（17 组对照）、`README.md`。
+- **自动化：** `tests/integration/pages.integration.test.tsx`（`pnpm test:integration`）。
+
+### 54.9 检查
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm typecheck`、`pnpm lint` | 通过 |
+| `pnpm test` | 28 个测试套件，531 个测试全部通过 |
+| `pnpm test:integration`（真实 Host） | 5 个测试套件，41 个测试全部通过（服务 31、页面 10） |
+| `node scripts/protocol.mjs --check` | 最新 |
+| `pnpm build:web` | 成功 |
+| 浏览器端到端 | 24/24 |
+| 变异检查（3 处） | 全部发现 |
+| `scripts/docs/check_docs.py`、文档站本地构建 | 101 份文档，0 个问题；文档站 74 项通过、0 失败 |
+
+### 54.10 未验收的事项
+
+| 事项 | 原因 | 需要的条件 |
+| --- | --- | --- |
+| Avatar 运行中、停止，运行中修改配置后的 `restart_required` | 没有 LiveKit，也没有经授权的凭据 | 本机或测试用的 LiveKit 服务，加上经授权的提供方凭据，在隔离主目录中通过现有 CLI／API 启停 |
+| iOS 真实生命周期、钥匙串、原生传输、Local Network | 没有 Mac、Xcode 和 iPhone | 在 Mac 上 `pnpm ios`，按 §28.8 在 iPhone 上验收 |
+| 真实浏览器与前后台 | 只有 headless 引擎；可见性是模拟的 | 在桌面浏览器中打开 Web 导出并切换标签页或窗口 |
+| 备用路由恢复 | 只有回环拓扑，Host 不列出的路由不携带凭据 | Host 监听局域网地址（自带证书、原生传输）或经可信 TLS 代理的第二条路由 |
+| 403 | 设备只申请 `manage`，真实 Host 的监督读取不会返回 403 | Host 以较窄的范围授予设备（目前没有这条路径），仍由页面测试覆盖 |
+| Figma 中设计方未定稿或待确认的项 | 见 §54.6 | 设计方定稿 Interaction 的外壳、保存方式的文案和首次使用中 Settings 按钮的状态 |
