@@ -57,17 +57,27 @@ from .operations import (
 )
 from .pairing import (
     Approved,
+    ApprovePairing,
     IssuedCode,
+    LocalState,
+    LocalWindow,
     NewCode,
+    OpenedLocal,
     PairingCode,
     PairingPoll,
     PairingRequest,
     PairingView,
     Rejected,
+    SubmitLocal,
     SubmitPairing,
 )
 
 __all__ = [
+    "ApprovePairing",
+    "LocalState",
+    "LocalWindow",
+    "OpenedLocal",
+    "SubmitLocal",
     "SubmitPairing",
     "SignedDocument",
     "SignedChallenge",

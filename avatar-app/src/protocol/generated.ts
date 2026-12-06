@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "1ab774d358a65ff4";
-export const SEMANTIC_REVISION = 1;
+export const PROTOCOL = "eeff3ee5688ae534";
+export const SEMANTIC_REVISION = 2;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -14,6 +14,13 @@ export const PROTOCOL_HEADER = "AlphaAvatar-Protocol";
 
 export const scopeSchema = z.enum(["manage", "pair"]);
 export type Scope = z.infer<typeof scopeSchema>;
+
+export const approvePairingSchema = z.strictObject({
+  comparison_code: z.string().regex(new RegExp("^[0-9]{6}$", "u")),
+  credential_sha256: z.string().regex(new RegExp("^[0-9a-f]{64}$", "u")),
+  scopes: z.array(scopeSchema),
+});
+export type ApprovePairing = z.infer<typeof approvePairingSchema>;
 
 export const deviceViewSchema = z.strictObject({
   confirmed_at: z.string().nullable(),
@@ -204,6 +211,9 @@ export const errorEnvelopeSchema = z.strictObject({
 });
 export type ErrorEnvelope = z.infer<typeof errorEnvelopeSchema>;
 
+export const firstAuthorizationSchema = z.enum(["open", "closed"]);
+export type FirstAuthorization = z.infer<typeof firstAuthorizationSchema>;
+
 export const helloSchema = z.looseObject({
   build: buildSchema.nullable(),
   product: z.literal("alphaavatar"),
@@ -227,8 +237,9 @@ export const hostDocumentSchema = z.strictObject({
 export type HostDocument = z.infer<typeof hostDocumentSchema>;
 
 export const managementSchema = z.strictObject({
-  bind: z.string(),
+  bind: z.string().nullable(),
   listen: z.string().nullable(),
+  local: z.string().nullable(),
   origins: z.array(z.string()),
   port: z.number().int(),
 });
@@ -311,10 +322,30 @@ export const issuedCodeSchema = z.strictObject({
 });
 export type IssuedCode = z.infer<typeof issuedCodeSchema>;
 
+export const localStateSchema = z.strictObject({
+  expires_at: z.string().nullable(),
+  open: z.boolean(),
+  waiting: z.boolean(),
+});
+export type LocalState = z.infer<typeof localStateSchema>;
+
+export const localWindowSchema = z.strictObject({
+  expires_at: z.string().nullable(),
+  generation: z.string(),
+  opened_at: z.string(),
+  reopened: z.boolean(),
+});
+export type LocalWindow = z.infer<typeof localWindowSchema>;
+
 export const newCodeSchema = z.strictObject({
   url: z.string().min(1).nullable().optional(),
 });
 export type NewCode = z.infer<typeof newCodeSchema>;
+
+export const openedLocalSchema = z.strictObject({
+  window: localWindowSchema,
+});
+export type OpenedLocal = z.infer<typeof openedLocalSchema>;
 
 export const operationViewSchema = z.strictObject({
   cancellable: z.boolean(),
@@ -362,10 +393,14 @@ export const pairingCodeSchema = z.strictObject({
 });
 export type PairingCode = z.infer<typeof pairingCodeSchema>;
 
+export const pairingKindSchema = z.enum(["invitation", "local"]);
+export type PairingKind = z.infer<typeof pairingKindSchema>;
+
 export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "withdrawn", "expired", "invalidated", "completed"]);
 export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
 
 export const pairingPollSchema = z.strictObject({
+  comparison_code: z.string(),
   device_id: z.string().nullable(),
   id: z.string(),
   state: pairingRequestStateSchema,
@@ -373,7 +408,9 @@ export const pairingPollSchema = z.strictObject({
 export type PairingPoll = z.infer<typeof pairingPollSchema>;
 
 export const pairingRequestSchema = z.strictObject({
+  comparison_code: z.string(),
   created_at: z.string(),
+  credential_sha256: z.string(),
   decided_at: z.string().nullable(),
   device_id: z.string().nullable(),
   device_name: z.string(),
@@ -381,6 +418,7 @@ export const pairingRequestSchema = z.strictObject({
   fingerprint: z.string(),
   generation: z.string(),
   id: z.string(),
+  kind: pairingKindSchema,
   scopes: z.array(scopeSchema),
   state: pairingRequestStateSchema,
 });
@@ -388,6 +426,8 @@ export type PairingRequest = z.infer<typeof pairingRequestSchema>;
 
 export const pairingViewSchema = z.strictObject({
   code: pairingCodeSchema.nullable(),
+  first_authorization: firstAuthorizationSchema,
+  local_window: localWindowSchema.nullable(),
   requests: z.array(pairingRequestSchema),
 });
 export type PairingView = z.infer<typeof pairingViewSchema>;
@@ -441,6 +481,13 @@ export const stoppingSchema = z.strictObject({
 });
 export type Stopping = z.infer<typeof stoppingSchema>;
 
+export const submitLocalSchema = z.strictObject({
+  credential_sha256: z.string().min(64).max(64),
+  device_name: z.string().min(1),
+  scopes: z.array(scopeSchema).optional(),
+});
+export type SubmitLocal = z.infer<typeof submitLocalSchema>;
+
 export const submitPairingSchema = z.strictObject({
   code: z.string().min(1),
   credential_sha256: z.string().min(64).max(64),
@@ -480,6 +527,7 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "misdirected",
       "internal"
     ],
     "idempotency": null,
@@ -497,6 +545,7 @@ export const ENDPOINTS = {
     "status": 200,
     "errors": [
       "version_required",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -516,6 +565,9 @@ export const ENDPOINTS = {
     "errors": [
       "invalid_request",
       "version_required",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -537,6 +589,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -554,9 +607,13 @@ export const ENDPOINTS = {
     },
     "status": 202,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -579,6 +636,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -611,6 +669,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "not_found",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -638,12 +697,16 @@ export const ENDPOINTS = {
     },
     "status": 202,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
       "not_cancellable",
       "operation_ended",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -665,6 +728,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -692,8 +756,11 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "avatar_running",
       "operation_in_progress",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -737,9 +804,12 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "avatar_changed",
       "avatar_not_running",
       "operation_in_progress",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -773,6 +843,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -795,7 +866,10 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "exists",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -818,7 +892,10 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -846,6 +923,9 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -902,6 +982,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "not_found",
+      "misdirected",
       "config_not_yaml",
       "version_mismatch",
       "internal",
@@ -944,9 +1025,12 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
       "exists",
       "revision_conflict",
+      "invalid_media_type",
+      "misdirected",
       "invalid_config_text",
       "version_mismatch",
       "internal"
@@ -969,6 +1053,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -991,6 +1076,9 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "invalid_credentials",
       "version_mismatch",
       "internal"
@@ -1013,6 +1101,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1040,7 +1129,10 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "operation_in_progress",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -1079,6 +1171,9 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1100,6 +1195,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1128,9 +1224,12 @@ export const ENDPOINTS = {
     "errors": [
       "invalid_request",
       "version_required",
+      "origin_refused",
       "pairing_refused",
       "pairing_unavailable",
       "request_conflict",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1169,6 +1268,7 @@ export const ENDPOINTS = {
       "invalid_request",
       "version_required",
       "not_found",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1202,8 +1302,11 @@ export const ENDPOINTS = {
     "errors": [
       "invalid_request",
       "version_required",
+      "origin_refused",
       "not_found",
       "already_approved",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1231,11 +1334,16 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
       "pairing_decided",
+      "pairing_mismatch",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1263,11 +1371,100 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
       "pairing_decided",
+      "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "pairing.local_state": {
+    "method": "GET",
+    "path": "/api/pairing/local",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "visitor"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "pairing.submit_local": {
+    "method": "PUT",
+    "path": "/api/pairing/local/{id}",
+    "pathParams": [
+      {
+        "name": "id",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "visitor"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "bootstrap_closed",
+      "local_request_pending",
+      "request_conflict",
+      "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": {
+      "compares_body": true,
+      "key": "request_id",
+      "survives_restart": false
+    },
+    "cancellation": null
+  },
+  "pairing.open_local": {
+    "method": "POST",
+    "path": "/api/pairing/local/open",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "owner"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1285,10 +1482,14 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1306,10 +1507,14 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1331,6 +1536,7 @@ export const ENDPOINTS = {
       "version_required",
       "unauthorized",
       "forbidden",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1358,10 +1564,14 @@ export const ENDPOINTS = {
     },
     "status": 200,
     "errors": [
+      "invalid_request",
       "version_required",
       "unauthorized",
       "forbidden",
+      "origin_refused",
       "not_found",
+      "invalid_media_type",
+      "misdirected",
       "version_mismatch",
       "internal"
     ],
@@ -1401,6 +1611,9 @@ export const ANSWERS = {
   "pairing.withdraw": pairingPollSchema,
   "pairing.approve": approvedSchema,
   "pairing.reject": rejectedSchema,
+  "pairing.local_state": localStateSchema,
+  "pairing.submit_local": pairingRequestSchema,
+  "pairing.open_local": openedLocalSchema,
   "devices.confirm_self": deviceAnswerSchema,
   "devices.revoke_self": deviceAnswerSchema,
   "devices.list": deviceListSchema,
@@ -1435,8 +1648,11 @@ export const BODIES = {
   "pairing.submit": submitPairingSchema,
   "pairing.poll": null,
   "pairing.withdraw": null,
-  "pairing.approve": null,
+  "pairing.approve": approvePairingSchema,
   "pairing.reject": null,
+  "pairing.local_state": null,
+  "pairing.submit_local": submitLocalSchema,
+  "pairing.open_local": null,
   "devices.confirm_self": null,
   "devices.revoke_self": null,
   "devices.list": null,
@@ -1449,6 +1665,7 @@ export const ERRORS = {
   avatar_changed: 409,
   avatar_not_running: 409,
   avatar_running: 409,
+  bootstrap_closed: 409,
   config_not_yaml: 422,
   exists: 409,
   forbidden: 403,
@@ -1456,13 +1673,18 @@ export const ERRORS = {
   internal: 500,
   invalid_config_text: 422,
   invalid_credentials: 422,
+  invalid_media_type: 415,
   invalid_name: 400,
   invalid_request: 400,
+  local_request_pending: 409,
+  misdirected: 421,
   not_cancellable: 409,
   not_found: 404,
   operation_ended: 409,
   operation_in_progress: 409,
+  origin_refused: 403,
   pairing_decided: 409,
+  pairing_mismatch: 409,
   pairing_refused: 403,
   pairing_unavailable: 409,
   request_conflict: 409,

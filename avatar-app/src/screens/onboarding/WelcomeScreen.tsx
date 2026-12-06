@@ -9,7 +9,15 @@ import { Button } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { OnboardingShell } from "./OnboardingShell";
 
-export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readonly hasHosts: boolean }) {
+export interface WelcomeScreenProps {
+  readonly web: boolean;
+  readonly hasHosts: boolean;
+  /** This page is served by a Host on this same computer: ask it as this computer's first
+   * device, without a code (Figma O10 "Host already installed" → O12). */
+  readonly onAuthorizeHere?: () => void;
+}
+
+export function WelcomeScreen({ web, hasHosts, onAuthorizeHere }: WelcomeScreenProps) {
   const navigate = useNavigate();
   const close = () => navigate.close("onboarding", paths.interaction);
   const manual = () => navigate.replace(paths.pair({}));
@@ -22,13 +30,23 @@ export function WelcomeScreen({ web, hasHosts }: { readonly web: boolean; readon
         step={0}
         onClose={close}
         footer={{
-          actions: [
-            { label: "I have a Host address", onPress: manual },
-            { label: "Open installation guide", onPress: install, primary: true },
-          ],
+          actions:
+            onAuthorizeHere !== undefined
+              ? [
+                  { label: "I have a Host address", onPress: manual },
+                  { label: "Authorize this browser", onPress: onAuthorizeHere, primary: true },
+                ]
+              : [
+                  { label: "I have a Host address", onPress: manual },
+                  { label: "Open installation guide", onPress: install, primary: true },
+                ],
         }}
       >
-        <PageHeading eyebrow="Welcome to AlphaAvatar" title="Connect from your browser" lead="Install the Host on a computer, then return here to connect." />
+        <PageHeading
+          eyebrow="Welcome to AlphaAvatar"
+          title="Connect from your browser"
+          lead={onAuthorizeHere !== undefined ? "The Host on this computer opened this page: authorize this browser to manage it." : "Install the Host on a computer, then return here to connect."}
+        />
         <Panel
           side={
             <>

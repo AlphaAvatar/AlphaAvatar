@@ -70,7 +70,7 @@ function invited(): PairingTarget {
       `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`,
   );
   const { url, routes, code, identityKey, spki, expiresAt } = invitation;
-  return { address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
+  return { kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
 }
 
 /** Requests that change something on a Host: none are reads, or a challenge its identity signs. */

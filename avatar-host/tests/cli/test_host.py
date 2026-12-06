@@ -86,6 +86,10 @@ def environ(tmp_path: Path) -> dict[str, str]:
         "TRANSFORMERS_OFFLINE",
     )
     environ = {name: os.environ[name] for name in keep if name in os.environ}
+    # The local entry on a free port: never the default one a real Host may hold.
+    host_settings = tmp_path / "home" / "settings" / "host"
+    host_settings.mkdir(parents=True)
+    (host_settings / "settings.yaml").write_text("management:\n  local_port: 0\n")
     return environ | {
         "ALPHAAVATAR_HOME": str(tmp_path / "home"),
         "ALPHAAVATAR_MODEL_OFFLINE": "1",
@@ -134,7 +138,7 @@ def test_a_host_without_configuration_runs_once_and_stops_on_request(host, envir
 
 def test_a_host_that_cannot_move_its_files_says_where_both_are_and_what_to_do(environ):
     settings = Path(environ["ALPHAAVATAR_HOME"]) / "settings"
-    (settings / "host").mkdir(parents=True)
+    (settings / "host").mkdir(parents=True, exist_ok=True)
     (settings / "identity.key").write_text("synthetic earlier key\n")  # An earlier layout's
     (settings / "host" / "identity.key").write_text("synthetic other key\n")  # Another Host's
 

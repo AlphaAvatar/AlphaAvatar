@@ -27,12 +27,14 @@ class Scope(StrEnum):
 
 
 class Requirement(StrEnum):
-    """What an action needs beside a scope: anyone may take it, the Host's own user alone, or a
-    paired device (any, whatever its scopes: what it does is its own)."""
+    """What an action needs beside a scope: anyone may take it, the Host's own user alone, a
+    paired device (any, whatever its scopes: what it does is its own), or a visitor of the local
+    entry (whoever uses this computer's browser, before any device is theirs)."""
 
     PUBLIC = "public"
     OWNER = "owner"
     DEVICE = "device"
+    VISITOR = "visitor"
 
 
 class Action(StrEnum):
@@ -61,21 +63,28 @@ class Action(StrEnum):
     PAIRING_POLL = "pairing.poll"
     PAIRING_WITHDRAW = "pairing.withdraw"
     PAIRING_DECIDE = "pairing.decide"
+    PAIRING_LOCAL_STATE = "pairing.local.state"
+    PAIRING_LOCAL_SUBMIT = "pairing.local.submit"
+    PAIRING_LOCAL_OPEN = "pairing.local.open"
     DEVICES_READ = "devices.read"
     DEVICES_REVOKE = "devices.revoke"
     DEVICES_SELF = "devices.self"
 
 
 class Channel(StrEnum):
-    """Where a call comes in: the local socket (the Host's own user) or the network."""
+    """Where a call comes in: the local socket (the Host's own user); the local entry, this
+    computer's browser over loopback; or the network entry."""
 
     LOCAL = "local"
+    LOOPBACK = "loopback"
     NETWORK = "network"
 
 
 class PrincipalKind(StrEnum):
-    """Who calls: the Host's own user, a paired device, or anyone."""
+    """Who calls: the Host's own user, a paired device, a visitor of the local entry (anyone
+    on this computer, without a device's credential), or anyone."""
 
     OWNER = "owner"
     DEVICE = "device"
+    VISITOR = "visitor"
     ANONYMOUS = "anonymous"

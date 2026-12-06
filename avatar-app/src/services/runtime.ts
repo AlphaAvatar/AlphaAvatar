@@ -27,6 +27,8 @@ export interface AppPlatform {
   /** Null where the platform cannot check a Host's identity: nothing is sent to one then. */
   readonly crypto: PlatformCrypto | null;
   readonly clock?: Clock;
+  /** The origin a Web page was served from (null natively): where a Host's local entry may be. */
+  readonly pageOrigin?: string | null;
 }
 
 /** The services as screens borrow them: one set per runtime, whatever screens come and go. */
@@ -80,7 +82,7 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
@@ -88,7 +90,7 @@ export class AppRuntime {
     // One prober: what a route failed of on this network, supervision and pairing both know.
     const routes = new RouteProber({ network, clock: clock ?? systemClock });
     this.#supervisor = new ConnectionSupervisor({ registry, transport, crypto, newKey, activity, network, routes, clock });
-    this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock });
+    this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin });
     this.services = { registry: this.#registry, supervisor: this.#supervisor, pairing: this.#pairing };
   }
 

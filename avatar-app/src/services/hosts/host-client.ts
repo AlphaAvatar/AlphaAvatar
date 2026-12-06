@@ -19,6 +19,7 @@ import {
   type EndpointId,
   type Hello,
   type HostStatus,
+  type LocalState,
   type PairingPoll,
   type PairingRequest,
   type SignedChallenge,
@@ -57,6 +58,14 @@ export interface PairingInput {
   /** The one-time code the Host shows; spaces and case do not matter to the Host. */
   readonly code: string;
   /** A name the Host's user sees beside the request; untrusted until they approve it. */
+  readonly deviceName: string;
+  readonly scopes: readonly Scope[];
+  readonly credentialSha256: string;
+}
+
+/** A first device's request on the Host's own computer, without a code: its own ID and the
+ * hash of the credential it made and keeps. */
+export interface LocalPairingInput {
   readonly deviceName: string;
   readonly scopes: readonly Scope[];
   readonly credentialSha256: string;
@@ -186,10 +195,11 @@ export class HostClient {
       headers.Authorization = `Bearer ${this.#credential.reveal()}`;
     }
 
+    // Every change is JSON, one of no fields `{}`: the Host refuses any other.
     let body: string | undefined;
-    if (options.body !== undefined) {
+    if (options.body !== undefined || method !== "GET") {
       headers["Content-Type"] = "application/json";
-      body = JSON.stringify(options.body);
+      body = JSON.stringify(options.body ?? {});
     }
 
     let response;
@@ -371,6 +381,23 @@ export class HostClient {
         scopes: [...input.scopes],
         credential_sha256: input.credentialSha256,
       },
+    });
+  }
+
+  /** `GET /api/pairing/local`, on the Host's own computer (its local entry): whether a first
+   * device may ask now, and whether one request waits already. */
+  localState(options: CallOptions = {}): Promise<LocalState> {
+    return this.#call("pairing.local_state", this.#timeouts.read, options);
+  }
+
+  /** `PUT /api/pairing/local/{id}`: a first device asks without a code, on the Host's own
+   * computer, under its own request ID. The same request again finds the same request, even once
+   * the first authorization closed. */
+  submitLocal(requestId: string, input: LocalPairingInput, options: CallOptions = {}): Promise<PairingRequest> {
+    return this.#call("pairing.submit_local", this.#timeouts.pairing, {
+      ...options,
+      params: { id: requestId },
+      body: { device_name: input.deviceName, scopes: [...input.scopes], credential_sha256: input.credentialSha256 },
     });
   }
 

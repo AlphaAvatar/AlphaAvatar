@@ -14,10 +14,11 @@
 """Authentication and authorization of the management service, in one place.
 
 A call is authenticated by where it comes in: the local socket is the Host's own user, holding
-every scope; on the network, a paired device's credential (``Authorization: Bearer``), which
-the device made and of which the Host keeps the hash, names the device, and nothing names
-anyone else. Authorization is the policy below: what each action
-needs. The API checks it before it reads a request, and each component checks it again at its
+every scope; on the local entry and the network entry, a paired device's credential
+(``Authorization: Bearer``), which the device made and of which the Host keeps the hash, names
+the device. Without one, a caller of the local entry is a visitor (whoever uses this computer,
+as far as the Host can tell: never a user, nor a device), and anyone else is anonymous.
+Authorization is the policy below: what each action needs. The API checks it before it reads a request, and each component checks it again at its
 entry points, so that no caller reaches business logic without the policy, HTTP or not.
 """
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 OWNER = Principal(PrincipalKind.OWNER)
+VISITOR = Principal(PrincipalKind.VISITOR)
 ANONYMOUS = Principal(PrincipalKind.ANONYMOUS)
 
 # What each action needs: anyone, the Host's own user alone, or a scope (which the Host's own
@@ -62,6 +64,11 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.PAIRING_POLL: Requirement.PUBLIC,
     Action.PAIRING_WITHDRAW: Requirement.PUBLIC,
     Action.PAIRING_DECIDE: Scope.PAIR,
+    # The first device's own request, without a code, through this computer's local entry; the
+    # window for it reopened by the Host's own user alone.
+    Action.PAIRING_LOCAL_STATE: Requirement.VISITOR,
+    Action.PAIRING_LOCAL_SUBMIT: Requirement.VISITOR,
+    Action.PAIRING_LOCAL_OPEN: Requirement.OWNER,
     Action.DEVICES_READ: Scope.PAIR,
     Action.DEVICES_REVOKE: Scope.PAIR,
     Action.DEVICES_SELF: Requirement.DEVICE,
@@ -86,16 +93,17 @@ class DeviceLookup(Protocol):
 
 def authenticate(channel: Channel, authorization: str, devices: DeviceLookup) -> Principal:
     """Who calls: the Host's own user on the local socket; the device a bearer credential
-    belongs to; else anyone."""
+    belongs to; else a visitor on the local entry, anyone on the network entry."""
     if channel == Channel.LOCAL:
         return OWNER
 
+    nobody = VISITOR if channel == Channel.LOOPBACK else ANONYMOUS
     scheme, _, credential = authorization.partition(" ")
     if scheme.lower() != "bearer" or not credential.strip():
-        return ANONYMOUS
+        return nobody
     device = devices.authorize(credential.strip())
     if device is None:
-        return ANONYMOUS
+        return nobody
     return Principal(PrincipalKind.DEVICE, device.id, tuple(device.scopes))
 
 
@@ -105,6 +113,12 @@ def permit(principal: Principal, action: Action) -> None:
     needs = POLICY[action]
     if needs == Requirement.PUBLIC:
         return
+    if needs == Requirement.VISITOR:
+        # Only through this computer's local entry: not the network, nor the Host's own user
+        # (who decides what a visitor asks), nor a device (already one).
+        if principal.kind == PrincipalKind.VISITOR:
+            return
+        raise ManagementError("forbidden", "This route is this computer's local entry's")
     if needs == Requirement.DEVICE:
         # What a device does as itself: the Host's own user is no device.
         if principal.kind == PrincipalKind.DEVICE:
@@ -114,7 +128,7 @@ def permit(principal: Principal, action: Action) -> None:
         raise ManagementError("unauthorized", "This route needs a paired device")
     if principal.kind == PrincipalKind.OWNER:
         return
-    if principal.kind == PrincipalKind.ANONYMOUS:
+    if principal.kind in (PrincipalKind.ANONYMOUS, PrincipalKind.VISITOR):
         raise ManagementError("unauthorized", "This route needs a paired device")
     if needs == Requirement.OWNER or needs not in principal.scopes:
         raise ManagementError("forbidden", f"This route needs {needs}")

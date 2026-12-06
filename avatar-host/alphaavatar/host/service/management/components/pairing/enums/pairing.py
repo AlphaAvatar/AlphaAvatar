@@ -16,6 +16,14 @@ from __future__ import annotations
 from enum import StrEnum
 
 
+class PairingKind(StrEnum):
+    """How a request was made: with an invitation's code, or as a first device's, without one,
+    through this computer's local entry."""
+
+    INVITATION = "invitation"
+    LOCAL = "local"
+
+
 class PairingCodeState(StrEnum):
     """A pairing code's generation. A new one invalidates the last, and its requests with it."""
 

@@ -45,10 +45,12 @@ class HostIdentity(Answer):
 
 
 class Management(Answer):
-    """Where the management service listens and which browser origins it answers."""
+    """Where the management service listens: its local entry (this computer's browser), its
+    network entry (``bind`` null: none), and which browser origins the network entry answers."""
 
+    local: str | None
     listen: str | None
-    bind: str
+    bind: str | None
     port: int
     origins: list[str]
 

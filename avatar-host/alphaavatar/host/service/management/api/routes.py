@@ -16,13 +16,16 @@ reads its request (version, then caller, then body, query and headers), calls a 
 the Host) with its caller, and answers what its model describes.
 
 The local channel is a Unix socket in a private directory: whoever reaches it is the Host's
-own user and holds every scope. The network channel answers anyone only the bootstrap
-(``/hello``), the Host's signed identity and challenges, and pairing requests (a request's
-progress and withdrawal to the credential it was made with); every other endpoint needs a
-paired device's credential (``Authorization: Bearer``) holding what the security policy says
-its action needs, and the Host's own lifecycle stays the local user's. Bodies and answers are JSON; a refusal is
-``{"error": {"code", "message", "details"}}`` with the status its code maps to. Nothing here
-logs a request's body or headers, and no answer holds a credential's value.
+own user and holds every scope. The local entry (this computer's browser over loopback) and the
+network entry answer anyone only the bootstrap (``/hello``), the Host's signed identity and
+challenges, and pairing requests (a request's progress and withdrawal to the credential it was
+made with); the local entry alone takes a first device's request without a code, and serves the
+App's Web export (``access/web_app.py``). Every other endpoint needs a paired device's
+credential (``Authorization: Bearer``) holding what the security policy says its action needs,
+and the Host's own lifecycle stays the local user's. Bodies and answers are JSON, a change of no
+fields included (``{}``); a refusal is ``{"error": {"code", "message", "details"}}`` with the
+status its code maps to. Nothing here logs a request's body or headers, and no answer holds a
+credential's value.
 """
 
 from __future__ import annotations
@@ -35,10 +38,22 @@ from aiohttp import web
 from alphaavatar.host.version import __version__
 
 from ..access import invitation
+from ..access.web_app import WebApp, app_root
 from ..security.enums import Channel
 from . import parsing
 from .contract import ENDPOINTS, protocol
-from .middleware import CHANNEL, Handler, cors, errors, guarded, principal, versioned
+from .middleware import (
+    CHANNEL,
+    MODIFYING,
+    Handler,
+    cors,
+    errors,
+    guarded,
+    json_only,
+    local_entry,
+    principal,
+    versioned,
+)
 from .responses import answer
 from .schemas import Call
 
@@ -80,9 +95,10 @@ class ManagementAPI:
 
     async def _challenge(self, call: Call) -> Any:
         given, network = call.body, call.channel == Channel.NETWORK
+        here = call.channel == Channel.LOOPBACK
         signed = self._service.challenge
         challenge, signature = await asyncio.to_thread(
-            lambda: signed(given.nonce, given.origin, given.tls_spki, network=network)
+            lambda: signed(given.nonce, given.origin, given.tls_spki, network=network, here=here)
         )
         return {"challenge": challenge, "signature": signature}
 
@@ -218,7 +234,12 @@ class ManagementAPI:
 
     @staticmethod
     def _progress(request: Any) -> dict[str, Any]:
-        return {"id": request.id, "state": request.state.value, "device_id": request.device_id}
+        return {
+            "id": request.id,
+            "state": request.state.value,
+            "comparison_code": request.comparison_code,
+            "device_id": request.device_id,
+        }
 
     async def _poll(self, call: Call) -> Any:
         credential = parsing.bearer(call.headers["Authorization"])
@@ -229,12 +250,37 @@ class ManagementAPI:
         return self._progress(await self._service.pairing.withdraw(call.params["id"], credential))
 
     async def _approve(self, call: Call) -> Any:
-        device = await self._service.pairing.approve(call.principal, call.params["id"])
+        given = call.body
+        device = await self._service.pairing.approve(
+            call.principal,
+            call.params["id"],
+            comparison_code=given.comparison_code,
+            credential_sha256=given.credential_sha256,
+            scopes=[scope.value for scope in given.scopes],
+        )
         return {"device": device.to_dict()}
 
     async def _reject(self, call: Call) -> Any:
         refused = await self._service.pairing.reject(call.principal, call.params["id"])
         return {"request": refused.to_dict()}
+
+    async def _local_state(self, call: Call) -> Any:
+        return self._service.pairing.local_state(call.principal)
+
+    async def _submit_local(self, call: Call) -> Any:
+        given = call.body
+        made = self._service.pairing.submit_local(
+            call.principal,
+            call.params["id"],
+            device_name=given.device_name,
+            scopes=[scope.value for scope in given.scopes],
+            credential_sha256=given.credential_sha256,
+        )
+        return made.to_dict()
+
+    async def _open_local(self, call: Call) -> Any:
+        window = await self._service.pairing.open_local(call.principal)
+        return {"window": window.to_dict()}
 
     """Devices"""
 
@@ -286,6 +332,9 @@ class ManagementAPI:
             "pairing.withdraw": self._withdraw,
             "pairing.approve": self._approve,
             "pairing.reject": self._reject,
+            "pairing.local_state": self._local_state,
+            "pairing.submit_local": self._submit_local,
+            "pairing.open_local": self._open_local,
             "devices.confirm_self": self._confirm_self,
             "devices.revoke_self": self._revoke_self,
             "devices.list": self._devices,
@@ -298,6 +347,8 @@ class ManagementAPI:
 
         async def serve(request: web.Request) -> web.StreamResponse:
             body = await parsing.body(request, endpoint.body) if endpoint.body else None
+            if endpoint.body is None and endpoint.method in MODIFYING:
+                await parsing.empty(request)
             query = parsing.query(request, endpoint.query) if endpoint.query else None
             call = Call(
                 principal=principal(request),
@@ -324,8 +375,11 @@ class ManagementAPI:
         )
 
     def application(self, channel: Channel) -> web.Application:
-        """The API on ``channel``: the local socket, or the network."""
-        middlewares: list[Middleware] = [errors, versioned(__version__, protocol())]
+        """The API on ``channel``: the local socket, the local entry (with the App's Web
+        export after the API's routes), or the network entry."""
+        middlewares: list[Middleware] = [errors, json_only, versioned(__version__, protocol())]
+        if channel == Channel.LOOPBACK:
+            middlewares.insert(1, local_entry)
         if channel == Channel.NETWORK and (origins := self._service.config.origins):
             middlewares.insert(0, cors(origins))
         app = web.Application(middlewares=middlewares, client_max_size=1024 * 1024)
@@ -335,4 +389,7 @@ class ManagementAPI:
             app.router.add_route(
                 endpoint.method, endpoint.path, guarded(handler, endpoint.action, devices)
             )
+        if channel == Channel.LOOPBACK:
+            pages = WebApp(app_root(self._service.config))
+            app.router.add_route("GET", "/{tail:.*}", pages.page)
         return app

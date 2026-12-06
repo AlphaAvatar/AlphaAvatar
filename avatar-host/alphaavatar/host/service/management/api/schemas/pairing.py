@@ -11,13 +11,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Pairing: one-time codes, the requests devices make with them, and their decisions."""
+"""Pairing: one-time codes and the local window, the requests devices make with them, and
+their decisions."""
 
 from __future__ import annotations
 
 from pydantic import Field
 
-from ...components.pairing.enums import PairingCodeState, PairingRequestState
+from ...components.devices.enums import FirstAuthorization
+from ...components.pairing.enums import PairingCodeState, PairingKind, PairingRequestState
 from ...security.enums import Scope
 from .base import Answer, Body
 from .devices import DeviceView
@@ -52,11 +54,28 @@ class IssuedCode(PairingCode):
     invitation_problem: str | None
 
 
+class LocalWindow(Answer):
+    """When a first device may ask without a code: the first authorization's (no end of its
+    own) or one the Host's own user reopened, for one request."""
+
+    generation: str
+    reopened: bool
+    opened_at: str
+    expires_at: str | None
+
+
 class PairingRequest(Answer):
+    """A request as those deciding it see it: the comparison code both sides show, and the
+    hash of the credential its device holds (``credential_sha256``), which an approval names
+    with its scopes; ``fingerprint`` is that credential's, as the device shows it."""
+
     id: str
+    kind: PairingKind
     generation: str
     device_name: str
     fingerprint: str
+    comparison_code: str
+    credential_sha256: str
     scopes: list[Scope]
     state: PairingRequestState
     created_at: str
@@ -76,19 +95,56 @@ class SubmitPairing(Body):
     credential_sha256: str = Field(min_length=64, max_length=64)
 
 
+class SubmitLocal(Body):
+    """A first device's request without a code, through this computer's local entry, under the
+    request ID it made, with the SHA-256 (hex) of the credential it made and keeps; ``manage``
+    and ``pair`` at most (none asks for ``manage``). The same again finds the same request."""
+
+    device_name: str = Field(min_length=1)
+    scopes: list[Scope] = []
+    credential_sha256: str = Field(min_length=64, max_length=64)
+
+
+class LocalState(Answer):
+    """Whether a first device may ask now through this computer's local entry, whether one
+    request waits already, and when the window ends (null: the first authorization's)."""
+
+    open: bool
+    waiting: bool
+    expires_at: str | None
+
+
+class OpenedLocal(Answer):
+    window: LocalWindow
+
+
 class PairingPoll(Answer):
-    """A request as its device sees it: its state and, approved, its device's ID; no secret."""
+    """A request as its device sees it: its state, the comparison code both sides show and,
+    approved, its device's ID; no secret."""
 
     id: str
     state: PairingRequestState
+    comparison_code: str
     device_id: str | None
 
 
 class PairingView(Answer):
-    """The current code's generation, if any, and the requests made with it."""
+    """The current code's generation, if any, the first authorization's state, the local
+    window, and the requests made with either."""
 
     code: PairingCode | None
     requests: list[PairingRequest]
+    first_authorization: FirstAuthorization
+    local_window: LocalWindow | None
+
+
+class ApprovePairing(Body):
+    """The request approved, as its approver saw it: its comparison code, its credential's
+    hash and its scopes, each compared with the request; any other is refused."""
+
+    comparison_code: str = Field(pattern=r"^[0-9]{6}$")
+    credential_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    scopes: list[Scope]
 
 
 class Approved(Answer):

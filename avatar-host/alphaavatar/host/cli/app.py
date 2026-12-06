@@ -35,7 +35,7 @@ def _host(args: argparse.Namespace) -> int:
         if args.command == "stop":
             return host.stop()
         if args.action == "start":
-            return host.serve(args.bind, args.port)
+            return host.serve(args.bind, args.port, args.local_port)
         if args.action == "status":
             return host.status(as_json=args.json)
         if args.action == "stop":
@@ -89,8 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve = host_actions.add_parser(
         "start", help="Run the Host management service in the foreground, no Avatar until asked"
     )
-    serve.add_argument("--bind", help="The network listener's address (default 127.0.0.1)")
-    serve.add_argument("--port", type=int, help="The network listener's port (default 8091)")
+    serve.add_argument(
+        "--local-port", type=int, help="The local entry's port on this computer (default 8091)"
+    )
+    serve.add_argument("--bind", help="The network entry's address (default: no network entry)")
+    serve.add_argument("--port", type=int, help="The network entry's port (default 8092)")
     host_status = host_actions.add_parser("status", help="Show the running Host and its Avatar")
     host_status.add_argument("--json", action="store_true", help="Print JSON for tools")
     host_actions.add_parser("stop", help="Stop the running Host and its Avatar")

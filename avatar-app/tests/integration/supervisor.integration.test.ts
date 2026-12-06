@@ -91,7 +91,7 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
   await pairing.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: name, persistence: "session" });
   await pairing.request();
   const listed = (await host.local("GET", "/api/pairing")).json as { requests: { id: string }[] };
-  expect((await host.local("POST", `/api/pairing/requests/${listed.requests.at(-1)!.id}/approve`)).status).toBe(200);
+  expect((await host.approve(listed.requests.at(-1)!.id)).status).toBe(200);
   for (let waited = 0; waited < 20_000 && pairing.snapshot().step !== "saved"; waited += 50) await delay(50);
   expect(pairing.snapshot().step).toBe("saved");
   await pairing.close();

@@ -150,7 +150,7 @@ function ConnectionPage({
               <Button key={route.address} label={`Remove ${route.address}`} disabled={busy} onPress={() => void run(() => onRemoveRoute(route.address), setRouteProblem)} />
             ))}
         </ButtonRow>
-        <Field label="Add a route" value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" note="An address of this same Host: it is checked against the saved identity before anything is sent." problem={routeProblem} />
+        <Field label="Add a route" value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note="An address of this same Host: it is checked against the saved identity before anything is sent." problem={routeProblem} />
         <ButtonRow>
           <Button label="Add route" disabled={busy || address.trim() === ""} onPress={() => void run(() => onAddRoute(address.trim()), setRouteProblem, () => setAddress(""))} />
         </ButtonRow>

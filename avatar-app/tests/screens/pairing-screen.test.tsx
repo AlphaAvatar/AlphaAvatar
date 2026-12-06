@@ -18,6 +18,7 @@ const INVITATION =
   `alphaavatar://pair?v=2&ik=${KEY}&code=ABCD-EFGH` +
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}&spki=${PIN}`;
 const TARGET: PairingTarget = {
+  kind: "invitation",
   address: "https://192.168.1.20:8091",
   routes: ["https://192.168.1.20:8091"],
   code: "ABCD-EFGH",
@@ -25,7 +26,7 @@ const TARGET: PairingTarget = {
   deviceName: "Phone",
   persistence: "session",
 };
-const REQUEST = { entryId: "e", requestId: "r", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+const REQUEST = { entryId: "e", requestId: "r", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
 
 function actions(): PairingActions & Record<string, jest.Mock> {
   return {
@@ -68,6 +69,7 @@ describe("the pairing screens", () => {
   it("check an invitation the App was opened with at once: the identity key and certificate key it names", async () => {
     const given = await show({ step: "idle" }, actions(), { invitation: INVITATION });
     expect(given.begin).toHaveBeenCalledWith({
+      kind: "invitation",
       address: "https://192.168.1.20:8091",
       routes: ["https://192.168.1.20:8091"],
       code: "ABCD-EFGH",
@@ -174,7 +176,7 @@ describe("the pairing screens", () => {
     expect(screen.getByText(/not a network path/)).toBeTruthy();
   });
 
-  it("wait with this device's fingerprint and the time left; stopping asks first, and stops here only", async () => {
+  it("wait with the request code the Host chose and the time left; stopping asks first, and stops here only", async () => {
     const given = await show({
       step: "waiting",
       interrupted: false,
@@ -182,13 +184,14 @@ describe("the pairing screens", () => {
       request: {
         entryId: "e",
         requestId: "r",
-        fingerprint: "B742-9A18-0000-0000",
+        kind: "invitation",
+        comparisonCode: "714206",
         expiresAt: Date.parse("2026-12-01T00:10:00Z"),
         scopes: ["manage"],
         deviceName: "Phone",
       },
     });
-    expect(screen.getByText("B742-9A18-0000-0000")).toBeTruthy();
+    expect(screen.getByText("714 206")).toBeTruthy();
     expect(screen.getByText("Expires in 03:48")).toBeTruthy();
 
     // Stopping asks first: stop here only (the request kept on the computer), or withdraw it there.
@@ -310,5 +313,54 @@ describe("the pairing screens", () => {
     await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { connection: other });
     expect(screen.getByText("Not read yet")).toBeTruthy();
     expect(screen.queryByText("Running")).toBeNull();
+  });
+
+  describe("on the Host's own computer", () => {
+    const HERE: PairingTarget = { kind: "local", address: "http://127.0.0.1:8091", routes: ["http://127.0.0.1:8091"], code: "", expected: null, deviceName: "AlphaAvatar in a browser", persistence: "session" };
+    const LOCAL = { ...REQUEST, kind: "local" as const, comparisonCode: "714206" };
+
+    it("asks to authorize this browser for the Host and its devices, nothing to compare by hand", async () => {
+      const given = await show({ step: "confirm", target: HERE, host: { hostId: HOST, fingerprint: "79CC-80D5-EC05-CD23", version: "0.7.0" }, transport: { state: "plain_loopback", key: null, listed: null }, scopes: ["manage", "pair"], compare: false });
+      expect(screen.getByText("Authorize this browser on this computer")).toBeTruthy();
+      expect(screen.getByText("Manage this Host and its devices")).toBeTruthy();
+      expect(screen.queryByText(/Compare the fingerprint/)).toBeNull();
+      await fireEvent.press(screen.getByLabelText("Open approval"));
+      expect(given.request).toHaveBeenCalled();
+    });
+
+    it("waits for the Host window with the request code the Host chose; checking reads the same request", async () => {
+      const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL });
+      expect(screen.getByText("Approve in the Host window")).toBeTruthy();
+      expect(screen.getByText("Comparison code")).toBeTruthy();
+      expect(screen.getByText("714 206")).toBeTruthy();
+      expect(screen.queryByText(/Saved request/)).toBeTruthy(); // The request ID only as a detail
+      await fireEvent.press(screen.getByLabelText("Continue checking"));
+      expect(given.resume).toHaveBeenCalledWith("e");
+      expect(given.begin).not.toHaveBeenCalled();
+    });
+
+    it("says the Host takes no first device now, a device managing it, and that nothing was sent", async () => {
+      await show({ step: "local_unavailable", reason: "closed", target: HERE });
+      expect(screen.getByText("This Host already has an owner")).toBeTruthy();
+      expect(screen.getByText(/Nothing was sent/)).toBeTruthy();
+    });
+
+    it("says another first-device request waits, and checks again by asking anew", async () => {
+      const given = await show({ step: "local_unavailable", reason: "waiting", target: HERE });
+      expect(screen.getByText("Another request waits on this computer")).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText("Check again"));
+      expect(given.begin).toHaveBeenCalledWith(HERE);
+    });
+
+    it("says a request whose credential the Host refused ended, as the first authorization closed", async () => {
+      await show({ step: "not_requested", reason: "closed", target: HERE, entryId: null });
+      expect(screen.getAllByText("This Host already has an owner")).toHaveLength(1);
+      expect(screen.getByText(/did not approve this browser/)).toBeTruthy();
+    });
+
+    it("says a request whose credential the Host refused ended, as another one waits", async () => {
+      await show({ step: "not_requested", reason: "busy", target: HERE, entryId: null });
+      expect(screen.getByText("Another request waits on this computer")).toBeTruthy();
+    });
   });
 });

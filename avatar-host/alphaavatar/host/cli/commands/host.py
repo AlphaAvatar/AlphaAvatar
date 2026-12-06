@@ -262,7 +262,7 @@ def stop() -> int:
 """Host commands"""
 
 
-def serve(bind: str | None, port: int | None) -> int:
+def serve(bind: str | None, port: int | None, local_port: int | None = None) -> int:
     """``alphaavatar host start``: the management service in the foreground, no Avatar yet."""
     import asyncio
 
@@ -277,7 +277,7 @@ def serve(bind: str | None, port: int | None) -> int:
     environ = dict(os.environ)  # Before the .env file and any credentials fill it.
     paths = _home()
     if (found := running_host(paths)) is not None:  # Said before any banner.
-        where = found.get("url") or found.get("socket")
+        where = found.get("url") or found.get("local") or found.get("socket")
         print(
             f"A Host already runs for this application home (pid {found['pid']}); it answers at {where}",
             file=sys.stderr,
@@ -288,7 +288,7 @@ def serve(bind: str | None, port: int | None) -> int:
     try:
         logs.activate()
         try:
-            config = management_config(paths, bind=bind, port=port)
+            config = management_config(paths, bind=bind, port=port, local_port=local_port)
             service = HostService(paths, config, environ=environ, logs=logs)
         except ManagementError as error:
             print(f"Cannot start the Host: {error.message}", file=sys.stderr)
@@ -341,8 +341,9 @@ def status(*, as_json: bool) -> int:
         "protocol": found["protocol"],
         "build": build.get("id") or "source checkout",
         "home": found["home"],
+        "this computer": found["management"]["local"] or "unavailable",
         "network": found["url"] or "unknown: set management.url",
-        "listening": found["management"]["listen"] or "no network listener",
+        "listening": found["management"]["listen"] or "no network entry",
         "fingerprint": found["fingerprint"],
         "avatar": avatar["state"] + (f"  ({run.get('avatar_id')})" if run.get("avatar_id") else ""),
     }
@@ -420,16 +421,47 @@ def _invitation(report: Report, link: str) -> None:
     report.wrapped(link, indent=2)
 
 
+def _comparison(code: str) -> str:
+    """A comparison code as both sides show it: ``123 456``."""
+    return f"{code[:3]} {code[3:]}"
+
+
+def _shown(report: Report, request: dict[str, Any]) -> None:
+    """A request as it is decided: who asks, how, the code to compare and what it asks for."""
+    how = "on this computer, without a code" if request["kind"] == "local" else "with the code"
+    report.row("device", f"{request['device_name']}  ({how})")
+    report.row("code", _comparison(request["comparison_code"]) + "  (compare with the device)")
+    report.row("scopes", ", ".join(request["scopes"]))
+
+
+def _decide(client: HostClient, request: dict[str, Any], approve: bool) -> tuple[int, Any]:
+    """Approve ``request`` as it was shown (its comparison code, credential hash and scopes,
+    which the Host compares), or reject it."""
+    if not approve:
+        return client.call("POST", f"/api/pairing/requests/{request['id']}/reject")
+    named = {key: request[key] for key in ("comparison_code", "credential_sha256", "scopes")}
+    return client.call("POST", f"/api/pairing/requests/{request['id']}/approve", named)
+
+
 def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> int:
     """``alphaavatar host pair``: a pairing code and its invitation, then each request decided
-    at the terminal; or one request decided by its ID."""
+    at the terminal; or one request decided by its ID, shown first."""
     report = Report()
     report.title("Host pair")
     if (client := _client(report)) is None:
         return NO_HOST
     if approve or reject:
-        path = f"/api/pairing/requests/{approve or reject}/{'approve' if approve else 'reject'}"
-        status, answer = client.call("POST", path)
+        _, pairing = client.call("GET", "/api/pairing")
+        wanted = approve or reject
+        found = [r for r in pairing.get("requests", []) if r["id"] == wanted]
+        if not found or found[0]["state"] != "pending":
+            state = found[0]["state"] if found else "unknown here"
+            report.status(ReportStatus.ERROR, f"No pending request {wanted}: it is {state}")
+            report.write()
+            return 1
+
+        _shown(report, found[0])
+        status, answer = _decide(client, found[0], approve=approve is not None)
         if status != 200:
             _refused(report, answer)
             return 1
@@ -495,14 +527,9 @@ def pair(*, approve: str | None, reject: str | None, url: str | None = None) -> 
 
                 seen.add(request["id"])
                 report.write()
-                report.row("device", request["device_name"])
-                report.row("fingerprint", request["fingerprint"] + "  (compare with the device)")
-                report.row("scopes", ", ".join(request["scopes"]))
+                _shown(report, request)
                 yes = report.ask("Approve this device? [y/N]: ").strip().lower().startswith("y")
-                decision = "approve" if yes else "reject"
-                status, answer = client.call(
-                    "POST", f"/api/pairing/requests/{request['id']}/{decision}"
-                )
+                status, answer = _decide(client, request, approve=yes)
                 if status != 200:
                     _refused(report, answer)
                     return 1

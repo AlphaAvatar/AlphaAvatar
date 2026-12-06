@@ -17,6 +17,7 @@ problems named by field, never with the values it held."""
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
@@ -50,6 +51,17 @@ async def body[Model: BaseModel](request: web.Request, model: type[Model]) -> Mo
         return model.model_validate_json(data or b"{}")
     except ValidationError as error:
         raise _invalid(error, "body") from None
+
+
+async def empty(request: web.Request) -> None:
+    """The body of a change of no fields: ``{}``, as every change is JSON."""
+    data = await request.read() if request.can_read_body else b""
+    try:
+        found = json.loads(data)
+    except ValueError:
+        found = None
+    if found != {}:
+        raise ManagementError("invalid_request", "This change takes no fields: send {}")
 
 
 def query[Model: BaseModel](request: web.Request, model: type[Model]) -> Model:

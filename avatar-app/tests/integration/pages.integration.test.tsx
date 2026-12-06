@@ -147,7 +147,7 @@ async function requests(host: RunningHost): Promise<{ id: string; state: string 
 
 async function approveLast(host: RunningHost): Promise<void> {
   const pending = await requests(host);
-  expect((await host.local("POST", `/api/pairing/requests/${pending.at(-1)!.id}/approve`)).status).toBe(200);
+  expect((await host.approve(pending.at(-1)!.id)).status).toBe(200);
 }
 
 /** Wait for the Host's Avatar to end the run asked for (here, always by failing). */

@@ -124,7 +124,19 @@ async def test_an_earlier_home_starts_as_the_same_host_its_devices_still_paired(
         assert service.host_id == before["host_id"]  # The same identity
         assert service.devices.authorize(CREDENTIAL) is not None  # The same paired device
         for name, kept in before["files"].items():
-            assert (paths.host.settings_dir / name).read_bytes() == kept
+            moved = (paths.host.settings_dir / name).read_bytes()
+            if name == "management.json":
+                # Read in its new format (3), the same devices kept: one holding manage only,
+                # so the first authorization was found open.
+                read = json.loads(moved)
+                stored = [
+                    {key: value for key, value in device.items() if key != "last_seen_at"}
+                    for device in json.loads(kept)["devices"]
+                ]  # This run's, never kept
+                assert read["devices"] == stored
+                assert (read["version"], read["first_authorization"]) == (3, "open")
+            else:
+                assert moved == kept
             assert not (paths.settings_dir / name).exists()
         sequence = json.loads((paths.host.settings_dir / "identity.json").read_text())["sequence"]
         assert sequence >= before["sequence"]  # Never back: a device saw it
@@ -292,7 +304,9 @@ def test_a_file_in_both_places_that_differs_stops_it_and_nothing_is_overwritten(
 
 async def test_an_identity_still_to_move_is_never_made_anew(paths):
     earlier_home(paths)
-    service = HostService(paths, ManagementConfig(port=0), environ={})
+    service = HostService(
+        paths, ManagementConfig(local_port=0, bind="127.0.0.1", port=0), environ={}
+    )
     with pytest.raises(ManagementError) as refused:
         await service.prepare()  # Not started: nothing moved yet.
     assert refused.value.code == "invalid_settings"

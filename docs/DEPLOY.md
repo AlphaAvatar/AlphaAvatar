@@ -179,7 +179,8 @@ anything fails, the current version, command, configuration and data stay as the
 nothing is removed that the installer cannot tell it made. A second setup keeps what the
 current environment holds, so earlier bundles keep working, even one that finished while
 this setup waited for confirmation.
-`packaging/linux/build.sh` builds the same files from a checkout.
+`packaging/linux/build.sh --app avatar-app/dist` builds the same files from a checkout, after
+`pnpm build:web` in `avatar-app` made the App's Web export the package carries.
 
 To upgrade, stop the service and run [`alphaavatar upgrade`](cli/upgrade.md), `--check` first
 to see the current build and the target's; `--file <package>` takes a CI build. It prepares

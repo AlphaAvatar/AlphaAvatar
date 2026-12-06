@@ -16,17 +16,27 @@
 configuration, which may be missing or invalid.
 
     management:
-      bind: 127.0.0.1      # The network listener's address; off loopback, always over TLS
-      port: 8091           # 0: a free port
-      url: https://host.example:8091  # Where clients reach it, when not its listening address
+      local_port: 8091     # The local entry: http://127.0.0.1:<local_port>, this computer's browser
+      app: /path/to/app    # The Web App export the local entry serves; unset: the package's
+      bind: 0.0.0.0        # The network entry's address; unset: none. Off loopback, always TLS
+      port: 8092           # The network entry's port; 0: a free port
+      url: https://host.example:8092  # Where clients reach it, when not its listening address
       tls:                 # PEM files, for clients that reach the Host over a network
         certificate: /path/to/host.crt
         key: /path/to/host.key
       proxy_certificate: /path/to/fullchain.pem  # Advanced, off by default: a trusted TLS proxy
-      origins: []          # Web App origins a browser may call the API from
+      origins: []          # Web App origins a browser may call the network entry from
 
-Off loopback without ``tls``, the Host serves a certificate of its own (``security/tls.py``), which
-devices trust by its public key. The Host's identity signs the keys of the certificates its
+The local entry is one origin, ``http://127.0.0.1:<local_port>``, whatever the network entry is
+or becomes: what a browser of this computer keeps there (its device's credential, under that
+origin) stays its own when the network entry is turned on, moved or off. Changing
+``local_port`` is changing that origin: what was kept under the old one is no longer reached
+there, and that browser pairs again (its old device stays authorized until revoked). Local-only
+actions (a first device's request) are the local entry's, never the network entry's, even when
+that one listens on loopback behind a proxy.
+
+Off loopback without ``tls``, the network entry serves a certificate of the Host's own
+(``security/tls.py``), which devices trust by its public key. The Host's identity signs the keys of the certificates its
 clients see as its own: the one its listener serves and, only when ``proxy_certificate`` names
 one, a TLS proxy's, read each time it signs (a renewed certificate is followed). That brings the
 proxy into what devices trust: it decrypts the management traffic passing through it, and the
@@ -40,7 +50,7 @@ from __future__ import annotations
 import ipaddress
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .errors import ManagementError
 
@@ -58,8 +68,12 @@ class TLSConfig(BaseModel):
 class ManagementConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    bind: str = "127.0.0.1"
-    port: int = Field(default=8091, strict=True, ge=0, le=65535)
+    # The local entry: this computer's browser and a first device's request; 0: a free port.
+    local_port: int = Field(default=8091, strict=True, ge=0, le=65535)
+    app: str | None = Field(default=None, min_length=1)
+    # The network entry: none until ``bind`` names an address.
+    bind: str | None = Field(default=None, min_length=1)
+    port: int = Field(default=8092, strict=True, ge=0, le=65535)
     # The URL clients use, as pairing shows it: a TLS proxy's, or this machine's name. Unset,
     # it is the listening address, unless that is every address (0.0.0.0, ::): then unknown.
     url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(/\S*)?$")
@@ -71,15 +85,35 @@ class ManagementConfig(BaseModel):
     proxy_certificate: str | None = Field(default=None, min_length=1)
     origins: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _apart(self) -> ManagementConfig:
+        """The network entry never takes the local entry's address: on loopback, or every
+        address, with the same port."""
+        app = self.app
+        if app is not None and not app.startswith("/"):
+            raise ValueError("app is an absolute path")
+        shared = self.bind is not None and (self.loopback or self.every_address)
+        if shared and self.port != 0 and self.port == self.local_port:
+            raise ValueError("port is the network entry's, apart from local_port")
+        return self
+
+    @property
+    def network(self) -> bool:
+        """Whether there is a network entry."""
+        return self.bind is not None
+
     @property
     def every_address(self) -> bool:
-        """Whether it listens on every address, which no client can connect to as such."""
-        return self.bind in ("0.0.0.0", "::", "")
+        """Whether the network entry listens on every address, which no client can connect to
+        as such."""
+        return self.bind in ("0.0.0.0", "::")
 
     @property
     def loopback(self) -> bool:
         if self.bind == "localhost":
             return True
+        if self.bind is None:
+            return False
 
         try:
             return ipaddress.ip_address(self.bind).is_loopback
@@ -88,10 +122,10 @@ class ManagementConfig(BaseModel):
 
     @property
     def own_tls(self) -> bool:
-        """Whether the Host serves a certificate of its own: off loopback, none configured.
-        Device and provider credentials cross that network, never in the clear; a TLS proxy in
-        front keeps the bind on loopback."""
-        return not self.loopback and self.tls is None
+        """Whether the network entry serves a certificate of the Host's own: off loopback, none
+        configured. Device and provider credentials cross that network, never in the clear; a
+        TLS proxy in front keeps the bind on loopback."""
+        return self.network and not self.loopback and self.tls is None
 
 
 def management_config(paths: ApplicationPaths, **changes: Any) -> ManagementConfig:

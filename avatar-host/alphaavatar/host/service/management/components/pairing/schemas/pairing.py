@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ....timestamps import stamp
-from ..enums import PairingCodeState, PairingRequestState
+from ..enums import PairingCodeState, PairingKind, PairingRequestState
 
 if TYPE_CHECKING:
     from ....security.enums import Scope
@@ -46,17 +46,45 @@ class PairingCode:
 
 
 @dataclass(slots=True)
+class LocalWindow:
+    """When a first device may ask without a code, through this computer's local entry: the
+    first authorization's, open until a device is granted ``pair`` (no end of its own); or one
+    the Host's own user reopened after it closed, for one request, until ``expires_at``. One
+    request of it waits at a time."""
+
+    generation: str
+    opened_at: float
+    expires_at: float | None
+    reopened: bool
+    requests: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "generation": self.generation,
+            "reopened": self.reopened,
+            "opened_at": stamp(self.opened_at),
+            "expires_at": stamp(self.expires_at),
+        }
+
+
+@dataclass(slots=True)
 class PairingRequest:
-    """A device's request to pair with a code's generation, under the ID the device made, and
-    its decision. What it was made with (its code's hash, name, scopes and the hash of the
-    credential the device holds) is what a repeat of it must bring again."""
+    """A device's request to pair, with a code's generation or a local window's, under the ID
+    the device made, and its decision. What it was made with (how, its code's hash (none for a
+    local request), name, scopes and the hash of the credential the device holds) is what a
+    repeat of it must bring again. ``comparison_code`` is the Host's: six digits chosen at
+    random as the request is made, none the same as another undecided request's, which both
+    sides show to compare; it is no secret, and stands for none of the request's ID, credential
+    or scopes, which an approval names in full."""
 
     id: str
+    kind: PairingKind
     generation: str
     code_sha256: str = field(repr=False)
     device_name: str
     credential_sha256: str = field(repr=False)
     fingerprint: str
+    comparison_code: str
     scopes: tuple[Scope, ...]
     created_at: float
     expires_at: float  # Undecided by then, it lapses
@@ -65,11 +93,17 @@ class PairingRequest:
     device_id: str | None = None
 
     def same(
-        self, code_sha256: str, device_name: str, scopes: tuple[Scope, ...], credential_sha256: str
+        self,
+        kind: PairingKind,
+        code_sha256: str,
+        device_name: str,
+        scopes: tuple[Scope, ...],
+        credential_sha256: str,
     ) -> bool:
         """Whether a repeat brings what this request was made with."""
         return (
-            self.code_sha256 == code_sha256
+            self.kind == kind
+            and self.code_sha256 == code_sha256
             and self.device_name == device_name
             and self.scopes == scopes
             and hmac.compare_digest(self.credential_sha256, credential_sha256)
@@ -78,9 +112,12 @@ class PairingRequest:
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "kind": self.kind.value,
             "generation": self.generation,
             "device_name": self.device_name,
             "fingerprint": self.fingerprint,
+            "comparison_code": self.comparison_code,
+            "credential_sha256": self.credential_sha256,
             "scopes": [scope.value for scope in self.scopes],
             "state": self.state.value,
             "created_at": stamp(self.created_at),

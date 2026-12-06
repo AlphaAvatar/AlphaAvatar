@@ -75,7 +75,7 @@ def host(paths, *, bound=False, load=None, origins=(), runtimes=None) -> HostSer
     pending = list(runtimes) if runtimes is not None else None
     return HostService(
         paths,
-        ManagementConfig(port=0, origins=list(origins)),
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0, origins=list(origins)),
         environ={},
         bound=bound,
         load=load or (lambda target, overrides: configured(paths, target or "demo")),
@@ -92,6 +92,8 @@ async def serving(service: HostService, owned: set) -> AsyncIterator[asyncio.Tas
     if service.listen is not None:
         owned.add(service.socket_path)
         owned.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
+    if service.local is not None:
+        owned.add(("127.0.0.1", int(service.local.rsplit(":", 1)[1])))
     try:
         yield running
     finally:
@@ -100,7 +102,7 @@ async def serving(service: HostService, owned: set) -> AsyncIterator[asyncio.Tas
 
 
 class Channels:
-    """The Host's local socket and its network listener, as clients reach them."""
+    """The Host's local socket, its local entry and its network entry, as clients reach them."""
 
     def __init__(self, service: HostService) -> None:
         self.service = service
@@ -111,13 +113,32 @@ class Channels:
 
     async def call(self, channel: str, method: str, path: str, *, body=None, headers=None):
         """One request, carrying this Host's version and protocol unless ``headers`` says
-        otherwise (a header given as None is left out)."""
-        session = self.local if channel == "local" else self.network
-        base = "http://localhost" if channel == "local" else self.service.listen
-        sent = {VERSION_HEADER: __version__, PROTOCOL_HEADER: protocol(), **(headers or {})}
-        sent = {name: value for name, value in sent.items() if value is not None}
+        otherwise (a header given as None is left out); a change with no body sends {}, as
+        every client does. On the local entry (``loopback``), as its own page sends it."""
+        if channel == "local":
+            session, base = self.local, "http://localhost"
+        else:
+            session = self.network
+            base = self.service.local if channel == "loopback" else self.service.listen
+        sent = {VERSION_HEADER: __version__, PROTOCOL_HEADER: protocol()}
+        if channel == "loopback" and method != "GET":
+            sent["Origin"] = self.service.local
+        sent = {
+            name: value for name, value in {**sent, **(headers or {})}.items() if value is not None
+        }
+        if body is None and method != "GET":
+            body = {}
         async with session.request(method, base + path, json=body, headers=sent) as response:
             return response.status, await response.json()
+
+    async def approve(self, request_id: str, channel: str = "local", headers=None):
+        """Approve a request as its approver saw it: its comparison code, credential hash and
+        scopes, read first."""
+        _, pairing = await self.call("local", "GET", "/api/pairing")
+        shown = next(r for r in pairing["requests"] if r["id"] == request_id)
+        named = {key: shown[key] for key in ("comparison_code", "credential_sha256", "scopes")}
+        path = f"/api/pairing/requests/{request_id}/approve"
+        return await self.call(channel, "POST", path, body=named, headers=headers)
 
     async def settle(self, operation: dict) -> dict:
         while operation["state"] not in ("succeeded", "failed", "canceled"):
@@ -148,6 +169,7 @@ async def test_with_no_configuration_the_host_answers_its_user_and_shows_strange
     document = verified(channels.service, signed["document"], signed["signature"])
     assert status == 200 and document["version"] == __version__ and "home" not in document
     assert document["host_id"] == channels.service.host_id
+    # Its network entry only: the local entry is no route another client may use.
     assert document["routes"] == [channels.service.listen] and document["tls_spki"] == []
     assert (await channels.call("network", "GET", "/api/configs"))[0] == 401
     status, listed = await channels.call("local", "GET", "/api/configs")
@@ -205,7 +227,7 @@ async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
     from alphaavatar.host.service.management.access import invitation
 
     monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
-    service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
+    service = HostService(paths, ManagementConfig(local_port=0, bind="0.0.0.0", port=0), environ={})
     async with serving(service, owned_addresses):
         owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
         code, made = await service.pairing.new_code(OWNER)
@@ -227,7 +249,7 @@ async def test_an_invitation_lists_every_route_of_the_host_the_one_asked_for_fir
     from alphaavatar.host.service.management.access import invitation
 
     monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
-    config = ManagementConfig(bind="0.0.0.0", port=0, url="https://host.example:8443")
+    config = ManagementConfig(local_port=0, bind="0.0.0.0", port=0, url="https://host.example:8443")
     service = HostService(paths, config, environ={})
     async with serving(service, owned_addresses):
         owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
@@ -265,7 +287,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
         return "2001:db8::5" if family == socket.AF_INET6 else "192.168.1.20"
 
     monkeypatch.setattr(invitation, "lan_address", lan)
-    service = HostService(paths, ManagementConfig(bind="::", port=0), environ={})
+    service = HostService(paths, ManagementConfig(local_port=0, bind="::", port=0), environ={})
     async with serving(service, owned_addresses):
         port = service.listen.rsplit(":", 1)[1]
         code, made = await service.pairing.new_code(OWNER)
@@ -285,14 +307,15 @@ async def test_a_paired_device_holds_its_scopes_and_loses_them_when_revoked(chan
     path = f"/api/pairing/requests/{REQUEST}"
     status, request = await channels.call("network", "PUT", path, body=submitted(code["code"]))
     assert status == 200 and request["state"] == "pending" and request["id"] == REQUEST
-    assert (await channels.call("network", "POST", f"{path}/approve"))[0] == 401
-    assert (await channels.call("local", "POST", f"{path}/approve"))[0] == 200
+    assert (await channels.approve(REQUEST, "network"))[0] == 401
+    assert (await channels.approve(REQUEST))[0] == 200
 
     # Nothing secret is handed over: the device holds its credential from the start.
     status, polled = await channels.call("network", "GET", path, headers=bearer())
     assert status == 200 and polled == {
         "id": REQUEST,
         "state": "approved",
+        "comparison_code": request["comparison_code"],
         "device_id": polled["device_id"],
     }
     assert (await channels.call("network", "GET", "/api/configs", headers=bearer()))[0] == 200
@@ -322,7 +345,7 @@ async def test_a_request_is_withdrawn_by_its_device_until_approved_then_it_revok
     assert (await channels.call("network", "DELETE", path, headers=bearer(other)))[0] == 404
     status, withdrawn = await channels.call("network", "DELETE", path, headers=bearer())
     assert status == 200 and withdrawn["state"] == "withdrawn"
-    assert (await channels.call("local", "POST", f"{path}/approve"))[0] == 409
+    assert (await channels.approve(REQUEST))[0] == 409
 
     # Approved first: withdrawal is refused, and the device revokes itself instead.
     _, code = await channels.call("local", "POST", "/api/pairing/codes")
@@ -330,7 +353,7 @@ async def test_a_request_is_withdrawn_by_its_device_until_approved_then_it_revok
     await channels.call(
         "network", "PUT", f"/api/pairing/requests/{second}", body=submitted(code["code"], other)
     )
-    await channels.call("local", "POST", f"/api/pairing/requests/{second}/approve")
+    await channels.approve(second)
     status, refused = await channels.call(
         "network", "DELETE", f"/api/pairing/requests/{second}", headers=bearer(other)
     )
@@ -367,7 +390,7 @@ async def test_a_device_approved_before_a_restart_confirms_with_its_credential(
             _, code = await reached.call("local", "POST", "/api/pairing/codes")
             path = f"/api/pairing/requests/{REQUEST}"
             await reached.call("network", "PUT", path, body=submitted(code["code"]))
-            await reached.call("local", "POST", f"{path}/approve")
+            await reached.approve(REQUEST)
         finally:
             await reached.close()
 
@@ -384,6 +407,22 @@ async def test_a_device_approved_before_a_restart_confirms_with_its_credential(
             assert status == 200 and confirmed["device"]["confirmed_at"] is not None
         finally:
             await reached.close()
+
+
+async def test_the_local_entry_s_origin_is_signed_through_the_local_entry_alone(channels):
+    nonce = "synthetic-nonce-0123456789abcdef"
+    local = channels.service.local
+    body = {"nonce": nonce, "origin": local}
+    # Its own page's challenge, on the local entry: its origin signed.
+    status, answer = await channels.call("loopback", "POST", "/api/host/challenge", body=body)
+    assert status == 200
+    assert verified(channels.service, answer["challenge"], answer["signature"])["origin"] == local
+    # The same origin claimed on the network entry, or the network entry's on the local one: not.
+    status, answer = await channels.call("network", "POST", "/api/host/challenge", body=body)
+    assert verified(channels.service, answer["challenge"], answer["signature"])["origin"] is None
+    other = {"nonce": nonce, "origin": channels.service.listen}
+    status, answer = await channels.call("loopback", "POST", "/api/host/challenge", body=other)
+    assert verified(channels.service, answer["challenge"], answer["signature"])["origin"] is None
 
 
 async def test_a_challenge_is_signed_with_the_nonce_and_the_origin_reached(channels):
@@ -512,7 +551,7 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
 
     monkeypatch.setattr(invitation, "lan_address", lambda family=None: "192.0.2.10")
 
-    service = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0), environ={})
+    service = HostService(paths, ManagementConfig(local_port=0, bind="0.0.0.0", port=0), environ={})
     async with serving(service, owned_addresses):
         assert service.listen.startswith("https://0.0.0.0:")
         port = int(service.listen.rsplit(":", 1)[1])
@@ -543,7 +582,7 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
         ):
             challenge, signature = await asyncio.to_thread(
                 lambda claimed=claimed, network=network: service.challenge(
-                    "n" * 22, None, claimed, network=network
+                    "n" * 22, None, claimed, network=network, here=False
                 )
             )
             assert verified(service, challenge, signature)["tls_spki"] == signed_key
@@ -557,7 +596,11 @@ async def test_behind_a_tls_proxy_it_signs_the_proxy_s_key_as_read_from_its_cert
 
     proxy = tls.own_certificate(tmp_path / "proxy")  # A certificate a TLS proxy serves
     service = HostService(
-        paths, ManagementConfig(proxy_certificate=str(proxy.certificate)), environ={}
+        paths,
+        ManagementConfig(
+            local_port=0, bind="127.0.0.1", port=0, proxy_certificate=str(proxy.certificate)
+        ),
+        environ={},
     )
     await service.prepare()
 
@@ -565,7 +608,9 @@ async def test_behind_a_tls_proxy_it_signs_the_proxy_s_key_as_read_from_its_cert
     assert verified(service, document, signature)["tls_spki"] == [proxy.spki]
     for claimed, signed_key in ((proxy.spki, proxy.spki), ("r" * 43, None)):
         challenge, signature = await asyncio.to_thread(
-            lambda claimed=claimed: service.challenge("n" * 22, None, claimed, network=True)
+            lambda claimed=claimed: service.challenge(
+                "n" * 22, None, claimed, network=True, here=False
+            )
         )
         assert verified(service, challenge, signature)["tls_spki"] == signed_key
 
@@ -642,7 +687,9 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
     import subprocess
 
     named = HostService(
-        paths, ManagementConfig(port=0, url="https://host.example:8443"), environ={}
+        paths,
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0, url="https://host.example:8443"),
+        environ={},
     )
     async with serving(named, owned_addresses):
         assert named.identity()["url"] == "https://host.example:8443"
@@ -672,7 +719,9 @@ async def test_clients_are_told_the_url_that_reaches_the_host_not_where_it_liste
     if made.returncode != 0:
         pytest.skip("openssl cannot make a test certificate here")
     tls = {"certificate": str(certificate), "key": str(key)}
-    every = HostService(paths, ManagementConfig(bind="0.0.0.0", port=0, tls=tls), environ={})
+    every = HostService(
+        paths, ManagementConfig(local_port=0, bind="0.0.0.0", port=0, tls=tls), environ={}
+    )
     running = asyncio.create_task(every.run())
     try:
         while every.listen is None and not running.done():

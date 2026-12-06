@@ -11,6 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .pairing import PairingCode, PairingRequest
+from .pairing import LocalWindow, PairingCode, PairingRequest
 
-__all__ = ["PairingCode", "PairingRequest"]
+__all__ = ["LocalWindow", "PairingCode", "PairingRequest"]

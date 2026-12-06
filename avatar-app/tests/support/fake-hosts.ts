@@ -124,6 +124,10 @@ export interface FakeCertificate {
 /** A pairing request as the Host keeps it. */
 export interface FakeRequest {
   state: "pending" | "approved" | "rejected" | "expired" | "invalidated" | "withdrawn" | "completed";
+  /** With an invitation's code, or a first device's on the Host's own computer, without one. */
+  readonly kind: "invitation" | "local";
+  /** The comparison code the Host chose for it. */
+  readonly comparison: string;
   readonly code: string;
   readonly credentialSha256: string;
   readonly scopes: string[];
@@ -151,6 +155,10 @@ export class FakeHost {
   /** The active pairing code, if any; and the requests made, by ID. */
   code: string | null = null;
   readonly requests = new Map<string, FakeRequest>();
+  /** Whether a first device may ask without a code (until one is granted `pair`; kept across a
+   * restart, as the Host stores it with the devices). */
+  firstOpen = true;
+  #comparisons = 0;
   /** The devices it authorizes, by their credential's SHA-256 (hex). */
   readonly devices = new Map<string, FakeDevice>();
   #devices = 0;
@@ -211,6 +219,12 @@ export class FakeHost {
     this.devices.set(request.credentialSha256, device);
     Object.assign(request, { state: "approved", deviceId: device.id });
     this.code = null;
+    if (request.scopes.includes("pair") && this.firstOpen) {
+      this.firstOpen = false;
+      for (const other of this.requests.values()) {
+        if (other.kind === "local" && other.state === "pending") other.state = "invalidated";
+      }
+    }
   }
 
   decide(id: string, state: "rejected" | "expired" | "invalidated"): void {
@@ -238,8 +252,11 @@ export class FakeHost {
     return {
       id,
       generation: "g1",
+      kind: request.kind,
       device_name: request.deviceName,
       fingerprint: (hex.match(/.{4}/g) ?? []).join("-"),
+      comparison_code: request.comparison,
+      credential_sha256: request.credentialSha256,
       scopes: request.scopes,
       state: request.state,
       created_at: "2026-12-01T00:00:00Z",
@@ -273,7 +290,54 @@ export class FakeHost {
     if (body.code !== this.code) return { status: 403, error: "pairing_refused", body: null };
     const request: FakeRequest = {
       state: "pending",
+      kind: "invitation",
+      comparison: this.#comparison(),
       code: body.code,
+      credentialSha256: body.credential_sha256 ?? "",
+      scopes,
+      deviceName: body.device_name ?? "",
+      deviceId: null,
+      expiresAt: now + 10 * 60_000,
+    };
+    this.requests.set(id, request);
+    return { status: 200, error: null, body: this.#view(id, request) };
+  }
+
+  #comparison(): string {
+    this.#comparisons += 1;
+    return String(100_000 + this.#comparisons);
+  }
+
+  /** What a visitor of its local entry may know: whether a first device may ask now. */
+  localState(now: number) {
+    this.#lapse(now);
+    const waiting = [...this.requests.values()].some((request) => request.kind === "local" && request.state === "pending");
+    return { open: this.firstOpen && !waiting, waiting, expires_at: null };
+  }
+
+  /** A first device's request, without a code: the same again finds it, closed or not. */
+  submitLocal(id: string, body: { device_name?: string; scopes?: string[]; credential_sha256?: string }, now: number) {
+    this.#lapse(now);
+    const existing = this.requests.get(id);
+    const scopes = [...(body.scopes ?? ["manage"])].sort();
+    if (existing !== undefined) {
+      const same =
+        existing.kind === "local" &&
+        existing.deviceName === body.device_name &&
+        existing.credentialSha256 === body.credential_sha256 &&
+        JSON.stringify(existing.scopes) === JSON.stringify(scopes);
+      if (!same) return { status: 409, error: "request_conflict", body: null };
+      return { status: 200, error: null, body: this.#view(id, existing) };
+    }
+    if (!this.firstOpen) return { status: 409, error: "bootstrap_closed", body: null };
+    if ([...this.requests.values()].some((request) => request.kind === "local" && request.state === "pending")) {
+      return { status: 409, error: "local_request_pending", body: null };
+    }
+    const request: FakeRequest = {
+      state: "pending",
+      kind: "local",
+      comparison: this.#comparison(),
+      code: "",
       credentialSha256: body.credential_sha256 ?? "",
       scopes,
       deviceName: body.device_name ?? "",
@@ -299,7 +363,7 @@ export class FakeHost {
       return { status: 409, error: "already_approved", body: null };
     }
     if (request.state === "pending") request.state = "withdrawn";
-    return { status: 200, error: null, body: { id, state: request.state, device_id: request.deviceId } };
+    return { status: 200, error: null, body: { id, state: request.state, comparison_code: request.comparison, device_id: request.deviceId } };
   }
 
   hello() {
@@ -365,7 +429,7 @@ export class FakeHost {
       bound: true,
       build: null,
       protocol: this.protocol,
-      management: { listen: origin, bind: "127.0.0.1", port: 8091, origins: [] },
+      management: { local: "http://127.0.0.1:8091", listen: origin, bind: "127.0.0.1", port: 8092, origins: [] },
       avatar: this.avatar,
       operations: [],
     };
@@ -516,8 +580,18 @@ export class FakeNetwork implements OwnedTransport {
         return { ...envelope(426, "version_mismatch", details), tls, spki };
       }
     }
+    // Every change is JSON, as the Host takes it (one of no fields `{}`).
+    if (request.method !== "GET" && (request.headers["Content-Type"] !== "application/json" || request.body === undefined)) {
+      return refused(415, "invalid_media_type");
+    }
     const now = this.clock.now();
     if (path === "/api/host/identity") return ok(host.document(origin, now));
+    if (path === "/api/pairing/local" && request.method === "GET") return ok(host.localState(now));
+    const local = /^\/api\/pairing\/local\/([^/]+)$/.exec(path);
+    if (local !== null && request.method === "PUT") {
+      const made = host.submitLocal(local[1]!, JSON.parse(request.body ?? "{}"), now);
+      return made.error !== null ? refused(made.status, made.error) : ok(made.body);
+    }
     if (path === "/api/host/challenge") {
       const body = JSON.parse(request.body ?? "{}") as { nonce?: string; origin?: string | null; tls_spki?: string | null };
       return ok(host.challenge(origin, body.nonce ?? "", body.origin ?? null, body.tls_spki ?? null, now));
@@ -531,7 +605,7 @@ export class FakeNetwork implements OwnedTransport {
       }
       if (request.method === "GET") {
         const owned = host.owned(id, credential, now);
-        return owned === null ? refused(404, "not_found") : ok({ id, state: owned.state, device_id: owned.deviceId });
+        return owned === null ? refused(404, "not_found") : ok({ id, state: owned.state, comparison_code: owned.comparison, device_id: owned.deviceId });
       }
       if (request.method === "DELETE") {
         const withdrawn = host.withdraw(id, credential, now);
@@ -776,6 +850,7 @@ export async function savePaired(
     {
       requestId,
       credential: new DeviceCredential(credential),
+      kind: "invitation",
       code: "SYNTHETIC",
       deviceName: "Synthetic phone",
       scopes,

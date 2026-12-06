@@ -47,6 +47,7 @@ from ..security.access import POLICY
 from ..security.enums import Action, Requirement, Scope
 from .schemas import (
     Approved,
+    ApprovePairing,
     AvatarView,
     Challenge,
     ChallengeRequest,
@@ -66,7 +67,9 @@ from .schemas import (
     HostDocument,
     HostStatus,
     IssuedCode,
+    LocalState,
     NewCode,
+    OpenedLocal,
     OperationAnswer,
     OperationList,
     OperationsQuery,
@@ -82,6 +85,7 @@ from .schemas import (
     SignedDocument,
     StopAvatar,
     Stopping,
+    SubmitLocal,
     SubmitPairing,
     UpdateCredentials,
     VersionMismatch,
@@ -94,7 +98,9 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
 # Increment when behavior changes in a way the structure does not show.
-SEMANTIC_REVISION = 1
+# 2: every modifying request is JSON (an operation of no fields sends {}); the local entry
+#    checks where a request comes from (``api/middleware.py``).
+SEMANTIC_REVISION = 2
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -107,6 +113,7 @@ ERRORS: dict[str, int] = {
     "version_required": 400,
     "unauthorized": 401,
     "forbidden": 403,
+    "origin_refused": 403,
     "pairing_refused": 403,
     "not_found": 404,
     "exists": 409,
@@ -120,7 +127,12 @@ ERRORS: dict[str, int] = {
     "operation_ended": 409,
     "not_cancellable": 409,
     "pairing_decided": 409,
+    "pairing_mismatch": 409,
     "pairing_unavailable": 409,
+    "bootstrap_closed": 409,
+    "local_request_pending": 409,
+    "invalid_media_type": 415,
+    "misdirected": 421,
     "invalid_config_text": 422,
     "config_not_yaml": 422,
     "invalid_credentials": 422,
@@ -363,7 +375,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/pairing/requests/{id}/approve",
         Action.PAIRING_DECIDE,
         Approved,
-        errors=("not_found", "pairing_decided"),
+        body=ApprovePairing,
+        errors=("not_found", "pairing_decided", "pairing_mismatch"),
     ),
     Endpoint(
         "pairing.reject",
@@ -372,6 +385,27 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.PAIRING_DECIDE,
         Rejected,
         errors=("not_found", "pairing_decided"),
+    ),
+    # A first device's request without a code, through this computer's local entry.
+    Endpoint(
+        "pairing.local_state", "GET", "/api/pairing/local", Action.PAIRING_LOCAL_STATE, LocalState
+    ),
+    Endpoint(
+        "pairing.submit_local",
+        "PUT",
+        "/api/pairing/local/{id}",
+        Action.PAIRING_LOCAL_SUBMIT,
+        PairingRequest,
+        body=SubmitLocal,
+        errors=("bootstrap_closed", "local_request_pending", "request_conflict"),
+        idempotency={"key": "request_id", "compares_body": True, "survives_restart": False},
+    ),
+    Endpoint(
+        "pairing.open_local",
+        "POST",
+        "/api/pairing/local/open",
+        Action.PAIRING_LOCAL_OPEN,
+        OpenedLocal,
     ),
     # Devices: a device's own before any device by ID, which "self" is not.
     Endpoint(
@@ -432,12 +466,18 @@ def _access(action: Action) -> dict[str, Any]:
         return {"requires": "owner"}
     if needs == Requirement.DEVICE:
         return {"requires": "device"}
+    if needs == Requirement.VISITOR:
+        return {"requires": "visitor"}
     return {"requires": "scope", "scope": Scope(needs).value}
 
 
 def _errors(endpoint: Endpoint) -> list[str]:
     """Its refusals: its own, and those every endpoint like it can give."""
-    found = {*endpoint.errors, "internal"}
+    # The local entry answers its own Host name only; there, a modifying request comes from its
+    # own origin. Everywhere, a modifying request is JSON (``api/middleware.py``).
+    found = {*endpoint.errors, "internal", "misdirected"}
+    if endpoint.method != "GET":
+        found |= {"origin_refused", "invalid_media_type", "invalid_request"}
     if endpoint.versioned:
         found |= {"version_required", "version_mismatch"}
     if POLICY[endpoint.action] != Requirement.PUBLIC:
@@ -521,6 +561,7 @@ def document() -> dict[str, Any]:
         "principals": {
             "owner": "local_socket",
             "device": "bearer_credential_of_a_paired_device",
+            "visitor": "local_entry_without_a_device_credential",
             "anyone": "no_credential",
         },
         "errors": {

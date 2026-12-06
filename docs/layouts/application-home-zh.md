@@ -44,7 +44,7 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 │       ├── settings.yaml          # Host 的管理设置（management:）。
 │       ├── identity.key           # Host 的身份密钥：Host 本身。
 │       ├── identity.json          # 它签名的身份文档的序号。
-│       ├── management.json        # 已配对的设备。
+│       ├── management.json        # 已配对的设备，以及首台设备能否请求。
 │       └── management.key、.crt   # 不在回环地址且未设置 tls 时，Host 自己的 TLS 密钥和证书。
 ├── run/
 │   └── host/                      # 正在运行的 Host 的锁和运行文件；仅你本人可读。
@@ -64,7 +64,7 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 
 - **bundle 与 profile** 由 `alphaavatar config init` 和 `alphaavatar setup` 写入，也可以手动编辑；见 [config](../cli/config-zh.md#bundle-与-profile)。
 - **设置**：`settings.yaml` 指明默认 bundle 和已保存凭据所在的文件，并保存你的偏好；`config init` 和 setup 会写入它。只有在 setup 中同意保存所输入的凭据后，才会有凭据文件；命令还会从哪里读取凭据，见[凭据](../cli/config-zh.md#凭据)。
-- **Host**（[host](../cli/host-zh.md)）把自己的文件与你的设置分开，放在 `settings/host/` 中：`settings.yaml` 保存它的 `management` 设置；`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备，每台设备只保存凭据的哈希；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）。`run/host/` 保存正在运行的 Host 持有的锁，以及 `host.json`，它指明 Host 的本地 socket（在别处的一个私有短路径），Host 停止时删除。锁文件会保留。
+- **Host**（[host](../cli/host-zh.md)）把自己的文件与你的设置分开，放在 `settings/host/` 中：`settings.yaml` 保存它的 `management` 设置；`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备（每台设备只保存凭据的哈希），以及首台设备能否仍在这台电脑上不带配对码请求；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）。`run/host/` 保存正在运行的 Host 持有的锁，以及 `host.json`，它指明 Host 的本地 socket（在别处的一个私有短路径），Host 停止时删除。锁文件会保留。
 - **早先的布局**把 Host 的文件直接放在 `settings/`（`management` 设置写在 `settings/settings.yaml` 中）和 `run/` 下。Host 启动时把它们移动一次，内容保持不变：仍是同一个 Host，已配对的设备无需重新配对。符号链接移动后仍是链接，指向原来的位置（相对链接会按新目录改写）；指向这些文件中另一个的链接，改为指向那个文件的新位置。它从不覆盖：同一个文件在两处而内容不同，或者两处都有 `management` 设置而值不同，Host 会停下并报错，指明两处，由你保留其一。仍在运行的旧布局 Host（升级前启动的）持有 `run/host.lock`：新 Host 不会在它旁边启动，`alphaavatar host stop` 能停止它。这个锁文件会保留，由运行中的 Host 持有。
 - **缓存**把模型文件保存在 `models/` 下；与应用主目录的其他内容不同，它可以清除后重新下载。移动、复用和清理缓存见[模型与缓存](models-cache-zh.md)。
 - **Avatar 工作区**保存无法重新下载的私有数据；见 [Avatar 工作区](avatar-workspace-zh.md)。

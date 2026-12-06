@@ -1,6 +1,9 @@
 /**
- * Pairing (Figma Setup C19–C26, D03, E03): open an invitation or enter an address and code, see
- * what the check found, confirm the Host by its identity, wait for approval, and the result. Each
+ * Pairing (Figma Setup C19–C26, D03, E03; Onboarding O12, O14 on the Host's own computer): open
+ * an invitation or enter an address and code, or (in a browser the Host's local entry serves)
+ * ask as this computer's first device without a code; see what the check found, confirm the Host
+ * by its identity, wait for approval (comparing the request code the Host chose), and the
+ * result. Each
  * failure says what it is, and an outcome not known is said to be unknown, never failed,
  * cancelled or not done: the same request is resumed or checked, never sent as a second one.
  * Stopping waiting (only on this device) and withdrawing (on the Host) are two actions. Nothing
@@ -15,13 +18,13 @@ import { avatarFact, IDENTITY_PROBLEMS } from "../../components/host/facts";
 import { versionAdvice } from "../../components/host/versions";
 import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../protocol";
 import type { ConnectionState } from "../../services/connection/connection-view";
-import type { CredentialStage } from "../../services/hosts/host-registry";
+import type { CredentialStage, PairingKind } from "../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../services/pairing/pairing";
 import { OnboardingShell } from "../onboarding/OnboardingShell";
 import { PairingEntry } from "./components/PairingEntry";
 
 export interface PairingActions {
-  begin(target: PairingTarget): Promise<void>;
+  begin(target: Omit<PairingTarget, "kind"> & { readonly kind?: PairingKind }): Promise<void>;
   request(): Promise<void>;
   stopWaiting(): void;
   resume(entryId?: string): Promise<void>;
@@ -60,6 +63,15 @@ export interface PairingScreenProps {
 const MANAGE = "Manage this Host";
 
 const MANAGE_NOTE = "May change configuration, credentials and Avatar state. Does not approve other devices or join media sessions.";
+
+const OWN = "Manage this Host and its devices";
+
+const OWN_NOTE = "May change configuration, credentials and Avatar state, invite and approve other devices, and revoke them. Does not start the Avatar or join media sessions.";
+
+/** A request code as both sides show it: `123 456`. */
+function requestCode(code: string): string {
+  return `${code.slice(0, 3)} ${code.slice(3)}`;
+}
 
 const STORAGE = {
   unavailable: "Secure storage is not available here",
@@ -284,7 +296,44 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         actions: [back, { label: "Go on with it", onPress: () => void actions.resume(step.entryId), primary: true }],
       };
 
+    case "local_unavailable":
+      // O13: its "Recover on Host computer" needs the Host's application (next stage), not here yet.
+      return step.reason === "closed"
+        ? {
+            stage: 1,
+            eyebrow: "This computer",
+            title: "This Host already has an owner",
+            lead: "Use an invitation from an authorized device. Nothing was sent.",
+            notes: [{ title: "No device available?", text: "Lost devices keep access until they are revoked on the Host computer." }],
+            actions: [{ label: "Open invitation", onPress: again, primary: true }],
+          }
+        : {
+            stage: 1,
+            eyebrow: "This computer",
+            title: "Another request waits on this computer",
+            lead: "One first-device request is decided at a time. Once it is decided or ends, ask again. Nothing was sent.",
+            actions: [back, { label: "Check again", onPress: () => void actions.begin(step.target), primary: true }],
+          };
+
     case "confirm": {
+      if (step.target.kind === "local") {
+        return {
+          stage: 1,
+          eyebrow: "This computer · 2 of 3",
+          title: "Authorize this browser on this computer",
+          lead: "Approve it in the AlphaAvatar Host window on this computer: no pairing code or command.",
+          facts: [
+            { caption: "Host identity", title: `Fingerprint ${step.host.fingerprint} · version ${step.host.version}`, lines: ["Proved by the Host's identity key over this computer's own address, before anything is sent."] },
+            { caption: "This client", title: "This browser, on this computer", lines: ["Its credential is saved here before the request is sent; the Host receives only its hash."] },
+            { caption: "Requested access", title: OWN, lines: [OWN_NOTE] },
+          ],
+          notes: [{ title: "Saved before it is sent", text: "If this browser cannot save its credential and request, nothing is sent." }],
+          actions: [
+            { label: "Cancel", onPress: again },
+            { label: "Open approval", onPress: () => void actions.request(), primary: true },
+          ],
+        };
+      }
       const transport =
         step.transport.state === "pinned"
           ? "A certificate key the Host's identity signs for, held to for everything sent"
@@ -333,6 +382,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         refused: ["The Host refused the request", "Check the device name and try again."],
         storage: ["Couldn't prepare pairing", "Nothing was sent: this device could not keep what pairing needs. Check its storage and try again."],
         saved_changed: ["The saved Host was forgotten or changed", "Nothing was sent: it was forgotten, pointed at another address or answered as another Host after it was checked. Check it again to pair with it."],
+        closed: ["This Host already has an owner", "The Host did not approve this browser, and a device manages it already. Use an invitation from an authorized device."],
+        busy: ["Another request waits on this computer", "The Host did not approve this browser. Once the other request is decided or ends, ask again."],
         unknown: ["Request result unknown", "No answer came: it may have reached the Host. It is kept: resuming sends the same request again, never a second one; or withdraw it."],
       } as const;
       const [title, lead] = reasons[step.reason];
@@ -353,8 +404,21 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       const { request, compatibility, interrupted } = step;
       const facts: FactModel[] = [];
       if (request.deviceName !== "") facts.push({ caption: "This device", title: request.deviceName, lines: [`Saved request ${request.requestId.slice(0, 8)}…`] });
-      if (request.fingerprint !== null) facts.push({ caption: "Request code", title: request.fingerprint, lines: ["It must match the computer's screen."] });
-      facts.push({ caption: "Requested access", title: MANAGE, lines: ["Does not grant pairing authority or media and session access."] });
+      const here = request.kind === "local";
+      facts.push(
+        here
+          ? {
+              caption: "Comparison code",
+              title: request.comparisonCode !== null ? requestCode(request.comparisonCode) : "Shown once the Host answers",
+              lines: ["Generated by the Host. Compare both screens; you do not enter this code."],
+            }
+          : {
+              caption: "Request code",
+              title: request.comparisonCode !== null ? requestCode(request.comparisonCode) : "Shown once the Host answers",
+              lines: ["It must match the screen of whoever approves it."],
+            },
+      );
+      facts.push(here ? { caption: "Requested access", title: OWN, lines: [OWN_NOTE] } : { caption: "Requested access", title: MANAGE, lines: ["Does not grant pairing authority or media and session access."] });
       if (compatibility !== null) {
         const advice = versionAdvice(compatibility);
         facts.push({ caption: "Version", title: advice.title, lines: [advice.text, "The request is kept. Its credential is not sent until the versions match."] });
@@ -365,6 +429,19 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         tone: compatibility !== null || interrupted ? "waiting" : "running",
         lines: ["The same request is resumed after an interruption. Approval is followed by this device's confirmation, then the connection."],
       });
+      if (here) {
+        return {
+          stage: 1,
+          eyebrow: "This computer · waiting for approval",
+          title: "Approve in the Host window",
+          lead: "On this computer, open the Host app and review this request. Closing this page does not cancel it; continuing to check reads the same request and sends nothing again.",
+          facts,
+          actions: [
+            { label: "Cancel request", onPress: context.leave },
+            { label: "Continue checking", onPress: () => void actions.resume(request.entryId), primary: true },
+          ],
+        };
+      }
       return {
         stage: 1,
         eyebrow: "Pairing · waiting for approval",
@@ -519,7 +596,7 @@ export function PairingScreen(props: PairingScreenProps) {
     // under way is sending or waiting.
     onTaken?.(invitation);
     const { url, routes, code, identityKey, spki, expiresAt } = given.read;
-    void actions.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
+    void actions.begin({ kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
   }, [actions, deviceName, given, invitation, onTaken, taken]);
 
   // The countdown while waiting.
@@ -532,7 +609,7 @@ export function PairingScreen(props: PairingScreenProps) {
   const banner = queued ? <Notice>A new invitation is waiting: it is checked once this pairing ends.</Notice> : undefined;
 
   if (step.step === "idle") {
-    const start = (target: Omit<PairingTarget, "persistence" | "deviceName">, name: string, remember: boolean) => {
+    const start = (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, name: string, remember: boolean) => {
       try {
         void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember ? "remembered" : "session" });
       } catch (error) {

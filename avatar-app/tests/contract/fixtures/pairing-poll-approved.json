@@ -1,10 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/prm1pFFenSqig1rRXOyVUg",
+  "path": "/api/pairing/requests/U3mvtpvr7XXHY6x3XzRoEQ",
   "status": 200,
   "body": {
-    "id": "prm1pFFenSqig1rRXOyVUg",
+    "id": "U3mvtpvr7XXHY6x3XzRoEQ",
     "state": "approved",
-    "device_id": "1c5385a719ab3b29"
+    "comparison_code": "704215",
+    "device_id": "c3514e66501cb4b5"
   }
 }

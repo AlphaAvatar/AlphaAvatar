@@ -25,6 +25,12 @@ on:
       - "avatar-*/alphaavatar/**"
       - "avatar-plugins/*/*/pyproject.toml"
       - "avatar-plugins/*/*/alphaavatar/**"
+      # The App's Web export the base carries.
+      - "avatar-app/src/**"
+      - "avatar-app/assets/**"
+      - "avatar-app/app.config.ts"
+      - "avatar-app/package.json"
+      - "avatar-app/pnpm-lock.yaml"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -43,7 +49,39 @@ concurrency:
   cancel-in-progress: ${{ inputs.release == '' && github.ref != 'refs/heads/main' }}
 
 jobs:
+  app:
+    # The App's Web export, which the base carries for the Host's local entry: built here, where
+    # Node is, as the build's container has none.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    defaults:
+      run:
+        working-directory: avatar-app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Enable the pnpm that package.json names
+        run: corepack enable
+      - name: Install from the lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Build the Web export
+        run: pnpm build:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphaavatar-app-web-${{ github.sha }}
+          path: avatar-app/dist/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
   build:
+    needs: app
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: quay.io/pypa/manylinux_2_28_x86_64
@@ -58,12 +96,17 @@ jobs:
           echo "/opt/python/cp313-cp313/bin" >> "$GITHUB_PATH"
           command -v unzip || dnf -y install unzip
           command -v setsid || dnf -y install util-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: alphaavatar-app-web-${{ github.sha }}
+          path: ${{ runner.temp }}/app
       - name: Build the base package and the capability wheels
         env:
           RELEASE: ${{ inputs.release }}
+          APP: ${{ runner.temp }}/app
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          packaging/linux/build.sh ${RELEASE:+--release "$RELEASE"} --out dist/linux
+          packaging/linux/build.sh --app "$APP" ${RELEASE:+--release "$RELEASE"} --out dist/linux
       - uses: actions/upload-artifact@v4
         with:
           name: alphaavatar-linux-x86_64-${{ github.sha }}

@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """How the management service is reached: its local socket, in a private directory, for the
-Host's own user; and its network listener, over TLS off loopback, for paired devices and for
-anyone asking who the Host is. They serve what they are given (one application per channel);
-which calls are allowed is the API's and the security policy's, not theirs."""
+Host's own user; its local entry, ``http://127.0.0.1:<local_port>``, for this computer's browser
+(and a first device's request); and its network entry, when set, over TLS off loopback, for
+paired devices and for anyone asking who the Host is. They serve what they are given (one
+application per channel); which calls are allowed is the API's and the security policy's, not
+theirs."""
 
 from __future__ import annotations
 
@@ -45,9 +47,10 @@ def _url(bind: str, port: int, tls: bool) -> str:
 
 
 class Listeners:
-    """The local socket and the network listener of one Host, and the addresses they are
-    reached at: ``socket_path``; ``listen``, the network listener's own; ``url``, the one
-    clients use, which may be another or unknown."""
+    """The local socket, the local entry and the network entry of one Host, and the addresses
+    they are reached at: ``socket_path``; ``local``, the local entry's one origin; ``listen``,
+    the network entry's own; ``url``, the one clients use there, which may be another or
+    unknown."""
 
     def __init__(self, config: ManagementConfig, *, bound: bool) -> None:
         # The management settings, and whether the Host is ``start``'s (which keeps starting
@@ -60,14 +63,29 @@ class Listeners:
 
         # Where they are reached.
         self.socket_path: str | None = None
+        self.local: str | None = None
         self.listen: str | None = None
         self.url: str | None = None
+
+    async def _site(self, site: web.BaseSite, what: str) -> bool:
+        """Start ``site``; one a ``start`` Host cannot open is left out, as it was before the
+        Host had it, while ``host start`` stops."""
+        try:
+            await site.start()
+        except OSError as error:
+            if not self._bound:
+                raise
+
+            logger.warning("Host management %s is unavailable: %s", what, error.strerror or error)
+            return False
+        return True
 
     async def start(
         self, application: Callable[[Channel], web.Application], served: ServedCertificate | None
     ) -> None:
-        """Listen: the local socket, then the network listener (with ``served`` when there is
-        a certificate). What started is closed by ``close``, however far this got."""
+        """Listen: the local socket, the local entry, then the network entry when set (with
+        ``served`` when there is a certificate). What started is closed by ``close``, however
+        far this got."""
         # The local socket: the Host's own user, every scope.
         self._socket_dir, self.socket_path = private_socket_path("alphaavatar-host-", "host.sock")
         local = web.AppRunner(application(Channel.LOCAL), access_log=None, shutdown_timeout=5.0)
@@ -75,7 +93,18 @@ class Listeners:
         await local.setup()
         await web.UnixSite(local, self.socket_path).start()
 
-        # The network listener: identity and pairing for anyone, the rest for paired devices.
+        # The local entry: this computer's browser, over loopback, one origin.
+        config = self._config
+        here = web.AppRunner(application(Channel.LOOPBACK), access_log=None, shutdown_timeout=5.0)
+        self._runners.append(here)
+        await here.setup()
+        site = web.TCPSite(here, "127.0.0.1", config.local_port)
+        if await self._site(site, f"on this computer port={config.local_port}"):
+            self.local = _url("127.0.0.1", here.addresses[0][1], False)
+
+        # The network entry: identity and pairing for anyone, the rest for paired devices.
+        if config.bind is None:
+            return
         context = None
         if served is not None:
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -83,21 +112,8 @@ class Listeners:
         network = web.AppRunner(application(Channel.NETWORK), access_log=None, shutdown_timeout=5.0)
         self._runners.append(network)
         await network.setup()
-        config = self._config
-        try:
-            site = web.TCPSite(network, config.bind, config.port, ssl_context=context)
-            await site.start()
-        except OSError as error:
-            if not self._bound:
-                raise
-
-            # A start keeps starting without it, as it did before the Host had one.
-            logger.warning(
-                "Host management over the network is unavailable bind=%s port=%d: %s",
-                config.bind,
-                config.port,
-                error.strerror or error,
-            )
+        site = web.TCPSite(network, config.bind, config.port, ssl_context=context)
+        if not await self._site(site, f"over the network {config.bind}:{config.port}"):
             return
         port = network.addresses[0][1]
         self.listen = _url(config.bind, port, context is not None)
@@ -107,7 +123,8 @@ class Listeners:
             self.url = self.listen
 
     async def close(self) -> None:
-        """Stop listening, the network listener first, and remove the socket's directory."""
+        """Stop listening, the network entry first, then the local entry and the socket, and
+        remove the socket's directory."""
         for runner in reversed(self._runners):
             with contextlib.suppress(Exception):
                 await runner.cleanup()

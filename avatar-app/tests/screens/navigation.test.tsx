@@ -75,7 +75,7 @@ function services() {
     services: {
       registry: { ...registry, select: jest.fn(async () => undefined), forget: jest.fn(async () => undefined) },
       supervisor: { ...supervisor, refresh: jest.fn() },
-      pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
+      pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;
   return { runtime, pairing };
@@ -266,7 +266,7 @@ describe("Settings opened from getting started", () => {
 
   it("leaves a pairing under way as it is, and returns to it", async () => {
     const { pairing, runtime } = await app("/interaction");
-    const request = { entryId: "host-a", requestId: "request-1", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+    const request = { entryId: "host-a", requestId: "request-1", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
     await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
     await testRouter.push("/pair");
     expect(screen.getByText("Approve on the computer")).toBeTruthy();
@@ -294,7 +294,7 @@ describe("an invitation, once per history entry", () => {
     const begin = (runtime.services.pairing as unknown as { begin: jest.Mock }).begin;
     await testRouter.push(`/pair?${invitation("ABCD-EFGH")}`);
     expect(begin).toHaveBeenCalledTimes(1);
-    const request = { entryId: "host-a", requestId: "request-1", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+    const request = { entryId: "host-a", requestId: "request-1", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
     await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
 
     // Settings over it, closed: back to the same entry.
@@ -344,7 +344,7 @@ describe("an invitation the system gives the page shown", () => {
     const { runtime, pairing, shown } = await app(`/pair?${invitation("ABCD-EFGH")}`);
     const begin = (runtime.services.pairing as unknown as { begin: jest.Mock }).begin;
     expect(begin).toHaveBeenCalledTimes(1);
-    const request = { entryId: "host-a", requestId: "request-1", fingerprint: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
+    const request = { entryId: "host-a", requestId: "request-1", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
     await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
     await press("Settings");
     await testRouter.back();

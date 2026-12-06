@@ -1,10 +1,11 @@
 {
   "method": "DELETE",
-  "path": "/api/pairing/requests/m0xgVrsiBMz49LUMub6mCA",
+  "path": "/api/pairing/requests/0GIQtDN0Vlcc5K1y1OIZyw",
   "status": 200,
   "body": {
-    "id": "m0xgVrsiBMz49LUMub6mCA",
+    "id": "0GIQtDN0Vlcc5K1y1OIZyw",
     "state": "withdrawn",
+    "comparison_code": "106096",
     "device_id": null
   }
 }

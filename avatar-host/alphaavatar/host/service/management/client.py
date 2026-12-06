@@ -191,6 +191,9 @@ class HostClient:
     def _exchange(self, method: str, path: str, body: Any = None) -> tuple[int, str]:
         connection = _LocalConnection(self._path, self._timeout)
         try:
+            # Every change is JSON: one of no fields sends {}.
+            if body is None and method in ("POST", "PUT", "PATCH", "DELETE"):
+                body = {}
             data = None if body is None else json.dumps(body).encode("utf-8")
             headers = {VERSION_HEADER: __version__, PROTOCOL_HEADER: protocol()}
             if data is not None:

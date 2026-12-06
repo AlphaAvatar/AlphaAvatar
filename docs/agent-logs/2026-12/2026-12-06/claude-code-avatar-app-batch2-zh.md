@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -361,3 +361,153 @@
 ### 61.12 下一步
 
 停在 review。方案通过、相关 CI 全绿之后，开始阶段 1.1。本次只修订了本日志，没有修改代码。
+
+
+## 62. 阶段 1.1：本机入口、首台设备的本机请求与 App 接入（2026-12-06）
+
+### 62.0 基线与范围
+
+- **基线：** 远端 `dev/v0.7.0` 的 `15899e65`（§61 修订），Quality 成功（47653951237），开始时工作区干净。
+- **依据：** §61.5、§61.8 的方案，以及这次 review 补充的四项要求（§62.3）。
+- **Figma：** 开始前重新读取了 Onboarding（2921:41476）、Host Overview（2921:41479）和 Brand System（`USZSYH1UCND9t107DhGZPE` 4:4）。与 §61 读取时相比没有变化，§61.9 的设计修订尚未完成。
+- **不做的事：** D01、O13、O30 等待设计修订的页面没有按最终设计实现（§62.5）；不进入阶段 1.2；没有部署，没有改变开发机的网络入口，没有使用真实凭据。
+
+### 62.1 Host
+
+**两个入口（同一个管理服务、同一个生命周期）：**
+
+| 部分 | 修改 |
+| --- | --- |
+| `config.py` | `local_port`（默认 8091，0 为任意空闲端口）、`app`（Web 导出的绝对路径）；网络入口改为 `bind` 设置后才有（默认没有，端口默认 8092）；网络入口在回环或所有地址上时不能与 `local_port` 同端口 |
+| `access/listeners.py` | 本机入口：`127.0.0.1:<local_port>` 上的 HTTP，规范来源 `http://127.0.0.1:<端口>`；`start` 启动的 Host 打不开它时继续运行，`host start` 则停止 |
+| `security/enums`、`security/access.py` | 新通道 `LOOPBACK`；本机入口上不带设备凭据的调用方是访问者（`VISITOR`），不是所有者；新要求 `Requirement.VISITOR`：只有本机入口的访问者能请求首台授权、读取它的状态；重新开放只限所有者 |
+| `api/middleware.py` | `local_entry`：调用方取自连接本身，不读任何转发头；`Host` 请求头必须是规范名称（以 `localhost` 打开的页面先 308 转到规范来源，其他一律 421 `misdirected`）；修改请求的 `Origin` 必须是规范来源，`Sec-Fetch-Site` 给出时必须是 `same-origin`（否则 403 `origin_refused`）；不发出任何 CORS 许可。`json_only`（所有通道）：修改请求必须是 `Content-Type: application/json`（否则 415 `invalid_media_type`）|
+| `api/parsing.py`、`api/routes.py` | 没有字段的修改只接受 `{}`（否则 400 `invalid_request`）；本机入口在 API 路由之后提供 App 页面 |
+| `access/web_app.py`（新） | 静态文件：页面路由回退到 `index.html`；`/api/`、`/hello` 从不回退；路径穿越和指向导出目录之外的链接一律 404；CSP（`script-src 'self'`，`style-src` 允许 React Native Web 的内联样式，`frame-ancestors 'none'` 等）、`nosniff`、`no-referrer`；`index.html` 不缓存，带哈希的资源长期缓存；没有导出时说明原因 |
+
+**首次授权与本机请求：**
+
+| 部分 | 修改 |
+| --- | --- |
+| `components/devices` | `management.json` 第 3 版：`first_authorization`（open／closed）与设备记录同一次写入；授予 `pair` 的批准在同一次写入中关闭它；确认、吊销保持原状态；写入成功后才更新内存。第 2 版读取时保留设备、按"是否已有设备持有 `pair`"确定一次状态并写回；早先开发版本的格式照旧丢弃；读不了、缺少状态、更新的版本或设备记录损坏时拒绝启动，绝不当作没有设备 |
+| `components/pairing` | 本机请求与邀请请求共用一个状态机：首次授权开放时的窗口（没有自己的期限）或所有者重新开放的窗口（10 分钟、只接受一个请求，Host 重启即结束）；同一时间只有一个未决的本机请求；同一 ID 的重发先按 ID 查找，然后才检查是否关闭；关闭后作废仍未决的本机请求（在写入成功之后）；本机请求只能由所有者决定；批准在决定锁中重新检查请求、窗口、期限和内容 |
+| 比较码 | Host 在创建请求时用 `secrets.randbelow` 选定 6 位数字，与所有未决请求都不相同，同一 ID 重发不变；它不替代请求 ID、完整凭据哈希或权限的核对 |
+| 批准 | `POST .../approve` 必须带 `{comparison_code, credential_sha256, scopes}`，任何一项与请求不符都返回 409 `pairing_mismatch`，什么也不批准 |
+| 签名的路由与挑战 | 本机入口**不**列入签名文档的路由；挑战只在经本机入口、且来源正是本机入口的规范来源时，才签入这个来源（§62.4 记录了这样做的原因） |
+
+**CLI、协议与打包：**
+
+- **CLI：** `host start --local-port`；`host pair` 显示请求方式和比较码，`--approve` 先读取并显示请求，再带预期值批准；`host status` 显示本机入口；CLI 客户端的无字段修改发送 `{}`。
+- **协议：** 新接口 `pairing.local_state`、`pairing.submit_local`、`pairing.open_local`；`ApprovePairing`、`LocalState`、`LocalWindow`、`OpenedLocal`、`SubmitLocal` 模型；新拒绝码；访问者这种调用方；语义修订号递增到 2（无字段修改用 `{}`、本机入口的来源检查）。`contract.json` 重新导出；App 的 `generated.ts` 由它生成。
+- **打包：** `build.sh` 必须给 `--app DIR`，把 Web 导出放在 `share/alphaavatar/app`；冒烟检查以 `--local-port 0` 启动 Host，并检查本机入口提供的页面。`linux-package.yml` 增加用 Node 构建 Web 导出的 `app` 任务（构建所在的 manylinux 容器里没有 Node），并把 App 的源码、依赖和配置加入触发路径。
+
+### 62.2 App
+
+| 部分 | 修改 |
+| --- | --- |
+| `services/hosts/host-client.ts` | 每个修改都发送 JSON，没有字段时发送 `{}`；新增 `localState`、`submitLocal` |
+| `services/hosts/host-registry.ts` | 保存的配对秘密中增加 `kind`（`invitation`／`local`，旧秘密默认为 `invitation`），本机请求不再依靠空配对码来区分 |
+| `services/pairing/pairing.ts` | `localEntry()`：页面来源正是本机入口的规范来源、且那里有 Host 应答 `/hello` 时才返回它；`beginLocal()`：已经保存的本机请求继续进行，绝不另发第二个，否则先检查（证明身份、读取首次授权状态，不开放时进入 `local_unavailable`，什么也不发送）；首台设备申请 `manage` 和 `pair`；提交走本机接口。`bootstrap_closed`、`local_request_pending` 不加入直接清除凭据的拒绝列表，而是先用原凭据确认（§62.3 第 1 项）。比较码取自提交和查询的应答 |
+| `platform/page(.native).ts`、`services/runtime.ts`、`app-runtime.ts` | 页面来源（Web 上是 `location.origin`，原生为空）交给配对服务 |
+| `platform/host-window(.native).ts`、`services/pairing/host-window.ts`（新） | Host 窗口的消息桥接口，以及窗口的服务：读取等待中的本机请求，批准或拒绝。系统认证被取消或失败时不做决定；结果未知时重新读取同一个请求，绝不再次决定。消息桥只接受请求 ID 和页面显示的值，从不接受"已认证"标记；现在没有任何环境提供它，页面待 O30 修订后再做 |
+| 页面 | Web 首次使用页：页面由 Host 本机入口提供时，主操作是 "Authorize this browser"；O12（`confirm` 的本机版本）、O14（`waiting` 的本机版本，显示请求码，"Check approval" 只读取同一个请求）；`local_unavailable` 的临时页面（§62.5）；`not_requested` 新增 `closed`、`busy` 的文字；邀请配对的等待页也改为显示 Host 选定的请求码；地址示例改为 `:8092` 和 `http://127.0.0.1:8091` |
+
+### 62.3 review 补充的四项
+
+1. **提交结果未知后的恢复：**
+   - **复现：** 本机仍记录 `unsent` → 请求实际已到达并获批准 → 提交应答丢失 → Host 重启 → 重发得到 `bootstrap_closed`。
+   - **做法：** 先用原凭据确认；确认成功即恢复同一台设备；只有确认接口明确拒绝凭据（401）才清除；网络故障保留凭据和恢复记录（`interrupted`）。`local_request_pending` 同样处理。
+   - **测试：** `tests/unit/pairing.test.ts` 的 "a first device on the Host's own computer"：答案丢失、批准、重启之后恢复为同一台设备，不产生第二个请求或设备；未被批准时，确认无应答则保留全部，Host 拒绝凭据才结束；另一个请求在等待时先确认、再说明 `busy`。Host 一侧见 `test_first_authorization.py` 的 "closing refuses new requests only…"。
+2. **持久化与迁移：**
+   - **同一单元：** 首次授权状态与设备记录同一次写入；确认、吊销保持状态；写入成功后才更新内存、作废其他未决请求。
+   - **迁移与损坏：** 第 2 版迁移保留设备；七种读不了的情况都拒绝启动；迁移写入失败时拒绝启动，原文件不变。
+   - **窗口与并发：** 重开窗口有期限、只接受一个请求；拒绝和撤回之后不再接受；Host 重启后窗口消失；两个批准并发时串行执行，后一个看到的是已关闭。锁的顺序始终是先 `Pairing._deciding`、后 `Devices._writing`。
+   - **测试：** `test_first_authorization.py` 共 26 项。
+3. **入口检查的兼容：**
+   - **规则：** 每个修改都是 JSON，没有字段的修改发送 `{}`，服务端和 CLI、App 客户端同步执行。
+   - **严格 Origin：** 保留；未获批准的请求仍通过原凭据核对它属于谁，不要求已有设备授权。
+   - **真实浏览器：** 用 Chromium 从同源页面实际发出确认、撤回和自撤销，见 §62.4。
+4. **比较码与批准绑定：** 使用安全随机源，未决请求之间唯一，同一 ID 重发不换码。所有批准入口和消费者都已更新：API、CLI（`--approve` 和终端交互）、Host 窗口服务、测试工具（`approve` 辅助函数）。
+
+### 62.4 验证
+
+**测试与检查：**
+
+| 检查 | 结果 |
+| --- | --- |
+| Host：`test_first_authorization.py`（新，26 项）、`test_local_entry.py`（新，16 项），以及 `tests/management` 和 `tests/cli/test_host.py` | 全部通过 |
+| 整个工作区的 pytest | 1574 项通过 |
+| `scripts/docs/check_docs.py`、文档站本地构建、`git diff --check` | 101 份文档，0 个问题；文档站 74 项通过、0 失败；干净 |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py` | 通过 |
+| App：`pnpm typecheck`、`pnpm lint` | 通过 |
+| App：`pnpm test` | 30 个测试套件，577 项通过（新增本机配对 8 项、Host 窗口 6 项、本机页面 7 项） |
+| App：`pnpm test:integration`（真实 Host，本机） | 5 个测试套件，41 项通过；契约示例以 `ALPHAAVATAR_RECORD_FIXTURES=1` 从真实 Host 重新录制 |
+| `protocol --check`、`build:web` | 通过 |
+| 变异检查 | 23 项（Host 17、App 6）全部被发现 |
+
+**真实浏览器（本机，Chromium headless shell，14/14）：**
+
+- **做法：** Host 从当前检出运行，本机入口在空闲端口上，经 `management.app` 提供 `avatar-app/dist`。页面从本机入口打开，与 Host 同源；Host 自己的用户（扮演 Host 应用）经本机 socket 读取请求并带预期值批准。脚本在仓库之外，`~/alphaavatar-app-eval/stage1-1/local_e2e.py`。
+- **结果：**
+  - 首次使用页发现这台电脑上的 Host；页面显示的请求码等于 Host 的比较码；
+  - 撤回（`DELETE`）、批准后撤回转为自撤销（`DELETE /api/devices/self`）、关闭后的说明、所有者重新开放、确认（`POST /api/devices/self/confirm`）、以这个浏览器的凭据打开 Host 页面，全部成功；
+  - 页面发出的每个修改都带它自己的 `Origin`、`Sec-Fetch-Site: same-origin` 和 JSON（无字段为 `{}`）；唯一不是 200 的应答，是批准之后的撤回按设计返回 409；
+  - 其他来源的页面发不出修改；没有脚本错误，也没有 CSP 违规。
+- **证据：** `docs/agent-logs/2026-12/2026-12-06/stage1-1/` 中的 5 张 WebP 截图（首次使用、等待批准、已关闭、已保存、Host 页面）。
+
+**实现中发现并修正的一处设计问题：**
+
+- **现象：** 最初把本机入口列入了签名文档的路由，以便挑战签入它的来源。集成测试五次中失败一次。
+- **原因：** 其他客户端（Node、其他来源的浏览器、原生 App）会把这条路由当作 Host 的路由采用。它们在那里的修改被拒绝为 `origin_refused`，而路线监督不把这类拒绝算作路线失败，于是一直选用这条路由。
+- **修正：** 本机入口不再列入路由；挑战只在经本机入口、来源正是它的规范来源时才签入这个来源。App 的绑定只核对挑战签入的来源，不要求路由在文档中列出，所以本机入口上的浏览器照常工作，其他客户端则根本不知道这条路由。
+- **回归测试：** `test_the_local_entry_s_origin_is_signed_through_the_local_entry_alone`；"本地来源在本机入口之外签入"的变异被发现。修正之后，同一组集成测试连续 3 次通过。
+
+### 62.5 Figma 对照（收尾时重新读取）
+
+收尾时重新读取，发现设计 agent 在本阶段期间已按 §61.9 修订：
+
+- **规模：** Onboarding 的 Large 分区从 62 个画板增至 75 个。
+- **修订的画板：**
+  - D01 改为图形流程：下载并安装 → 打开 Host 应用 → 请求访问；
+  - O13 增加恢复入口 "Recover on Host computer"；
+  - O14 改为 "Comparison code"（由 Host 生成，从不输入），按钮为 "Continue checking"，并有 "Request details"；
+  - O30 写明请求方的名称由客户端提供，不是经过验证的应用或系统用户身份。
+- **新增的画板：** O60–O73，包括恢复访问、验证身份、设备与访问、开放本机批准、窗口期满、结果仍在核对、请求详情、本机批准已关闭、核对原请求等。
+
+**依此调整（本阶段内）：**
+
+- O14：标签改为 "Comparison code"，说明改为"由 Host 生成，两边核对，不需要输入"，按钮改为 "Continue checking"；
+- O13 的临时页面：文字改为修订后的 "This Host already has an owner"，提供 "Open invitation"；"Recover on Host computer" 需要 Host 应用，属于 1.2，现在不显示。
+
+**实现情况：**
+
+| 节点 | 状态 |
+| --- | --- |
+| O12（4485:10681 等） | 已实现（`confirm` 的本机版本） |
+| O14（4485:10776 等） | 已实现，标签已按修订对齐；"Open Host window"、"Request details" 两个入口没有做（Host 应用属于 1.2；请求 ID 已作为详情显示在页面上） |
+| O13（4485:10732 等） | 文字已按修订对齐；恢复入口属于 1.2 |
+| O15、O22 | 没有单独的 "Confirm & save" 按钮：沿用第一批"批准后自动确认"的行为。这是实现与设计的偏差，需要确认取舍，没有改动已关闭的第一批行为 |
+| O16、O23、O24、O28、O41 | 沿用现有的 `interrupted`、`confirming`、`saved`、`not_requested(storage)` 页面，文字未逐一对齐（阶段 3、5） |
+| O10、D01 | D01 修订后的图形流程依赖 Host 应用和安装包（1.2）；现在 Web 首次使用页上的 "Authorize this browser" 近似 O10 的 "Open local setup"；D01 仍是 Linux 命令行说明，1.2 时按修订实现 |
+| O30–O40、O50、O51、O60–O73 | Host 窗口与恢复：1.2。本阶段只有消息桥接口和窗口服务 |
+| Brand System | 材质、动效以及减少透明度／减少动态效果，仍是代码上的缺口（阶段 5） |
+
+**仍需设计确认：** O15、O22 的 "Confirm & save" 与现行实现的自动确认如何取舍。§61.9 的其他各项已由设计 agent 处理。
+
+**尚未实际验证：**
+
+- Figma 原型的点击；
+- 真实桌面浏览器（Safari、Firefox、Chrome 的正式版本）：本轮只用了 Chromium headless shell；
+- Host 应用、系统认证和安装包（1.2）；
+- Linux 安装包的完整构建（`--app` 和冒烟检查只能在 CI 上运行）；
+- iOS（之后用 TestFlight）。
+
+### 62.6 遗留与发现
+
+- **既有问题（报告，未修改）：** 邀请请求遇到"已批准、应答丢失、Host 重启"时，重发得到 `pairing_unavailable`，这个码在 `REFUSED` 列表中，会直接清除凭据，Host 上留下一台已批准却没人持有凭据的设备。此外，重发时如果已有新的配对码，旧配对码会被算作一次输错。本机请求已按 §62.3 第 1 项处理；邀请请求的同类问题属于已关闭的第一批（R5）行为，按约定先报告，由你决定是否在阶段 3 一并修正。
+- **本机入口的来源：** 改变 `local_port` 会让本机浏览器保存的访问失效，需要重新配对；文档已说明。
+- **"首台设备无需命令行"尚未达成：** 1.1 只证明了协议和页面的集成。在 1.2 交付 Host 应用（本机窗口、系统认证、安装包）之前，首台设备仍需 `alphaavatar host pair --approve` 批准。
+
+### 62.7 下一步
+
+停在阶段 1.1，等待 review 和 CI（Quality、Linux package、Docs site），不进入 1.2。

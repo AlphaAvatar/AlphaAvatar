@@ -16,9 +16,14 @@ credential it made and holds, never the credential, until revoked. A device is a
 pairing (``components/pairing``), confirms it holds its credential, and can revoke itself;
 authentication finds a credential's device here.
 
-The store is ``settings/host/management.json``, ``{"version": 2, "devices": [...]}``. One from an
-earlier development build (devices with tokens the Host gave) is not this format: its devices
-are dropped, as revoked, and the file written again, so no earlier hash stays behind.
+The store is ``settings/host/management.json``, ``{"version": 3, "first_authorization": "open"
+| "closed", "devices": [...]}``: the devices and whether a first device may still ask without a
+code (``enums.FirstAuthorization``), one unit written whole, so that no approval, confirmation or
+revocation ever loses either. Version 2 (the same devices, without the state) is read with its
+devices kept, the state found once from them (closed when one holds ``pair``) and written. One
+from an earlier development build (devices with tokens the Host gave, no version or 1) has its
+devices dropped, as revoked. A store that cannot be read, or of a version this Host does not
+know, is refused: never taken for one with no devices, which would open the first authorization.
 """
 
 from __future__ import annotations
@@ -36,7 +41,8 @@ from alphaavatar.core.cleanup import wait_for_cleanup
 
 from ...errors import ManagementError
 from ...security.access import permit
-from ...security.enums import Action
+from ...security.enums import Action, Scope
+from .enums import FirstAuthorization
 from .schemas import Device
 
 if TYPE_CHECKING:
@@ -44,13 +50,13 @@ if TYPE_CHECKING:
 
     from alphaavatar.host.workspace import ApplicationPaths
 
-    from ...security.enums import Scope
     from ...security.schemas import Principal
 
 logger = logging.getLogger(__name__)
 
 STORE = "management.json"
-FORMAT = 2
+FORMAT = 3
+EARLIER = (None, 1)  # Development builds' devices, with tokens the Host gave: never kept
 
 
 def digest(text: str) -> str:
@@ -71,21 +77,33 @@ class Devices:
         # Where they are kept.
         self._path = paths.host.settings_dir / STORE
 
-        # The devices, by ID and by credential hash.
+        # The devices, by ID and by credential hash, and whether a first device may still ask
+        # without a code: as stored, updated only once a write of them succeeded.
         self._devices: dict[str, Device] = {}
         self._credentials: dict[str, str] = {}  # credential hash -> device ID
+        self._first = FirstAuthorization.OPEN
 
         # One write of the store at a time: an addition, a confirmation and a revocation never
         # interleave.
         self._writing = asyncio.Lock()
 
+    @property
+    def first_open(self) -> bool:
+        """Whether a first device may still ask without a code (``FirstAuthorization``)."""
+        return self._first == FirstAuthorization.OPEN
+
     """Storage"""
+
+    def _unreadable(self, why: str) -> ManagementError:
+        return ManagementError(
+            "unreadable", f"The Host's devices cannot be read: {self._path} ({why})"
+        )
 
     def _read(self) -> dict[str, Any]:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {"version": FORMAT, "devices": []}
+            return {"version": FORMAT, "first_authorization": "open", "devices": []}
         except (OSError, ValueError) as error:
             raise ManagementError(
                 "unreadable", f"The Host's devices cannot be read: {self._path} ({error})"
@@ -96,26 +114,40 @@ class Devices:
             )
         return data
 
-    def _write(self, devices: Iterable[Device]) -> None:
-        """Replace the kept devices, under the settings lock; the file is private (0600)."""
+    def _write(self, devices: Iterable[Device], first: FirstAuthorization) -> None:
+        """Replace the kept devices and the first authorization's state, under the settings
+        lock; the file is private (0600)."""
         from alphaavatar.agents.utils.files.atomic import locked_directory, write_text_atomic
 
-        stored = {"version": FORMAT, "devices": [device.stored() for device in devices]}
+        stored = {
+            "version": FORMAT,
+            "first_authorization": first.value,
+            "devices": [device.stored() for device in devices],
+        }
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with locked_directory(self._path.parent):
             write_text_atomic(self._path, json.dumps(stored, indent=2) + "\n")
 
-    async def _written(self, devices: list[Device]) -> None:
-        await asyncio.to_thread(self._write, devices)
+    def _keep(self, devices: list[Device], first: FirstAuthorization) -> None:
         self._devices = {device.id: device for device in devices}
         self._credentials = {device.credential_sha256: device.id for device in devices}
+        self._first = first
 
-    async def _replace(self, devices: list[Device]) -> None:
-        """Store ``devices`` and authorize them, as one commit: the file is replaced whole or
-        not at all, and once its write begins it is finished, and what is authorized updated to
-        it, whatever happens to the caller (whose cancellation then propagates). So what this
-        Host authorizes is what it stores, in this process and after it restarts."""
-        await wait_for_cleanup(asyncio.create_task(self._written(devices), name="devices_write"))
+    async def _written(self, devices: list[Device], first: FirstAuthorization) -> None:
+        await asyncio.to_thread(self._write, devices, first)
+        self._keep(devices, first)
+
+    async def _replace(
+        self, devices: list[Device], first: FirstAuthorization | None = None
+    ) -> None:
+        """Store ``devices`` and authorize them, with the first authorization's state (``first``,
+        or as it is), as one commit: the file is replaced whole or not at all, and once its
+        write begins it is finished, and what is authorized updated to it, whatever happens to
+        the caller (whose cancellation then propagates). So what this Host authorizes is what
+        it stores, in this process and after it restarts; a write that fails changes nothing."""
+        state = self._first if first is None else first
+        write = self._written(devices, state)
+        await wait_for_cleanup(asyncio.create_task(write, name="devices_write"))
 
     """Devices"""
 
@@ -132,8 +164,8 @@ class Devices:
     ) -> Device:
         """Authorize a new device by the hash of the credential it holds, for pairing. Storing
         it is the decision: stored, it is authorized (see ``_replace``); not stored, nothing
-        changed. Whether it may be admitted is the caller's to settle before, as nothing here
-        undoes it."""
+        changed. A device granted ``pair`` closes the first authorization in the same write.
+        Whether it may be admitted is the caller's to settle before, as nothing here undoes it."""
         async with self._writing:
             if credential_sha256 in self._credentials:
                 raise ManagementError("pairing_decided", "That credential is another device's")
@@ -145,7 +177,8 @@ class Devices:
                 credential_sha256=credential_sha256,
                 created_at=time.time(),
             )
-            await self._replace([*self._devices.values(), device])
+            first = FirstAuthorization.CLOSED if Scope.PAIR in scopes else None
+            await self._replace([*self._devices.values(), device], first)
             return device
 
     def listed(self, principal: Principal) -> list[Device]:
@@ -187,18 +220,41 @@ class Devices:
 
     """Lifecycle"""
 
+    def _stored(self, data: dict[str, Any]) -> list[Device]:
+        found = data.get("devices")
+        if not isinstance(found, list):
+            raise self._unreadable("no list of devices")
+        try:
+            return [Device.from_stored(item) for item in found]
+        except (KeyError, TypeError, ValueError) as error:
+            raise self._unreadable(f"a device is not one: {type(error).__name__}") from None
+
     def _load(self) -> None:
         data = self._read()
-        if data.get("version") != FORMAT:
+        version = data.get("version")
+        if version in EARLIER:
             # An earlier development build's devices, with tokens the Host gave: not kept.
             logger.warning("Devices of an earlier build dropped; pair them again: %s", self._path)
-            self._devices, self._credentials = {}, {}
-            self._write([])
+            self._write([], FirstAuthorization.OPEN)
+            self._keep([], FirstAuthorization.OPEN)
             return
 
-        devices = [Device.from_stored(item) for item in data.get("devices", [])]
-        self._devices = {device.id: device for device in devices}
-        self._credentials = {device.credential_sha256: device.id for device in devices}
+        if version == 2:
+            # The same devices, kept; the first authorization found once from them, and stored.
+            devices = self._stored(data)
+            held = any(Scope.PAIR in device.scopes for device in devices)
+            first = FirstAuthorization.CLOSED if held else FirstAuthorization.OPEN
+            self._write(devices, first)
+            self._keep(devices, first)
+            return
+
+        if version != FORMAT:
+            raise self._unreadable(f"version {version!r}, not one this Host reads")
+        try:
+            first = FirstAuthorization(data.get("first_authorization"))
+        except ValueError:
+            raise self._unreadable("no first authorization state") from None
+        self._keep(self._stored(data), first)
 
     async def load(self) -> None:
         """Read the kept devices."""

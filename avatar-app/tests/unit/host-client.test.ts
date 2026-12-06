@@ -180,9 +180,12 @@ describe("refusals and failures, by kind", () => {
 describe("pairing v2", () => {
   const PAIRING = {
     id: "AAAAAAAAAAAAAAAAAAAAAA",
+    kind: "invitation",
     generation: "g1",
     device_name: "Phone",
     fingerprint: "AAAA-BBBB-CCCC-DDDD",
+    comparison_code: "714206",
+    credential_sha256: "a".repeat(64),
     scopes: ["manage"],
     state: "pending",
     created_at: "2026-12-01T00:00:00Z",
@@ -203,11 +206,12 @@ describe("pairing v2", () => {
   });
 
   it("polls, withdraws, confirms and revokes itself with its credential, each at its own route", async () => {
+    const polled = { id: PAIRING.id, state: "approved", comparison_code: "714206", device_id: "d1" };
     const { transport, sent } = scripted((request) =>
-      request.url.includes("/devices/self") ? { status: 200, body: { device: DEVICE } } : { status: 200, body: { id: PAIRING.id, state: "approved", device_id: "d1" } },
+      request.url.includes("/devices/self") ? { status: 200, body: { device: DEVICE } } : { status: 200, body: polled },
     );
     const paired = client(transport, CREDENTIAL);
-    expect(await paired.pollPairing(PAIRING.id)).toEqual({ id: PAIRING.id, state: "approved", device_id: "d1" });
+    expect(await paired.pollPairing(PAIRING.id)).toEqual(polled);
     await paired.withdrawPairing(PAIRING.id);
     expect((await paired.confirmSelf()).id).toBe("d1");
     await paired.revokeSelf();
@@ -219,6 +223,11 @@ describe("pairing v2", () => {
       ["DELETE", "/api/devices/self"],
     ]);
     expect(sent.every((request) => request.headers.Authorization === `Bearer ${CREDENTIAL}`)).toBe(true);
+    // A change of no fields is JSON all the same: {}, as the Host takes every change.
+    for (const change of sent.slice(1)) {
+      expect([change.headers["Content-Type"], change.body]).toEqual(["application/json", "{}"]);
+    }
+    expect([sent[0]?.headers["Content-Type"], sent[0]?.body]).toEqual([undefined, undefined]);
   });
 
   it("asks the Host to sign a nonce bound to the origin it reaches and the key it saw, with nothing secret", async () => {
@@ -267,7 +276,7 @@ describe("secrets", () => {
   it("never appear in what the client, its errors or its results print", async () => {
     const { transport, sent } = scripted((request) =>
       request.url.includes("/api/pairing/requests/r1")
-        ? { status: 200, body: { id: "r1", state: "approved", device_id: "d1" } }
+        ? { status: 200, body: { id: "r1", state: "approved", comparison_code: "714206", device_id: "d1" } }
         : { status: 403, body: { error: { code: "forbidden", message: "This route needs pair", details: null } } },
     );
     const paired = client(transport, CREDENTIAL);

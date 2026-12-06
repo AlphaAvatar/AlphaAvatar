@@ -50,11 +50,11 @@ async function invitation(host: RunningHost): Promise<PairingTarget> {
   const answer = await host.local("POST", "/api/pairing/codes");
   expect(answer.status).toBe(201);
   const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
-  return { address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
+  return { kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
 }
 
-async function requests(host: RunningHost): Promise<{ id: string; state: string; fingerprint: string }[]> {
-  return ((await host.local("GET", "/api/pairing")).json as { requests: { id: string; state: string; fingerprint: string }[] }).requests;
+async function requests(host: RunningHost): Promise<{ id: string; state: string; comparison_code: string }[]> {
+  return ((await host.local("GET", "/api/pairing")).json as { requests: { id: string; state: string; comparison_code: string }[] }).requests;
 }
 
 async function devices(host: RunningHost): Promise<{ id: string; confirmed_at: string | null }[]> {
@@ -110,9 +110,9 @@ describe("pairing with a real Host on this machine", () => {
     const waiting = await until("waiting", (step) => step.step === "waiting");
     const [request] = await requests(host);
     expect(request?.state).toBe("pending");
-    expect(waiting.step === "waiting" && waiting.request.fingerprint).toBe(request?.fingerprint);
+    expect(waiting.step === "waiting" && waiting.request.comparisonCode).toBe(request?.comparison_code);
 
-    expect((await host.local("POST", `/api/pairing/requests/${request!.id}/approve`)).status).toBe(200);
+    expect((await host.approve(request!.id)).status).toBe(200);
     expect(await until("saved", (step) => step.step === "saved")).toMatchObject({ scopes: ["manage"] });
     expect((await requests(host))[0]?.state).toBe("completed");
     expect((await devices(host))[0]?.confirmed_at).not.toBeNull();
@@ -139,7 +139,7 @@ describe("pairing with a real Host on this machine", () => {
     await pairing.request();
     await until("waiting", (step) => step.step === "waiting");
     const [request] = await requests(host);
-    expect((await host.local("POST", `/api/pairing/requests/${request!.id}/approve`)).status).toBe(200);
+    expect((await host.approve(request!.id)).status).toBe(200);
     await until("saved", (step) => step.step === "saved");
     const id = registry.snapshot().hosts[0]!.id;
 
@@ -185,7 +185,7 @@ describe("pairing with a real Host on this machine", () => {
     expect(pairing.snapshot().step).toBe("stopped");
 
     await pairing.resume();
-    await host.local("POST", `/api/pairing/requests/${request!.id}/approve`);
+    await host.approve(request!.id);
     await until("saved", (step) => step.step === "saved");
     await forgetAll();
   });
@@ -205,7 +205,7 @@ describe("pairing with a real Host on this machine", () => {
     await until("waiting", (step) => step.step === "waiting");
     pairing.stopWaiting();
     const request = (await requests(host)).at(-1)!;
-    await host.local("POST", `/api/pairing/requests/${request.id}/approve`); // Approved first.
+    await host.approve(request.id); // Approved first.
     expect(await devices(host)).toHaveLength(known + 1);
     await pairing.withdraw(registry.snapshot().hosts[0]!.id);
     await until("left", (step) => step.step === "left");
@@ -220,7 +220,7 @@ describe("pairing with a real Host on this machine", () => {
     await until("waiting", (step) => step.step === "waiting");
     pairing.stopWaiting();
     const request = (await requests(host)).at(-1)!;
-    await host.local("POST", `/api/pairing/requests/${request.id}/approve`);
+    await host.approve(request.id);
     await host.halt();
     await host.resume(); // Its requests are gone; its devices kept.
     expect(await requests(host)).toEqual([]);

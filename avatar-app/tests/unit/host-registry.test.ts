@@ -88,6 +88,7 @@ function pairing(value: string, requestId = "request-0000000000001", persistence
   return {
     requestId,
     credential: new DeviceCredential(value),
+    kind: "invitation",
     code: CODE,
     deviceName: "Synthetic phone",
     scopes: ["manage"],

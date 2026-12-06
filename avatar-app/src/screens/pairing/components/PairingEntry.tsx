@@ -19,7 +19,7 @@ export function PairingEntry({
 }: {
   readonly web: boolean;
   readonly deviceName: string;
-  readonly start: (target: Omit<PairingTarget, "persistence" | "deviceName">, deviceName: string, remember: boolean) => void;
+  readonly start: (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, deviceName: string, remember: boolean) => void;
   readonly problem: string | null;
   /** Open on the address and code, with an address already filled in (pairing a saved Host again). */
   readonly manual?: boolean;
@@ -125,7 +125,7 @@ export function PairingEntry({
           </>
         }
       >
-        <Field label="Host address" value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" note="The exact reachable HTTPS address shown on the computer (or http://localhost on the Host's own computer)." />
+        <Field label="Host address" value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note="The exact reachable HTTPS address shown on the computer (or http://127.0.0.1:8091 on the Host's own computer)." />
         <Field label="Pairing code" value={code} onChange={setCode} placeholder="ABCD-EFGH" note="The temporary code alphaavatar host pair shows." />
         <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
         {remembering}

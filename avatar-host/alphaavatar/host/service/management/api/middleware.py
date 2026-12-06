@@ -11,13 +11,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""What every management route goes through: refusals answered as the API answers them, the
-browsers of the configured origins allowed (network channel), the release version and protocol
-revision checked under ``/api/`` before anything else, and the caller authenticated and
-checked against the security policy before the route reads anything of the request."""
+"""What every management route goes through: refusals answered as the API answers them; on the
+local entry, where a request comes from (``local_entry``); the browsers of the configured
+origins allowed (network entry); a modifying request read as JSON only (``json_only``); the
+release version and protocol revision checked under ``/api/`` before anything else; and the
+caller authenticated and checked against the security policy before the route reads anything of
+the request."""
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
@@ -28,7 +31,7 @@ from ..errors import ManagementError
 from ..security.access import authenticate, permit
 from ..security.enums import Channel
 from .compatibility import relation
-from .contract import PREFIX, PROTOCOL_HEADER, VERSION_HEADER
+from .contract import HELLO, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
 from .responses import refusal
 from .schemas import VersionMismatch, Versions
 
@@ -49,6 +52,7 @@ _HEADERS = (
     f"{PROTOCOL_HEADER}"
 )
 _METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+MODIFYING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def _mismatch(host: Versions, client: Versions) -> str:
@@ -79,6 +83,65 @@ async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
         # The type alone: a message may quote a request's values.
         logger.exception("Management request failed path=%s", request.path)
         return refusal(ManagementError("internal", "The Host could not answer this request"))
+
+
+def _loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def local_origin(request: web.Request) -> str:
+    """The local entry's one origin, as the listener a request came in on has it:
+    ``http://127.0.0.1:<port>``. Its Web App's storage lives under it: no other name of this
+    computer stands for it."""
+    sockname = request.transport.get_extra_info("sockname") if request.transport else None
+    if not sockname:
+        raise ManagementError("forbidden", "Where this request came in is unknown")
+    return f"http://127.0.0.1:{sockname[1]}"
+
+
+@web.middleware
+async def local_entry(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """The local entry, this computer's browser over loopback: who calls is whoever the
+    connection is from, never what a header says (``Forwarded``, ``X-Forwarded-For`` and the
+    like are not read). It answers its own name only (``127.0.0.1`` and its port), against DNS
+    rebinding: a page asked for under another name of this computer is sent to that one, so its
+    storage is always the same origin's; anything else is refused. A modifying request comes from
+    its own origin, as the browser says it (``Origin``, and ``Sec-Fetch-Site`` when given): one
+    from another site, or without an origin, is refused before anything reads it. No other
+    origin is ever allowed (no CORS): the refusal is the Host's, whatever a browser would do."""
+    peer = request.transport.get_extra_info("peername") if request.transport else None
+    if not peer or not _loopback(str(peer[0])):
+        raise ManagementError("forbidden", "The local entry answers this computer only")
+    origin = local_origin(request)
+    named = origin.removeprefix("http://")
+    if request.host != named:
+        port = named.rsplit(":", 1)[1]
+        page = request.method == "GET" and not (
+            request.path.startswith(PREFIX) or request.path == HELLO
+        )
+        if page and request.host == f"localhost:{port}":
+            raise web.HTTPPermanentRedirect(origin + request.path_qs)
+        raise ManagementError("misdirected", f"The local entry is {origin}")
+    if request.method in MODIFYING:
+        fetched = request.headers.get("Sec-Fetch-Site")
+        if request.headers.get("Origin") != origin or fetched not in (None, "same-origin"):
+            raise ManagementError(
+                "origin_refused", "A change through the local entry comes from its own page"
+            )
+    return await handler(request)
+
+
+@web.middleware
+async def json_only(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """A modifying request is JSON, whatever its channel: ``Content-Type: application/json``
+    and an object (``{}`` for an operation of no fields, checked by the route). A form or text
+    another site could send unasked is refused before anything reads it."""
+    if request.method in MODIFYING and request.content_type != "application/json":
+        raise ManagementError("invalid_media_type", "A change is sent as application/json")
+    return await handler(request)
 
 
 def cors(origins: list[str]) -> Middleware:

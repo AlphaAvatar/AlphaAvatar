@@ -158,6 +158,11 @@ class HostService:
         return self.listeners.socket_path
 
     @property
+    def local(self) -> str | None:
+        """The local entry's one origin, ``http://127.0.0.1:<port>``, once it listens."""
+        return self.listeners.local
+
+    @property
     def listen(self) -> str | None:
         return self.listeners.listen
 
@@ -225,7 +230,8 @@ class HostService:
         }
 
     def routes(self) -> list[str]:
-        """The URLs a client reaches this Host by (``access.invitation.routes``)."""
+        """The URLs a client reaches this Host by (``access.invitation.routes``): the network
+        entry's. Never the local entry, which only its own page may use (``challenge``)."""
         served = self._served is not None
         return invitation.routes(
             reached=self.url, listen=self.listen, config=self.config, tls=served
@@ -239,14 +245,18 @@ class HostService:
         )
 
     def challenge(
-        self, nonce: str, origin: str | None, tls_spki: str | None, *, network: bool
+        self, nonce: str, origin: str | None, tls_spki: str | None, *, network: bool, here: bool
     ) -> tuple[str, str]:
         """A client's nonce, signed with the TLS key the client says this connection presented,
-        when it is one the Host signs as its own (on the network listener only: the local
-        socket presents none), and the origin it reached, if it is one of this Host's routes.
-        A relay presenting a key of its own gets neither signed. A call for a thread: finding
-        its routes reads this machine's addresses, and its proxy's certificate."""
+        when it is one the Host signs as its own (on the network entry only: the local socket
+        and the local entry present none), and the origin it reached, if it is one of this
+        Host's routes, or, on the local entry (``here``, its own page's request), that entry's
+        own origin: no route of the Host's document, as no other client may use it. A proxy
+        presenting a key of its own gets neither signed. A call for a thread: finding its routes
+        reads this machine's addresses, and its proxy's certificate."""
         origins = {invitation.origin_of(route) for route in self.routes()}
+        if here and self.local is not None:
+            origins = {invitation.origin_of(self.local)}
         named = origin.lower() if origin is not None and origin.lower() in origins else None
         key = tls_spki if network and tls_spki is not None and tls_spki in self.tls_keys() else None
         return self.documents.challenge(nonce, tls_spki=key, origin=named)
@@ -281,6 +291,7 @@ class HostService:
             "build": self.build,
             "protocol": protocol(),
             "management": {
+                "local": self.local,
                 "listen": self.listen,
                 "bind": self.config.bind,
                 "port": self.config.port,
@@ -351,6 +362,7 @@ class HostService:
         found = {
             "pid": os.getpid(),
             "socket": self.socket_path,
+            "local": self.local,
             "url": self.url,
             "listen": self.listen,
             "host_id": self.host_id,
@@ -392,7 +404,12 @@ class HostService:
         except BaseException:
             await self._close()
             raise
-        logger.info("Host management ready socket=%s url=%s", self.socket_path, self.url or "none")
+        logger.info(
+            "Host management ready socket=%s local=%s url=%s",
+            self.socket_path,
+            self.local or "none",
+            self.url or "none",
+        )
 
     async def _close(self) -> None:
         # The Avatar first, then what still runs: a start under way, Doctor, a check.

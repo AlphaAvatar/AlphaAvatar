@@ -2,12 +2,19 @@
 # Build AlphaAvatar for Linux x86_64: the base package install.sh installs, and the wheels
 # `alphaavatar setup` installs beside it when a person chooses capabilities.
 #
-#   packaging/linux/build.sh [--release vX.Y.Z] [--out DIR] [--max-glibc 2.28] [--allow-dirty]
+#   packaging/linux/build.sh --app DIR [--release vX.Y.Z] [--out DIR] [--max-glibc 2.28]
+#                            [--allow-dirty]
+#
+# --app names the App's Web export (avatar-app: `pnpm build:web`, its dist/), which the base
+# carries in share/alphaavatar/app for the Host's local entry to serve: this computer's browser
+# opens the App there, of the Host's own version. CI builds it in its own job (Node), as the
+# container this runs in has none.
 #
 # Into DIR, one flat set (a release attaches these files as they are):
 #   alphaavatar-<id>-linux-x86_64.tar.gz(.sha256)  the base: a Python, the Host, Agents and
 #       Core, and base.txt's packages, which run the CLI, `config init|check` and setup; its
-#       share/alphaavatar holds the manifest and catalog.json, every requirement setup can
+#       share/alphaavatar holds the App's Web export (app/), the manifest and catalog.json, every
+#       requirement setup can
 #       install, each distribution's artifact with its SHA-256
 #   *.whl  the artifacts this build makes: AlphaAvatar's packages, and the locked sources with
 #       no wheel for the platform (llama-cpp-python, compiled for x86-64-v3)
@@ -38,21 +45,24 @@ die() { echo "Error: $*" >&2; exit 1; }
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$root/packaging/linux"
-release="" out="$root/dist/linux" max_glibc="2.28" allow_dirty=""
+release="" out="$root/dist/linux" max_glibc="2.28" allow_dirty="" app=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --release|--out|--max-glibc)
+    --release|--out|--max-glibc|--app)
       [[ $# -ge 2 ]] || die "$1 needs a value"
       case "$1" in
         --release) release="$2" ;;
         --out) out="$2" ;;
         --max-glibc) max_glibc="$2" ;;
+        --app) app="$(cd "$2" 2> /dev/null && pwd)" || die "No App export at $2" ;;
       esac
       shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     *) die "Unknown option: $1" ;;
   esac
 done
+[[ -n "$app" && -f "$app/index.html" ]] \
+  || die "--app names the App's Web export (avatar-app: pnpm build:web), with its index.html"
 for cmd in git curl tar gzip sha256sum objdump unzip uv; do
   command -v "$cmd" >/dev/null 2>&1 || die "Missing command: $cmd"
 done
@@ -167,6 +177,8 @@ exec "$(dirname -- "$(realpath -- "$0")")/../python/bin/python3" -I -c \
   'import sys; from alphaavatar.host.main import main; sys.exit(main())' "$@"
 SH
 chmod 755 "$tree/bin/alphaavatar"
+# The App's Web export, as it was built: the local entry serves it.
+cp -a "$app" "$tree/share/alphaavatar/app"
 
 echo "==> Platform floor"
 # The newest glibc symbol version a native file references is the oldest glibc it runs on.
@@ -233,7 +245,8 @@ run() { (cd / && env ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env"
 # group (setsid execs, the script has no job control): held, and reaped by cleanup however the
 # script ends.
 setsid env -C / ALPHAAVATAR_HOME="$smoke/home" ENV_FILE="$smoke/absent.env" \
-  "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 < /dev/null > "$smoke/host.log" 2>&1 &
+  "$tree/bin/alphaavatar" host start --bind 0.0.0.0 --port 0 --local-port 0 \
+  < /dev/null > "$smoke/host.log" 2>&1 &
 host_pid=$!
 for _ in $(seq 1 300); do
   [[ -f "$smoke/home/run/host/host.json" ]] && break
@@ -243,6 +256,9 @@ done
 pairing="$(run "$tree/bin/alphaavatar" host pair --url https://host.example:8091 < /dev/null 2>&1)" \
   || true
 status="$(run "$tree/bin/alphaavatar" host status --json < /dev/null 2> /dev/null)" || true
+# Its local entry serves the App it carries: this computer's browser opens it there.
+local_url="$("$py" -I -c 'import json, sys; print(json.loads(sys.argv[1])["management"]["local"])' "$status" 2> /dev/null)" || true
+page="$(curl -fsS --max-time 10 "$local_url/pair" 2> /dev/null)" || true
 run "$tree/bin/alphaavatar" host stop > /dev/null 2>&1 \
   || { cat "$smoke/host.log" >&2; die "No Host ran from the base"; }
 # Stopped as asked: it ends by itself, its status is its own.
@@ -250,6 +266,7 @@ for _ in $(seq 1 100); do kill -0 "$host_pid" 2> /dev/null || break; sleep 0.1; 
 kill -0 "$host_pid" 2> /dev/null && die "The base's Host did not end when stopped"
 wait "$host_pid" || { cat "$smoke/host.log" >&2; die "The base's Host ended with a failure"; }
 host_pid=""
+grep -q '/_expo/static/js/web/' <<< "$page" || die "The base's local entry serves no App ($local_url)"
 run "$py" -I - "$pairing" "$status" <<'PY' || { echo "$pairing" >&2; die "The base's Host makes no invitation"; }
 import json, re, sys
 from urllib.parse import parse_qs, urlsplit

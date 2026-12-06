@@ -228,8 +228,9 @@ challenge, and asks for `manage` under its own request ID with the credential's 
 lost leaves the request kept, to be sent again as it was: the Host finds the same request. Only
 the Host's refusal of the request itself drops it (a wrong code, no code, a conflicting ID, an
 invalid request); a refusal of the identity or challenge request before it does not, nor a
-version not this App's, which is said and waited out. The App shows the fingerprint to compare on
-both screens and waits while it is open, a challenge before every poll; whether the request
+version not this App's, which is said and waited out. The App shows the request code to compare
+on both screens (six digits the Host chose for the request; its ID stays a detail) and waits
+while it is open, a challenge before every poll; whether the request
 expired is the Host's answer, never this device's clock. Approved, the device confirms with its credential, and the Host is chosen and
 supervised. A Host restarted meanwhile knows no request: the device confirms by its credential
 alone (approved) or is told it is unknown.
@@ -247,6 +248,22 @@ answer lost leaves it kept, and going on sends the same request ID, which the Ho
 same request. A change of network ends a check or a poll under way, which begins again over the
 new network. A new invitation that comes while a request is being sent or waited for waits until
 that ends; the App says so.
+
+On the Host's own computer, a browser opened at the Host's local entry (`http://127.0.0.1:<port>`,
+which serves this App's Web export) asks as the first device, without a code: getting started
+offers "Authorize this browser" when a Host answers `/hello` at the page's own origin, and the
+same pairing (its credential kept before it is sent, its identity proved over that origin, its
+request code compared) asks for `manage` and `pair` there (`services/pairing`, `beginLocal`). A
+local request it keeps already is gone on with, never a second one. When the Host takes no first
+device (one holds `pair`, or another local request waits), it says so and sends nothing. A refusal
+of a request sent again that may follow its approval (`bootstrap_closed`, `local_request_pending`)
+drops nothing at once: the credential is confirmed first, as for a request a restarted Host no
+longer knows, and only the Host refusing that credential ends it; no answer keeps everything. The
+decision is the Host's own user's (its application's local window, with the operating system
+verifying whoever approves, is the next stage; `services/pairing/host-window.ts` holds the
+window's states over its bridge, `platform/host-window.ts`, which no page here has yet). The Web
+export served there checks the Host's version and identity as anywhere: a page left open across
+an upgrade meets the version check.
 
 On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its
 certificate: at first contact by the key the connection presented, once the document lists it

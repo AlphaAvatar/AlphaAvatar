@@ -61,7 +61,8 @@ def test_the_revision_covers_the_whole_contract_and_nothing_of_a_build():
     assert re.fullmatch(r"[0-9a-f]{16}", base)
 
     # The semantic revision, an endpoint, a schema: each is in it.
-    assert contract.revision({**document, "semantic_revision": 2}) != base
+    changed = contract.SEMANTIC_REVISION + 1
+    assert contract.revision({**document, "semantic_revision": changed}) != base
     endpoints = [dict(endpoint) for endpoint in document["endpoints"]]
     endpoints[1]["status"] = 299
     assert contract.revision({**document, "endpoints": endpoints}) != base
@@ -79,7 +80,9 @@ def test_the_revision_covers_the_whole_contract_and_nothing_of_a_build():
 
 def test_every_endpoint_has_its_route_and_one_missing_is_found_at_once(tmp_path, monkeypatch):
     service = HostService(
-        ApplicationPaths.from_root(tmp_path / "home"), ManagementConfig(port=0), environ={}
+        ApplicationPaths.from_root(tmp_path / "home"),
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0),
+        environ={},
     )
     api = routes.ManagementAPI(service)
     served = api.routes()

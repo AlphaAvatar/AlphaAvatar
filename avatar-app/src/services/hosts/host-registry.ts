@@ -158,9 +158,14 @@ const credentialSecretSchema = z.object({
   hostId: z.string().min(1),
   identityKey: z.string().min(1),
   requestId: z.string().min(1),
+  // How the request is made: with an invitation's code, or as a first device's on the Host's
+  // own computer, without one (`code` empty).
+  kind: z.enum(["invitation", "local"]).default("invitation"),
   code: z.string(),
   deviceName: z.string(),
 });
+
+export type PairingKind = "invitation" | "local";
 
 /** Whether a secret is in the secret store, and how; `unknown` when it could not be read. */
 type Presence = SecretPersistence | null | "unknown";
@@ -319,6 +324,7 @@ export interface ConfirmedIdentity {
 export interface PairingInput {
   readonly requestId: string;
   readonly credential: DeviceCredential;
+  readonly kind: PairingKind;
   readonly code: string;
   readonly deviceName: string;
   readonly scopes: readonly Scope[];
@@ -335,6 +341,7 @@ export interface HeldCredential {
   readonly identityKey: string;
   readonly stage: CredentialStage;
   readonly requestId: string;
+  readonly kind: PairingKind;
   readonly code: string;
   readonly deviceName: string;
   readonly deviceId: string | null;
@@ -1123,6 +1130,7 @@ export class HostRegistry {
         hostId,
         identityKey,
         requestId: input.requestId,
+        kind: input.kind,
         code: input.code,
         deviceName: input.deviceName,
       };
@@ -1198,6 +1206,7 @@ export class HostRegistry {
         identityKey: kept.identityKey,
         stage: kept.stage,
         requestId: kept.requestId,
+        kind: secret.kind,
         code: secret.code,
         deviceName: secret.deviceName,
         deviceId: kept.deviceId,

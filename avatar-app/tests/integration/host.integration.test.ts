@@ -63,6 +63,7 @@ describe("a real Host with no configuration", () => {
     hostId = document.host_id;
     await save("identity");
 
+    // Its network entry only: the local entry is no route another client may use.
     expect(document).toMatchObject({ v: 1, version: RELEASE_VERSION, tls_spki: [], routes: [host.url] });
     expect(document.sequence).toBeGreaterThanOrEqual(1);
     // Signed by its key only: the same text under another key, or changed, is refused.
@@ -109,10 +110,12 @@ describe("a real Host with no configuration", () => {
     const mine = client.withCredential(held);
     const pending = await mine.pollPairing(id);
     await save("pairing-poll-pending");
-    expect(pending).toEqual({ id, state: "pending", device_id: null });
+    // The comparison code the Host chose, the same as its request's: no secret.
+    expect(pending).toEqual({ id, state: "pending", comparison_code: made.comparison_code, device_id: null });
+    expect(made.comparison_code).toMatch(/^[0-9]{6}$/);
     expect((await failure(client.withCredential(credential()).pollPairing(id))).kind).toBe("not_found"); // Not its credential.
 
-    expect((await host.local("POST", `/api/pairing/requests/${id}/approve`)).status).toBe(200);
+    expect((await host.approve(id)).status).toBe(200);
     const approved = await mine.pollPairing(id);
     await save("pairing-poll-approved");
     expect(approved.state).toBe("approved");
@@ -192,13 +195,13 @@ describe("a real Host with no configuration", () => {
     await client.submitPairing(pendingId, { code: await code(), deviceName: "Withdrawn", scopes: ["manage"], credentialSha256: sha256(first.reveal()) });
     const withdrawn = await client.withCredential(first).withdrawPairing(pendingId);
     await save("pairing-withdrawn");
-    expect(withdrawn).toEqual({ id: pendingId, state: "withdrawn", device_id: null });
-    expect((await host.local("POST", `/api/pairing/requests/${pendingId}/approve`)).status).toBe(409); // Withdrawn first.
+    expect(withdrawn).toEqual({ id: pendingId, state: "withdrawn", comparison_code: withdrawn.comparison_code, device_id: null });
+    expect((await host.approve(pendingId)).status).toBe(409); // Withdrawn first.
 
     const second = credential();
     const approvedId = requestId();
     await client.submitPairing(approvedId, { code: await code(), deviceName: "Leaving", scopes: ["manage"], credentialSha256: sha256(second.reveal()) });
-    expect((await host.local("POST", `/api/pairing/requests/${approvedId}/approve`)).status).toBe(200);
+    expect((await host.approve(approvedId)).status).toBe(200);
     const late = await failure(client.withCredential(second).withdrawPairing(approvedId));
     await save("error-already-approved");
     expect(late.detail).toMatchObject({ status: 409, code: "already_approved" });

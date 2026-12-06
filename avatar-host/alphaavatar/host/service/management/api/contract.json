@@ -11,6 +11,7 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "misdirected",
         "internal"
       ],
       "headers": [],
@@ -34,6 +35,7 @@
       "cancellation": null,
       "errors": [
         "version_required",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -61,6 +63,9 @@
       "errors": [
         "invalid_request",
         "version_required",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -88,6 +93,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -111,9 +117,13 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -142,6 +152,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -173,6 +184,7 @@
         "unauthorized",
         "forbidden",
         "not_found",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -208,12 +220,16 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
         "not_cancellable",
         "operation_ended",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -250,6 +266,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -287,8 +304,11 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "avatar_running",
         "operation_in_progress",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -336,9 +356,12 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "avatar_changed",
         "avatar_not_running",
         "operation_in_progress",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -380,6 +403,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -410,7 +434,10 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "exists",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -441,7 +468,10 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -479,6 +509,9 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -522,6 +555,7 @@
         "unauthorized",
         "forbidden",
         "not_found",
+        "misdirected",
         "config_not_yaml",
         "version_mismatch",
         "internal",
@@ -572,9 +606,12 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
         "exists",
         "revision_conflict",
+        "invalid_media_type",
+        "misdirected",
         "invalid_config_text",
         "version_mismatch",
         "internal"
@@ -620,6 +657,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -650,6 +688,9 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
         "invalid_credentials",
         "version_mismatch",
         "internal"
@@ -678,6 +719,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -715,7 +757,10 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "operation_in_progress",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -760,6 +805,9 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -787,6 +835,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -814,9 +863,12 @@
       "errors": [
         "invalid_request",
         "version_required",
+        "origin_refused",
         "pairing_refused",
         "pairing_unavailable",
         "request_conflict",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -856,6 +908,7 @@
         "invalid_request",
         "version_required",
         "not_found",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -895,8 +948,11 @@
       "errors": [
         "invalid_request",
         "version_required",
+        "origin_refused",
         "not_found",
         "already_approved",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -932,14 +988,21 @@
       "answer": {
         "$ref": "#/schemas/Approved"
       },
-      "body": null,
+      "body": {
+        "$ref": "#/schemas/ApprovePairing"
+      },
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
         "pairing_decided",
+        "pairing_mismatch",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -973,11 +1036,15 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
         "pairing_decided",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -1002,6 +1069,111 @@
     },
     {
       "access": {
+        "requires": "visitor"
+      },
+      "answer": {
+        "$ref": "#/schemas/LocalState"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.local_state",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/pairing/local",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "visitor"
+      },
+      "answer": {
+        "$ref": "#/schemas/PairingRequest"
+      },
+      "body": {
+        "$ref": "#/schemas/SubmitLocal"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "bootstrap_closed",
+        "local_request_pending",
+        "request_conflict",
+        "invalid_media_type",
+        "misdirected",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.submit_local",
+      "idempotency": {
+        "compares_body": true,
+        "key": "request_id",
+        "survives_restart": false
+      },
+      "method": "PUT",
+      "path": "/api/pairing/local/{id}",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "owner"
+      },
+      "answer": {
+        "$ref": "#/schemas/OpenedLocal"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "invalid_media_type",
+        "misdirected",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.open_local",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/pairing/local/open",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
         "requires": "device"
       },
       "answer": {
@@ -1010,10 +1182,14 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -1037,10 +1213,14 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -1068,6 +1248,7 @@
         "version_required",
         "unauthorized",
         "forbidden",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -1092,10 +1273,14 @@
       "body": null,
       "cancellation": null,
       "errors": [
+        "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
+        "origin_refused",
         "not_found",
+        "invalid_media_type",
+        "misdirected",
         "version_mismatch",
         "internal"
       ],
@@ -1136,6 +1321,10 @@
       "details": null,
       "status": 409
     },
+    "bootstrap_closed": {
+      "details": null,
+      "status": 409
+    },
     "config_not_yaml": {
       "details": null,
       "status": 422
@@ -1164,6 +1353,10 @@
       "details": null,
       "status": 422
     },
+    "invalid_media_type": {
+      "details": null,
+      "status": 415
+    },
     "invalid_name": {
       "details": null,
       "status": 400
@@ -1171,6 +1364,14 @@
     "invalid_request": {
       "details": null,
       "status": 400
+    },
+    "local_request_pending": {
+      "details": null,
+      "status": 409
+    },
+    "misdirected": {
+      "details": null,
+      "status": 421
     },
     "not_cancellable": {
       "details": null,
@@ -1188,7 +1389,15 @@
       "details": null,
       "status": 409
     },
+    "origin_refused": {
+      "details": null,
+      "status": 403
+    },
     "pairing_decided": {
+      "details": null,
+      "status": 409
+    },
+    "pairing_mismatch": {
       "details": null,
       "status": 409
     },
@@ -1243,13 +1452,39 @@
   "principals": {
     "anyone": "no_credential",
     "device": "bearer_credential_of_a_paired_device",
-    "owner": "local_socket"
+    "owner": "local_socket",
+    "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "1ab774d358a65ff4",
+  "protocol": "eeff3ee5688ae534",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
   "schemas": {
+    "ApprovePairing": {
+      "additionalProperties": false,
+      "properties": {
+        "comparison_code": {
+          "pattern": "^[0-9]{6}$",
+          "type": "string"
+        },
+        "credential_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "comparison_code",
+        "credential_sha256",
+        "scopes"
+      ],
+      "type": "object"
+    },
     "Approved": {
       "additionalProperties": false,
       "properties": {
@@ -2033,6 +2268,13 @@
       ],
       "type": "object"
     },
+    "FirstAuthorization": {
+      "enum": [
+        "open",
+        "closed"
+      ],
+      "type": "string"
+    },
     "Hello": {
       "additionalProperties": true,
       "properties": {
@@ -2311,13 +2553,88 @@
       ],
       "type": "object"
     },
+    "LocalState": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "waiting": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "open",
+        "waiting",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "LocalWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "type": "string"
+        },
+        "opened_at": {
+          "type": "string"
+        },
+        "reopened": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "generation",
+        "reopened",
+        "opened_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
     "Management": {
       "additionalProperties": false,
       "properties": {
         "bind": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "listen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local": {
           "anyOf": [
             {
               "type": "string"
@@ -2338,6 +2655,7 @@
         }
       },
       "required": [
+        "local",
         "listen",
         "bind",
         "port",
@@ -2361,6 +2679,18 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "OpenedLocal": {
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "$ref": "#/schemas/LocalWindow"
+        }
+      },
+      "required": [
+        "window"
+      ],
       "type": "object"
     },
     "OperationAnswer": {
@@ -2692,9 +3022,19 @@
       ],
       "type": "string"
     },
+    "PairingKind": {
+      "enum": [
+        "invitation",
+        "local"
+      ],
+      "type": "string"
+    },
     "PairingPoll": {
       "additionalProperties": false,
       "properties": {
+        "comparison_code": {
+          "type": "string"
+        },
         "device_id": {
           "anyOf": [
             {
@@ -2715,6 +3055,7 @@
       "required": [
         "id",
         "state",
+        "comparison_code",
         "device_id"
       ],
       "type": "object"
@@ -2722,7 +3063,13 @@
     "PairingRequest": {
       "additionalProperties": false,
       "properties": {
+        "comparison_code": {
+          "type": "string"
+        },
         "created_at": {
+          "type": "string"
+        },
+        "credential_sha256": {
           "type": "string"
         },
         "decided_at": {
@@ -2760,6 +3107,9 @@
         "id": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/schemas/PairingKind"
+        },
         "scopes": {
           "items": {
             "$ref": "#/schemas/Scope"
@@ -2772,9 +3122,12 @@
       },
       "required": [
         "id",
+        "kind",
         "generation",
         "device_name",
         "fingerprint",
+        "comparison_code",
+        "credential_sha256",
         "scopes",
         "state",
         "created_at",
@@ -2809,6 +3162,19 @@
             }
           ]
         },
+        "first_authorization": {
+          "$ref": "#/schemas/FirstAuthorization"
+        },
+        "local_window": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/LocalWindow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requests": {
           "items": {
             "$ref": "#/schemas/PairingRequest"
@@ -2818,7 +3184,9 @@
       },
       "required": [
         "code",
-        "requests"
+        "requests",
+        "first_authorization",
+        "local_window"
       ],
       "type": "object"
     },
@@ -3034,6 +3402,32 @@
       ],
       "type": "object"
     },
+    "SubmitLocal": {
+      "additionalProperties": false,
+      "properties": {
+        "credential_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "device_name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scopes": {
+          "default": [],
+          "items": {
+            "$ref": "#/schemas/Scope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "device_name",
+        "credential_sha256"
+      ],
+      "type": "object"
+    },
     "SubmitPairing": {
       "additionalProperties": false,
       "properties": {
@@ -3117,7 +3511,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 1,
+  "semantic_revision": 2,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

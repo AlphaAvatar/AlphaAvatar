@@ -3,7 +3,7 @@
 Run the Host management service, and manage the Host that runs for an application home.
 
 ```bash
-alphaavatar host start [--bind ADDRESS] [--port PORT]
+alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT]
 alphaavatar host status [--json]
 alphaavatar host stop
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
@@ -38,16 +38,21 @@ execution processes and shared inference.
 
 ## `host start`
 
-Runs the management service in the foreground. It listens in two places:
+Runs the management service in the foreground. It listens in three places, all of them one
+service with one lifecycle:
 
 - **A local socket**, in a private directory that `run/host/host.json` in the application home
   names.
   Whoever reaches it is the Host's own user: the CLI commands below use it.
-- **A network listener**, `127.0.0.1:8091` by default. Anyone reaching it learns only who the Host
-  is, [as its identity signs it](#the-hosts-identity), and how to pair; everything else needs a
-  [paired](#pairing-devices) device's credential.
+- **The local entry**, `http://127.0.0.1:8091` by default (`local_port`), for this computer's
+  browser. It serves the App's Web export, and takes a [first device's](#the-first-device-on-the-hosts-computer)
+  request without a code; otherwise it answers as the network entry does.
+- **A network entry**, once `bind` names an address (none by default; port 8092). Anyone reaching
+  it learns only who the Host is, [as its identity signs it](#the-hosts-identity), and how to pair;
+  everything else needs a [paired](#pairing-devices) device's credential.
 
-`--bind` and `--port` override the settings below for this run; port `0` takes a free one.
+`--local-port`, `--bind` and `--port` override the settings below for this run; port `0` takes a
+free one.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -65,17 +70,32 @@ Avatar configuration:
 
 ```yaml
 management:
-  bind: 127.0.0.1        # The network listener's address
-  port: 8091             # 0: a free port
-  url: https://host.example:8091  # Where clients reach it, if not its listening address
+  local_port: 8091       # The local entry: http://127.0.0.1:<local_port>; 0: a free port
+  app: /path/to/app      # The Web export the local entry serves; unset: the package's
+  bind: 0.0.0.0          # The network entry's address; unset: no network entry
+  port: 8092             # Its port, apart from local_port; 0: a free port
+  url: https://host.example:8092  # Where clients reach it, if not its listening address
   tls:                   # PEM files, for clients that reach the Host over a network
     certificate: /path/to/host.crt
     key: /path/to/host.key
   proxy_certificate: /path/to/fullchain.pem  # Advanced, off by default: a TLS proxy you trust
-  origins: []            # Web App origins a browser may call the API from
+  origins: []            # Web App origins a browser may call the network entry from
 ```
 
-Off loopback, the network listener always speaks TLS: device and provider credentials cross that
+The local entry is one origin, `http://127.0.0.1:<local_port>`: a browser keeps what it holds
+(its device's credential) under that origin only, so the network entry being turned on, moved or
+off changes nothing for it. Changing `local_port` changes the origin: what a browser kept under
+the old one is not read under the new, and that browser pairs again (its old device stays
+authorized until revoked); no credential is ever carried over in a URL. It answers its own name
+only: a page asked for as `localhost:<port>` is sent to `127.0.0.1:<port>` first, any other name
+is refused (421, `misdirected`). A change through it comes from its own page: its `Origin` and,
+when given, `Sec-Fetch-Site: same-origin`; any other is refused before it is read (403,
+`origin_refused`), and no other origin is allowed (no CORS). Who calls is the connection, never a
+forwarding header (`Forwarded`, `X-Forwarded-For`). The Web export it serves still checks the
+Host's version and identity as from anywhere: a page left open across an upgrade, or
+`management.app` naming another build, meets the version check like any client.
+
+Off loopback, the network entry always speaks TLS: device and provider credentials cross that
 network. Without `tls`, the Host serves a certificate of its own: it makes a key on first use, kept
 in `settings/host/management.key` (readable only by you), and a certificate for it,
 `settings/host/management.crt`, made again for the same key before it ends. No certificate authority
@@ -90,11 +110,10 @@ you trust: it names the PEM file the proxy serves (its first certificate, read e
 Host signs, so a renewal is followed), and the Host signs that key as its own. That brings the
 proxy into what devices trust: it decrypts the management traffic passing through it, and the
 signature says the Host authorized the proxy's key, not that the traffic reaches the Host
-end-to-end. Remote access through the project's planned default relay passes TLS through to the
-Host, ending at it, and needs no certificate configured. `url` is the address `host pair` and
+end-to-end. `url` is the address `host pair` and
 the Host's signed routes give clients, such as a proxy's or this machine's name; unset, it is the listening address, and
-unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open the network
-listener (the port in use) runs without it, the local socket still there; `host start` stops
+unknown when the Host listens on every address (`0.0.0.0`, `::`), which no client can connect to. A `start` whose Host cannot open its local entry or
+network entry (the port in use) runs without it, the local socket still there; `host start` stops
 instead.
 
 ## `host status`, `host stop` and `stop`
@@ -121,8 +140,8 @@ that cannot be read stops the Host (invalid settings) rather than making it anot
 removing the file makes it a new Host, which every device must pair with again.
 
 - **Its document.** `GET /api/host/identity` answers a document the key signed: the Host's ID and
-  key, the TLS keys its clients see (its listener's certificate's, or its proxy's), its routes (`url`, or its listening address, and on every address
-  this machine's address on its local network), its release version and protocol revision, a
+  key, the TLS keys its clients see (its network entry's certificate's, or its proxy's), its routes (`url`, or its network entry's address, and on every address
+  this machine's address on its local network; never the local entry, which only its own page uses), its release version and protocol revision, a
   sequence number and its validity (24 hours, issued again every 12). The sequence grows whenever
   the keys, routes or versions change; it is kept in `settings/host/identity.json`. A device refuses a
   document that has expired, one older than one it has seen, and, over a pinned connection, one
@@ -130,9 +149,9 @@ removing the file makes it a new Host, which every device must pair with again.
 - **Its challenges.** Before every request that carries a device's credential, the device sends a
   fresh nonce to `POST /api/host/challenge`, with the origin it reached and, where it sees it,
   the TLS key the connection presented. The Host's identity signs the nonce with that key only
-  when it is one of the keys it signs as its own (on the network listener; the local socket
-  presents none), and with the origin only when it is one of its routes: a relay presenting a
-  key of its own gets neither. A device sends its credential only over a connection whose
+  when it is one of the keys it signs as its own (on the network entry; the local socket and the
+  local entry present none), and with the origin only when it is one of its routes, or, through
+  the local entry, that entry's own origin: a proxy presenting a key of its own gets neither. A device sends its credential only over a connection whose
   binding it checked, never on the strength of the public `host_id` alone.
 - **On a device that sees TLS keys** (the App on a phone), every connection is bound to its key,
   whoever vouches for its certificate (an authority, or none): the document must list the key
@@ -156,11 +175,14 @@ the Host keeps only its hash:
    entered by hand, and compares the identity fingerprint it found with the one shown), checks the
    Host's signed identity, makes a request ID and a credential and keeps them, then sends the code
    with a name and the credential's hash under its own request ID. The terminal shows the
-   request: the device's name, its fingerprint (of the credential's hash) and the scopes it asks
-   for.
-3. Compare the fingerprint with the one the device shows, then approve or reject. Without a
+   request: the device's name, its request code and the scopes it asks for. The request code is
+   six digits the Host chose at random for it, none another waiting request's; the device shows
+   the same. It is no secret and never typed; the request's ID stays a detail.
+3. Compare the request code with the one the device shows, then approve or reject. Without a
    terminal, `host pair` prints the code and exits; decide with `--approve REQUEST` or
-   `--reject REQUEST`.
+   `--reject REQUEST`, which show the request first. An approval names the request as shown: its
+   request code, the hash of its credential and its scopes; the Host refuses one that differs
+   (`pairing_mismatch`).
 4. Approved, the device confirms with its credential that it holds it; `host devices` marks a
    device not confirmed yet as `(unconfirmed)`.
 
@@ -190,9 +212,12 @@ meanwhile: expired if its time is up, invalidated if its code was lost (wrong co
 still pending. The code is used up by the approval. Rejecting invalidates the code, as do ten
 wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
 approved confirms by its credential alone, and one that was not is told it is unknown. Paired
-devices are kept in `settings/host/management.json` (format 2), each with its credential's hash only,
-until `alphaavatar host devices --revoke DEVICE` or the device revokes itself; devices of an
-earlier development build's format are dropped when the Host starts, and pair again.
+devices are kept in `settings/host/management.json` (format 3, with the first authorization's
+state), each with its credential's hash only, until `alphaavatar host devices --revoke DEVICE` or
+the device revokes itself. Format 2 is read with its devices kept, the state found once from them
+and stored; devices of an earlier development build's format are dropped when the Host starts, and
+pair again; a store the Host cannot read, or of a newer format, stops it rather than being taken
+for one without devices.
 
 | Scope | Allows |
 | --- | --- |
@@ -201,9 +226,29 @@ earlier development build's format are dropped when the Host starts, and pair ag
 
 The Host's own lifecycle (`host stop`) stays with its local user.
 
+### The first device, on the Host's computer
+
+A browser on the Host's own computer, opened at the local entry, asks as the first device without
+a code: the same request as above (its own ID and credential, kept before it is sent, its request
+code compared), made at `PUT /api/pairing/local/{id}` and decided by the Host's own user alone (now
+`alphaavatar host pair --approve`; the Host's application, with the operating system verifying
+whoever approves, comes next). It asks for `manage` and `pair`.
+
+- **Open until a device holds `pair`.** The approval granting `pair` closes the first authorization
+  in the same write as its device, and only then are other local requests still waiting
+  invalidated. Revoking devices, even the last, never opens it again.
+- **Closed refuses new requests only.** A request made before is still found, repeated under its ID
+  and confirmed: after a Host restart its device confirms by its credential alone, as any approved
+  device does.
+- **One waiting at a time** (`local_request_pending` for another); a closed one refuses with
+  `bootstrap_closed`.
+- **Reopened by the Host's own user:** `POST /api/pairing/local/open` (its local socket only) opens a
+  window for one request, for 10 minutes, after which it ends; a Host restart ends it too.
+- An approval rechecks all of it under the one decision lock every approval takes.
+
 ## The management API
 
-JSON over HTTP, the same on the local socket and the network listener. Its contract is exported
+JSON over HTTP, the same on the local socket, the local entry and the network entry. Its contract is exported
 from the Host's protocol models
 (`avatar-host/alphaavatar/host/service/management/api/contract.json`): every endpoint, who may call
 it, what it reads and answers, its refusals, and for an operation how repeating and canceling it
@@ -219,6 +264,9 @@ hash of all of it.
   version and protocol), before anything runs. The CLI's requests on the local socket are checked
   too. A different release is refused whichever is older: there is no compatibility layer, and no
   `/v1/` path.
+- **Every change is JSON:** a `POST`, `PUT`, `PATCH` or `DELETE` carries `Content-Type:
+  application/json` and an object, `{}` for one of no fields; anything else is refused before it
+  is read (415, `invalid_media_type`), on every channel.
 - Over the network, a paired device sends `Authorization: Bearer <credential>`, the credential it
   made when it paired, after a [challenge](#the-hosts-identity) on the same connection. A refusal
   answers
@@ -244,7 +292,10 @@ hash of all of it.
 | `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
 | `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
 | `GET`, `DELETE /api/pairing/requests/{id}` | the request's credential | Its state and, once approved, the device's ID; withdraw it |
-| `POST /api/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request |
+| `POST /api/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request; an approval names it as shown (`comparison_code`, `credential_sha256`, `scopes`); a local request is the Host's own user's to decide |
+| `GET /api/pairing/local` | a visitor of the local entry | Whether a first device may ask now, and whether one request waits |
+| `PUT /api/pairing/local/{id}` | a visitor of the local entry | A first device's request without a code; the same again finds it, closed or not |
+| `POST /api/pairing/local/open` | the local user | Reopen the first authorization's window for one request |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
 | `POST /api/host/stop` | the local user | Stop the Host |

@@ -38,7 +38,7 @@ async function invitation(host: RunningHost): Promise<PairingTarget> {
   const made = await host.local("POST", "/api/pairing/codes");
   expect(made.status).toBe(201);
   const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
-  return { address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "session" };
+  return { kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "session" };
 }
 
 describe("a Host of this checkout", () => {

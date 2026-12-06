@@ -56,6 +56,7 @@ function invited(url = HTTPS, more: Partial<PairingTarget> = {}, of: FakeHost = 
     `&expires=${encodeURIComponent(EXPIRES)}&r=${encodeURIComponent(url)}&spki=${OWN_KEY}`;
   const invitation = parseInvitation(link);
   return {
+    kind: "invitation",
     address: invitation.url,
     routes: invitation.routes,
     code: invitation.code,
@@ -296,8 +297,9 @@ describe("requesting", () => {
     expect(network.received.some((request) => (request.body ?? "").includes(credential))).toBe(false);
 
     const shown = step(service);
-    const hex = sha256Hex(sha256Hex(credential)).slice(0, 16).toUpperCase();
-    expect(shown).toMatchObject({ step: "waiting", interrupted: false, request: { scopes: ["manage"], fingerprint: (hex.match(/.{4}/g) ?? []).join("-") } });
+    const made = host.requests.get(before!.requestId)!;
+    // The request code the Host chose, as it shows it to whoever decides.
+    expect(shown).toMatchObject({ step: "waiting", interrupted: false, request: { kind: "invitation", scopes: ["manage"], comparisonCode: made.comparison } });
     expect(registry.snapshot().hosts[0]).toMatchObject({
       address: HTTPS,
       identity: { state: "confirmed", hostId: host.hostId, identityKey: host.identity.identityKey, sequence: 1 },
@@ -583,7 +585,7 @@ describe("waiting", () => {
             trust: { kind: "pinned", pins: [OWN_KEY] },
             listed: { routes: [HTTPS], tlsSpki: [OWN_KEY] },
           },
-          { requestId: "another-request-000001", credential: new DeviceCredential("another-synthetic-credential-0123456789"), code: CODE, deviceName: "Other tab", scopes: ["manage"], persistence: "session", expiresAt: null },
+          { requestId: "another-request-000001", credential: new DeviceCredential("another-synthetic-credential-0123456789"), kind: "invitation", code: CODE, deviceName: "Other tab", scopes: ["manage"], persistence: "session", expiresAt: null },
         );
       }
       const sent = credentialed().filter((request) => request.credential === old).length;
@@ -1320,5 +1322,162 @@ describe("routes", () => {
     await clock.advance(2_000);
     await settle();
     expect(step(service).step).toBe("saved");
+  });
+});
+
+describe("a first device on the Host's own computer", () => {
+  /** The Host's local entry: this computer's browser's, plain HTTP on loopback. */
+  const HERE = "http://127.0.0.1:8091";
+
+  beforeEach(() => {
+    network.asBrowser();
+    network.hosts.set(HERE, host);
+  });
+
+  function local(service: PairingService): Promise<void> {
+    return service.beginLocal({ address: HERE, deviceName: "AlphaAvatar in a browser", persistence: "session" });
+  }
+
+  const localPuts = () => puts().filter((request) => request.path.startsWith("/api/pairing/local/"));
+
+  /** The kept local request, as the Host received it although its answer was lost. */
+  async function arrived(): Promise<string> {
+    const held = (await kept())!;
+    const made = host.submitLocal(held.requestId, { device_name: held.deviceName, scopes: [...held.scopes], credential_sha256: sha256Hex(held.credential.reveal()) }, clock.now());
+    expect(made.status).toBe(200);
+    return held.requestId;
+  }
+
+  it("asks without a code for manage and pair, shows the Host's request code, and is saved once approved", async () => {
+    const service = pairing();
+    await local(service);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { kind: "local", address: HERE }, scopes: ["manage", "pair"], compare: false });
+    await service.request();
+    await settle();
+
+    const [put] = localPuts();
+    expect(put!.path).toBe(`/api/pairing/local/${host.lastRequest}`);
+    expect(JSON.parse(put!.body!)).toEqual({ device_name: "AlphaAvatar in a browser", scopes: ["manage", "pair"], credential_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    const made = host.requests.get(host.lastRequest)!;
+    expect(step(service)).toMatchObject({ step: "waiting", request: { kind: "local", comparisonCode: made.comparison } });
+
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved", scopes: ["manage", "pair"] });
+    expect(host.firstOpen).toBe(false);
+  });
+
+  it("says when the Host takes no first device, closed or another request waiting, and sends nothing", async () => {
+    host.firstOpen = false;
+    const service = pairing();
+    await local(service);
+    expect(step(service)).toMatchObject({ step: "local_unavailable", reason: "closed" });
+
+    host.firstOpen = true;
+    host.submitLocal("someone-else-request01", { device_name: "Other", scopes: ["manage", "pair"], credential_sha256: "b".repeat(64) }, clock.now());
+    await local(service);
+    expect(step(service)).toMatchObject({ step: "local_unavailable", reason: "waiting" });
+    expect(localPuts()).toEqual([]);
+    expect(registry.snapshot().hosts).toEqual([]);
+  });
+
+  it("approved and stored, its answer lost, the Host restarted: sent again, refused as closed, the credential confirms the same device", async () => {
+    const service = pairing();
+    await local(service);
+    network.fail("/api/pairing/local/*", "network"); // No answer came.
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "unknown" });
+    expect((await kept())!.stage).toBe("unsent");
+
+    // It had reached the Host, which approved it (closing the first authorization), then restarted.
+    host.approve(await arrived());
+    host.restart("2026-12-01T00:05:00Z");
+    const devices = host.devices.size;
+
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved", scopes: ["manage", "pair"] });
+    expect(host.devices.size).toBe(devices); // The same device: none other made
+    expect(host.requests.size).toBe(0); // Nor a second request
+    expect((await kept())!.stage).toBe("confirmed");
+  });
+
+  it("refused as closed and never approved: only the Host refusing the credential ends it; no answer keeps everything", async () => {
+    const service = pairing();
+    await local(service);
+    network.fail("/api/pairing/local/*", "network");
+    await service.request();
+    await settle();
+    host.firstOpen = false; // Another device was granted pair meanwhile.
+
+    // Confirming gets no answer: kept, credential and request alike, to go on with.
+    network.fail("/api/devices/self/confirm", "network");
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "interrupted" });
+    expect((await kept())!.stage).toBe("unsent");
+
+    // The Host refuses the credential when asked: it ends as closed, and nothing stays here.
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "closed" });
+    expect(await kept()).toBeNull();
+  });
+
+  it("refused because another request waits: confirmed first, then said busy", async () => {
+    const service = pairing();
+    await local(service);
+    network.fail("/api/pairing/local/*", "network");
+    await service.request();
+    await settle();
+    host.submitLocal("someone-else-request01", { device_name: "Other", scopes: ["manage", "pair"], credential_sha256: "b".repeat(64) }, clock.now());
+
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "busy" });
+    expect(network.received.some((request) => request.path === "/api/devices/self/confirm")).toBe(true);
+    expect(await kept()).toBeNull();
+  });
+
+  it("goes on with the local request it keeps for this Host, never a second one beside it", async () => {
+    const first = pairing();
+    await local(first);
+    await first.request();
+    await settle();
+    const requestId = host.lastRequest;
+    await first.close();
+
+    const again = pairing(); // The page opened again, the App started again.
+    await local(again);
+    await settle();
+    // Its request code, as the Host says it again when asked (none kept here).
+    expect(step(again)).toMatchObject({ step: "waiting", request: { kind: "local", requestId, comparisonCode: host.requests.get(requestId)!.comparison } });
+    expect(localPuts()).toHaveLength(1);
+    expect(host.requests.size).toBe(1);
+  });
+
+  it("sends nothing when it cannot keep its credential first", async () => {
+    const service = pairing();
+    await local(service);
+    secrets.faults.fail("set");
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "storage" });
+    expect(localPuts()).toEqual([]);
+  });
+
+  it("finds the Host serving this page only at its local entry's own origin, answering /hello", async () => {
+    expect(await pairing({ pageOrigin: HERE }).localEntry()).toBe(HERE);
+    for (const origin of ["http://localhost:8091", "https://127.0.0.1:8091", "https://app.example", null]) {
+      network.hosts.set(origin ?? "none", host);
+      expect(await pairing({ pageOrigin: origin }).localEntry()).toBeNull();
+    }
+    host.bootstrap = "unreadable"; // Something else answers there.
+    expect(await pairing({ pageOrigin: HERE }).localEntry()).toBeNull();
+    network.hosts.delete(HERE); // Nothing listens.
+    expect(await pairing({ pageOrigin: HERE }).localEntry()).toBeNull();
+    expect(network.received.every((request) => request.path === "/hello")).toBe(true);
   });
 });

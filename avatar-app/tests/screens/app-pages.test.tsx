@@ -160,6 +160,15 @@ describe("first use", () => {
     expect(mockRouter.replace).toHaveBeenCalledWith("/pair?mode=manual"); // Within getting started: in its place.
   });
 
+  it("in a browser the Host on this computer serves: authorize this browser there, without a code", async () => {
+    const authorize = jest.fn();
+    await render(<WelcomeScreen web hasHosts={false} onAuthorizeHere={authorize} />);
+    expect(screen.getByText(/The Host on this computer opened this page/)).toBeTruthy();
+    expect(buttons()).not.toContain("Open installation guide"); // Installed already: it serves this page
+    await fireEvent.press(screen.getByLabelText("Authorize this browser"));
+    expect(authorize).toHaveBeenCalledTimes(1);
+  });
+
   it("guide installing with the release's commands, and offer no install button", async () => {
     const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     await render(<InstallScreen />);

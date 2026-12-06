@@ -29,6 +29,7 @@ from alphaavatar.host.service.management.security.access import (
     ANONYMOUS,
     OWNER,
     POLICY,
+    VISITOR,
     authenticate,
     permit,
 )
@@ -63,7 +64,9 @@ async def refused_async(call) -> str:
 @pytest.fixture
 async def service(tmp_path: Path) -> HostService:
     host = HostService(
-        ApplicationPaths.from_root(tmp_path / "home"), ManagementConfig(port=0), environ={}
+        ApplicationPaths.from_root(tmp_path / "home"),
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0),
+        environ={},
     )
     await host.prepare()
     await host.devices.load()
@@ -78,8 +81,14 @@ def test_the_policy_says_what_every_action_needs():
 def test_each_action_is_allowed_to_whom_the_policy_says(action):
     needs = POLICY[action]
     if needs == Requirement.PUBLIC:
-        for anyone in (OWNER, ANONYMOUS, MANAGING, PAIRING):
+        for anyone in (OWNER, ANONYMOUS, VISITOR, MANAGING, PAIRING):
             permit(anyone, action)
+        return
+    if needs == Requirement.VISITOR:
+        # This computer's local entry alone: not the network, the Host's user or a device.
+        permit(VISITOR, action)
+        for other in (OWNER, ANONYMOUS, MANAGING, PAIRING, BOTH):
+            assert refused(lambda other=other: permit(other, action)) == "forbidden"
         return
     if needs == Requirement.DEVICE:
         # A device's own: any paired device, whatever its scopes; the Host's user is no device.
@@ -92,6 +101,7 @@ def test_each_action_is_allowed_to_whom_the_policy_says(action):
     permit(OWNER, action)  # The Host's own user: every other action.
 
     assert refused(lambda: permit(ANONYMOUS, action)) == "unauthorized"
+    assert refused(lambda: permit(VISITOR, action)) == "unauthorized"
     for device in (MANAGING, PAIRING, BOTH):
         if needs != Requirement.OWNER and needs in device.scopes:
             permit(device, action)
@@ -109,6 +119,9 @@ def test_a_token_names_its_device_on_the_network_and_the_local_socket_is_the_own
     )
     for header in ("Bearer unknown", "Basic good", "Bearer ", ""):
         assert authenticate(Channel.NETWORK, header, lookup) == ANONYMOUS
+        # Without a device's credential, the local entry's caller is a visitor: never the owner.
+        assert authenticate(Channel.LOOPBACK, header, lookup) == VISITOR
+    assert authenticate(Channel.LOOPBACK, "Bearer good", lookup).kind == PrincipalKind.DEVICE
 
 
 async def test_every_route_is_checked_for_its_action_and_every_action_has_a_route(service):
@@ -117,6 +130,9 @@ async def test_every_route_is_checked_for_its_action_and_every_action_has_a_rout
     assert {endpoint.action for endpoint, _ in routes} == set(Action)
     app = api.application(Channel.NETWORK)
     assert len([route for route in app.router.routes() if route.method != "HEAD"]) == len(routes)
+    # The local entry: the same routes, then the App's pages after them.
+    here = list(api.application(Channel.LOOPBACK).router.routes())
+    assert len([route for route in here if route.method != "HEAD"]) == len(routes) + 1
 
 
 async def test_components_refuse_callers_the_policy_does_not_allow_without_http(service):
@@ -127,7 +143,18 @@ async def test_components_refuse_callers_the_policy_does_not_allow_without_http(
     assert await refused_async(lambda: service.configuration.credentials(PAIRING)) == "forbidden"
     assert refused(lambda: service.configuration.check(PAIRING, None, [])) == "forbidden"
     assert await refused_async(lambda: service.pairing.new_code(MANAGING)) == "forbidden"
-    assert await refused_async(lambda: service.pairing.approve(MANAGING, "any")) == "forbidden"
+    assert (
+        await refused_async(
+            lambda: service.pairing.approve(
+                MANAGING,
+                "any",
+                comparison_code="000000",
+                credential_sha256="0" * 64,
+                scopes=["manage"],
+            )
+        )
+        == "forbidden"
+    )
     assert refused(lambda: service.devices.listed(MANAGING)) == "forbidden"
     assert await refused_async(lambda: service.devices.revoke(ANONYMOUS, "any")) == "unauthorized"
     assert await refused_async(lambda: service.status(ANONYMOUS)) == "unauthorized"

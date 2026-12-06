@@ -68,6 +68,7 @@ import {
   type ConfirmedIdentity,
   type HeldCredential,
   type HostEntry,
+  type PairingKind,
 } from "../hosts/host-registry";
 import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
 import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
@@ -75,16 +76,23 @@ import { IdentityError, prove, type Expected, type IdentityProblem } from "../ho
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
 export const PAIRING_SCOPES: readonly Scope[] = ["manage"];
+/** What a first device asks for on the Host's own computer: to manage it, and the devices that
+ * may (inviting and approving others). */
+export const LOCAL_SCOPES: readonly Scope[] = ["manage", "pair"];
 
 const POLL_MS = 2_000;
 const POLL_MAX_MS = 30_000;
 
-/** Where to pair, and what to expect there: from an invitation, or entered by hand. */
+/** Where to pair, and what to expect there: from an invitation, entered by hand, or (`local`)
+ * the Host that serves this page, on its own computer, which a first device asks without a
+ * code. */
 export interface PairingTarget {
+  readonly kind: PairingKind;
   /** The address shown: the first route, until one is taken; then that one. */
   readonly address: string;
   /** Every route to try: the invitation's, or the address entered. */
   readonly routes: readonly string[];
+  /** The invitation's code, or the one entered; none for a local request. */
   readonly code: string;
   /** From an invitation: the Host's identity key, the key of the certificate it serves itself,
    * and when its code ends. */
@@ -108,8 +116,10 @@ export interface FoundHost {
 export interface PendingRequest {
   readonly entryId: string;
   readonly requestId: string;
-  /** The fingerprint of this device's credential, as the Host shows it, to compare. */
-  readonly fingerprint: string | null;
+  readonly kind: PairingKind;
+  /** The request's comparison code, as the Host chose it and shows it to whoever decides; null
+   * until the Host said it (a request sent again after a restart, before its first answer). */
+  readonly comparisonCode: string | null;
   readonly expiresAt: number | null;
   readonly scopes: readonly Scope[];
   readonly deviceName: string;
@@ -157,6 +167,10 @@ export type PairingStep =
   | { readonly step: "not_this_host"; readonly target: PairingTarget }
   /** This Host is already paired here (or a device of this one waits for its confirmation). */
   | { readonly step: "already_paired"; readonly entryId: string; readonly target: PairingTarget }
+  /** The Host serving this page takes no first device's request now: `closed` (a device holds
+   * `pair`: ask it for an invitation) or `waiting` (another local request waits). Nothing was
+   * sent. */
+  | { readonly step: "local_unavailable"; readonly reason: "closed" | "waiting"; readonly target: PairingTarget }
   | {
       readonly step: "confirm";
       readonly target: PairingTarget;
@@ -173,9 +187,11 @@ export type PairingStep =
       readonly step: "not_requested";
       /** `wrong_code`, `no_code` (expired, used or replaced), `conflict` (another request had
        * its ID), `refused` (invalid), `storage` (the credential could not be kept: nothing was
-       * sent), `saved_changed` (the saved Host changed since the check), or `unknown` (no answer
-       * came: the request may exist; it is kept, and `resume` sends it again as it was). */
-      readonly reason: "wrong_code" | "no_code" | "conflict" | "refused" | "storage" | "saved_changed" | "unknown";
+       * sent), `saved_changed` (the saved Host changed since the check), `closed` / `busy` (a
+       * local request: the first authorization closed, or another local request waits, and
+       * the Host refused this credential when asked), or `unknown` (no answer came: the
+       * request may exist; it is kept, and `resume` sends it again as it was). */
+      readonly reason: "wrong_code" | "no_code" | "conflict" | "refused" | "storage" | "saved_changed" | "closed" | "busy" | "unknown";
       readonly target: PairingTarget | null;
       readonly entryId: string | null;
     }
@@ -229,7 +245,13 @@ export interface PairingServiceOptions {
    * own, on `network`, when none is given. */
   readonly routes?: RouteProber;
   readonly timeouts?: Partial<Timeouts>;
+  /** The origin this page was served from (Web), where a Host's local entry may serve it. */
+  readonly pageOrigin?: string | null;
 }
+
+/** A Host's local entry, as it names itself: plain HTTP on this computer's loopback address, its
+ * own port; no other name of this computer is its origin. */
+const LOCAL_ENTRY = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 
 const ALWAYS_ACTIVE: AppActivity = { active: () => true, subscribe: () => () => undefined };
 
@@ -240,6 +262,16 @@ const REFUSED: Readonly<Record<string, "wrong_code" | "no_code" | "conflict" | "
   pairing_unavailable: "no_code",
   request_conflict: "conflict",
   invalid_request: "refused",
+};
+
+/** What the Host refuses a local request for that may follow its approval (an answer lost, the
+ * Host restarted, the first authorization closed by that very approval, or another request
+ * waiting since): never taken for nothing on the Host. The credential is confirmed first, as a
+ * request gone after a restart is: confirmed, the device was approved; refused (the Host does
+ * not know the credential), it ends, as `closed` or `busy`. */
+const LOCAL_REFUSED: Readonly<Record<string, "closed" | "busy">> = {
+  bootstrap_closed: "closed",
+  local_request_pending: "busy",
 };
 
 /** What a probe that no route passed failed of, most telling first, as a single route's failure
@@ -263,7 +295,8 @@ interface Via {
 
 /** A request waited for: its own controller and timer, ended only when the pairing is left. */
 interface Waiting {
-  readonly request: PendingRequest;
+  /** The request, its comparison code filled in once the Host says it. */
+  request: PendingRequest;
   readonly held: HeldCredential;
   readonly controller: AbortController;
   failures: number;
@@ -301,6 +334,7 @@ export class PairingService {
   readonly #activity: AppActivity;
   readonly #routes: RouteProber;
   readonly #timeouts: Partial<Timeouts> | undefined;
+  readonly #pageOrigin: string | null;
   readonly #unsubscribe: () => void;
 
   // The step shown, and who listens to it.
@@ -331,6 +365,7 @@ export class PairingService {
     const network = options.network ?? unchangingNetwork();
     this.#routes = options.routes ?? new RouteProber({ network, clock: this.#clock });
     this.#timeouts = options.timeouts;
+    this.#pageOrigin = options.pageOrigin ?? null;
     this.#unsubscribe = network.subscribe(this.#networkChanged);
   }
 
@@ -472,16 +507,6 @@ export class PairingService {
     await prove(client, held, this.#crypto!, this.#newKey(32), { signal });
   }
 
-  /** The fingerprint of a credential, as the Host shows it beside its request. */
-  async #fingerprint(credential: DeviceCredential): Promise<string | null> {
-    try {
-      const hex = (await this.#sha256(await this.#sha256(credential.reveal()))).slice(0, 16).toUpperCase();
-      return (hex.match(/.{4}/g) ?? []).join("-");
-    } catch {
-      return null;
-    }
-  }
-
   /** Whether the saved Host `entryId` is still saved, as this tab last read it. */
   #saved(entryId: string): boolean {
     return this.#registry.snapshot().hosts.some((host) => host.id === entryId);
@@ -603,6 +628,21 @@ export class PairingService {
       this.#show({ step: "not_this_host", target: shown });
       return;
     }
+    if (target.kind === "local") {
+      // Whether a first device may ask now, read where it is asked; nothing is sent otherwise.
+      let open;
+      try {
+        open = await reached.sending.localState({ signal });
+      } catch (error) {
+        if (fresh()) this.#show(this.#checkFailed(error, shown));
+        return;
+      }
+      if (!fresh()) return;
+      if (!open.open) {
+        this.#show({ step: "local_unavailable", reason: open.waiting ? "waiting" : "closed", target: shown });
+        return;
+      }
+    }
 
     this.#found = {
       target: shown,
@@ -620,8 +660,8 @@ export class PairingService {
       target: shown,
       host: { hostId: document.host_id, fingerprint, version: document.version },
       transport,
-      scopes: PAIRING_SCOPES,
-      compare: target.expected === null,
+      scopes: target.kind === "local" ? LOCAL_SCOPES : PAIRING_SCOPES,
+      compare: target.expected === null && target.kind !== "local",
     });
   }
 
@@ -629,8 +669,9 @@ export class PairingService {
    * Check `target` and show what was found: asked from an invitation, or an address and code
    * entered by hand. One asked for while a pairing is under way waits for it to end.
    */
-  begin(target: PairingTarget): Promise<void> {
+  begin(asked: Omit<PairingTarget, "kind"> & { readonly kind?: PairingKind }): Promise<void> {
     if (this.#closed) return Promise.resolve();
+    const target: PairingTarget = { ...asked, kind: asked.kind ?? "invitation" };
     let routes: string[];
     try {
       routes = [...new Set([target.address, ...target.routes].map((route) => normalizeHostAddress(route)))];
@@ -647,7 +688,52 @@ export class PairingService {
     return this.#check(checked);
   }
 
+  /**
+   * The Host's local entry this page was served from: its origin, when it is one
+   * (`http://127.0.0.1:<port>`) and a Host answers `/hello` there; null otherwise. Nothing but
+   * `/hello` is asked: whose Host it is, `beginLocal` proves before anything is sent.
+   */
+  async localEntry(options: { readonly signal?: AbortSignal } = {}): Promise<string | null> {
+    const origin = this.#pageOrigin;
+    if (this.#closed || origin === null || !LOCAL_ENTRY.test(origin) || this.#transport === null) return null;
+    try {
+      const { hello } = await this.#client(origin, null).hello(options);
+      return hello.product === "alphaavatar" ? origin : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Ask the Host serving this page (`address`, this page's own origin), on its own computer, as
+   * a first device, without a code. A local request this device keeps for it already is gone on
+   * with instead: never a second one beside it.
+   */
+  async beginLocal(asked: { readonly address: string; readonly deviceName: string; readonly persistence: SecretPersistence }): Promise<void> {
+    if (this.#closed) return;
+    let kept: HeldCredential | null = null;
+    let entryId: string | null = null;
+    try {
+      entryId = await this.#registry.recordAt(normalizeHostAddress(asked.address));
+      kept = entryId === null ? null : await this.#registry.credential(entryId);
+    } catch {
+      kept = null;
+    }
+    if (entryId !== null && kept?.kind === "local" && (kept.stage === "unsent" || kept.stage === "sent")) {
+      await this.resume(entryId);
+      return;
+    }
+    await this.begin({ kind: "local", address: asked.address, routes: [asked.address], code: "", expected: null, deviceName: asked.deviceName, persistence: asked.persistence });
+  }
+
   // Requesting
+
+  /** A local request the Host refused as one that may follow its approval (`LOCAL_REFUSED`):
+   * the credential is confirmed, as after a restart; the Host refusing it ends the request as
+   * `reason`, and nothing of it stays here. */
+  async #refusedLocal(entryId: string, held: HeldCredential, target: PairingTarget | null, reason: "closed" | "busy"): Promise<void> {
+    await this.#confirmDevice(entryId, held, null, { step: "not_requested", reason, target, entryId: null });
+  }
 
   /** Send the kept request, as it was made; its outcome decides what is kept. */
   async #submit(entryId: string, held: HeldCredential, target: PairingTarget | null, signal: AbortSignal, fresh: () => boolean): Promise<void> {
@@ -663,11 +749,10 @@ export class PairingService {
       if (!fresh()) return;
       const credentialSha256 = await this.#sha256(held.credential.reveal());
       asked = true;
-      made = await sending.submitPairing(
-        held.requestId,
-        { code: held.code, deviceName: held.deviceName, scopes: held.scopes, credentialSha256 },
-        { signal },
-      );
+      made =
+        held.kind === "local"
+          ? await sending.submitLocal(held.requestId, { deviceName: held.deviceName, scopes: held.scopes, credentialSha256 }, { signal })
+          : await sending.submitPairing(held.requestId, { code: held.code, deviceName: held.deviceName, scopes: held.scopes, credentialSha256 }, { signal });
       this.#after(via, null);
     } catch (error) {
       this.#after(via, error);
@@ -677,6 +762,11 @@ export class PairingService {
       // be sent again as it was (the Host finds the same request): a version not this App's,
       // an identity not shown, another request's refusal, no answer.
       const code = asked && error instanceof HostError ? error.detail.code : undefined;
+      const local = held.kind === "local" && code !== undefined ? LOCAL_REFUSED[code] : undefined;
+      if (local !== undefined) {
+        await this.#refusedLocal(entryId, held, target, local);
+        return;
+      }
       const reason = code === undefined ? undefined : REFUSED[code];
       if (reason !== undefined) {
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
@@ -706,7 +796,8 @@ export class PairingService {
     const request: PendingRequest = {
       entryId,
       requestId: held.requestId,
-      fingerprint: await this.#fingerprint(held.credential),
+      kind: held.kind,
+      comparisonCode: made.comparison_code,
       expiresAt: Number.isNaN(expiresAt) ? held.expiresAt : expiresAt,
       scopes: held.scopes,
       deviceName: held.deviceName,
@@ -727,6 +818,7 @@ export class PairingService {
     // The credential, made here and kept, with what the request is made of, before it goes.
     const requestId = this.#newKey(16);
     const credential = new DeviceCredential(this.#newKey(32));
+    const scopes = target.kind === "local" ? LOCAL_SCOPES : PAIRING_SCOPES;
     let entry: HostEntry;
     try {
       entry = await this.#registry.beginPairing(
@@ -743,9 +835,10 @@ export class PairingService {
         {
           requestId,
           credential,
+          kind: target.kind,
           code: target.code,
           deviceName: target.deviceName,
-          scopes: PAIRING_SCOPES,
+          scopes,
           persistence: target.persistence,
           expiresAt: target.expected?.expiresAt ?? null,
         },
@@ -774,10 +867,11 @@ export class PairingService {
       identityKey: found.identity.identityKey,
       stage: "unsent",
       requestId,
+      kind: target.kind,
       code: target.code,
       deviceName: target.deviceName,
       deviceId: null,
-      scopes: PAIRING_SCOPES,
+      scopes,
       persistence: entry.credential.persistence ?? target.persistence,
       expiresAt: target.expected?.expiresAt ?? null,
     };
@@ -867,6 +961,7 @@ export class PairingService {
     const signal = poll.signal;
     let state: string | null = null;
     let deviceId: string | null = null;
+    let comparisonCode: string | null = null;
     let differs: CompatibilityValue | null = null;
     let gone = false;
     let asked = false;
@@ -884,6 +979,7 @@ export class PairingService {
         const polled = await sending.withCredential(held.credential).pollPairing(request.requestId, { signal });
         state = polled.state;
         deviceId = polled.device_id;
+        comparisonCode = polled.comparison_code;
         this.#after(via, null);
       }
     } catch (error) {
@@ -919,6 +1015,9 @@ export class PairingService {
       return;
     }
     waiting.failures = 0;
+    if (comparisonCode !== null && comparisonCode !== waiting.request.comparisonCode) {
+      waiting.request = { ...waiting.request, comparisonCode };
+    }
 
     // The Host no longer has it (restarted, or it long ended): approved before, the device
     // confirms by its credential alone; not, it is refused.
@@ -935,7 +1034,7 @@ export class PairingService {
       this.#next();
       return;
     }
-    this.#show({ step: "waiting", request, interrupted: false, compatibility: null });
+    this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null });
     this.#later(waiting, POLL_MS);
   }
 
@@ -995,7 +1094,12 @@ export class PairingService {
 
   /** Approved: kept so, then the device confirms it holds its credential, and the Host is
    * chosen. Not approved after all (the Host refuses the credential), it ends. */
-  async #confirmDevice(entryId: string, held: HeldCredential, deviceId: string | null): Promise<void> {
+  async #confirmDevice(
+    entryId: string,
+    held: HeldCredential,
+    deviceId: string | null,
+    refused: PairingStep = { step: "invalidated", entryId },
+  ): Promise<void> {
     const { signal, fresh } = this.#begin();
     this.#show({ step: "confirming", entryId });
     try {
@@ -1023,7 +1127,7 @@ export class PairingService {
         // The Host does not know the credential, as confirming it answers (not the identity or
         // the challenge before it): never approved, or revoked since.
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
-        if (fresh()) this.#show({ step: "invalidated", entryId });
+        if (fresh()) this.#show(refused);
       } else {
         const kept = this.#kept(entryId, error);
         if (kept !== null) this.#show(kept);
@@ -1181,7 +1285,8 @@ export class PairingService {
         const request: PendingRequest = {
           entryId,
           requestId: held.requestId,
-          fingerprint: await this.#fingerprint(held.credential),
+          kind: held.kind,
+          comparisonCode: null,
           expiresAt: held.expiresAt,
           scopes: held.scopes,
           deviceName: held.deviceName,

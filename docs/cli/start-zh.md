@@ -10,7 +10,7 @@ alphaavatar start [<bundle> | <file>] [KEY=VALUE ...]
 - **没有 Host 在运行**：start 在本进程中运行一个 Host（含管理服务），并在其中运行 Avatar。这个 Host 与它的 Avatar 同生命周期：Ctrl+C 或 SIGTERM 会把两者都停止，Avatar 停止或失败时也一样。见[谁启动什么](host-zh.md#谁启动什么什么会停止它)。
 - 按名称加载 bundle，或加载 YAML／JSON 文件，省略时加载默认 bundle；见[选择配置](config.md#choosing-a-configuration)。
 - 每个变量依次从环境、`.env`（`ENV_FILE`）、[`alphaavatar setup`](setup.md) 存储的凭据中读取；见[凭据](config.md#credentials)。
-- INFO 级别日志；健康检查服务器位于 `127.0.0.1:8081`；它自己的 Host 的管理服务位于 `127.0.0.1:8091`（[设置](host-zh.md#设置)），该端口被占用时只保留本地 socket。
+- INFO 级别日志；健康检查服务器位于 `127.0.0.1:8081`；它自己的 Host 的管理服务，本机入口位于 `http://127.0.0.1:8091`（[设置](host-zh.md#设置)），该端口被占用时只保留本地 socket。
 - 首次运行时创建应用主目录和 Avatar 工作区。
 - Ctrl+C 或 SIGTERM 会在其拥有的所有资源释放后停止它。
 - 启动前校验配置；[`alphaavatar config check`](config.md#config-check) 执行相同的校验，但不启动。

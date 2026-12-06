@@ -59,7 +59,7 @@ sets `application.home`, it must name that same home. See
 │       ├── settings.yaml          # Its management settings (management:).
 │       ├── identity.key           # Its identity key: the Host itself.
 │       ├── identity.json          # Its signed document's sequence.
-│       ├── management.json        # The paired devices.
+│       ├── management.json        # The paired devices, and whether a first device may ask.
 │       └── management.key, .crt   # Off loopback without tls: its own TLS key and certificate.
 ├── run/
 │   └── host/                      # The running Host's lock and run file; readable only by you.
@@ -88,7 +88,7 @@ identifier, and the filesystem-safe form of the Avatar ID.
   `settings/host/`: `settings.yaml` holds its `management` settings; `identity.key` is its
   identity: lose or replace it and it is another Host, which every device pairs with again, so
   back it up with the rest; `identity.json` keeps its signed document's sequence;
-  `management.json` holds the devices paired with it, each with its credential's hash;
+  `management.json` holds the devices paired with it, each with its credential's hash, and whether a first device may still ask on this computer without a code;
   `management.key` and `management.crt`, the TLS key and certificate it serves when it listens
   beyond loopback without `management.tls` (a new key is followed by paired devices once the
   identity signs it). `run/host/` holds the lock one running Host takes and `host.json`, naming its
