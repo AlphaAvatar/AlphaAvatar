@@ -101,14 +101,14 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
           ? undefined
           : step.waiting !== null
             ? `${host} kept this window open: a request in it waits for your decision.`
-            : `${host} kept this window open: no device can manage pairing yet, so its first-device window is not closed by this action.`,
+            : `${host} kept this window open: its first authorization is still open, and this action does not close it.`,
         facts: [
           first
             ? { caption: "First-device window is open", title: "Open until a device is allowed to pair", tone: "running", lines: ["One request at a time · No time limit", `Window status confirmed by ${host}`] }
             : { caption: "Browser request window is open", title: remaining(step.window.expires_at, now), tone: "running", lines: ["Closes when time runs out or one request arrives"] },
         ],
         note: first
-          ? "This Host has no device that can approve others yet, so a browser on this computer can ask for access until one is approved with pairing permission. No browser gets access without your review."
+          ? "This Host's first authorization is still open: until a device is allowed to pair, a browser on this computer can ask for access here. It closes then, and revoking devices later never opens it again. No browser gets access without your review."
           : "When a request arrives, compare the code in both windows and review permissions. Your desktop App does not use this step.",
         actions: step.waiting !== null ? [review] : first ? [check] : [{ label: "Close request window", onPress: () => void actions.closeWindow() }, check],
       };
@@ -148,10 +148,18 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
       };
     case "decided":
       return decidedPage(step, host, actions);
+    case "another_host":
+      return {
+        title: "Another Host answered",
+        lead: "Another Host than the one this change was made on answers on this computer now.",
+        facts: [{ caption: "Result not confirmed", title: "Its answer is not used", tone: "waiting", lines: ["What became of this change is read only from the Host it was made on."] }],
+        note: "Nothing is concluded from the other Host's answer: not that the window closed, nor that access was removed.",
+        actions: [{ label: "Back to devices", onPress: () => actions.back() }, { label: "Check again", onPress: () => void actions.check(), primary: true }],
+      };
     case "untold":
       return {
         title: "Earlier result unavailable",
-        lead: `${host} restarted and could not provide the earlier decision record, or never received this change.`,
+        lead: "The Host answering on this computer has no record of this change: it restarted since, another Host answers here now, or it never received it.",
         facts: [{ caption: "Result unknown", title: "Earlier decision not confirmed", tone: "waiting", lines: ["Earlier history unavailable"] }],
         note: "A closed window does not mean access was denied or removed. Whether a client was approved meanwhile can't be told; existing devices keep their access.",
         actions: [{ label: "Review devices", onPress: () => actions.back() }, { label: "Verify again", onPress: () => void actions.verify(), primary: true }],
@@ -183,13 +191,15 @@ function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: str
         ? { caption: "Access now", title: `“${request.device_name}” has access`, tone: "healthy", lines: [`A device on ${host} holds the access it was given · Checked just now`] }
         : access === "gone"
           ? { caption: "Access now", title: "Its access was removed since", tone: "inactive", lines: ["No device on this Host holds it now: it was revoked, or the client removed its own access."] }
-          : { caption: "Access now", title: "Not confirmed", tone: "waiting", lines: ["Whether it still has access could not be read. The approval alone does not say."] };
+          : access === "other_host"
+            ? { caption: "Access now", title: "Not confirmed", tone: "waiting", lines: ["Another Host answered on this computer: its devices say nothing of this approval's access."] }
+            : { caption: "Access now", title: "Not confirmed", tone: "waiting", lines: ["Whether it still has access could not be read. The approval alone does not say."] };
     return {
       title: access === "gone" ? "A request was approved earlier" : "A request was approved",
       lead: `${host} recorded an approval for “${request.device_name}” on this computer.`,
       facts: [{ caption: "Approved", title: "Approval recorded", lines: ["The request's history on this Host"] }, now, shown],
       note: access === "gone" ? "To give it access again, the client asks again and you review the new request." : undefined,
-      actions: access === "unchecked" ? [{ label: "Back to devices", onPress: () => actions.back() }, { label: "Check again", onPress: () => void actions.check(), primary: true }] : [back],
+      actions: access === "unchecked" || access === "other_host" ? [{ label: "Back to devices", onPress: () => actions.back() }, { label: "Check again", onPress: () => void actions.check(), primary: true }] : [back],
     };
   }
   if (request.state === "rejected") {

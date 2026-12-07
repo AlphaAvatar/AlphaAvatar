@@ -13,6 +13,9 @@ import { HOST_INFO, nativeRest } from "../support/host-bridge";
 
 const WINDOW: LocalWindow = { generation: "g2", opened_at: "2026-12-07T00:00:00Z", expires_at: "2026-12-07T00:10:00Z", reopened: true, ended: null };
 const OPERATION = "b3Blbi1vcGVyYXRpb24tMQ";
+/** The Host an operation was made on, and another that took its place on this computer's socket. */
+const HOST_A = "host-a-0123456789abcdef";
+const HOST_B = "host-b-0123456789abcdef";
 const REQUEST: PairingRequest = {
   id: "Zm9yLXRoZS10ZXN0LTAwMQ",
   kind: "local",
@@ -41,7 +44,7 @@ function view(window: LocalWindow | null, ...requests: PairingRequest[]): Pairin
 /** What the Host says of an operation, in turn (its last kept): by default, done, its window as
  * opened (or none, closing), no request. */
 function found(more: Partial<LocalOperation> = {}): LocalOperation {
-  return { operation: OPERATION, kind: "open", state: "done", window: WINDOW, request: null, ...more };
+  return { host_id: HOST_A, operation: OPERATION, kind: "open", state: "done", window: WINDOW, request: null, ...more };
 }
 
 /** `decisions`: what the Host says of a request now, in turn (its last kept): by default, no
@@ -49,7 +52,7 @@ function found(more: Partial<LocalOperation> = {}): LocalOperation {
 function bridge(more: { verification?: Verification; opened?: LocalChange; closed?: LocalChange; views?: PairingView[]; operations?: (LocalOperation | null | Error)[]; decisions?: (PairingDecision | Error)[] } = {}) {
   const views = [...(more.views ?? [view(WINDOW)])];
   const operations = [...(more.operations ?? [found()])];
-  const decisions = [...(more.decisions ?? [{ request: null, device: null }])];
+  const decisions = [...(more.decisions ?? [{ host_id: HOST_A, request: null, device: null }])];
   return {
     pairing: jest.fn(async () => (views.length > 1 ? views.shift()! : views[0]!)),
     decision: jest.fn(async (_requestId: string, _credentialSha256: string) => {
@@ -168,7 +171,7 @@ describe("Devices & access", () => {
   it("a window whose request was approved says the request was approved, never that it expired with nobody authorized", async () => {
     const approved = { ...REQUEST, state: "approved" as const, decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
     const taken = { ...WINDOW, ended: "taken" as const };
-    const given = bridge({ opened: { outcome: "done", window: WINDOW }, views: [view(null)], operations: [found(), found({ window: taken, request: approved })], decisions: [{ request: approved, device: DEVICE }] });
+    const given = bridge({ opened: { outcome: "done", window: WINDOW }, views: [view(null)], operations: [found(), found({ window: taken, request: approved })], decisions: [{ host_id: HOST_A, request: approved, device: DEVICE }] });
     const recovery = await verified(given);
     await recovery.allowBrowser();
     expect(recovery.snapshot()).toMatchObject({ step: "open" });
@@ -182,14 +185,14 @@ describe("Devices & access", () => {
     for (const state of ["approved", "completed"] as const) {
       const approved = { ...REQUEST, state, decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
       // The owner revoked its device, or the client withdrew its own access: no device holds it.
-      const revoked = bridge({ opened: { outcome: "done", window: WINDOW }, operations: [found(), found({ window: taken, request: approved })], decisions: [{ request: approved, device: null }] });
+      const revoked = bridge({ opened: { outcome: "done", window: WINDOW }, operations: [found(), found({ window: taken, request: approved })], decisions: [{ host_id: HOST_A, request: approved, device: null }] });
       const gone = await verified(revoked);
       await gone.allowBrowser();
       await gone.check();
       expect(gone.snapshot()).toEqual({ step: "decided", request: approved, window: taken, operation: OPERATION, access: "gone" });
 
       // Its current access cannot be read: unchecked; checked again, read then.
-      const unread = bridge({ opened: { outcome: "done", window: WINDOW }, operations: [found(), found({ window: taken, request: approved })], decisions: [new Error("socket"), { request: approved, device: DEVICE }] });
+      const unread = bridge({ opened: { outcome: "done", window: WINDOW }, operations: [found(), found({ window: taken, request: approved })], decisions: [new Error("socket"), { host_id: HOST_A, request: approved, device: DEVICE }] });
       const unchecked = await verified(unread);
       await unchecked.allowBrowser();
       await unchecked.check();
@@ -278,6 +281,53 @@ describe("Devices & access", () => {
     expect(other.snapshot()).toEqual({ step: "open", window: FIRST, waiting: null, operation: OPERATION, kept: false });
     await other.closeWindow();
     expect(other.snapshot()).toEqual({ step: "open", window: FIRST, waiting: null, operation: OPERATION, kept: true });
+  });
+
+  it("its approval read on one Host, the device read answered by another now in its place: not confirmed, never \"removed\"; read again from it, its access", async () => {
+    const approved = { ...REQUEST, state: "approved" as const, decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
+    const taken = { ...WINDOW, ended: "taken" as const };
+    // A answers for the operation; B (no such request, no such device) answers the device read.
+    const given = bridge({
+      opened: { outcome: "done", window: WINDOW },
+      operations: [found(), found({ window: taken, request: approved })],
+      decisions: [{ host_id: HOST_B, request: null, device: null }, { host_id: HOST_A, request: approved, device: DEVICE }],
+    });
+    const recovery = await verified(given);
+    await recovery.allowBrowser();
+    await recovery.check();
+    expect(recovery.snapshot()).toEqual({ step: "decided", request: approved, window: taken, operation: OPERATION, access: "other_host" });
+    await recovery.check(); // A answers both again
+    expect(recovery.snapshot()).toMatchObject({ step: "decided", access: "current" });
+  });
+
+  it("an operation answered for by another Host than the one that first did: its record not taken, said so; read again from the first", async () => {
+    const approved = { ...REQUEST, state: "approved" as const, decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
+    const given = bridge({
+      opened: { outcome: "done", window: WINDOW },
+      operations: [found(), found({ host_id: HOST_B, window: null, request: null }), found({ window: { ...WINDOW, ended: "taken" }, request: approved })],
+      decisions: [{ host_id: HOST_A, request: approved, device: DEVICE }],
+    });
+    const recovery = await verified(given);
+    await recovery.allowBrowser();
+    expect(recovery.snapshot()).toMatchObject({ step: "open" }); // A first answered for it
+    await recovery.check();
+    expect(recovery.snapshot()).toEqual({ step: "another_host", operation: OPERATION });
+    await recovery.check();
+    expect(recovery.snapshot()).toMatchObject({ step: "decided", access: "current" });
+  });
+
+  it("the device read still under way when the page is left: its answer shows nothing", async () => {
+    const approved = { ...REQUEST, state: "approved" as const, decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
+    const reading = held<PairingDecision>();
+    const given = { ...bridge({ opened: { outcome: "done", window: WINDOW }, operations: [found(), found({ window: { ...WINDOW, ended: "taken" }, request: approved })] }), decision: jest.fn((_id: string, _sha: string) => reading.promise) };
+    const recovery = await verified(given);
+    await recovery.allowBrowser();
+    const checking = recovery.check();
+    await Promise.resolve();
+    recovery.leave();
+    reading.release({ host_id: HOST_B, request: null, device: null });
+    await checking;
+    expect(recovery.snapshot()).toEqual({ step: "entry" });
   });
 
   it("a page left takes no result that arrives after it", async () => {

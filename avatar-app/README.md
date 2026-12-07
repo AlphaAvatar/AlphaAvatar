@@ -280,12 +280,15 @@ itself, no address, code, approval or prompt. The application runs the Host's ma
 (or uses the one running for this user) and links its App window to it through the Host's local
 socket, as the Host's own user: only the reads a managing App makes pass, with no credential
 (`platform/desktop/local-host.ts`). `services/hosts/local-host.ts` finds that Host, checks its
-signed identity as any Host's, saves it as this computer's (`HostEntry.local`: no route, and no
-credential used to connect; a record converted from an earlier pairing may still keep that
-pairing's credential, unused here, which its connection details say and forgetting removes)
-and finds it again whenever its service changes, another Host in the same place included. It never takes another Host found on this computer for the one saved (the user
-chooses to use it), and never changes the Host Settings shows: remote Hosts stay connected at
-the same time, each its own connection. Until it is connected, first use shows how far it went
+signed identity as any Host's, saves it as this computer's (`HostEntry.local`: its connection
+uses no network route and no credential; a record converted from an earlier pairing may still
+keep that pairing's routes and credential, unused here, which its connection details say and
+forgetting removes) and finds it again whenever its service changes, another Host in the same
+place included. It never takes another Host found on this computer for the one saved: the user
+reviews it (its identity shown) and chooses to use it, and only the identity reviewed is used.
+Confirming reads the Host running again, and another identity goes back to review; the
+replacement is one write, the record saved kept until then and on any failure. It never changes
+the Host Settings shows: remote Hosts stay connected at the same time, each its own connection. Until it is connected, first use shows how far it went
 (`screens/settings/hosts/add/this-computer`: connecting, the management service stopped and
 started from there, a start that failed with its reason, an update needed, another Host found),
 with no Host saved needed. What it starts there is the management service, never the Avatar.
@@ -322,8 +325,10 @@ Host, never decided again.
 
 Recovery is the owner's on this computer and depends on no browser authorized before: verified,
 the owner opens a window for one request here, which a browser on this computer can ask in (the
-developers' path, below). While no device holds `pair`, the first device's window is open
-already: the page shows it as it is, and it cannot be closed there (the Host's established rule).
+developers' path, below). While the first authorization is still open (no device has been
+granted `pair` yet), the first device's window is open already: the page shows it as it is, and it
+cannot be closed there (the Host's established rule). The first authorization closes once a device
+is granted `pair`; revoking the last device holding `pair` later never opens it again.
 An approval is history: whether its device still has access now is read from the Host apart (not
 said once it was revoked or the client removed its own access, nor when it cannot be read).
 Inviting a phone, scanning its code and reviewing lost devices come with a later stage (2): not
@@ -364,10 +369,16 @@ version check.
   proves the request was never approved: that is said as unknown.
 - **The window as the Host returns it; an approval apart from current access.** A close done
   whose window the Host returns still open (the first device's window: `reopened` false, no end,
-  closed only once a device holds `pair`; or one whose request still waits) is shown open, with
+  closed with the first authorization once a device is granted `pair`, never opened again by
+  revoking devices; or one whose request still waits) is shown open, with
   the Host having kept it said. For a request approved (`approved`, `completed`), the page reads
   the device holding its credential now by `decision`: a device, and it has access; none, and its
   access was removed; not read, and that is not confirmed, to be checked again.
+- **One Host's answers only.** The native side reaches whichever Host answers this computer's
+  socket at each call, so the operation record and the device read each name the Host that gave
+  them (`host_id`). An operation is bound to the Host that first answered for it; another Host's
+  answer is never combined with it: its record is not shown ("Another Host answered"), and its
+  devices never say this approval's access was removed (not confirmed instead).
 - **The local window, by operation.** Opening or closing it is an operation of an ID the page
   made (`POST /api/pairing/local/open` or `close`, `{operation}`); what became of it is read by
   that ID (`GET /api/pairing/local/operations/{operation}`): still waiting for the Host's

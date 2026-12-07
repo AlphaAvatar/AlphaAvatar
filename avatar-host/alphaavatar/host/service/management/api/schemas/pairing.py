@@ -136,8 +136,11 @@ class LocalOperation(Answer):
     for the decision lock (``pending``), ``done``, or ``failed`` (it ended without being done);
     the window it opened or left, as it is now (``window.ended``: how it ended since); and the
     one request made in that window, with its state. A Host restarted knows no operation:
-    ``not_found`` says that, never that nothing was done."""
+    ``not_found`` says that, never that nothing was done. ``host_id``: the Host that answered,
+    so that answers about one operation are never combined across Hosts (another Host now
+    answering the same socket)."""
 
+    host_id: str
     operation: str
     kind: Literal["open", "close"]
     state: Literal["pending", "done", "failed"]
@@ -192,8 +195,10 @@ class PairingDecision(Answer):
     """What became of a request, as two facts: itself while the Host keeps its record (under its
     ID and that credential's hash; its state is the decision's history), and the device holding
     that credential now (its current access, gone once revoked). After a Host restart only the
-    device is known: neither then says nothing of whether it was approved before."""
+    device is known: neither then says nothing of whether it was approved before. ``host_id``:
+    the Host that answered: another Host's answer says nothing of this Host's devices."""
 
+    host_id: str
     request: PairingRequest | None
     device: DeviceView | None
 

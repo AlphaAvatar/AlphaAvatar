@@ -42,7 +42,7 @@ export default function Welcome() {
         entryId={computer.step === "saved" ? computer.entryId : null}
         onStart={() => void localHost.startService()}
         onRetry={() => void localHost.find()}
-        onUseRunning={() => void localHost.useRunning()}
+        onUseRunning={(reviewed) => void localHost.useRunning(reviewed)}
         onContinue={() => navigate.replace(paths.interaction)}
       />
     );

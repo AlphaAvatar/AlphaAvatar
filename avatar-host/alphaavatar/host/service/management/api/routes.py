@@ -267,7 +267,8 @@ class ManagementAPI:
 
     async def _decision(self, call: Call) -> Any:
         pairing = self._service.pairing
-        return pairing.decision(call.principal, call.params["id"], call.query.credential_sha256)
+        found = pairing.decision(call.principal, call.params["id"], call.query.credential_sha256)
+        return {"host_id": self._service.host_id, **found}
 
     async def _local_state(self, call: Call) -> Any:
         return self._service.pairing.local_state(call.principal)
@@ -294,7 +295,8 @@ class ManagementAPI:
         return {"window": None if window is None else window.to_dict()}
 
     async def _local_operation(self, call: Call) -> Any:
-        return self._service.pairing.local_operation(call.principal, call.params["operation"])
+        found = self._service.pairing.local_operation(call.principal, call.params["operation"])
+        return {"host_id": self._service.host_id, **found}
 
     async def _window_shown(self, call: Call) -> Any:
         return self._service.pairing.window_shown(call.principal, call.body.shown)

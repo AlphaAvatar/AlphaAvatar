@@ -143,6 +143,9 @@ async def test_a_first_device_asks_through_the_local_entry_and_confirms_and_leav
         status, decided = await owner(service, "GET", asked)
         assert status == 200 and decided["device"]["id"] == approved["device"]["id"]
         assert decided["request"]["state"] == "approved"
+        # Named by the Host that answered: never combined with another Host's answer.
+        _, status_now = await owner(service, "GET", "/api/host/status")
+        assert decided["host_id"] == status_now["host_id"]
         status, _, _ = await send(service.local + asked)
         assert status == 401
 
@@ -396,6 +399,8 @@ async def test_the_host_application_reports_its_window_and_closes_a_reopened_one
             service, "GET", "/api/pairing/local/operations/Y2xvc2Utb3BlcmF0aW9uLQ"
         )
         assert status == 200 and (found["kind"], found["state"]) == ("close", "done")
+        _, status_now = await owner(service, "GET", "/api/host/status")
+        assert found["host_id"] == status_now["host_id"]  # The Host that answered
         # An open or close names its operation; one the Host does not know is not found.
         status, refused = await owner(service, "POST", "/api/pairing/local/close", {})
         assert status in (400, 422) and refused["error"]["code"] == "invalid_request"

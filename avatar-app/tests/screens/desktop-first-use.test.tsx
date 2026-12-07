@@ -156,6 +156,32 @@ describe("the desktop application, opened for the first time", () => {
     expect(now!.identity.identityKey).not.toBe(before!.identity.identityKey);
   });
 
+  it("another Host found while one is under review (O81): back to O80 for the one found, nothing used; the one confirmed is the one reviewed", async () => {
+    await app();
+    const [before] = runtime.services.registry.snapshot().hosts;
+    const b = new FakeHost(new FakeIdentity());
+    network.hosts.set(SOCKET, b);
+    await act(async () => link.change(link.state));
+    await settled();
+    await act(() => router.push("/welcome"));
+    await settled();
+    await press("Review Host");
+    expect(screen.getByText(`Host ID ${b.identity.hostId}`)).toBeTruthy();
+    const c = new FakeHost(new FakeIdentity()); // Found while B's review is shown
+    network.hosts.set(SOCKET, c);
+    await act(async () => link.change(link.state));
+    await settled();
+    expect(screen.getByText("The local Host has changed")).toBeTruthy();
+    expect(screen.queryByLabelText("Use this Host")).toBeNull();
+    expect(runtime.services.registry.snapshot().hosts).toEqual([before]);
+    await press("Review Host");
+    expect(screen.getByText(`Host ID ${c.identity.hostId}`)).toBeTruthy();
+    await press("Use this Host");
+    await settled();
+    const [now] = runtime.services.registry.snapshot().hosts;
+    expect(now!.identity).toMatchObject({ hostId: c.identity.hostId, identityKey: c.identity.identityKey });
+  });
+
   it("a Host of another release on this computer: an update is needed, nothing read from it or saved", async () => {
     const other = new FakeHost(new FakeIdentity());
     other.version = "0.0.1";

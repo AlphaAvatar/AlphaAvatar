@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { ConnectionPool } from "../../src/services/connection/connection-pool";
-import { HostRegistry, HostRegistryError, type HostEntry } from "../../src/services/hosts/host-registry";
+import { HostRegistry, HostRegistryError, type HostEntry, type LocalIdentity } from "../../src/services/hosts/host-registry";
 import { LocalHostService } from "../../src/services/hosts/local-host";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, testCrypto } from "../support/fake-hosts";
@@ -51,6 +51,21 @@ async function run(ms = 0): Promise<void> {
 }
 
 const localEntry = (on: HostRegistry = registry): HostEntry | undefined => on.snapshot().hosts.find((host) => host.local);
+
+/** The Host the page shows for review, as the user reviewed it. */
+function candidate(local: LocalHostService): LocalIdentity {
+  const step = local.snapshot();
+  if (step.step !== "changed") throw new Error(`no Host to review: ${step.step}`);
+  return step.candidate;
+}
+
+/** Another Host answers this computer's socket now; `told`: the application says so. */
+function replaced(told = true): FakeHost {
+  const other = new FakeHost(new FakeIdentity());
+  network.hosts.set(SOCKET, other);
+  if (told) link.change(link.state);
+  return other;
+}
 
 beforeEach(async () => {
   clock = new FakeClock();
@@ -141,7 +156,7 @@ describe("this computer's Host, found by the desktop application", () => {
     const before = reads();
     const again = open();
     await run(31_000);
-    expect(again.local.snapshot()).toEqual({ step: "changed", hostId: saved.identity.hostId });
+    expect(again.local.snapshot()).toMatchObject({ step: "changed", hostId: saved.identity.hostId, candidate: { identityKey: other.identity.identityKey, hostId: other.identity.hostId } });
     expect(localEntry()!.identity.identityKey).toBe(saved.identity.identityKey); // Kept as it was
     expect(again.pool.chosen.snapshot().identity).toMatchObject({ value: { state: "changed" } });
     expect(reads()).toBe(before); // Nothing read from it
@@ -161,12 +176,13 @@ describe("this computer's Host, found by the desktop application", () => {
     const again = open();
     await run();
     expect(again.local.snapshot().step).toBe("changed");
-    await again.local.useRunning();
+    await again.local.useRunning(candidate(again.local));
     await run(31_000);
     const now = localEntry()!;
     expect(now.id).not.toBe(saved.id);
     expect(now.identity.identityKey).toBe(other.identity.identityKey);
     expect(registry.snapshot().hosts).toHaveLength(1);
+    expect(registry.snapshot().selectedId).toBe(now.id); // In the place of the one replaced, chosen
     expect(again.local.snapshot()).toEqual({ step: "saved", entryId: now.id });
     expect(again.pool.of(now.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
     again.local.stop();
@@ -187,14 +203,14 @@ describe("this computer's Host, found by the desktop application", () => {
     network.hosts.set(SOCKET, other); // Another Host answers the same socket; never seen stopped
     link.change(link.state); // The application says the Host running changed (its instance)
     await run();
-    expect(local.snapshot()).toEqual({ step: "changed", hostId: saved.identity.hostId });
+    expect(local.snapshot()).toMatchObject({ step: "changed", hostId: saved.identity.hostId, candidate: { identityKey: other.identity.identityKey } });
     expect(localEntry()!.identity.identityKey).toBe(saved.identity.identityKey);
     expect(registry.snapshot().selectedId).toBe(remote.id);
     await run(31_000);
     expect(pool.of(saved.id).snapshot().identity).toMatchObject({ value: { state: "changed" } });
     expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
 
-    await local.useRunning(); // Only now, as the user chose
+    await local.useRunning(candidate(local)); // Only now, as the user chose
     await run();
     expect(localEntry()!.identity.identityKey).toBe(other.identity.identityKey);
     expect(registry.snapshot().selectedId).toBe(remote.id); // Still the user's choice
@@ -206,7 +222,7 @@ describe("this computer's Host, found by the desktop application", () => {
     const { pool, local } = open();
     await run();
     const saved = localEntry()!;
-    await local.useRunning();
+    await local.useRunning({ hostId: "another", identityKey: "another-key", fingerprint: "", sequence: 1 });
     expect(localEntry()!.id).toBe(saved.id);
     local.stop();
     await pool.stop();
@@ -272,5 +288,128 @@ describe("the registry's record of this computer's Host", () => {
     await expect(savePaired(registry, here, AWAY, "synthetic-credential-for-this-host-0123456")).rejects.toMatchObject({ kind: "exists" });
     expect(localEntry()!.routes).toEqual([]);
     expect(localEntry()!.credential.state).toBe("none");
+  });
+});
+
+describe("another Host found here: only the identity the user reviewed is used, the one saved kept until then", () => {
+  /** This computer's Host saved (A), beside a remote Host the user chose; then another (B) found. */
+  async function reviewing() {
+    const away = new FakeHost(new FakeIdentity());
+    network.hosts.set(AWAY, away);
+    const remote = await savePaired(registry, away, AWAY, "synthetic-credential-for-the-remote-host-012");
+    await registry.select(remote.id);
+    const opened = open();
+    await run();
+    const saved = localEntry()!;
+    const b = replaced();
+    await run();
+    const reviewed = candidate(opened.local);
+    expect(reviewed.identityKey).toBe(b.identity.identityKey);
+    return { ...opened, remote, saved, b, reviewed };
+  }
+
+  /** The one saved still A, the user's choice and the remote Host as they were. */
+  function keptAsItWas(saved: HostEntry, remote: HostEntry): void {
+    expect(localEntry()!).toMatchObject({ id: saved.id, identity: { identityKey: saved.identity.identityKey } });
+    expect(registry.snapshot().selectedId).toBe(remote.id);
+    expect(registry.snapshot().hosts.map((host) => host.id).sort()).toEqual([remote.id, saved.id].sort());
+  }
+
+  it("a third Host found while B is under review: confirming B does nothing; C is the one to review", async () => {
+    const { pool, local, remote, saved, reviewed } = await reviewing();
+    const c = replaced();
+    await run();
+    expect(candidate(local).identityKey).toBe(c.identity.identityKey);
+    const writes = records.writes;
+    await local.useRunning(reviewed); // The page's B, reviewed before C was found
+    await run();
+    expect(records.writes).toBe(writes);
+    keptAsItWas(saved, remote);
+    expect(candidate(local).identityKey).toBe(c.identity.identityKey);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("the Host running read again on confirming: another than the one reviewed (no word from the application) is reviewed instead", async () => {
+    const { pool, local, remote, saved, reviewed } = await reviewing();
+    const c = replaced(false);
+    const writes = records.writes;
+    await local.useRunning(reviewed);
+    expect(records.writes).toBe(writes);
+    keptAsItWas(saved, remote);
+    expect(candidate(local).identityKey).toBe(c.identity.identityKey);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("C found while the replacement waits for storage: nothing written, A kept, C to review", async () => {
+    const { pool, local, remote, saved, b, reviewed } = await reviewing();
+    const release = records.faults.hold("get"); // The replacement's read of storage, held
+    const using = local.useRunning(reviewed);
+    await settle();
+    const c = replaced(); // The application says the Host running changed again
+    await settle();
+    release();
+    await using;
+    await run();
+    keptAsItWas(saved, remote);
+    expect(registry.snapshot().hosts.some((host) => host.identity.identityKey === b.identity.identityKey)).toBe(false);
+    expect(candidate(local).identityKey).toBe(c.identity.identityKey);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("C found while the replacement is being written: B, as reviewed, saved; C never taken, to review", async () => {
+    const { pool, local, remote, saved, b, reviewed } = await reviewing();
+    const release = records.faults.hold("set"); // The replacement's write, under way
+    const using = local.useRunning(reviewed);
+    await settle();
+    const c = replaced();
+    await settle();
+    release();
+    await using;
+    await run();
+    const now = localEntry()!;
+    expect(now.identity).toMatchObject({ hostId: b.identity.hostId, identityKey: b.identity.identityKey }); // The one reviewed, not merely another than A
+    expect(now.id).not.toBe(saved.id);
+    expect(registry.snapshot().hosts.some((host) => host.identity.identityKey === c.identity.identityKey)).toBe(false);
+    expect(candidate(local).identityKey).toBe(c.identity.identityKey);
+    expect(registry.snapshot().selectedId).toBe(remote.id); // The user's choice kept
+    local.stop();
+    await pool.stop();
+  });
+
+  it("the replacement failing to be written: A kept as it was, the remote Host still connected and chosen", async () => {
+    const { pool, local, remote, saved, reviewed } = await reviewing();
+    records.faults.fail("set");
+    await local.useRunning(reviewed);
+    await run(31_000);
+    keptAsItWas(saved, remote);
+    expect(local.snapshot()).toMatchObject({ step: "unreadable" });
+    expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+    // Asked again, it is found as it runs, B to review: nothing was lost.
+    await local.find();
+    await run();
+    expect(candidate(local).identityKey).toBe(reviewed.identityKey);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("confirmed: B, as reviewed, replaces A in one write; the remote Host stays connected and chosen", async () => {
+    const { pool, local, remote, saved, b, reviewed } = await reviewing();
+    const writes = records.writes;
+    await local.useRunning(reviewed);
+    await run(31_000);
+    const now = localEntry()!;
+    expect(records.writes).toBe(writes + 1); // A replaced and B saved together
+    expect(now.identity).toMatchObject({ hostId: b.identity.hostId, identityKey: b.identity.identityKey, fingerprint: reviewed.fingerprint });
+    expect(registry.snapshot().hosts.map((host) => host.id).sort()).toEqual([remote.id, now.id].sort());
+    expect(registry.snapshot().hosts.some((host) => host.id === saved.id)).toBe(false);
+    expect(registry.snapshot().selectedId).toBe(remote.id);
+    expect(local.snapshot()).toEqual({ step: "saved", entryId: now.id });
+    expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+    expect(pool.of(now.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    local.stop();
+    await pool.stop();
   });
 });

@@ -1,6 +1,6 @@
 {
   "method": "PUT",
-  "path": "/api/pairing/requests/lH0RM4TYnzNUReP6EKYF5A",
+  "path": "/api/pairing/requests/sbE9rQyCSoEOS0qkWnRQxQ",
   "status": 409,
   "body": {
     "error": {

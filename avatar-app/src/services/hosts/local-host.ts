@@ -14,7 +14,7 @@ import type { PlatformCrypto } from "../../platform/crypto";
 import type { LocalHostLink, LocalService } from "../../platform/desktop";
 import { HostError, fingerprintOf } from "../../protocol";
 import { HostClient } from "./host-client";
-import { HostRegistryError, type BorrowedRegistry } from "./host-registry";
+import { HostRegistryError, type BorrowedRegistry, type LocalIdentity } from "./host-registry";
 import { reachLocal } from "./reach";
 
 /** The address a client over the link is made with: the link takes only the path, and nothing is
@@ -29,8 +29,9 @@ export type LocalHostStep =
   | { readonly step: "saved"; readonly entryId: string }
   /** The management service is not running (stopped, starting, failed, another release). */
   | { readonly step: "service"; readonly service: LocalService }
-  /** Another Host runs on this computer than the one saved: not connected to. */
-  | { readonly step: "changed"; readonly hostId: string }
+  /** Another Host runs on this computer than the one saved (`hostId`): not connected to.
+   * `candidate`: its identity, as read, which the user reviews before choosing to use it. */
+  | { readonly step: "changed"; readonly hostId: string; readonly candidate: LocalIdentity }
   /** What it said could not be read or checked, or not saved: found again on the next change. */
   | { readonly step: "unreadable"; readonly problem: string };
 
@@ -51,6 +52,8 @@ export class LocalHostService {
   #finding: AbortController | null = null;
   /** Starting the service, once at a time. */
   #starting: Promise<void> | null = null;
+  /** Using another Host found here, the user's choice under way: a finding since ends it. */
+  #confirming: AbortController | null = null;
   #unsubscribe: (() => void) | null = null;
   #started = false;
   readonly #listeners = new Set<() => void>();
@@ -76,6 +79,16 @@ export class LocalHostService {
     this.#listeners.forEach((listener) => listener());
   }
 
+  /** The identity of the Host running now, as its document over the link shows it, checked by
+   * its own key. */
+  async #read(link: LocalHostLink, crypto: PlatformCrypto, signal: AbortSignal): Promise<LocalIdentity> {
+    const client = new HostClient({ baseUrl: THIS_COMPUTER, transport: link.transport, local: true });
+    const { verified } = await reachLocal(client, { identityKey: null, sequence: 0 }, crypto, () => this.#clock.now(), { signal });
+    const { document } = verified;
+    const fingerprint = await fingerprintOf(document.identity_key, crypto);
+    return { hostId: document.host_id, identityKey: document.identity_key, fingerprint: fingerprint ?? "", sequence: document.sequence };
+  }
+
   async #find(link: LocalHostLink, crypto: PlatformCrypto, controller: AbortController): Promise<void> {
     const fresh = () => this.#started && this.#finding === controller;
     const { signal } = controller;
@@ -96,20 +109,16 @@ export class LocalHostService {
     // Its document checked by its own key here; whether it is the Host saved, the registry says
     // (`identity_changed`), under its lock.
     const saved = this.#registry.snapshot().hosts.find((host) => host.local) ?? null;
-    const client = new HostClient({ baseUrl: THIS_COMPUTER, transport: link.transport, local: true });
+    let identity: LocalIdentity | null = null;
     try {
-      const { verified } = await reachLocal(client, { identityKey: null, sequence: 0 }, crypto, () => this.#clock.now(), { signal });
+      identity = await this.#read(link, crypto, signal);
       if (!fresh()) return;
-      const { document } = verified;
-      const fingerprint = await fingerprintOf(document.identity_key, crypto);
-      if (!fresh()) return;
-      const identity = { hostId: document.host_id, identityKey: document.identity_key, fingerprint: fingerprint ?? "", sequence: document.sequence };
       const entry = await this.#registry.saveLocal({ name: link.computerName, identity });
       if (fresh()) this.#show({ step: "saved", entryId: entry.id });
     } catch (error) {
       if (!fresh()) return;
       const changed = error instanceof HostRegistryError && error.kind === "identity_changed";
-      if (changed) this.#show({ step: "changed", hostId: saved?.identity.hostId ?? "" });
+      if (changed && identity !== null) this.#show({ step: "changed", hostId: saved?.identity.hostId ?? "", candidate: identity });
       else if (error instanceof HostError && error.kind === "version_mismatch") this.#show({ step: "service", service: { state: "other_version", owned: false, problem: null } });
       else this.#show({ step: "unreadable", problem: error instanceof Error ? error.message : "This computer's Host could not be read" });
     }
@@ -124,6 +133,9 @@ export class LocalHostService {
       this.#show({ step: "unreadable", problem: "This platform cannot check a Host's identity" });
       return Promise.resolve();
     }
+    // What runs here is read again: a choice under way to use another Host ends (not written,
+    // where it was not yet), and the user reviews what runs now.
+    this.#confirming?.abort();
     this.#finding?.abort();
     const controller = new AbortController();
     this.#finding = controller;
@@ -147,20 +159,50 @@ export class LocalHostService {
   }
 
   /**
-   * Another Host runs on this computer than the one saved (`changed`), and the user chose to use
-   * it: the one saved is forgotten on this device (nothing changes on either Host), then this
-   * computer's Host is found and saved.
+   * Another Host runs on this computer than the one saved (`changed`), and the user reviewed it
+   * (`reviewed`: its identity, as the page showed it) and chose to use it. Only that Host is
+   * taken: the one running is read again first, and another identity than the one reviewed
+   * (the Host here changed meanwhile) is shown for review instead. It replaces the one saved in
+   * one write (`replaceLocal`): until then the one saved stays, and a failure keeps it. The
+   * Host running changing before the write (a finding since) ends the choice, nothing written;
+   * once written, a finding since shows what runs now. Nothing changes on either Host.
    */
-  async useRunning(): Promise<void> {
+  async useRunning(reviewed: LocalIdentity): Promise<void> {
+    const link = this.#link;
+    const crypto = this.#crypto;
+    const step = this.#step;
     const saved = this.#registry.snapshot().hosts.find((host) => host.local);
-    if (!this.#started || this.#step.step !== "changed" || saved === undefined) return;
+    const replacing = saved?.identity.identityKey ?? null;
+    if (!this.#started || link === null || crypto === null || saved === undefined || replacing === null) return;
+    if (step.step !== "changed" || step.candidate.identityKey !== reviewed.identityKey) return; // Another one to review since
+    this.#confirming?.abort();
+    const controller = new AbortController();
+    this.#confirming = controller;
+    const fresh = () => this.#started && this.#confirming === controller && !controller.signal.aborted;
     try {
-      await this.#registry.forget(saved.id);
-    } catch {
-      this.#show({ step: "unreadable", problem: "The Host saved for this computer could not be removed from this app" });
-      return;
+      let running: LocalIdentity;
+      try {
+        running = await this.#read(link, crypto, controller.signal);
+      } catch {
+        if (fresh()) this.#show({ step: "unreadable", problem: "This computer's Host could not be read again: the Host saved for it is kept" });
+        return;
+      }
+      if (!fresh()) return;
+      if (running.identityKey !== reviewed.identityKey) {
+        this.#show({ step: "changed", hostId: saved.identity.hostId ?? "", candidate: running }); // Reviewed again
+        return;
+      }
+      let entry;
+      try {
+        entry = await this.#registry.replaceLocal({ name: link.computerName, identity: running }, replacing, { signal: controller.signal });
+      } catch {
+        if (fresh()) this.#show({ step: "unreadable", problem: "The Host saved for this computer could not be replaced: it is kept" });
+        return;
+      }
+      if (fresh()) this.#show({ step: "saved", entryId: entry.id });
+    } finally {
+      if (this.#confirming === controller) this.#confirming = null;
     }
-    await this.find();
   }
 
   /** Open Devices & access, the application's own window (the system verifies whoever is at this
@@ -185,6 +227,8 @@ export class LocalHostService {
     this.#unsubscribe = null;
     this.#finding?.abort();
     this.#finding = null;
+    this.#confirming?.abort();
+    this.#confirming = null;
   }
 }
 

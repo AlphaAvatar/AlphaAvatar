@@ -1614,7 +1614,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "7f8096270b2f1208",
+  "protocol": "2471b6689237302a",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2747,6 +2747,9 @@
     "LocalOperation": {
       "additionalProperties": false,
       "properties": {
+        "host_id": {
+          "type": "string"
+        },
         "kind": {
           "enum": [
             "open",
@@ -2787,6 +2790,7 @@
         }
       },
       "required": [
+        "host_id",
         "operation",
         "kind",
         "state",
@@ -3321,6 +3325,9 @@
             }
           ]
         },
+        "host_id": {
+          "type": "string"
+        },
         "request": {
           "anyOf": [
             {
@@ -3333,6 +3340,7 @@
         }
       },
       "required": [
+        "host_id",
         "request",
         "device"
       ],

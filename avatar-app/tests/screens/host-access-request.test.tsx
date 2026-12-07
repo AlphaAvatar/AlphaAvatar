@@ -145,7 +145,7 @@ describe("the Host window pages", () => {
 
   it("a request changed after it was shown: the Host refuses the old one; it is reviewed again as it is, never approved as it was", async () => {
     const changed = { ...REQUEST, comparison_code: "130572", credential_sha256: "b".repeat(64) };
-    const given = bridge([{ outcome: "refused", code: "pairing_mismatch" }], [{ request: changed, device: null }]);
+    const given = bridge([{ outcome: "refused", code: "pairing_mismatch" }], [{ host_id: "host-a", request: changed, device: null }]);
     await shown(given);
     await press("Approve access");
     expect(await screen.findByText("The request changed")).toBeTruthy();
@@ -156,7 +156,7 @@ describe("the Host window pages", () => {
   });
 
   it("O36: a result not known is read from the Host (the same request), never decided again; after a restart the device says it was approved", async () => {
-    const given = bridge([new Error("no answer")], [{ request: null, device: DEVICE }]);
+    const given = bridge([new Error("no answer")], [{ host_id: "host-a", request: null, device: DEVICE }]);
     await shown(given);
     await press("Approve access");
     expect(await screen.findByText("Checking authorization result")).toBeTruthy();
@@ -168,18 +168,18 @@ describe("the Host window pages", () => {
   });
 
   it("O36 after a restart, neither request nor device: whether it was approved is not known; never said to be none", async () => {
-    await shown(bridge([{ outcome: "unknown" }], [{ request: null, device: null }]));
+    await shown(bridge([{ outcome: "unknown" }], [{ host_id: "host-a", request: null, device: null }]));
     await press("Reject");
     await press("Continue checking");
-    expect(await screen.findByText("Earlier result unavailable")).toBeTruthy();
-    expect(screen.getByText("Earlier decision not confirmed")).toBeTruthy();
+    expect(await screen.findByText("Earlier result can't be recovered")).toBeTruthy();
+    expect(screen.getByText("Result cannot be confirmed")).toBeTruthy();
     expect(screen.getByText(/Whether it was approved before cannot be told/)).toBeTruthy();
     expect(screen.queryByText(/No approval was recorded/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
   });
 
   it("an approval whose access was removed since: recorded as approved, with no current access; nothing approved again", async () => {
-    const given = bridge([new Error("no answer")], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]);
+    const given = bridge([new Error("no answer")], [{ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]);
     await shown(given);
     await press("Approve access");
     await press("Continue checking");
@@ -190,7 +190,7 @@ describe("the Host window pages", () => {
   });
 
   it("a request ended without approval, as the Host's record says", async () => {
-    await shown(bridge([{ outcome: "unknown" }], [{ request: { ...REQUEST, state: "withdrawn" }, device: null }]));
+    await shown(bridge([{ outcome: "unknown" }], [{ host_id: "host-a", request: { ...REQUEST, state: "withdrawn" }, device: null }]));
     await press("Reject");
     await press("Continue checking");
     expect(await screen.findByText("This request is no longer waiting")).toBeTruthy();
@@ -198,7 +198,7 @@ describe("the Host window pages", () => {
   });
 
   it("O36: still pending when checked after an unknown result: it stays O36, Approve never offered again; recorded later, shown", async () => {
-    const given = bridge([new Error("no answer")], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    const given = bridge([new Error("no answer")], [{ host_id: "host-a", request: REQUEST, device: null }, { host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
     await shown(given);
     await press("Approve access");
     await press("Continue checking");

@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69、§70 是它的两轮 review 修复（§69 含页面归属）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§71 是它的三轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -1661,3 +1661,155 @@
 ### 70.6 下一步
 
 停在阶段 1.2，等待 review、提交，以及对应提交的 CI 通过；不进入阶段 2。
+
+## 71. 阶段 1.2 第三轮 review 修复（2026-12-08）
+
+### 71.0 起点
+
+- **review 对象：** `50ea5e3d`。核对时本地与远端 `dev/v0.7.0` 一致，工作区干净。
+- **该提交的 CI：** Quality、Linux package、Docs site 成功。
+- **已关闭：** 上一轮的四项逻辑修复和构建号格式。
+- **本轮内容：**
+  - 两项 P2：O81 绑定审查过的身份；恢复页两次读取属于同一台 Host。
+  - README 两处收尾。
+  - 单独跟进 macOS CI。
+
+### 71.1 macOS CI（`50ea5e3d`，运行 `47893103058`）
+
+**第 1 次 attempt：** 工作流 failure，job `146888339585` cancelled，没有分配到 runner（`runnerName` 为空、0 个步骤）。
+
+- 注记是 "The job was not acquired by Runner of type hosted even after multiple attempts"，以及 arm64 容量提示。
+- 从 18:38:56 到 18:53:58，约 15 分钟后由 GitHub 取消。
+- 没有更新的推送，因此不是工作流的 `concurrency`（`cancel-in-progress`）取消的；核对时也没有其他运行在进行。
+- 没有编译结果。
+
+**第 2 次 attempt（重跑，目标仍为 `macos-15` arm64，步骤不变）：** job `146902900667` 成功，19:10:11–19:13:27。这是 macOS 上第一次完整跑完，所有步骤都执行了：
+
+| 步骤 | 结果与内容 |
+| --- | --- |
+| The machine | macOS 15.8.2，Apple Swift 6.1.2 |
+| The App's Web export、uv | 成功 |
+| HostCore's tests | 应用层（`AlphaAvatar` 目标）与 HostCore 都编译通过，47 项测试执行，其中 2 项真实 Host 测试因这一步还没有内置 Python 而跳过 |
+| Signing identity | 没有 Developer ID：ad hoc 签名 |
+| Build the application bundle | 成功，生成 `AlphaAvatar-0.6.9-50ea5e3dccc9-macos-arm64.zip`；`bundle_info.py` 的 Info.plist 生成与检查、归档后的检查都在这一步运行并通过 |
+| Notarize | 没有凭据，按设计未公证（"Not notarized: no Developer ID or notary credentials"） |
+| Installed into Applications | 安装后应用 `--self-check` 通过；用内置运行时跑的 2 项真实 Host 测试通过 |
+| Opened … quit … again | 用 `open` 打开应用：它启动了自己的管理服务；App 窗口自行保存了这台电脑的 Host（没有路线、没有凭据），ID 与正在运行的 Host 一致；`osascript` 退出后，它自己的服务停止；再次打开，Host 身份相同，记录没有重复保存 |
+| upload-artifact | 成功 |
+
+**仍有的警告：** 共享的 `PinningTransport.swift:106`。macOS 15 SDK 把这个回调声明为 `@escaping @MainActor @Sendable`；代码目前是 `@Sendable`。若要一致，就得改为在主线程调用，或改用 async 版本的委托方法，这会改变 iOS 与 macOS 共用传输的行为，需要 iOS 验证，所以本轮没有改，只做记录。它在 Swift 5 模式下只是警告。
+
+**这次成功不等于交付：** ad hoc 签名的开发构建，没有公证，没有在真实 Mac 上由人验收，没有系统认证、钥匙串或 Gatekeeper 的验证。
+
+### 71.2 O81 绑定审查过的身份
+
+**问题：**
+- 页面原先只用一个布尔值记住"正在审查"。
+- `useRunning()` 先忘记 A，再重新发现当前的 Host 并保存。
+- 删除 A 期间实例换成 C，最终就保存了 C。
+
+**修复：**
+- **`local-host.ts`：**
+  - `changed` 步骤带上 `candidate`，即读到的那台 Host 的身份。
+  - `useRunning(reviewed)` 只接受页面审查过的身份：候选已变化时不做任何事。
+  - 确认时先再读一次正在运行的 Host，身份不同就回到审查（显示新的候选）。
+  - 随后用 `replaceLocal` 一次写入完成替换。
+  - 任何新的查找（应用报告服务变化）都会中止正在进行的确认。
+- **`host-registry.ts` 的 `replaceLocal`：**
+  - 在存储锁内核对保存的仍是被替换的 A，写入前检查中止信号，然后在一次 `commit` 中删除 A、写入 B。
+  - 用户的选择保持不变：只有原先选中 A，或者没有选择时，才选中 B。
+  - 其他 Host 不受影响。
+  - A 如有早先配对的凭据，在写入完成后清理。
+- **页面：**
+  - 审查状态保存候选身份本身。
+  - O81 显示该身份（Host ID、指纹）。
+  - Use this Host 传入这个身份。
+  - 页面上的候选变化时回到 O80。
+
+**回归**（`tests/unit/local-host.test.ts` 新增 6 项，`desktop-first-use` 新增 1 项）：
+
+| 情形 | 结果 |
+| --- | --- |
+| 审查 B 期间出现 C | 确认 B 不写入任何东西，C 待审查 |
+| 确认时再读，发现是 C（应用没有通知） | 回到审查 C |
+| 替换在读取存储时被挂起，期间出现 C | 不写入，A 保留，C 待审查 |
+| 替换在写入时被挂起，期间出现 C | 保存的是 B 的 hostId 和 identityKey（就是审查过的那个，而不仅仅是"不同于 A"），C 待审查 |
+| 写入失败 | A 原样保留，远程 Host 仍连接且仍被选中，再次查找回到审查 |
+| 确认成功 | 一次写入；远程 Host 保持连接且仍被选中 |
+| 页面上 O81 期间出现 C | 回到 O80，审查 C 之后保存 C |
+
+- 把旧的"先忘记再查找"放回新代码中，6 项里有 5 项失败（写入失败那项在旧代码上同样保留了 A）。
+- 分别去掉写入前的中止检查、确认时的再读检查，各有 1 项失败。
+- 把审查改回旗标式，页面测试失败。
+
+### 71.3 恢复页两次读取属于同一台 Host
+
+**问题：** 原生端每次调用都取当前的 transport。操作记录可能来自 A，设备读取却来自 B，B 的空结果被说成"A 的访问已被移除"。
+
+**修复（最小契约，所有使用方已同步）：**
+- **Host 侧：** `pairing.local_operation` 和 `pairing.decision` 的回答带上 `host_id`，即给出回答的 Host。路由补上，契约重新导出（协议 `2471b6689237302a`），`generated.ts` 已同步，契约应答按真实 Host 重新录制（只有每次运行不同的值和协议修订变化）。
+- **App 的 `host-recovery.ts`：**
+  - 每次操作绑定第一个为它应答的 Host。
+  - 之后另一台 Host 对这次操作的回答不采用，进入 `another_host` 步骤，可以再次核对。
+  - 设备读取来自另一台 Host 时，`access` 为 `other_host`，显示未确认，绝不显示"已移除"。
+  - 离开页面时清空这些绑定。
+- **措辞：** Host 没有记录时，不再断言它重启过（也可能是另一台 Host 在应答）。
+
+**回归：**
+- **单元测试：**
+  - A 的批准加上 B 的设备读取：`other_host`；再次核对，回答都来自 A：`current`。
+  - 操作被 B 应答：`another_host`；再次核对：`current`。
+  - 设备读取进行中离开页面：迟到的结果不显示。
+  - 同一台 Host 的正常撤销（`gone`）、读取失败（`unchecked`）保持原有覆盖。
+- **页面测试：** 两种新状态都不出现"Its access was removed since"或"has access"。
+- **真实双 Host 集成测试：** 在两次读取之间把 socket 背后的 Host 换成另一台真实 Host，显示 `other_host`；之后操作也由 B 应答，显示 untold，从不说已移除。
+- **Host 路由测试与 Swift 真实 Host 测试：** 两种回答的 `host_id` 等于该 Host 状态中的 ID。
+- **变异：** 分别去掉两处 Host 核对，各有测试失败；集成测试在没有核对时也失败。
+
+### 71.4 README 与文档
+
+- **初始窗口：** 改为持久状态的表述："初始授权尚未关闭时开放（还没有设备被授予 `pair`）；有设备被授予 `pair` 时关闭，此后吊销最后一个持有 `pair` 的设备也不会自动重新开放"。中英两处，以及开发说明，都已修改。恢复页的文案同步修改。
+- **本机记录：** 改为"本机连接不使用网络路线，也不使用凭据；由早先配对转来的记录可能保留旧的路线和凭据"。连接页的本机说明同步：有旧路线时说明它们保留但不使用。
+- **开发说明：** 新增"只采用同一台 Host 的回答"；本机 Host 段落补充"只使用审查过的身份，一次写入替换"。`docs/cli/host(-zh).md` 补充"回答写明是哪台 Host"。
+
+### 71.5 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过 |
+| App 测试 | 39 个文件，732 项通过 |
+| App 集成（真实 Host，契约应答重新录制） | 47 项通过（新增双 Host 1 项） |
+| 浏览器回归 | 23/23、14/14 |
+| Host 管理测试 | 318 项通过（另加路由的 `host_id` 断言） |
+| Swift（Linux，含真实 Host） | 47 项通过 |
+| macOS CI（`50ea5e3d` attempt 2） | 全部步骤成功，见 §71.1 |
+| Python 全量（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`） | 1618 项通过 |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check`、文档检查、文档站构建（74 项） | 通过 |
+
+### 71.6 Figma 对照（只读）
+
+四种尺寸都齐全（Large 24、Laptop 25、Tablet 24、Mobile 25 个 O/P 画板）。
+
+**已对齐：**
+- O80、O81：O81 另外显示了 Host ID 和指纹，让审查绑定到具体身份。
+- O73（已修订为 "Earlier result can't be recovered"）：标题和事实已对齐，只保留返回。设计写的是 "Confirmed by My Mac"，但请求页无法证明应答的仍是同一台 Host，所以代码用中性说法。
+
+**设计待修：**
+- O73 的 "Review devices" 属于阶段 2。
+- 恢复状态的补充画板（首台设备窗口、访问已移除、另一台 Host 应答）还没有出现。
+
+**后续阶段：**
+- O71 的只读新请求视图，随阶段 2 的请求管理一起补齐。本轮仍然先核对未知决定。
+- P19、P20、Invite a device、扫码、D00–D02、O78 的更新、O61 的重新弹出系统提示。
+
+### 71.7 未验收与剩余条件
+
+- **签名与公证：** 没有执行（没有 Developer ID 和公证凭据）。
+- **真实 Mac 人工验收：** 没有执行，包括系统认证、钥匙串、Gatekeeper、两个窗口在 WKWebView 层面的隔离。CI 中的隔离只由 HostCore 的桥接单元测试覆盖。
+- **TestFlight、版本间升级：** 没有执行。
+- **`PinningTransport.swift:106` 的警告：** 见 §71.1，尚未处理。
+- **本轮改动的 CI：** 需要你推送后在对应提交上运行。
+
+### 71.8 下一步
+
+停在阶段 1.2，等待 review、提交，以及对应提交的 CI；不进入阶段 2。

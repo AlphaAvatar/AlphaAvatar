@@ -120,7 +120,7 @@ export const NO_LOCAL_HOST = {
   snapshot: () => UNSUPPORTED,
   find: async () => undefined,
   startService: async () => undefined,
-  useRunning: async () => undefined,
+  useRunning: async (_reviewed: unknown) => undefined,
   devicesAndAccess: async () => undefined,
 };
 

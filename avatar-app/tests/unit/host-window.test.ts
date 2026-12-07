@@ -127,11 +127,11 @@ describe("the Host's local authorization window", () => {
 
   it("an unknown result reads what became of the same request (its ID and credential hash), never decides again", async () => {
     for (const [answer, step] of [
-      [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }, "approved"],
-      [{ request: { ...REQUEST, state: "rejected" }, device: null }, "rejected"],
-      [{ request: REQUEST, device: null }, "unknown"], // Still waiting proves nothing: checked again
-      [{ request: { ...REQUEST, state: "expired" }, device: null }, "ended"],
-      [{ request: { ...REQUEST, state: "completed", device_id: "d1" }, device: null }, "approved"],
+      [{ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }, "approved"],
+      [{ host_id: "host-a", request: { ...REQUEST, state: "rejected" }, device: null }, "rejected"],
+      [{ host_id: "host-a", request: REQUEST, device: null }, "unknown"], // Still waiting proves nothing: checked again
+      [{ host_id: "host-a", request: { ...REQUEST, state: "expired" }, device: null }, "ended"],
+      [{ host_id: "host-a", request: { ...REQUEST, state: "completed", device_id: "d1" }, device: null }, "approved"],
     ] as const) {
       const given = bridge(new Error("no answer"), [view(REQUEST)], [answer as PairingDecision]);
       const window = new HostWindow(given);
@@ -146,21 +146,21 @@ describe("the Host's local authorization window", () => {
   });
 
   it("an approval stands with its device; recorded without one, its access is gone; neither (a restart) tells nothing of before", async () => {
-    const approved = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: null, device: DEVICE }]));
+    const approved = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ host_id: "host-a", request: null, device: DEVICE }]));
     await approved.load();
     await approved.approve();
     await approved.check();
     expect(approved.snapshot()).toMatchObject({ step: "approved", deviceId: "d1", request: REQUEST });
 
     // Approved, its answer lost, then the client withdrew (revoking itself) or another device revoked it.
-    const revoked = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]));
+    const revoked = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]));
     await revoked.load();
     await revoked.approve();
     await revoked.check();
     expect(revoked.snapshot()).toMatchObject({ step: "approved", deviceId: null });
 
     // The Host restarted: no record, no device. Never taken for an approval, a rejection or none.
-    const gone = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST), view()], [{ request: null, device: null }]));
+    const gone = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST), view()], [{ host_id: "host-a", request: null, device: null }]));
     await gone.load();
     await gone.reject();
     await gone.check();
@@ -168,7 +168,7 @@ describe("the Host's local authorization window", () => {
   });
 
   it("a check that cannot reach the Host leaves the result unknown, and says so", async () => {
-    const given = bridge(new Error("no answer"), [view(REQUEST)], [new Error("socket"), { request: null, device: DEVICE }]);
+    const given = bridge(new Error("no answer"), [view(REQUEST)], [new Error("socket"), { host_id: "host-a", request: null, device: DEVICE }]);
     const window = new HostWindow(given);
     await window.load();
     await window.approve();
@@ -179,7 +179,7 @@ describe("the Host's local authorization window", () => {
   });
 
   it("approval recorded late: unknown, still pending when checked (never reviewed or decided again), then approved", async () => {
-    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ host_id: "host-a", request: REQUEST, device: null }, { host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
     const window = new HostWindow(given);
     await window.load();
     await window.approve();
@@ -195,7 +195,7 @@ describe("the Host's local authorization window", () => {
   });
 
   it("rejection recorded late: unknown, still pending when checked, then rejected", async () => {
-    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "rejected" }, device: null }]);
+    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ host_id: "host-a", request: REQUEST, device: null }, { host_id: "host-a", request: { ...REQUEST, state: "rejected" }, device: null }]);
     const window = new HostWindow(given);
     await window.load();
     await window.reject();
@@ -208,7 +208,7 @@ describe("the Host's local authorization window", () => {
 
   it("a request changed after it was shown is never approved as it was: the Host refuses, and it is reviewed again as it is now", async () => {
     const changed = { ...REQUEST, comparison_code: "130572", credential_sha256: "b".repeat(64) };
-    const given = bridge({ outcome: "refused", code: "pairing_mismatch" }, [view(REQUEST)], [{ request: changed, device: null }]);
+    const given = bridge({ outcome: "refused", code: "pairing_mismatch" }, [view(REQUEST)], [{ host_id: "host-a", request: changed, device: null }]);
     const window = new HostWindow(given);
     await window.load();
     await window.approve();
@@ -249,7 +249,7 @@ describe("the Host's local authorization window", () => {
     const check = checking.check();
     checking.leave();
     await checking.load(); // Another page: the same request, waiting
-    read.release({ request: null, device: DEVICE });
+    read.release({ host_id: "host-a", request: null, device: DEVICE });
     await check;
     expect(checking.snapshot()).toMatchObject({ step: "review" });
   });
@@ -265,7 +265,7 @@ describe("the Host's local authorization window", () => {
     const second = window.check(); // Asked again while the first is under way: the same one
     expect(decision).toHaveBeenCalledTimes(1);
 
-    older.release({ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE });
+    older.release({ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE });
     await Promise.all([first, second]);
     expect(window.snapshot()).toMatchObject({ step: "approved" });
     await window.approve(); // Nothing to approve from here
@@ -291,7 +291,7 @@ describe("the Host's local authorization window", () => {
 
   it("a page left does not hold the next one's operations back", async () => {
     const read = held<PairingDecision>();
-    const given = { ...bridge(new Error("no answer"), [view(REQUEST)], [{ request: null, device: DEVICE }]), decision: jest.fn((_id: string, _sha: string) => read.promise) };
+    const given = { ...bridge(new Error("no answer"), [view(REQUEST)], [{ host_id: "host-a", request: null, device: DEVICE }]), decision: jest.fn((_id: string, _sha: string) => read.promise) };
     const window = new HostWindow(given);
     await window.load();
     await window.approve();
@@ -299,7 +299,7 @@ describe("the Host's local authorization window", () => {
     window.leave();
     await window.load(); // The next page reads at once
     expect(window.snapshot()).toMatchObject({ step: "review" });
-    read.release({ request: null, device: DEVICE });
+    read.release({ host_id: "host-a", request: null, device: DEVICE });
     await Promise.resolve();
     expect(window.snapshot()).toMatchObject({ step: "review" });
   });
@@ -316,7 +316,7 @@ describe("the Host's local authorization window", () => {
 
 describe("a decision the native side holds (the window closed, the application restarted)", () => {
   it("one whose result is not known: a window opened again checks that request, never offers a decision; settled once read", async () => {
-    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]) };
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]) };
     given.held.mockResolvedValue({ decision: "approve", phase: "unknown", request: REQUEST });
     const window = new HostWindow(given);
     const steps: string[] = [];
@@ -334,7 +334,7 @@ describe("a decision the native side holds (the window closed, the application r
   });
 
   it("still pending when checked: kept, not settled, nothing decided again", async () => {
-    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ request: REQUEST, device: null }]);
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ host_id: "host-a", request: REQUEST, device: null }]);
     given.held.mockResolvedValue({ decision: "reject", phase: "unknown", request: REQUEST });
     const window = new HostWindow(given);
     await window.load();
@@ -421,7 +421,7 @@ describe("the same window hidden and shown again, its page kept (the application
   });
 
   it("A's result not known: A is checked first; B is shown only once A's result is read", async () => {
-    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(B)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(B)], [{ host_id: "host-a", request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
     given.held.mockResolvedValueOnce({ decision: "approve", phase: "unknown", request: REQUEST });
     const window = new HostWindow(given);
     await window.load();

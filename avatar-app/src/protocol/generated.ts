@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "7f8096270b2f1208";
+export const PROTOCOL = "2471b6689237302a";
 export const SEMANTIC_REVISION = 2;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -365,6 +365,7 @@ export const pairingRequestSchema = z.strictObject({
 export type PairingRequest = z.infer<typeof pairingRequestSchema>;
 
 export const localOperationSchema = z.strictObject({
+  host_id: z.string(),
   kind: z.enum(["open", "close"]),
   operation: z.string(),
   request: pairingRequestSchema.nullable(),
@@ -444,6 +445,7 @@ export type PairingCode = z.infer<typeof pairingCodeSchema>;
 
 export const pairingDecisionSchema = z.strictObject({
   device: deviceViewSchema.nullable(),
+  host_id: z.string(),
   request: pairingRequestSchema.nullable(),
 });
 export type PairingDecision = z.infer<typeof pairingDecisionSchema>;

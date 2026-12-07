@@ -17,6 +17,12 @@
  * Host answered with the window still open (the first authorization's window, which this action
  * never closes, or one whose request waits) shows it open. An approval is history: whether its
  * device still has access is read apart (`decision`), and not said when it could not be read.
+ *
+ * Every answer names the Host that gave it (`host_id`): the native side reaches whichever Host
+ * answers this computer's socket at each call, and another may have taken the place of the one
+ * an operation was made on. An operation is bound to the Host that first answered for it; an
+ * answer from another is never combined with its: its record not shown (`another_host`), its
+ * devices never taken to say this approval's access was removed (`other_host`).
  */
 import { randomKey } from "../../platform/crypto";
 import type { HostWindowBridge, LocalChange } from "../../platform/desktop";
@@ -58,8 +64,11 @@ export type RecoveryStep =
       readonly request: PairingRequest;
       readonly window: LocalWindow | null;
       readonly operation: string;
-      readonly access: "current" | "gone" | "unchecked" | null;
+      readonly access: "current" | "gone" | "unchecked" | "other_host" | null;
     }
+  /** Another Host than the one the operation was made on answered for it (another Host runs
+   * here now): nothing of its answer is taken; read again by the operation. */
+  | { readonly step: "another_host"; readonly operation: string }
   /** O66: opening or closing had no reliable answer: read again by its operation, never done
    * again. `pending`: the Host has it, still waiting for its decision lock (it will be done);
    * `unread`: the last check could not reach the Host either. */
@@ -121,6 +130,11 @@ export class HostRecovery {
     this.#listeners.forEach((listener) => listener());
   }
 
+  /** Each operation's Host: the one that first answered for it. */
+  readonly #hosts = new Map<string, string>();
+  /** What each operation made here was: an open or a close. */
+  readonly #kinds = new Map<string, "open" | "close">();
+
   /** The page this work began on; showing `step` only while it is still that page's. */
   #on(): (step: RecoveryStep) => boolean {
     const page = this.#page;
@@ -146,11 +160,16 @@ export class HostRecovery {
   /** What `found` says, an approval's current access read too: whether a device holds the
    * credential it approved now; not said when that cannot be read. */
   async #outcome(bridge: HostWindowBridge, found: LocalOperation): Promise<RecoveryStep> {
+    const bound = this.#hosts.get(found.operation);
+    if (bound === undefined) this.#hosts.set(found.operation, found.host_id);
+    else if (bound !== found.host_id) return { step: "another_host", operation: found.operation };
     const step = outcomeOf(found);
     if (step.step !== "decided" || !APPROVED.includes(step.request.state)) return step;
     try {
-      const { device } = await bridge.decision(step.request.id, step.request.credential_sha256);
-      return { ...step, access: device !== null ? "current" : "gone" };
+      const decided = await bridge.decision(step.request.id, step.request.credential_sha256);
+      // Another Host's devices say nothing of this approval: not confirmed, never "removed".
+      if (decided.host_id !== found.host_id) return { ...step, access: "other_host" };
+      return { ...step, access: decided.device !== null ? "current" : "gone" };
     } catch {
       return { ...step, access: "unchecked" };
     }
@@ -218,6 +237,7 @@ export class HostRecovery {
     show({ step: doing === "open" ? "opening" : "closing" });
     // Its ID made here: whatever becomes of the answer, the Host is asked about this very one.
     const operation = this.#newOperation();
+    this.#kinds.set(operation, doing);
     let changed: LocalChange;
     try {
       changed = doing === "open" ? await bridge.openLocal(operation) : await bridge.closeLocal(operation);
@@ -249,7 +269,7 @@ export class HostRecovery {
       if (step.step === "unknown") show({ ...step, unread: true });
       return;
     }
-    if (found === null) show({ step: "untold", doing: step.step === "unknown" ? step.doing : step.step === "open" ? "open" : "close" });
+    if (found === null) show({ step: "untold", doing: this.#kinds.get(step.operation) ?? "open" });
     else show(await this.#outcome(bridge, found));
   }
 
@@ -267,6 +287,8 @@ export class HostRecovery {
   /** The page left: whatever is still under way for it shows nothing when it ends. */
   leave(): void {
     this.#page += 1;
+    this.#hosts.clear();
+    this.#kinds.clear();
     this.#running = null;
     this.#step = this.#bridge === null ? { step: "unavailable" } : { step: "entry" };
   }

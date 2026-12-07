@@ -1163,6 +1163,55 @@ export class HostRegistry {
     });
   }
 
+  /**
+   * Replace this computer's Host saved (the one of identity key `replacing`) by the one the user
+   * reviewed (`found`), in one write: the record saved stays until its replacement is written.
+   * Refused, nothing written (`superseded`), when the record saved is no longer the one being
+   * replaced, or when `signal` was aborted before the write (the Host running changed meanwhile:
+   * the user reviews it again). A record of the reviewed identity saved before by pairing becomes
+   * this computer's, its routes and credential kept, unused while it is. The other Hosts and the
+   * user's choice stay: the new record is chosen only where the one replaced was, or none was.
+   * The record replaced is forgotten on this device, its credential (if it had one, from an
+   * earlier pairing) removed once the write is done; nothing changes on either Host.
+   */
+  replaceLocal(found: { readonly name: string; readonly identity: LocalIdentity }, replacing: string, { signal }: { readonly signal?: AbortSignal } = {}): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const { hostId, identityKey, fingerprint, sequence } = found.identity;
+      if (hostId.length === 0 || identityKey.length === 0 || !Number.isInteger(sequence) || sequence < 0) {
+        throw new HostRegistryError("invalid", "A Host identity is not empty");
+      }
+      const old = data.hosts.find((host) => host.local);
+      if (old?.identity == null || old.identity.identityKey !== replacing) {
+        throw new HostRegistryError("superseded", "The Host saved for this computer is not the one being replaced");
+      }
+      if (signal?.aborted) throw new HostRegistryError("superseded", "Another Host runs on this computer than the one reviewed");
+      if (identityKey === replacing) return this.#entry(old); // It is the one saved: nothing to replace
+
+      const paired = data.hosts.find((host) => !host.local && host.identity?.hostId === hostId);
+      if (paired?.identity != null && paired.identity.identityKey !== identityKey) {
+        throw new HostRegistryError("identity_changed", "Another Host is saved under this Host's ID");
+      }
+      const now = this.#stamp();
+      const identity = { hostId, identityKey, fingerprint, sequence, confirmedAt: now };
+      const record: HostRecord =
+        paired !== undefined
+          ? { ...paired, local: true, identity: paired.identity === null || sequence > paired.identity.sequence ? identity : paired.identity, updatedAt: now }
+          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true };
+      const kept = data.hosts.filter((host) => host.id !== old.id);
+      const next: Records = {
+        ...data,
+        hosts: paired !== undefined ? kept.map((host) => (host.id === record.id ? record : host)) : [...kept, record],
+        selected: data.selected === old.id || data.selected === null ? record.id : data.selected,
+        forgotten: [...data.forgotten.filter((gone) => gone !== old.id), old.id].slice(-FORGOTTEN_LIMIT),
+      };
+      await this.#commit(data, next, "Replacing this computer's Host");
+      if (old.credential !== null) await this.#sweep(next, old.id);
+      this.#held.delete(old.id);
+      this.#publish();
+      return this.#entry(record);
+    });
+  }
+
   // Credentials
 
   async #secretOf(record: HostRecord): Promise<z.infer<typeof credentialSecretSchema> | null> {

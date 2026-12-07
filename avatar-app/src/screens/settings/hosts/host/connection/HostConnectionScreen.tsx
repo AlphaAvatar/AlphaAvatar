@@ -53,7 +53,8 @@ type ConnectionPageProps = HostPageProps & {
 
 /** This computer's Host: how it is reached, and what this device holds for it. */
 function localAccess(entry: HostEntry): string[] {
-  const lines = ["AlphaAvatar reaches this Host directly on this computer, as its owner: no pairing, no credential, no address."];
+  const lines = ["AlphaAvatar reaches this Host directly on this computer, as its owner: no pairing, no credential, no network route."];
+  if (entry.routes.length > 0) lines.push("Routes saved by an earlier pairing are kept on this device, unused here.");
   if (entry.credential.state === "held" || entry.credential.state === "unknown") {
     lines.push(
       `An earlier pairing's credential is kept on this device, unused here.${entry.credential.deviceId === null ? "" : ` The Host still lists that device (${entry.credential.deviceId}) until it is revoked there.`}`,

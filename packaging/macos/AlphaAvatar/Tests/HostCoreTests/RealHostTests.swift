@@ -102,6 +102,12 @@ final class RealHostTests: XCTestCase {
         XCTAssertEqual((openedOperation?["window"] as? JSONObject)?["ended"] as? String, "closed")
         let closedOperation = try await recovery.operation("Y2xvc2Utb3BlcmF0aW9uLQ") as? JSONObject
         XCTAssertEqual(closedOperation?["kind"] as? String, "close")
+        // Each answer names the Host that gave it: the pages never combine two Hosts' answers.
+        let hostId = try await api.status()["host_id"] as? String
+        XCTAssertNotNil(hostId)
+        XCTAssertEqual(closedOperation?["host_id"] as? String, hostId)
+        let answered = try await api.decision(second.id, credentialSha256: sha2)
+        XCTAssertEqual(answered["host_id"] as? String, hostId)
 
         // The Host restarted: the request gone, the device it approved says so.
         _ = await supervisor.stop()

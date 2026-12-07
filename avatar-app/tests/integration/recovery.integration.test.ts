@@ -5,7 +5,9 @@
  * verified already). A fresh Host's open answers its first authorization's window, which a close
  * leaves open (the established contract): the page shows it open, and a browser on this computer
  * can still ask in it. An approval is history: once its device is revoked, by the client itself or
- * by the owner, the page no longer says it has access. Credentials are synthetic.
+ * by the owner, the page no longer says it has access. Another Host taking the first's place on
+ * the socket between two reads (review of 50ea5e3d, item 2): its answers are never combined with
+ * the first's. Credentials are synthetic.
  */
 import { createHash, randomBytes } from "node:crypto";
 
@@ -34,18 +36,19 @@ afterEach(async () => {
   await host?.stop();
 });
 
-/** The Host application's native side, as it calls the Host for Devices & access. */
-function ownerBridge(): HostWindowBridge {
+/** The Host application's native side, as it calls the Host for Devices & access: whichever Host
+ * `target` says answers this computer's socket at each call (the one started here, by default). */
+function ownerBridge(target: () => RunningHost = () => host): HostWindowBridge {
   const change = async (path: string, operation: string): Promise<LocalChange> => {
-    const answer = await host.local("POST", path, { operation });
+    const answer = await target().local("POST", path, { operation });
     if (answer.status !== 200) return { outcome: "refused", code: (answer.json as { error: { code: string } }).error.code };
     return { outcome: "done", window: (answer.json as { window: LocalWindow | null }).window };
   };
   return {
     ...nativeRest(),
-    pairing: async () => (await host.local("GET", "/api/pairing")).json as never,
+    pairing: async () => (await target().local("GET", "/api/pairing")).json as never,
     decision: async (requestId: string, credentialSha256: string) => {
-      const answer = await host.local("GET", `/api/pairing/requests/${requestId}/decision?credential_sha256=${credentialSha256}`);
+      const answer = await target().local("GET", `/api/pairing/requests/${requestId}/decision?credential_sha256=${credentialSha256}`);
       if (answer.status !== 200) throw new Error(`decision: ${answer.status}`);
       return answer.json as PairingDecision;
     },
@@ -55,7 +58,7 @@ function ownerBridge(): HostWindowBridge {
     openLocal: (operation: string) => change("/api/pairing/local/open", operation),
     closeLocal: (operation: string) => change("/api/pairing/local/close", operation),
     localOperation: async (operation: string) => {
-      const answer = await host.local("GET", `/api/pairing/local/operations/${operation}`);
+      const answer = await target().local("GET", `/api/pairing/local/operations/${operation}`);
       if (answer.status === 404) return null;
       if (answer.status !== 200) throw new Error(`operation: ${answer.status}`);
       return answer.json as LocalOperation;
@@ -80,8 +83,8 @@ async function ask(held: DeviceCredential, scopes: ("manage" | "pair")[]): Promi
   return id;
 }
 
-async function verified(): Promise<HostRecovery> {
-  const recovery = new HostRecovery(ownerBridge());
+async function verified(bridge: HostWindowBridge = ownerBridge()): Promise<HostRecovery> {
+  const recovery = new HostRecovery(bridge);
   await recovery.verify();
   expect(recovery.snapshot()).toEqual({ step: "verified" });
   return recovery;
@@ -136,4 +139,46 @@ describe("Devices & access against a real Host", () => {
     await second.check();
     expect(second.snapshot()).toMatchObject({ step: "decided", request: { id: keptId, state: "approved" }, access: "gone" });
   });
+
+  it("another Host takes the first's place between the two reads: its empty answers never say the first's approval lost its access", async () => {
+    const other = await startHost();
+    try {
+      let current: RunningHost = host;
+      let swapAfterOperation = false;
+      const bridge = ownerBridge(() => current);
+      const switching: HostWindowBridge = {
+        ...bridge,
+        localOperation: async (operation: string) => {
+          const found = await bridge.localOperation(operation);
+          if (swapAfterOperation) current = other; // The instance on the socket changes here
+          return found;
+        },
+      };
+      const held = credential();
+      const recovery = await verified(switching);
+      await recovery.allowBrowser();
+      const id = await ask(held, ["manage", "pair"]);
+      expect((await host.approve(id)).status).toBe(200);
+      await recovery.check();
+      expect(recovery.snapshot()).toMatchObject({ step: "decided", request: { id, state: "approved" }, access: "current" });
+
+      // A answers for the operation (approved); B, which knows neither, answers the device read.
+      swapAfterOperation = true;
+      await recovery.check();
+      expect(recovery.snapshot()).toMatchObject({ step: "decided", request: { id, state: "approved" }, access: "other_host" });
+      // B answering for the operation too: it knows no such operation; nothing said of A's access.
+      swapAfterOperation = false;
+      await recovery.check();
+      expect(recovery.snapshot()).toEqual({ step: "untold", doing: "open" });
+
+      // A in its place again: its approval, its device still holding the access.
+      current = host;
+      const again = await verified(ownerBridge(() => current));
+      await again.allowBrowser(); // A's window was taken: a new one, another operation
+      const decision = (await host.local("GET", `/api/pairing/requests/${id}/decision?credential_sha256=${sha256(held.reveal())}`)).json as PairingDecision;
+      expect(decision.device).not.toBeNull();
+    } finally {
+      await other.stop();
+    }
+  }, 120_000);
 });

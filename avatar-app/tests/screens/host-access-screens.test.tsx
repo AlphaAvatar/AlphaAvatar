@@ -134,12 +134,26 @@ describe("Devices & access", () => {
     expect(actions.check).toHaveBeenCalled();
   });
 
+  it("another Host's answer: not used, nothing concluded from it; its device read says nothing of this approval", async () => {
+    let actions = await recovery({ step: "another_host", operation: "b3Blbi1vcGVyYXRpb24tMQ" });
+    expect(screen.getByText("Another Host answered")).toBeTruthy();
+    for (const said of ["Its access was removed since", "Browser request window closed", "The waiting time ended"]) expect(screen.queryByText(said)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Check again"));
+    expect(actions.check).toHaveBeenCalled();
+    actions = await recovery({ step: "decided", request: APPROVED, window: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", access: "other_host" });
+    expect(screen.getByText("Not confirmed")).toBeTruthy();
+    expect(screen.getByText(/its devices say nothing of this approval's access/)).toBeTruthy();
+    for (const said of ["Its access was removed since", /” has access/]) expect(screen.queryByText(said)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Check again"));
+    expect(actions.check).toHaveBeenCalled();
+  });
+
   it("the first authorization's window: shown open with no time limit and nothing to close; a close the Host kept is said so", async () => {
     const first = { generation: "g1", opened_at: "2026-12-07T00:00:00Z", expires_at: null, reopened: false, ended: null };
     await recovery({ step: "open", window: first, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", kept: true });
     expect(screen.getByText("The first-device window is open")).toBeTruthy();
     expect(screen.getByText("Open until a device is allowed to pair")).toBeTruthy();
-    expect(screen.getByText(/kept this window open: no device can manage pairing yet/)).toBeTruthy();
+    expect(screen.getByText(/kept this window open: its first authorization is still open/)).toBeTruthy();
     expect(screen.queryByLabelText("Close request window")).toBeNull();
     for (const closed of ["Browser request window closed", "No new request can enter this window"]) expect(screen.queryByText(closed)).toBeNull();
   });

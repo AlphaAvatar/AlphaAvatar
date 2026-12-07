@@ -282,6 +282,9 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
   `expired`, `closed`, or `taken` by an approved request); and the one request made in it, with
   its state. Operations live in memory: after a restart the Host answers `not_found`, which says
   it does not know, never that nothing was done.
+- **Answers name their Host:** an operation's record and a request's decision each carry the
+  `host_id` of the Host that answered, so that a caller reaching whichever Host answers a socket
+  never combines two Hosts' answers (another Host's devices say nothing of this one's approvals).
 - **The Host application's window:** that application says whether its window is shown
   (`PUT /api/pairing/local/window`, the local socket only); a first device waiting on this
   computer reads it (`host_window` in `GET /api/pairing/local`), so it can say the window was

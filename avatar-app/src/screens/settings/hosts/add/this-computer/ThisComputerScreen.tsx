@@ -10,6 +10,7 @@ import { useState } from "react";
 import { FactCard, Note, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
+import type { LocalIdentity } from "../../../../../services/hosts/host-registry";
 import type { LocalHostStep } from "../../../../../services/hosts/local-host";
 import { AddHostShell } from "../AddHostShell";
 
@@ -21,7 +22,8 @@ export interface ThisComputer {
   readonly entryId: string | null;
   readonly onStart: () => void;
   readonly onRetry: () => void;
-  readonly onUseRunning: () => void;
+  /** Use the Host reviewed: its identity, as the review showed it. */
+  readonly onUseRunning: (reviewed: LocalIdentity) => void;
   readonly onContinue: () => void;
 }
 
@@ -34,13 +36,13 @@ interface ComputerPage {
   readonly actions: readonly ButtonProps[];
 }
 
-/** As the design has them (Figma O74–O81). `reviewing`: another Host found here, under review
- * (O81) before it is used. */
+/** As the design has them (Figma O74–O81). `reviewing`: the identity of another Host found here,
+ * under review (O81) before it is used: only the one the page shows now. */
 function computerPage(
   { step, name, entryId, onStart, onRetry, onUseRunning, onContinue }: ThisComputer,
   navigate: ReturnType<typeof useNavigate>,
-  reviewing: boolean,
-  review: (reviewing: boolean) => void,
+  reviewing: LocalIdentity | null,
+  review: (reviewing: LocalIdentity | null) => void,
 ): ComputerPage {
   // Settings opened over this page (closing it returns here); this Host, once saved, is where
   // getting started hands over (`finish`: closing it returns where getting started would).
@@ -64,21 +66,22 @@ function computerPage(
         actions: [...(entryId === null ? [] : [{ label: "Manage this Host", onPress: () => navigate.finish("onboarding", paths.host(entryId)) }]), { label: "Done", onPress: onContinue, primary: true }],
       };
     case "changed":
-      // O80, then O81: never used before the user reviews it and chooses to.
-      return reviewing
+      // O80, then O81: never used before the user reviews it and chooses to; what is used is the
+      // identity reviewed, never one found since (shown for review in its place).
+      return reviewing !== null
         ? {
             title: "Review this computer's Host",
             lead: "AlphaAvatar checked the identity of the current user's Host on this computer.",
-            fact: { caption: "Current local Host", title: "Local owner access verified", lines: ["Local owner channel · Not used until you choose it"] },
-            note: "Use this Host to update the local record: the Host saved before for this computer is replaced in this app. Access paired over the network stays separate; it is not transferred. Nothing changes on either Host.",
-            actions: [{ label: "Back", onPress: () => review(false) }, { label: "Use this Host", onPress: onUseRunning, primary: true }],
+            fact: { caption: "Current local Host", title: "Local owner access verified", code: reviewing.fingerprint || undefined, lines: [`Host ID ${reviewing.hostId}`, "Local owner channel · Not used until you choose it"] },
+            note: "Use this Host to update the local record: the Host saved before for this computer is replaced in this app, and kept until then. Access paired over the network stays separate; it is not transferred. Nothing changes on either Host.",
+            actions: [{ label: "Back", onPress: () => review(null) }, { label: "Use this Host", onPress: () => onUseRunning(reviewing), primary: true }],
           }
         : {
             title: "The local Host has changed",
             lead: "The Host found on this computer is different from the one saved in AlphaAvatar.",
             fact: { caption: "Local Host identity", title: "A different Host was found", tone: "failed", lines: ["Local identity check · Nothing was read from it"] },
             note: "Review the Host before updating this local record. Other saved Hosts and their access remain unchanged.",
-            actions: [others, { label: "Review Host", onPress: () => review(true), primary: true }],
+            actions: [others, { label: "Review Host", onPress: () => review(step.candidate), primary: true }],
           };
     case "unreadable":
       return {
@@ -133,8 +136,11 @@ function computerPage(
 export function ThisComputerScreen(thisComputer: ThisComputer) {
   const navigate = useNavigate();
   const close = () => navigate.close("onboarding", paths.interaction);
-  const [reviewing, review] = useState(false);
-  const page = computerPage(thisComputer, navigate, reviewing && thisComputer.step.step === "changed", review);
+  const [reviewing, review] = useState<LocalIdentity | null>(null);
+  // A review holds only while the Host the page shows is the one reviewed.
+  const { step } = thisComputer;
+  const shown = reviewing !== null && step.step === "changed" && step.candidate.identityKey === reviewing.identityKey ? reviewing : null;
+  const page = computerPage(thisComputer, navigate, shown, review);
   return (
     <AddHostShell step={0} onClose={close} footer={{ status: page.status, actions: page.actions }}>
       <PageHeading eyebrow="This computer" title={page.title} lead={page.lead} />
