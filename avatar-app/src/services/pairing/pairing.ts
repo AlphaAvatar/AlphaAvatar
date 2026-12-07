@@ -131,10 +131,14 @@ export interface PendingRequest {
  * Each step of a pairing, as the screens show it. `checking`, `requesting`, `waiting`,
  * `confirming` and `leaving` are under way; the rest wait for the user.
  */
-/** A request as a page names it: local (this computer's Host window) or by invitation. */
+/** A request as a page names it: local (this computer's Host window) or by invitation; with
+ * its Host's address (null if no longer saved here) and the name it asked under, to review that
+ * Host's access again without asking anything yet. */
 export interface Asked {
   readonly kind: PairingKind;
   readonly requestId: string;
+  readonly address: string | null;
+  readonly deviceName: string;
 }
 
 export type PairingStep =
@@ -147,7 +151,7 @@ export type PairingStep =
        * before it): nothing was sent. `offline`: the device has no network, and no route is of
        * this device. `unsupported`: this build of the App has no Host transport, or no
        * cryptography to check a Host by (a page that is not a secure context). */
-      readonly reason: "network" | "timeout" | "server" | "offline" | "unsupported";
+      readonly reason: "network" | "timeout" | "server" | "offline" | "unsupported" | "blocked";
       readonly target: PairingTarget;
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
@@ -398,10 +402,11 @@ export class PairingService {
     this.#listeners.forEach((listener) => listener());
   }
 
-  /** Whether the current pairing is sending something, or waits on its answer. */
+  /** Whether the current pairing is sending something, or waits on its answer: checking a
+   * request possibly sent (`recovering`) too, whose outcome is its own. */
   #busy(): boolean {
     const waiting = this.#pending;
-    const working = ["requesting", "confirming", "leaving"].includes(this.#step.step);
+    const working = ["requesting", "recovering", "confirming", "leaving"].includes(this.#step.step);
     return working || (waiting !== null && (waiting.polling || !waiting.stopped));
   }
 
@@ -571,6 +576,14 @@ export class PairingService {
       this.#show({ step: "unreachable", reason: "unsupported", target });
       return;
     }
+    // Only routes this platform may connect to are tried (a Web page's policy can refuse some);
+    // none, and it says so: nothing sent, no address put in place of the one given.
+    const sender = this.#transport;
+    const routes = sender.reaches === undefined ? target.routes : target.routes.filter((route) => sender.reaches!(route));
+    if (routes.length === 0) {
+      this.#show({ step: "unreachable", reason: "blocked", target });
+      return;
+    }
     const crypto = this.#crypto;
     this.#show({ step: "checking", target });
 
@@ -610,7 +623,7 @@ export class PairingService {
     // (`reachRoute`).
     let taken: Taken<RouteReached>;
     try {
-      taken = await this.#probe(target.routes, pinOf, expected, { askHello: true, signal });
+      taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal });
     } catch (error) {
       if (fresh()) this.#show(this.#checkFailed(error, target));
       return;
@@ -890,12 +903,17 @@ export class PairingService {
     if (this.#pending === waiting) this.#pending = null;
   }
 
+  /** The address of a Host saved here, as the registry has it now. */
+  #addressOf(entryId: string): string | null {
+    return this.#registry.snapshot().hosts.find((saved) => saved.id === entryId)?.address ?? null;
+  }
+
   /** Ends the wait as the Host decided it, or as it lapsed: what is kept for it goes. */
   async #ended(waiting: Waiting, step: "rejected" | "expired" | "invalidated" | "withdrawn"): Promise<void> {
     this.#forget(waiting);
-    const { entryId, requestId, kind } = waiting.request;
+    const { entryId, requestId, kind, deviceName } = waiting.request;
     await this.#registry.clearCredential(entryId, requestId).catch(() => undefined);
-    this.#show({ step, entryId, of: { kind, requestId } });
+    this.#show({ step, entryId, of: { kind, requestId, address: this.#addressOf(entryId), deviceName } });
     this.#next();
   }
 
@@ -1094,6 +1112,22 @@ export class PairingService {
 
   // Confirming
 
+  /** The last step of a pairing the Host confirmed, and only a local one: choosing its Host here.
+   * Chosen only while this pairing is still the user's (the registry checks `signal` under its
+   * lock, before writing), so a choice of a pairing left never displaces a later one. Failing,
+   * only this step is left (`resume` takes it again). */
+  async #choose(entry: HostEntry, signal: AbortSignal, fresh: () => boolean): Promise<void> {
+    try {
+      await this.#registry.select(entry.id, { signal });
+    } catch (error) {
+      if (fresh()) this.#interrupted(entry.id, error);
+      return;
+    }
+    if (!fresh()) return;
+    this.#show({ step: "saved", entryId: entry.id, scopes: entry.credential.scopes, persistence: entry.credential.persistence });
+    this.#next();
+  }
+
   /** Approved: kept so, then the device confirms it holds its credential, and the Host is
    * chosen. Not approved after all (the Host refuses the credential), it ends. */
   async #confirmDevice(
@@ -1149,15 +1183,12 @@ export class PairingService {
     let entry: HostEntry;
     try {
       entry = await this.#registry.advance(entryId, held.requestId, { stage: "confirmed", deviceId: device.id, scopes: device.scopes });
-      // Chosen only while this pairing is still the user's.
-      await this.#registry.select(entryId, { signal });
     } catch (error) {
       if (fresh()) this.#interrupted(entryId, error);
       return;
     }
     if (!fresh()) return;
-    this.#show({ step: "saved", entryId, scopes: device.scopes, persistence: entry.credential.persistence });
-    this.#next();
+    await this.#choose(entry, signal, fresh);
   }
 
   #interrupted(entryId: string, error: unknown): void {
@@ -1173,7 +1204,7 @@ export class PairingService {
    * said so is the credential dropped here. Without an answer it stays kept, as `leaving`. */
   async #leave(entryId: string, held: HeldCredential): Promise<void> {
     const { signal, fresh } = this.#begin();
-    const of = { kind: held.kind, requestId: held.requestId };
+    const of = { kind: held.kind, requestId: held.requestId, address: this.#addressOf(entryId), deviceName: held.deviceName };
     this.#show({ step: "leaving", entryId, interrupted: false, of });
     try {
       await this.#registry.advance(entryId, held.requestId, { stage: "leaving" });
@@ -1273,7 +1304,11 @@ export class PairingService {
       return;
     }
     if (entryId === undefined || this.#transport === null || this.#crypto === null) return;
-    const { fresh } = this.#begin();
+    // A pairing confirmed with the Host whose choosing here failed goes on from this very page
+    // only: a confirmed Host is never chosen by any other resume.
+    const was = this.#step;
+    const choosing = was.step === "interrupted" && was.entryId === entryId;
+    const { signal, fresh } = this.#begin();
     let held: HeldCredential | null;
     try {
       held = await this.#registry.credential(entryId);
@@ -1310,6 +1345,15 @@ export class PairingService {
       case "leaving":
         await this.#leave(entryId, held);
         return;
+      case "confirmed": {
+        // Confirmed with the Host already: nothing is asked of it again (no request, no
+        // confirmation); choosing reads storage back, and writes only what is not there yet.
+        const entry = this.#registry.snapshot().hosts.find((saved) => saved.id === entryId);
+        if (!choosing || entry === undefined) return;
+        this.#show({ step: "confirming", entryId });
+        await this.#choose(entry, signal, fresh);
+        return;
+      }
       default:
         return;
     }

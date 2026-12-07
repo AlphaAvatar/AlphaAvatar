@@ -154,6 +154,17 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
     case "unreachable": {
       const host = hostOf(step.target.address);
       const retry: ButtonProps = { label: "Try again", onPress: () => void actions.begin(step.target), primary: true };
+      if (step.reason === "blocked") {
+        // Not a network failure: this page's own policy allows no connection there.
+        return {
+          stage: 0,
+          eyebrow: "Connection",
+          title: `This page cannot connect to ${host}`,
+          lead: "A browser page reaches a Host over https://, or on this computer at http://127.0.0.1 or http://localhost only. Nothing was sent.",
+          facts: [{ caption: "Address given", title: "Beyond this page's policy", code: step.target.address, lines: ["Use an address the Host offers at 127.0.0.1, localhost or over HTTPS; or pair with the native App."] }],
+          actions: [back],
+        };
+      }
       if (step.reason === "unsupported") {
         return {
           stage: 0,
@@ -481,20 +492,26 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         // O33, O39: a new local request is made only by opening approval again.
         const named = `${local.requestId.slice(0, 8)}…`;
         const declined = step.step === "rejected";
+        const { address, deviceName } = local;
+        // Back to this Host's review (O12): checked again, nothing asked until Open approval.
+        const review =
+          address === null
+            ? close
+            : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: "session" });
         return {
           stage: 1,
           eyebrow: "This computer",
-          title: declined ? "Local authorization was declined" : "Local request canceled",
-          lead: declined ? `The Host recorded a rejection for request ${named}.` : `The Host confirmed that pending request ${named} was withdrawn.`,
+          title: declined ? "Local authorization was declined" : "Request withdrawn",
+          lead: declined ? `The Host recorded a rejection for request ${named}.` : `The Host confirmed that your waiting request ${named} was withdrawn.`,
           facts: [
             declined
               ? { caption: "Information", title: "No access was granted", lines: ["Review the requested permissions before choosing whether to start another request."] }
-              : { caption: "Request", title: "Canceled", lines: ["Host withdrawal response · Just checked"] },
+              : { caption: "This request", title: "Withdrawn before approval", lines: ["Host withdrawal response · Just checked"] },
           ],
-          notes: [{ title: "No new request", text: "Reviewing access creates no request until you explicitly choose Open approval again." }],
+          notes: [{ title: "No new request", text: "You can review access to this Host without sending a new request: one is sent only when you choose Open approval again." }],
           actions: [
             { label: "Choose another Host", onPress: again },
-            { label: "Review access", onPress: close, primary: true },
+            { label: "Review access", onPress: review, primary: true },
           ],
         };
       }
@@ -528,13 +545,14 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 
     case "leaving":
       if (step.interrupted && step.of?.kind === "local") {
-        // O40: the same withdrawal, by the request's ID, reads where it stands; never a new request.
+        // O40: going on sends the same withdrawal again, by the request's ID (an idempotent write
+        // to the Host, not a read only); never a new request, never a pairing again.
         return {
           stage: 1,
           eyebrow: "This computer",
-          title: "Cancellation result unknown",
-          lead: `The result of withdrawing request ${step.of.requestId.slice(0, 8)}… is not yet known.`,
-          facts: [{ caption: "Unknown", title: "Check the original request", tone: "waiting", lines: ["It may be pending, canceled or already approved. No new request is created."] }],
+          title: "Cancellation not confirmed",
+          lead: `Whether the Host withdrew request ${step.of.requestId.slice(0, 8)}… or removed this device's access is not confirmed yet.`,
+          facts: [{ caption: "Unknown", title: "Your progress is kept", tone: "waiting", lines: ["Continue checking this cancellation: the same withdrawal is sent again, by this request's ID. You don't need to pair again."] }],
           actions: [
             { label: "Close", onPress: close },
             { label: "Continue checking", onPress: () => void actions.withdraw(step.entryId), primary: true },
@@ -562,6 +580,29 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 
     case "interrupted": {
       const stage = context.stageOf(step.entryId);
+      if (stage === "confirmed") {
+        // O24: the Host confirmed this device; only choosing it here is left to finish.
+        return {
+          stage: 1,
+          eyebrow: "Saving access",
+          title: "Couldn't finish saving",
+          lead: "The connection was confirmed, but saving it on this device did not finish.",
+          facts: [
+            {
+              caption: "Saving",
+              title: "Needs attention",
+              tone: "failed",
+              lines: [step.storage === null ? "Not finished." : STORAGE[step.storage], step.outcome === null ? "What it left is unknown: trying again reads it back first." : LEFT[step.outcome]],
+            },
+            { caption: "Connection", title: "Confirmed", lines: ["The Host confirmed this device's access."] },
+          ],
+          notes: [{ title: "Nothing to ask again", text: "Only saving needs to finish. You don't need to ask for approval again." }],
+          actions: [
+            { label: "Close", onPress: close },
+            { label: "Try saving again", onPress: () => void actions.resume(step.entryId), primary: true },
+          ],
+        };
+      }
       const of =
         stage === "approved"
           ? "Confirmation result unknown"
@@ -713,16 +754,17 @@ export function PairingScreen(props: PairingScreenProps) {
         </Panel>
       ) : null}
       {step.step === "waiting" && step.request.kind === "local" ? (
-        // O38: closing is a different action, which leaves the request as it is.
+        // O38: withdrawn while waiting; approved first, this device's access is removed instead.
+        // Closing is a different action, which leaves the request as it is.
         <Dialog
           visible={leaving === step.request.requestId}
-          title="Cancel this local request?"
-          lead={`This asks the Host on this computer to withdraw request ${step.request.requestId.slice(0, 8)}… if it is still pending.`}
-          onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
-          actions={[{ label: "Cancel request", onPress: () => { setLeaving(null); void actions.withdraw(); }, primary: true }]}
+          title="Cancel connecting?"
+          lead="Cancel connecting this device to the Host on this computer."
+          onCancel={{ label: "Keep connecting", onPress: () => setLeaving(null) }}
+          actions={[{ label: "Cancel connection", onPress: () => { setLeaving(null); void actions.withdraw(); }, primary: true }]}
         >
-          <FactCard fact={{ caption: "Information", title: "Closing is a different action", lines: ["Close leaves the request intact. Cancel request sends an explicit withdrawal."] }} />
-          <FactCard fact={{ caption: "If the Host approved it first", title: "This browser then revokes its own access", lines: ["Until the Host answers, this device keeps what it needs to finish."] }} />
+          <FactCard fact={{ caption: "Information", title: "If you cancel", lines: ["While waiting, your request is withdrawn. After approval, this device's access is removed."] }} />
+          <FactCard fact={{ caption: "Closing is a different action", title: "Nothing withdrawn by closing", lines: ["Closing this page does not withdraw your request or remove access. If cancellation isn't confirmed, you can continue checking."] }} />
         </Dialog>
       ) : (
         <Dialog

@@ -54,6 +54,19 @@ function reactNative(): boolean {
  * fetch cannot promise that, so on iOS Host calls go through the native transport instead
  * (plan §13.14 step 5); this one refuses to be made there without an explicit `fetch`.
  */
+/**
+ * The origins the Web App's page connects to, as the page a Host serves allows them
+ * (`connect-src 'self' https: http://127.0.0.1:* http://localhost:*`, avatar-host
+ * management/access/web_app.py): its own, any over HTTPS, and plain HTTP on this computer at
+ * 127.0.0.1 or localhost only. Not another 127.x address, nor [::1] (which a policy cannot name):
+ * the browser would refuse them before sending anything.
+ */
+function pageReaches(origin: string): boolean {
+  const url = new URL(origin);
+  if (url.protocol === "https:" || url.origin === globalThis.location?.origin) return true;
+  return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+}
+
 export function fetchTransport(fetchImpl?: typeof fetch): OwnedTransport {
   if (fetchImpl === undefined && reactNative()) {
     throw new Error(
@@ -67,6 +80,9 @@ export function fetchTransport(fetchImpl?: typeof fetch): OwnedTransport {
   return {
     // A browser shows no certificate key, nor lets one be pinned.
     seesKeys: false,
+
+    // A page (not a fetch outside one, as in tests) connects only where its policy allows.
+    ...(typeof document === "undefined" ? {} : { reaches: pageReaches }),
 
     open() {},
 

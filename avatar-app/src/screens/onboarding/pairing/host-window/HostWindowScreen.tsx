@@ -145,6 +145,20 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     }
 
     case "approved":
+      if (step.deviceId === null) {
+        // The Host's record says approved; no device holds that access any more.
+        return {
+          title: "Approval recorded",
+          lead: `This computer's Host approved request ${short(step.request)}: its record of the request says so.`,
+          facts: [
+            { caption: "Decision", title: "Approved", lines: ["The Host's record of this request · Just checked"] },
+            { caption: "Current access", title: "None now", tone: "inactive", lines: ["Its access was removed since: the requesting client withdrew after the approval, or another device revoked it."] },
+          ],
+          notes: [{ title: "Nothing to decide", text: "Nothing is approved again from here. To give access again, the client asks again." }],
+          actions: [back],
+          request: step.request,
+        };
+      }
       // O37: the Host's decision; the client's confirmation and its saving are its own.
       return {
         title: "Approval recorded",
@@ -212,17 +226,33 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     }
 
     case "ended": {
+      // The Host's record of the request says how it ended, without an approval.
       const how: Readonly<Record<string, string>> = {
         expired: "It expired before a decision.",
-        withdrawn: "Its client withdrew it.",
+        withdrawn: "Its client withdrew it before a decision.",
+        invalidated: "Its pairing code ended before a decision.",
       };
       return {
         title: "This request is no longer waiting",
-        lead: `No approval was recorded for it. ${(step.state !== null && how[step.state]) || "It ended, or the Host restarted before a decision."}`,
+        lead: `${how[step.state] ?? "It ended before a decision."} The Host's record of it shows no approval.`,
         actions: [back],
         request: step.request,
       };
     }
+
+    case "untold":
+      // Neither the request's record (the Host restarted) nor a device holding its access.
+      return {
+        title: "The Host no longer has this request",
+        lead: "It restarted since, and keeps no record of the request. Whether it was approved before cannot be told from here.",
+        facts: [
+          { caption: "Decision", title: "Not known", tone: "waiting", lines: ["The Host keeps request records only while it runs."] },
+          { caption: "Current access", title: "None now", tone: "inactive", lines: ["No device holds this request's access."] },
+        ],
+        notes: [{ title: "Nothing to decide", text: "Nothing is approved again from here. If the client still needs access, it asks again." }],
+        actions: [back],
+        request: step.request,
+      };
   }
 }
 

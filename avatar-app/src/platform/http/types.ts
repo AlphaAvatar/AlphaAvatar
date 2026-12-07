@@ -79,6 +79,11 @@ export interface HttpTransport {
    * bound to the origin reached, and trusted as far as a certificate the browser trusts goes.
    */
   readonly seesKeys: boolean;
+  /**
+   * Whether this platform may connect to `origin` at all, where something other than the network
+   * decides it: a page's content security policy. Absent: any origin (the native transport).
+   */
+  reaches?(origin: string): boolean;
   send(request: HttpRequest): Promise<HttpResponse>;
   /** An observing exchange, where the platform can make one (native); absent on the Web, where
    * a browser shows no certificate key. Its answer carries the key it saw (`spki`). */

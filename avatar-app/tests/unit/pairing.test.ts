@@ -1005,6 +1005,35 @@ describe("polling", () => {
   });
 });
 
+describe("an address this page may not connect to", () => {
+  const ALIAS = "http://127.0.0.2:8091";
+  beforeEach(() => {
+    network.asBrowser();
+    network.reaches = (origin) => origin.startsWith("https://") || /^http:\/\/(127\.0\.0\.1|localhost):/.test(origin);
+  });
+
+  it("is said to be out of this page's reach, not a network failure: nothing sent, no other address put in its place", async () => {
+    network.hosts.set(ALIAS, host);
+    const service = pairing();
+    const sent = network.received.length;
+    await service.begin(invited(ALIAS));
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "blocked", target: { address: ALIAS } });
+    expect(network.received.length).toBe(sent);
+  });
+
+  it("among a Host's routes, only those the page may reach are tried", async () => {
+    const LOOPBACK = "http://127.0.0.1:8091";
+    network.hosts.set(ALIAS, host);
+    network.hosts.set(LOOPBACK, host);
+    const service = pairing();
+    await service.begin({ ...invited(ALIAS), routes: [ALIAS, LOOPBACK] });
+    await settle();
+    expect(network.received.some((request) => request.origin === ALIAS)).toBe(false);
+    expect(network.received.some((request) => request.origin === LOOPBACK)).toBe(true);
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: LOOPBACK } });
+  });
+});
+
 describe("a new invitation", () => {
   const NEXT = "https://192.168.1.40:8091";
 
@@ -1462,6 +1491,23 @@ describe("a first device on the Host's own computer", () => {
     expect(host.requests.size).toBe(1);
   });
 
+  it("rejected or withdrawn, says which Host and name it was, to review that Host's access again: nothing asked", async () => {
+    const service = pairing();
+    await local(service);
+    await service.request();
+    await settle();
+    host.decide(host.lastRequest, "rejected");
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "rejected", of: { kind: "local", address: HERE, deviceName: "AlphaAvatar in a browser" } });
+    const sent = localPuts().length;
+
+    await service.begin({ kind: "local", address: HERE, routes: [HERE], code: "", generation: null, expected: null, deviceName: "AlphaAvatar in a browser", persistence: "session" });
+    await settle();
+    expect(step(service)).toMatchObject({ step: "confirm", target: { kind: "local", address: HERE } });
+    expect(localPuts().length).toBe(sent); // Reviewing asks nothing
+  });
+
   it("sends nothing when it cannot keep its credential first", async () => {
     const service = pairing();
     await local(service);
@@ -1589,6 +1635,79 @@ describe("a request whose answer was lost, possibly sent", () => {
     expect(host.requests.size).toBe(0);
   });
 
+  describe("a new invitation that comes while it is checked", () => {
+    const NEXT = "https://192.168.1.41:8091";
+    const CONFIRM = "/api/devices/self/confirm";
+
+    function nextHost(expired = false): PairingTarget {
+      const other = new FakeHost();
+      other.certificate = { key: OWN_KEY, trusted: false, own: true };
+      other.code = CODE;
+      network.hosts.set(NEXT, other);
+      const target = invited(NEXT, { persistence: "session" }, other);
+      return expired ? { ...target, expected: { ...target.expected!, expiresAt: clock.now() - 1 } } : target;
+    }
+
+    /** A request kept unsent and resumed: its confirmation's answer held until released. */
+    async function checking(): Promise<{ readonly restarted: PairingService; readonly release: () => void; readonly requestId: string }> {
+      const service = pairing();
+      await lost(service);
+      const requestId = await arrived();
+      return { restarted: pairing(), release: network.delay(CONFIRM), requestId };
+    }
+
+    it("waits while its credential is confirmed; confirmed, it is saved, then the new one begins", async () => {
+      const { restarted, release, requestId } = await checking();
+      host.approve(requestId);
+      host.restart("2026-12-01T00:05:00Z");
+      const resuming = restarted.resume(entryId());
+      await settle();
+      expect(step(restarted).step).toBe("recovering");
+
+      await restarted.begin(nextHost());
+      expect(step(restarted).step).toBe("recovering"); // Not replaced
+      expect(restarted.queued()?.address).toBe(NEXT);
+      expect(network.received.some((request) => request.origin === NEXT)).toBe(false);
+
+      release();
+      await resuming;
+      await settle();
+      expect(registry.snapshot().hosts.find((saved) => saved.address === HTTPS)?.credential.stage).toBe("confirmed");
+      expect(step(restarted)).toMatchObject({ step: "confirm", target: { address: NEXT } });
+      expect(restarted.queued()).toBeNull();
+    });
+
+    it("an expired one waits too; refused as unknown, the request is sent again and waited for, the new one still queued", async () => {
+      const { restarted, release } = await checking(); // Never approved: confirming is refused
+      const resuming = restarted.resume(entryId());
+      await settle();
+      await restarted.begin(nextHost(true));
+      expect(step(restarted).step).toBe("recovering");
+
+      release();
+      await resuming;
+      await settle();
+      expect(step(restarted)).toMatchObject({ step: "waiting" });
+      expect(restarted.queued()?.address).toBe(NEXT);
+      expect(host.requests.size).toBe(1);
+    });
+
+    it("no answer to the confirmation: the request stays kept, unknown; then the new one is checked", async () => {
+      const { restarted } = await checking();
+      const resuming = restarted.resume(entryId());
+      await settle();
+      await restarted.begin(nextHost(true));
+      expect(restarted.queued()?.address).toBe(NEXT);
+
+      await clock.advance(30_000); // The held confirmation times out
+      await resuming;
+      await settle();
+      expect((await kept())?.stage).toBe("unsent");
+      expect(step(restarted)).toMatchObject({ step: "invitation_expired" });
+      expect(restarted.queued()).toBeNull();
+    });
+  });
+
   it("no answer to the confirmation: everything kept, the outcome unknown, nothing sent again", async () => {
     const service = pairing();
     await lost(service);
@@ -1627,5 +1746,75 @@ describe("a local request whose answer was lost, approved, the Host restarted an
     expect(step(restarted)).toMatchObject({ step: "saved", scopes: ["manage", "pair"] });
     expect(host.requests.size).toBe(0);
     expect(host.devices.size).toBe(1);
+  });
+});
+
+describe("a pairing the Host confirmed, its Host not chosen here", () => {
+  const confirms = () => network.received.filter((request) => request.path === "/api/devices/self/confirm").length;
+
+  /** Waiting, approved by the Host; then (approved and confirmed stages written) choosing fails as given. */
+  async function confirmedThen(fault: { readonly done?: boolean; readonly outcome?: "unchanged" | "unknown" }, readBack = false): Promise<PairingService> {
+    const service = pairing();
+    await waitingFor(service);
+    records.faults.fail("set", 1, { skip: 2, ...fault });
+    if (readBack) records.faults.fail("get", 1, { skip: 4 }); // Reading that write back fails too: its outcome stays unknown
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    return service;
+  }
+
+  it("choosing failed: only that is left; trying again finishes it, nothing asked of the Host again", async () => {
+    const service = await confirmedThen({});
+    expect(step(service)).toMatchObject({ step: "interrupted", storage: "write_failed" });
+    expect((await kept())?.stage).toBe("confirmed");
+    expect(registry.snapshot().selectedId).toBeNull();
+    const asked = network.received.length;
+    const confirmed = confirms();
+
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved", scopes: ["manage"] });
+    expect(registry.snapshot().selectedId).toBe(entryId());
+    expect(confirms()).toBe(confirmed);
+    expect(network.received.slice(asked).filter((request) => request.method !== "GET")).toEqual([]); // No request, no confirmation
+  });
+
+  it("choosing written but said unknown (reading it back failing too): trying again reads it back and writes nothing more", async () => {
+    const service = await confirmedThen({ done: true, outcome: "unknown" }, true);
+    expect(step(service)).toMatchObject({ step: "interrupted", outcome: "unknown" });
+    const writes = records.writes;
+
+    await service.resume(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved" });
+    expect(registry.snapshot().selectedId).toBe(entryId());
+    expect(records.writes).toBe(writes);
+  });
+
+  it("never chosen by another resume than this page's (the App starting, another Host's page)", async () => {
+    await confirmedThen({});
+    const other = pairing(); // Another start of the App: nothing of this flow's
+    await other.resume(entryId());
+    await settle();
+    expect(registry.snapshot().selectedId).toBeNull();
+    expect(step(other).step).toBe("idle");
+  });
+
+  it("left while choosing: the late choice is never written, so it never displaces what is chosen since", async () => {
+    const service = await confirmedThen({});
+    const release = records.faults.hold("get", 1); // Choosing's own read of storage, held
+    const resuming = service.resume(entryId());
+    await settle();
+    expect(step(service).step).toBe("confirming");
+    service.cancel(); // The page left while its choice waited on storage
+    const writes = records.writes;
+    release();
+    await resuming;
+    await settle();
+    // Never written at all: whatever the user chooses since is not displaced by it.
+    expect(registry.snapshot().selectedId).toBeNull();
+    expect(records.writes).toBe(writes);
+    expect(step(service).step).toBe("idle");
   });
 });

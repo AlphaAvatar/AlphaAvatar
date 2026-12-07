@@ -155,6 +155,43 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/workbench");
   });
 
+  describe("a local request declined or canceled (O33, O39): Review access", () => {
+    const ENDED = { kind: "local" as const, requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" };
+    const HERE = { kind: "local", address: ENDED.address, routes: [ENDED.address], code: "", generation: null, expected: null, deviceName: ENDED.deviceName, persistence: "session" };
+
+    it("from the Hosts: reviews this Host again on the same page, asking nothing; Close still returns to the Hosts", async () => {
+      const { runtime, pairing } = await app("/workbench");
+      await press("Settings");
+      await press("Open Hosts");
+      await press("Add Host");
+      await act(() => pairing.set({ step: "rejected", entryId: "e", of: ENDED }));
+      await press("Review access");
+      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
+      expect(service.begin).toHaveBeenCalledWith(HERE);
+      expect(service.request).not.toHaveBeenCalled();
+      expect(screen).toHavePathname("/pair");
+      await press("Close Onboarding");
+      expect(screen).toHavePathname("/settings/hosts");
+    });
+
+    it("from getting started: reviews this Host again on the same page; Close returns as it would have without it", async () => {
+      const { runtime, pairing } = await app("/workbench");
+      await press("Settings");
+      await press("Set up a device");
+      expect(screen).toHavePathname("/welcome");
+      await press("Open invitation");
+      expect(screen).toHavePathname("/pair");
+      await act(() => pairing.set({ step: "withdrawn", entryId: "e", of: ENDED }));
+      await press("Review access");
+      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
+      expect(service.begin).toHaveBeenCalledWith(HERE);
+      expect(service.request).not.toHaveBeenCalled();
+      expect(screen).toHavePathname("/pair");
+      await press("Close Onboarding");
+      expect(screen).toHavePathname("/settings"); // Getting started opened from Settings closes back to it
+    });
+  });
+
   it("goes back to the Hosts from a Host's connection page, reached from its overview or its column alike", async () => {
     await app("/workbench");
     await press("Settings");

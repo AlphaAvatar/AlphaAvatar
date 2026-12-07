@@ -165,12 +165,33 @@ describe("the Host window pages", () => {
     expect(given.approve).toHaveBeenCalledTimes(1);
   });
 
-  it("O36 after a restart, neither request nor device: no approval, never taken for one", async () => {
+  it("O36 after a restart, neither request nor device: whether it was approved is not known; never said to be none", async () => {
     await shown(bridge([{ outcome: "unknown" }], [{ request: null, device: null }]));
     await press("Reject");
     await press("Continue checking");
+    expect(await screen.findByText("The Host no longer has this request")).toBeTruthy();
+    expect(screen.getByText(/Whether it was approved before cannot be told/)).toBeTruthy();
+    expect(screen.queryByText(/No approval was recorded/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
+  });
+
+  it("an approval whose access was removed since: recorded as approved, with no current access; nothing approved again", async () => {
+    const given = bridge([new Error("no answer")], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]);
+    await shown(given);
+    await press("Approve access");
+    await press("Continue checking");
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(screen.getByText("None now")).toBeTruthy();
+    expect(screen.queryByText(/No approval was recorded/)).toBeNull();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("a request ended without approval, as the Host's record says", async () => {
+    await shown(bridge([{ outcome: "unknown" }], [{ request: { ...REQUEST, state: "withdrawn" }, device: null }]));
+    await press("Reject");
+    await press("Continue checking");
     expect(await screen.findByText("This request is no longer waiting")).toBeTruthy();
-    expect(screen.getByText(/No approval was recorded for it/)).toBeTruthy();
+    expect(screen.getByText(/withdrew it before a decision/)).toBeTruthy();
   });
 
   it("O50: a rejection recorded; returning to the App makes no request", async () => {

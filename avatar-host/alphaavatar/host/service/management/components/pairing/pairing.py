@@ -313,11 +313,13 @@ class Pairing:
         self, principal: Principal, request_id: str, credential_sha256: str
     ) -> dict[str, Any]:
         """What became of a request, for whoever decides requests (the Host's own user, a device
-        holding ``pair``) after an answer was lost: the request, while this Host still has it under
-        that ID and that credential's hash, and the device holding that credential, if any. An
-        approval is that device's write: once the request is gone (decided and its window closed,
-        or the Host restarted), the device alone says it was approved; neither, and it was not.
-        Never the request's own credential: its hash, which those deciding were shown."""
+        holding ``pair``) after an answer was lost: two separate facts. The request, while this
+        Host still keeps its record under that ID and that credential's hash: its state is the
+        decision's history (approved or completed: it was approved, whatever came after). The
+        device holding that credential now, if any: its current access, gone once revoked (by
+        itself, or by another device). Records live as long as the Host runs: after a restart the
+        device alone says an approval stands, and neither says nothing of what came before. Never
+        the request's own credential: its hash, which those deciding were shown."""
         permit(principal, Action.PAIRING_READ)
         self._expire()
         if not CREDENTIAL_SHA256.fullmatch(credential_sha256):

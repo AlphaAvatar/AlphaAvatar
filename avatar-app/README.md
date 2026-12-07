@@ -332,13 +332,19 @@ platform and the current state need: nobody walks through every page.
 | First use of the App | The welcome page (no Host saved yet): the installation guide, or connecting by invitation or by address and code. |
 | Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
 | An invitation link | Pairing with the Host it names. Scanning a QR code inside the App is not available yet; a link the system opens (from a code the camera read) is. |
-| A page served by this computer's Host | Where that Host takes a first device, "Authorize this browser" for this client; otherwise it says the Host already has an owner. |
+| A page served by this computer's Host | "Authorize this browser" for this client, on this Host's review page. When the Host takes no local request now, the page says why: another local request is waiting, or local approval is closed (a device already manages the Host, and its owner has not opened local approval again, or the window opened for one request ended). |
 
 - Opened from the Hosts, Close returns to the Hosts; any other entry returns as the flow
   records it (above).
 - Leaving or closing the pairing page does not withdraw the request under way: coming back
   resumes the same request, never a second one. Only Cancel request (or Withdraw request)
-  withdraws it.
+  withdraws it; if the Host approved it first, this device's access is removed instead (it
+  revokes itself). Declined or canceled, Review access returns to this Host's review page,
+  where nothing is asked until Open approval.
+- A browser page reaches a Host over HTTPS, or on this computer at `http://127.0.0.1` or
+  `http://localhost` only (the policy of the page a Host serves). Another loopback address
+  (`127.0.0.2`, `[::1]`) is said to be out of the page's reach, nothing sent; the native App has
+  no such limit.
 - Once the Host approves, the App confirms its access and saves it by itself: no further tap.
   "Saved" is shown only when all three are done, with Open Host overview. Approved by the Host,
   confirmed by this device and saved here are three separate facts, each said as it is.

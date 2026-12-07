@@ -24,9 +24,11 @@ export type HostWindowStep =
   /** The operating system authenticates whoever uses this computer (`authenticating`), then the
    * Host records the decision (`recording`); a rejection is only recorded. */
   | { readonly step: "deciding"; readonly request: PairingRequest; readonly decision: "approve" | "reject"; readonly stage: "authenticating" | "recording" }
-  /** The Host recorded the approval: the device is the Host's; whether that device then
-   * confirmed it, and saved it, is the device's to say. */
-  | { readonly step: "approved"; readonly request: PairingRequest; readonly deviceId: string }
+  /** The Host recorded the approval. `deviceId`: the device holding its access now; null when
+   * the request's record says approved but no device holds that access any more (revoked since,
+   * by itself or by another device). Whether the requesting device confirmed it, and saved it,
+   * is that device's to say. */
+  | { readonly step: "approved"; readonly request: PairingRequest; readonly deviceId: string | null }
   | { readonly step: "rejected"; readonly request: PairingRequest }
   | { readonly step: "not_verified"; readonly request: PairingRequest }
   /** The Host refused the decision: the request decided, ended or changed meanwhile. */
@@ -34,9 +36,12 @@ export type HostWindowStep =
   /** No reliable answer: `check` reads what became of the same request. `unread`: the last
    * check could not reach the Host either. */
   | { readonly step: "unknown"; readonly request: PairingRequest; readonly decision: "approve" | "reject"; readonly unread: boolean }
-  /** The request is not approved and no longer there to decide (it ended, was withdrawn, or the
-   * Host restarted before deciding it); `state` as the Host still has it, if it does. */
-  | { readonly step: "ended"; readonly request: PairingRequest; readonly state: string | null }
+  /** The request ended without an approval, as the Host's record of it says (`state`: expired,
+   * withdrawn, invalidated). */
+  | { readonly step: "ended"; readonly request: PairingRequest; readonly state: string }
+  /** The Host keeps no record of the request (it restarted) and no device holds its access now:
+   * whether it was approved before cannot be told. */
+  | { readonly step: "untold"; readonly request: PairingRequest }
   /** The Host could not be read. */
   | { readonly step: "unreadable" };
 
@@ -54,6 +59,9 @@ export class HostWindow {
   #step: HostWindowStep;
   /** Advanced by each page leaving: a result for an earlier one is dropped. */
   #page = 0;
+  /** The operation under way (a read, a decision), if any: none overlaps it, so an older answer
+   * never arrives over a newer state. */
+  #running: { readonly kind: "read" | "decide"; readonly done: Promise<void> } | null = null;
   readonly #listeners = new Set<() => void>();
 
   constructor(bridge: HostWindowBridge | null) {
@@ -83,6 +91,21 @@ export class HostWindow {
     };
   }
 
+  /** Run `work` unless an operation is under way: a read (a load, a check) asked again during a
+   * read is that read; anything else meanwhile is not taken (never a decision beside another
+   * operation, nor a read during a decision). */
+  #alone(kind: "read" | "decide", work: () => Promise<void>): Promise<void> {
+    const running = this.#running;
+    if (running !== null) return running.kind === "read" && kind === "read" ? running.done : Promise.resolve();
+    const made = { kind, done: work() };
+    this.#running = made;
+    const ended = () => {
+      if (this.#running === made) this.#running = null;
+    };
+    void made.done.then(ended, ended);
+    return made.done;
+  }
+
   /** The local request waiting, as the Host's own user reads it. */
   async #pending(): Promise<PairingRequest | null | "unreadable"> {
     try {
@@ -93,14 +116,18 @@ export class HostWindow {
     }
   }
 
-  /** Read the request waiting to be decided. */
-  async load(): Promise<void> {
+  async #load(): Promise<void> {
     if (this.#bridge === null) return;
     const show = this.#on();
     show({ step: "reading" });
     const found = await this.#pending();
     if (found === "unreadable") show({ step: "unreadable" });
     else show(found === null ? { step: "none" } : { step: "review", request: found, canceled: false, changed: false });
+  }
+
+  /** Read the request waiting to be decided. */
+  load(): Promise<void> {
+    return this.#alone("read", () => this.#load());
   }
 
   #decided(show: (step: HostWindowStep) => boolean, request: PairingRequest, decision: "approve" | "reject", decided: HostWindowOutcome): void {
@@ -154,19 +181,15 @@ export class HostWindow {
   }
 
   /** Approve the request reviewed, as shown: the native side authenticates and records it. */
-  async approve(): Promise<void> {
-    await this.#decide("approve");
+  approve(): Promise<void> {
+    return this.#alone("decide", () => this.#decide("approve"));
   }
 
-  async reject(): Promise<void> {
-    await this.#decide("reject");
+  reject(): Promise<void> {
+    return this.#alone("decide", () => this.#decide("reject"));
   }
 
-  /** What became of the request decided, its result not known or refused: read from the Host
-   * by its ID and credential hash, never decided again. A device holding its credential is its
-   * approval (kept after a restart, when the request is gone); a request still pending is
-   * reviewed again (as it is now); neither is no approval. */
-  async check(): Promise<void> {
+  async #check(): Promise<void> {
     const step = this.#step;
     if (this.#bridge === null || (step.step !== "unknown" && step.step !== "refused")) return;
     const { request } = step;
@@ -182,13 +205,27 @@ export class HostWindow {
     const now = found.request;
     if (found.device !== null) {
       show({ step: "approved", request: now ?? request, deviceId: found.device.id });
-    } else if (now !== null && now.state === "rejected") {
+    } else if (now === null) {
+      show({ step: "untold", request });
+    } else if (now.state === "approved" || now.state === "completed") {
+      show({ step: "approved", request: now, deviceId: null }); // Approved; its access gone since
+    } else if (now.state === "rejected") {
       show({ step: "rejected", request: now });
-    } else if (now !== null && now.state === "pending") {
+    } else if (now.state === "pending") {
       show({ step: "review", request: now, canceled: false, changed: !same(request, now) });
     } else {
-      show({ step: "ended", request, state: now?.state ?? null });
+      show({ step: "ended", request: now, state: now.state });
     }
+  }
+
+  /** What became of the request decided, its result not known or refused: read from the Host
+   * by its ID and credential hash, never decided again. Two facts, each said as it is: the
+   * request's record (its history: approved, rejected, pending, ended) while the Host keeps it,
+   * and the device holding its access now. A device is an approval that stands; a record saying
+   * approved without one is an approval whose access is gone; neither (a Host restarted) tells
+   * nothing of before. A check that cannot reach the Host leaves the result unknown. */
+  check(): Promise<void> {
+    return this.#alone("read", () => this.#check());
   }
 
   /** Back to the review of the same request, after authentication was cancelled or failed
@@ -207,6 +244,7 @@ export class HostWindow {
   /** The page left: whatever is still under way for it shows nothing when it ends. */
   leave(): void {
     this.#page += 1;
+    this.#running = null; // The next page's operations do not wait for this one's
     this.#step = this.#bridge === null ? { step: "unavailable" } : { step: "reading" };
   }
 }

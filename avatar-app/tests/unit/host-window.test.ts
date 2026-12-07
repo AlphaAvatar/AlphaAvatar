@@ -128,6 +128,7 @@ describe("the Host's local authorization window", () => {
       [{ request: { ...REQUEST, state: "rejected" }, device: null }, "rejected"],
       [{ request: REQUEST, device: null }, "review"],
       [{ request: { ...REQUEST, state: "expired" }, device: null }, "ended"],
+      [{ request: { ...REQUEST, state: "completed", device_id: "d1" }, device: null }, "approved"],
     ] as const) {
       const given = bridge(new Error("no answer"), [view(REQUEST)], [answer as PairingDecision]);
       const window = new HostWindow(given);
@@ -141,19 +142,26 @@ describe("the Host's local authorization window", () => {
     }
   });
 
-  it("after the Host restarted: the device holding the credential is its approval; neither request nor device, no approval", async () => {
+  it("an approval stands with its device; recorded without one, its access is gone; neither (a restart) tells nothing of before", async () => {
     const approved = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: null, device: DEVICE }]));
     await approved.load();
     await approved.approve();
     await approved.check();
     expect(approved.snapshot()).toMatchObject({ step: "approved", deviceId: "d1", request: REQUEST });
 
-    // Gone from the list, and no device: not taken for an approval, a rejection or a failure.
+    // Approved, its answer lost, then the client withdrew (revoking itself) or another device revoked it.
+    const revoked = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: null }]));
+    await revoked.load();
+    await revoked.approve();
+    await revoked.check();
+    expect(revoked.snapshot()).toMatchObject({ step: "approved", deviceId: null });
+
+    // The Host restarted: no record, no device. Never taken for an approval, a rejection or none.
     const gone = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST), view()], [{ request: null, device: null }]));
     await gone.load();
     await gone.reject();
     await gone.check();
-    expect(gone.snapshot()).toMatchObject({ step: "ended", state: null });
+    expect(gone.snapshot()).toMatchObject({ step: "untold" });
   });
 
   it("a check that cannot reach the Host leaves the result unknown, and says so", async () => {
@@ -213,6 +221,56 @@ describe("the Host's local authorization window", () => {
     read.release({ request: null, device: DEVICE });
     await check;
     expect(checking.snapshot()).toMatchObject({ step: "review" });
+  });
+
+  it("Continue checking twice: one query, its answer shown once; an older answer never brings the review (and Approve) back", async () => {
+    const older = held<PairingDecision>();
+    const decision = jest.fn<(id: string, sha: string) => Promise<PairingDecision>>(() => older.promise);
+    const given = { ...bridge(new Error("no answer")), decision };
+    const window = new HostWindow(given);
+    await window.load();
+    await window.approve();
+    const first = window.check();
+    const second = window.check(); // Asked again while the first is under way: the same one
+    expect(decision).toHaveBeenCalledTimes(1);
+
+    older.release({ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE });
+    await Promise.all([first, second]);
+    expect(window.snapshot()).toMatchObject({ step: "approved" });
+    await window.approve(); // Nothing to approve from here
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("a decision is never taken while another operation is under way, nor a second one beside it", async () => {
+    const decision = held<HostWindowOutcome>();
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }), approve: jest.fn((_id: string, _shown: unknown, _recording?: () => void) => decision.promise) };
+    const window = new HostWindow(given);
+    await window.load();
+    const approving = window.approve();
+    await window.approve();
+    await window.reject();
+    await window.check();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+    expect(given.reject).not.toHaveBeenCalled();
+    expect(given.decision).not.toHaveBeenCalled();
+    decision.release({ outcome: "approved", deviceId: "d1" });
+    await approving;
+    expect(window.snapshot()).toMatchObject({ step: "approved" });
+  });
+
+  it("a page left does not hold the next one's operations back", async () => {
+    const read = held<PairingDecision>();
+    const given = { ...bridge(new Error("no answer"), [view(REQUEST)], [{ request: null, device: DEVICE }]), decision: jest.fn((_id: string, _sha: string) => read.promise) };
+    const window = new HostWindow(given);
+    await window.load();
+    await window.approve();
+    void window.check(); // Under way when the page leaves
+    window.leave();
+    await window.load(); // The next page reads at once
+    expect(window.snapshot()).toMatchObject({ step: "review" });
+    read.release({ request: null, device: DEVICE });
+    await Promise.resolve();
+    expect(window.snapshot()).toMatchObject({ step: "review" });
   });
 
   it("shows nothing to decide when no first device waits, and says when the Host cannot be read", async () => {

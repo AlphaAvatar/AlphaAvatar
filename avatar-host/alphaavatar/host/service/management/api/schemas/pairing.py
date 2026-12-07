@@ -147,9 +147,10 @@ class DecisionQuery(Query):
 
 
 class PairingDecision(Answer):
-    """What became of a request: itself while the Host still has it (under its ID and that
-    credential's hash), and the device holding that credential, if any (an approval is its
-    write); neither, and it was not approved."""
+    """What became of a request, as two facts: itself while the Host keeps its record (under its
+    ID and that credential's hash; its state is the decision's history), and the device holding
+    that credential now (its current access, gone once revoked). After a Host restart only the
+    device is known: neither then says nothing of whether it was approved before."""
 
     request: PairingRequest | None
     device: DeviceView | None

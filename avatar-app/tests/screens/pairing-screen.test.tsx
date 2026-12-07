@@ -318,6 +318,24 @@ describe("the pairing screens", () => {
     expect(screen.queryByText("Running")).toBeNull();
   });
 
+  it("an address this page may not connect to: said so, not a network failure; nothing was sent", async () => {
+    await show({ step: "unreachable", reason: "blocked", target: { ...TARGET, address: "http://127.0.0.2:8091", routes: ["http://127.0.0.2:8091"] } });
+    expect(screen.getByText("This page cannot connect to 127.0.0.2:8091")).toBeTruthy();
+    expect(screen.getByText(/http:\/\/127\.0\.0\.1 or http:\/\/localhost only\. Nothing was sent\./)).toBeTruthy();
+    expect(screen.queryByText(/Cannot reach/)).toBeNull();
+  });
+
+  it("O24: confirmed with the Host, only saving left: tries saving again, never asks for approval or withdraws", async () => {
+    const given = await show({ step: "interrupted", entryId: "e", storage: "write_failed", outcome: "unchanged" }, actions(), { stageOf: () => "confirmed" });
+    expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+    expect(screen.getByText("Confirmed")).toBeTruthy();
+    expect(screen.queryByText(/Confirmation result unknown/)).toBeNull();
+    expect(screen.queryByLabelText("Withdraw request")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Try saving again"));
+    expect(given.resume).toHaveBeenCalledWith("e");
+    expect(given.begin).not.toHaveBeenCalled();
+  });
+
   describe("on the Host's own computer", () => {
     const HERE: PairingTarget = { kind: "local", address: "http://127.0.0.1:8091", routes: ["http://127.0.0.1:8091"], code: "", generation: null, expected: null, deviceName: "AlphaAvatar in a browser", persistence: "session" };
     const LOCAL = { ...REQUEST, kind: "local" as const, comparisonCode: "714206" };
@@ -342,40 +360,42 @@ describe("the pairing screens", () => {
       expect(given.begin).not.toHaveBeenCalled();
     });
 
-    it("O38: cancelling asks the Host to withdraw it; closing is a different action, and nothing stops waiting here", async () => {
+    it("O38: cancelling withdraws it (or, approved first, removes this device's access); closing is a different action", async () => {
       const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL });
       await fireEvent.press(screen.getByLabelText("Cancel request"));
-      expect(screen.getByText("Cancel this local request?")).toBeTruthy();
+      expect(screen.getByText("Cancel connecting?")).toBeTruthy();
+      expect(screen.getByText(/After approval, this device's access is removed/)).toBeTruthy();
       expect(screen.getByText("Closing is a different action")).toBeTruthy();
       expect(screen.queryByLabelText("Stop waiting")).toBeNull();
-      // The dialog's (in the page) before the footer's, which only opened it.
-      const [inDialog, footer] = screen.getAllByLabelText("Cancel request");
-      await fireEvent.press(footer!);
+      expect(screen.getByLabelText("Keep connecting")).toBeTruthy();
       expect(given.withdraw).not.toHaveBeenCalled();
-      await fireEvent.press(inDialog!);
+      await fireEvent.press(screen.getByLabelText("Cancel connection"));
       expect(given.withdraw).toHaveBeenCalledTimes(1);
     });
 
     it("O33, O39: declined or canceled, no access granted; reviewing access makes no request until approval is opened again", async () => {
       const onClose = jest.fn();
-      const given = await show({ step: "rejected", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } }, actions(), { onClose });
+      const given = await show({ step: "rejected", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } }, actions(), { onClose });
       expect(screen.getByText("Local authorization was declined")).toBeTruthy();
       expect(screen.getByText("No access was granted")).toBeTruthy();
       await fireEvent.press(screen.getByLabelText("Review access"));
-      expect(onClose).toHaveBeenCalled();
-      expect(given.begin).not.toHaveBeenCalled();
+      // This Host's review again (O12): checked, nothing asked; the flow is not left.
+      expect(given.begin).toHaveBeenCalledWith(HERE);
       expect(given.request).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
     });
 
     it("O39: canceled as the Host confirmed it", async () => {
-      await show({ step: "withdrawn", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } });
-      expect(screen.getByText("Local request canceled")).toBeTruthy();
-      expect(screen.getByText(/confirmed that pending request Zm9yLXRo… was withdrawn/)).toBeTruthy();
+      await show({ step: "withdrawn", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } });
+      expect(screen.getByText("Request withdrawn")).toBeTruthy();
+      expect(screen.getByText("Withdrawn before approval")).toBeTruthy();
+      expect(screen.getByText(/confirmed that your waiting request Zm9yLXRo… was withdrawn/)).toBeTruthy();
     });
 
-    it("O40: a cancellation not known goes on with the same withdrawal, by its ID; no new request", async () => {
-      const given = await show({ step: "leaving", entryId: "e", interrupted: true, of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } });
-      expect(screen.getByText("Cancellation result unknown")).toBeTruthy();
+    it("O40: a cancellation not confirmed goes on with the same withdrawal, by its ID (written again, idempotent); no new request", async () => {
+      const given = await show({ step: "leaving", entryId: "e", interrupted: true, of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } });
+      expect(screen.getByText("Cancellation not confirmed")).toBeTruthy();
+      expect(screen.getByText("Your progress is kept")).toBeTruthy();
       await fireEvent.press(screen.getByLabelText("Continue checking"));
       expect(given.withdraw).toHaveBeenCalledWith("e");
       expect(given.begin).not.toHaveBeenCalled();

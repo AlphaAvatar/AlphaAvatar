@@ -519,3 +519,22 @@ async def test_what_became_of_a_request_is_read_by_who_decides_never_decided_aga
     with pytest.raises(ManagementError) as refused:
         decision(credential_sha256="not-a-hash")
     assert refused.value.code == "invalid_request"
+
+
+async def test_an_approval_revoked_since_stays_recorded_while_its_access_is_gone(pairing, devices):
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    device = await approve_shown(pairing, REQUEST)
+    hashed = digest(CREDENTIAL)
+
+    # Revoked since (by itself, or by another device): the request's record still says approved,
+    # and no device holds its access now. Two facts, neither taken for the other.
+    await devices.revoke(OWNER, device.id)
+    found = pairing.decision(OWNER, REQUEST, hashed)
+    assert found["request"]["state"] == "approved" and found["device"] is None
+
+    # A Host restarted keeps no request: neither then, which says nothing of before.
+    assert Pairing(reloaded(devices)).decision(OWNER, REQUEST, hashed) == {
+        "request": None,
+        "device": None,
+    }

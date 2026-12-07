@@ -711,3 +711,167 @@
 ### 63.7 下一步
 
 停在阶段 1.1，等待实际代码 review 和推送后的 CI（Quality、Linux package、Docs site），不进入 1.2。
+
+## 64. 阶段 1.1 第二轮 review 修复（2026-12-07）
+
+### 64.0 基线、CI 与范围
+
+- **审查对象：** `2243da16`（相对 `0c5f2355`）。开始时本地与远端 `dev/v0.7.0` 都在 `2243da16`，工作区干净。
+- **该提交的 CI：** Quality、Linux package、Docs site 都已通过。
+- **Linux package 的实际结果：**
+  - build 任务的构建冒烟通过；
+  - verify 任务在全新 Ubuntu 24.04 上安装、setup 后，从 `current` 启动 Host，日志为 `The local entry serves the App: http://127.0.0.1:35837`：安装后自动发现了包内的 App，没有指定任何自定义目录。
+  - 第 63 轮第 1 项（安装包定位）就此在 CI 上得到验证。
+- **本轮范围：** 4 项 P2、1 项导航偏差，以及收尾各项。不进入 1.2。
+
+### 64.1 修复
+
+**1. `recovering` 纳入配对操作的所有权与邀请排队**
+
+- **原因：** `#busy()` 只识别 `requesting`、`confirming`、`leaving`。恢复中（用原凭据确认）来了新邀请，会直接替换当前流程；原确认随后成功，结果被丢弃，本地停在 `unsent`。
+- **修复：** `recovering` 计入 `#busy()`，新邀请进入队列，等当前流程结束后再开始。
+- **回归测试（3 项）：**
+  - 确认延迟期间来了有效的新邀请：保持 recovering 并排队；确认成功后保存，随后开始新邀请；
+  - 来了已过期的新邀请：同样排队；确认被拒（401）后按原样重发并等待，新邀请仍在队列；
+  - 确认超时（结果未知）：请求保留为 `unsent`，随后处理新邀请，显示已过期。
+- **旧代码：** 3 项全部失败。
+
+**2. confirmed 之后本机选择失败的恢复**
+
+- **原因：** `#confirmDevice()` 写入 `confirmed` 之后才调用 `registry.select()`。选择写入失败后进入 `interrupted`，但 `resume()` 没有 `confirmed` 分支，存储恢复后点 Resume 毫无进展。这是既有缺陷。
+- **修复：**
+  - "选中这个 Host"拆成单独的最后一步 `#choose()`；
+  - `resume()` 新增 `confirmed` 分支，只在本流程停在该条目的 `interrupted` 时执行，只重做本机选择：不重新配对，不重新申请，不再确认；
+  - `select()` 在存储锁内读回，已选中就不再写，所以结果未知时只读回；调用方取消时不写入；
+  - 页面为 O24 "Couldn't finish saving"：连接已确认，只差保存，按钮为 "Try saving again"，没有撤回，也不显示"确认结果未知"。
+- **回归测试（4 项服务测试和 1 项页面测试）：**
+  - select 写入失败 → Resume 完成，没有向 Host 发送任何修改；
+  - 写入已生效但结果未知、读回也失败 → Resume 读回，不再写入；
+  - App 重新启动（另一个 resume）不会选中这个 Host；
+  - 离开页面时选择正挂在存储读取上 → 迟到的选择从未写入；
+  - O24 页面。
+- **旧代码：** 3 项失败；"另一个 resume 不选中"是防止修过头的保护用例，新旧代码都应通过。
+
+**3. Host 窗口隔离同一页面内的重叠操作**
+
+- **原因：** `check()` 只有页面代次保护。连续两次 Continue checking 时，旧的 pending 回答迟到，会覆盖较新的 approved，批准按钮重新出现。
+- **修复：**
+  - 服务层同一时间只允许一个操作：查询（load、check）期间再次查询，返回同一次查询，不再发出请求；
+  - 决定进行中，不接受查询或其他决定；
+  - 离开页面会释放这个占用，不阻塞下一个页面。
+  - 没有另加操作序号：在排他之下它不会起作用，也无法被测试覆盖，所以没有保留。
+- **回归测试（3 项）：** 连续两次查询只发一次；决定进行中的批准、拒绝、查询都不被接受；离开后下一页面立即可用。
+- **旧代码：** 第一项失败。
+
+**4. 批准历史与当前授权分开表达**
+
+- **原因：** 窗口把"请求记录为 approved、没有设备"当作 `ended`，显示 "No approval was recorded"。Host 重启后两者都为空，也不能证明从未批准。§63.1 第 4 项中"两者都没有，表示未被批准"的说法是错误的，本轮更正。
+- **Host（只改说明，不改逻辑）：**
+  - `decision()` 和 `PairingDecision` 的说明改为两项独立的事实：请求记录（Host 运行期间一直保留，状态就是决定的历史）和当前持有凭据的设备（当前授权）；
+  - 重启后只知道设备，两者都没有时无法判断此前是否批准过；
+  - 契约修订号不变（说明不进入契约）。
+- **App 的窗口状态：**
+  - `approved` 的 `deviceId` 可为 null（批准过，但访问已被移除）；
+  - `ended` 只用于记录显示"没有批准就结束"（过期、撤回、配对码结束）；
+  - 新增 `untold`：没有记录，也没有设备，判断不了。
+- **页面：**
+  - 记录 approved、没有设备：显示 "Approval recorded"，当前访问 "None now"；
+  - 没有记录、没有设备：显示 "The Host no longer has this request … Whether it was approved before cannot be told"；
+  - 查询失败：保持未知；
+  - 都不再次批准。
+- **回归测试：**
+  - Host：`test_an_approval_revoked_since_stays_recorded_while_its_access_is_gone`；
+  - App：窗口服务 1 项（三种情况），以及表驱动的 completed 情况；
+  - 页面 3 项。
+- **文档：** `docs/cli/host(-zh).md` 已改。
+
+**5. O33／O39 的 Review access**
+
+- **原因：** 按钮绑定的是 close，会退出流程。
+- **修复：**
+  - 结束步骤带上当前 Host 的地址和设备名（`Asked.address`、`deviceName`）；
+  - Review access 以同一本机目标重新开始审查：检查 Host 身份后停在 O12，在点击 Open approval 之前不发送任何请求；
+  - Close 的返回规则不变。
+- **回归测试：**
+  - 服务测试：被拒后步骤带有地址和名称，重新审查停在 confirm，没有新的本机请求；
+  - 页面测试；
+  - 导航测试：从 Hosts 列表进入，Close 后回到 Hosts；从设置 → 开始使用 → 欢迎页 → 邀请进入，Close 后回到设置。
+
+### 64.2 收尾各项
+
+- **CSP 与其他 127.x 地址：**
+  - Web 传输层新增可选能力 `reaches(origin)`，只在页面中存在：允许页面自身的来源、HTTPS，以及 `127.0.0.1`、`localhost` 上的明文 HTTP，与 Host 页面的 `connect-src` 一致；
+  - 配对只尝试页面能访问的路由；一条都没有时，显示新原因 `blocked`："This page cannot connect to …"，不作为网络故障，什么也不发送，也不把地址换成 127.0.0.1；
+  - 原生 App 没有这项限制；
+  - README（中英）和 `host(-zh).md` 已说明；
+  - 测试：传输层 1 项、配对 2 项、页面 1 项；浏览器中的 127.0.0.2 Host 见 §64.3。
+- **O38／O40 文案：** 按设计 agent 同步后的设计对齐：
+  - O38 "Cancel connecting?"，按钮 "Keep connecting"／"Cancel connection"，说明"等待中撤回，批准后移除本设备的访问"；
+  - O39 "Request withdrawn · Withdrawn before approval"；
+  - O40 "Cancellation not confirmed · Your progress is kept"。
+  - 行为保持不变：撤回；批准在先时设备自行吊销。
+  - O40 的代码注释和页面都写明继续核对会以同一请求 ID 再发撤回：这是幂等写入，不是只读查询。§63.1 第 6 项中"读取请求现状"的说法不准确，以此为准。
+- **"批准在先、随后取消"的浏览器回归已补回：** 流程 B2，见 §64.3。
+- **README 入口表：** "不能首次授权 = 已有所有者"已改正为实际原因：另一个本机请求在等待，或本机授权已关闭（已有设备管理且所有者没有重新开放，或为一个请求开放的窗口已结束）。
+
+### 64.3 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| Python 全量 pytest（离线，`ALPHAAVATAR_MODEL_OFFLINE=1`） | 1582 项通过 |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check` | 通过 |
+| App：`pnpm typecheck`、`pnpm lint`、`pnpm protocol --check`、`build:web` | 通过 |
+| App：`pnpm test` | 31 个套件，622 项通过 |
+| App：`pnpm test:integration`（真实 Host，本机） | 5 个套件，41 项通过（协议未变，没有重新录制） |
+| 浏览器：本机入口 `local_e2e.py` | 20/20 |
+| 浏览器：双 Host 加 127.0.0.2 Host `two_hosts_e2e.py` | 14/14 |
+| 变异检查 | 11 项全部被发现。"离开后选择被写入"起初漏检：测试在离开后又排入了一次选择，掩盖了迟到的写入。改为断言迟到的选择从未写入后被发现 |
+
+**浏览器回归的新增内容（Chromium headless shell）：**
+
+- **B2：**
+  - 用 Playwright 拦截页面对该请求的轮询 GET（DELETE 放行），模拟批准应答丢失；
+  - 由 Host 的所有者批准后，在 O38 中 Cancel connection；
+  - Host 以 409 拒绝撤回，设备经 `DELETE /api/devices/self` 吊销自己，Host 上没有留下设备；
+  - 拦截期间 Playwright 不报告 `Sec-Fetch-*`，这几次修改只检查 Origin 和 JSON；Host 都接受了它们的来源检查（拒绝返回的是 409，不是 `origin_refused`）。
+- **关闭检查：** 在 B2 之后，用新的浏览器上下文检查"本机授权已关闭"。
+- **127.0.0.2：** 第三个 Host 绑定在 `127.0.0.2`。从 A 的页面打开它的邀请，页面显示 "This page cannot connect to 127.0.0.2"，没有发往 127.0.0.2 或 127.0.0.1 的请求，也没有 CSP 违规。
+
+**证据：** `stage1-1/09-approved-first-then-canceled.webp`、`stage1-1/10-loopback-beyond-the-page.webp`。
+
+**区分结果的来源：**
+
+- 测试替身：消息桥替身、fake Host、存储替身；
+- 真实 Host：从当前检出运行（集成测试、浏览器）；
+- headless 浏览器：Chromium headless shell；
+- 安装包：只有 CI 中 `2243da16` 的构建与安装结果（§64.0）；本轮的改动要等推送后的 CI。
+- **未执行：** 真实设备、原生 Host 应用、系统认证、Safari／Firefox 正式版、Figma 原型点击。
+
+### 64.4 Figma 对照（收尾时重新读取）
+
+- **规模与一致性：** Onboarding 四个尺寸各 75 个画板；O24–O51 跨尺寸没有实质差异。
+- **已对齐：**
+  - O24（本轮新实现）；
+  - O38、O39、O40（按设计 agent 的同步修订）；
+  - O33 不变；
+  - O37 不变，设计 P3 已关闭。
+- **仍属 1.2 的工程能力，当前不显示：**
+  - O30 的 Host 名称与 ID；
+  - O31 的 Cancel authentication／Reopen system prompt；
+  - O32 的 Continue checking；
+  - O34（Host 窗口被关闭的通知）。
+  - 最终设计保留这些元素。
+- **仍有的设计差异：**
+  - O24 的 "Change save mode" 没有实现（保存方式的切换属于阶段 3）；
+  - "批准在先后取消"之后的页面沿用 "This device left the Host"，设计中没有对应画板。
+
+### 64.5 遗留
+
+- **安装验收：** 本轮改动（CSP 页面规则、窗口与配对服务）的安装包验证，要等推送后的 CI。
+- **手动输入地址和配对码没有代次：** Host 重启后重发旧码，仍会按错误配对码计数一次（见 §63.6）。
+- **页面规则与 Host 策略的同步：** 页面规则（`pageReaches`）和 Host 的 CSP 是两处约定，靠注释、文档和测试保持一致；改动其中一处时必须同时改另一处。
+- **URL 不迁移：** `/pair`、`/settings/host/<id>` 照旧；重复的 STORAGE 文案表没有处理。
+
+### 64.6 下一步
+
+停在阶段 1.1，等待实际代码 review 和推送后的 CI，通过后再进入 1.2。

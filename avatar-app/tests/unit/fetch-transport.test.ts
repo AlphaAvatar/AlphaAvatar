@@ -122,3 +122,27 @@ describe("fetchTransport", () => {
     }
   });
 });
+
+describe("a page's fetch transport", () => {
+  it("connects only where the page a Host serves may: its own origin, HTTPS, plain HTTP at 127.0.0.1 or localhost", () => {
+    const page = globalThis as { document?: unknown; location?: unknown };
+    const had = { document: page.document, location: page.location };
+    page.document = {};
+    page.location = { origin: "http://127.0.0.1:8091" };
+    try {
+      const transport = fetchTransport(jest.fn<typeof fetch>());
+      const reaches = transport.reaches!;
+      for (const allowed of ["http://127.0.0.1:8091", "http://127.0.0.1:9000", "http://localhost:9000", "https://mac.example:8443", "https://192.168.1.20:8092"]) {
+        expect([allowed, reaches(allowed)]).toEqual([allowed, true]);
+      }
+      // What the policy cannot allow: the browser would refuse them before sending anything.
+      for (const refused of ["http://127.0.0.2:8091", "http://[::1]:8091", "http://192.168.1.20:8091"]) {
+        expect([refused, reaches(refused)]).toEqual([refused, false]);
+      }
+    } finally {
+      page.document = had.document;
+      page.location = had.location;
+    }
+    expect(fetchTransport(jest.fn<typeof fetch>()).reaches).toBeUndefined(); // No page: no policy
+  });
+});

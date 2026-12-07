@@ -49,7 +49,8 @@ service with one lifecycle:
   [first device's](#the-first-device-on-the-hosts-computer) request without a code; otherwise it
   answers as the network entry does. Its pages run only their own scripts, in no frame, and
   connect to their own origin and to the Hosts a person adds there: HTTPS, or plain HTTP on this
-  computer's loopback (`127.0.0.1`, `localhost`).
+  computer at `127.0.0.1` or `localhost`. Other loopback addresses (`127.0.0.2`, `[::1]`, which a
+  policy cannot name) are beyond such a page: the App says so before sending anything.
 - **A network entry**, once `bind` names an address (none by default; port 8092). Anyone reaching
   it learns only who the Host is, [as its identity signs it](#the-hosts-identity), and how to pair;
   everything else needs a [paired](#pairing-devices) device's credential.
@@ -256,9 +257,11 @@ whoever approves, comes next). It asks for `manage` and `pair`.
   is while it has no request or its request still waits; a new one opens only once that request
   was decided or ended, so no request is left waiting where nothing can approve it.
 - **What became of a request:** `GET /api/pairing/requests/{id}/decision?credential_sha256=`
-  (whoever decides requests) answers the request while the Host has it under that ID and hash,
-  and the device holding that credential; after a restart the device alone says it was approved,
-  and neither means it was not. It reads; it never decides again.
+  (whoever decides requests) answers two facts. The request, while the Host keeps its record
+  under that ID and hash (until the Host restarts): its state is the decision's history, so an
+  approval stays recorded even after its device was revoked. The device holding that credential
+  now: its current access. After a restart only the device is known, and neither says nothing of
+  whether it was approved before. It reads; it never decides again.
 - An approval rechecks all of it under the one decision lock every approval takes.
 
 ## The management API

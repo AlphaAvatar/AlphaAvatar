@@ -762,6 +762,9 @@ export class FakeNetwork implements OwnedTransport {
     return { status: answer.status, text: answer.text, tls: null, spki };
   };
 
+  /** Where a page's policy lets it connect (`HttpTransport.reaches`); unset: anywhere. */
+  reaches?: (origin: string) => boolean;
+
   /** As a browser's fetch: no key seen, none held to, no observing. */
   asBrowser(): this {
     this.seesKeys = false;
