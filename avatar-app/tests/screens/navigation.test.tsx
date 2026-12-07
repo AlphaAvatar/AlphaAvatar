@@ -29,7 +29,7 @@ import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PairingStep } from "../../src/services/pairing/pairing";
 import { AppServicesProvider } from "../../src/services/react";
 import type { AppRuntime } from "../../src/services/runtime";
-import { connected, savedHost, NO_LOCAL_HOST, connectionsOf } from "../support/screens";
+import { connected, savedHost, NO_LOCAL_HOST, connectionsOf, MOBILE } from "../support/screens";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
@@ -77,6 +77,7 @@ function services() {
       supervisor: { ...supervisor, refresh: jest.fn() },
       connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
       localHost: NO_LOCAL_HOST,
+      client: MOBILE, // The App on a device (the tests run as iOS)
       pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;
@@ -159,7 +160,7 @@ describe("leaving pages with the real router", () => {
 
   describe("a local request declined, withdrawn, or its access removed after approval (O33, O39): Review access", () => {
     const ENDED = { kind: "local" as const, requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" };
-    const HERE = { kind: "local", address: ENDED.address, routes: [ENDED.address], code: "", generation: null, expected: null, deviceName: ENDED.deviceName, persistence: "session" };
+    const HERE = { kind: "local", address: ENDED.address, routes: [ENDED.address], code: "", generation: null, expected: null, deviceName: ENDED.deviceName, persistence: "remembered" }; // As the App on a device asks it: what its Keychain keeps
 
     it("from the Hosts: reviews this Host again on the same page, asking nothing; Close still returns to the Hosts", async () => {
       const { runtime, pairing } = await app("/workbench");

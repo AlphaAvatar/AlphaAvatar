@@ -88,14 +88,20 @@ final class RealHostTests: XCTestCase {
 
         // Devices & access: verified, open the window for one request, close it again.
         let recovery = Recovery(api: { api }, session: OwnerSession(), authenticator: auth)
-        let locked = await recovery.change(open: true)
+        let locked = await recovery.change(open: true, operation: "bG9ja2VkLW9wZXJhdGlvbi")
         XCTAssertEqual(locked["outcome"] as? String, "not_verified")
         let verified = await recovery.verify()
         XCTAssertEqual(verified, "verified")
-        let opened = await recovery.change(open: true)
+        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
         XCTAssertEqual((opened["window"] as? JSONObject)?["reopened"] as? Bool, true)
-        let closed = await recovery.change(open: false)
+        let closed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ")
         XCTAssertTrue(closed["window"] is NSNull)
+        // Each found again by its operation: the open done, its window closed since; the close done.
+        let openedOperation = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ") as? JSONObject
+        XCTAssertEqual(openedOperation?["state"] as? String, "done")
+        XCTAssertEqual((openedOperation?["window"] as? JSONObject)?["ended"] as? String, "closed")
+        let closedOperation = try await recovery.operation("Y2xvc2Utb3BlcmF0aW9uLQ") as? JSONObject
+        XCTAssertEqual(closedOperation?["kind"] as? String, "close")
 
         // The Host restarted: the request gone, the device it approved says so.
         _ = await supervisor.stop()
@@ -103,6 +109,9 @@ final class RealHostTests: XCTestCase {
         XCTAssertEqual(again.state, .running)
         let restartedTransport = await supervisor.transport()
         let restarted = HostAPI(transport: try XCTUnwrap(restartedTransport))
+        // Restarted, it keeps no operation: said to be unknown, never that nothing was done.
+        let forgotten = try await Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth).operation("b3Blbi1vcGVyYXRpb24tMQ")
+        XCTAssertTrue(forgotten is NSNull)
         let decision = try await restarted.decision(second.id, credentialSha256: sha2)
         XCTAssertTrue(decision["request"] is NSNull)
         XCTAssertEqual((decision["device"] as? JSONObject)?["id"] as? String, deviceId)

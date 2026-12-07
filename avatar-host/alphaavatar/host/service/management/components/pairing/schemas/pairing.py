@@ -57,6 +57,9 @@ class LocalWindow:
     expires_at: float | None
     reopened: bool
     requests: list[str] = field(default_factory=list)
+    # How it ended, once it did: ``expired`` (its time up), ``closed`` (its owner closed it, or
+    # the first authorization closed), ``taken`` (its one request approved).
+    ended: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -64,7 +67,24 @@ class LocalWindow:
             "reopened": self.reopened,
             "opened_at": stamp(self.opened_at),
             "expires_at": stamp(self.expires_at),
+            "ended": self.ended,
         }
+
+    def end(self, how: str) -> None:
+        if self.ended is None:
+            self.ended = how
+
+
+@dataclass(slots=True)
+class LocalOperation:
+    """An open or a close of the local window, under the ID its caller made: ``pending`` while it
+    waits for the decision lock, ``done`` with the window it opened or left, ``failed`` when it
+    ended without being done. Kept in memory: a Host restarted knows none."""
+
+    operation: str
+    kind: str
+    state: str = "pending"
+    window: LocalWindow | None = None
 
 
 @dataclass(slots=True)

@@ -58,7 +58,7 @@ from ...security.access import permit
 from ...security.enums import Action, PrincipalKind, Scope
 from ..devices import digest, fingerprint
 from .enums import PairingCodeState, PairingKind, PairingRequestState
-from .schemas import LocalWindow, PairingCode, PairingRequest
+from .schemas import LocalOperation, LocalWindow, PairingCode, PairingRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -73,6 +73,8 @@ LOCAL_SECONDS = 600  # A window the Host's own user reopened
 CODE_FAILURES = 10
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # No 0/O, 1/I/L: read aloud, typed by hand
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # 128 bits, base64url, the device's own
+OPERATION_ID = REQUEST_ID  # A local window's open or close, as its caller made it
+OPERATIONS_KEPT = 64
 CREDENTIAL_SHA256 = re.compile(r"[0-9a-f]{64}")
 COMPARISON_CODE = re.compile(r"[0-9]{6}")
 _DECIDED = (PairingRequestState.APPROVED, PairingRequestState.COMPLETED)
@@ -123,6 +125,10 @@ class Pairing:
         # (None: none has said, as with no application or after a restart).
         self._window_shown: bool | None = None
 
+        # Each open or close of the local window by the ID its caller made, the latest kept:
+        # what became of one whose answer was lost.
+        self._operations: dict[str, LocalOperation] = {}
+
     @staticmethod
     def _matches(
         request: PairingRequest, comparison_code: str, credential_sha256: str, scopes: Iterable[str]
@@ -154,6 +160,7 @@ class Pairing:
                 request.state = PairingRequestState.EXPIRED
         window = self._local
         if window is not None and window.expires_at is not None and now >= window.expires_at:
+            window.end("expired")
             self._local = None  # Its request lapsed with it, at the latest.
 
     def _invalidate(self, code: PairingCode) -> None:
@@ -170,8 +177,11 @@ class Pairing:
         self._expire()
         if self._devices.first_open:
             if self._local is None or self._local.reopened:
+                if self._local is not None:
+                    self._local.end("closed")
                 self._local = LocalWindow(secrets.token_hex(8), time.time(), None, reopened=False)
         elif self._local is not None and not self._local.reopened:
+            self._local.end("closed")
             self._local = None  # Closed: its requests were invalidated as it closed.
         return self._local
 
@@ -190,6 +200,7 @@ class Pairing:
             if local and request.state == PairingRequestState.PENDING:
                 request.state = PairingRequestState.INVALIDATED
         if self._local is not None and not self._local.reopened:
+            self._local.end("closed")
             self._local = None
 
     def _comparison_code(self) -> str:
@@ -265,36 +276,103 @@ class Pairing:
             self._code = generated
             return f"{code[:4]}-{code[4:]}", generated
 
-    async def open_local(self, principal: Principal) -> LocalWindow:
+    def _operation(self, operation: str, kind: str) -> LocalOperation:
+        """The operation under ``operation``: the one kept, asked again; else a new one,
+        ``pending`` from now. The same ID for another kind of operation is refused."""
+        if not OPERATION_ID.fullmatch(operation):
+            raise ManagementError("invalid_request", "An operation ID is 22 base64url characters")
+        known = self._operations.get(operation)
+        if known is not None:
+            if known.kind != kind:
+                raise ManagementError(
+                    "request_conflict", "This operation ID is another operation's"
+                )
+            return known
+        made = LocalOperation(operation, kind)
+        self._operations[operation] = made
+        while len(self._operations) > OPERATIONS_KEPT:
+            del self._operations[next(iter(self._operations))]
+        return made
+
+    async def open_local(self, principal: Principal, *, operation: str) -> LocalWindow:
         """The Host's own user reopens a local window after the first authorization closed: for
         one request, for ``LOCAL_SECONDS``. Asked again while one is open (a second click, a retry
         after an answer lost, two at once), that window is answered as it is, its end unchanged:
         the first authorization's, or a reopened one still to take its request or whose request
         waits for a decision. Only once that request ended does a new window open; one never
-        replaces a window whose request still waits."""
+        replaces a window whose request still waits. ``operation`` names this open, as its caller
+        made it: ``pending`` while it waits for the decision lock, then what it did, which the
+        same operation asked again answers (`local_operation`)."""
         permit(principal, Action.PAIRING_LOCAL_OPEN)
-        async with self._deciding:
-            window = self._window()
-            in_use = window is not None and (
-                not window.requests or self._waiting(window) is not None
-            )
-            if window is not None and (not window.reopened or in_use):
+        made = self._operation(operation, "open")
+        try:
+            async with self._deciding:
+                if made.state == "done" and made.window is not None:
+                    return made.window
+                window = self._window()
+                in_use = window is not None and (
+                    not window.requests or self._waiting(window) is not None
+                )
+                if window is None or (window.reopened and not in_use):
+                    now = time.time()
+                    window = LocalWindow(
+                        secrets.token_hex(8), now, now + LOCAL_SECONDS, reopened=True
+                    )
+                    self._local = window
+                made.window, made.state = window, "done"
                 return window
-            now = time.time()
-            self._local = LocalWindow(secrets.token_hex(8), now, now + LOCAL_SECONDS, reopened=True)
-            return self._local
+        finally:
+            if made.state == "pending":
+                made.state = "failed"
 
-    async def close_local(self, principal: Principal) -> LocalWindow | None:
+    async def close_local(self, principal: Principal, *, operation: str) -> LocalWindow | None:
         """The Host's own user closes a window they reopened before its time: no request may
         come in it any more. One already received still waits for a decision, so a window whose
         request waits stays as it is; the first authorization's is not closed by anyone. Closing
-        again, or with none open, answers the window as it is (none, mostly)."""
+        again, or with none open, answers the window as it is (none, mostly). ``operation`` names
+        this close, as for an open."""
         permit(principal, Action.PAIRING_LOCAL_OPEN)
-        async with self._deciding:
-            window = self._window()
-            if window is not None and window.reopened and self._waiting(window) is None:
-                self._local = None
-            return self._local
+        made = self._operation(operation, "close")
+        try:
+            async with self._deciding:
+                if made.state == "done":
+                    return made.window
+                window = self._window()
+                if window is not None and window.reopened and self._waiting(window) is None:
+                    window.end("closed")
+                    self._local = None
+                made.window, made.state = self._local, "done"
+                return self._local
+        finally:
+            if made.state == "pending":
+                made.state = "failed"
+
+    def local_operation(self, principal: Principal, operation: str) -> dict[str, Any]:
+        """What became of an open or a close of the local window, by its operation ID: whether
+        it is still waiting (``pending``), done or failed; the window it opened or left, as it is
+        now (``ended``: how it ended since, if it did); and the one request made in it, with its
+        state. One reading of the window as it is now proves nothing of an operation whose answer
+        was lost; this does. A Host restarted keeps none: ``not_found`` says it does not know
+        the operation, never that it did nothing."""
+        permit(principal, Action.PAIRING_LOCAL_OPEN)
+        self._expire()
+        self._window()
+        made = self._operations.get(operation)
+        if made is None:
+            raise ManagementError(
+                "not_found", "This Host keeps no such operation (it restarted since?)"
+            )
+        window = made.window
+        request = None
+        if window is not None and window.requests:
+            request = self._requests[window.requests[-1]].to_dict()
+        return {
+            "operation": made.operation,
+            "kind": made.kind,
+            "state": made.state,
+            "window": None if window is None else window.to_dict(),
+            "request": request,
+        }
 
     def _local_state(self) -> dict[str, Any]:
         window = self._window()
@@ -561,6 +639,7 @@ class Pairing:
                 if self._requests[other].state == PairingRequestState.PENDING:
                     self._requests[other].state = PairingRequestState.INVALIDATED
         elif self._local is not None and self._local.reopened:
+            self._local.end("taken")
             self._local = None  # Its one request taken.
         if not self._devices.first_open:
             self._closed()

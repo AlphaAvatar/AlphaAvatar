@@ -4,9 +4,9 @@
  */
 import { Linking } from "react-native";
 
-import { FactCard, Note, PageHeading, Panel } from "../../components/content/blocks";
-import { paths, useNavigate } from "../../components/shell/navigation";
-import { OnboardingShell } from "./OnboardingShell";
+import { FactCard, Note, PageHeading, Panel } from "../../../../../components/content/blocks";
+import { paths, useNavigate } from "../../../../../components/shell/navigation";
+import { AddHostShell } from "../AddHostShell";
 
 export const QUICK_START = "https://docs.alphaavatar.io/get-started/quickstart";
 
@@ -15,7 +15,7 @@ const INSTALL = "curl -fsSL https://github.com/AlphaAvatar/AlphaAvatar/releases/
 export function InstallScreen() {
   const navigate = useNavigate();
   return (
-    <OnboardingShell
+    <AddHostShell
       step={0}
       onClose={() => navigate.close("onboarding", paths.interaction)}
       footer={{
@@ -38,6 +38,6 @@ export function InstallScreen() {
         <FactCard fact={{ caption: "2 · Set up", title: "Choose the capabilities, then check them", code: "alphaavatar setup\nalphaavatar doctor" }} />
         <FactCard fact={{ caption: "3 · Start and pair", title: "Keep the Host running, then show a pairing code", code: "alphaavatar host start\nalphaavatar host pair", lines: ["Then return here to connect."] }} />
       </Panel>
-    </OnboardingShell>
+    </AddHostShell>
   );
 }

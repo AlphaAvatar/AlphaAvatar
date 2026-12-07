@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "57b5cee206ab5953";
+export const PROTOCOL = "7f8096270b2f1208";
 export const SEMANTIC_REVISION = 2;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -114,6 +114,7 @@ export const chooseDefaultSchema = z.strictObject({
 export type ChooseDefault = z.infer<typeof chooseDefaultSchema>;
 
 export const localWindowSchema = z.strictObject({
+  ended: z.enum(["expired", "closed", "taken"]).nullable(),
   expires_at: z.string().nullable(),
   generation: z.string(),
   opened_at: z.string(),
@@ -340,6 +341,43 @@ export const issuedCodeSchema = z.strictObject({
 });
 export type IssuedCode = z.infer<typeof issuedCodeSchema>;
 
+export const pairingKindSchema = z.enum(["invitation", "local"]);
+export type PairingKind = z.infer<typeof pairingKindSchema>;
+
+export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "withdrawn", "expired", "invalidated", "completed"]);
+export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
+
+export const pairingRequestSchema = z.strictObject({
+  comparison_code: z.string(),
+  created_at: z.string(),
+  credential_sha256: z.string(),
+  decided_at: z.string().nullable(),
+  device_id: z.string().nullable(),
+  device_name: z.string(),
+  expires_at: z.string(),
+  fingerprint: z.string(),
+  generation: z.string(),
+  id: z.string(),
+  kind: pairingKindSchema,
+  scopes: z.array(scopeSchema),
+  state: pairingRequestStateSchema,
+});
+export type PairingRequest = z.infer<typeof pairingRequestSchema>;
+
+export const localOperationSchema = z.strictObject({
+  kind: z.enum(["open", "close"]),
+  operation: z.string(),
+  request: pairingRequestSchema.nullable(),
+  state: z.enum(["pending", "done", "failed"]),
+  window: localWindowSchema.nullable(),
+});
+export type LocalOperation = z.infer<typeof localOperationSchema>;
+
+export const localOperationBodySchema = z.strictObject({
+  operation: z.string().regex(new RegExp("^[A-Za-z0-9_-]{22}$", "u")),
+});
+export type LocalOperationBody = z.infer<typeof localOperationBodySchema>;
+
 export const localStateSchema = z.strictObject({
   expires_at: z.string().nullable(),
   host_window: z.enum(["shown", "closed"]).nullable(),
@@ -403,29 +441,6 @@ export const pairingCodeSchema = z.strictObject({
   state: pairingCodeStateSchema,
 });
 export type PairingCode = z.infer<typeof pairingCodeSchema>;
-
-export const pairingKindSchema = z.enum(["invitation", "local"]);
-export type PairingKind = z.infer<typeof pairingKindSchema>;
-
-export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "withdrawn", "expired", "invalidated", "completed"]);
-export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
-
-export const pairingRequestSchema = z.strictObject({
-  comparison_code: z.string(),
-  created_at: z.string(),
-  credential_sha256: z.string(),
-  decided_at: z.string().nullable(),
-  device_id: z.string().nullable(),
-  device_name: z.string(),
-  expires_at: z.string(),
-  fingerprint: z.string(),
-  generation: z.string(),
-  id: z.string(),
-  kind: pairingKindSchema,
-  scopes: z.array(scopeSchema),
-  state: pairingRequestStateSchema,
-});
-export type PairingRequest = z.infer<typeof pairingRequestSchema>;
 
 export const pairingDecisionSchema = z.strictObject({
   device: deviceViewSchema.nullable(),
@@ -1520,12 +1535,17 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "request_conflict",
       "invalid_media_type",
       "misdirected",
       "version_mismatch",
       "internal"
     ],
-    "idempotency": null,
+    "idempotency": {
+      "compares_body": false,
+      "key": "operation",
+      "survives_restart": false
+    },
     "cancellation": null
   },
   "pairing.close_local": {
@@ -1544,7 +1564,43 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "request_conflict",
       "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": {
+      "compares_body": false,
+      "key": "operation",
+      "survives_restart": false
+    },
+    "cancellation": null
+  },
+  "pairing.local_operation": {
+    "method": "GET",
+    "path": "/api/pairing/local/operations/{operation}",
+    "pathParams": [
+      {
+        "name": "operation",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "owner"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "not_found",
       "misdirected",
       "version_mismatch",
       "internal"
@@ -1721,6 +1777,7 @@ export const ANSWERS = {
   "pairing.submit_local": pairingRequestSchema,
   "pairing.open_local": openedLocalSchema,
   "pairing.close_local": closedLocalSchema,
+  "pairing.local_operation": localOperationSchema,
   "pairing.window_shown": localStateSchema,
   "devices.confirm_self": deviceAnswerSchema,
   "devices.revoke_self": deviceAnswerSchema,
@@ -1761,8 +1818,9 @@ export const BODIES = {
   "pairing.reject": null,
   "pairing.local_state": null,
   "pairing.submit_local": submitLocalSchema,
-  "pairing.open_local": null,
-  "pairing.close_local": null,
+  "pairing.open_local": localOperationBodySchema,
+  "pairing.close_local": localOperationBodySchema,
+  "pairing.local_operation": null,
   "pairing.window_shown": windowShownSchema,
   "devices.confirm_self": null,
   "devices.revoke_self": null,

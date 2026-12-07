@@ -11,7 +11,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import HostWindowPage from "../../src/app/host-window/request";
 import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
-import { HostWindowScreen } from "../../src/screens/onboarding/pairing/host-window/HostWindowScreen";
+import { HostRequestScreen } from "../../src/screens/settings/hosts/host/access/request/HostRequestScreen";
 import { HostWindow } from "../../src/services/pairing/host-window";
 import { nativeRest } from "../support/host-bridge";
 
@@ -65,7 +65,7 @@ function Window({ of }: { readonly of: HostWindowBridge }) {
     void window.load();
     return () => window.leave();
   }, [window]);
-  return <HostWindowScreen step={step} actions={window} onOpenApp={() => undefined} />;
+  return <HostRequestScreen step={step} actions={window} onOpenApp={() => undefined} />;
 }
 
 async function shown(of: HostWindowBridge) {
@@ -231,5 +231,19 @@ describe("the Host window pages", () => {
     await act(async () => release({ outcome: "approved", deviceId: "d1" }));
     expect(screen.queryByText("Approval recorded")).toBeNull();
     expect(screen.getByText("Allow this client to access this Host?")).toBeTruthy();
+  });
+
+  it("Reject, Close, then another request: the window kept (as the application keeps it) shows the new request", async () => {
+    const second = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwMg", device_name: "Second browser", comparison_code: "550012", credential_sha256: "b".repeat(64) };
+    const given = bridge([{ outcome: "rejected" }], [], [view(REQUEST), view(second)]);
+    await shown(given);
+    await press("Reject");
+    expect(await screen.findByText("Request rejected")).toBeTruthy();
+    await press("Close");
+    expect(given.close).toHaveBeenCalled();
+    await act(async () => given.waits(second.id));
+    expect(await screen.findByText("This computer · “Second browser”")).toBeTruthy();
+    expect(screen.getByText("550 012")).toBeTruthy();
+    expect(screen.queryByText("Request rejected")).toBeNull();
   });
 });

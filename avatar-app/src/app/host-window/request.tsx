@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { hostWindowBridge, type HostInfo } from "../../platform/desktop";
-import { HostWindowScreen } from "../../screens/onboarding/pairing/host-window/HostWindowScreen";
+import { HostRequestScreen } from "../../screens/settings/hosts/host/access/request/HostRequestScreen";
 import { HostWindow } from "../../services/pairing/host-window";
 
 /**
@@ -27,5 +27,5 @@ export default function HostRequestPage() {
       window.leave();
     };
   }, [bridge, window]);
-  return <HostWindowScreen step={step} actions={window} host={host} onOpenApp={() => navigate.replace(paths.welcome)} onHome={bridge === null ? undefined : () => navigate.replace(paths.hostApp)} />;
+  return <HostRequestScreen step={step} actions={window} host={host} onOpenApp={() => navigate.replace(paths.welcome)} onHome={bridge === null ? undefined : () => navigate.replace(paths.hostApp)} />;
 }

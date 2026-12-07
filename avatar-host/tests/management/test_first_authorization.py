@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import time
 from pathlib import Path
 
@@ -43,6 +44,11 @@ REQUEST = "Zm9yLXRoZS10ZXN0LTAwMQ"
 SECOND = "Zm9yLXRoZS10ZXN0LTAwMg"
 THIRD_ID = "Zm9yLXRoZS10ZXN0LTAwMw"
 BOTH = ["manage", "pair"]
+
+
+def operation() -> str:
+    """A new operation ID, as the Host application makes one for each open or close."""
+    return secrets.token_urlsafe(16)
 
 
 def store_of(devices: Devices) -> dict:
@@ -252,12 +258,19 @@ async def test_the_owner_reopens_a_window_for_one_request_until_it_ends(
     local(pairing)
     await approve(pairing)
     both = Principal(PrincipalKind.DEVICE, "d", (Scope.PAIR, Scope.MANAGE))
-    assert await refusal_async(lambda: pairing.open_local(VISITOR)) == "unauthorized"
-    assert await refusal_async(lambda: pairing.open_local(both)) == "forbidden"
+    assert (
+        await refusal_async(lambda: pairing.open_local(VISITOR, operation=operation()))
+        == "unauthorized"
+    )
+    assert (
+        await refusal_async(lambda: pairing.open_local(both, operation=operation())) == "forbidden"
+    )
 
-    window = await pairing.open_local(OWNER)
+    window = await pairing.open_local(OWNER, operation=operation())
     assert window.reopened and window.expires_at is not None
-    assert await pairing.open_local(OWNER) is window  # Asked again before it took one: the same
+    assert (
+        await pairing.open_local(OWNER, operation=operation()) is window
+    )  # Asked again before it took one: the same
     assert pairing.local_state(VISITOR)["open"]
     second = local(pairing, SECOND, OTHER)
     assert second.expires_at <= window.expires_at
@@ -267,7 +280,7 @@ async def test_the_owner_reopens_a_window_for_one_request_until_it_ends(
     assert not devices.first_open  # Never opened as the first authorization
 
     # Reopened again: a new window; approved, it ends, the first authorization still closed.
-    again = await pairing.open_local(OWNER)
+    again = await pairing.open_local(OWNER, operation=operation())
     assert again is not window
     local(pairing, THIRD_ID, THIRD)
     device = await approve(pairing, THIRD_ID)
@@ -277,7 +290,7 @@ async def test_the_owner_reopens_a_window_for_one_request_until_it_ends(
     )
 
     # One left open ends at its time: neither a request nor the window outlives it.
-    late = await pairing.open_local(OWNER)
+    late = await pairing.open_local(OWNER, operation=operation())
     later = time.time() + module.LOCAL_SECONDS + 1
     monkeypatch.setattr(module.time, "time", lambda: later)
     assert pairing.local_state(VISITOR)["open"] is False
@@ -290,20 +303,23 @@ async def test_reopening_again_answers_the_window_open_never_one_replacing_a_req
 ):
     local(pairing)
     await approve(pairing)
-    window = await pairing.open_local(OWNER)
+    window = await pairing.open_local(OWNER, operation=operation())
     # A second click, a retry after an answer lost, two at once: the same window, its end kept.
-    again, twice = await asyncio.gather(pairing.open_local(OWNER), pairing.open_local(OWNER))
+    again, twice = await asyncio.gather(
+        pairing.open_local(OWNER, operation=operation()),
+        pairing.open_local(OWNER, operation=operation()),
+    )
     assert again is window and twice is window
     local(pairing, SECOND, OTHER)
     # Asked again while its request waits: the same window still; the request stays decidable.
-    assert await pairing.open_local(OWNER) is window
+    assert await pairing.open_local(OWNER, operation=operation()) is window
     assert refusal(lambda: local(pairing, THIRD_ID, THIRD)) == "bootstrap_closed"
     device = await approve(pairing, SECOND)
     assert device.scopes == (Scope.MANAGE, Scope.PAIR)
     assert pairing.poll(SECOND, OTHER).state == PairingRequestState.APPROVED
 
     # Its request decided: a new window may open, for one request again.
-    fresh = await pairing.open_local(OWNER)
+    fresh = await pairing.open_local(OWNER, operation=operation())
     assert fresh is not window and fresh.requests == []
     assert local(pairing, THIRD_ID, THIRD).state == PairingRequestState.PENDING
 
@@ -311,7 +327,7 @@ async def test_reopening_again_answers_the_window_open_never_one_replacing_a_req
 async def test_a_reopened_window_ends_with_the_host(pairing, devices, paths):
     local(pairing)
     await approve(pairing)
-    await pairing.open_local(OWNER)
+    await pairing.open_local(OWNER, operation=operation())
     restarted = Pairing(reloaded(paths))
     assert refusal(lambda: local(restarted, SECOND, OTHER)) == "bootstrap_closed"
 
@@ -437,30 +453,30 @@ async def test_a_migration_that_cannot_write_refuses_to_start(paths, monkeypatch
 async def test_closing_a_reopened_window_refuses_new_requests_never_one_received(pairing, devices):
     local(pairing)
     await approve(pairing)  # Closed now: a device holds pair
-    await pairing.open_local(OWNER)
+    await pairing.open_local(OWNER, operation=operation())
     # Closed before any request: none comes in it; closing again answers the same.
-    assert await pairing.close_local(OWNER) is None
-    assert await pairing.close_local(OWNER) is None
+    assert await pairing.close_local(OWNER, operation=operation()) is None
+    assert await pairing.close_local(OWNER, operation=operation()) is None
     assert refusal(lambda: local(pairing, SECOND, OTHER)) == "bootstrap_closed"
     assert pairing.local_state(VISITOR)["open"] is False
 
     # Reopened, a request received: closing leaves it, still to be decided.
-    window = await pairing.open_local(OWNER)
+    window = await pairing.open_local(OWNER, operation=operation())
     local(pairing, SECOND, OTHER)
-    assert await pairing.close_local(OWNER) is window
+    assert await pairing.close_local(OWNER, operation=operation()) is window
     device = await approve(pairing, SECOND)
     assert device.scopes == (Scope.MANAGE, Scope.PAIR)
     # Decided, the window it was in closes.
-    assert await pairing.close_local(OWNER) is None
+    assert await pairing.close_local(OWNER, operation=operation()) is None
 
     # Only the Host's own user closes one.
     with pytest.raises(ManagementError) as refused:
-        await pairing.close_local(VISITOR)
+        await pairing.close_local(VISITOR, operation=operation())
     assert refused.value.code == "unauthorized"
 
 
 async def test_the_first_authorization_s_window_is_not_closed_by_anyone(pairing):
-    window = await pairing.close_local(OWNER)
+    window = await pairing.close_local(OWNER, operation=operation())
     assert window is not None and window.reopened is False
     assert local(pairing).state == PairingRequestState.PENDING
 

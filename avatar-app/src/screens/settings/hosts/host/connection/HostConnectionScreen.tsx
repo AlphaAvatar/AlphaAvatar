@@ -5,6 +5,12 @@
  * the Host is this device's too, asked first: it does not stop the Avatar, and does not revoke
  * this device on the Host. Where to go once it is forgotten is the route's to decide (`onForget`):
  * only while it still shows this Host.
+ *
+ * This computer's Host (the desktop application's, `HostEntry.local`) is reached by the
+ * application's link, as its owner: no route (none to add or remove) and no credential. What
+ * forgetting it does is said as it is: AlphaAvatar finds it again and saves it anew; and where it
+ * came from an earlier pairing, that pairing's credential, kept but unused, is removed too while
+ * the Host still lists that device until it is revoked there.
  */
 import { useState } from "react";
 
@@ -45,11 +51,22 @@ type ConnectionPageProps = HostPageProps & {
   readonly onRemoveRoute: (address: string) => Promise<void>;
 };
 
+/** This computer's Host: how it is reached, and what this device holds for it. */
+function localAccess(entry: HostEntry): string[] {
+  const lines = ["AlphaAvatar reaches this Host directly on this computer, as its owner: no pairing, no credential, no address."];
+  if (entry.credential.state === "held" || entry.credential.state === "unknown") {
+    lines.push(
+      `An earlier pairing's credential is kept on this device, unused here.${entry.credential.deviceId === null ? "" : ` The Host still lists that device (${entry.credential.deviceId}) until it is revoked there.`}`,
+    );
+  }
+  return lines;
+}
+
 function ConnectionPage({
   entry,
   connection,
   now,
-  web,
+  client,
   problem,
   onRetry,
   onRefresh,
@@ -96,14 +113,14 @@ function ConnectionPage({
       <Panel
         side={
           <>
-            {web ? (
+            {client.kind === "browser" ? (
               <Note title="Browser guarantee">{"A browser cannot inspect or pin the actual TLS key: HTTPS plus the Host's signed identity is weaker than the native check. There is no certificate bypass."}</Note>
             ) : null}
             <Note title="Invitation contents">{"An invitation carries routes, the Host's identity key, its expiry and the pairing code. Never a long-lived credential or a provider key."}</Note>
           </>
         }
       >
-        <FactCard fact={transportFact(connection, now, web)} />
+        <FactCard fact={transportFact(connection, now, client)} />
         <FactCard fact={identityFact(connection, entry, now)} />
         <FactCard
           fact={{
@@ -114,52 +131,63 @@ function ConnectionPage({
           }}
         />
         <FactCard fact={authorizationFact(connection, entry, now)} />
-        <FactCard fact={{ caption: "Saved access", title: SAVED_ACCESS[entry.credential.state], lines: savedAccess(entry) }} />
+        <FactCard fact={entry.local ? { caption: "Access", title: "This computer's owner", lines: localAccess(entry) } : { caption: "Saved access", title: SAVED_ACCESS[entry.credential.state], lines: savedAccess(entry) }} />
         <FactCard fact={hostFact(connection, now)} />
       </Panel>
 
-      <SectionCaption>Routes</SectionCaption>
-      <Panel
-        side={
-          <Note title="One Host, several routes">{"Every route must prove the same Host identity before this device's access is used. A new address is not a new Host."}</Note>
-        }
-      >
-        {entry.routes.length === 0 ? <FactCard fact={{ caption: "Routes", title: "No saved route", lines: ["Add an address the Host can be reached at."] }} /> : null}
-        {entry.routes.map((route) => {
-          const preferred = Object.entries(entry.preferred)
-            .filter(([, taken]) => taken === route.address)
-            .map(([network]) => network);
-          return (
-            <FactCard
-              key={route.address}
-              fact={{
-                caption: `${route.source === "manual" ? "Entered on this device" : "Listed by the Host"}${connection.route?.address === route.address ? " · taken by the last check" : ""}`,
-                title: route.address,
-                lines: [
-                  route.trust === null ? "Not reached yet." : `Trusted by ${TRUST[route.trust.kind]}.`,
-                  ...(preferred.length > 0 ? [`Tried first on: ${preferred.join(", ")}.`] : []),
-                ],
-              }}
-            />
-          );
-        })}
-        <ButtonRow>
-          {entry.routes
-            .filter((route) => route.source === "manual" && (manual > 1 || entry.routes.length > 1))
-            .map((route) => (
-              <Button key={route.address} label={`Remove ${route.address}`} disabled={busy} onPress={() => void run(() => onRemoveRoute(route.address), setRouteProblem)} />
-            ))}
-        </ButtonRow>
-        <Field label="Add a route" value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note="An address of this same Host: it is checked against the saved identity before anything is sent." problem={routeProblem} />
-        <ButtonRow>
-          <Button label="Add route" disabled={busy || address.trim() === ""} onPress={() => void run(() => onAddRoute(address.trim()), setRouteProblem, () => setAddress(""))} />
-        </ButtonRow>
-      </Panel>
+      {entry.local ? (
+        <>
+          <SectionCaption>Connection</SectionCaption>
+          <Panel>
+            <FactCard fact={{ caption: "On this computer", title: "Through AlphaAvatar's link to this Host", lines: ["Its local socket, this computer's user's own. No address, route or network: none to add or remove."] }} />
+          </Panel>
+        </>
+      ) : (
+        <>
+        <SectionCaption>Routes</SectionCaption>
+        <Panel
+          side={
+            <Note title="One Host, several routes">{"Every route must prove the same Host identity before this device's access is used. A new address is not a new Host."}</Note>
+          }
+        >
+          {entry.routes.length === 0 ? <FactCard fact={{ caption: "Routes", title: "No saved route", lines: ["Add an address the Host can be reached at."] }} /> : null}
+          {entry.routes.map((route) => {
+            const preferred = Object.entries(entry.preferred)
+              .filter(([, taken]) => taken === route.address)
+              .map(([network]) => network);
+            return (
+              <FactCard
+                key={route.address}
+                fact={{
+                  caption: `${route.source === "manual" ? "Entered on this device" : "Listed by the Host"}${connection.route?.address === route.address ? " · taken by the last check" : ""}`,
+                  title: route.address,
+                  lines: [
+                    route.trust === null ? "Not reached yet." : `Trusted by ${TRUST[route.trust.kind]}.`,
+                    ...(preferred.length > 0 ? [`Tried first on: ${preferred.join(", ")}.`] : []),
+                  ],
+                }}
+              />
+            );
+          })}
+          <ButtonRow>
+            {entry.routes
+              .filter((route) => route.source === "manual" && (manual > 1 || entry.routes.length > 1))
+              .map((route) => (
+                <Button key={route.address} label={`Remove ${route.address}`} disabled={busy} onPress={() => void run(() => onRemoveRoute(route.address), setRouteProblem)} />
+              ))}
+          </ButtonRow>
+          <Field label="Add a route" value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note="An address of this same Host: it is checked against the saved identity before anything is sent." problem={routeProblem} />
+          <ButtonRow>
+            <Button label="Add route" disabled={busy || address.trim() === ""} onPress={() => void run(() => onAddRoute(address.trim()), setRouteProblem, () => setAddress(""))} />
+          </ButtonRow>
+        </Panel>
+        </>
+      )}
 
       <Dialog
         visible={forgetting}
         title={`Forget ${entry.name} on this device?`}
-        lead="This removes the saved connection and this device's credential from this device."
+        lead={entry.local ? "This removes AlphaAvatar's record of this computer's Host." : "This removes the saved connection and this device's credential from this device."}
         onCancel={{ label: "Keep it", onPress: () => { setForgetting(false); setForgetProblem(null); } }}
         actions={[
           {
@@ -171,7 +199,19 @@ function ConnectionPage({
         ]}
       >
         <FactCard fact={{ caption: `Avatar on ${entry.name}`, title: "Keeps its current state", lines: ["Forgetting, closing the App and stopping the Avatar are different actions."] }} />
-        <FactCard fact={{ caption: "This device on the Host", title: "Stays authorized until revoked there", code: "alphaavatar host devices --revoke DEVICE" }} />
+        {entry.local ? (
+          <FactCard fact={{ caption: "This computer's Host", title: "Found again and saved anew", lines: ["The next time AlphaAvatar finds this computer's Host (when it opens, or when the management service changes), it connects it again: nothing on the Host changes."] }} />
+        ) : null}
+        {entry.local && entry.credential.state === "none" ? null : (
+          <FactCard
+            fact={{
+              caption: entry.local ? "An earlier pairing of this device" : "This device on the Host",
+              title: "Stays authorized until revoked there",
+              lines: entry.local ? ["Its credential is removed from this device; the Host keeps listing that device until it is revoked on the Host."] : [],
+              code: entry.local ? undefined : "alphaavatar host devices --revoke DEVICE",
+            }}
+          />
+        )}
         {forgetProblem !== null ? <Body>{forgetProblem}</Body> : null}
       </Dialog>
     </HostShell>

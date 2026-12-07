@@ -10,8 +10,8 @@ import { Linking, StyleSheet, Text } from "react-native";
 import { Button, Toggle } from "../../src/components/controls/inputs";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
-import { InstallScreen, QUICK_START } from "../../src/screens/onboarding/InstallScreen";
-import { WelcomeScreen } from "../../src/screens/onboarding/WelcomeScreen";
+import { InstallScreen, QUICK_START } from "../../src/screens/settings/hosts/add/install/InstallScreen";
+import { WelcomeScreen } from "../../src/screens/settings/hosts/add/welcome/WelcomeScreen";
 import { InteractionScreen } from "../../src/screens/interaction/InteractionScreen";
 import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
@@ -140,7 +140,7 @@ describe("the switch", () => {
 
 describe("first use", () => {
   it("on a device: show the code on the computer, open the invitation or enter it by hand; installing is guidance", async () => {
-    await render(<WelcomeScreen web={false} hasHosts={false} />);
+    await render(<WelcomeScreen browser={false} hasHosts={false} />);
     expect(screen.getByText("Connect to your computer")).toBeTruthy();
     expect(screen.getByText("alphaavatar host pair")).toBeTruthy();
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
@@ -152,7 +152,7 @@ describe("first use", () => {
   });
 
   it("in a browser: install guidance, and connecting to a Host already installed, with no bypass", async () => {
-    await render(<WelcomeScreen web hasHosts />);
+    await render(<WelcomeScreen browser hasHosts />);
     expect(screen.getByText("Connect from your browser")).toBeTruthy();
     expect(screen.getByText(/there is no bypass/)).toBeTruthy();
     expect(buttons()).toContain("Saved Hosts");
@@ -162,7 +162,7 @@ describe("first use", () => {
 
   it("in a browser the Host on this computer serves: authorize this browser there, without a code", async () => {
     const authorize = jest.fn();
-    await render(<WelcomeScreen web hasHosts={false} onAuthorizeHere={authorize} />);
+    await render(<WelcomeScreen browser hasHosts={false} onAuthorizeHere={authorize} />);
     expect(screen.getByText(/The Host on this computer opened this page/)).toBeTruthy();
     expect(buttons()).not.toContain("Open installation guide"); // Installed already: it serves this page
     await fireEvent.press(screen.getByLabelText("Authorize this browser"));
@@ -201,7 +201,7 @@ describe("leaving a page shown alone", () => {
     const shown = await render(<SettingsScreen version="0.6.9" hostCount={0} />);
     await fireEvent.press(screen.getByLabelText("Close Settings"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
-    await shown.rerender(<WelcomeScreen web={false} hasHosts={false} />);
+    await shown.rerender(<WelcomeScreen browser={false} hasHosts={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     expect(mockRouter.back).not.toHaveBeenCalled();

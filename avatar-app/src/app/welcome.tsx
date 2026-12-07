@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../components/shell/navigation";
-import { WelcomeScreen } from "../screens/onboarding/WelcomeScreen";
+import { ThisComputerScreen } from "../screens/settings/hosts/add/this-computer/ThisComputerScreen";
+import { WelcomeScreen } from "../screens/settings/hosts/add/welcome/WelcomeScreen";
 import { useHostRegistry, useLocalHost, useServices } from "../services/react";
 
 export default function Welcome() {
   const navigate = useNavigate();
-  const { registry, pairing, localHost } = useServices();
+  const { registry, pairing, localHost, client } = useServices();
   const saved = useHostRegistry(registry);
   // The desktop application: this computer's Host, found by itself. Found while this page is
   // shown, the App goes on into use; already found when it opened, the page says so.
@@ -33,15 +33,19 @@ export default function Welcome() {
           void pairing.beginLocal({ address: here, deviceName: "AlphaAvatar in a browser", persistence: "session" });
           navigate.replace(paths.pair());
         };
-  const thisComputer =
-    computer.step === "unsupported"
-      ? undefined
-      : {
-          step: computer,
-          onStart: () => void localHost.startService(),
-          onRetry: () => void localHost.find(),
-          onUseRunning: () => void localHost.useRunning(),
-          onContinue: () => navigate.replace(paths.interaction),
-        };
-  return <WelcomeScreen web={Platform.OS === "web"} hasHosts={saved.hosts.length > 0} onAuthorizeHere={authorizeHere} thisComputer={thisComputer} />;
+  // The desktop application: this computer's Host, connected by the application itself.
+  if (computer.step !== "unsupported") {
+    return (
+      <ThisComputerScreen
+        step={computer}
+        name={saved.hosts.find((host) => host.local)?.name ?? "this computer"}
+        entryId={computer.step === "saved" ? computer.entryId : null}
+        onStart={() => void localHost.startService()}
+        onRetry={() => void localHost.find()}
+        onUseRunning={() => void localHost.useRunning()}
+        onContinue={() => navigate.replace(paths.interaction)}
+      />
+    );
+  }
+  return <WelcomeScreen browser={client.kind === "browser"} hasHosts={saved.hosts.length > 0} onAuthorizeHere={authorizeHere} />;
 }

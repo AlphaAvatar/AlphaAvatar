@@ -284,12 +284,17 @@ class ManagementAPI:
         return made.to_dict()
 
     async def _open_local(self, call: Call) -> Any:
-        window = await self._service.pairing.open_local(call.principal)
+        pairing = self._service.pairing
+        window = await pairing.open_local(call.principal, operation=call.body.operation)
         return {"window": window.to_dict()}
 
     async def _close_local(self, call: Call) -> Any:
-        window = await self._service.pairing.close_local(call.principal)
+        pairing = self._service.pairing
+        window = await pairing.close_local(call.principal, operation=call.body.operation)
         return {"window": None if window is None else window.to_dict()}
+
+    async def _local_operation(self, call: Call) -> Any:
+        return self._service.pairing.local_operation(call.principal, call.params["operation"])
 
     async def _window_shown(self, call: Call) -> Any:
         return self._service.pairing.window_shown(call.principal, call.body.shown)
@@ -349,6 +354,7 @@ class ManagementAPI:
             "pairing.submit_local": self._submit_local,
             "pairing.open_local": self._open_local,
             "pairing.close_local": self._close_local,
+            "pairing.local_operation": self._local_operation,
             "pairing.window_shown": self._window_shown,
             "devices.confirm_self": self._confirm_self,
             "devices.revoke_self": self._revoke_self,

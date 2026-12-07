@@ -22,7 +22,7 @@ import {
 import { versionAdvice } from "../../src/components/host/versions";
 import { APP_VERSIONS } from "../../src/protocol";
 import { UNCONFIRMED, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
-import { NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
+import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");
 
@@ -36,7 +36,7 @@ describe("a Host's facts", () => {
     expect(runningConfigFact(state, NOW).title).toBe("Unknown");
     expect(savedConfigFact(state, NOW).title).toBe("Unknown");
     expect(restartFact(state, NOW).title).toBe("Unknown");
-    expect(routesFact(state, entry, NOW, false).title).toBe("Checking routes");
+    expect(routesFact(state, entry, NOW, MOBILE).title).toBe("Checking routes");
   });
 
   it("mark facts current with when they were checked, and facts from before the connection was lost as last seen, with their time", () => {
@@ -58,7 +58,7 @@ describe("a Host's facts", () => {
     const entry = savedHost();
     expect(avatarFact(connected(entry), NOW).title).toBe("Stopped");
     expect(avatarFact(lost(connected(entry)), NOW).title).toBe("Last seen: Stopped");
-    expect(routesFact(lost(connected(entry)), entry, NOW, false).lines).toContain("A failed request cannot show whether the Host or its Avatar stopped.");
+    expect(routesFact(lost(connected(entry)), entry, NOW, MOBILE).lines).toContain("A failed request cannot show whether the Host or its Avatar stopped.");
   });
 
   it("name which side to update, matching builds for the same version, and guess nothing when the version is unreadable", () => {
@@ -82,7 +82,7 @@ describe("a Host's facts", () => {
     const entry = savedHost();
     const state = connected(entry, { compatibility: { freshness: "unknown" } });
     const failing = { ...state, link: { ...state.link, state: "reachable" as const, reason: "server" as const } };
-    const routes = routesFact(failing, entry, NOW, false);
+    const routes = routesFact(failing, entry, NOW, MOBILE);
     expect(routes.title).toBe("The connection is temporarily unavailable");
     expect(text(routes)).toContain("No update is needed");
     expect(compatibilityFact(failing, NOW).title).toBe("Compatibility unknown");
@@ -96,24 +96,24 @@ describe("a Host's facts", () => {
       ],
     });
     const backup = connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } });
-    const routes = routesFact(backup, entry, NOW, false);
+    const routes = routesFact(backup, entry, NOW, MOBILE);
     expect(routes.title).toBe("Connected via backup route");
     expect(routes.lines).toEqual(expect.arrayContaining(["Current: https://my-mac-backup.local:8443 (local network)", "Not taken this time: https://my-mac.local:8091", "Same Host identity, verified over this route."]));
 
-    expect(routesFact(connected(entry), entry, NOW, false).title).toBe("Connected");
-    const failed = routesFact(lost(connected(entry)), entry, NOW, false);
+    expect(routesFact(connected(entry), entry, NOW, MOBILE).title).toBe("Connected");
+    const failed = routesFact(lost(connected(entry)), entry, NOW, MOBILE);
     expect(failed.title).toBe("No route answered");
     expect(failed.lines).toContain("Tried 2 saved routes.");
 
     const none = savedHost({ routes: [], address: null });
-    const nowhere = routesFact(lost(connected(none), "no_route"), none, NOW, false);
+    const nowhere = routesFact(lost(connected(none), "no_route"), none, NOW, MOBILE);
     expect(nowhere.title).toBe("No available route");
     expect(text(nowhere)).toContain("Add an address");
   });
 
   it("say a browser could not connect without naming a cause it cannot see, and offer no bypass", () => {
     const entry = savedHost();
-    const routes = routesFact(lost(connected(entry)), entry, NOW, true);
+    const routes = routesFact(lost(connected(entry)), entry, NOW, BROWSER);
     expect(routes.title).toBe("The browser could not connect");
     expect(text(routes)).toContain("There is no bypass");
   });
@@ -224,7 +224,7 @@ describe("a Host's facts", () => {
   it("show a Host whose choice failed as not being checked, with nothing to check again", () => {
     const entry = savedHost();
     const pending = pendingState(entry, { checking: false });
-    expect(routesFact(pending, entry, NOW, false).title).toBe("Not checked yet");
+    expect(routesFact(pending, entry, NOW, MOBILE).title).toBe("Not checked yet");
     expect(pending.supervision).toBe("idle");
   });
 

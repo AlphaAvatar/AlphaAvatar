@@ -104,6 +104,7 @@ function makeRuntime(): AppRuntime {
     newKey: (bytes) => randomBytes(bytes).toString("base64url"),
     sha256: async (text) => createHash("sha256").update(text).digest("hex"),
     crypto: webTestCrypto,
+    client: "mobile", // The App on a device: the tests run as iOS
   });
 }
 

@@ -8,13 +8,13 @@
  */
 import { useState } from "react";
 
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../components/controls/inputs";
-import { useLayout } from "../../../../components/shell/layout";
-import { Shell } from "../../../../components/shell/shell";
-import type { HostInfo } from "../../../../services/pairing/host-home";
-import type { PairingRequest } from "../../../../protocol";
-import type { HostWindowStep } from "../../../../services/pairing/host-window";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../../components/controls/inputs";
+import { useLayout } from "../../../../../../components/shell/layout";
+import { Shell } from "../../../../../../components/shell/shell";
+import type { HostInfo } from "../../../../../../services/pairing/host-home";
+import type { PairingRequest } from "../../../../../../protocol";
+import type { HostWindowStep } from "../../../../../../services/pairing/host-window";
 
 export interface HostWindowActions {
   load(): Promise<void>;
@@ -274,7 +274,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
   }
 }
 
-export function HostWindowScreen({
+export function HostRequestScreen({
   step,
   actions,
   onOpenApp,

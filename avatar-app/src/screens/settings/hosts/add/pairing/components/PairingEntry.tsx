@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from "react";
 
-import { FactCard, Note, PageHeading, Panel } from "../../../../components/content/blocks";
-import { Field, Toggle } from "../../../../components/controls/inputs";
-import { InvitationError, parseInvitation } from "../../../../protocol";
-import type { PairingTarget } from "../../../../services/pairing/pairing";
-import { OnboardingShell } from "../../OnboardingShell";
+import { FactCard, Note, PageHeading, Panel } from "../../../../../../components/content/blocks";
+import { Field, Toggle } from "../../../../../../components/controls/inputs";
+import { InvitationError, parseInvitation } from "../../../../../../protocol";
+import type { PairingTarget } from "../../../../../../services/pairing/pairing";
+import type { ClientProfile } from "../../../../../../services/runtime";
+import { AddHostShell } from "../../AddHostShell";
 
 /** Where to start (Figma C21, C16): an invitation, or an address and code entered by hand. */
 export function PairingEntry({
-  web,
+  client,
   deviceName,
   start,
   problem,
@@ -17,7 +18,9 @@ export function PairingEntry({
   onClose,
   banner,
 }: {
-  readonly web: boolean;
+  /** What this App is: whether a secret can be kept for the tab's session only (a browser),
+   * the one place where remembering it is a choice. */
+  readonly client: ClientProfile;
   readonly deviceName: string;
   readonly start: (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, deviceName: string, remember: boolean) => void;
   readonly problem: string | null;
@@ -46,7 +49,7 @@ export function PairingEntry({
     }
   };
 
-  const remembering = web ? (
+  const remembering = client.sessionSecrets ? (
     <Toggle
       label="Remember this browser"
       value={remember}
@@ -57,7 +60,7 @@ export function PairingEntry({
 
   if (invalid !== null) {
     return (
-      <OnboardingShell
+      <AddHostShell
         step={0}
         onClose={onClose}
         banner={banner}
@@ -72,13 +75,13 @@ export function PairingEntry({
         <Panel>
           <FactCard fact={{ caption: "Nothing was sent", title: "Use the code alphaavatar host pair shows", lines: ["Do not take other links as trusted Host addresses."] }} />
         </Panel>
-      </OnboardingShell>
+      </AddHostShell>
     );
   }
 
   if (mode === "invite") {
     return (
-      <OnboardingShell
+      <AddHostShell
         step={0}
         onClose={onClose}
         banner={banner}
@@ -95,12 +98,12 @@ export function PairingEntry({
           <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
           {remembering}
         </Panel>
-      </OnboardingShell>
+      </AddHostShell>
     );
   }
 
   return (
-    <OnboardingShell
+    <AddHostShell
       step={0}
       onClose={onClose}
       banner={banner}
@@ -130,6 +133,6 @@ export function PairingEntry({
         <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
         {remembering}
       </Panel>
-    </OnboardingShell>
+    </AddHostShell>
   );
 }

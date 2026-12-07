@@ -12,7 +12,7 @@ import type { Clock } from "../../platform/environment";
 import { systemClock } from "../../platform/environment";
 import type { PlatformCrypto } from "../../platform/crypto";
 import type { LocalHostLink, LocalService } from "../../platform/desktop";
-import { fingerprintOf } from "../../protocol";
+import { HostError, fingerprintOf } from "../../protocol";
 import { HostClient } from "./host-client";
 import { HostRegistryError, type BorrowedRegistry } from "./host-registry";
 import { reachLocal } from "./reach";
@@ -110,6 +110,7 @@ export class LocalHostService {
       if (!fresh()) return;
       const changed = error instanceof HostRegistryError && error.kind === "identity_changed";
       if (changed) this.#show({ step: "changed", hostId: saved?.identity.hostId ?? "" });
+      else if (error instanceof HostError && error.kind === "version_mismatch") this.#show({ step: "service", service: { state: "other_version", owned: false, problem: null } });
       else this.#show({ step: "unreadable", problem: error instanceof Error ? error.message : "This computer's Host could not be read" });
     }
   }

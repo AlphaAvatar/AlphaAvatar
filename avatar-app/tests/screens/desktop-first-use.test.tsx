@@ -42,7 +42,7 @@ beforeEach(() => {
   network.hosts.set(SOCKET, new FakeHost(new FakeIdentity()));
   link = new FakeLocalLink(network);
   records = new MemoryRecords();
-  secrets = new MemorySecrets();
+  secrets = new MemorySecrets(["remembered"]); // As the Keychain keeps them: no tab's session
   locks += 1;
   let ids = 0;
   runtime = new AppRuntime({
@@ -58,6 +58,7 @@ beforeEach(() => {
     crypto: testCrypto,
     clock,
     localHost: link,
+    client: "desktop",
   });
 });
 
@@ -91,6 +92,10 @@ async function app(initialUrl = "/"): Promise<void> {
 }
 
 describe("the desktop application, opened for the first time", () => {
+  it("is the desktop application by what it does: secrets saved, Host keys seen, named after this computer", () => {
+    expect(runtime.services.client).toEqual({ kind: "desktop", sessionSecrets: false, seesKeys: true, deviceName: "AlphaAvatar on Test Mac" });
+  });
+
   it("connects this computer's Host by itself and goes on into the App: no address, code, approval or prompt", async () => {
     await app();
     expect(screen).toHavePathname("/interaction");
@@ -107,8 +112,8 @@ describe("the desktop application, opened for the first time", () => {
     link.state = { state: "stopped", owned: false, problem: null };
     await app();
     expect(screen).toHavePathname("/welcome");
-    expect(screen.getByText("Start the management service")).toBeTruthy();
-    expect(screen.getByText("Not the Avatar")).toBeTruthy();
+    expect(screen.getByText("Management service is stopped")).toBeTruthy();
+    expect(screen.getByText("Starting this service does not start Avatar. Other Hosts remain available.")).toBeTruthy();
     await press("Start management service");
     await settled();
     expect(link.starts).toBe(1);
@@ -119,13 +124,25 @@ describe("the desktop application, opened for the first time", () => {
     link.state = { state: "failed", owned: false, problem: "Port 8091 is in use" };
     link.startsAs = { state: "failed", owned: false, problem: "Port 8091 is in use" };
     await app();
-    expect(screen.getByText("The management service didn't start")).toBeTruthy();
+    expect(screen.getByText("Couldn't start the service")).toBeTruthy();
     expect(screen.getByText("Port 8091 is in use")).toBeTruthy();
     await press("Try again");
     await settled();
     expect(link.starts).toBe(1);
     expect(screen).toHavePathname("/welcome"); // Still not running: nothing connected
     expect(runtime.services.registry.snapshot().hosts).toEqual([]);
+  });
+
+  it("a Host of another release on this computer: an update is needed, nothing read from it or saved", async () => {
+    const other = new FakeHost(new FakeIdentity());
+    other.version = "0.0.1";
+    network.hosts.set(SOCKET, other);
+    await app();
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByText("An update is needed")).toBeTruthy();
+    expect(screen.getByText("This App and this computer's management service can't work together yet.")).toBeTruthy();
+    expect(runtime.services.registry.snapshot().hosts).toEqual([]);
+    expect(link.starts).toBe(0); // Its service runs: not started again
   });
 
   it("beside a remote Host the user chose: listed on this computer, the choice kept; its Devices & access opens the application's window", async () => {
@@ -137,7 +154,7 @@ describe("the desktop application, opened for the first time", () => {
     await app("/settings/hosts");
     const mine = runtime.services.registry.snapshot().hosts.find((host) => host.local)!;
     expect(runtime.services.registry.snapshot().selectedId).toBe(remote.id);
-    expect(screen.getByText(`${mine.name} · On this computer`)).toBeTruthy();
+    expect(screen.getByText(`${mine.name} · This computer`)).toBeTruthy();
     // Each row its own Host's connection: both connected, each said as its own.
     expect(screen.getByText("Connected · Your Host on this computer")).toBeTruthy();
     expect(screen.getByText("Connected · Paired · manage")).toBeTruthy();

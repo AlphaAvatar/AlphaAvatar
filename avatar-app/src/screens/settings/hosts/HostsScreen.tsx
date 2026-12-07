@@ -49,7 +49,7 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
             <FactCard
               fact={{
                 ...hostSummary(entry, connections[entry.id]!),
-                caption: [entry.name, entry.local ? "On this computer" : (entry.address ?? "No saved route"), list.selectedId === entry.id ? "Managed in Settings" : null].filter(Boolean).join(" · "),
+                caption: [entry.name, entry.local ? "This computer" : (entry.address ?? "No saved route"), list.selectedId === entry.id ? "Managed in Settings" : null].filter(Boolean).join(" · "),
               }}
             />
           </PressableCard>

@@ -1,5 +1,4 @@
 import { useLocalSearchParams } from "expo-router";
-import { Platform } from "react-native";
 
 import { HostConfigurationScreen } from "../../../../screens/settings/hosts/host/configuration/HostConfigurationScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
@@ -9,7 +8,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostConfiguration() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor } = useServices();
+  const { supervisor, client } = useServices();
   const managed = useManagedHost(id);
   const now = useNow();
   if (managed.entry === null || managed.connection === null) return <HostMissing list={managed.list} />;
@@ -18,7 +17,7 @@ export default function HostConfiguration() {
       entry={managed.entry}
       connection={managed.connection}
       now={now}
-      web={Platform.OS === "web"}
+      client={client}
       problem={managed.problem}
       onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}

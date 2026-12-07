@@ -214,19 +214,45 @@ final class RecoveryTests: XCTestCase {
         let session = OwnerSession(lasts: 60, now: { clock.now })
         let auth = FakeAuthenticator(.canceled)
         let recovery = Recovery(api: { api }, session: session, authenticator: auth)
-        let locked = await recovery.change(open: true)
+        let locked = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
         XCTAssertEqual(locked["outcome"] as? String, "not_verified")
         let canceled = await recovery.verify()
         XCTAssertEqual(canceled, "canceled")
         auth.result = .verified
         let verified = await recovery.verify()
         XCTAssertEqual(verified, "verified")
-        let opened = await recovery.change(open: true)
+        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
         XCTAssertEqual(opened["outcome"] as? String, "done")
         XCTAssertEqual(host.sent.last?.path, "/api/pairing/local/open")
         clock.now = clock.now.addingTimeInterval(61)
-        let lapsed = await recovery.change(open: false)
+        let lapsed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ")
         XCTAssertEqual(lapsed["outcome"] as? String, "not_verified")
+    }
+
+    func testEachChangeIsSentAsTheOperationThePageNamedAndReadByIt() async throws {
+        let host = FakeHost()
+        let api = HostAPI(transport: host)
+        let session = OwnerSession()
+        let recovery = Recovery(api: { api }, session: session, authenticator: FakeAuthenticator(.verified))
+        _ = await recovery.verify()
+        let operation = "b3Blbi1vcGVyYXRpb24tMQ"
+        host.answers["POST /api/pairing/local/open"] = .some(nil) // The answer lost
+        let lost = await recovery.change(open: true, operation: operation)
+        XCTAssertEqual(lost["outcome"] as? String, "unknown")
+        let sentBody = try XCTUnwrap(host.sent.last?.body)
+        XCTAssertTrue(sentBody.contains(operation)) // Sent under the page's ID
+
+        host.answers["GET /api/pairing/local/operations/\(operation)"] = (200, ["operation": operation, "kind": "open", "state": "pending", "window": NSNull(), "request": NSNull()])
+        let pending = try await recovery.operation(operation) as? JSONObject
+        XCTAssertEqual(pending?["state"] as? String, "pending")
+        host.answers["GET /api/pairing/local/operations/\(operation)"] = (404, ["error": ["code": "not_found", "message": "no", "details": NSNull()]])
+        let unknown = try await recovery.operation(operation)
+        XCTAssertTrue(unknown is NSNull) // The Host knows none: said so, never "nothing happened"
+        host.answers["GET /api/pairing/local/operations/\(operation)"] = .some(nil)
+        do {
+            _ = try await recovery.operation(operation)
+            XCTFail("unreadable")
+        } catch {}
     }
 }
 
@@ -257,6 +283,9 @@ final class BridgeTests: XCTestCase {
             ["op": "approve", "args": ["requestId": requestId, "comparisonCode": "714206", "credentialSha256": shown.credentialSha256, "scopes": ["owner"]]],
             ["op": "approve", "args": ["requestId": requestId, "comparisonCode": "71420", "credentialSha256": shown.credentialSha256, "scopes": ["manage"], "authenticated": true]],
             ["op": "service", "args": ["action": "restart"]],
+            ["op": "openLocal", "args": [:]], // An open names its operation
+            ["op": "closeLocal", "args": ["operation": "short"]],
+            ["op": "localOperation", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ/../x"]],
         ]
         for message in wrong {
             do {
@@ -539,7 +568,7 @@ final class AppBridgeTests: XCTestCase {
 
     func testTheAppWindowHasNothingOfTheHostWindows() async throws {
         let bridge = router()
-        for op in ["approve", "reject", "verify", "openLocal", "closeLocal", "pairing", "decision", "service", "held", "local.open", "secrets.names"] {
+        for op in ["approve", "reject", "verify", "openLocal", "closeLocal", "localOperation", "pairing", "decision", "service", "held", "local.open", "secrets.names"] {
             do {
                 _ = try await ask(bridge, op, ["requestId": requestId])
                 XCTFail(op)

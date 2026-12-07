@@ -15,6 +15,11 @@ import WebKit
 ///
 /// Neither window's pages can reach the other's handler: each is registered on its own window
 /// only, and checks the message came from its own scheme. Closing a window is only closing it.
+///
+/// Its delegate methods are written as the SDK declares them (Xcode 16: `@MainActor @Sendable`
+/// handlers): `decidePolicyFor` is optional, so a signature that only nearly matched would be
+/// left uncalled, and navigation not restricted.
+@MainActor
 final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
     struct Kind {
         let scheme: String
@@ -103,13 +108,13 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScri
 
     // Navigation: this window's scheme only
 
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == kind.scheme ? .allow : .cancel)
     }
 
     // The bridge
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         // Its own pages only: this window, its main frame, its scheme.
         guard message.webView === webView, message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == kind.scheme else {
             replyHandler(nil, "not this window's page")

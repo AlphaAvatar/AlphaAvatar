@@ -54,6 +54,9 @@ public struct ServiceState: Equatable, Sendable {
     public var owned: Bool
     public var local: String?
     public var problem: String?
+    /// Which Host runs, while one does: its ID, process and socket. Another Host in the same place
+    /// (the same release, socket and address) is another instance, and is found again as such.
+    public var instance: String? = nil
 
     public var json: JSONObject {
         ["state": state.rawValue, "owned": owned, "local": local ?? NSNull(), "problem": problem ?? NSNull()]
@@ -63,14 +66,35 @@ public struct ServiceState: Equatable, Sendable {
     public var forApp: JSONObject {
         ["state": state.rawValue, "owned": owned, "problem": problem ?? NSNull()]
     }
+
+    static let stopped = ServiceState(state: .stopped, owned: false, local: nil, problem: nil)
 }
 
+/// The management service and its one operation at a time. A start or a stop is the
+/// supervisor's own operation, never two at once: a start asked while one is under way joins it,
+/// anything else waits for it to end; a stop (or quitting) asked while a start waits for its Host
+/// ends that start first, its process with it. A refresh never overwrites what an operation is
+/// doing, and an operation ending clears only what it began itself.
 public actor ServiceSupervisor {
+    private enum Kind { case start, stop }
+
+    private struct Operation {
+        let id: Int
+        let kind: Kind
+        let task: Task<ServiceState, Never>
+    }
+
     private let commands: HostCommands
+    private let patience: TimeInterval
+    /// The Host process this application started, while it is its own.
     private var process: HostProcess?
     private var located: Located?
-    private var current = ServiceState(state: .stopped, owned: false, local: nil, problem: nil)
-    private let patience: TimeInterval
+    private var current = ServiceState.stopped
+    /// The start or stop under way.
+    private var operation: Operation?
+    private var operations = 0
+    /// A start under way was ended (a stop, quitting): it ends as stopped, not as failed.
+    private var abandoned = false
 
     public init(commands: HostCommands, patience: TimeInterval = 30) {
         self.commands = commands
@@ -87,31 +111,75 @@ public actor ServiceSupervisor {
         return UnixSocketTransport(socketPath: running.socket, version: located.client.version, protocolRevision: located.client.protocol)
     }
 
-    /// Read the Host running for this home now.
-    @discardableResult
-    public func refresh() async -> ServiceState {
-        guard let found = try? await commands.locate() else {
+    // Reading
+
+    /// The state `found` shows (nil: the CLI could not be run), as this supervisor keeps it.
+    private func apply(_ found: Located?) -> ServiceState {
+        guard let found else {
             current = ServiceState(state: .failed, owned: false, local: nil, problem: "The Host's command could not be run")
             return current
         }
         located = found
-        let owned = process?.isRunning == true
+        let own = process?.isRunning == true
         if let running = found.running {
             let same = running.version == nil || running.version == found.client.version
-            current = ServiceState(state: same ? .running : .other_version, owned: owned, local: running.local, problem: nil)
+            let instance = "\(running.hostId ?? "?")|\(running.pid)|\(running.socket)"
+            current = ServiceState(state: same ? .running : .other_version, owned: own, local: running.local, problem: nil, instance: instance)
         } else if let process, !process.isRunning {
             current = ServiceState(state: .failed, owned: false, local: nil, problem: process.output.isEmpty ? nil : process.output)
             self.process = nil
+        } else if own {
+            current = ServiceState(state: .starting, owned: true, local: nil, problem: nil)
         } else if current.state != .failed {
-            current = ServiceState(state: .stopped, owned: false, local: nil, problem: nil)
+            current = .stopped
         }
         return current
     }
 
-    /// Start it, unless one runs: owned by this application.
-    public func start() async -> ServiceState {
-        await refresh()
-        guard current.state == .stopped || current.state == .failed else { return current }
+    /// Read the Host running for this home now; while an operation is under way (or one began
+    /// while it was read), what that operation says stands.
+    @discardableResult
+    public func refresh() async -> ServiceState {
+        guard operation == nil else { return current }
+        let began = operations
+        let found = try? await commands.locate()
+        guard operation == nil, operations == began else { return current }
+        return apply(found)
+    }
+
+    // Operations
+
+    /// Run `kind` alone: one of the same kind under way is joined; another is waited for first.
+    private func exclusive(_ kind: Kind) async -> ServiceState {
+        while let running = operation {
+            if running.kind == kind { return await running.task.value }
+            _ = await running.task.value
+        }
+        operations += 1
+        let id = operations
+        let task = Task { await self.perform(kind, id) }
+        operation = Operation(id: id, kind: kind, task: task)
+        return await task.value
+    }
+
+    private func perform(_ kind: Kind, _ id: Int) async -> ServiceState {
+        let state = kind == .start ? await starting() : await stopping()
+        if operation?.id == id { operation = nil }
+        return state
+    }
+
+    /// A start under way is ended: its process too (its Host not up yet, its socket not to be
+    /// asked), and it ends as stopped.
+    private func abandonStart() {
+        guard operation?.kind == .start else { return }
+        abandoned = true
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    private func starting() async -> ServiceState {
+        abandoned = false
+        let found = apply(try? await commands.locate())
+        guard found.state == .stopped || found.state == .failed else { return found }
         let started: HostProcess
         do {
             started = try commands.start()
@@ -122,19 +190,20 @@ public actor ServiceSupervisor {
         process = started
         current = ServiceState(state: .starting, owned: true, local: nil, problem: nil)
         let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline {
-            if !started.isRunning { break }
-            if let found = try? await commands.locate(), found.running != nil {
-                located = found
-                current = ServiceState(state: .running, owned: true, local: found.running?.local, problem: nil)
-                return current
+        while Date() < deadline, started.isRunning, !abandoned {
+            if let found = try? await commands.locate(), found.running != nil, !abandoned, started.isRunning {
+                return apply(found)
             }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        if started.isRunning { started.terminate() } // Did not come up in time
+        if started.isRunning { started.terminate() } // Did not come up in time, or ended
         _ = await started.waitUntilExit()
-        process = nil
-        current = ServiceState(state: .failed, owned: false, local: nil, problem: started.output.isEmpty ? "The management service did not start" : started.output)
+        if process === started { process = nil }
+        if abandoned {
+            current = .stopped
+        } else {
+            current = ServiceState(state: .failed, owned: false, local: nil, problem: started.output.isEmpty ? "The management service did not start" : started.output)
+        }
         return current
     }
 
@@ -150,24 +219,37 @@ public actor ServiceSupervisor {
         _ = await process.waitUntilExit()
     }
 
-    /// Stop it: its own, or one running already (by `host stop`).
-    public func stop() async -> ServiceState {
+    private func stopping() async -> ServiceState {
         current.state = .stopping
-        if let process, process.isRunning {
-            await end(process)
-            self.process = nil
+        if let own = process {
+            if own.isRunning { await end(own) }
+            if process === own { process = nil }
         } else {
-            _ = try? await commands.stop()
+            _ = try? await commands.stop() // One running already: stopped as asked
         }
-        current = ServiceState(state: .stopped, owned: false, local: nil, problem: nil)
-        return await refresh()
+        current = .stopped
+        return apply(try? await commands.locate())
     }
 
-    /// Quitting the application: its own service stops; one it did not start keeps running.
+    /// Start it, unless one runs: owned by this application. Asked while a start is under way,
+    /// the same start.
+    public func start() async -> ServiceState {
+        await exclusive(.start)
+    }
+
+    /// Stop it: its own, or one running already (by `host stop`). A start under way ends first.
+    public func stop() async -> ServiceState {
+        abandonStart()
+        return await exclusive(.stop)
+    }
+
+    /// Quitting the application: a start under way ends; its own service stops; one it did not
+    /// start keeps running.
     public func quit() async {
+        abandonStart()
+        while let running = operation { _ = await running.task.value }
         guard let process, process.isRunning else { return }
-        await end(process)
-        self.process = nil
+        _ = await exclusive(.stop)
     }
 }
 

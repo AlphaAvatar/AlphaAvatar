@@ -20,14 +20,15 @@ public enum LinkError: Error, Equatable {
 }
 
 public struct LocalLink: Sendable {
-    /// The reads a managing App sends (stage 1.2): by method and path pattern.
+    /// The reads a managing App sends (stage 1.2): by method and path pattern (the path of a
+    /// checked target: `RequestTarget`).
     static let allowed: [(String, String)] = [
-        ("GET", "^/hello$"),
-        ("GET", "^/api/host/identity$"),
-        ("GET", "^/api/host/status$"),
-        ("GET", "^/api/avatar$"),
-        ("GET", "^/api/configs(/[A-Za-z0-9_.-]+)?$"),
-        ("GET", "^/api/operations(/[A-Za-z0-9_-]+)?$"),
+        ("GET", #"\A/hello\z"#),
+        ("GET", #"\A/api/host/identity\z"#),
+        ("GET", #"\A/api/host/status\z"#),
+        ("GET", #"\A/api/avatar\z"#),
+        ("GET", #"\A/api/configs(/[A-Za-z0-9_.-]+)?\z"#),
+        ("GET", #"\A/api/operations(/[A-Za-z0-9_-]+)?\z"#),
     ]
 
     let transport: @Sendable () async -> HostTransport?
@@ -36,18 +37,23 @@ public struct LocalLink: Sendable {
         self.transport = transport
     }
 
-    /// Whether the App's window may send this: its method and its path (no query considered,
-    /// none of `..`).
-    public static func permits(_ method: String, _ path: String) -> Bool {
-        let bare = String(path.split(separator: "?", maxSplits: 1).first ?? "")
-        guard !bare.contains(".."), !bare.contains("//") else { return false }
-        return allowed.contains { $0.0 == method && bare.range(of: $0.1, options: .regularExpression) != nil }
+    /// The target the App's window may send, checked as it will be written (`RequestTarget`):
+    /// its method and its path, a lawful query kept; none of `..` or `//` in its path.
+    public static func checked(_ method: String, _ target: String) -> RequestTarget? {
+        guard let checked = RequestTarget(target), !checked.path.contains(".."), !checked.path.contains("//") else { return nil }
+        let path = checked.path
+        return allowed.contains { $0.0 == method && path.range(of: $0.1, options: .regularExpression) != nil } ? checked : nil
     }
 
-    public func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
-        guard Self.permits(method, path) else { throw LinkError.refused("\(method) \(path)") }
+    /// Whether the App's window may send this.
+    public static func permits(_ method: String, _ target: String) -> Bool {
+        checked(method, target) != nil
+    }
+
+    public func send(_ method: String, _ target: String, body: Data?) async throws -> HTTPResponse {
+        guard let checked = Self.checked(method, target) else { throw LinkError.refused(method) }
         guard let transport = await transport() else { throw LinkError.unavailable }
-        return try await transport.send(method, path, body: body)
+        return try await transport.send(method, checked.text, body: body)
     }
 }
 

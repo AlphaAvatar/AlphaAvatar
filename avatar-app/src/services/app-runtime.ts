@@ -1,6 +1,6 @@
 import { platformCrypto, randomId, randomKey, sha256Hex } from "../platform/crypto";
 import { platformLocalHost } from "../platform/desktop";
-import { appActivity, pageOrigin } from "../platform/environment";
+import { appActivity, clientKind, pageOrigin } from "../platform/environment";
 import { platformTransport } from "../platform/http";
 import { deviceNetwork } from "../platform/network";
 import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
@@ -21,6 +21,7 @@ function platformResources(): AppPlatform {
     crypto: platformCrypto(),
     pageOrigin: pageOrigin(),
     localHost: platformLocalHost(),
+    client: clientKind(),
   };
 }
 

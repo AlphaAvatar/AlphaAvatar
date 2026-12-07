@@ -4,12 +4,12 @@
  */
 import type { ReactNode } from "react";
 
-import { Shell, type ShellProps } from "../../components/shell/shell";
+import { Shell, type ShellProps } from "../../../../components/shell/shell";
 
 type Footer = ShellProps["footer"];
 
 /** Getting started: its three steps are shown, not opened (pairing moves through them). */
-export function OnboardingShell({
+export function AddHostShell({
   step,
   onClose,
   footer,

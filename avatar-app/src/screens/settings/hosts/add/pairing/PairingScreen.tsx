@@ -11,16 +11,17 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../components/content/blocks";
-import type { ButtonProps } from "../../../components/controls/inputs";
-import { Dialog } from "../../../components/controls/dialog";
-import { avatarFact, IDENTITY_PROBLEMS } from "../../../components/host/facts";
-import { versionAdvice } from "../../../components/host/versions";
-import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../../protocol";
-import type { ConnectionState } from "../../../services/connection/connection-view";
-import type { CredentialStage, PairingKind } from "../../../services/hosts/host-registry";
-import type { PairingStep, PairingTarget } from "../../../services/pairing/pairing";
-import { OnboardingShell } from "../OnboardingShell";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../components/controls/inputs";
+import { Dialog } from "../../../../../components/controls/dialog";
+import { avatarFact, IDENTITY_PROBLEMS } from "../../../../../components/host/facts";
+import { versionAdvice } from "../../../../../components/host/versions";
+import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../../../../protocol";
+import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import type { CredentialStage, PairingKind } from "../../../../../services/hosts/host-registry";
+import type { PairingStep, PairingTarget } from "../../../../../services/pairing/pairing";
+import type { ClientProfile } from "../../../../../services/runtime";
+import { AddHostShell } from "../AddHostShell";
 import { PairingEntry } from "./components/PairingEntry";
 
 export interface PairingActions {
@@ -48,7 +49,7 @@ export interface PairingScreenProps {
   /** The Web keeps a credential for the session of the tab that paired (sessionStorage: a reload
    * keeps it; a new tab usually starts without it, a page that tab opens may be given a copy)
    * unless the user asks this browser to remember it. */
-  readonly web: boolean;
+  readonly client: ClientProfile;
   readonly deviceName: string;
   readonly now: () => number;
   /** The managed Host's connection: shown on the result only when it is the Host just saved. */
@@ -117,7 +118,7 @@ interface Page {
 
 interface Context {
   readonly actions: PairingActions;
-  readonly web: boolean;
+  readonly client: ClientProfile;
   readonly now: number;
   readonly connection: ConnectionState;
   readonly stageOf: (entryId: string) => CredentialStage | null;
@@ -129,7 +130,7 @@ interface Context {
 }
 
 function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context): Page {
-  const { actions, web, now, again, close } = context;
+  const { actions, client, now, again, close } = context;
   const back: ButtonProps = { label: "Back", onPress: again };
 
   switch (step.step) {
@@ -177,9 +178,12 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           stage: 0,
           eyebrow: "Connection",
           title: "This App cannot pair here",
-          lead: web
-            ? "This page cannot check a Host's identity: open the App over https:// (or on the Host's own computer). Nothing was sent."
-            : "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent.",
+          lead:
+            client.kind === "browser"
+              ? "This page cannot check a Host's identity: open the App over https:// (or on the Host's own computer). Nothing was sent."
+              : client.kind === "desktop"
+                ? "This build of AlphaAvatar has no Host transport. Nothing was sent."
+                : "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent.",
           actions: [back],
         };
       }
@@ -208,9 +212,11 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             caption: "Address not reachable",
             title: "Unknown cause",
             lines: [
-              web
+              client.kind === "browser"
                 ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content). There is no bypass."
-                : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
+                : client.kind === "desktop"
+                  ? "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in System Settings."
+                  : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
             ],
           },
         ],
@@ -235,9 +241,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             stage: 1,
             eyebrow: "Connection",
             title: "This connection is not secure",
-            lead: web
-              ? "No certificate this browser trusts, or plain HTTP to another machine: a credential would cross the network unprotected. Nothing was sent."
-              : "Over plain HTTP to another machine, a credential would cross the network readable. Nothing was sent.",
+            lead: client.seesKeys
+              ? "Over plain HTTP to another machine, a credential would cross the network readable. Nothing was sent."
+              : "No certificate this browser trusts, or plain HTTP to another machine: a credential would cross the network unprotected. Nothing was sent.",
             notes: [{ title: "What to do", text: "Use the https:// address the computer shows." }],
             actions: [back],
           }
@@ -518,7 +524,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         const review =
           address === null
             ? close
-            : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: "session" });
+            : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
         const pages = {
           rejected: {
             title: "Local authorization was declined",
@@ -688,10 +694,10 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           { caption: "Access granted", title: step.scopes.includes("manage") ? MANAGE : step.scopes.join(", ") },
           {
             caption: "Connection",
-            title: step.persistence === "session" ? "Kept for this tab's session" : web ? "Remembered in this browser" : "Saved on this device",
+            title: step.persistence === "session" ? "Kept for this tab's session" : client.kind === "browser" ? "Remembered in this browser" : client.kind === "desktop" ? "Saved on this Mac" : "Saved on this device",
             lines: [
               ...(step.persistence === "session" ? ["A reload keeps it; a new tab usually starts without it."] : []),
-              web ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash.",
+              client.kind === "browser" ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash.",
             ],
           },
           { ...avatar, lines: [...(avatar.lines ?? []), "Disconnecting never stops it."] },
@@ -706,7 +712,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 }
 
 export function PairingScreen(props: PairingScreenProps) {
-  const { step, actions, invitation, web, deviceName, now, queued } = props;
+  const { step, actions, invitation, client, deviceName, now, queued } = props;
   // The invitation link last acted on: a new one (another code, a new key) is acted on too.
   const handled = useRef<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -737,8 +743,9 @@ export function PairingScreen(props: PairingScreenProps) {
     // under way is sending or waiting.
     onTaken?.(invitation);
     const { url, routes, code, generation, identityKey, spki, expiresAt } = given.read;
-    void actions.begin({ kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
-  }, [actions, deviceName, given, invitation, onTaken, taken]);
+    // Kept for the tab's session where a secret can be (a browser), else saved (the Keychain).
+    void actions.begin({ kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
+  }, [actions, client.sessionSecrets, deviceName, given, invitation, onTaken, taken]);
 
   // The countdown while waiting.
   useEffect(() => {
@@ -752,7 +759,7 @@ export function PairingScreen(props: PairingScreenProps) {
   if (step.step === "idle") {
     const start = (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, name: string, remember: boolean) => {
       try {
-        void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember ? "remembered" : "session" });
+        void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember || !client.sessionSecrets ? "remembered" : "session" });
       } catch (error) {
         if (error instanceof HostAddressError) setProblem(error.message);
         else throw error;
@@ -761,7 +768,7 @@ export function PairingScreen(props: PairingScreenProps) {
     return (
       <PairingEntry
         key={problem ?? given?.problem ?? "entry"}
-        web={web}
+        client={client}
         deviceName={deviceName}
         start={start}
         problem={problem ?? given?.problem ?? null}
@@ -775,7 +782,7 @@ export function PairingScreen(props: PairingScreenProps) {
 
   const page = pageOf(step, {
     actions,
-    web,
+    client,
     now: now(),
     connection: props.connection,
     stageOf: props.stageOf,
@@ -789,7 +796,7 @@ export function PairingScreen(props: PairingScreenProps) {
   const facts = [...(page.facts ?? []), ...(detailsShown ? (page.details ?? []) : [])];
   const details: ButtonProps[] = page.details !== undefined ? [{ label: detailsShown ? "Hide details" : "Details", onPress: () => setDetailsOf(detailsShown ? null : step) }] : [];
   return (
-    <OnboardingShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
+    <AddHostShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
       <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
       {facts.length + notes.length > 0 ? (
         <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
@@ -825,6 +832,6 @@ export function PairingScreen(props: PairingScreenProps) {
           <FactCard fact={{ caption: "If the computer approved it first", title: "Withdrawing revokes this device again", lines: ["Until the Host answers, this device keeps what it needs to finish withdrawing."] }} />
         </Dialog>
       )}
-    </OnboardingShell>
+    </AddHostShell>
   );
 }

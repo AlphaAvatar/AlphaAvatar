@@ -37,7 +37,7 @@ public struct BridgeContext: Sendable {
 public final class BridgeRouter: @unchecked Sendable {
     static let operations: Set<String> = [
         "pairing", "decision", "held", "approve", "reject", "outcome", "cancelAuthentication", "settled", "close",
-        "host", "service", "openApp", "verify", "openLocal", "closeLocal",
+        "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation",
     ]
 
     let context: BridgeContext
@@ -63,6 +63,7 @@ public final class BridgeRouter: @unchecked Sendable {
 
     static func requestId(_ args: JSONObject) throws -> String { try string(args, "requestId", "[A-Za-z0-9_-]{16,64}") }
     static func sha(_ args: JSONObject) throws -> String { try string(args, "credentialSha256", "[0-9a-f]{64}") }
+    static func operation(_ args: JSONObject) throws -> String { try string(args, "operation", "[A-Za-z0-9_-]{22}") }
 
     static func shown(_ args: JSONObject) throws -> ShownRequest {
         let code = try string(args, "comparisonCode", "[0-9]{6}")
@@ -115,9 +116,11 @@ public final class BridgeRouter: @unchecked Sendable {
         case "verify":
             return await recovery.verify()
         case "openLocal":
-            return await recovery.change(open: true)
+            return await recovery.change(open: true, operation: try Self.operation(args))
         case "closeLocal":
-            return await recovery.change(open: false)
+            return await recovery.change(open: false, operation: try Self.operation(args))
+        case "localOperation":
+            return try await recovery.operation(try Self.operation(args))
         default:
             throw BridgeError.unsupported(op)
         }

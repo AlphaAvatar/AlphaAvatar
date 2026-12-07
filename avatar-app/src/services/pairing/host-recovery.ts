@@ -1,14 +1,21 @@
 /**
- * Devices & access in the Host's own application (Figma Onboarding O60–O68, O72): recovering
+ * Devices & access in the Host's own application (Figma Host Access O60–O68, O72, O73): recovering
  * access on this computer when every authorized client is lost. Whoever uses this computer is
  * verified by the operating system (the native side keeps that verification for a short while,
  * a page never asserts it); then the Host's own user opens the local window for one request,
  * for a limited time, which a browser on this computer asks in. Nothing here removes devices,
  * resets the Host's identity or its home: lost devices keep their access until removed (stage
  * 2), and revoking the last of them never opens a window by itself.
+ *
+ * Each open or close is an operation of an ID made here, and what became of it is read by that
+ * ID (`localOperation`): one reading of the window as it is now proves nothing of an operation
+ * whose answer was lost (it may still wait for the Host's decision lock), and a window gone says
+ * how it went (its request approved, its time up, closed). A Host restarted keeps no record of an
+ * operation: that is said as such, never as "closed" or "no client was approved".
  */
+import { randomKey } from "../../platform/crypto";
 import type { HostWindowBridge, LocalChange } from "../../platform/desktop";
-import type { LocalWindow, PairingRequest, PairingView } from "../../protocol";
+import type { LocalOperation, LocalWindow, PairingRequest } from "../../protocol";
 
 export type RecoveryStep =
   /** Not the Host's application: nothing can be verified or opened here. */
@@ -25,25 +32,46 @@ export type RecoveryStep =
   | { readonly step: "verified" }
   /** O63: the Host is opening the window. */
   | { readonly step: "opening" }
-  /** O64: open for one request until `window.expires_at`; `waiting`: one received. */
-  | { readonly step: "open"; readonly window: LocalWindow; readonly waiting: PairingRequest | null }
+  /** O64: open for one request until `window.expires_at`; `waiting`: one received. `operation`:
+   * the open's, by which what became of it is read. */
+  | { readonly step: "open"; readonly window: LocalWindow; readonly waiting: PairingRequest | null; readonly operation: string }
   | { readonly step: "closing" }
   /** O72: closed, as the Host confirmed; `waiting`: a request received still to decide. */
-  | { readonly step: "closed"; readonly waiting: PairingRequest | null }
-  /** O65: its time ended with no request taken. */
-  | { readonly step: "expired" }
-  /** O66: opening or closing had no reliable answer: read again, never done again blindly. */
-  | { readonly step: "unknown"; readonly doing: "open" | "close"; readonly unread: boolean }
-  /** The Host refused the change (as its code says). */
+  | { readonly step: "closed"; readonly waiting: PairingRequest | null; readonly operation: string }
+  /** O65: its time ended. Whether a request entered it before (and how that was decided) is read
+   * by `operation` again, never assumed: an approval may still be being recorded. */
+  | { readonly step: "expired"; readonly operation: string }
+  /** The window's one request was decided, or ended: as the Host's record of it says (approved,
+   * rejected, withdrawn, expired, invalidated). Never taken for the window's expiry. */
+  | { readonly step: "decided"; readonly request: PairingRequest }
+  /** O66: opening or closing had no reliable answer: read again by its operation, never done
+   * again. `pending`: the Host has it, still waiting for its decision lock (it will be done);
+   * `unread`: the last check could not reach the Host either. */
+  | { readonly step: "unknown"; readonly doing: "open" | "close"; readonly unread: boolean; readonly pending: boolean; readonly operation: string }
+  /** The Host keeps no record of the operation (it restarted since, or never received it):
+   * whether it was done, and whether a client was approved meanwhile, cannot be told. */
+  | { readonly step: "untold"; readonly doing: "open" | "close" }
+  /** The Host refused the change (as its code says), or it ended without being done
+   * (`not_done`). */
   | { readonly step: "refused"; readonly code: string };
 
-/** The local request waiting in the window, as the Host's own user reads it. */
-function waitingIn(view: PairingView): PairingRequest | null {
-  return view.requests.find((request) => request.kind === "local" && request.state === "pending") ?? null;
+/** What an operation's record says, as this page shows it: one reading of the window as it is
+ * now is never taken for what an operation did. */
+function outcomeOf(found: LocalOperation): RecoveryStep {
+  const { operation, kind, window, request } = found;
+  if (found.state === "pending") return { step: "unknown", doing: kind, unread: false, pending: true, operation };
+  if (found.state === "failed") return { step: "refused", code: "not_done" };
+  // The window's one request decided (or ended): that, whatever the window did since.
+  if (request !== null && request.state !== "pending") return { step: "decided", request };
+  if (kind === "open" && window !== null && window.ended === null) return { step: "open", window, waiting: request, operation };
+  if (window?.ended === "expired") return { step: "expired", operation };
+  return { step: "closed", waiting: request, operation };
 }
 
 export class HostRecovery {
   readonly #bridge: HostWindowBridge | null;
+  /** A new operation's ID: 16 random bytes, base64url (22 characters), as the Host takes one. */
+  readonly #newOperation: () => string;
   #step: RecoveryStep;
   /** Advanced by each page leaving: a result for an earlier one is dropped. */
   #page = 0;
@@ -51,8 +79,9 @@ export class HostRecovery {
   #running: Promise<void> | null = null;
   readonly #listeners = new Set<() => void>();
 
-  constructor(bridge: HostWindowBridge | null) {
+  constructor(bridge: HostWindowBridge | null, newOperation: () => string = () => randomKey(16)) {
     this.#bridge = bridge;
+    this.#newOperation = newOperation;
     this.#step = bridge === null ? { step: "unavailable" } : { step: "entry" };
   }
 
@@ -90,13 +119,21 @@ export class HostRecovery {
     return running;
   }
 
-  /** What a change ended as: the window the Host has now, else why not. */
-  #changed(show: (step: RecoveryStep) => boolean, doing: "open" | "close", changed: LocalChange, view: PairingView | null): void {
+  /** What a change answered: read by its operation, as the Host has it now; else (that read not
+   * answered) what the change itself said. */
+  async #changed(bridge: HostWindowBridge, show: (step: RecoveryStep) => boolean, doing: "open" | "close", operation: string, changed: LocalChange): Promise<void> {
     switch (changed.outcome) {
       case "done": {
-        const waiting = view === null ? null : waitingIn(view);
-        if (doing === "open" && changed.window !== null && changed.window.reopened) show({ step: "open", window: changed.window, waiting });
-        else show({ step: "closed", waiting });
+        let found: LocalOperation | null | undefined;
+        try {
+          found = await bridge.localOperation(operation);
+        } catch {
+          found = undefined;
+        }
+        if (found === null) show({ step: "untold", doing });
+        else if (found !== undefined) show(outcomeOf(found));
+        else if (doing === "open" && changed.window !== null && changed.window.reopened) show({ step: "open", window: changed.window, waiting: null, operation });
+        else show({ step: "closed", waiting: null, operation });
         return;
       }
       case "not_verified":
@@ -107,7 +144,7 @@ export class HostRecovery {
         show({ step: "refused", code: changed.code });
         return;
       case "unknown":
-        show({ step: "unknown", doing, unread: false });
+        show({ step: "unknown", doing, unread: false, pending: false, operation });
         return;
     }
   }
@@ -115,7 +152,7 @@ export class HostRecovery {
   async #verify(): Promise<void> {
     const bridge = this.#bridge;
     const step = this.#step.step;
-    if (bridge === null || !["entry", "canceled", "not_verified", "expired"].includes(step)) return;
+    if (bridge === null || !["entry", "canceled", "not_verified", "untold"].includes(step)) return;
     const show = this.#on();
     show({ step: "verifying" });
     let verified;
@@ -127,7 +164,7 @@ export class HostRecovery {
     show({ step: verified === "verified" ? "verified" : verified });
   }
 
-  /** O60, O65, O67, O68: verify the person at this computer. */
+  /** O60, O67, O68, O73: verify the person at this computer. */
   verify(): Promise<void> {
     return this.#alone(() => this.#verify());
   }
@@ -143,14 +180,15 @@ export class HostRecovery {
     if (bridge === null || (doing === "open" ? step !== "verified" : step !== "open")) return;
     const show = this.#on();
     show({ step: doing === "open" ? "opening" : "closing" });
+    // Its ID made here: whatever becomes of the answer, the Host is asked about this very one.
+    const operation = this.#newOperation();
     let changed: LocalChange;
     try {
-      changed = doing === "open" ? await bridge.openLocal() : await bridge.closeLocal();
+      changed = doing === "open" ? await bridge.openLocal(operation) : await bridge.closeLocal(operation);
     } catch {
       changed = { outcome: "unknown" };
     }
-    const view = changed.outcome === "done" ? await bridge.pairing().catch(() => null) : null;
-    this.#changed(show, doing, changed, view);
+    await this.#changed(bridge, show, doing, operation, changed);
   }
 
   /** O62 → O63: open the local window for one browser request on this computer. */
@@ -166,33 +204,21 @@ export class HostRecovery {
   async #check(): Promise<void> {
     const bridge = this.#bridge;
     const step = this.#step;
-    if (bridge === null || !["open", "unknown", "closed"].includes(step.step)) return;
+    if (bridge === null || (step.step !== "open" && step.step !== "unknown" && step.step !== "closed" && step.step !== "expired")) return;
     const show = this.#on();
-    let view;
+    let found: LocalOperation | null;
     try {
-      view = await bridge.pairing();
+      found = await bridge.localOperation(step.operation);
     } catch {
       if (step.step === "unknown") show({ ...step, unread: true });
       return;
     }
-    const window = view.local_window;
-    const waiting = waitingIn(view);
-    if (window !== null && window.reopened && waiting === null) {
-      // Open, as the Host has it (a close not known did not happen).
-      show({ step: "open", window, waiting: null });
-    } else if (waiting !== null) {
-      // A request came in: it waits for a decision whatever the window does now.
-      show(step.step === "open" && window !== null ? { step: "open", window, waiting } : { step: "closed", waiting });
-    } else if (step.step === "open") {
-      // Gone with no request taken: its time ended (closing is this page's own, said apart).
-      show({ step: "expired" });
-    } else {
-      // Not open now, as the Host has it: the change asked for did not leave one open.
-      show({ step: "closed", waiting: null });
-    }
+    if (found === null) show({ step: "untold", doing: step.step === "unknown" ? step.doing : step.step === "open" ? "open" : "close" });
+    else show(outcomeOf(found));
   }
 
-  /** O64, O66, O72: read the window and its request as the Host has them now. */
+  /** O64, O65, O66, O72: read what became of the operation, and of its window and request, as the
+   * Host has them now. */
   check(): Promise<void> {
     return this.#alone(() => this.#check());
   }

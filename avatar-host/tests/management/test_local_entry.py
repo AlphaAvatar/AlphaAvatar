@@ -388,14 +388,28 @@ async def test_the_host_application_reports_its_window_and_closes_a_reopened_one
         assert status == 200 and state["host_window"] == "closed"
         status, _, text = await send(service.local + "/api/pairing/local")
         assert status == 200 and '"host_window":"closed"' in text.replace(" ", "")
-        # The first authorization's window: closing leaves it.
-        status, closed = await owner(service, "POST", "/api/pairing/local/close")
+        # The first authorization's window: closing leaves it; the close is found by its ID.
+        closing = {"operation": "Y2xvc2Utb3BlcmF0aW9uLQ"}
+        status, closed = await owner(service, "POST", "/api/pairing/local/close", closing)
         assert status == 200 and closed["window"]["reopened"] is False
+        status, found = await owner(
+            service, "GET", "/api/pairing/local/operations/Y2xvc2Utb3BlcmF0aW9uLQ"
+        )
+        assert status == 200 and (found["kind"], found["state"]) == ("close", "done")
+        # An open or close names its operation; one the Host does not know is not found.
+        status, refused = await owner(service, "POST", "/api/pairing/local/close", {})
+        assert status in (400, 422) and refused["error"]["code"] == "invalid_request"
+        status, unknown = await owner(
+            service, "GET", "/api/pairing/local/operations/b3Blbi1vcGVyYXRpb24tMQ"
+        )
+        assert status == 404 and unknown["error"]["code"] == "not_found"
 
-        # Neither from the local entry: anyone on this computer reaches it.
+        # None from the local entry: anyone on this computer reaches it.
         for method, path, body in (
             ("PUT", "/api/pairing/local/window", {"shown": True}),
-            ("POST", "/api/pairing/local/close", {}),
+            ("POST", "/api/pairing/local/close", closing),
+            ("POST", "/api/pairing/local/open", closing),
+            ("GET", "/api/pairing/local/operations/Y2xvc2Utb3BlcmF0aW9uLQ", None),
         ):
             status, _, _ = await send(
                 service.local + path, method, json=body, headers=page_headers(service)

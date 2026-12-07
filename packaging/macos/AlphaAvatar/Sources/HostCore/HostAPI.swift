@@ -65,9 +65,21 @@ public struct HostAPI: Sendable {
         try await call("POST", "/api/pairing/requests/\(id)/reject", [:])
     }
 
-    public func openLocal() async throws -> JSONObject { try await call("POST", "/api/pairing/local/open", [:]) }
+    /// Open (or close) the local window, as operation `operation` (an ID made for it, by which
+    /// what became of it is read: `localOperation`).
+    public func openLocal(operation: String) async throws -> JSONObject {
+        try await call("POST", "/api/pairing/local/open", ["operation": operation])
+    }
 
-    public func closeLocal() async throws -> JSONObject { try await call("POST", "/api/pairing/local/close", [:]) }
+    public func closeLocal(operation: String) async throws -> JSONObject {
+        try await call("POST", "/api/pairing/local/close", ["operation": operation])
+    }
+
+    /// What became of an open or a close (`LocalOperation`); a refusal `not_found` when the Host
+    /// knows none (it restarted since, or never had it).
+    public func localOperation(_ operation: String) async throws -> JSONObject {
+        try await call("GET", "/api/pairing/local/operations/\(operation)")
+    }
 
     public func windowShown(_ shown: Bool) async throws {
         _ = try await call("PUT", "/api/pairing/local/window", ["shown": shown])

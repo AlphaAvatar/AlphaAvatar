@@ -14,10 +14,12 @@
 import { z } from "zod";
 
 import {
+  localOperationSchema,
   localWindowSchema,
   pairingDecisionSchema,
   pairingRequestSchema,
   pairingViewSchema,
+  type LocalOperation,
   type LocalWindow,
   type PairingDecision,
   type PairingRequest,
@@ -119,13 +121,21 @@ export interface HostWindowBridge {
 
   /** Verify the person at this computer (Devices & access). */
   verify(): Promise<Verification>;
-  /** Open the local window for one request (verified only). */
-  openLocal(): Promise<LocalChange>;
-  /** Close a window opened for one request before its time (verified only). */
-  closeLocal(): Promise<LocalChange>;
-  /** Told when something the pages show changed on the native side (its service, a request
-   * arriving, a decision's phase): they read again. */
+  /** Open the local window for one request (verified only), as operation `operation` (an ID
+   * the page made: what became of it is read by it, `localOperation`). */
+  openLocal(operation: string): Promise<LocalChange>;
+  /** Close a window opened for one request before its time (verified only), as `operation`. */
+  closeLocal(operation: string): Promise<LocalChange>;
+  /** What became of an open or a close, by its operation: null when the Host keeps no record of
+   * it (it restarted since, or never received it), which says nothing of whether it was done. */
+  localOperation(operation: string): Promise<LocalOperation | null>;
+  /** Told when something the pages show changed on the native side (its service, a decision's
+   * phase): they read again. */
   subscribe(listener: () => void): () => void;
+  /** Told, while a first device's request waits, which one: the application says so each time
+   * it reads the Host, so that a window kept while hidden (its page with it) shows a request that
+   * arrived since. */
+  waiting(listener: (requestId: string) => void): () => void;
 }
 
 const outcomeSchema = z.discriminatedUnion("outcome", [
@@ -169,7 +179,8 @@ export const HOST_APP_SCHEME = "alphaavatar-host:";
 /** The name of the native message handler, as the application registers it. */
 const HANDLER = "alphaavatarHost";
 /** The event the native side dispatches on the page's window: `{ type: "phase", requestId,
- * phase }` as a decision moves on, `{ type: "changed" }` for anything else to read again. */
+ * phase }` as a decision moves on, `{ type: "request", requestId }` while a request waits,
+ * `{ type: "changed" }` for anything else to read again. */
 const EVENT = "alphaavatar-host";
 
 /** WKWebView's handler with a reply: `postMessage` answers with what the native side returns. */
@@ -187,6 +198,7 @@ function handlerOf(): ReplyingHandler | null {
 const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("phase"), requestId: z.string(), phase: z.enum(["authenticating", "recording", "unknown"]) }),
   z.strictObject({ type: z.literal("changed") }),
+  z.strictObject({ type: z.literal("request"), requestId: z.string() }),
 ]);
 
 /** A bridge over the native handler, its events dispatched on `events` (the page's window): each
@@ -232,9 +244,11 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
       await ask("openApp", nothing);
     },
     verify: () => ask("verify", verificationSchema),
-    openLocal: () => ask("openLocal", localChangeSchema),
-    closeLocal: () => ask("closeLocal", localChangeSchema),
+    openLocal: (operation) => ask("openLocal", localChangeSchema, { operation }),
+    closeLocal: (operation) => ask("closeLocal", localChangeSchema, { operation }),
+    localOperation: (operation) => ask("localOperation", localOperationSchema.nullable(), { operation }),
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),
+    waiting: (listener) => on((event) => event.type === "request" && listener(event.requestId)),
   };
 }
 

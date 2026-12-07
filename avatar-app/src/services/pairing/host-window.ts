@@ -2,7 +2,7 @@
  * The Host's local authorization window (Figma Onboarding O30–O40, O50, O51), as a service its
  * pages show: the first device's request waiting on this computer, decided by whoever uses it.
  * The window runs inside the Host's own application, which gives it the bridge
- * (`platform/host-window`): its native side authenticates the operator and records the decision
+ * (`platform/desktop/host-window`): its native side authenticates the operator and records the decision
  * through the Host's local socket, naming the request as shown. Here, each outcome stays apart:
  * authentication cancelled or failed decides nothing (back to the review, or said so); a result
  * not known is read again from the Host (`pairing.decision`), never decided again; and a page
@@ -75,6 +75,7 @@ export class HostWindow {
   readonly #listeners = new Set<() => void>();
   /** Its page's subscription to the native side's changes, ended with the page. */
   #unsubscribe: (() => void) | null = null;
+  #unwaiting: (() => void) | null = null;
 
   constructor(bridge: HostWindowBridge | null) {
     this.#bridge = bridge;
@@ -163,15 +164,26 @@ export class HostWindow {
     else show(found === null ? { step: "none" } : { step: "review", request: found, canceled: false, changed: false });
   }
 
+  /** A request the application says waits, while this window shows another, or none: read
+   * again, unless something is under way here (a reading, a decision), or a result not known is
+   * shown, which is read first (`#load` takes the decision held before any request). */
+  readonly #waiting = (requestId: string): void => {
+    const step = this.#step;
+    if ("request" in step && step.request.id === requestId) return;
+    if (["none", "unreadable", "review", "approved", "rejected", "not_verified", "refused", "ended", "untold"].includes(step.step)) void this.load();
+  };
+
   /** Read what this window has to show: a decision the native side holds, else the request
    * waiting to be decided. Read again when the native side says something changed while none
-   * waits. */
+   * waits, or that another request waits than the one shown: the window's page is kept while
+   * it is hidden, so it follows the request by its ID, not by being loaded again. */
   load(): Promise<void> {
     if (this.#bridge !== null && this.#unsubscribe === null) {
       this.#unsubscribe = this.#bridge.subscribe(() => {
         const { step } = this.#step;
         if (step === "none" || step === "unreadable") void this.load();
       });
+      this.#unwaiting = this.#bridge.waiting(this.#waiting);
     }
     return this.#alone("read", () => this.#load());
   }
@@ -319,6 +331,8 @@ export class HostWindow {
     this.#page += 1;
     this.#unsubscribe?.();
     this.#unsubscribe = null;
+    this.#unwaiting?.();
+    this.#unwaiting = null;
     this.#reread = false;
     this.#running = null; // The next page's operations do not wait for this one's
     this.#step = this.#bridge === null ? { step: "unavailable" } : { step: "reading" };

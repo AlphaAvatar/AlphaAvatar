@@ -5,8 +5,8 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
-import { HostHomeScreen } from "../../src/screens/onboarding/pairing/host-window/home/HostHomeScreen";
-import { HostRecoveryScreen } from "../../src/screens/onboarding/pairing/host-window/recovery/HostRecoveryScreen";
+import { HostHomeScreen } from "../../src/screens/settings/hosts/host/access/home/HostHomeScreen";
+import { HostRecoveryScreen } from "../../src/screens/settings/hosts/host/access/recovery/HostRecoveryScreen";
 import type { HostHomeStep } from "../../src/services/pairing/host-home";
 import type { RecoveryStep } from "../../src/services/pairing/host-recovery";
 import { HOST_INFO } from "../support/host-bridge";
@@ -67,7 +67,8 @@ describe("the Host application's own page", () => {
 describe("Devices & access", () => {
   it("O60: owner verification first; in a browser, nothing", async () => {
     const actions = await recovery({ step: "entry" });
-    expect(screen.getByText("Recover access on Studio Mac")).toBeTruthy();
+    expect(screen.getByText("Recover access for other devices")).toBeTruthy();
+    expect(screen.getByText("Use this computer if you lost access on your other devices. Your desktop App is already connected.")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Verify it's you"));
     expect(actions.verify).toHaveBeenCalled();
   });
@@ -82,15 +83,15 @@ describe("Devices & access", () => {
     const actions = await recovery({ step: "verified" });
     expect(screen.queryByLabelText("Invite a phone")).toBeNull();
     expect(screen.queryByLabelText("Review lost devices")).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Allow a browser request"));
+    await fireEvent.press(screen.getByLabelText("Browser access (advanced)"));
     expect(actions.allowBrowser).toHaveBeenCalled();
   });
 
   it("O64: open for one request, its time left, closable; O72: a request received still to decide", async () => {
-    const window = { generation: "g", opened_at: "2026-12-07T00:00:00Z", expires_at: "2099-01-01T00:00:00Z", reopened: true };
-    const actions = await recovery({ step: "open", window, waiting: null });
+    const window = { generation: "g", opened_at: "2026-12-07T00:00:00Z", expires_at: "2099-01-01T00:00:00Z", reopened: true, ended: null };
+    const actions = await recovery({ step: "open", window, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ" });
     expect(screen.getByText(/One request · \d+:\d\d remaining/)).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Close approval window"));
+    await fireEvent.press(screen.getByLabelText("Close request window"));
     expect(actions.closeWindow).toHaveBeenCalled();
   });
 
@@ -99,11 +100,37 @@ describe("Devices & access", () => {
     expect(screen.getByText("Could not verify it's you")).toBeTruthy();
   });
 
-  it("O66: a change not known is checked, never done again", async () => {
-    const actions = await recovery({ step: "unknown", doing: "open", unread: false });
+  it("O66: a change not known is checked, never done again; one the Host still makes is said so", async () => {
+    const actions = await recovery({ step: "unknown", doing: "open", unread: false, pending: false, operation: "b3Blbi1vcGVyYXRpb24tMQ" });
     expect(screen.getByText("Still checking the result")).toBeTruthy();
-    expect(screen.queryByLabelText("Allow a browser request")).toBeNull();
+    expect(screen.queryByLabelText("Browser access (advanced)")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Continue checking"));
+    expect(actions.check).toHaveBeenCalled();
+    await recovery({ step: "unknown", doing: "open", unread: false, pending: true, operation: "b3Blbi1vcGVyYXRpb24tMQ" });
+    expect(screen.getByText(/has your change and is still making it/)).toBeTruthy();
+  });
+
+  it("a request taken by the window: approved said so, never that the window expired with nobody authorized", async () => {
+    const request = { id: "Zm9yLXRoZS10ZXN0LTAwMQ", kind: "local" as const, generation: "g", device_name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", comparison_code: "714206", credential_sha256: "a".repeat(64), scopes: ["manage" as const, "pair" as const], state: "approved" as const, created_at: "2026-12-07T00:01:00Z", expires_at: "2026-12-07T00:10:00Z", decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
+    await recovery({ step: "decided", request });
+    expect(screen.getByText("A request was approved")).toBeTruthy();
+    expect(screen.queryByText(/No client was authorized/)).toBeNull();
+    expect(screen.queryByText("The waiting time ended")).toBeNull();
+  });
+
+  it("an operation the Host keeps no record of: neither closed nor expired is said, nor that nobody was approved", async () => {
+    await recovery({ step: "untold", doing: "open" });
+    expect(screen.getByText("Earlier result unavailable")).toBeTruthy();
+    expect(screen.queryByText(/No client was authorized/)).toBeNull();
+    expect(screen.queryByText("Browser request window closed")).toBeNull();
+  });
+
+  it("O65: its time ended says only that no more requests enter; what entered it is checked, never assumed", async () => {
+    const actions = await recovery({ step: "expired", operation: "b3Blbi1vcGVyYXRpb24tMQ" });
+    expect(screen.getByText("The waiting time ended")).toBeTruthy();
+    expect(screen.getByText("No more requests can enter this window")).toBeTruthy();
+    expect(screen.queryByText(/No client was authorized/)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Check request result"));
     expect(actions.check).toHaveBeenCalled();
   });
 });

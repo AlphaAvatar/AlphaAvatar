@@ -1,5 +1,5 @@
 /**
- * The page's side of the Host application's bridge (`platform/host-window`): which pages get it,
+ * The page's side of the Host application's bridge (`platform/desktop/host-window`): which pages get it,
  * what they send, and that what the native side answers or dispatches is read as its schema
  * says. The native side is a stand-in handler: neither WKWebView nor the application is here.
  */
@@ -76,5 +76,34 @@ describe("the Host application's bridge, as a page sees it", () => {
     stop();
     events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "changed" } }));
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells which request waits, as the native side dispatches it; an event not as its schema says is dropped", () => {
+    const events = new EventTarget();
+    const bridge = bridgeOver(handler(() => ({})), events);
+    const told = jest.fn();
+    const off = bridge.waiting(told);
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "request", requestId: "r2" } }));
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "request" } }));
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "changed" } }));
+    expect(told.mock.calls).toEqual([["r2"]]);
+    off();
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "request", requestId: "r3" } }));
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens and closes the local window under the page's operation ID, and reads that operation; none known is null", async () => {
+    const native = handler((message) => (message.op === "localOperation" ? null : { outcome: "unknown" }));
+    const bridge = bridgeOver(native, new EventTarget());
+    await expect(bridge.openLocal("b3Blbi1vcGVyYXRpb24tMQ")).resolves.toEqual({ outcome: "unknown" });
+    await expect(bridge.closeLocal("Y2xvc2Utb3BlcmF0aW9uLQ")).resolves.toEqual({ outcome: "unknown" });
+    await expect(bridge.localOperation("b3Blbi1vcGVyYXRpb24tMQ")).resolves.toBeNull();
+    expect(native.postMessage.mock.calls.map(([message]) => message)).toEqual([
+      { op: "openLocal", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ" } },
+      { op: "closeLocal", args: { operation: "Y2xvc2Utb3BlcmF0aW9uLQ" } },
+      { op: "localOperation", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ" } },
+    ]);
+    const lying = bridgeOver(handler(() => ({ operation: "x", kind: "open", state: "done" })), new EventTarget()); // No window, no request
+    await expect(lying.localOperation("x")).rejects.toThrow();
   });
 });

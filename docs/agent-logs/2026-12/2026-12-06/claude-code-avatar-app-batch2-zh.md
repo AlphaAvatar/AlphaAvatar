@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69 是它的 review 修复与页面归属。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -1477,3 +1477,106 @@
 - 中文版：把"撤回与恢复"移到"本机首台设备"之前，与英文顺序一致。
 
 **核对：** 逐词比较前后正文，除新标题外，只有分节所需的衔接措辞变化（"如下"→"各自检查它的 Host"、"下面的第 1、2 步"→"上面的"、"这个窗口"→"App 窗口"等）。
+
+## 69. 阶段 1.2 review 修复与页面归属（2026-12-08）
+
+### 69.0 起点与范围
+
+- **review 对象：** `6690486b`（相对 `b3ca27e5`）。核对时本地与远端一致，工作区干净，之后没有新提交。
+- **该提交的 CI：** Quality、Linux package、Docs site 成功。macOS package（运行 `47853519728`）因两处编译错误失败，即下面第 1 项。
+- **本轮内容：** review 的 9 项修复；页面按功能归属（取消 `screens/onboarding/`）；两份 App README 按新顺序重写；收尾对照最新 Figma。
+- **约束：** 没有部署，没有改开发机的网络入口，没有使用真实凭据，没有暂存、提交或推送。
+
+### 69.1 九项修复
+
+| 项 | 修复 | 回归（旧代码上失败） |
+| --- | --- | --- |
+| 1 macOS 编译 | `AppDelegate.swift` 的连写比较改为显式判断。共享的 `PinningTransport.swift` 不再修改 `let` 结果，改用 `.answer(...)` 构造。iOS 与 macOS 仍是同一份实现（`Shared/` 是符号链接），文件头写明共享类型的约定：只读，只用 `.answer`／`.failed` 构造，不修改。替身类型检查另外发现 WebKit 代理签名与 Xcode 16 SDK 不符，已按 Apple 文档改为 `@escaping @MainActor @Sendable`。入口改为 `@main` 的 `Application.swift`，`main()` 标注 `@MainActor`。 | Linux 上的 macOS 应用层替身类型检查：0 错误、10 警告（`Sendable` 闭包捕获 weak self）。iOS 模块替身类型检查：0 错误。真实编译要等 macOS CI。 |
+| 2 本机链接请求目标 | `HostCore/LocalHTTP.swift` 新增 `RequestTarget`：origin-form 正则用 `\A…\z`；长度不超过 4096；拒绝控制字符和换行；保留合法查询。`LocalLink.checked` 另外拒绝路径中的 `..` 和 `//`。`permits` 与 `send` 使用同一个规范文本。`exchange()` 在连接之前就抛出 `malformed`。 | `RequestTargetTests` 3 项：写入 socket 之前拒绝；合法查询原样发送。 |
+| 3 复用的窗口 | 有请求等待时，原生侧每次巡检（2 秒）发送 `{type:"request", requestId}`，每个请求只把窗口带到前台一次（`HostWatch.bringUp`）。App 的 `HostWindow.#waiting` 在页面处于已定状态且请求 ID 不同时重新读取。结果未知的决定先核对，不被新请求覆盖。 | `unit/host-window`：A → 拒绝 → 关闭 → B 到达时显示 B；未知结果优先。另有 `HostWatchTests` 和 `host-bridge` 的请求事件测试。 |
+| 4 服务监督 | `ServiceSupervisor` 同一时间只做一个操作：重复的启动并入正在进行的启动；停止或退出先结束进行中的启动，连同它的进程，结果为 stopped；操作进行中，或读取期间开始了新操作，`refresh` 不覆盖状态；操作结束只清理自己创建的资源；退出只停止自己启动的实例。 | `ServiceOwnershipTests` 8 项：就绪延迟时重复启动、启动对停止、启动对退出、退出时外部 Host 不受影响、停止过程中刷新。 |
+| 5 恢复结论 | **Host 侧：** 每次打开、关闭本机窗口，都带调用方生成的操作 ID（22 个 base64url 字符），产生 `LocalOperation` 记录（pending／done／failed），最多保留 64 条。新增 `GET /api/pairing/local/operations/{operation}`。open 与 close 按这个 ID 幂等，重启后不保留。`LocalWindow.ended` 区分 expired、closed、taken。**App 侧：** `outcomeOf` 按操作记录下结论：pending 显示"结果未知"；已决定的请求优先于窗口状态；Host 没有记录时显示 untold，不说已关闭、已过期或无人获准。契约已重新导出（协议 `7f8096270b2f1208`），并同步了 `generated.ts`、原生桥接的 `localOperation` 和 Swift 的 `Recovery.operation`。契约应答已按真实 Host 重新录制。 | `test_local_operations` 6 项，旧代码上全部失败；`unit/host-recovery`；`RealHostTests`（重启后 `not_found`）。 |
+| 6 桌面不是浏览器 | `ClientProfile` 按真实能力得出，不再看 `Platform.OS === "web"`：`kind` 来自 `clientKind()`（`platform/environment/client.ts`）；`sessionSecrets` 看安全存储是否支持会话级保存；`seesKeys` 来自传输层；`deviceName` 为 "AlphaAvatar on <电脑名>"。保存方式、设备名和连接说明都改用它。 | `desktop-first-use` 的客户端测试，`pairing-screen`，`host-pages` 的桌面用例。 |
+| 7 本机 Host 连接详情 | 本机分支显示"这台电脑的 Host，以本机用户身份管理，无需配对"，去掉路线、添加路线和 "Not paired"。忘记对话框写明实际效果：AlphaAvatar 下次找到它时会重新连接并保存，Host 上没有任何变化。由早先配对转来的记录单独说明：本机保留的凭据会被删除，Host 上那台设备在撤销之前仍然列出。 | `host-pages` 本机用例；变异"本机显示为已配对""本机提供路线"都被发现。 |
+| 8 实例更换 | `ServiceState.instance` 记录 `hostId|pid|socket`。服务一直运行而实例变了，`HostWatch.tick` 返回 `findAgain`，App 收到 `local` 事件后重新发现。身份不同时进入 "changed"，不自动信任，也不改动用户选中的远程 Host。 | `HostWatchTests`，`unit/local-host`（按应用的通知重新发现）。 |
+| 9 notarize.sh | 目录先转成绝对路径（`cd && pwd -P`）。新归档写到 `.<name>.new`；装订（staple）后，对重新解出的副本做 validate 和 codesign 校验；校验和写到 `.SHA256SUMS.new`；两者都通过才 `mv` 替换。失败时保留原件，由 trap 清理临时文件。 | `test_macos_notarize` 4 项，用替身命令；旧脚本上 2 项失败。 |
+
+### 69.2 页面归属
+
+| 功能 | 目录 | 页面 |
+| --- | --- | --- |
+| 在本 App 添加、连接 Host：请求、等待、确认、保存与恢复；安装帮助；桌面应用自动连接本机 Host 的状态 | `screens/settings/hosts/add/` | `AddHostShell`、`welcome/`、`install/`、`pairing/`（含 `components/PairingEntry`）、`this-computer/`（新） |
+| 某台 Host 的邀请、审批、设备访问与授权恢复 | `screens/settings/hosts/host/access/` | `request/`、`home/`、`recovery/` |
+| 已保存 Host 的连接状态与详情 | `screens/settings/hosts/host/connection/` | 不变 |
+
+- **URL 不变：** `/welcome`、`/install`、`/pair`、`/host-window`、`/host-window/request`、`/host-window/recovery`、`/settings/host/[id]/…`。
+- **流程不变：** 手机首次使用、扫码、邀请链接和"添加 Host"仍走同一条流程。关闭、返回、前进、来源页、邀请去重和离开页面后的配对恢复都保留。导航状态机没有改写。
+- **首次连接失败：** `welcome` 路由在平台支持本机 Host 时显示 `ThisComputerScreen`。首次连接失败时不需要已保存的 Host 也能看到。
+- **权限不变：** 所有者认证和决定仍只经授权的原生窗口及其桥接（`alphaavatar-host:`）。主 App 窗口没有所有者桥接；目录调整不改变哪个页面拿到桥接。
+- **组件位置：** 只供页面使用的组件放在功能目录内，共享组件仍在 `components/`。
+- **旧路径引用：** 代码注释和测试头部已更新（`Decisions.swift`、`services/pairing/host-window.ts` 等）。日志是历史记录，不改写。
+
+### 69.3 README 与文档
+
+- **`avatar-app/README.md`、`README-zh.md`：** "连接 Host"一节依次为桌面应用与本机 Host、添加 Host、Host 的设备与访问、Web 开发者／Demo 路径、开发说明（协议恢复、桥接、系统认证、权限隔离）。
+  - 窗口隔离按实际写：用户在 AlphaAvatar 的 Devices & access 界面里操作，原生侧验证并执行。
+  - "配对细节"更正：没有请求记录、也没有设备记录，并不能证明从未批准。
+  - 已实现、未验收、后续阶段分开写。
+  - 源码路径已更新。
+- **`docs/cli/host.md`、`host-zh.md`：** 新增操作记录说明和 API 一行；更正审批与重启相关的表述。
+
+### 69.4 对照 Figma 后修正的代码（本轮）
+
+- **O74–O79：** `ThisComputerScreen` 的标题、说明、事实卡和按钮按设计改写：连接中、已连接、服务已停止、启动失败、需要更新、无法读取状态。新增映射：读取本机 Host 时遇到版本不符（`version_mismatch`），显示 O78，不保存任何记录。回归测试在旧代码上失败。
+- **O60–O68、O72、O73：** 恢复页文案按设计改写，例如 "Recover access for other devices"、"Browser access (advanced)"、"Close request window"、"Earlier result unavailable"。
+  - **O65：** 旧文案写"没有客户端获得授权"。Host 在存储审批（`admit` 等待中）时窗口可能先到期，这句话就不成立。现改为设计文案，并提供 "Check request result"，按同一个操作 ID 再读一次。回归：到期之后，审批记录到达时显示"已批准"。
+  - **O73：** 页面上的"重新验证"原先不起作用（验证允许的状态里没有 untold），已修正，并加回归。
+- **C04：** Hosts 列表中本机 Host 标为 "This computer"。
+
+### 69.5 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check` | 通过 |
+| Python 全量（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`） | 1601 项通过。之后的格式化只改了排版，管理与打包测试重跑 322 项通过。 |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过 |
+| App 测试 | 39 个文件，712 项通过 |
+| App 集成（真实 Host） | 44 项通过 |
+| 浏览器回归（`local_e2e`、`two_hosts_e2e`） | 23/23、14/14。测试脚本里所有者打开窗口的调用补上了操作 ID。 |
+| Swift（Linux，含真实 Host） | 47 项通过 |
+| macOS 应用层替身类型检查；iOS 模块替身类型检查 | 0 错误；0 错误 |
+| 变异 | 本轮新回归全部能发现。首轮 24 个变异中有 3 个服务监督的变异未被发现：其中 2 个与原行为等价（并入启动与先等待再定位结果相同；`abandonStart` 里的 terminate 与启动循环中的 `!abandoned` 重复），已换成有区分度的变异；1 个是测试缺口（停止过程中刷新），已补测试。另有恢复 2 个、版本映射 1 个。 |
+| 文档检查、文档站构建 | 见 §69.8 |
+
+**复核项：** 导航、邀请去重、配对恢复、离开页面的取消范围、两个窗口的隔离，由 `navigation`、`pairing-page`、`desktop-first-use`、`desktop-bridge`、`host-bridge`、`AppBridgeTests` 覆盖，全部通过。
+
+### 69.6 Figma 对照（只读；没有改动设计文件，没有接管桌面或浏览器）
+
+- **页面结构：** 设计新增 "Settings — Hosts — Add Host"（`4754:3413`）和 "Settings — Host — Access"（`4754:3414`）两页，原 Onboarding 页已没有分区。
+- **四种尺寸：** O60–O79 的源在 Components 页，1920／1440／1024／390 四种尺寸齐全。文字一致，只有 O69、O70 在平板和手机上页头更短。
+- **代码缺陷：** 见 §69.4，已修正。
+- **设计缺陷（交设计 agent）：**
+  1. **O71 `4761:15919`：** "A new request arrived" 允许在前一个决定结果未知时审查新请求。review 第 3 项要求先核对未知结果；代码按 review 实现，未知结果查清后才显示新请求。需要确定以哪方为准。
+  2. **O73 `4623:22849`：** Host 重启后不保留操作记录，"Continue checking" 只会得到同样的答复。代码提供 "Review devices" 和 "Verify again"。
+  3. **O74 `4745:13275`：** 首次连接时还没有已保存的记录，"View connection details" 无处可去。代码只提供 "Other Hosts"。
+- **后续阶段能力（设计已有，代码以后实现）：**
+  - D00、D01、D02：下载并安装桌面应用。需要经过签名和公证的发布版，以及下载页面。代码保留面向开发者的 Linux 命令行指南。
+  - C16–C18：扫码，以及相机和本地网络权限（阶段 2，iOS）。
+  - O62 的 "Invite a device"、"Review devices"（阶段 2）。
+  - O78 的 "Review updates"（第三批的更新功能）；代码提供 "Try again"。
+  - O61 的 "Reopen system prompt"：原生能力，需要在真实 Mac 上验证；目前可以取消后重新验证。
+  - O77 的单独 "Startup details" 页；代码把原因写在事实卡里。
+- **原型点击：** 未验证（不接管 Figma）。
+
+### 69.7 未验收与剩余条件
+
+- **macOS CI：** 应用层编译、两个窗口的隔离、打开后自动连接、退出与再次打开，都要等推送后的 CI。Linux 上的 HostCore 测试和替身类型检查不能代替。
+- **签名与公证：** 没有 Developer ID 和公证凭据，没有执行。`notarize.sh` 只用替身命令测试过。
+- **真实 Mac：** 没有执行。系统认证（LocalAuthentication）、钥匙串、Gatekeeper 都没有执行。
+- **TestFlight：** 不属于本阶段，没有执行。
+- **版本间升级：** 没有验证。
+- **"首台设备无需命令行"：** 仍未交付，要等真实 Mac 验收。
+
+### 69.8 下一步
+
+文档检查和文档站构建在写完本节后运行，结果写在最终报告里。停在阶段 1.2，等待 review、提交和推送后的 CI；不进入阶段 2。

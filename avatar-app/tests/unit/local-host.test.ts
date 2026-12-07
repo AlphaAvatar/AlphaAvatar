@@ -173,6 +173,35 @@ describe("this computer's Host, found by the desktop application", () => {
     await again.pool.stop();
   });
 
+  it("replaced in place, its service running throughout: found again as another Host, not connected, the remote choice kept", async () => {
+    const away = new FakeHost(new FakeIdentity());
+    network.hosts.set(AWAY, away);
+    const remote = await savePaired(registry, away, AWAY, "synthetic-credential-for-the-remote-host-012");
+    await registry.select(remote.id);
+    const { pool, local } = open();
+    await run();
+    const saved = localEntry()!;
+    expect(local.snapshot()).toEqual({ step: "saved", entryId: saved.id });
+
+    const other = new FakeHost(new FakeIdentity());
+    network.hosts.set(SOCKET, other); // Another Host answers the same socket; never seen stopped
+    link.change(link.state); // The application says the Host running changed (its instance)
+    await run();
+    expect(local.snapshot()).toEqual({ step: "changed", hostId: saved.identity.hostId });
+    expect(localEntry()!.identity.identityKey).toBe(saved.identity.identityKey);
+    expect(registry.snapshot().selectedId).toBe(remote.id);
+    await run(31_000);
+    expect(pool.of(saved.id).snapshot().identity).toMatchObject({ value: { state: "changed" } });
+    expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+
+    await local.useRunning(); // Only now, as the user chose
+    await run();
+    expect(localEntry()!.identity.identityKey).toBe(other.identity.identityKey);
+    expect(registry.snapshot().selectedId).toBe(remote.id); // Still the user's choice
+    local.stop();
+    await pool.stop();
+  });
+
   it("not changed, nothing is forgotten by using the Host running now", async () => {
     const { pool, local } = open();
     await run();

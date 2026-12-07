@@ -14,6 +14,7 @@ import {
   type ConnectionView,
 } from "../../src/services/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
+import type { ClientProfile } from "../../src/services/runtime";
 
 export const NOW = Date.parse("2026-12-01T10:42:00Z");
 
@@ -127,3 +128,9 @@ export const NO_LOCAL_HOST = {
 export function connectionsOf<T>(supervisor: T) {
   return { chosen: supervisor, of: () => supervisor, supervised: () => [] };
 }
+
+/** What this App is, as each platform has it: a page in a browser, the desktop application's
+ * App window, the App on a phone. */
+export const BROWSER: ClientProfile = { kind: "browser", sessionSecrets: true, seesKeys: false, deviceName: "AlphaAvatar in a browser" };
+export const DESKTOP: ClientProfile = { kind: "desktop", sessionSecrets: false, seesKeys: true, deviceName: "AlphaAvatar on Test Mac" };
+export const MOBILE: ClientProfile = { kind: "mobile", sessionSecrets: false, seesKeys: true, deviceName: "AlphaAvatar on iPhone" };

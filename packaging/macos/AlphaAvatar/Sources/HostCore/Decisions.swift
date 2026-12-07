@@ -14,7 +14,7 @@ public enum Outcome: Equatable, Sendable {
     case unknown
     case busy
 
-    /// As the bridge answers it (`HostWindowOutcome` in the App's platform/host-window.ts).
+    /// As the bridge answers it (`HostWindowOutcome` in the App's platform/desktop/host-window.ts).
     public var json: JSONObject {
         switch self {
         case let .approved(deviceId): return ["outcome": "approved", "deviceId": deviceId]

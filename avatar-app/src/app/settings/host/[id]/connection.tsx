@@ -1,5 +1,4 @@
 import { useLocalSearchParams } from "expo-router";
-import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
 import { HostConnectionScreen } from "../../../../screens/settings/hosts/host/connection/HostConnectionScreen";
@@ -10,7 +9,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostConnection() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor, registry } = useServices();
+  const { supervisor, registry, client } = useServices();
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const showing = useStillShowing(id);
@@ -21,7 +20,7 @@ export default function HostConnection() {
       entry={managed.entry}
       connection={managed.connection}
       now={now}
-      web={Platform.OS === "web"}
+      client={client}
       problem={managed.problem}
       onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}

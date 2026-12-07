@@ -229,7 +229,9 @@ interrupted; a write that fails approves nothing, and the request then ends as i
 meanwhile: expired if its time is up, invalidated if its code was lost (wrong codes), else
 still pending. The code is used up by the approval. Rejecting invalidates the code, as do ten
 wrong codes. Codes and undecided requests end with the Host: after a restart a device that was
-approved confirms by its credential alone, and one that was not is told it is unknown. Paired
+approved confirms by its credential alone, and one the Host knows no device for is told it is
+unknown, which says nothing of whether it was approved before (it may have been, and revoked
+since). Paired
 devices are kept in `settings/host/management.json` (format 3, with the first authorization's
 state), each with its credential's hash only, until `alphaavatar host devices --revoke DEVICE` or
 the device revokes itself. Format 2 is read with its devices kept, the state found once from them
@@ -269,6 +271,15 @@ whoever approves, comes next). It asks for `manage` and `pair`.
   window the Host's own user reopened, while no request waits in it: no request comes in it any
   more. A request already received stays to be decided, and the first authorization's window is
   not closed by anyone.
+- **Each open or close is an operation** of an ID its caller made (`{"operation": ...}`, 22
+  base64url characters): the same ID again answers what it did, never a second window, and
+  another kind of operation under it is refused (`request_conflict`). What became of one is read
+  by that ID (`GET /api/pairing/local/operations/{operation}`, the local socket only): `pending`
+  while it waits for the decision lock (a reading of the window then shows none, which proves
+  nothing), `done` or `failed`; the window it opened or left, with how it ended since (`ended`:
+  `expired`, `closed`, or `taken` by an approved request); and the one request made in it, with
+  its state. Operations live in memory: after a restart the Host answers `not_found`, which says
+  it does not know, never that nothing was done.
 - **The Host application's window:** that application says whether its window is shown
   (`PUT /api/pairing/local/window`, the local socket only); a first device waiting on this
   computer reads it (`host_window` in `GET /api/pairing/local`), so it can say the window was
@@ -277,8 +288,8 @@ whoever approves, comes next). It asks for `manage` and `pair`.
   (whoever decides requests) answers two facts. The request, while the Host keeps its record
   under that ID and hash (until the Host restarts): its state is the decision's history, so an
   approval stays recorded even after its device was revoked. The device holding that credential
-  now: its current access. After a restart only the device is known, and neither says nothing of
-  whether it was approved before. It reads; it never decides again.
+  now: its current access. After a restart only the device is known, and neither tells whether
+  it was approved before. It reads; it never decides again.
 - An approval rechecks all of it under the one decision lock every approval takes.
 
 ## The macOS desktop application
@@ -373,6 +384,7 @@ hash of all of it.
 | `PUT /api/pairing/local/{id}` | a visitor of the local entry | A first device's request without a code; the same again finds it, closed or not |
 | `POST /api/pairing/local/open` | the local user | Reopen the first authorization's window for one request |
 | `POST /api/pairing/local/close` | the local user | Close a reopened window no request waits in |
+| `GET /api/pairing/local/operations/{operation}` | the local user | What became of an open or a close, its window and its request |
 | `PUT /api/pairing/local/window` | the local user | Whether the Host application's window is shown |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |

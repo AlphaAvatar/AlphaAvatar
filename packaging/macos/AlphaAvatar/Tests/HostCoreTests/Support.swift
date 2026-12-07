@@ -20,9 +20,15 @@ final class FakeHost: HostTransport, @unchecked Sendable {
     /// Before the second read of the request: what a test changes meanwhile.
     var reads = 0
     var onRead: ((Int) -> Void)?
+    /// Answers by method and path, before any other: status and body, or nil for no answer.
+    var answers: [String: (Int, JSONObject)?] = [:]
 
     func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
         lock.withLock { sent.append(Sent(method: method, path: path, body: body.flatMap { String(data: $0, encoding: .utf8) })) }
+        if let planned = answers["\(method) \(path)"] {
+            guard let planned else { throw TransportError.unreachable("broken") }
+            return try answer(planned.0, planned.1)
+        }
         if method == "GET", path == "/api/pairing" {
             reads += 1
             onRead?(reads)

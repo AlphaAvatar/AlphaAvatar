@@ -2,6 +2,11 @@ import Foundation
 import Security
 import os
 
+// Shared by the iOS App (this module) and the macOS desktop application (its Shared/ links here).
+// Each platform supplies `TransportRequest`, `ObserveRequest` and `TransportOutcome` (iOS: this
+// module's Expo records; macOS: packaging/macos/AlphaAvatar/Sources/AlphaAvatar/Native.swift):
+// read here, never changed in place, an outcome made only by `.answer` or `.failed`.
+
 /// How a certificate was trusted: by the system, by the pin, or only observed; and its own pin.
 private struct Trust {
   let kind: String
@@ -393,9 +398,12 @@ final class PinningTransport: @unchecked Sendable {
           let outcome = Self.outcome(
             data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
             session: trusting)
-          // Observed, not trusted: the key it saw, and no trust.
-          if outcome.ok { outcome.tls = nil }
-          continuation.resume(returning: outcome)
+          // Observed, not trusted: the key it saw, and no trust. Made anew, never changed in
+          // place: the platform's outcome type may be a value (macOS) or a record (iOS).
+          continuation.resume(
+            returning: outcome.ok
+              ? .answer(status: outcome.status, text: outcome.text, tls: nil, spki: outcome.spki)
+              : outcome)
         }
         reference.identifier = task.taskIdentifier
         trusting.register(task.taskIdentifier, exchange)

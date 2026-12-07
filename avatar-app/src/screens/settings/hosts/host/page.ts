@@ -1,13 +1,15 @@
 import type { ButtonProps } from "../../../../components/controls/inputs";
 import type { ConnectionState } from "../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
+import type { ClientProfile } from "../../../../services/runtime";
 
 export interface HostPageProps {
   readonly entry: HostEntry;
   /** About this Host only (see useManagedHost). */
   readonly connection: ConnectionState;
   readonly now: number;
-  readonly web: boolean;
+  /** What this App is (a browser's limits said only in a browser). */
+  readonly client: ClientProfile;
   /** Why it could not be made the Host Settings manages. */
   readonly problem: string | null;
   /** Choose it again, after `problem`. */

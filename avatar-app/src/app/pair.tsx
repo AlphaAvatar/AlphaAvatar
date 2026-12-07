@@ -1,9 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo } from "react";
-import { Platform } from "react-native";
 
 import { paths, useNavigate, useEntryNote } from "../components/shell/navigation";
-import { PairingScreen } from "../screens/onboarding/pairing/PairingScreen";
+import { PairingScreen } from "../screens/settings/hosts/add/pairing/PairingScreen";
 import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
 
 /** The invitation the App was opened with (alphaavatar://pair?…), rebuilt from the route's
@@ -23,7 +22,7 @@ const FINISHED = new Set(["saved", "rejected", "expired", "invalidated", "withdr
 export default function Pair() {
   const navigate = useNavigate();
   const params = useLocalSearchParams();
-  const { pairing, supervisor, registry } = useServices();
+  const { pairing, supervisor, registry, client } = useServices();
   const { step, queued } = usePairing(pairing);
   const connection = useConnection(supervisor);
   const saved = useHostRegistry(registry);
@@ -54,8 +53,8 @@ export default function Pair() {
       taken={(link) => entry.noted() === link}
       onTaken={entry.note}
       manual={manual}
-      web={Platform.OS === "web"}
-      deviceName={Platform.OS === "web" ? "AlphaAvatar in a browser" : "AlphaAvatar on iPhone"}
+      client={client}
+      deviceName={client.deviceName}
       now={Date.now}
       connection={connection}
       stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}

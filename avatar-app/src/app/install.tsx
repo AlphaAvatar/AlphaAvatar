@@ -1,4 +1,4 @@
-import { InstallScreen } from "../screens/onboarding/InstallScreen";
+import { InstallScreen } from "../screens/settings/hosts/add/install/InstallScreen";
 
 export default function Install() {
   return <InstallScreen />;

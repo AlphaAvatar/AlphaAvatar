@@ -2,10 +2,10 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 
-import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/onboarding/pairing/PairingScreen";
+import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/settings/hosts/add/pairing/PairingScreen";
 import type { CredentialStage } from "../../src/services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
-import { avatarView, connected, savedHost } from "../support/screens";
+import { avatarView, connected, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 import { current } from "../../src/services/connection/connection-view";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
@@ -25,7 +25,7 @@ const TARGET: PairingTarget = {
   generation: "0123456789abcdef",
   expected: { identityKey: KEY, spki: PIN, expiresAt: Date.parse("2026-12-01T00:10:00Z") },
   deviceName: "Phone",
-  persistence: "session",
+  persistence: "remembered",
 };
 const REQUEST = { entryId: "e", requestId: "r", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
 
@@ -49,7 +49,7 @@ function props(step: PairingStep, given: PairingActions, more: Partial<PairingSc
     step,
     queued: false,
     actions: given,
-    web: false,
+    client: MOBILE,
     deviceName: "Phone",
     now: () => Date.parse("2026-12-01T00:06:12Z"),
     connection: RUNNING,
@@ -77,7 +77,7 @@ describe("the pairing screens", () => {
       generation: "0123456789abcdef",
       expected: { expiresAt: Date.parse("2026-12-01T00:10:00Z"), identityKey: KEY, spki: PIN },
       deviceName: "Phone",
-      persistence: "session",
+      persistence: "remembered",
     });
   });
 
@@ -173,7 +173,7 @@ describe("the pairing screens", () => {
   });
 
   it("tell an unreachable address in a browser by every cause the browser hides", async () => {
-    await show({ step: "unreachable", reason: "network", target: TARGET }, actions(), { web: true });
+    await show({ step: "unreachable", reason: "network", target: TARGET }, actions(), { client: BROWSER });
     expect(screen.getByText(/certificate it does not trust/)).toBeTruthy();
     expect(screen.getByText(/not a network path/)).toBeTruthy();
   });
@@ -302,13 +302,32 @@ describe("the pairing screens", () => {
   });
 
   it("say a browser keeps the credential for the session of the tab that paired, unless asked to remember it", async () => {
-    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "session" }, actions(), { web: true });
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "session" }, actions(), { client: BROWSER });
     expect(screen.getByText("Kept for this tab's session")).toBeTruthy();
     expect(screen.getByText("A reload keeps it; a new tab usually starts without it.")).toBeTruthy();
     // No promise a browser does not keep: a page this tab opens may be given a copy of its session.
     expect(screen.queryByText(/browser session|only this tab|this tab only|another tab does not|other tabs never/)).toBeNull();
-    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { web: true });
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { client: BROWSER });
     expect(screen.getByText("Remembered in this browser")).toBeTruthy();
+  });
+
+  it("in the desktop application, promise what it does: saved in the Keychain, no browser or tab, no remembering to choose", async () => {
+    const given = await show({ step: "idle" }, actions(), { client: DESKTOP, deviceName: DESKTOP.deviceName, invitation: INVITATION });
+    // Opened with an invitation: begun to be saved (the Keychain keeps no tab's session).
+    expect(given.begin).toHaveBeenCalledWith(expect.objectContaining({ persistence: "remembered", deviceName: "AlphaAvatar on Test Mac" }));
+    await show({ step: "idle" }, actions(), { client: DESKTOP, deviceName: DESKTOP.deviceName });
+    expect(screen.queryByText("Remember this browser")).toBeNull();
+    expect(screen.queryByText(/tab's session|this browser/)).toBeNull();
+
+    await show({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" }, actions(), { client: DESKTOP });
+    expect(screen.getByText("Saved on this Mac")).toBeTruthy();
+    expect(screen.getByText("The credential this device made is in the Keychain; the Host keeps only its hash.")).toBeTruthy();
+    expect(screen.queryByText(/browser|tab/)).toBeNull();
+  });
+
+  it("in a browser, offer remembering it, the tab's session otherwise", async () => {
+    await show({ step: "idle" }, actions(), { client: BROWSER, deviceName: BROWSER.deviceName });
+    expect(screen.getByText("Remember this browser")).toBeTruthy();
   });
 
   it("show no Avatar state on the result while the connection read is another Host's", async () => {
@@ -384,7 +403,8 @@ describe("the pairing screens", () => {
 
     it("O33, O39: declined or canceled, no access granted; reviewing access makes no request until approval is opened again", async () => {
       const onClose = jest.fn();
-      const given = await show({ step: "rejected", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } }, actions(), { onClose });
+      // The local entry's page: a browser.
+      const given = await show({ step: "rejected", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } }, actions(), { onClose, client: BROWSER });
       expect(screen.getByText("Local authorization was declined")).toBeTruthy();
       expect(screen.getByText("No access was granted")).toBeTruthy();
       await fireEvent.press(screen.getByLabelText("Review access"));
@@ -408,7 +428,7 @@ describe("the pairing screens", () => {
 
     it("O39: access removed after approval: other devices keep theirs; Review access reviews this Host again, asking nothing", async () => {
       const onClose = jest.fn();
-      const given = await show({ step: "left", entryId: "e", of: ASKED }, actions(), { onClose });
+      const given = await show({ step: "left", entryId: "e", of: ASKED }, actions(), { onClose, client: BROWSER }); // The local entry's page: a browser
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       expect(screen.getByText("Removed after approval")).toBeTruthy();
       expect(screen.getByText(/Other devices keep their access/)).toBeTruthy();

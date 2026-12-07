@@ -8,6 +8,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostWindow } from "../../src/services/pairing/host-window";
+import { settle } from "../support/clock";
 import { nativeRest } from "../support/host-bridge";
 
 const REQUEST: PairingRequest = {
@@ -397,5 +398,56 @@ describe("a decision the native side holds (the window closed, the application r
     window.leave();
     given.changed();
     expect(given.pairing).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the same window hidden and shown again, its page kept (the application keeps its WKWebView)", () => {
+  const B: PairingRequest = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwMg", device_name: "Second browser", comparison_code: "550012", credential_sha256: "b".repeat(64) };
+
+  it("A rejected and the window closed; B arrives: the window shows B under review", async () => {
+    const given = bridge({ outcome: "rejected" }, [view(REQUEST), view(B)]);
+    const window = new HostWindow(given);
+    await window.load();
+    await window.reject();
+    expect(window.snapshot()).toMatchObject({ step: "rejected", request: REQUEST });
+    window.close(); // Hidden, not unloaded: the same service, the same page
+    expect(given.close).toHaveBeenCalled();
+    given.waits(B.id);
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: { id: B.id } });
+    given.waits(B.id); // Told again while it waits: nothing read again
+    await settle();
+    expect(given.pairing).toHaveBeenCalledTimes(2);
+  });
+
+  it("A's result not known: A is checked first; B is shown only once A's result is read", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(B)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    given.held.mockResolvedValueOnce({ decision: "approve", phase: "unknown", request: REQUEST });
+    const window = new HostWindow(given);
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: { id: REQUEST.id } });
+    given.waits(B.id);
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: { id: REQUEST.id } }); // Not dropped for B
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "approved", request: { id: REQUEST.id } });
+    given.waits(B.id);
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: { id: B.id } });
+  });
+
+  it("a decision under way is never replaced by another request", async () => {
+    let decide!: (outcome: HostWindowOutcome) => void;
+    const given = { ...bridge({ outcome: "rejected" }, [view(REQUEST), view(B)]), reject: jest.fn(() => new Promise<HostWindowOutcome>((done) => (decide = done))) };
+    const window = new HostWindow(given);
+    await window.load();
+    const rejecting = window.reject();
+    await settle();
+    given.waits(B.id);
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "deciding", request: { id: REQUEST.id } });
+    decide({ outcome: "rejected" });
+    await rejecting;
+    expect(window.snapshot()).toMatchObject({ step: "rejected", request: { id: REQUEST.id } });
   });
 });

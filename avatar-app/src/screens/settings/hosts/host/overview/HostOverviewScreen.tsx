@@ -43,9 +43,9 @@ export function nextStep(entry: HostEntry, connection: ConnectionState, navigate
 
 /** `onDevicesAndAccess`: this computer's Host, in the desktop application: its Devices & access
  * (the application's own window, where the system verifies whoever is at this computer). */
-export function HostOverviewScreen({ entry, connection, now, web, problem, onRetry, onRefresh, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void; readonly onDevicesAndAccess?: () => void }) {
+export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onRefresh, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void; readonly onDevicesAndAccess?: () => void }) {
   const navigate = useNavigate();
-  const routes = routesFact(connection, entry, now, web);
+  const routes = routesFact(connection, entry, now, client);
   const next = nextStep(entry, connection, navigate, onContinuePairing);
   const { checkedAt } = connection.link;
   const lead = checkedAt === null ? routes.title : `${routes.title} · checked ${ago(checkedAt, now)}`;

@@ -22,10 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var owner: PageWindow!
     private var statusItem: NSStatusItem?
     private var watching: Task<Void, Never>?
-    /// The local request the owner window was last brought up for: brought up once per request.
-    private var shownFor: String?
-    /// The service as the App window was last told of it.
-    private var told: ServiceState?
+    /// What each reading of the Host calls for (HostCore, tested there); used on the main thread.
+    private var watch = HostWatch()
 
     private func api() async -> HostAPI? {
         guard let transport = await supervisor.transport() else { return nil }
@@ -111,45 +109,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         watching = Task {
             _ = await supervisor.start() // Uses one running already; else starts its own
             await serviceChanged()
-            await watch()
+            await watchHost()
         }
     }
 
-    /// Tell the App window when the service changed (started, stopped, another found): it finds
-    /// this computer's Host again.
+    /// Read the service again; tell the App window when it changed (started, stopped, another
+    /// instance found), so that it finds this computer's Host again.
     private func serviceChanged() async {
         let state = await supervisor.refresh()
         await MainActor.run {
             self.refreshMenu()
-            if state != self.told {
-                self.told = state
-                self.app.dispatch(["type": "local"])
-            }
+            if self.watch.changed(state) { self.app.dispatch(["type": "local"]) }
             self.owner.dispatch(["type": "changed"])
         }
     }
 
-    /// While the application runs: the service's state followed (read again, `host locate` being
-    /// a process, when its socket stops or starts answering, and each 30 s, or 10 s while it does
-    /// not answer); a browser's first request on this computer brings Devices & access up at its
-    /// review, once.
-    private func watch() async {
-        var beat = 0
-        var answered = false
+    /// While the application runs: each 2 s, the Host's status and pairing as its socket answers
+    /// them, and what `HostWatch` says they call for.
+    private func watchHost() async {
         while !Task.isCancelled {
-            let view = try? await api()?.pairing()
-            if view != nil != answered || beat % (view != nil ? 15 : 5) == 0 { await serviceChanged() }
-            answered = view != nil
-            beat += 1
-            if let view {
-                let requests = view["requests"] as? [JSONObject] ?? []
-                let waiting = requests.first { $0["kind"] as? String == "local" && $0["state"] as? String == "pending" }
-                let id = waiting?["id"] as? String
+            let api = await api()
+            let status = try? await api?.status()
+            let view = try? await api?.pairing()
+            let tick = await MainActor.run { self.watch.tick(status: status) }
+            if tick.findAgain { await MainActor.run { self.app.dispatch(["type": "local"]) } }
+            if tick.refresh { await serviceChanged() }
+            if let view, let waiting = HostWatch.waiting(in: view) {
                 await MainActor.run {
-                    if let id, id != self.shownFor {
-                        self.shownFor = id
-                        self.owner.show("/host-window/request")
-                    }
+                    if self.watch.bringUp(for: waiting) { self.owner.show("/host-window/request") }
+                    self.owner.dispatch(["type": "request", "requestId": waiting])
                 }
             }
             try? await Task.sleep(nanoseconds: 2_000_000_000)

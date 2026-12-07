@@ -28,7 +28,7 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ["src/components", 'import { HostRegistry as probe } from "../services/hosts/host-registry";', true],
   ["src/components", 'import type { HostEntry as probe } from "../services/hosts/host-registry";', false],
   ["src/components", 'import { useServices as probe } from "../services/react";', false],
-  ["src/components", 'import { WelcomeScreen as probe } from "../screens/onboarding/WelcomeScreen";', true],
+  ["src/components", 'import { WelcomeScreen as probe } from "../screens/settings/hosts/add/welcome/WelcomeScreen";', true],
   ["src/components", 'import { colors as probe } from "../theme";', false],
   // Screens: the same, but other screens and shared components are theirs to use.
   ["src/screens/settings", 'import { appVersion as probe } from "../../platform/app-info";', true],

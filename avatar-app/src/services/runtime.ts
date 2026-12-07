@@ -1,6 +1,6 @@
 import type { PlatformCrypto } from "../platform/crypto";
 import type { LocalHostLink } from "../platform/desktop";
-import { systemClock, type AppActivity, type Clock } from "../platform/environment";
+import { systemClock, type AppActivity, type ClientKind, type Clock } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
@@ -33,6 +33,24 @@ export interface AppPlatform {
   readonly pageOrigin?: string | null;
   /** The desktop application's link to this computer's Host; null elsewhere. */
   readonly localHost?: LocalHostLink | null;
+  /** What this App runs as (a browser when not said). */
+  readonly client?: ClientKind;
+}
+
+/**
+ * What this App is, as its pages say it: from what its platform actually does, never from what
+ * it renders with (the desktop window renders the Web build).
+ * - `sessionSecrets`: a secret can be kept for a tab's session only (a browser): the pages offer
+ *   to remember it; elsewhere every secret is saved (the Keychain), and no such choice is shown.
+ * - `seesKeys`: its transport sees the TLS key a Host presents, and holds requests to it (iOS,
+ *   the desktop application); a browser trusts what it trusts, and sees no key.
+ * - `deviceName`: the name it asks a Host to pair under, unless the user gives another.
+ */
+export interface ClientProfile {
+  readonly kind: ClientKind;
+  readonly sessionSecrets: boolean;
+  readonly seesKeys: boolean;
+  readonly deviceName: string;
 }
 
 /** The services as screens borrow them: one set per runtime, whatever screens come and go. */
@@ -44,6 +62,7 @@ export interface AppServices {
   readonly connections: BorrowedConnections;
   /** This computer's Host, in the desktop application (unsupported elsewhere). */
   readonly localHost: BorrowedLocalHost;
+  readonly client: ClientProfile;
   readonly pairing: BorrowedPairing;
 }
 
@@ -93,7 +112,7 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null, client = "browser" } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
@@ -109,6 +128,12 @@ export class AppRuntime {
       connections: this.#connections,
       localHost: this.#localHost,
       pairing: this.#pairing,
+      client: {
+        kind: client,
+        sessionSecrets: secrets.persistences.includes("session"),
+        seesKeys: transport?.seesKeys ?? false,
+        deviceName: client === "browser" ? "AlphaAvatar in a browser" : client === "desktop" ? `AlphaAvatar on ${localHost?.computerName ?? "this Mac"}` : "AlphaAvatar on iPhone",
+      },
     };
   }
 

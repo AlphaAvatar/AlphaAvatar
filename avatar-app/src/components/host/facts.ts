@@ -16,6 +16,7 @@ import type {
   TransportValue,
 } from "../../services/connection/connection-view";
 import type { HostEntry } from "../../services/hosts/host-registry";
+import type { ClientProfile } from "../../services/runtime";
 import type { AvatarView } from "../../protocol";
 import type { FactModel } from "../content/blocks";
 import { versionAdvice } from "./versions";
@@ -99,7 +100,7 @@ function observedFact<T>(
 
 /** A saved Host in a list: what is saved on this device, and, for the one managed, how it is. */
 export function hostSummary(entry: HostEntry, state: ConnectionState): FactModel {
-  const caption = entry.local ? "On this computer" : (entry.address ?? "No saved route");
+  const caption = entry.local ? "This computer" : (entry.address ?? "No saved route");
   const credential = entry.local
     ? "Your Host on this computer"
     : {
@@ -146,7 +147,9 @@ function linkTitle(state: ConnectionState, entry: HostEntry, web: boolean): Pick
 }
 
 /** The routes card: which route answered (a backup one, or none), from what the last check found. */
-export function routesFact(state: ConnectionState, entry: HostEntry, now: number, web: boolean): FactModel {
+/** `client`: what this App is: a browser's limits are said as a browser's, a build's as a build's. */
+export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile): FactModel {
+  const web = client.kind === "browser";
   const { link, route } = state;
   const { title, tone } = linkTitle(state, entry, web);
   const lines: string[] = [];
@@ -198,7 +201,13 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
       lines.push(`It points to ${link.detail ?? "another address"}. Not followed: nothing was sent there.`);
       break;
     case "unsupported":
-      lines.push(web ? "Open the App over https://, or on the Host's own computer: a page that is not a secure context cannot check a Host's identity." : "Use a build with the native Host transport (pnpm ios), not Expo Go.");
+      lines.push(
+        web
+          ? "Open the App over https://, or on the Host's own computer: a page that is not a secure context cannot check a Host's identity."
+          : client.kind === "desktop"
+            ? "This build of AlphaAvatar has no Host transport."
+            : "Use a build with the native Host transport (pnpm ios), not Expo Go.",
+      );
       break;
     case "stopping":
       lines.push("It answered that it is shutting down.");
@@ -238,7 +247,8 @@ function identityShown(value: IdentityValue, entry: HostEntry): Omit<FactModel, 
   }
 }
 
-export function transportFact(state: ConnectionState, now: number, web: boolean): FactModel {
+export function transportFact(state: ConnectionState, now: number, client: ClientProfile): FactModel {
+  const web = client.kind === "browser";
   return observedFact("Secure transport", state.transport, now, { title: "Not checked yet" }, (value: TransportValue) => {
     switch (value.state) {
       case "plain_loopback":

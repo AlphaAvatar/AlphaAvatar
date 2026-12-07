@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { hostWindowBridge } from "../../platform/desktop";
-import { HostRecoveryScreen } from "../../screens/onboarding/pairing/host-window/recovery/HostRecoveryScreen";
+import { HostRecoveryScreen } from "../../screens/settings/hosts/host/access/recovery/HostRecoveryScreen";
 import { HostRecovery } from "../../services/pairing/host-recovery";
 
 /** Devices & access in the Host application: recovering access on this computer. */

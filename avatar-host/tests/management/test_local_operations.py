@@ -1,0 +1,158 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Opening and closing the local window, checked by the operation that asked (review of
+6690486b, item 5): one reading of the window as it is now proves nothing of an open or a close
+whose answer was lost (it may still wait for the decision lock), and a window that ended says how
+(its request approved, expired unused, closed), so that neither is taken for the other. A Host
+restarted keeps no history: it says it does not know the operation, never that nothing happened.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import pytest
+
+from alphaavatar.host.service.management.components.devices import Devices, digest
+from alphaavatar.host.service.management.components.pairing import Pairing, pairing as module
+from alphaavatar.host.service.management.errors import ManagementError
+from alphaavatar.host.service.management.security.access import OWNER, VISITOR
+from alphaavatar.host.workspace import ApplicationPaths
+
+FIRST = "Zm9yLXRoZS10ZXN0LTAwMQ"
+SECOND = "Zm9yLXRoZS10ZXN0LTAwMg"
+OPEN = "b3Blbi1vcGVyYXRpb24tMQ"
+OPEN_AGAIN = "b3Blbi1vcGVyYXRpb24tMg"
+CLOSE = "Y2xvc2Utb3BlcmF0aW9uLQ"
+BOTH = ["manage", "pair"]
+
+
+@pytest.fixture
+async def devices(tmp_path) -> Devices:
+    kept = Devices(ApplicationPaths.from_root(tmp_path / "home"))
+    await kept.load()
+    return kept
+
+
+@pytest.fixture
+async def pairing(devices) -> Pairing:
+    """A Host whose first authorization closed: a device holds ``pair``."""
+    made = Pairing(devices)
+    local(made, FIRST, "synthetic-device-credential-of-the-first-0000")
+    await approve(made, FIRST)
+    return made
+
+
+def local(pairing, request_id, credential):
+    return pairing.submit_local(
+        VISITOR,
+        request_id,
+        device_name="A browser",
+        scopes=BOTH,
+        credential_sha256=digest(credential),
+    )
+
+
+def approve(pairing, request_id):
+    shown = pairing._requests[request_id]
+    return pairing.approve(
+        OWNER,
+        request_id,
+        comparison_code=shown.comparison_code,
+        credential_sha256=shown.credential_sha256,
+        scopes=[scope.value for scope in shown.scopes],
+    )
+
+
+async def test_an_open_waiting_for_the_decision_lock_is_pending_though_no_window_is_open_yet(
+    pairing,
+):
+    async with pairing._deciding:  # A decision under way: the open waits for it
+        opening = asyncio.create_task(pairing.open_local(OWNER, operation=OPEN))
+        await asyncio.sleep(0)
+        assert pairing.view(OWNER)["local_window"] is None  # One reading proves nothing
+        found = pairing.local_operation(OWNER, OPEN)
+        assert (found["state"], found["window"]) == ("pending", None)
+    window = await opening
+    found = pairing.local_operation(OWNER, OPEN)
+    assert found["state"] == "done" and found["kind"] == "open"
+    assert found["window"]["generation"] == window.generation and found["window"]["ended"] is None
+    assert found["request"] is None
+
+
+async def test_a_window_whose_request_was_approved_says_so_never_that_it_expired(
+    pairing, monkeypatch
+):
+    await pairing.open_local(OWNER, operation=OPEN)
+    local(pairing, SECOND, "synthetic-device-credential-of-the-second-000")
+    device = await approve(pairing, SECOND)
+    assert pairing.view(OWNER)["local_window"] is None  # Gone from the view once taken
+    later = time.time() + module.LOCAL_SECONDS + 1
+    monkeypatch.setattr(module.time, "time", lambda: later)
+    found = pairing.local_operation(OWNER, OPEN)
+    assert found["window"]["ended"] == "taken"
+    assert found["request"]["id"] == SECOND and found["request"]["state"] == "approved"
+    assert found["request"]["device_id"] == device.id
+
+
+async def test_a_window_that_took_a_rejected_request_says_so(pairing):
+    await pairing.open_local(OWNER, operation=OPEN)
+    local(pairing, SECOND, "synthetic-device-credential-of-the-second-000")
+    await pairing.reject(OWNER, SECOND)
+    found = pairing.local_operation(OWNER, OPEN)
+    assert found["request"]["state"] == "rejected"
+    assert found["window"]["ended"] is None  # Spent, until its time ends
+
+
+async def test_a_window_unused_ends_expired_or_closed_and_a_close_is_found_by_its_operation(
+    pairing, monkeypatch
+):
+    await pairing.open_local(OWNER, operation=OPEN)
+    later = time.time() + module.LOCAL_SECONDS + 1
+    monkeypatch.setattr(module.time, "time", lambda: later)
+    expired = pairing.local_operation(OWNER, OPEN)
+    assert (expired["window"]["ended"], expired["request"]) == ("expired", None)
+
+    await pairing.open_local(OWNER, operation=OPEN_AGAIN)
+    assert await pairing.close_local(OWNER, operation=CLOSE) is None
+    assert pairing.local_operation(OWNER, OPEN_AGAIN)["window"]["ended"] == "closed"
+    closed = pairing.local_operation(OWNER, CLOSE)
+    assert (closed["kind"], closed["state"], closed["window"]) == ("close", "done", None)
+
+
+async def test_the_same_operation_asked_again_answers_what_it_did_never_a_second_window(pairing):
+    window = await pairing.open_local(OWNER, operation=OPEN)
+    local(pairing, SECOND, "synthetic-device-credential-of-the-second-000")
+    await approve(pairing, SECOND)  # Its window taken
+    assert await pairing.open_local(OWNER, operation=OPEN) is window  # Not a new one
+    assert pairing.view(OWNER)["local_window"] is None
+    with pytest.raises(ManagementError) as other:
+        await pairing.close_local(OWNER, operation=OPEN)  # Another kind under the same ID
+    assert other.value.code == "request_conflict"
+
+
+async def test_an_operation_is_the_host_s_own_user_s_and_unknown_after_a_restart(pairing, devices):
+    await pairing.open_local(OWNER, operation=OPEN)
+    for principal, code in ((VISITOR, "unauthorized"),):
+        with pytest.raises(ManagementError) as refused:
+            pairing.local_operation(principal, OPEN)
+        assert refused.value.code == code
+    with pytest.raises(ManagementError) as malformed:
+        await pairing.open_local(OWNER, operation="not one")
+    assert malformed.value.code == "invalid_request"
+    restarted = Pairing(devices)
+    with pytest.raises(ManagementError) as unknown:
+        restarted.local_operation(OWNER, OPEN)
+    assert unknown.value.code == "not_found"

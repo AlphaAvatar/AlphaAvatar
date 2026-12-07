@@ -64,6 +64,9 @@ class LocalWindow(Answer):
     reopened: bool
     opened_at: str
     expires_at: str | None
+    #: How it ended, once it did: its time up, closed (by its owner, or the first authorization
+    #: closing), or its one request approved (``taken``); null while it is the current one.
+    ended: Literal["expired", "closed", "taken"] | None
 
 
 class PairingRequest(Answer):
@@ -119,6 +122,27 @@ class LocalState(Answer):
     waiting: bool
     expires_at: str | None
     host_window: Literal["shown", "closed"] | None
+
+
+class LocalOperationBody(Body):
+    """An open or a close of the local window, under an ID its caller made (22 base64url
+    characters): what became of it is read by that ID (``pairing.local_operation``)."""
+
+    operation: str = Field(pattern=r"^[A-Za-z0-9_-]{22}$")
+
+
+class LocalOperation(Answer):
+    """What became of an open or a close of the local window, by its operation ID: still waiting
+    for the decision lock (``pending``), ``done``, or ``failed`` (it ended without being done);
+    the window it opened or left, as it is now (``window.ended``: how it ended since); and the
+    one request made in that window, with its state. A Host restarted knows no operation:
+    ``not_found`` says that, never that nothing was done."""
+
+    operation: str
+    kind: Literal["open", "close"]
+    state: Literal["pending", "done", "failed"]
+    window: LocalWindow | None
+    request: PairingRequest | None
 
 
 class OpenedLocal(Answer):

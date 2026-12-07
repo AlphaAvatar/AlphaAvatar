@@ -7,6 +7,33 @@ import Darwin
 import Glibc
 #endif
 
+/// A request's target as it is written on the Host's socket: origin-form (RFC 9112, 3.2.1), an
+/// absolute path and at most a query, of the characters a URI allows there and nothing else: no
+/// control character, space or line break (which could end the request line and carry another
+/// request), no fragment, `%` only before two hex digits. Checked as written and written as
+/// checked: nothing is decoded or normalized in between.
+public struct RequestTarget: Equatable, Sendable {
+    // pchar = unreserved / pct-encoded / sub-delims / ":" / "@"; a query adds "/" and "?".
+    static let form = #"\A(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})*)+(?:\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?\z"#
+    static let method = #"\A[A-Z]{1,16}\z"#
+
+    public let text: String
+    /// The path, up to its query.
+    public let path: String
+
+    public init?(_ text: String) {
+        guard text.utf8.count <= 4_096, text.range(of: Self.form, options: .regularExpression) != nil else { return nil }
+        self.text = text
+        path = String(text.prefix { $0 != "?" })
+    }
+
+    /// Whether `method` is a method token (upper-case letters only, as every method the Host
+    /// answers is).
+    public static func isMethod(_ method: String) -> Bool {
+        method.range(of: Self.method, options: .regularExpression) != nil
+    }
+}
+
 public struct HTTPResponse: Sendable, Equatable {
     public let status: Int
     public let body: Data
@@ -71,6 +98,8 @@ public struct UnixSocketTransport: HostTransport {
     }
 
     func exchange(_ method: String, _ path: String, body: Data?) throws -> HTTPResponse {
+        // Nothing that is not one method and one request target is ever written.
+        guard RequestTarget.isMethod(method), RequestTarget(path) != nil else { throw TransportError.malformed }
         let descriptor = try connected()
         defer { close(descriptor) }
         try writeAll(descriptor, request(method, path, body: body))

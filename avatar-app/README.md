@@ -28,11 +28,11 @@ avatar-app/
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
 │   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
-│   ├── screens/         # Pages nested by function: onboarding/ (pairing/, with the Host window's
-│   │                    # host-window/), interaction/, workbench/, settings/ (overview/, preferences/,
-│   │                    # hosts/, holding host/ for the Host Settings manages: overview/,
-│   │                    # configuration/, connection/); a page's
-│   │                    # own components beside it in components/
+│   ├── screens/         # Pages nested by function: interaction/, workbench/, settings/ (overview/,
+│   │                    # preferences/, hosts/: add/ (first use, install, this-computer/,
+│   │                    # pairing/), and host/ for the Host Settings manages: overview/,
+│   │                    # configuration/, connection/, access/ (request/, recovery/, home/: the
+│   │                    # Devices & access window)); a page's own components beside it
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/
 │   │                    # (inputs, icons, dialog), content/ (panels, cards), host/ (a Host's facts
 │   │                    # and versions in words)
@@ -270,32 +270,98 @@ the background. The App only reads (and asks the identity to sign its challenges
 over the same route or another, never repeats a start, stop or save, and disconnecting stops
 nothing on the Host.
 
-## The desktop application (macOS)
+## Connecting Hosts
 
-### The App window's bridge
+### The desktop application and this computer's Host
 
-The App's own window in AlphaAvatar for macOS (`packaging/macos`) is this App, served from the
-application's bundle under its own scheme (`alphaavatar-app://`). Its bridge
-(`platform/desktop/app-window.ts`) gives it what a browser page cannot, as the iOS App has it
-natively: the native transport (the iOS module's contract and Swift code: URLSession, SPKI pins,
-observing a Host's identity, P-256), records in the application's Application Support and
-secrets in the Keychain (never a browser's storage), and the link to this computer's Host.
+AlphaAvatar for macOS (`packaging/macos`) is this App in a desktop application of its own.
+Opened, it connects the Host on the same Mac by itself: no browser, no command and no pairing of
+itself, no address, code, approval or prompt. The application runs the Host's management service
+(or uses the one running for this user) and links its App window to it through the Host's local
+socket, as the Host's own user: only the reads a managing App makes pass, with no credential
+(`platform/desktop/local-host.ts`). `services/hosts/local-host.ts` finds that Host, checks its
+signed identity as any Host's, saves it as this computer's (`HostEntry.local`: no route, no
+credential) and finds it again whenever its service changes, another Host in the same place
+included. It never takes another Host found on this computer for the one saved (the user
+chooses to use it), and never changes the Host Settings shows: remote Hosts stay connected at
+the same time, each its own connection. Until it is connected, first use shows how far it went
+(`screens/settings/hosts/add/this-computer`: connecting, the management service stopped and
+started from there, a start that failed with its reason, another release running, another Host
+found), with no Host saved needed.
 
-### This computer's Host
+The App window's bridge (`platform/desktop/app-window.ts`) gives it what a browser page cannot, as
+the iOS App has it natively: the native transport (the iOS module's contract and Swift code),
+records in the application's Application Support and secrets in the Keychain, never a browser's
+storage. What the App is (`services.client`: a browser, the desktop application, a device) comes
+from what its platform actually does, never from what it renders with: whether remembering a
+secret is a choice, the name it pairs under, and what is said of a connection's transport follow
+it.
 
-The link to this computer's Host (`platform/desktop/local-host.ts`) is the Host's local socket,
-through which only the reads a managing App makes pass, with no credential. `services/hosts/local-host.ts` finds that Host,
-checks its signed identity, saves it as this computer's (no route, no credential:
-`HostEntry.local`) and finds it again when the service changes; it never changes the Host
-chosen, nor takes another Host on this computer for the one saved.
+Built by CI; not yet accepted on a real Mac, nor signed and notarized for installing.
 
-### Apart from Devices & access
+### Adding a Host
 
-The App window's pages have nothing of Devices & access: approving a device, opening the first authorization and the
-system's authentication are that window's (`platform/desktop/host-window.ts`), reached from
-Settings (this computer's Host, Devices & access).
+Another Host (a remote one, or one on another computer) is added by pairing
+(`screens/settings/hosts/add/pairing`, at `/pair`): from first use, from an invitation link the
+system opens (a QR code the camera read), or from Add Host in the Hosts list, the same flow each
+way. Its request is kept before it is sent, its Host's identity checked first, and leaving the
+page withdraws nothing: [pairing in detail](#pairing-in-detail). Where no Host is installed yet,
+first use points to the installation help (`screens/settings/hosts/add/install`).
 
-## Pairing
+### A Host's devices and access
+
+The Host's own user decides who else gets access, in the same AlphaAvatar application: its
+Devices & access (`screens/settings/hosts/host/access`), opened from this computer's Host's page
+in Settings, from the menu, or when a browser on this computer asks. The application's native
+side verifies whoever is at the Mac (the system's authentication) and carries out each decision:
+it reads the request itself, has the system authenticate, reads it again, and approves it only as
+shown (its comparison code, credential hash and scopes); cancelled or failed, nothing is decided.
+A decision is written down before it is sent, and one whose result is not known is read from the
+Host, never decided again.
+
+Recovery is the owner's on this computer and depends on no browser authorized before: verified,
+the owner opens a window for one request here, which a browser on this computer can ask in (the
+developers' path, below). Inviting a phone, scanning its code and reviewing lost devices come
+with a later stage (2): not here yet.
+
+### The Web App: developers and demos
+
+On Linux, and for demos, the App runs in a browser. A browser is a client authorized of its own:
+on the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this
+App's Web export), getting started offers "Authorize this browser" (`services/pairing`,
+`beginLocal`): the same pairing, asking for `manage` and `pair`, decided in Devices & access as
+above. Its credential is the browser's own, kept for the tab's session unless remembered, in the
+browser's storage; its device on the Host is its own. Nothing it holds is the desktop
+application's, nor the other way round. When the Host takes no first device (one holds `pair`,
+or another local request waits), the page says so and sends nothing; while its request waits,
+it says when the Devices & access window was closed (closing it decides nothing). The Web export
+checks the Host's version and identity as anywhere: a page left open across an upgrade meets the
+version check.
+
+### For developers: bridges, authentication, isolation, results not known
+
+- **Two windows, two bridges.** The App window (`alphaavatar-app://`,
+  `platform/desktop/app-window.ts`) has storage, the transport and the link to this computer's
+  Host. Devices & access (`alphaavatar-host://`, `platform/desktop/host-window.ts`) alone has
+  decisions, the local window and the system's authentication. Each window registers only its own
+  handler and answers only its own scheme's main frame; a page placed under
+  `screens/settings/hosts/host/access` decides nothing anywhere else (a browser, the App window).
+- **A decision whose result is not known** is read by
+  `GET /api/pairing/requests/{id}/decision`: the request's record while the Host keeps it, and the
+  device holding its credential now. After a Host restart only the device is known, and neither
+  proves the request was never approved: that is said as unknown.
+- **The local window, by operation.** Opening or closing it is an operation of an ID the page
+  made (`POST /api/pairing/local/open` or `close`, `{operation}`); what became of it is read by
+  that ID (`GET /api/pairing/local/operations/{operation}`): still waiting for the Host's
+  decision lock, the window it opened or left with how it ended since (expired, closed, taken by
+  an approved request), and its one request's state. One reading of the window as it is now is
+  never taken for what an operation did; a Host restarted keeps no operation, which is said as
+  unknown, never as closed or as nobody approved.
+- **A window kept while hidden.** Its page is kept with it, so it follows a request by its ID
+  (`waiting` on the bridge): a new request shows itself once the one shown has ended, a result
+  not known first.
+
+## Pairing in detail
 
 ### Invitations
 
@@ -331,8 +397,9 @@ version not this App's, which is said and waited out. The App shows the request 
 on both screens (six digits the Host chose for the request; its ID stays a detail) and waits
 while it is open, a challenge before every poll; whether the request
 expired is the Host's answer, never this device's clock. Approved, the device confirms with its credential, and the Host is chosen and
-supervised. A Host restarted meanwhile knows no request: the device confirms by its credential
-alone (approved) or is told it is unknown.
+supervised. A Host restarted meanwhile knows no request: an approved device confirms by its
+credential alone; one the Host knows no device for is told so, which says nothing of whether it
+was approved before (it may have been, and revoked since).
 
 ### Leaving and resuming
 
@@ -349,31 +416,6 @@ answer lost leaves it kept, and going on sends the same request ID, which the Ho
 same request. A change of network ends a check or a poll under way, which begins again over the
 new network. A new invitation that comes while a request is being sent or waited for waits until
 that ends; the App says so.
-
-### The first device on the Host's computer (a browser)
-
-On the Host's own computer, a browser opened at the Host's local entry (`http://127.0.0.1:<port>`,
-which serves this App's Web export) asks as the first device, without a code: getting started
-offers "Authorize this browser" when a Host answers `/hello` at the page's own origin, and the
-same pairing (its credential kept before it is sent, its identity proved over that origin, its
-request code compared) asks for `manage` and `pair` there (`services/pairing`, `beginLocal`). A
-local request it keeps already is gone on with, never a second one, in the same order as above:
-its credential confirmed first, so a window the Host's owner opened again never takes it as a
-new request. When the Host takes no first device (one holds `pair`, or another local request
-waits), it says so and sends nothing. The decision is the Host's own user's, in the desktop
-application's Devices & access window (`/host-window/request`, `screens/onboarding/pairing/host-window`): the
-operating system authenticates whoever approves; cancelled or failed, nothing is decided; a
-decision is the application's native side's, written down before it is sent, so a window opened
-again (or the application restarted) checks the original request, and a result not known is read
-from the Host (`GET /api/pairing/requests/{id}/decision`: the request's record and the device
-holding its credential, two facts), never decided again. The window also has the application's
-own page (`/host-window`: its management service) and Devices & access (`/host-window/recovery`).
-Its bridge (`platform/desktop/host-window.ts`) exists only in that window, under its own scheme
-(macOS: `packaging/macos/AlphaAvatar`); in any browser and in the App's own window these pages
-decide nothing. While a local request waits, the App says when that window was closed (O34):
-closing it decides nothing. The Web
-export served there checks the Host's version and identity as anywhere: a page left open across
-an upgrade meets the version check.
 
 ### Transport trust on iOS and in a browser
 
@@ -414,11 +456,12 @@ pairing page remembers which invitation each history entry took: coming back to 
 not begin it again, while another invitation, even one the system opens on the page shown, is
 taken.
 
-### Getting started (Onboarding)
+### Adding a Host: its entries
 
-Onboarding groups first use, the installation guide, connecting and pairing
-(`screens/onboarding`). It has several entries, and each shows only the steps its entry, the
-platform and the current state need: nobody walks through every page.
+Adding a Host (`screens/settings/hosts/add`: first use, the installation help, this computer's
+Host in the desktop application, pairing) has several entries, and each shows only the steps its
+entry, the platform and the current state need: nobody walks through every page. Its addresses
+are unchanged (`/welcome`, `/install`, `/pair`).
 
 | Entry | What it opens |
 | --- | --- |
@@ -444,16 +487,15 @@ platform and the current state need: nobody walks through every page.
 - Once the Host approves, the App confirms its access and saves it by itself: no further tap.
   "Saved" is shown only when all three are done, with Open Host overview. Approved by the Host,
   confirmed by this device and saved here are three separate facts, each said as it is.
-- The Devices & access window (`/host-window`, Figma O30–O37, O50, O51, O60–O68, O72) works only
-  inside the desktop application (macOS: AlphaAvatar, `packaging/macos`, built by CI; not yet
-  accepted on a real Mac, nor signed and notarized for installing): in any browser it decides
+- Devices & access (`/host-window`, `screens/settings/hosts/host/access`) decides only inside the
+  desktop application, in its own window; in any browser, and in the App window, it decides
   nothing and says so.
 - In the desktop application, first use is this computer's Host: found and connected by itself
   (no address, code, approval or prompt) and the App goes on; where the management service is not
   running, the page says so and starts it; another Host found on this computer than the one saved
   is not connected to until the user chooses to use it. "Connect another Host" pairs others.
-- Onboarding connects and authorizes this App. Configuring a Host (its capabilities, `alphaavatar
-  setup`, the Host's Setup pages) is separate and not part of it.
+- Adding a Host connects and authorizes this App. Configuring a Host (its capabilities,
+  `alphaavatar setup`, the Host's Setup pages) is separate and not part of it.
 
 ### A Host's facts
 

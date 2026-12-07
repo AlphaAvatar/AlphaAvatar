@@ -167,17 +167,30 @@ public final class Recovery: @unchecked Sendable {
         }
     }
 
-    /// Open (or close) the local window, verified only; as the bridge answers it (`LocalChange`).
-    public func change(open: Bool) async -> JSONObject {
+    /// Open (or close) the local window, verified only, as operation `operation` (an ID the page
+    /// made: a result not known is read by it, `operation(_:)`, never by one reading of the
+    /// window); as the bridge answers it (`LocalChange`).
+    public func change(open: Bool, operation: String) async -> JSONObject {
         guard await session.valid() else { return ["outcome": "not_verified"] }
-        guard let api = await api() else { return ["outcome": "unknown"] }
+        guard let api = await api() else { return ["outcome": "refused", "code": "host_unavailable"] }
         do {
-            let answer = open ? try await api.openLocal() : try await api.closeLocal()
+            let answer = open ? try await api.openLocal(operation: operation) : try await api.closeLocal(operation: operation)
             return ["outcome": "done", "window": answer["window"] ?? NSNull()]
         } catch let refusal as HostRefusal {
             return ["outcome": "refused", "code": refusal.code]
         } catch {
             return ["outcome": "unknown"]
+        }
+    }
+
+    /// What became of operation `operation` (`LocalOperation`), or null when the Host knows none
+    /// (restarted since, or never received it); throws when the Host cannot be read.
+    public func operation(_ operation: String) async throws -> Any {
+        guard let api = await api() else { throw BridgeError.unavailable }
+        do {
+            return try await api.localOperation(operation)
+        } catch let refusal as HostRefusal where refusal.code == "not_found" {
+            return NSNull()
         }
     }
 }
