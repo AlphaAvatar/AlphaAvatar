@@ -1148,9 +1148,10 @@ export class PairingService {
     }
     if (!fresh()) return;
     if (choosing.signal.aborted && this.#registry.snapshot().selectedId !== entry.id) {
-      // Its page left before the choice was written, and none was: it waits for the page.
-      this.#unchosen = { entry, signal, fresh };
-      this.#show({ step: "confirming", entryId: entry.id });
+      // Its page left before the choice was written, and none was: taken up again, at once if a
+      // page is back (its `attach` came while this was ending, and found nothing waiting), else
+      // waiting for one. Only one choosing runs at a time; the page leaving again ends it again.
+      await this.#choose(entry, signal, fresh);
       return;
     }
     // Written (before the page left, if it did): what storage holds is said as it is.
@@ -1391,7 +1392,7 @@ export class PairingService {
 
   /** A pairing page shows this pairing (while it is mounted): the Host of a pairing confirmed
    * may be chosen here now, and a choosing left waiting for it goes on (nothing asked of the
-   * Host again). */
+   * Host again). One its page left that has not ended yet goes on as it ends (`#choose`). */
   attach(): void {
     this.#pages += 1;
     const waiting = this.#unchosen;

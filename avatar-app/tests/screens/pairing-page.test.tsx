@@ -150,6 +150,65 @@ describe("the pairing page, left while its Host is being chosen", () => {
     expect(changes()).toBe(asked); // No request, no confirmation again
   });
 
+  it("Close, then back on the page before the left choice has ended: it is chosen once it ends, on that page", async () => {
+    const entryId = await confirmedNotChosen();
+    const asked = changes();
+    const release = records.faults.hold("get", 1); // Choosing's own read of storage
+    await press("Try saving again");
+    await settled();
+
+    await press("Close Onboarding");
+    expect(screen).toHavePathname("/settings/hosts");
+    await press("Add Host"); // Back while the choice left is still waiting on storage
+    expect(screen).toHavePathname("/pair");
+    expect(runtime.services.registry.snapshot().selectedId).toBeNull();
+
+    const writes = records.writes;
+    release();
+    await settled();
+    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
+    expect(records.writes).toBe(writes + 1); // Chosen once
+    expect(changes()).toBe(asked); // No request, no confirmation again
+  });
+
+  it("left and back twice before the left choice has ended: chosen once, on the page shown", async () => {
+    const entryId = await confirmedNotChosen();
+    const asked = changes();
+    const release = records.faults.hold("get", 1);
+    await press("Try saving again");
+    await settled();
+
+    await press("Close Onboarding");
+    await press("Add Host");
+    await press("Close Onboarding");
+    await press("Add Host");
+    expect(screen).toHavePathname("/pair");
+
+    const writes = records.writes;
+    release();
+    await settled();
+    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
+    expect(records.writes).toBe(writes + 1);
+    expect(changes()).toBe(asked);
+  });
+
+  it("left, and not back when the left choice ends: nothing chosen behind the page", async () => {
+    await confirmedNotChosen();
+    const release = records.faults.hold("get", 1);
+    await press("Try saving again");
+    await settled();
+    await press("Close Onboarding");
+    await press("Close Settings"); // Further away
+    const writes = records.writes;
+    release();
+    await settled();
+    expect(runtime.services.registry.snapshot().selectedId).toBeNull();
+    expect(records.writes).toBe(writes);
+    expect(runtime.services.pairing.snapshot().step).toBe("confirming"); // Kept, for the page
+  });
+
   it("Close once the choice is being written: it stays written, and is said so", async () => {
     const entryId = await confirmedNotChosen();
     const release = records.faults.hold("set"); // Choosing's write, under way
