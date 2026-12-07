@@ -6,7 +6,7 @@
 import { describe, expect, it, jest } from "@jest/globals";
 
 import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/host-window";
-import type { PairingRequest, PairingView } from "../../src/protocol";
+import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostWindow } from "../../src/services/pairing/host-window";
 
 const REQUEST: PairingRequest = {
@@ -29,11 +29,21 @@ function view(...requests: PairingRequest[]): PairingView {
   return { code: null, requests, first_authorization: "open", local_window: null };
 }
 
-function bridge(outcome: HostWindowOutcome | Error, views: PairingView[] = [view(REQUEST)]) {
+const DEVICE = { id: "d1", name: "AlphaAvatar in a browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", scopes: ["manage", "pair"], created_at: "2026-12-06T00:01:00Z", last_seen_at: null, confirmed_at: null } as unknown as PairingDecision["device"];
+
+/** A stand-in bridge: each decision answers `outcome` (or throws it); `decisions`, what the Host
+ * answers reading a request's decision, in turn (its last kept). */
+function bridge(outcome: HostWindowOutcome | Error, views: PairingView[] = [view(REQUEST)], decisions: (PairingDecision | Error)[] = []) {
   const read = [...views];
+  const decided = [...decisions];
   return {
-    pairing: jest.fn(async () => read.length > 1 ? read.shift()! : read[0]!),
-    approve: jest.fn(async (_id: string, _shown: unknown) => {
+    pairing: jest.fn(async () => (read.length > 1 ? read.shift()! : read[0]!)),
+    decision: jest.fn(async (_id: string, _sha: string) => {
+      const next = decided.length > 1 ? decided.shift()! : decided[0]!;
+      if (next instanceof Error) throw next;
+      return next;
+    }),
+    approve: jest.fn(async (_id: string, _shown: unknown, _recording?: () => void) => {
       if (outcome instanceof Error) throw outcome;
       return outcome;
     }),
@@ -41,7 +51,15 @@ function bridge(outcome: HostWindowOutcome | Error, views: PairingView[] = [view
       if (outcome instanceof Error) throw outcome;
       return outcome;
     }),
+    close: jest.fn(),
   } satisfies HostWindowBridge;
+}
+
+/** Resolved by hand: a bridge call still under way. */
+function held<T>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => (release = resolve));
+  return { promise, release };
 }
 
 describe("the Host's local authorization window", () => {
@@ -49,6 +67,7 @@ describe("the Host's local authorization window", () => {
     const window = new HostWindow(null);
     await window.load();
     await window.approve();
+    await window.check();
     expect(window.snapshot()).toEqual({ step: "unavailable" });
   });
 
@@ -56,56 +75,144 @@ describe("the Host's local authorization window", () => {
     const given = bridge({ outcome: "approved", deviceId: "d1" });
     const window = new HostWindow(given);
     await window.load();
-    expect(window.snapshot()).toEqual({ step: "review", request: REQUEST, canceled: false });
+    expect(window.snapshot()).toEqual({ step: "review", request: REQUEST, canceled: false, changed: false });
     await window.approve();
-    expect(given.approve).toHaveBeenCalledWith(REQUEST.id, { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] });
+    expect(given.approve).toHaveBeenCalledWith(REQUEST.id, { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] }, expect.any(Function));
     expect(window.snapshot()).toMatchObject({ step: "approved", deviceId: "d1" });
   });
 
+  it("authenticates, then records: each shown as the native side says it, a rejection only recorded", async () => {
+    const decision = held<HostWindowOutcome>();
+    let recording: (() => void) | undefined;
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }), approve: jest.fn((_id: string, _shown: unknown, said?: () => void) => { recording = said; return decision.promise; }) };
+    const window = new HostWindow(given);
+    await window.load();
+    const approving = window.approve();
+    expect(window.snapshot()).toMatchObject({ step: "deciding", decision: "approve", stage: "authenticating" });
+    recording!();
+    expect(window.snapshot()).toMatchObject({ step: "deciding", stage: "recording" });
+    decision.release({ outcome: "approved", deviceId: "d1" });
+    await approving;
+    expect(window.snapshot()).toMatchObject({ step: "approved" });
+
+    const rejecting = new HostWindow(bridge({ outcome: "rejected" }));
+    await rejecting.load();
+    const rejected = rejecting.reject();
+    expect(rejecting.snapshot()).toMatchObject({ step: "deciding", decision: "reject", stage: "recording" });
+    await rejected;
+  });
+
   it("decides nothing when the operator cancels the system's authentication, or it fails", async () => {
-    const canceled = new HostWindow(bridge({ outcome: "canceled" }));
-    await canceled.load();
-    await canceled.approve();
-    expect(canceled.snapshot()).toEqual({ step: "review", request: REQUEST, canceled: true });
+    const canceled = bridge({ outcome: "canceled" });
+    const window = new HostWindow(canceled);
+    await window.load();
+    await window.approve();
+    expect(window.snapshot()).toEqual({ step: "review", request: REQUEST, canceled: true, changed: false });
+    expect(canceled.decision).not.toHaveBeenCalled();
 
     const failed = new HostWindow(bridge({ outcome: "not_verified" }));
     await failed.load();
     await failed.approve();
     expect(failed.snapshot()).toMatchObject({ step: "not_verified" });
+    await failed.check(); // Nothing to read: nothing was decided
+    expect(failed.snapshot()).toMatchObject({ step: "not_verified" });
+    failed.review(); // Back to the same request's review; or authenticate again from here
+    expect(failed.snapshot()).toMatchObject({ step: "review", canceled: false });
+    window.review();
+    expect(window.snapshot()).toEqual({ step: "review", request: REQUEST, canceled: false, changed: false });
   });
 
-  it("reads the same request again when the result is unknown: approved, still waiting, or ended", async () => {
-    for (const [after, step] of [
-      [{ ...REQUEST, state: "approved", device_id: "d1" }, "approved"],
-      [REQUEST, "review"],
-      [{ ...REQUEST, state: "expired" }, "ended"],
+  it("an unknown result reads what became of the same request (its ID and credential hash), never decides again", async () => {
+    for (const [answer, step] of [
+      [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }, "approved"],
+      [{ request: { ...REQUEST, state: "rejected" }, device: null }, "rejected"],
+      [{ request: REQUEST, device: null }, "review"],
+      [{ request: { ...REQUEST, state: "expired" }, device: null }, "ended"],
     ] as const) {
-      const given = bridge(new Error("no answer"), [view(REQUEST), view(after)]);
+      const given = bridge(new Error("no answer"), [view(REQUEST)], [answer as PairingDecision]);
       const window = new HostWindow(given);
       await window.load();
       await window.approve();
-      expect(window.snapshot()).toMatchObject({ step: "unknown" });
+      expect(window.snapshot()).toMatchObject({ step: "unknown", decision: "approve", unread: false });
       await window.check();
+      expect(given.decision).toHaveBeenCalledWith(REQUEST.id, REQUEST.credential_sha256);
       expect(window.snapshot()).toMatchObject({ step });
       expect(given.approve).toHaveBeenCalledTimes(1); // Never decided again by itself
     }
-    const gone = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST), view()]));
-    await gone.load();
-    await gone.approve();
-    await gone.check();
-    expect(gone.snapshot()).toMatchObject({ step: "ended", state: null }); // The Host restarted
   });
 
-  it("rejects, or says the Host refused a decision on a request changed meanwhile", async () => {
+  it("after the Host restarted: the device holding the credential is its approval; neither request nor device, no approval", async () => {
+    const approved = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: null, device: DEVICE }]));
+    await approved.load();
+    await approved.approve();
+    await approved.check();
+    expect(approved.snapshot()).toMatchObject({ step: "approved", deviceId: "d1", request: REQUEST });
+
+    // Gone from the list, and no device: not taken for an approval, a rejection or a failure.
+    const gone = new HostWindow(bridge({ outcome: "unknown" }, [view(REQUEST), view()], [{ request: null, device: null }]));
+    await gone.load();
+    await gone.reject();
+    await gone.check();
+    expect(gone.snapshot()).toMatchObject({ step: "ended", state: null });
+  });
+
+  it("a check that cannot reach the Host leaves the result unknown, and says so", async () => {
+    const given = bridge(new Error("no answer"), [view(REQUEST)], [new Error("socket"), { request: null, device: DEVICE }]);
+    const window = new HostWindow(given);
+    await window.load();
+    await window.approve();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", unread: true });
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "approved" });
+  });
+
+  it("a request changed after it was shown is never approved as it was: the Host refuses, and it is reviewed again as it is now", async () => {
+    const changed = { ...REQUEST, comparison_code: "130572", credential_sha256: "b".repeat(64) };
+    const given = bridge({ outcome: "refused", code: "pairing_mismatch" }, [view(REQUEST)], [{ request: changed, device: null }]);
+    const window = new HostWindow(given);
+    await window.load();
+    await window.approve();
+    expect(window.snapshot()).toMatchObject({ step: "refused", code: "pairing_mismatch" });
+    await window.check();
+    expect(window.snapshot()).toEqual({ step: "review", request: changed, canceled: false, changed: true });
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects, or says the Host refused a decision on a request decided meanwhile", async () => {
     const rejected = new HostWindow(bridge({ outcome: "rejected" }));
     await rejected.load();
     await rejected.reject();
     expect(rejected.snapshot()).toMatchObject({ step: "rejected" });
 
-    const refused = new HostWindow(bridge({ outcome: "refused", code: "pairing_mismatch" }));
+    const refused = new HostWindow(bridge({ outcome: "refused", code: "pairing_decided" }));
     await refused.load();
     await refused.approve();
-    expect(refused.snapshot()).toMatchObject({ step: "refused", code: "pairing_mismatch" });
+    expect(refused.snapshot()).toMatchObject({ step: "refused", code: "pairing_decided" });
+  });
+
+  it("a page left takes no result that arrives after it: neither a decision nor a check", async () => {
+    const decision = held<HostWindowOutcome>();
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }), approve: jest.fn(() => decision.promise) };
+    const window = new HostWindow(given);
+    await window.load();
+    const approving = window.approve();
+    expect(window.snapshot()).toMatchObject({ step: "deciding" });
+    window.leave();
+    decision.release({ outcome: "approved", deviceId: "d1" });
+    await approving;
+    expect(window.snapshot()).toEqual({ step: "reading" }); // The next page reads afresh
+
+    const read = held<PairingDecision>();
+    const checking = new HostWindow({ ...bridge({ outcome: "unknown" }), decision: jest.fn(() => read.promise) });
+    await checking.load();
+    await checking.approve();
+    const check = checking.check();
+    checking.leave();
+    await checking.load(); // Another page: the same request, waiting
+    read.release({ request: null, device: DEVICE });
+    await check;
+    expect(checking.snapshot()).toMatchObject({ step: "review" });
   });
 
   it("shows nothing to decide when no first device waits, and says when the Host cannot be read", async () => {

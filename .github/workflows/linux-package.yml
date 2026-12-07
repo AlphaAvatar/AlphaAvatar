@@ -184,6 +184,30 @@ jobs:
           alphaavatar config check \
             'runtime.inference.methods={"alphaavatar.voice.vad.silero": {"workers": 2}}' \
             | grep -F 'alphaavatar.voice.vad.silero x2'
+      - name: The installed Host's local entry serves the App the package carries
+        working-directory: /
+        run: |
+          # From the setup environment current now points at, as a person's Host runs: it finds
+          # the export beside the base's Python by itself, no setting naming it.
+          export ALPHAAVATAR_HOME="$RUNNER_TEMP/host-home"
+          mkdir -p "$ALPHAAVATAR_HOME/settings/host"
+          printf 'management:\n  local_port: 0\n' > "$ALPHAAVATAR_HOME/settings/host/settings.yaml"
+          alphaavatar host start < /dev/null > "$RUNNER_TEMP/host.log" 2>&1 &
+          for _ in $(seq 1 150); do
+            [[ -f "$ALPHAAVATAR_HOME/run/host/host.json" ]] && break
+            sleep 0.2
+          done
+          # Any Python reads the page: the base's, as the machine has none of its own.
+          py="$(ls -d "$HOME"/.local/lib/alphaavatar/versions/*/python/bin/python3 | head -n 1)"
+          status="$(alphaavatar host status --json)"
+          "$py" -I -c '
+          import json, sys, urllib.request
+          local = json.loads(sys.argv[1])["management"]["local"]
+          page = urllib.request.urlopen(local + "/pair").read().decode()
+          assert "/_expo/static/js/web/" in page, page[:300]
+          print("The local entry serves the App:", local)
+          ' "$status" || { cat "$RUNNER_TEMP/host.log" >&2; exit 1; }
+          alphaavatar host stop
       - name: Report sizes and the glibc floor
         run: |
           ls -l /srv/alphaavatar

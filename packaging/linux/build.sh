@@ -274,7 +274,7 @@ from alphaavatar.host.service.management.security.identity import host_id_of, un
 link = re.search(r"alphaavatar://pair\?\S+", sys.argv[1]).group(0)
 status = json.loads(sys.argv[2])
 fields = parse_qs(urlsplit(link).query, strict_parsing=True)
-assert sorted(fields) == ["code", "expires", "ik", "r", "spki", "v"], sorted(fields)
+assert sorted(fields) == ["code", "expires", "g", "ik", "r", "spki", "v"], sorted(fields)
 assert fields["v"] == ["2"] and fields["r"][0] == "https://host.example:8091", fields
 routes = fields["r"]  # Then its own, on this machine's network address: each once, each HTTPS.
 assert len(set(routes)) == len(routes) and all(r.startswith("https://") for r in routes), routes

@@ -137,6 +137,15 @@ async def test_a_first_device_asks_through_the_local_entry_and_confirms_and_leav
         )
         assert status == 200 and approved["device"]["scopes"] == ["manage", "pair"]
 
+        # Its answer lost, the Host's own user reads what became of it by the hash shown; the
+        # local entry (anyone on this machine) cannot.
+        asked = f"/api/pairing/requests/{REQUEST}/decision?credential_sha256={digest(CREDENTIAL)}"
+        status, decided = await owner(service, "GET", asked)
+        assert status == 200 and decided["device"]["id"] == approved["device"]["id"]
+        assert decided["request"]["state"] == "approved"
+        status, _, _ = await send(service.local + asked)
+        assert status == 401
+
         # Its device sees it approved (its credential proves the request is its own), confirms
         # and leaves: each change with {} as JSON, from its own page.
         bearer = {"Authorization": f"Bearer {CREDENTIAL}"}
@@ -293,8 +302,18 @@ async def test_the_local_entry_serves_the_app_s_export_and_nothing_outside_it(
             status, headers, text = await send(service.local + path, raw=True)
             assert status == 200 and "<title>App</title>" in text
             assert headers["Cache-Control"] == "no-store"
-            assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
-            assert "script-src 'self'" in headers["Content-Security-Policy"]
+            policy = dict(
+                part.strip().split(" ", 1) for part in headers["Content-Security-Policy"].split(";")
+            )
+            assert policy["frame-ancestors"] == "'none'" and policy["script-src"] == "'self'"
+            assert policy["object-src"] == "'none'" and policy["base-uri"] == "'none'"
+            # Its own origin, and the Hosts a person adds: HTTPS, or HTTP on loopback only.
+            assert policy["connect-src"].split() == [
+                "'self'",
+                "https:",
+                "http://127.0.0.1:*",
+                "http://localhost:*",
+            ]
             assert headers["X-Content-Type-Options"] == "nosniff"
         status, headers, _ = await send(
             service.local + "/_expo/static/js/web/entry-0123.js", raw=True
@@ -322,3 +341,34 @@ async def test_a_host_without_an_export_says_so_on_its_local_entry(
     async with serving(host(paths), owned_addresses) as service:
         status, _, text = await send(service.local + "/", raw=True)
         assert status == 404 and "serves no Web App" in text
+
+
+@pytest.mark.parametrize(
+    ("python", "found"),
+    [
+        ("tree/python", True),  # The build's tree, as its smoke check runs it
+        ("prefix/versions/0.7.0-0123456789ab/python", True),  # Installed (a setup env's base too)
+        ("uv/cpython-3.13.12-linux-x86_64-gnu", False),  # A source checkout's Python
+    ],
+    ids=["build-tree", "installed", "source-checkout"],
+)
+def test_the_package_s_export_is_found_beside_its_own_python_however_it_lies(
+    tmp_path, monkeypatch, python, found
+):
+    import sys
+
+    from alphaavatar.host.service.management.access import web_app
+
+    base = tmp_path / python
+    base.mkdir(parents=True)
+    if found:
+        share = base.parent / "share" / "alphaavatar"
+        (share / "app").mkdir(parents=True)
+        (share / "manifest.json").write_text("{}")
+        (share / "app" / "index.html").write_text("<!doctype html>")
+    monkeypatch.setattr(sys, "base_prefix", str(base))
+    assert web_app.bundled() == ((base.parent / "share/alphaavatar/app") if found else None)
+
+    if found:  # The package's, without its export: none, never another directory
+        (base.parent / "share/alphaavatar/app/index.html").unlink()
+        assert web_app.bundled() is None

@@ -139,10 +139,10 @@ async def test_closing_refuses_new_requests_only_a_request_made_is_still_repeate
     # Another request under its ID is still refused as a conflict, not as closed.
     assert refusal(lambda: local(pairing, credential=OTHER)) == "request_conflict"
 
-    # A Host restarted (nothing in memory): the same request is refused as closed now, and the
-    # device confirms by its credential alone (devices.confirm_self, as the API answers).
+    # A Host restarted (nothing in memory): the same request sent again is refused as its
+    # credential is a device's already, which confirms by it alone (never a second request).
     restarted = Pairing(reloaded(paths))
-    assert refusal(lambda: local(restarted)) == "bootstrap_closed"
+    assert refusal(lambda: local(restarted)) == "already_paired"
     assert restarted._devices.authorize(CREDENTIAL) is not None
 
 
@@ -278,6 +278,29 @@ async def test_the_owner_reopens_a_window_for_one_request_until_it_ends(
     assert pairing.local_state(VISITOR)["open"] is False
     assert refusal(lambda: local(pairing, "Zm9yLXRoZS10ZXN0LTAwNA", "x" * 40)) == "bootstrap_closed"
     assert late.expires_at < later
+
+
+async def test_reopening_again_answers_the_window_open_never_one_replacing_a_request_waiting(
+    pairing, devices
+):
+    local(pairing)
+    await approve(pairing)
+    window = await pairing.open_local(OWNER)
+    # A second click, a retry after an answer lost, two at once: the same window, its end kept.
+    again, twice = await asyncio.gather(pairing.open_local(OWNER), pairing.open_local(OWNER))
+    assert again is window and twice is window
+    local(pairing, SECOND, OTHER)
+    # Asked again while its request waits: the same window still; the request stays decidable.
+    assert await pairing.open_local(OWNER) is window
+    assert refusal(lambda: local(pairing, THIRD_ID, THIRD)) == "bootstrap_closed"
+    device = await approve(pairing, SECOND)
+    assert device.scopes == (Scope.MANAGE, Scope.PAIR)
+    assert pairing.poll(SECOND, OTHER).state == PairingRequestState.APPROVED
+
+    # Its request decided: a new window may open, for one request again.
+    fresh = await pairing.open_local(OWNER)
+    assert fresh is not window and fresh.requests == []
+    assert local(pairing, THIRD_ID, THIRD).state == PairingRequestState.PENDING
 
 
 async def test_a_reopened_window_ends_with_the_host(pairing, devices, paths):

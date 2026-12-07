@@ -2,7 +2,7 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 
-import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/pairing/PairingScreen";
+import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/onboarding/pairing/PairingScreen";
 import type { CredentialStage } from "../../src/services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
 import { avatarView, connected, savedHost } from "../support/screens";
@@ -15,13 +15,14 @@ const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
 const KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
 const HOST = "abcdefghijklmnopqrstuvwxyz234567";
 const INVITATION =
-  `alphaavatar://pair?v=2&ik=${KEY}&code=ABCD-EFGH` +
+  `alphaavatar://pair?v=2&ik=${KEY}&code=ABCD-EFGH&g=0123456789abcdef` +
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}&spki=${PIN}`;
 const TARGET: PairingTarget = {
   kind: "invitation",
   address: "https://192.168.1.20:8091",
   routes: ["https://192.168.1.20:8091"],
   code: "ABCD-EFGH",
+  generation: "0123456789abcdef",
   expected: { identityKey: KEY, spki: PIN, expiresAt: Date.parse("2026-12-01T00:10:00Z") },
   deviceName: "Phone",
   persistence: "session",
@@ -73,6 +74,7 @@ describe("the pairing screens", () => {
       address: "https://192.168.1.20:8091",
       routes: ["https://192.168.1.20:8091"],
       code: "ABCD-EFGH",
+      generation: "0123456789abcdef",
       expected: { expiresAt: Date.parse("2026-12-01T00:10:00Z"), identityKey: KEY, spki: PIN },
       deviceName: "Phone",
       persistence: "session",
@@ -242,7 +244,8 @@ describe("the pairing screens", () => {
     await show({ step: "requesting", target: TARGET });
     expect(screen.getByText("Sending saved request")).toBeTruthy();
     await show({ step: "confirming", entryId: "e" });
-    expect(screen.getByText("Approved: confirming")).toBeTruthy();
+    expect(screen.getByText("Finishing your connection")).toBeTruthy();
+    expect(screen.getByText("Finishing automatically")).toBeTruthy(); // No tap of its own (O15, O22)
   });
 
   it("say a withdrawal without an answer is of unknown result, keeping what it needs, and offer to withdraw again", async () => {
@@ -316,7 +319,7 @@ describe("the pairing screens", () => {
   });
 
   describe("on the Host's own computer", () => {
-    const HERE: PairingTarget = { kind: "local", address: "http://127.0.0.1:8091", routes: ["http://127.0.0.1:8091"], code: "", expected: null, deviceName: "AlphaAvatar in a browser", persistence: "session" };
+    const HERE: PairingTarget = { kind: "local", address: "http://127.0.0.1:8091", routes: ["http://127.0.0.1:8091"], code: "", generation: null, expected: null, deviceName: "AlphaAvatar in a browser", persistence: "session" };
     const LOCAL = { ...REQUEST, kind: "local" as const, comparisonCode: "714206" };
 
     it("asks to authorize this browser for the Host and its devices, nothing to compare by hand", async () => {
@@ -336,6 +339,45 @@ describe("the pairing screens", () => {
       expect(screen.queryByText(/Saved request/)).toBeTruthy(); // The request ID only as a detail
       await fireEvent.press(screen.getByLabelText("Continue checking"));
       expect(given.resume).toHaveBeenCalledWith("e");
+      expect(given.begin).not.toHaveBeenCalled();
+    });
+
+    it("O38: cancelling asks the Host to withdraw it; closing is a different action, and nothing stops waiting here", async () => {
+      const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL });
+      await fireEvent.press(screen.getByLabelText("Cancel request"));
+      expect(screen.getByText("Cancel this local request?")).toBeTruthy();
+      expect(screen.getByText("Closing is a different action")).toBeTruthy();
+      expect(screen.queryByLabelText("Stop waiting")).toBeNull();
+      // The dialog's (in the page) before the footer's, which only opened it.
+      const [inDialog, footer] = screen.getAllByLabelText("Cancel request");
+      await fireEvent.press(footer!);
+      expect(given.withdraw).not.toHaveBeenCalled();
+      await fireEvent.press(inDialog!);
+      expect(given.withdraw).toHaveBeenCalledTimes(1);
+    });
+
+    it("O33, O39: declined or canceled, no access granted; reviewing access makes no request until approval is opened again", async () => {
+      const onClose = jest.fn();
+      const given = await show({ step: "rejected", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } }, actions(), { onClose });
+      expect(screen.getByText("Local authorization was declined")).toBeTruthy();
+      expect(screen.getByText("No access was granted")).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText("Review access"));
+      expect(onClose).toHaveBeenCalled();
+      expect(given.begin).not.toHaveBeenCalled();
+      expect(given.request).not.toHaveBeenCalled();
+    });
+
+    it("O39: canceled as the Host confirmed it", async () => {
+      await show({ step: "withdrawn", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } });
+      expect(screen.getByText("Local request canceled")).toBeTruthy();
+      expect(screen.getByText(/confirmed that pending request Zm9yLXRo… was withdrawn/)).toBeTruthy();
+    });
+
+    it("O40: a cancellation not known goes on with the same withdrawal, by its ID; no new request", async () => {
+      const given = await show({ step: "leaving", entryId: "e", interrupted: true, of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ" } });
+      expect(screen.getByText("Cancellation result unknown")).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText("Continue checking"));
+      expect(given.withdraw).toHaveBeenCalledWith("e");
       expect(given.begin).not.toHaveBeenCalled();
     });
 

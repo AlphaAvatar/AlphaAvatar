@@ -865,6 +865,7 @@
         "version_required",
         "origin_refused",
         "pairing_refused",
+        "already_paired",
         "pairing_unavailable",
         "request_conflict",
         "invalid_media_type",
@@ -977,6 +978,46 @@
         }
       ],
       "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/PairingDecision"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.decision",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/pairing/requests/{id}/decision",
+      "path_params": [
+        {
+          "name": "id",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": {
+        "$ref": "#/schemas/DecisionQuery"
+      },
       "status": 200,
       "versioned": true
     },
@@ -1111,6 +1152,7 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "already_paired",
         "bootstrap_closed",
         "local_request_pending",
         "request_conflict",
@@ -1309,6 +1351,10 @@
       "details": null,
       "status": 409
     },
+    "already_paired": {
+      "details": null,
+      "status": 409
+    },
     "avatar_changed": {
       "details": null,
       "status": 409
@@ -1455,7 +1501,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "eeff3ee5688ae534",
+  "protocol": "6c27ef3fad95b512",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2111,6 +2157,19 @@
         "credentials",
         "stored_changed_at",
         "problem"
+      ],
+      "type": "object"
+    },
+    "DecisionQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "credential_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "credential_sha256"
       ],
       "type": "object"
     },
@@ -3022,6 +3081,36 @@
       ],
       "type": "string"
     },
+    "PairingDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/DeviceView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/PairingRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request",
+        "device"
+      ],
+      "type": "object"
+    },
     "PairingKind": {
       "enum": [
         "invitation",
@@ -3443,6 +3532,18 @@
         "device_name": {
           "minLength": 1,
           "type": "string"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{16}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "scopes": {
           "default": [],

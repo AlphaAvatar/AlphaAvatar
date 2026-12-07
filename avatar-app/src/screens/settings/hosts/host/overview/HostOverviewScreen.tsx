@@ -5,8 +5,8 @@
  * can take: check again, see the connection's details, pair (when this device is not paired,
  * or its credential was refused and removed), continue a pairing kept.
  */
-import { FactCard, Grid, GridCell, PageHeading } from "../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../components/controls/inputs";
+import { FactCard, Grid, GridCell, PageHeading } from "../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../components/controls/inputs";
 import {
   ago,
   authorizationFact,
@@ -18,11 +18,11 @@ import {
   routesFact,
   runningConfigFact,
   savedConfigFact,
-} from "../../../../components/host/facts";
-import { paths, useNavigate, type Navigate } from "../../../../components/shell/navigation";
-import type { ConnectionState } from "../../../../services/connection/connection-view";
-import type { HostEntry } from "../../../../services/hosts/host-registry";
-import { HostShell } from "../../shells";
+} from "../../../../../components/host/facts";
+import { paths, useNavigate, type Navigate } from "../../../../../components/shell/navigation";
+import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import type { HostEntry } from "../../../../../services/hosts/host-registry";
+import { HostShell } from "../../../shells";
 import { refreshAction, type HostPageProps } from "../page";
 
 /** The next step a fact calls for, when this App can take it: never pairing again for a 403. */

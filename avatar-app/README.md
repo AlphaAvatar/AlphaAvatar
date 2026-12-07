@@ -24,9 +24,10 @@ avatar-app/
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
 │   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
-│   ├── screens/         # Pages by function, as the routes are: onboarding/, pairing/, interaction/,
-│   │                    # workbench/, settings/ (overview/, preferences/, hosts/, and host/ for the
-│   │                    # Host Settings manages: overview/, configuration/, connection/); a page's
+│   ├── screens/         # Pages nested by function: onboarding/ (pairing/, with the Host window's
+│   │                    # host-window/), interaction/, workbench/, settings/ (overview/, preferences/,
+│   │                    # hosts/, holding host/ for the Host Settings manages: overview/,
+│   │                    # configuration/, connection/); a page's
 │   │                    # own components beside it in components/
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/
 │   │                    # (inputs, icons, dialog), content/ (panels, cards), host/ (a Host's facts
@@ -225,7 +226,13 @@ invitation's. For an address entered by hand, the user compares the identity fin
 found with the computer's screen. Then the App makes a request ID and a credential and keeps them
 (with the code, name and scopes) before anything carries them, has the identity sign a fresh
 challenge, and asks for `manage` under its own request ID with the credential's hash. An answer
-lost leaves the request kept, to be sent again as it was: the Host finds the same request. Only
+lost leaves the request kept. Going on, its credential is confirmed first (it may have been
+approved, and the Host restarted since): confirmed, it is saved, never asked for again; refused by
+the Host as unknown, the request is sent again as it was, and the Host finds the same request; no
+answer keeps everything. A credential a device holds already is refused as a new request
+(`already_paired`) and confirmed instead. An invitation names its code's generation (`g`): a
+request sent again once that code ended (a new code made, the Host restarted) is told so, never
+counted as a wrong code against the current one. Only
 the Host's refusal of the request itself drops it (a wrong code, no code, a conflicting ID, an
 invalid request); a refusal of the identity or challenge request before it does not, nor a
 version not this App's, which is said and waited out. The App shows the request code to compare
@@ -254,14 +261,16 @@ which serves this App's Web export) asks as the first device, without a code: ge
 offers "Authorize this browser" when a Host answers `/hello` at the page's own origin, and the
 same pairing (its credential kept before it is sent, its identity proved over that origin, its
 request code compared) asks for `manage` and `pair` there (`services/pairing`, `beginLocal`). A
-local request it keeps already is gone on with, never a second one. When the Host takes no first
-device (one holds `pair`, or another local request waits), it says so and sends nothing. A refusal
-of a request sent again that may follow its approval (`bootstrap_closed`, `local_request_pending`)
-drops nothing at once: the credential is confirmed first, as for a request a restarted Host no
-longer knows, and only the Host refusing that credential ends it; no answer keeps everything. The
-decision is the Host's own user's (its application's local window, with the operating system
-verifying whoever approves, is the next stage; `services/pairing/host-window.ts` holds the
-window's states over its bridge, `platform/host-window.ts`, which no page here has yet). The Web
+local request it keeps already is gone on with, never a second one, in the same order as above:
+its credential confirmed first, so a window the Host's owner opened again never takes it as a
+new request. When the Host takes no first device (one holds `pair`, or another local request
+waits), it says so and sends nothing. The decision is the Host's own user's, in the Host
+application's local window (`/host-window`, `screens/onboarding/pairing/host-window`): the
+operating system authenticates whoever approves; cancelled or failed, nothing is decided; a
+result not known is read from the Host (`GET /api/pairing/requests/{id}/decision`, the request
+and the device holding its credential), never decided again; a page left takes no later result.
+The window's native side, its bridge (`platform/host-window.ts`), is the next stage: no browser
+has it, and there the page decides nothing. The Web
 export served there checks the Host's version and identity as anywhere: a page left open across
 an upgrade meets the version check.
 
@@ -311,6 +320,33 @@ returns to it (a link opened there instead makes new entries, and leaves it gone
 pairing page remembers which invitation each history entry took: coming back to the entry does
 not begin it again, while another invitation, even one the system opens on the page shown, is
 taken.
+
+### Getting started (Onboarding)
+
+Onboarding groups first use, the installation guide, connecting and pairing
+(`screens/onboarding`). It has several entries, and each shows only the steps its entry, the
+platform and the current state need: nobody walks through every page.
+
+| Entry | What it opens |
+| --- | --- |
+| First use of the App | The welcome page (no Host saved yet): the installation guide, or connecting by invitation or by address and code. |
+| Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
+| An invitation link | Pairing with the Host it names. Scanning a QR code inside the App is not available yet; a link the system opens (from a code the camera read) is. |
+| A page served by this computer's Host | Where that Host takes a first device, "Authorize this browser" for this client; otherwise it says the Host already has an owner. |
+
+- Opened from the Hosts, Close returns to the Hosts; any other entry returns as the flow
+  records it (above).
+- Leaving or closing the pairing page does not withdraw the request under way: coming back
+  resumes the same request, never a second one. Only Cancel request (or Withdraw request)
+  withdraws it.
+- Once the Host approves, the App confirms its access and saves it by itself: no further tap.
+  "Saved" is shown only when all three are done, with Open Host overview. Approved by the Host,
+  confirmed by this device and saved here are three separate facts, each said as it is.
+- The Host's local authorization window (`/host-window`, Figma O30–O37, O50, O51) works only
+  inside the Host's own application, which is not delivered yet: in any browser that page decides
+  nothing and says so.
+- Onboarding connects and authorizes this App. Configuring a Host (its capabilities, `alphaavatar
+  setup`, the Host's Setup pages) is separate and not part of it.
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a

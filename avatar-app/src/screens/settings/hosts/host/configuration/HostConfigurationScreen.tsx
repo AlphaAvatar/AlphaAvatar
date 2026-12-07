@@ -3,9 +3,9 @@
  * with, the bundles saved and the default, whether saved changes wait for a restart, and Doctor's
  * input, each apart. Read-only: changing configuration comes with a later batch.
  */
-import { Body, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../components/content/blocks";
-import { diagnosticFact, freshness, restartFact, runningConfigFact, savedConfigFact } from "../../../../components/host/facts";
-import { HostShell } from "../../shells";
+import { Body, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../../components/content/blocks";
+import { diagnosticFact, freshness, restartFact, runningConfigFact, savedConfigFact } from "../../../../../components/host/facts";
+import { HostShell } from "../../../shells";
 import { refreshAction, type HostPageProps } from "../page";
 
 export function HostConfigurationScreen({ entry, connection, now, problem, onRetry, onRefresh }: HostPageProps) {

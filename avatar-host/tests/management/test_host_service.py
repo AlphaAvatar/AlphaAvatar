@@ -191,6 +191,7 @@ async def test_a_pairing_code_comes_with_its_invitation_and_nothing_that_outlive
         "v": "2",
         "ik": channels.service.documents.identity.identity_key,
         "code": code["code"],
+        "g": code["generation"],  # Its generation: a request sent again once it ended is told so
         "expires": code["expires_at"],
         "r": channels.service.listen,
     }  # On loopback it serves no certificate: no pin. Never a credential.
@@ -231,13 +232,16 @@ async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
     async with serving(service, owned_addresses):
         owned_addresses.add(("127.0.0.1", int(service.listen.rsplit(":", 1)[1])))
         code, made = await service.pairing.new_code(OWNER)
-        invited = service.invite(code, made.to_dict()["expires_at"], None)
+        invited = service.invite(code, made.generation, made.to_dict()["expires_at"], None)
         port = service.listen.rsplit(":", 1)[1]
         assert invited["invitation_url"] == f"https://192.168.1.20:{port}"
         assert f"spki={service.identity()['tls_spki']}" in invited["invitation"]
 
         monkeypatch.setattr(invitation, "lan_address", lambda family: None)
-        assert service.invite(code, made.to_dict()["expires_at"], None)["invitation"] is None
+        assert (
+            service.invite(code, made.generation, made.to_dict()["expires_at"], None)["invitation"]
+            is None
+        )
 
 
 async def test_an_invitation_lists_every_route_of_the_host_the_one_asked_for_first(
@@ -258,7 +262,8 @@ async def test_an_invitation_lists_every_route_of_the_host_the_one_asked_for_fir
         expires = made.to_dict()["expires_at"]
 
         def routes(asked):
-            return parse_qs(urlsplit(service.invite(code, expires, asked)["invitation"]).query)["r"]
+            invited = service.invite(code, made.generation, expires, asked)
+            return parse_qs(urlsplit(invited["invitation"]).query)["r"]
 
         # Its own routes, as its document lists them (sorted); one asked for first, never twice.
         assert json.loads(service.signed_document()[0])["routes"] == sorted(
@@ -291,13 +296,13 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
     async with serving(service, owned_addresses):
         port = service.listen.rsplit(":", 1)[1]
         code, made = await service.pairing.new_code(OWNER)
-        invited = service.invite(code, made.to_dict()["expires_at"], None)
+        invited = service.invite(code, made.generation, made.to_dict()["expires_at"], None)
         assert invited["invitation_url"] == f"https://[2001:db8::5]:{port}"
         assert set(asked) == {socket.AF_INET6}
 
         # No IPv6 address a device reaches: no invitation, and why; never an IPv4 one.
         monkeypatch.setattr(invitation, "lan_address", lambda family: None)
-        refused = service.invite(code, made.to_dict()["expires_at"], None)
+        refused = service.invite(code, made.generation, made.to_dict()["expires_at"], None)
         assert refused["invitation"] is None and "IPv6" in refused["invitation_problem"]
 
 

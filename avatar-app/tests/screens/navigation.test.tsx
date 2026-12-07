@@ -285,7 +285,7 @@ describe("Settings opened from getting started", () => {
 /** An invitation link's query, with its own code. */
 function invitation(code: string): string {
   const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(86);
-  return `v=2&ik=${key}&code=${code}&expires=${encodeURIComponent("2099-01-01T00:00:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}`;
+  return `v=2&ik=${key}&code=${code}&g=0123456789abcdef&expires=${encodeURIComponent("2099-01-01T00:00:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}`;
 }
 
 describe("an invitation, once per history entry", () => {

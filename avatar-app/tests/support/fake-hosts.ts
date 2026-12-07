@@ -152,12 +152,16 @@ const ISO = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z")
 export class FakeHost {
   /** Its identity: a new one unless given; replaced, another Host answers. */
   identity: FakeIdentity;
-  /** The active pairing code, if any; and the requests made, by ID. */
+  /** The active pairing code, if any, and its generation (as its invitation names it); and the
+   * requests made, by ID. */
   code: string | null = null;
+  generation = "0123456789abcdef";
   readonly requests = new Map<string, FakeRequest>();
   /** Whether a first device may ask without a code (until one is granted `pair`; kept across a
    * restart, as the Host stores it with the devices). */
   firstOpen = true;
+  /** Wrong codes tried against its current code. */
+  wrongCodes = 0;
   #comparisons = 0;
   /** The devices it authorizes, by their credential's SHA-256 (hex). */
   readonly devices = new Map<string, FakeDevice>();
@@ -273,7 +277,7 @@ export class FakeHost {
     }
   }
 
-  submit(id: string, body: { code?: string; device_name?: string; scopes?: string[]; credential_sha256?: string }, now: number) {
+  submit(id: string, body: { code?: string; generation?: string; device_name?: string; scopes?: string[]; credential_sha256?: string }, now: number) {
     this.#lapse(now);
     const existing = this.requests.get(id);
     const scopes = body.scopes ?? ["manage"];
@@ -286,8 +290,14 @@ export class FakeHost {
       if (!same) return { status: 409, error: "request_conflict", body: null };
       return { status: 200, error: null, body: this.#view(id, existing) };
     }
+    if (this.devices.has(body.credential_sha256 ?? "")) return { status: 409, error: "already_paired", body: null };
     if (this.code === null) return { status: 409, error: "pairing_unavailable", body: null };
-    if (body.code !== this.code) return { status: 403, error: "pairing_refused", body: null };
+    // A code that ended, named by its generation: told so, never counted as a wrong one.
+    if (body.generation !== undefined && body.generation !== this.generation) return { status: 409, error: "pairing_unavailable", body: null };
+    if (body.code !== this.code) {
+      this.wrongCodes += 1;
+      return { status: 403, error: "pairing_refused", body: null };
+    }
     const request: FakeRequest = {
       state: "pending",
       kind: "invitation",
@@ -329,6 +339,7 @@ export class FakeHost {
       if (!same) return { status: 409, error: "request_conflict", body: null };
       return { status: 200, error: null, body: this.#view(id, existing) };
     }
+    if (this.devices.has(body.credential_sha256 ?? "")) return { status: 409, error: "already_paired", body: null };
     if (!this.firstOpen) return { status: 409, error: "bootstrap_closed", body: null };
     if ([...this.requests.values()].some((request) => request.kind === "local" && request.state === "pending")) {
       return { status: 409, error: "local_request_pending", body: null };

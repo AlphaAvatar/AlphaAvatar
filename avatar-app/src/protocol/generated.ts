@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "eeff3ee5688ae534";
+export const PROTOCOL = "6c27ef3fad95b512";
 export const SEMANTIC_REVISION = 2;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -169,6 +169,11 @@ export const credentialsSchema = z.strictObject({
   stored_changed_at: z.string().nullable(),
 });
 export type Credentials = z.infer<typeof credentialsSchema>;
+
+export const decisionQuerySchema = z.strictObject({
+  credential_sha256: z.string().regex(new RegExp("^[0-9a-f]{64}$", "u")),
+});
+export type DecisionQuery = z.infer<typeof decisionQuerySchema>;
 
 export const defaultBundleSchema = z.strictObject({
   default_bundle: z.string(),
@@ -399,14 +404,6 @@ export type PairingKind = z.infer<typeof pairingKindSchema>;
 export const pairingRequestStateSchema = z.enum(["pending", "approved", "rejected", "withdrawn", "expired", "invalidated", "completed"]);
 export type PairingRequestState = z.infer<typeof pairingRequestStateSchema>;
 
-export const pairingPollSchema = z.strictObject({
-  comparison_code: z.string(),
-  device_id: z.string().nullable(),
-  id: z.string(),
-  state: pairingRequestStateSchema,
-});
-export type PairingPoll = z.infer<typeof pairingPollSchema>;
-
 export const pairingRequestSchema = z.strictObject({
   comparison_code: z.string(),
   created_at: z.string(),
@@ -423,6 +420,20 @@ export const pairingRequestSchema = z.strictObject({
   state: pairingRequestStateSchema,
 });
 export type PairingRequest = z.infer<typeof pairingRequestSchema>;
+
+export const pairingDecisionSchema = z.strictObject({
+  device: deviceViewSchema.nullable(),
+  request: pairingRequestSchema.nullable(),
+});
+export type PairingDecision = z.infer<typeof pairingDecisionSchema>;
+
+export const pairingPollSchema = z.strictObject({
+  comparison_code: z.string(),
+  device_id: z.string().nullable(),
+  id: z.string(),
+  state: pairingRequestStateSchema,
+});
+export type PairingPoll = z.infer<typeof pairingPollSchema>;
 
 export const pairingViewSchema = z.strictObject({
   code: pairingCodeSchema.nullable(),
@@ -492,6 +503,7 @@ export const submitPairingSchema = z.strictObject({
   code: z.string().min(1),
   credential_sha256: z.string().min(64).max(64),
   device_name: z.string().min(1),
+  generation: z.string().regex(new RegExp("^[0-9a-f]{16}$", "u")).nullable().optional(),
   scopes: z.array(scopeSchema).optional(),
 });
 export type SubmitPairing = z.infer<typeof submitPairingSchema>;
@@ -1226,6 +1238,7 @@ export const ENDPOINTS = {
       "version_required",
       "origin_refused",
       "pairing_refused",
+      "already_paired",
       "pairing_unavailable",
       "request_conflict",
       "invalid_media_type",
@@ -1306,6 +1319,38 @@ export const ENDPOINTS = {
       "not_found",
       "already_approved",
       "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "pairing.decision": {
+    "method": "GET",
+    "path": "/api/pairing/requests/{id}/decision",
+    "pathParams": [
+      {
+        "name": "id",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "pair"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
       "misdirected",
       "version_mismatch",
       "internal"
@@ -1432,6 +1477,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "already_paired",
       "bootstrap_closed",
       "local_request_pending",
       "request_conflict",
@@ -1609,6 +1655,7 @@ export const ANSWERS = {
   "pairing.submit": pairingRequestSchema,
   "pairing.poll": pairingPollSchema,
   "pairing.withdraw": pairingPollSchema,
+  "pairing.decision": pairingDecisionSchema,
   "pairing.approve": approvedSchema,
   "pairing.reject": rejectedSchema,
   "pairing.local_state": localStateSchema,
@@ -1648,6 +1695,7 @@ export const BODIES = {
   "pairing.submit": submitPairingSchema,
   "pairing.poll": null,
   "pairing.withdraw": null,
+  "pairing.decision": null,
   "pairing.approve": approvePairingSchema,
   "pairing.reject": null,
   "pairing.local_state": null,
@@ -1662,6 +1710,7 @@ export const BODIES = {
 /** The status each refusal code answers with. */
 export const ERRORS = {
   already_approved: 409,
+  already_paired: 409,
   avatar_changed: 409,
   avatar_not_running: 409,
   avatar_running: 409,

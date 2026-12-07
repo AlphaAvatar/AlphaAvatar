@@ -263,12 +263,18 @@ class Pairing:
 
     async def open_local(self, principal: Principal) -> LocalWindow:
         """The Host's own user reopens a local window after the first authorization closed: for
-        one request, for ``LOCAL_SECONDS``. While the first authorization is open, or a window
-        reopened is still to take its request, that one is answered as it is."""
+        one request, for ``LOCAL_SECONDS``. Asked again while one is open (a second click, a retry
+        after an answer lost, two at once), that window is answered as it is, its end unchanged:
+        the first authorization's, or a reopened one still to take its request or whose request
+        waits for a decision. Only once that request ended does a new window open; one never
+        replaces a window whose request still waits."""
         permit(principal, Action.PAIRING_LOCAL_OPEN)
         async with self._deciding:
             window = self._window()
-            if window is not None and (not window.reopened or not window.requests):
+            in_use = window is not None and (
+                not window.requests or self._waiting(window) is not None
+            )
+            if window is not None and (not window.reopened or in_use):
                 return window
             now = time.time()
             self._local = LocalWindow(secrets.token_hex(8), now, now + LOCAL_SECONDS, reopened=True)
@@ -303,7 +309,39 @@ class Pairing:
             "local_window": window.to_dict() if window is not None else None,
         }
 
+    def decision(
+        self, principal: Principal, request_id: str, credential_sha256: str
+    ) -> dict[str, Any]:
+        """What became of a request, for whoever decides requests (the Host's own user, a device
+        holding ``pair``) after an answer was lost: the request, while this Host still has it under
+        that ID and that credential's hash, and the device holding that credential, if any. An
+        approval is that device's write: once the request is gone (decided and its window closed,
+        or the Host restarted), the device alone says it was approved; neither, and it was not.
+        Never the request's own credential: its hash, which those deciding were shown."""
+        permit(principal, Action.PAIRING_READ)
+        self._expire()
+        if not CREDENTIAL_SHA256.fullmatch(credential_sha256):
+            raise ManagementError("invalid_request", "credential_sha256 is 64 lowercase hex digits")
+        request = self._requests.get(request_id)
+        if request is not None and not hmac.compare_digest(
+            request.credential_sha256, credential_sha256
+        ):
+            request = None
+        device = self._devices.holding(credential_sha256)
+        return {
+            "request": request.to_dict() if request is not None else None,
+            "device": device.to_dict() if device is not None else None,
+        }
+
     """Requests"""
+
+    def _not_paired(self, credential_sha256: str) -> None:
+        """A credential a device holds already asks for nothing more: it confirms instead (its
+        request approved before an answer was lost, the Host since restarted)."""
+        if self._devices.holds(credential_sha256):
+            raise ManagementError(
+                "already_paired", "That credential is a paired device's: confirm it instead"
+            )
 
     def submit(
         self,
@@ -313,10 +351,14 @@ class Pairing:
         device_name: str,
         scopes: Iterable[str],
         credential_sha256: str,
+        generation: str | None = None,
     ) -> PairingRequest:
         """A device's request under its own ID, pending a decision. The same request again
         (a retry) finds it as it is now, its code no longer checked; one under that ID with
-        anything else is refused. A wrong code counts against the current one, which too many
+        anything else is refused. A credential a device holds already is refused
+        (``already_paired``). Given the generation of the code it was made with (an
+        invitation's), a request for a code that ended is told so and never counted as a wrong
+        code; otherwise a wrong code counts against the current one, which too many
         invalidate."""
         self._expire()
         _checked(request_id, device_name, credential_sha256)
@@ -329,9 +371,12 @@ class Pairing:
                 raise ManagementError("request_conflict", "Another request was made under that ID")
             return known
 
+        self._not_paired(credential_sha256)
         current = self._code
         if current is None or current.state != PairingCodeState.ACTIVE:
             raise ManagementError("pairing_unavailable", "No pairing code is active on this Host")
+        if generation is not None and generation != current.generation:
+            raise ManagementError("pairing_unavailable", "That invitation's code has ended")
         if not hmac.compare_digest(code_sha256, current.code_sha256):
             current.failures += 1
             if current.failures >= CODE_FAILURES:
@@ -382,6 +427,7 @@ class Pairing:
                 raise ManagementError("request_conflict", "Another request was made under that ID")
             return known
 
+        self._not_paired(credential_sha256)
         window = self._window()
         if window is None or (window.reopened and window.requests):
             raise ManagementError(

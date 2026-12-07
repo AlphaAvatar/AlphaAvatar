@@ -57,6 +57,8 @@ export interface CallOptions {
 export interface PairingInput {
   /** The one-time code the Host shows; spaces and case do not matter to the Host. */
   readonly code: string;
+  /** The invitation's code generation, when there is one (not a code entered by hand). */
+  readonly generation?: string | null;
   /** A name the Host's user sees beside the request; untrusted until they approve it. */
   readonly deviceName: string;
   readonly scopes: readonly Scope[];
@@ -377,6 +379,7 @@ export class HostClient {
       params: { id: requestId },
       body: {
         code: input.code,
+        ...(input.generation == null ? {} : { generation: input.generation }),
         device_name: input.deviceName,
         scopes: [...input.scopes],
         credential_sha256: input.credentialSha256,

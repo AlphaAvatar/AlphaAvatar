@@ -511,3 +511,203 @@
 ### 62.7 下一步
 
 停在阶段 1.1，等待 review 和 CI（Quality、Linux package、Docs site），不进入 1.2。
+
+## 63. 阶段 1.1 review 修复（2026-12-07）
+
+### 63.0 基线与范围
+
+- **审查对象：** `0c5f2355`（相对基线 `15899e65`）。review 列出六项未通过，本轮修复这六项并补齐 1.1 的原定范围，不进入 1.2。
+- **中途追加的两项要求：**
+  - `screens` 目录按功能嵌套；
+  - App README（中英）补充 Onboarding 的入口与导航行为。
+- **未做的事：** 没有部署，没有改变开发机的网络入口，没有使用真实凭据，没有暂存、提交或推送。
+
+### 63.1 六项修复
+
+**1. Linux 包构建失败（"The base's local entry serves no App"）**
+
+- **原因：** `access/web_app.py` 的 `bundled()` 依赖 `Installation.running()`，要求安装后的 `versions/<id>` 布局。构建冒烟在临时包目录中运行，于是找不到导出。
+- **修复：**
+  - 按包自己的 Python（`sys.base_prefix`）旁边的 `share/alphaavatar` 定位，以 `manifest.json` 作为标记；
+  - 构建树、安装后的 `versions/<id>`、setup 环境（基础 Python 的虚拟环境）用同一条规则；
+  - 冒烟检查保留；
+  - CI 的 verify 任务新增一步：安装并 setup 之后，从 `current` 启动 Host，读取本机入口的 `/pair`，确认它提供包内的 App，不经任何自定义目录。
+- **回归测试：** `test_the_package_s_export_is_found_beside_its_own_python_however_it_lies`，覆盖三种布局，外加缺少 `index.html` 的情况。
+- **验证限制：** 构建产物和安装后的自动发现，只能在推送后的 CI 上验证。
+
+**2. 未知提交结果的恢复（邀请与本机请求统一处理）**
+
+- **原因：**
+  - App 恢复一个 `unsent` 请求时直接重发。Host 重启后，重发得到 `pairing_unavailable`／`pairing_refused`，App 就清除了仍然有效的凭据；如果 Host 已经生成新码，旧码的重发还会计入新码的失败次数。
+  - 本机请求同理：所有者重新开放窗口后，旧请求的重发被接受为新的等待请求；批准时又因凭据已属于某台设备而失败，请求一直停在等待状态。
+- **修复（App）：**
+  - 恢复 `unsent` 请求时，先用凭据确认：
+    - 确认成功（是设备）：保存；
+    - Host 明确答复 401：按原样重发；
+    - 网络故障：保留全部，结果仍为未知。
+  - 首次发送不做确认。
+  - `REFUSED` 合并了 `bootstrap_closed`、`local_request_pending`，删除 `LOCAL_REFUSED` 特例：现在只有确认凭据不属于任何设备之后才会重发。
+- **修复（Host）：**
+  - `submit`、`submit_local` 按 ID 查找之后、创建之前，拒绝已属于设备的凭据（`already_paired`，409），App 收到后转为确认；
+  - 邀请新增 `g`（配对码的代次），`SubmitPairing.generation` 带上它；代次不同时答复 `pairing_unavailable`，不计失败次数；
+  - 契约重新导出，App 的 `generated.ts` 重新生成。
+- **回归测试（Host）：**
+  - `test_a_request_sent_again_under_a_code_that_ended_is_told_so_never_counted`；
+  - `test_a_credential_a_device_holds_asks_for_nothing_more_it_confirms`；
+  - 首次授权的重启场景改为断言 `already_paired`。
+- **回归测试（App）：** "a request whose answer was lost, possibly sent"，共 6 项：
+  - 首次请求直接发送；
+  - 已批准、Host 重启并换了新码：确认的是同一台设备，不重发，不计数；
+  - 未批准、Host 重启并换了新码：重发时带代次，被告知配对码已结束，不计数，本机不再保留；
+  - Host 没有重启：重发找到同一个请求，之后被批准；
+  - 确认没有应答：保留，结果未知，不重发；
+  - 确认被拒（401）后、重发之前请求被批准：收到 `already_paired`，转为确认。
+- **回归测试（本机请求）：** 所有者重新开放窗口后，App 确认同一台设备，Host 上没有第二个请求。
+
+**3. 重复开放本机窗口**
+
+- **原因：** `open_local` 每次都替换窗口，原窗口中的等待请求再也无法批准（批准要求请求属于当前窗口）。
+- **定义并实现的行为：**
+  - 窗口还没有请求，或它的请求仍在等待时，返回同一个窗口；
+  - 只有那个请求已决定或已结束，才开放新窗口；
+  - 覆盖重复点击、应答丢失后重试、并发调用；
+  - 时限、只接受一个请求、仅限所有者，都保持不变。
+- **回归测试：** `test_reopening_again_answers_the_window_open_never_one_replacing_a_request_waiting`，包括两次并发 `gather`。
+
+**4. Host 窗口核对已写入但应答丢失的结果**
+
+- **新接口：** `GET /api/pairing/requests/{id}/decision?credential_sha256=`。
+  - 权限为 `pair`：所有者，或持有 `pair` 的设备；本机入口的访客得到 401。
+  - 返回 `{request, device}`：请求仍在、且哈希一致时返回请求本身；同时返回持有该凭据的设备，因为批准就是写入这台设备。
+  - Host 重启后，只凭设备就能证明已批准；两者都没有，表示未被批准。
+  - 只读，从不重新执行批准，也不要求原始凭据。
+- **窗口服务：**
+  - `check()` 改用这个接口，消息桥新增 `decision()`；
+  - "当前列表中没有"不再被当作任何结论；
+  - 检查本身失败时，标为 `unread`，仍是未知。
+- **回归测试：**
+  - Host：`test_what_became_of_a_request_is_read_by_who_decides_never_decided_again`，覆盖等待、批准、重启、拒绝、权限和格式；
+  - 本机入口流程：经 socket 查询成功，访客查询得到 401；
+  - App：重启后有设备即为已批准，两者皆无为 `ended`，查询失败保持未知。
+
+**5. Host 提供的 Web App 访问其他 Host**
+
+- **原因：** CSP 的 `connect-src 'self'` 拦截了从 A 的页面到 B 的连接。
+- **修复：**
+  - 改为 `connect-src 'self' https: http://127.0.0.1:* http://localhost:*`，与 App 允许的 Host 地址一致：HTTPS，或回环地址上的 HTTP；
+  - 其他指令不变：`script-src 'self'`、`frame-ancestors 'none'`、`object-src`、`base-uri`、`form-action`；
+  - 单元测试逐条断言策略。
+- **浏览器回归：** `~/alphaavatar-app-eval/stage1-1/two_hosts_e2e.py`，见 §63.4。
+
+**6. Host 窗口页面（O30–O40、O50、O51）**
+
+- **路由：** `/host-window`（`src/app/host-window.tsx`）。每次显示新建一个窗口服务，页面卸载时调用 `leave()`。
+- **页面：** `screens/onboarding/pairing/host-window/HostWindowScreen.tsx`。
+  - Host 窗口一侧：O30、O31、O32、O35、O36、O37、O50、O51；
+  - 另有四种状态：没有请求、读不到 Host、Host 拒绝了这个决定（请求已变化、已决定、已不存在）、请求已结束。
+- **外壳：** `Shell` 新增 `host_window`：没有 App 的导航，也没有侧栏，右上角是 Close。
+- **没有消息桥时（任何浏览器）：** 只说明请到 Host 应用中打开，没有批准、拒绝或认证入口。
+- **消息桥：**
+  - `approve` 带 `recording` 回调：认证成功后进入记录阶段，页面从 O31 转到 O32；
+  - 新增 `close()`、`decision()`。
+- **窗口服务：**
+  - 页面代次（`leave` 之后到达的结果被丢弃）；
+  - `review()`：认证取消或失败后回到审查；
+  - 认证失败后可以直接重新认证；
+  - 请求变化时带 `changed` 标记，必须重新审查。
+- **请求方一侧：**
+  - O33、O39：本机请求被拒绝或已取消；
+  - O38：本机取消对话框只有 Keep waiting 和 Cancel request（关闭页面本身不撤回）；
+  - O40：取消结果未知时，"Continue checking" 以同一请求 ID 再发撤回：幂等，读取请求现状，不创建新请求；
+  - O15／O22 的确认页按设计修订改为 "Finishing your connection · Finishing automatically"，保留自动确认，不增加点击。
+- **页面测试：**
+  - `tests/screens/host-window-screen.test.tsx`（9 项）：没有消息桥、O30 按显示内容批准、O31→O32、O35／O51 不做决定、请求变化后重新审查、O36 查询原请求（含重启）、O50、页面离开后隔离；
+  - `pairing-screen` 新增 O33、O38、O39、O40。
+
+### 63.2 目录按功能嵌套（用户要求）
+
+- **移动的目录：**
+  - `screens/settings/host` → `screens/settings/hosts/host`；
+  - `screens/pairing` → `screens/onboarding/pairing`，Host 窗口在其下的 `host-window/`。
+- **做法：** 用脚本按解析后的目标重写相对导入；类型检查、lint、测试都通过。
+- **URL 不变**（`/pair`、`/settings/host/<id>`）：路由契约、CI 冒烟和文档都在用。是否改成与面包屑一致的 `/settings/hosts/<id>`，另行决定。
+- **发现（未改）：** `HostsScreen` 与 `HostMissing` 各有一份 `STORAGE` 文案表，四条中有两条措辞不同。
+
+### 63.3 文档
+
+- **App README（中英）：**
+  - 新增 "Getting started (Onboarding)"：入口表，以及返回、离开不撤回、自动完成、Host 窗口、与 Setup 分开五条说明；
+  - App 内扫码和原生 Host 窗口明确标为尚未交付；
+  - 更新包结构、配对的恢复顺序与代次、本机窗口。
+- **`docs/cli/host(-zh).md`：**
+  - 邀请的 `g`；
+  - `already_paired`，以及配对码结束后的重发不计数；
+  - 重复开放本机窗口的行为；
+  - `decision` 查询（正文和 API 表）；
+  - 本机入口页面的连接策略，以及包内导出的定位方式。
+
+### 63.4 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| Python 全量 pytest（离线，`ALPHAAVATAR_MODEL_OFFLINE=1`） | 1581 项通过 |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check` | 通过 |
+| App：`pnpm typecheck`、`pnpm lint`、`pnpm protocol --check`、`build:web` | 通过 |
+| App：`pnpm test` | 31 个套件，602 项通过 |
+| App：`pnpm test:integration`（真实 Host，本机） | 5 个套件，41 项通过；契约应答用 `ALPHAAVATAR_RECORD_FIXTURES=1` 从真实 Host 重新录制（协议修订号已改变） |
+| 浏览器：本机入口 `local_e2e.py` | 17/17 |
+| 浏览器：双 Host `two_hosts_e2e.py` | 12/12；临时换回旧 CSP 时 2/4：`/hello` 被 `connect-src 'self'` 拦截，并有 CSP 违规（源码随后恢复） |
+| 变异检查 | 17 项全部被发现（Host 8 项、App 9 项）。"`already_paired` 当作拒绝"起初漏检，补上竞争场景的回归后被发现 |
+
+**本机浏览器（Chromium headless shell）：**
+
+- **流程 B 的调整：** O38 去掉了 Stop waiting，流程 B 改为"关闭页面不撤回，回来后恢复同一请求"：Host 上始终只有同一个等待中的请求，回来时页面显示同一个比较码。
+- **"已关闭"的检查：** 改用全新的浏览器上下文进行。
+- **新增检查：** 浏览器中的 `/host-window` 没有任何决定入口。
+- **其余：** 同源修改的检查与上一轮相同。
+
+**双 Host（Chromium headless shell）：**
+
+- **环境：** A 只有本机入口；B 有本机入口，以及 127.0.0.1 上的网络入口（`origins` 中列出 A 的本机入口）。
+- **流程：** 先在 A 上授权这个浏览器；再从 A 提供的页面打开 B 的邀请，验证身份文档和挑战，请求访问，由 B 的所有者批准，确认、保存后读取 B 的管理页面。
+- **隔离：**
+  - 发往 B 的请求都来自 A 的来源，B 只为这个来源应答；
+  - 两个 Host 收到的凭据不同；
+  - 任一 Host 的凭据在另一个上得到 401，在自己的上得到 200；
+  - 每个 Host 只认识自己的一台设备；
+  - B 吊销设备后，A 的页面和设备都不受影响，B 的页面显示"不再授权"。
+
+**证据：** `stage1-1/` 中新增 3 张 WebP：浏览器中的 Host 窗口页面、从 A 的页面连接 B、B 吊销后 A 不受影响。
+
+**区分结果的来源：**
+
+- 测试替身：消息桥替身、fake Host；
+- 真实 Host：集成测试和浏览器回归，都从当前检出运行；
+- headless 浏览器：Chromium headless shell。
+- **未执行：** 安装包的构建与安装（只能在 CI 上）、真实设备、原生 Host 应用、系统认证、Safari／Firefox 正式版、Figma 原型点击。
+
+### 63.5 Figma 对照（收尾时重新读取）
+
+- **规模：** Onboarding 四个尺寸各 75 个画板。
+- **跨尺寸一致性：** O30–O51 的文字在四个尺寸中一致，只有两处差异：Mobile 版 Host 窗口标题为 "Host / Authorization"，已按窄屏实现；Tablet／Mobile 不显示步骤条，与现有外壳一致。
+- **O15／O22：** 设计 agent 已改为自动完成，实现文字已对齐。"Confirm & save" 的取舍问题关闭。
+- **交给设计 agent 的偏差：**
+  1. **O30 的 Host 名称**（"My Mac · host-mac-01"）：页面经消息桥只能读到配对视图，没有 Host 名称，所以写作 "This computer's Host"。要显示名称，需要消息桥在 1.2 中提供。
+  2. **O31 的 "Cancel authentication"／"Reopen system prompt"、O32 的 "Continue checking"：** 系统认证提示由操作系统持有，页面既不能取消也不能重开；在记录进行中查询，可能把"仍在等待"误读为可以再次审查。这些按钮等 1.2 原生端具备相应能力后再定。
+  3. **O34 "The Host window was closed"：** App 没有任何途径得知 Host 窗口被关闭，需要 Host 应用通知（1.2）。没有实现。
+  4. **O38 的文案**说"批准在先时取消不能收回授权"。现行实现是：批准在先时撤回，设备会吊销自己（第一批 R5 的行为，上一轮浏览器证据已证实）。两者需要取舍。页面目前按实现说明。
+  5. **O40 的 "Continue checking"：** 实现是以同一请求 ID 再发撤回（幂等，不创建请求）；Figma 写的是"不要再发送撤回"。需要设计确认这个含义。
+  6. **O33／O39 的 "Review access"：** 实现是回到进入处（欢迎页的本机授权入口），不是直接回到 O12。
+- **Brand System（Components 页，77 个分区）：** 材质、动效、减少透明度／减少动态效果，仍是代码上的缺口（阶段 5），本轮未改。
+
+### 63.6 遗留
+
+- **手动输入地址和配对码没有代次：** Host 重启后重发旧码，仍会按错误配对码计数。只影响手动输入的方式。
+- **IPv6 回环：** `[::1]` 在 CSP 中无法表达；回环 HTTP 的 Host 要用 `127.0.0.1` 或 `localhost` 访问。
+- **浏览器覆盖的变化：** "批准在先、随后撤回 → 设备自行吊销"不再由浏览器回归覆盖（上一轮的浏览器证据见 §62.4；单元测试和 Host 测试仍覆盖）。
+- **安装包：** 构建和安装后的自动发现，只能在推送后的 CI 上验证。
+- **首台设备仍需命令行：** 在 1.2 交付 Host 应用之前，首台设备仍需 `alphaavatar host pair --approve`。
+
+### 63.7 下一步
+
+停在阶段 1.1，等待实际代码 review 和推送后的 CI（Quality、Linux package、Docs site），不进入 1.2。

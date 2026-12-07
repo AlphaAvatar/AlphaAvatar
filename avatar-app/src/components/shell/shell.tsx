@@ -15,7 +15,9 @@ import { Button, IconButton, PressableCard, type ButtonProps } from "../controls
 import { useLayout } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
-export type Section = "interaction" | "workbench" | "settings" | "onboarding";
+/** `host_window`: the Host's own local authorization window (Figma O30–O37, O50, O51), inside
+ * the Host's application: none of the App's sections or navigation, a Close of its own. */
+export type Section = "interaction" | "workbench" | "settings" | "onboarding" | "host_window";
 
 export interface NavItem {
   readonly key: string;
@@ -33,6 +35,8 @@ export interface ShellProps {
   readonly leave?: { readonly label: string; readonly icon: "back" | "close"; readonly onPress: () => void };
   readonly nav?: { readonly caption: string; readonly items: readonly NavItem[]; readonly note?: string };
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
+  /** The Host window's own Close, at the header's end (`host_window` only). */
+  readonly close?: { readonly label: string; readonly onPress: () => void };
   /** A notice above the page. */
   readonly banner?: ReactNode;
   readonly children: ReactNode;
@@ -113,11 +117,12 @@ function SectionRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
   );
 }
 
-function Header({ section, location, leave, showLeave }: Pick<ShellProps, "section" | "location" | "leave"> & { readonly showLeave: boolean }) {
+function Header({ section, location, leave, close, showLeave }: Pick<ShellProps, "section" | "location" | "leave" | "close"> & { readonly showLeave: boolean }) {
   const { compact } = useLayout();
   const navigate = useNavigate();
   const insets = useSafeAreaInsets();
-  const primary = (["interaction", "workbench"] as const).filter((target) => !compact || (section !== target && section !== "settings" && section !== "onboarding"));
+  const window = section === "host_window";
+  const primary = window ? [] : (["interaction", "workbench"] as const).filter((target) => !compact || (section !== target && section !== "settings" && section !== "onboarding"));
   return (
     <View style={[styles.header, { paddingTop: insets.top + space.sm }, compact && styles.headerCompact]}>
       {showLeave && leave !== undefined ? <IconButton icon={leave.icon} label={leave.label} onPress={leave.onPress} /> : null}
@@ -140,7 +145,11 @@ function Header({ section, location, leave, showLeave }: Pick<ShellProps, "secti
             onPress={() => navigate.replace(paths[target])}
           />
         ))}
-        <IconButton icon="settings" label="Settings" round current={section === "settings"} onPress={() => section !== "settings" && navigate.go(paths.settings)} />
+        {window ? (
+          close !== undefined ? <Button label={close.label} onPress={close.onPress} /> : null
+        ) : (
+          <IconButton icon="settings" label="Settings" round current={section === "settings"} onPress={() => section !== "settings" && navigate.go(paths.settings)} />
+        )}
       </View>
     </View>
   );
@@ -167,18 +176,20 @@ function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]>
   );
 }
 
-export function Shell({ section, location, leave, nav, footer, banner, children }: ShellProps) {
+export function Shell({ section, location, leave, nav, footer, close, banner, children }: ShellProps) {
   const layout = useLayout();
   const insets = useSafeAreaInsets();
+  // The Host window has no navigation column at any size.
+  const sidebar = section === "host_window" ? null : layout.sidebar;
   return (
     <View style={styles.canvas}>
-      {layout.sidebar !== null ? <Sidebar width={layout.sidebar} leave={leave} nav={nav} /> : null}
-      <View style={[styles.mainColumn, { paddingLeft: layout.sidebar === null ? insets.left : 0, paddingRight: insets.right }]}>
-        <Header section={section} location={location} leave={leave} showLeave={layout.sidebar === null} />
+      {sidebar !== null ? <Sidebar width={sidebar} leave={leave} nav={nav} /> : null}
+      <View style={[styles.mainColumn, { paddingLeft: sidebar === null ? insets.left : 0, paddingRight: insets.right }]}>
+        <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             {/* A phone shows a section's pages as a row; steps only shown (pairing's) it leaves out. */}
-            {layout.sidebar === null && nav !== undefined && !(layout.compact && nav.items.every((item) => item.onPress === null)) ? <SectionRow nav={nav} /> : null}
+            {sidebar === null && nav !== undefined && !(layout.compact && nav.items.every((item) => item.onPress === null)) ? <SectionRow nav={nav} /> : null}
             {banner}
             {children}
           </View>

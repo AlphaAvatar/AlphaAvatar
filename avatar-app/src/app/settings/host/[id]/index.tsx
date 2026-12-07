@@ -2,10 +2,10 @@ import { useLocalSearchParams } from "expo-router";
 import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
-import { HostMissing } from "../../../../screens/settings/host/HostMissing";
-import { useManagedHost } from "../../../../screens/settings/host/managed";
-import { useNow } from "../../../../screens/settings/host/now";
-import { HostOverviewScreen } from "../../../../screens/settings/host/overview/HostOverviewScreen";
+import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
+import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
+import { useNow } from "../../../../screens/settings/hosts/host/now";
+import { HostOverviewScreen } from "../../../../screens/settings/hosts/host/overview/HostOverviewScreen";
 import { useServices } from "../../../../services/react";
 
 export default function HostOverview() {

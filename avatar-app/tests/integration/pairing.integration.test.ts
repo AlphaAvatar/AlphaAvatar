@@ -49,8 +49,8 @@ async function until(what: string, holds: (step: PairingStep) => boolean, ms = 2
 async function invitation(host: RunningHost): Promise<PairingTarget> {
   const answer = await host.local("POST", "/api/pairing/codes");
   expect(answer.status).toBe(201);
-  const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
-  return { kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
+  const { url, routes, code, generation, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
+  return { kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName: "Integration test", persistence: "remembered" };
 }
 
 async function requests(host: RunningHost): Promise<{ id: string; state: string; comparison_code: string }[]> {
@@ -284,9 +284,9 @@ describe("a real Host off loopback", () => {
 
   it("is unreachable to a transport that can neither pin nor observe, as in a browser: nothing is sent", async () => {
     const answer = await host.local("POST", "/api/pairing/codes", { url: host.url.replace("http://", "https://") });
-    const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
+    const { url, routes, code, generation, identityKey, spki, expiresAt } = parseInvitation((answer.json as { invitation: string }).invitation);
     const browser = made();
-    await browser.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Browser", persistence: "session" });
+    await browser.begin({ address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName: "Browser", persistence: "session" });
 
     expect(browser.snapshot()).toMatchObject({ step: "unreachable" });
     expect(await requests(host)).toEqual([]);

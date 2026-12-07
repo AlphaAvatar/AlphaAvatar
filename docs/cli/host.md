@@ -45,8 +45,11 @@ service with one lifecycle:
   names.
   Whoever reaches it is the Host's own user: the CLI commands below use it.
 - **The local entry**, `http://127.0.0.1:8091` by default (`local_port`), for this computer's
-  browser. It serves the App's Web export, and takes a [first device's](#the-first-device-on-the-hosts-computer)
-  request without a code; otherwise it answers as the network entry does.
+  browser. It serves the App's Web export (the package's own, found beside its Python), and takes a
+  [first device's](#the-first-device-on-the-hosts-computer) request without a code; otherwise it
+  answers as the network entry does. Its pages run only their own scripts, in no frame, and
+  connect to their own origin and to the Hosts a person adds there: HTTPS, or plain HTTP on this
+  computer's loopback (`127.0.0.1`, `localhost`).
 - **A network entry**, once `bind` names an address (none by default; port 8092). Anyone reaching
   it learns only who the Host is, [as its identity signs it](#the-hosts-identity), and how to pair;
   everything else needs a [paired](#pairing-devices) device's credential.
@@ -186,7 +189,8 @@ the Host keeps only its hash:
 4. Approved, the device confirms with its credential that it holds it; `host devices` marks a
    device not confirmed yet as `(unconfirmed)`.
 
-An invitation (version 2) holds the Host's identity key, the code and when it ends, the routes to
+An invitation (version 2) holds the Host's identity key, the code, which of the Host's codes it
+is (`g`, its generation) and when it ends, the routes to
 reach it, and its TLS key when it serves its own certificate; never a credential. It is no
 network path: an address must be reachable from the device, so `--url` names another one, such
 as the HTTPS address of a proxy or a private network the device reaches the Host by. An address
@@ -200,7 +204,11 @@ without pairing again.
 
 A request is the device's: the same request ID with the same content, sent again after an answer
 was lost, finds the same request (a wrong code is not counted twice); the same ID with other
-content is refused (`request_conflict`) and gets nothing. Only the request's own credential reads
+content is refused (`request_conflict`) and gets nothing. A request naming its invitation's code
+generation after that code ended (a new code made, the Host restarted) is told so
+(`pairing_unavailable`) and never counted as a wrong code against the current one. A credential a
+paired device holds already is refused as a new request (`already_paired`): that device confirms
+instead, as after an answer lost and a restart. Only the request's own credential reads
 its state or withdraws it, and whether it expired is the Host's to say. Approving, rejecting, the
 device withdrawing and the code ending are decided one at a time, and the first decision stands:
 withdrawn first, the request cannot be approved; approved first, withdrawing is refused
@@ -243,7 +251,14 @@ whoever approves, comes next). It asks for `manage` and `pair`.
 - **One waiting at a time** (`local_request_pending` for another); a closed one refuses with
   `bootstrap_closed`.
 - **Reopened by the Host's own user:** `POST /api/pairing/local/open` (its local socket only) opens a
-  window for one request, for 10 minutes, after which it ends; a Host restart ends it too.
+  window for one request, for 10 minutes, after which it ends; a Host restart ends it too. Opening
+  again (a second click, a retry after an answer lost, two at once) answers the window open as it
+  is while it has no request or its request still waits; a new one opens only once that request
+  was decided or ended, so no request is left waiting where nothing can approve it.
+- **What became of a request:** `GET /api/pairing/requests/{id}/decision?credential_sha256=`
+  (whoever decides requests) answers the request while the Host has it under that ID and hash,
+  and the device holding that credential; after a restart the device alone says it was approved,
+  and neither means it was not. It reads; it never decides again.
 - An approval rechecks all of it under the one decision lock every approval takes.
 
 ## The management API
@@ -292,6 +307,7 @@ hash of all of it.
 | `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given); the current one and its requests |
 | `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
 | `GET`, `DELETE /api/pairing/requests/{id}` | the request's credential | Its state and, once approved, the device's ID; withdraw it |
+| `GET /api/pairing/requests/{id}/decision` | pair | What became of a request, named by its credential's hash: itself while the Host has it, and the device holding that credential |
 | `POST /api/pairing/requests/{id}/approve`, `.../reject` | pair | Decide a request; an approval names it as shown (`comparison_code`, `credential_sha256`, `scopes`); a local request is the Host's own user's to decide |
 | `GET /api/pairing/local` | a visitor of the local entry | Whether a first device may ask now, and whether one request waits |
 | `PUT /api/pairing/local/{id}` | a visitor of the local entry | A first device's request without a code; the same again finds it, closed or not |

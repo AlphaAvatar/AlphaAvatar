@@ -433,3 +433,89 @@ async def test_an_earlier_build_s_devices_are_not_kept(tmp_path):
     assert devices.listed(OWNER) == [] and devices.authorize("old-token") is None
     kept = json.loads(store.read_text())
     assert kept == {"version": 3, "first_authorization": "open", "devices": []}  # No old hash stays
+
+
+async def test_a_request_sent_again_under_a_code_that_ended_is_told_so_never_counted(pairing):
+    # Its code made, it was asked under it; the Host restarted (a new Pairing) and made another.
+    old, generation = await pairing.new_code(OWNER)
+    restarted = Pairing(pairing._devices)
+    current, made = await restarted.new_code(OWNER)
+    for _ in range(CODE_FAILURES + 2):  # As often as a device sends it again: never counted
+        with pytest.raises(ManagementError) as refused:
+            submit(restarted, old, generation=generation.generation)
+        assert refused.value.code == "pairing_unavailable"
+    assert made.failures == 0 and made.state == PairingCodeState.ACTIVE
+    # The current code under its own generation pairs; a wrong code under it still counts.
+    with pytest.raises(ManagementError) as refused:
+        submit(
+            restarted, "WRONG-CODE", request_id="Zm9yLXRoZS10ZXN0LTAwMg", generation=made.generation
+        )
+    assert refused.value.code == "pairing_refused" and made.failures == 1
+    assert (
+        submit(restarted, current, generation=made.generation).state == PairingRequestState.PENDING
+    )
+    # A code entered by hand names no generation: a wrong one counts, as before.
+    with pytest.raises(ManagementError):
+        submit(restarted, old, request_id="Zm9yLXRoZS10ZXN0LTAwMw")
+    assert made.failures == 2
+
+
+async def test_a_credential_a_device_holds_asks_for_nothing_more_it_confirms(pairing, devices):
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    device = await approve_shown(pairing, REQUEST)
+    # The Host restarted: its request gone, its device kept. Sent again, it is told to confirm.
+    restarted = Pairing(devices)
+    current, _ = await restarted.new_code(OWNER)
+    with pytest.raises(ManagementError) as refused:
+        submit(restarted, current)
+    assert refused.value.code == "already_paired"
+    assert restarted.view(OWNER)["requests"] == [] and devices.listed(OWNER) == [device]
+
+
+async def test_what_became_of_a_request_is_read_by_who_decides_never_decided_again(
+    pairing, devices
+):
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    hashed = digest(CREDENTIAL)
+
+    def decision(of=pairing, request_id=REQUEST, credential_sha256=hashed, principal=OWNER):
+        return of.decision(principal, request_id, credential_sha256)
+
+    # Waiting: the request, no device. Another credential's hash finds neither.
+    assert decision()["request"]["state"] == "pending" and decision()["device"] is None
+    assert decision(credential_sha256=digest(OTHER)) == {"request": None, "device": None}
+
+    # Approved, its answer lost: the request approved and the device holding its credential.
+    device = await approve_shown(pairing, REQUEST)
+    found = decision()
+    assert found["request"]["state"] == "approved" and found["device"]["id"] == device.id
+
+    # The Host restarted (no request in memory): the device alone says it was approved; reading
+    # it again changes nothing (never a second device, never an approval made again).
+    restarted = Pairing(reloaded(devices))
+    found = decision(restarted)
+    assert found["request"] is None and found["device"]["id"] == device.id
+    assert len(restarted._devices.listed(OWNER)) == 1
+
+    # Rejected: the request rejected and no device; after a restart neither: not approved.
+    fresh, _ = await pairing.new_code(OWNER)
+    submit(pairing, fresh, request_id="Zm9yLXRoZS10ZXN0LTAwNA", credential=OTHER)
+    await pairing.reject(OWNER, "Zm9yLXRoZS10ZXN0LTAwNA")
+    rejected = decision(request_id="Zm9yLXRoZS10ZXN0LTAwNA", credential_sha256=digest(OTHER))
+    assert rejected["request"]["state"] == "rejected" and rejected["device"] is None
+    again = Pairing(reloaded(devices))
+    gone = decision(again, "Zm9yLXRoZS10ZXN0LTAwNA", digest(OTHER))
+    assert gone == {"request": None, "device": None}
+
+    # Only who decides requests reads it: a device without `pair` is refused; with it, allowed.
+    manage = Principal(PrincipalKind.DEVICE, "other-device", (Scope.MANAGE,))
+    with pytest.raises(ManagementError) as refused:
+        decision(principal=manage)
+    assert refused.value.code == "forbidden"
+    pair = Principal(PrincipalKind.DEVICE, "other-device", (Scope.MANAGE, Scope.PAIR))
+    assert decision(principal=pair)["device"]["id"] == device.id
+    with pytest.raises(ManagementError) as refused:
+        decision(credential_sha256="not-a-hash")
+    assert refused.value.code == "invalid_request"

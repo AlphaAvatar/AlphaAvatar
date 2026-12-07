@@ -162,6 +162,8 @@ const credentialSecretSchema = z.object({
   // own computer, without one (`code` empty).
   kind: z.enum(["invitation", "local"]).default("invitation"),
   code: z.string(),
+  // The invitation's code generation; none entered by hand, or for a local request.
+  generation: z.string().nullable().default(null),
   deviceName: z.string(),
 });
 
@@ -326,6 +328,8 @@ export interface PairingInput {
   readonly credential: DeviceCredential;
   readonly kind: PairingKind;
   readonly code: string;
+  /** The invitation's code generation; none (absent) entered by hand, or for a local request. */
+  readonly generation?: string | null;
   readonly deviceName: string;
   readonly scopes: readonly Scope[];
   /** `session` unless the user chose to be remembered; where the platform keeps only one way
@@ -343,6 +347,7 @@ export interface HeldCredential {
   readonly requestId: string;
   readonly kind: PairingKind;
   readonly code: string;
+  readonly generation: string | null;
   readonly deviceName: string;
   readonly deviceId: string | null;
   readonly scopes: readonly Scope[];
@@ -1132,6 +1137,7 @@ export class HostRegistry {
         requestId: input.requestId,
         kind: input.kind,
         code: input.code,
+        generation: input.generation ?? null,
         deviceName: input.deviceName,
       };
       try {
@@ -1208,6 +1214,7 @@ export class HostRegistry {
         requestId: kept.requestId,
         kind: secret.kind,
         code: secret.code,
+        generation: secret.generation,
         deviceName: secret.deviceName,
         deviceId: kept.deviceId,
         scopes: kept.scopes,

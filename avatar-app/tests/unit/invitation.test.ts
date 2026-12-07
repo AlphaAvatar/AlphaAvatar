@@ -14,6 +14,7 @@ const VALID: [string, string][] = [
   ["v", "2"],
   ["ik", KEY],
   ["code", "ABCD-EFGH"],
+  ["g", "0123456789abcdef"],
   ["expires", "2026-12-01T00:10:00+00:00"],
   ["r", "https://192.168.1.20:8091"],
   ["r", "https://mac.example:8443"],
@@ -39,6 +40,7 @@ describe("an invitation", () => {
       url: "https://192.168.1.20:8091",
       routes: ["https://192.168.1.20:8091", "https://mac.example:8443"],
       code: "ABCD-EFGH",
+      generation: "0123456789abcdef",
       expiresAt: Date.parse("2026-12-01T00:10:00Z"),
       identityKey: KEY,
       spki: PIN,
@@ -59,11 +61,13 @@ describe("an invitation", () => {
     expect(problem(link(without("ik")))).toBe("invalid");
     expect(problem(link(replaced("expires", "soon")))).toBe("invalid");
     expect(problem(link(without("code")))).toBe("invalid");
+    expect(problem(link(without("g")))).toBe("invalid"); // Which code it is, to be told it ended
+    expect(problem(link(replaced("g", "not-one")))).toBe("invalid");
   });
 
   it("holds no credential: nothing in it outlives its code", () => {
     const read = parseInvitation(link(VALID));
-    expect(Object.keys(read).sort()).toEqual(["code", "expiresAt", "identityKey", "routes", "spki", "url"]);
+    expect(Object.keys(read).sort()).toEqual(["code", "expiresAt", "generation", "identityKey", "routes", "spki", "url"]);
   });
 
   it("ends when its code does, and shows its key for people as hex in fours", () => {

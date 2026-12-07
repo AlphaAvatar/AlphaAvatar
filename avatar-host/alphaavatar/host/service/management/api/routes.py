@@ -215,7 +215,7 @@ class ManagementAPI:
             "host_id": self._service.host_id,
             "host_fingerprint": self._service.fingerprint,
             "tls_spki": self._service.tls_spki,
-            **self._service.invite(code, made["expires_at"], url),
+            **self._service.invite(code, made["generation"], made["expires_at"], url),
         }
 
     async def _pairing(self, call: Call) -> Any:
@@ -229,6 +229,7 @@ class ManagementAPI:
             device_name=given.device_name,
             scopes=[scope.value for scope in given.scopes],
             credential_sha256=given.credential_sha256,
+            generation=given.generation,
         )
         return made.to_dict()
 
@@ -263,6 +264,10 @@ class ManagementAPI:
     async def _reject(self, call: Call) -> Any:
         refused = await self._service.pairing.reject(call.principal, call.params["id"])
         return {"request": refused.to_dict()}
+
+    async def _decision(self, call: Call) -> Any:
+        pairing = self._service.pairing
+        return pairing.decision(call.principal, call.params["id"], call.query.credential_sha256)
 
     async def _local_state(self, call: Call) -> Any:
         return self._service.pairing.local_state(call.principal)
@@ -332,6 +337,7 @@ class ManagementAPI:
             "pairing.withdraw": self._withdraw,
             "pairing.approve": self._approve,
             "pairing.reject": self._reject,
+            "pairing.decision": self._decision,
             "pairing.local_state": self._local_state,
             "pairing.submit_local": self._submit_local,
             "pairing.open_local": self._open_local,

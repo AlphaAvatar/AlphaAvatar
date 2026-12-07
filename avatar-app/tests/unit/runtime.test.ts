@@ -19,6 +19,7 @@ import { MemoryRecords, MemorySecrets } from "../support/stores";
 const HTTPS = "https://192.168.1.20:8091";
 const OWN_KEY = "k".repeat(43);
 const CODE = "ABCD-EFGH";
+const GENERATION = "0123456789abcdef";
 const CREDENTIAL = "synthetic-runtime-credential-0123456789abcdef";
 
 let clock: FakeClock;
@@ -66,11 +67,11 @@ async function paired(): Promise<void> {
 
 function invited(): PairingTarget {
   const invitation = parseInvitation(
-    `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}` +
+    `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&g=${GENERATION}` +
       `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`,
   );
-  const { url, routes, code, identityKey, spki, expiresAt } = invitation;
-  return { kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
+  const { url, routes, code, generation, identityKey, spki, expiresAt } = invitation;
+  return { kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName: "Test phone", persistence: "remembered" };
 }
 
 /** Requests that change something on a Host: none are reads, or a challenge its identity signs. */

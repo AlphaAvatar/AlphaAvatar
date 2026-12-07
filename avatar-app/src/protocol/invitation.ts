@@ -2,7 +2,7 @@
  * Connection invitations, as a Host makes them (avatar-host management/access/invitation.py):
  * one link with what a device needs to reach the Host and ask to pair. Version 2:
  *
- *     alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
+ *     alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&g=GENERATION&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
  *
  * It names the Host by its identity key (its host_id follows from it), which every connection
  * is then checked by: a document the key signed, a challenge it signs. It is no network path
@@ -17,6 +17,10 @@ export interface Invitation {
   readonly url: string;
   readonly routes: readonly string[];
   readonly code: string;
+  /** Which of the Host's codes it is: a request sent again once that code ended (the Host
+   * restarted, a new code made) names it, and is told the code ended, never counted as a wrong
+   * code against the current one. */
+  readonly generation: string;
   /** When the code ends, as an instant (ms). */
   readonly expiresAt: number;
   /** The Host's identity key (SPKI DER, base64url). */
@@ -46,6 +50,7 @@ export class InvitationError extends Error {
 const LOOPBACK = /^http:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?$/;
 const PIN = /^[A-Za-z0-9_-]{43}$/;
 const KEY = /^[A-Za-z0-9_-]{40,200}$/;
+const GENERATION = /^[0-9a-f]{16}$/;
 const PREFIX = "alphaavatar://pair?";
 
 function field(query: URLSearchParams, name: string): string {
@@ -93,7 +98,9 @@ export function parseInvitation(text: string): Invitation {
     throw new InvitationError("invalid", "The invitation's certificate key is not a SHA-256 pin");
   }
 
-  return { url: routes[0]!, routes, code: field(query, "code"), expiresAt, identityKey, spki };
+  const generation = field(query, "g");
+  if (!GENERATION.test(generation)) throw new InvitationError("invalid", "The invitation's code generation is not one");
+  return { url: routes[0]!, routes, code: field(query, "code"), generation, expiresAt, identityKey, spki };
 }
 
 export function expired(invitation: Pick<Invitation, "expiresAt">, now: number): boolean {

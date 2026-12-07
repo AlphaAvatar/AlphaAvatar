@@ -1,7 +1,7 @@
-import { FactCard, PageHeading, Panel } from "../../../components/content/blocks";
-import { paths, useNavigate } from "../../../components/shell/navigation";
-import type { RegistrySnapshot } from "../../../services/hosts/host-registry";
-import { AppSettingsShell } from "../shells";
+import { FactCard, PageHeading, Panel } from "../../../../components/content/blocks";
+import { paths, useNavigate } from "../../../../components/shell/navigation";
+import type { RegistrySnapshot } from "../../../../services/hosts/host-registry";
+import { AppSettingsShell } from "../../shells";
 
 const STORAGE = {
   unavailable: "This browser or device cannot keep saved Hosts safely here.",

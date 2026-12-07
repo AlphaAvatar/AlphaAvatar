@@ -19,6 +19,7 @@ import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HTTPS = "https://192.168.1.20:8091";
 const CODE = "ABCD-EFGH";
+const GENERATION = "0123456789abcdef";
 const OWN_KEY = "k".repeat(43);
 const EXPIRES = "2026-12-01T00:10:00Z";
 const REQUESTS = "/api/pairing/requests/*";
@@ -52,7 +53,7 @@ function pairing(more: Partial<PairingServiceOptions> = {}): PairingService {
 /** An invitation as the Host makes it, for the fake Host `of` at `url`. */
 function invited(url = HTTPS, more: Partial<PairingTarget> = {}, of: FakeHost = host): PairingTarget {
   const link =
-    `alphaavatar://pair?v=2&ik=${of.identity.identityKey}&code=${CODE}` +
+    `alphaavatar://pair?v=2&ik=${of.identity.identityKey}&code=${CODE}&g=${GENERATION}` +
     `&expires=${encodeURIComponent(EXPIRES)}&r=${encodeURIComponent(url)}&spki=${OWN_KEY}`;
   const invitation = parseInvitation(link);
   return {
@@ -60,6 +61,7 @@ function invited(url = HTTPS, more: Partial<PairingTarget> = {}, of: FakeHost = 
     address: invitation.url,
     routes: invitation.routes,
     code: invitation.code,
+    generation: invitation.generation,
     expected: { identityKey: invitation.identityKey, spki: invitation.spki, expiresAt: invitation.expiresAt },
     deviceName: "Test phone",
     persistence: "remembered",
@@ -293,7 +295,8 @@ describe("requesting", () => {
       ["POST", "/api/host/challenge"],
       ["PUT", `/api/pairing/requests/${before!.requestId}`],
     ]);
-    expect(JSON.parse(put!.body!)).toEqual({ code: CODE, device_name: "Test phone", scopes: ["manage"], credential_sha256: sha256Hex(credential) });
+    // The code with its generation (from the invitation): sent again once it ended, it is told so.
+    expect(JSON.parse(put!.body!)).toEqual({ code: CODE, generation: GENERATION, device_name: "Test phone", scopes: ["manage"], credential_sha256: sha256Hex(credential) });
     expect(network.received.some((request) => (request.body ?? "").includes(credential))).toBe(false);
 
     const shown = step(service);
@@ -675,7 +678,8 @@ describe("waiting", () => {
     const restarted = pairing();
     await restarted.resume(entryId());
     await settle();
-    expect(step(restarted)).toMatchObject({ step: "not_requested", reason: "unknown", entryId: entryId() });
+    // Checking the original request (its credential first) did not get through: all kept.
+    expect(step(restarted)).toMatchObject({ step: "interrupted", entryId: entryId() });
     expect((await kept())?.stage).toBe("unsent");
 
     await restarted.resume(entryId());
@@ -1172,7 +1176,7 @@ describe("routes", () => {
     network.hosts.set(REMOTE, host);
     network.certificates.set(REMOTE, { key: PROXY, trusted: true, own: false });
     const link =
-      `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&expires=${encodeURIComponent(EXPIRES)}` +
+      `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&g=${GENERATION}&expires=${encodeURIComponent(EXPIRES)}` +
       `&r=${encodeURIComponent(HTTPS)}&r=${encodeURIComponent(REMOTE)}&spki=${OWN_KEY}`;
     const read = parseInvitation(link);
     return { ...invited(), address: read.url, routes: read.routes };
@@ -1479,5 +1483,149 @@ describe("a first device on the Host's own computer", () => {
     network.hosts.delete(HERE); // Nothing listens.
     expect(await pairing({ pageOrigin: HERE }).localEntry()).toBeNull();
     expect(network.received.every((request) => request.path === "/hello")).toBe(true);
+  });
+});
+
+describe("a request whose answer was lost, possibly sent", () => {
+  const confirms = () => network.received.filter((request) => request.path === "/api/devices/self/confirm").length;
+
+  /** A request kept unsent: its answer never came. With `arrived`, the Host had it all the same. */
+  async function lost(service: PairingService, target = invited()): Promise<void> {
+    await service.begin(target);
+    await settle();
+    network.delay(REQUESTS);
+    const requesting = service.request();
+    await settle();
+    await clock.advance(15_000);
+    await requesting;
+    expect((await kept())?.stage).toBe("unsent");
+  }
+
+  /** What the Host received of the kept request, its answer lost. */
+  async function arrived(): Promise<string> {
+    const held = (await kept())!;
+    const made = host.submit(held.requestId, { code: held.code, generation: held.generation ?? undefined, device_name: held.deviceName, scopes: [...held.scopes], credential_sha256: sha256Hex(held.credential.reveal()) }, clock.now());
+    expect(made.status).toBe(200);
+    return held.requestId;
+  }
+
+  it("is sent at once the first time: nothing confirmed before a request never made", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    expect(confirms()).toBe(0);
+    expect(step(service).step).toBe("waiting");
+  });
+
+  it("approved, then the Host restarted with a new code: its credential confirms the same device; nothing sent again, nothing counted", async () => {
+    const service = pairing();
+    await lost(service);
+    host.approve(await arrived());
+    host.restart("2026-12-01T00:05:00Z");
+    host.code = "NEW0-CODE";
+    host.generation = "fedcba9876543210";
+    const devices = host.devices.size;
+    const putsBefore = puts().length;
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "saved" });
+    expect(host.devices.size).toBe(devices);
+    expect(puts().length).toBe(putsBefore); // Never sent again
+    expect(host.wrongCodes).toBe(0);
+    expect((await kept())?.stage).toBe("confirmed");
+  });
+
+  it("never approved, the Host restarted with a new code: the request sent again names its code's generation, is told it ended, and nothing is counted", async () => {
+    const service = pairing();
+    await lost(service);
+    await arrived(); // Reached the Host, which restarted before deciding it.
+    host.restart("2026-12-01T00:05:00Z");
+    host.code = "NEW0-CODE";
+    host.generation = "fedcba9876543210";
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(confirms()).toBeGreaterThanOrEqual(1); // Its credential asked first: no device's
+    const sent = puts().at(-1)!;
+    expect(JSON.parse(sent.body!)).toMatchObject({ generation: GENERATION });
+    expect(step(restarted)).toMatchObject({ step: "not_requested", reason: "no_code" });
+    expect(host.wrongCodes).toBe(0);
+    expect(host.requests.size).toBe(0);
+    expect(await kept()).toBeNull(); // No device holds it, and no request: nothing to keep
+  });
+
+  it("still waiting on a Host that never restarted: confirmed to be no device's, sent again, found as the same request, then approved", async () => {
+    const service = pairing();
+    await lost(service);
+    const requestId = await arrived();
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "waiting", request: { requestId } });
+    expect(host.requests.size).toBe(1);
+    host.approve(requestId);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "saved" });
+  });
+
+  it("approved between its confirmation (refused) and its sending again: the Host says the credential is a device's, and it confirms", async () => {
+    const service = pairing();
+    await lost(service);
+    host.approve(await arrived());
+    host.restart("2026-12-01T00:05:00Z");
+    // The confirmation ran before the approval was written: refused once, as a credential unknown.
+    network.fail("/api/devices/self/confirm", { status: 401, code: "unauthorized" });
+    const devices = host.devices.size;
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "saved" });
+    expect(host.devices.size).toBe(devices);
+    expect(host.requests.size).toBe(0);
+  });
+
+  it("no answer to the confirmation: everything kept, the outcome unknown, nothing sent again", async () => {
+    const service = pairing();
+    await lost(service);
+    const putsBefore = puts().length;
+    network.fail("/api/devices/self/confirm", "network");
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "interrupted" });
+    expect(puts().length).toBe(putsBefore);
+    expect((await kept())?.stage).toBe("unsent");
+  });
+});
+
+describe("a local request whose answer was lost, approved, the Host restarted and its window open again", () => {
+  const HERE = "http://127.0.0.1:8091";
+
+  it("confirms the same device by its credential: never a second request, never waiting on one no approval can decide", async () => {
+    network.asBrowser();
+    network.hosts.set(HERE, host);
+    const service = pairing();
+    await service.beginLocal({ address: HERE, deviceName: "AlphaAvatar in a browser", persistence: "session" });
+    network.fail("/api/pairing/local/*", "network");
+    await service.request();
+    await settle();
+    const held = (await kept())!;
+    const made = host.submitLocal(held.requestId, { device_name: held.deviceName, scopes: [...held.scopes], credential_sha256: sha256Hex(held.credential.reveal()) }, clock.now());
+    expect(made.status).toBe(200);
+    host.approve(held.requestId);
+    host.restart("2026-12-01T00:05:00Z");
+    host.firstOpen = true; // The Host's own user opened a window again: a request would be taken.
+
+    const restarted = pairing();
+    await restarted.resume(entryId());
+    await settle();
+    expect(step(restarted)).toMatchObject({ step: "saved", scopes: ["manage", "pair"] });
+    expect(host.requests.size).toBe(0);
+    expect(host.devices.size).toBe(1);
   });
 });

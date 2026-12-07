@@ -36,9 +36,14 @@ if TYPE_CHECKING:
     from ..config import ManagementConfig
 
 # Scripts and styles from the page's own origin only; React Native Web's styles are inline.
+# The page runs only its own scripts, in no frame. It connects to its own origin and to whichever
+# Host the person adds, which a browser reaches as the App allows it (protocol/invitation.ts):
+# over HTTPS, or plain HTTP on this computer's loopback. ([::1] has no CSP form: a Host on IPv6
+# loopback is reached by 127.0.0.1 or localhost instead.)
+_CONNECT = "connect-src 'self' https: http://127.0.0.1:* http://localhost:*"
 _POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+    f"img-src 'self' data: blob:; font-src 'self' data:; {_CONNECT}; "
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 _HEADERS = {
@@ -52,14 +57,19 @@ _HASHED = "_expo/static/"  # Named by their content: kept as long as wanted
 
 
 def bundled() -> Path | None:
-    """The export the Linux package carries (``share/alphaavatar/app``); None outside one."""
-    from alphaavatar.host.tools.setup.environment import Installation, SetupError
+    """The export the Linux package carries: in ``share/alphaavatar/app`` beside the package's
+    own Python, the package's manifest marking it, however the package lies: the build's tree
+    (its smoke check), installed under ``versions/<id>``, or extended by a setup environment
+    (whose Python is a virtual environment of the base's). None outside one: a source checkout,
+    whose Python is no package's."""
+    import sys
+    from pathlib import Path
 
-    try:
-        found = Installation.running().base / "share" / "alphaavatar" / "app"
-    except SetupError:
+    share = Path(sys.base_prefix).resolve().parent / "share" / "alphaavatar"
+    if not (share / "manifest.json").is_file():
         return None
-    return found if (found / "index.html").is_file() else None
+    app = share / "app"
+    return app if (app / "index.html").is_file() else None
 
 
 def app_root(config: ManagementConfig) -> Path | None:

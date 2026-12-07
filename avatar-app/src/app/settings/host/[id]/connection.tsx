@@ -2,10 +2,10 @@ import { useLocalSearchParams } from "expo-router";
 import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
-import { HostConnectionScreen } from "../../../../screens/settings/host/connection/HostConnectionScreen";
-import { HostMissing } from "../../../../screens/settings/host/HostMissing";
-import { useManagedHost, useStillShowing } from "../../../../screens/settings/host/managed";
-import { useNow } from "../../../../screens/settings/host/now";
+import { HostConnectionScreen } from "../../../../screens/settings/hosts/host/connection/HostConnectionScreen";
+import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
+import { useManagedHost, useStillShowing } from "../../../../screens/settings/hosts/host/managed";
+import { useNow } from "../../../../screens/settings/hosts/host/now";
 import { useServices } from "../../../../services/react";
 
 export default function HostConnection() {

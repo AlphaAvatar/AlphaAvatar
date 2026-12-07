@@ -11,16 +11,16 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../components/content/blocks";
-import type { ButtonProps } from "../../components/controls/inputs";
-import { Dialog } from "../../components/controls/dialog";
-import { avatarFact, IDENTITY_PROBLEMS } from "../../components/host/facts";
-import { versionAdvice } from "../../components/host/versions";
-import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../protocol";
-import type { ConnectionState } from "../../services/connection/connection-view";
-import type { CredentialStage, PairingKind } from "../../services/hosts/host-registry";
-import type { PairingStep, PairingTarget } from "../../services/pairing/pairing";
-import { OnboardingShell } from "../onboarding/OnboardingShell";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../components/content/blocks";
+import type { ButtonProps } from "../../../components/controls/inputs";
+import { Dialog } from "../../../components/controls/dialog";
+import { avatarFact, IDENTITY_PROBLEMS } from "../../../components/host/facts";
+import { versionAdvice } from "../../../components/host/versions";
+import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../../protocol";
+import type { ConnectionState } from "../../../services/connection/connection-view";
+import type { CredentialStage, PairingKind } from "../../../services/hosts/host-registry";
+import type { PairingStep, PairingTarget } from "../../../services/pairing/pairing";
+import { OnboardingShell } from "../OnboardingShell";
 import { PairingEntry } from "./components/PairingEntry";
 
 export interface PairingActions {
@@ -476,14 +476,71 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         withdrawn: ["Request withdrawn", "The computer no longer lists it."],
         left: ["This device left the Host", "It was approved first; it has revoked itself on the Host."],
       } as const;
+      const local = step.step !== "left" && step.of?.kind === "local" ? step.of : null;
+      if (local !== null && (step.step === "rejected" || step.step === "withdrawn")) {
+        // O33, O39: a new local request is made only by opening approval again.
+        const named = `${local.requestId.slice(0, 8)}…`;
+        const declined = step.step === "rejected";
+        return {
+          stage: 1,
+          eyebrow: "This computer",
+          title: declined ? "Local authorization was declined" : "Local request canceled",
+          lead: declined ? `The Host recorded a rejection for request ${named}.` : `The Host confirmed that pending request ${named} was withdrawn.`,
+          facts: [
+            declined
+              ? { caption: "Information", title: "No access was granted", lines: ["Review the requested permissions before choosing whether to start another request."] }
+              : { caption: "Request", title: "Canceled", lines: ["Host withdrawal response · Just checked"] },
+          ],
+          notes: [{ title: "No new request", text: "Reviewing access creates no request until you explicitly choose Open approval again." }],
+          actions: [
+            { label: "Choose another Host", onPress: again },
+            { label: "Review access", onPress: close, primary: true },
+          ],
+        };
+      }
       const [title, lead] = outcomes[step.step];
       return { stage: 1, eyebrow: "Pairing", title, lead, actions: [{ label: "Pair again", onPress: again, primary: true }] };
     }
 
+    case "recovering":
+      // O73: a request that may have been sent, its credential confirmed before anything again.
+      return {
+        stage: 1,
+        eyebrow: "Pairing",
+        title: "Checking the original request",
+        lead: "Its answer was not received: whether the Host approved it is checked with this device's saved credential first. Nothing is sent again unless the Host did not approve it.",
+        status: "Checking…",
+      };
+
     case "confirming":
-      return { stage: 1, eyebrow: "Pairing", title: "Approved: confirming", lead: "Telling the Host this device holds its credential.", status: "Confirming…" };
+      // O15, O22: approved by the Host; confirming, then saving, follow by themselves.
+      return {
+        stage: 1,
+        eyebrow: "Pairing",
+        title: "Finishing your connection",
+        lead: "Access is approved. Finishing the connection and saving it on this device.",
+        facts: [
+          { caption: "Waiting", title: "Finishing automatically", tone: "waiting", lines: ["Confirming the connection, then saving access on this device."] },
+          { caption: "Host approval", title: "Approved", lines: ["This device is told once everything is saved."] },
+        ],
+        status: "Confirming…",
+      };
 
     case "leaving":
+      if (step.interrupted && step.of?.kind === "local") {
+        // O40: the same withdrawal, by the request's ID, reads where it stands; never a new request.
+        return {
+          stage: 1,
+          eyebrow: "This computer",
+          title: "Cancellation result unknown",
+          lead: `The result of withdrawing request ${step.of.requestId.slice(0, 8)}… is not yet known.`,
+          facts: [{ caption: "Unknown", title: "Check the original request", tone: "waiting", lines: ["It may be pending, canceled or already approved. No new request is created."] }],
+          actions: [
+            { label: "Close", onPress: close },
+            { label: "Continue checking", onPress: () => void actions.withdraw(step.entryId), primary: true },
+          ],
+        };
+      }
       return step.interrupted
         ? {
             stage: 1,
@@ -595,8 +652,8 @@ export function PairingScreen(props: PairingScreenProps) {
     // Each new one goes to the pairing service, which begins it, or queues it while the pairing
     // under way is sending or waiting.
     onTaken?.(invitation);
-    const { url, routes, code, identityKey, spki, expiresAt } = given.read;
-    void actions.begin({ kind: "invitation", address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
+    const { url, routes, code, generation, identityKey, spki, expiresAt } = given.read;
+    void actions.begin({ kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "session" });
   }, [actions, deviceName, given, invitation, onTaken, taken]);
 
   // The countdown while waiting.
@@ -655,18 +712,32 @@ export function PairingScreen(props: PairingScreenProps) {
           ))}
         </Panel>
       ) : null}
-      <Dialog
-        visible={step.step === "waiting" && leaving === step.request.requestId}
-        title="Leave this pairing request?"
-        lead="Stopping waiting pauses this device only: the request stays pending on the computer, to resume later. Withdrawing asks the Host to end it."
-        onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
-        actions={[
-          { label: "Withdraw request", onPress: () => { setLeaving(null); void actions.withdraw(); } },
-          { label: "Stop waiting", onPress: () => { setLeaving(null); actions.stopWaiting(); }, primary: true },
-        ]}
-      >
-        <FactCard fact={{ caption: "If the computer approved it first", title: "Withdrawing revokes this device again", lines: ["Until the Host answers, this device keeps what it needs to finish withdrawing."] }} />
-      </Dialog>
+      {step.step === "waiting" && step.request.kind === "local" ? (
+        // O38: closing is a different action, which leaves the request as it is.
+        <Dialog
+          visible={leaving === step.request.requestId}
+          title="Cancel this local request?"
+          lead={`This asks the Host on this computer to withdraw request ${step.request.requestId.slice(0, 8)}… if it is still pending.`}
+          onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
+          actions={[{ label: "Cancel request", onPress: () => { setLeaving(null); void actions.withdraw(); }, primary: true }]}
+        >
+          <FactCard fact={{ caption: "Information", title: "Closing is a different action", lines: ["Close leaves the request intact. Cancel request sends an explicit withdrawal."] }} />
+          <FactCard fact={{ caption: "If the Host approved it first", title: "This browser then revokes its own access", lines: ["Until the Host answers, this device keeps what it needs to finish."] }} />
+        </Dialog>
+      ) : (
+        <Dialog
+          visible={step.step === "waiting" && leaving === step.request.requestId}
+          title="Leave this pairing request?"
+          lead="Stopping waiting pauses this device only: the request stays pending on the computer, to resume later. Withdrawing asks the Host to end it."
+          onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
+          actions={[
+            { label: "Withdraw request", onPress: () => { setLeaving(null); void actions.withdraw(); } },
+            { label: "Stop waiting", onPress: () => { setLeaving(null); actions.stopWaiting(); }, primary: true },
+          ]}
+        >
+          <FactCard fact={{ caption: "If the computer approved it first", title: "Withdrawing revokes this device again", lines: ["Until the Host answers, this device keeps what it needs to finish withdrawing."] }} />
+        </Dialog>
+      )}
     </OnboardingShell>
   );
 }

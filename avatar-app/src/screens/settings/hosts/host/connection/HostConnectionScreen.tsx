@@ -8,12 +8,12 @@
  */
 import { useState } from "react";
 
-import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../components/content/blocks";
-import { Button, Field } from "../../../../components/controls/inputs";
-import { Dialog } from "../../../../components/controls/dialog";
-import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../components/host/facts";
-import type { HostEntry } from "../../../../services/hosts/host-registry";
-import { HostShell } from "../../shells";
+import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../../components/content/blocks";
+import { Button, Field } from "../../../../../components/controls/inputs";
+import { Dialog } from "../../../../../components/controls/dialog";
+import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../../components/host/facts";
+import type { HostEntry } from "../../../../../services/hosts/host-registry";
+import { HostShell } from "../../../shells";
 import { refreshAction, type HostPageProps } from "../page";
 
 const TRUST = { system: "a certificate this device trusts", pinned: "a TLS key the Host's identity lists", loopback: "plain HTTP on this device" } as const;

@@ -261,10 +261,11 @@ class HostService:
         key = tls_spki if network and tls_spki is not None and tls_spki in self.tls_keys() else None
         return self.documents.challenge(nonce, tls_spki=key, origin=named)
 
-    def invite(self, code: str, expires: str, url: str | None) -> dict[str, Any]:
+    def invite(self, code: str, generation: str, expires: str, url: str | None) -> dict[str, Any]:
         """The invitation for a pairing code (``access.invitation.invite``)."""
         return invitation.invite(
             code,
+            generation,
             expires,
             url,
             reached=self.url,

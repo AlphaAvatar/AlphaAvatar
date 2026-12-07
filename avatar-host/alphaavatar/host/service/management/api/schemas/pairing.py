@@ -21,7 +21,7 @@ from pydantic import Field
 from ...components.devices.enums import FirstAuthorization
 from ...components.pairing.enums import PairingCodeState, PairingKind, PairingRequestState
 from ...security.enums import Scope
-from .base import Answer, Body
+from .base import Answer, Body, Query
 from .devices import DeviceView
 
 
@@ -87,9 +87,11 @@ class PairingRequest(Answer):
 class SubmitPairing(Body):
     """Ask to pair with the current code (spaces and case do not matter), under the request ID
     this device made, with the SHA-256 (hex) of the credential it made and keeps; no scopes
-    asks for ``manage``. The same again finds the same request."""
+    asks for ``manage``. The same again finds the same request. ``generation``, the
+    invitation's: a request for a code that ended is told so, never counted as a wrong code."""
 
     code: str = Field(min_length=1)
+    generation: str | None = Field(None, pattern=r"^[0-9a-f]{16}$")
     device_name: str = Field(min_length=1)
     scopes: list[Scope] = []
     credential_sha256: str = Field(min_length=64, max_length=64)
@@ -136,6 +138,21 @@ class PairingView(Answer):
     requests: list[PairingRequest]
     first_authorization: FirstAuthorization
     local_window: LocalWindow | None
+
+
+class DecisionQuery(Query):
+    """The request's credential hash, as those deciding it were shown it."""
+
+    credential_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PairingDecision(Answer):
+    """What became of a request: itself while the Host still has it (under its ID and that
+    credential's hash), and the device holding that credential, if any (an approval is its
+    write); neither, and it was not approved."""
+
+    request: PairingRequest | None
+    device: DeviceView | None
 
 
 class ApprovePairing(Body):

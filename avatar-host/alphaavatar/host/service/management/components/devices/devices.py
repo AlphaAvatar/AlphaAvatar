@@ -151,6 +151,15 @@ class Devices:
 
     """Devices"""
 
+    def holds(self, credential_sha256: str) -> bool:
+        """Whether a device this Host authorizes holds the credential of this hash."""
+        return credential_sha256 in self._credentials
+
+    def holding(self, credential_sha256: str) -> Device | None:
+        """The device this Host authorizes that holds the credential of this hash, if any."""
+        device_id = self._credentials.get(credential_sha256)
+        return self._devices.get(device_id) if device_id is not None else None
+
     def authorize(self, credential: str) -> Device | None:
         """The device ``credential`` belongs to, if this Host still authorizes it."""
         device_id = self._credentials.get(digest(credential))

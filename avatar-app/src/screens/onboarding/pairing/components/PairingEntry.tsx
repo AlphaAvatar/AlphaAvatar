@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 
-import { FactCard, Note, PageHeading, Panel } from "../../../components/content/blocks";
-import { Field, Toggle } from "../../../components/controls/inputs";
-import { InvitationError, parseInvitation } from "../../../protocol";
-import type { PairingTarget } from "../../../services/pairing/pairing";
-import { OnboardingShell } from "../../onboarding/OnboardingShell";
+import { FactCard, Note, PageHeading, Panel } from "../../../../components/content/blocks";
+import { Field, Toggle } from "../../../../components/controls/inputs";
+import { InvitationError, parseInvitation } from "../../../../protocol";
+import type { PairingTarget } from "../../../../services/pairing/pairing";
+import { OnboardingShell } from "../../OnboardingShell";
 
 /** Where to start (Figma C21, C16): an invitation, or an address and code entered by hand. */
 export function PairingEntry({
@@ -38,8 +38,8 @@ export function PairingEntry({
   const openInvitation = () => {
     try {
       const read = parseInvitation(invitation);
-      const { url, routes, code: shown, identityKey, spki, expiresAt } = read;
-      start({ address: url, routes, code: shown, expected: { identityKey, spki, expiresAt } }, name, remember);
+      const { url, routes, code: shown, generation, identityKey, spki, expiresAt } = read;
+      start({ address: url, routes, code: shown, generation, expected: { identityKey, spki, expiresAt } }, name, remember);
     } catch (error) {
       if (!(error instanceof InvitationError)) throw error;
       setInvalid(error.problem === "not_invitation" ? "This is not a connection invitation" : error.message);
@@ -109,7 +109,7 @@ export function PairingEntry({
           { label: "Open invitation", onPress: () => setMode("invite") },
           {
             label: "Check connection",
-            onPress: () => start({ address, routes: [address], code, expected: null }, name, remember),
+            onPress: () => start({ address, routes: [address], code, generation: null, expected: null }, name, remember),
             primary: true,
             disabled: address.trim() === "" || code.trim() === "",
           },

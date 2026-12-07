@@ -58,12 +58,14 @@ from .operations import (
 from .pairing import (
     Approved,
     ApprovePairing,
+    DecisionQuery,
     IssuedCode,
     LocalState,
     LocalWindow,
     NewCode,
     OpenedLocal,
     PairingCode,
+    PairingDecision,
     PairingPoll,
     PairingRequest,
     PairingView,
@@ -74,6 +76,8 @@ from .pairing import (
 
 __all__ = [
     "ApprovePairing",
+    "DecisionQuery",
+    "PairingDecision",
     "LocalState",
     "LocalWindow",
     "OpenedLocal",

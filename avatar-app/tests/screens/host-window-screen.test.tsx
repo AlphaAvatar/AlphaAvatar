@@ -1,0 +1,198 @@
+/**
+ * The Host's local authorization window pages (Figma O30–O32, O35–O37, O50, O51) over a
+ * stand-in bridge: what each page says and offers, and that the page decides only through the
+ * window service. The bridge's native side (the system's authentication, the Host's socket) and
+ * any real window are not here; neither is a browser.
+ */
+import { describe, expect, it, jest } from "@jest/globals";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+
+import HostWindowPage from "../../src/app/host-window";
+import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/host-window";
+import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
+import { HostWindowScreen } from "../../src/screens/onboarding/pairing/host-window/HostWindowScreen";
+import { HostWindow } from "../../src/services/pairing/host-window";
+
+const mockReplace = jest.fn();
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+
+const REQUEST: PairingRequest = {
+  id: "Zm9yLXRoZS10ZXN0LTAwMQ",
+  kind: "local",
+  generation: "g",
+  device_name: "Family browser",
+  fingerprint: "AAAA-BBBB-CCCC-DDDD",
+  comparison_code: "714206",
+  credential_sha256: "a".repeat(64),
+  scopes: ["manage", "pair"],
+  state: "pending",
+  created_at: "2026-12-06T00:00:00Z",
+  expires_at: "2026-12-06T00:10:00Z",
+  decided_at: null,
+  device_id: null,
+};
+const DEVICE = { id: "d1", name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", scopes: ["manage", "pair"], created_at: "2026-12-06T00:01:00Z", last_seen_at: null, confirmed_at: null } as unknown as PairingDecision["device"];
+
+function view(...requests: PairingRequest[]): PairingView {
+  return { code: null, requests, first_authorization: "open", local_window: null };
+}
+
+/** A bridge whose decisions answer as given, in turn; what the Host says of a decision too. */
+function bridge(outcomes: (HostWindowOutcome | Error)[], decisions: PairingDecision[] = [], views: PairingView[] = [view(REQUEST)]) {
+  const next = <T,>(list: T[]): T => (list.length > 1 ? list.shift()! : list[0]!);
+  const answer = async () => {
+    const outcome = next(outcomes);
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  return {
+    pairing: jest.fn(async () => next(views)),
+    decision: jest.fn(async (_id: string, _sha: string) => next(decisions)),
+    approve: jest.fn((_id: string, _shown: unknown, _recording?: () => void) => answer()),
+    reject: jest.fn((_id: string) => answer()),
+    close: jest.fn(),
+  } satisfies HostWindowBridge;
+}
+
+function Window({ of }: { readonly of: HostWindowBridge }) {
+  const window = useMemo(() => new HostWindow(of), [of]);
+  const step = useSyncExternalStore(window.subscribe, window.snapshot, window.snapshot);
+  useEffect(() => {
+    void window.load();
+    return () => window.leave();
+  }, [window]);
+  return <HostWindowScreen step={step} actions={window} onOpenApp={() => undefined} />;
+}
+
+async function shown(of: HostWindowBridge) {
+  const page = await render(<Window of={of} />);
+  await screen.findByText("Allow this client to access this Host?");
+  return page;
+}
+
+async function press(label: string) {
+  await act(async () => {
+    fireEvent.press(screen.getByRole("button", { name: label }));
+  });
+}
+
+describe("the Host window pages", () => {
+  it("outside the Host's application (no bridge): says where it works; nothing to approve, reject or authenticate", async () => {
+    await render(<HostWindowPage />);
+    expect(await screen.findByText("Open AlphaAvatar Host on this computer")).toBeTruthy();
+    for (const label of ["Approve access", "Reject", "Try system authentication", "Continue checking"]) {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
+    await press("Open the App");
+    expect(mockReplace).toHaveBeenCalledWith("/welcome");
+  });
+
+  it("O30: the comparison code, the client's own name as unverified, and the access asked for; approving names it as shown", async () => {
+    const given = bridge([{ outcome: "approved", deviceId: "d1" }]);
+    await shown(given);
+    expect(screen.getByText("714 206")).toBeTruthy();
+    expect(screen.getByText("This computer · “Family browser”")).toBeTruthy();
+    expect(screen.getByText("Name supplied by client; not a verified app or OS-user identity.")).toBeTruthy();
+    expect(screen.getByText("Manage this Host")).toBeTruthy();
+    expect(screen.getByText("Manage device access")).toBeTruthy();
+    await press("Request details");
+    expect(screen.getByText(REQUEST.fingerprint)).toBeTruthy();
+
+    await press("Approve access");
+    expect(given.approve).toHaveBeenCalledWith(REQUEST.id, { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] }, expect.any(Function));
+    // O37: the Host's decision; the client confirming and saving it are its own steps.
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(screen.getByText("Confirming and saving are its own steps")).toBeTruthy();
+    await press("Return to App");
+    expect(given.close).toHaveBeenCalled();
+  });
+
+  it("O31 → O32: the system's authentication, then the Host recording it", async () => {
+    let recording: (() => void) | undefined;
+    let release!: (outcome: HostWindowOutcome) => void;
+    const given = { ...bridge([]), approve: jest.fn((_id: string, _shown: unknown, said?: () => void) => { recording = said; return new Promise<HostWindowOutcome>((resolve) => (release = resolve)); }) };
+    await shown(given);
+    await press("Approve access");
+    expect(screen.getByText("Verify the local operator")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
+    await act(async () => recording!());
+    expect(screen.getByText("Recording your approval")).toBeTruthy();
+    await act(async () => release({ outcome: "approved", deviceId: "d1" }));
+    expect(screen.getByText("Approval recorded")).toBeTruthy();
+  });
+
+  it("O35, O51: authentication cancelled or failed decides nothing: back to the review, or authenticate again", async () => {
+    const given = bridge([{ outcome: "canceled" }, { outcome: "not_verified" }, { outcome: "approved", deviceId: "d1" }]);
+    await shown(given);
+    await press("Approve access");
+    expect(await screen.findByText("Authentication canceled")).toBeTruthy();
+    expect(screen.getByText("Request still pending")).toBeTruthy();
+    expect(given.decision).not.toHaveBeenCalled();
+    await press("Review request");
+    expect(screen.getByText("Allow this client to access this Host?")).toBeTruthy();
+
+    await press("Approve access");
+    expect(await screen.findByText("System verification failed")).toBeTruthy();
+    expect(screen.getByText("No authorization decision recorded")).toBeTruthy();
+    await press("Try system authentication");
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(given.approve).toHaveBeenCalledTimes(3);
+  });
+
+  it("a request changed after it was shown: the Host refuses the old one; it is reviewed again as it is, never approved as it was", async () => {
+    const changed = { ...REQUEST, comparison_code: "130572", credential_sha256: "b".repeat(64) };
+    const given = bridge([{ outcome: "refused", code: "pairing_mismatch" }], [{ request: changed, device: null }]);
+    await shown(given);
+    await press("Approve access");
+    expect(await screen.findByText("The request changed")).toBeTruthy();
+    await press("Check the request");
+    expect(await screen.findByText("This request changed since it was shown: review it again before deciding.")).toBeTruthy();
+    expect(screen.getByText("130 572")).toBeTruthy();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("O36: a result not known is read from the Host (the same request), never decided again; after a restart the device says it was approved", async () => {
+    const given = bridge([new Error("no answer")], [{ request: null, device: DEVICE }]);
+    await shown(given);
+    await press("Approve access");
+    expect(await screen.findByText("Checking authorization result")).toBeTruthy();
+    expect(screen.getByText("A new request or second approval is not sent")).toBeTruthy();
+    await press("Continue checking");
+    expect(given.decision).toHaveBeenCalledWith(REQUEST.id, REQUEST.credential_sha256);
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("O36 after a restart, neither request nor device: no approval, never taken for one", async () => {
+    await shown(bridge([{ outcome: "unknown" }], [{ request: null, device: null }]));
+    await press("Reject");
+    await press("Continue checking");
+    expect(await screen.findByText("This request is no longer waiting")).toBeTruthy();
+    expect(screen.getByText(/No approval was recorded for it/)).toBeTruthy();
+  });
+
+  it("O50: a rejection recorded; returning to the App makes no request", async () => {
+    const given = bridge([{ outcome: "rejected" }]);
+    await shown(given);
+    await press("Reject");
+    expect(await screen.findByText("Request rejected")).toBeTruthy();
+    await press("Return to App");
+    expect(given.close).toHaveBeenCalled();
+    expect(given.approve).not.toHaveBeenCalled();
+  });
+
+  it("a page left takes no result that arrives after it", async () => {
+    let release!: (outcome: HostWindowOutcome) => void;
+    const given = { ...bridge([]), approve: jest.fn(() => new Promise<HostWindowOutcome>((resolve) => (release = resolve))) };
+    const first = await shown(given);
+    await press("Approve access");
+    expect(screen.getByText("Verify the local operator")).toBeTruthy();
+    await act(async () => first.unmount()); // The page left: its window service with it
+    await shown(bridge([{ outcome: "unknown" }]));
+    await act(async () => release({ outcome: "approved", deviceId: "d1" }));
+    expect(screen.queryByText("Approval recorded")).toBeNull();
+    expect(screen.getByText("Allow this client to access this Host?")).toBeTruthy();
+  });
+});

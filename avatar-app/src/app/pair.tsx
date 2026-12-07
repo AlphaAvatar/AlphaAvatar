@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
 
 import { paths, useNavigate, useEntryNote } from "../components/shell/navigation";
-import { PairingScreen } from "../screens/pairing/PairingScreen";
+import { PairingScreen } from "../screens/onboarding/pairing/PairingScreen";
 import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
 
 /** The invitation the App was opened with (alphaavatar://pair?…), rebuilt from the route's

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { about, pendingState } from "../../../components/host/facts";
-import type { ConnectionState } from "../../../services/connection/connection-view";
-import type { HostEntry, RegistrySnapshot } from "../../../services/hosts/host-registry";
-import { useConnection, useHostRegistry, useServices } from "../../../services/react";
+import { about, pendingState } from "../../../../components/host/facts";
+import type { ConnectionState } from "../../../../services/connection/connection-view";
+import type { HostEntry, RegistrySnapshot } from "../../../../services/hosts/host-registry";
+import { useConnection, useHostRegistry, useServices } from "../../../../services/react";
 
 export interface ManagedHost {
   readonly list: RegistrySnapshot;

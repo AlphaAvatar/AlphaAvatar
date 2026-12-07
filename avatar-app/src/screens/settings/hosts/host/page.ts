@@ -1,6 +1,6 @@
-import type { ButtonProps } from "../../../components/controls/inputs";
-import type { ConnectionState } from "../../../services/connection/connection-view";
-import type { HostEntry } from "../../../services/hosts/host-registry";
+import type { ButtonProps } from "../../../../components/controls/inputs";
+import type { ConnectionState } from "../../../../services/connection/connection-view";
+import type { HostEntry } from "../../../../services/hosts/host-registry";
 
 export interface HostPageProps {
   readonly entry: HostEntry;

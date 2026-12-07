@@ -14,13 +14,15 @@
 """Connection invitations: what a device needs to reach this Host and ask to pair with it, as
 one link (shown as a QR code too) its user shows or shares. Version 2:
 
-    alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
+    alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&g=GENERATION&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]
 
 - ``ik``: the Host's identity key (SubjectPublicKeyInfo, DER, base64url): its ``host_id`` and
   fingerprint follow from it, and every connection is checked by what it signs (a document,
   then a fresh challenge before anything secret is sent).
-- ``code``, ``expires``: the pairing code and when it ends (ISO 8601). A request made with it
-  still waits for approval at the Host.
+- ``code``, ``g``, ``expires``: the pairing code, which generation of the Host's codes it is, and
+  when it ends (ISO 8601). A request made with it still waits for approval at the Host; one sent
+  again once that code ended (the Host restarted, a new code made) names its generation and is
+  told the code ended, never counted as a wrong code against the current one.
 - ``r``: the routes a device reaches the Host by, the one asked for (or reached) first, then its
   others: each an ``https://`` address, or ``http://`` on loopback (the same machine). A device
   probes them all and takes the first that proves the identity. An invitation is no network
@@ -136,12 +138,19 @@ def routes(
 
 
 def invitation(
-    *, routes: list[str], code: str, expires: str, identity_key: str, spki: str | None
+    *,
+    routes: list[str],
+    code: str,
+    generation: str,
+    expires: str,
+    identity_key: str,
+    spki: str | None,
 ) -> str:
     """The invitation link for a pairing code: the Host's identity key (its host_id follows
     from it), the code, when it ends, where to reach the Host, and the key of the certificate
     it serves itself, if any. Never a credential."""
-    fields = [("v", str(VERSION)), ("ik", identity_key), ("code", code), ("expires", expires)]
+    fields = [("v", str(VERSION)), ("ik", identity_key), ("code", code), ("g", generation)]
+    fields.append(("expires", expires))
     fields += [("r", route) for route in routes]
     if spki is not None:
         fields.append(("spki", spki))
@@ -150,6 +159,7 @@ def invitation(
 
 def invite(
     code: str,
+    generation: str,
     expires: str,
     url: str | None,
     *,
@@ -184,6 +194,11 @@ def invite(
             if (other := checked_url(route)) not in listed:
                 listed.append(other)
     link = invitation(
-        routes=listed, code=code, expires=expires, identity_key=identity_key, spki=tls_spki
+        routes=listed,
+        code=code,
+        generation=generation,
+        expires=expires,
+        identity_key=identity_key,
+        spki=tls_spki,
     )
     return {"invitation": link, "invitation_url": checked, "invitation_problem": None}
