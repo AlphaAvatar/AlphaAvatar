@@ -36,6 +36,12 @@ export default function Pair() {
   useEffect(() => {
     if (invitation === undefined && FINISHED.has(pairing.snapshot().step)) pairing.cancel();
   }, [invitation, pairing]);
+  // Choosing the Host paired is this page's: once it leaves (Close, Back, any other page), a
+  // choice not written yet is not written, and goes on when the page comes back.
+  useEffect(() => {
+    pairing.attach();
+    return () => pairing.detach();
+  }, [pairing]);
 
   const manual = params.mode === "manual" ? { address: typeof params.address === "string" ? params.address : "" } : undefined;
 

@@ -224,7 +224,8 @@ export type PairingStep =
   /** Leaving: the request withdrawn, or the device revoked if it was approved. `interrupted`:
    * no answer came; what it needs is kept, and `resume` (or `withdraw`) goes on. */
   | { readonly step: "leaving"; readonly entryId: string; readonly interrupted: boolean; readonly of?: Asked }
-  | { readonly step: "left"; readonly entryId: string }
+  /** Approved first, then left: this device revoked its own access on the Host. */
+  | { readonly step: "left"; readonly entryId: string; readonly of?: Asked }
   /** A step whose outcome is unknown (no answer, or storage failed): what it needs is kept,
    * and `resume` continues from it. */
   | {
@@ -359,6 +360,14 @@ export class PairingService {
   #pending: Waiting | null = null;
   #queued: PairingTarget | null = null;
 
+  // Choosing the Host here is the pairing page's intent: only while one shows it
+  /** Pairing pages shown now (`attach`, `detach`). */
+  #pages = 0;
+  /** The choosing under way, ended when its page leaves before it is written. */
+  #choosing: AbortController | null = null;
+  /** A pairing confirmed with the Host whose choosing waits for its page to come back. */
+  #unchosen: { readonly entry: HostEntry; readonly signal: AbortSignal; readonly fresh: () => boolean } | null = null;
+
   // Closing: work under way, which closing lets end.
   #closed = false;
   #closing: Promise<void> | null = null;
@@ -430,6 +439,7 @@ export class PairingService {
 
   /** End the current pairing's requests and timer; what they still receive is dropped. */
   #end(): void {
+    this.#unchosen = null;
     this.#generation += 1;
     this.#controller?.abort();
     this.#controller = null;
@@ -1117,13 +1127,33 @@ export class PairingService {
    * lock, before writing), so a choice of a pairing left never displaces a later one. Failing,
    * only this step is left (`resume` takes it again). */
   async #choose(entry: HostEntry, signal: AbortSignal, fresh: () => boolean): Promise<void> {
+    if (this.#pages === 0) {
+      // No page shows it: chosen once one does, never behind another page's back.
+      this.#unchosen = { entry, signal, fresh };
+      this.#show({ step: "confirming", entryId: entry.id });
+      return;
+    }
+    const choosing = new AbortController();
+    const ended = () => choosing.abort();
+    signal.addEventListener("abort", ended);
+    this.#choosing = choosing;
     try {
-      await this.#registry.select(entry.id, { signal });
+      await this.#registry.select(entry.id, { signal: choosing.signal });
     } catch (error) {
       if (fresh()) this.#interrupted(entry.id, error);
       return;
+    } finally {
+      signal.removeEventListener("abort", ended);
+      if (this.#choosing === choosing) this.#choosing = null;
     }
     if (!fresh()) return;
+    if (choosing.signal.aborted && this.#registry.snapshot().selectedId !== entry.id) {
+      // Its page left before the choice was written, and none was: it waits for the page.
+      this.#unchosen = { entry, signal, fresh };
+      this.#show({ step: "confirming", entryId: entry.id });
+      return;
+    }
+    // Written (before the page left, if it did): what storage holds is said as it is.
     this.#show({ step: "saved", entryId: entry.id, scopes: entry.credential.scopes, persistence: entry.credential.persistence });
     this.#next();
   }
@@ -1254,7 +1284,7 @@ export class PairingService {
       if (fresh()) this.#interrupted(entryId, error);
       return;
     }
-    if (fresh()) this.#show(withdrawn ? { step: "withdrawn", entryId, of } : { step: "left", entryId });
+    if (fresh()) this.#show({ step: withdrawn ? "withdrawn" : "left", entryId, of });
     this.#next();
   }
 
@@ -1357,6 +1387,24 @@ export class PairingService {
       default:
         return;
     }
+  }
+
+  /** A pairing page shows this pairing (while it is mounted): the Host of a pairing confirmed
+   * may be chosen here now, and a choosing left waiting for it goes on (nothing asked of the
+   * Host again). */
+  attach(): void {
+    this.#pages += 1;
+    const waiting = this.#unchosen;
+    if (this.#closed || waiting === null) return;
+    this.#unchosen = null;
+    this.#settle(this.#choose(waiting.entry, waiting.signal, waiting.fresh));
+  }
+
+  /** A pairing page left: a choosing not written yet is not written (one already written stays
+   * so). Nothing else ends: waiting, confirming and what is kept go on. */
+  detach(): void {
+    this.#pages = Math.max(0, this.#pages - 1);
+    if (this.#pages === 0) this.#choosing?.abort();
   }
 
   /** Leave the flow on this device: a check abandoned; a pairing kept stays kept (to resume or

@@ -36,9 +36,10 @@ let keys: (bytes: number) => string;
 let lock = 0;
 
 /** A pairing service, as the App's runtime makes one: each run of the App a new one, over the
- * same storage. Random keys come from one counter across them, as from one random source. */
-function pairing(more: Partial<PairingServiceOptions> = {}): PairingService {
-  return new PairingService({
+ * same storage. Random keys come from one counter across them, as from one random source. Its
+ * pairing page is shown (`attach`), as when the user pairs; `shown: false` for none. */
+function pairing(more: Partial<PairingServiceOptions> = {}, shown = true): PairingService {
+  const service = new PairingService({
     registry,
     transport: network,
     crypto: testCrypto,
@@ -48,6 +49,8 @@ function pairing(more: Partial<PairingServiceOptions> = {}): PairingService {
     activity,
     ...more,
   });
+  if (shown) service.attach();
+  return service;
 }
 
 /** An invitation as the Host makes it, for the fake Host `of` at `url`. */
@@ -1489,6 +1492,22 @@ describe("a first device on the Host's own computer", () => {
     expect(step(again)).toMatchObject({ step: "waiting", request: { kind: "local", requestId, comparisonCode: host.requests.get(requestId)!.comparison } });
     expect(localPuts()).toHaveLength(1);
     expect(host.requests.size).toBe(1);
+  });
+
+  it("approved first, then canceled: its access removed (it revokes itself), saying which Host and name, to review that Host again", async () => {
+    const service = pairing();
+    await local(service);
+    await service.request();
+    await settle();
+    const release = network.delay(`/api/pairing/requests/${host.lastRequest}`); // The poll answered late
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await service.withdraw();
+    await settle();
+    release();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "left", of: { kind: "local", address: HERE, deviceName: "AlphaAvatar in a browser" } });
+    expect(host.devices.size).toBe(0);
   });
 
   it("rejected or withdrawn, says which Host and name it was, to review that Host's access again: nothing asked", async () => {

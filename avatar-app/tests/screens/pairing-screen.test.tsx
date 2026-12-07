@@ -385,17 +385,37 @@ describe("the pairing screens", () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("O39: canceled as the Host confirmed it", async () => {
-      await show({ step: "withdrawn", entryId: "e", of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } });
+    const ASKED = { kind: "local" as const, requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" };
+
+    it("O39: withdrawn as the Host confirmed it; its request ID only in Details", async () => {
+      await show({ step: "withdrawn", entryId: "e", of: ASKED });
       expect(screen.getByText("Request withdrawn")).toBeTruthy();
       expect(screen.getByText("Withdrawn before approval")).toBeTruthy();
-      expect(screen.getByText(/confirmed that your waiting request Zm9yLXRo… was withdrawn/)).toBeTruthy();
+      expect(screen.getByText("The Host confirmed that your waiting request was withdrawn.")).toBeTruthy();
+      expect(screen.queryByText(/Zm9yLXRo/)).toBeNull();
+      await fireEvent.press(screen.getByLabelText("Details"));
+      expect(screen.getByText(ASKED.requestId)).toBeTruthy();
     });
 
-    it("O40: a cancellation not confirmed goes on with the same withdrawal, by its ID (written again, idempotent); no new request", async () => {
-      const given = await show({ step: "leaving", entryId: "e", interrupted: true, of: { kind: "local", requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" } });
+    it("O39: access removed after approval: other devices keep theirs; Review access reviews this Host again, asking nothing", async () => {
+      const onClose = jest.fn();
+      const given = await show({ step: "left", entryId: "e", of: ASKED }, actions(), { onClose });
+      expect(screen.getByText("This device's access removed")).toBeTruthy();
+      expect(screen.getByText("Removed after approval")).toBeTruthy();
+      expect(screen.getByText(/Other devices keep their access/)).toBeTruthy();
+      expect(screen.queryByLabelText("Pair again")).toBeNull();
+      expect(screen.queryByText(/Zm9yLXRo/)).toBeNull();
+      await fireEvent.press(screen.getByLabelText("Review access"));
+      expect(given.begin).toHaveBeenCalledWith(HERE);
+      expect(given.request).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("O40: a cancellation not confirmed goes on with the same withdrawal (written again, idempotent); no new request, no ID in its words", async () => {
+      const given = await show({ step: "leaving", entryId: "e", interrupted: true, of: ASKED });
       expect(screen.getByText("Cancellation not confirmed")).toBeTruthy();
       expect(screen.getByText("Your progress is kept")).toBeTruthy();
+      expect(screen.queryByText(/Zm9yLXRo|same withdrawal|by this request/)).toBeNull();
       await fireEvent.press(screen.getByLabelText("Continue checking"));
       expect(given.withdraw).toHaveBeenCalledWith("e");
       expect(given.begin).not.toHaveBeenCalled();

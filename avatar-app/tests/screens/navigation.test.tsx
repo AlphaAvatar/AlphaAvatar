@@ -75,7 +75,7 @@ function services() {
     services: {
       registry: { ...registry, select: jest.fn(async () => undefined), forget: jest.fn(async () => undefined) },
       supervisor: { ...supervisor, refresh: jest.fn() },
-      pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
+      pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;
   return { runtime, pairing };
@@ -155,7 +155,7 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/workbench");
   });
 
-  describe("a local request declined or canceled (O33, O39): Review access", () => {
+  describe("a local request declined, withdrawn, or its access removed after approval (O33, O39): Review access", () => {
     const ENDED = { kind: "local" as const, requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" };
     const HERE = { kind: "local", address: ENDED.address, routes: [ENDED.address], code: "", generation: null, expected: null, deviceName: ENDED.deviceName, persistence: "session" };
 
@@ -172,6 +172,37 @@ describe("leaving pages with the real router", () => {
       expect(screen).toHavePathname("/pair");
       await press("Close Onboarding");
       expect(screen).toHavePathname("/settings/hosts");
+    });
+
+    it("access removed after approval (left), from the Hosts: reviews this Host again, asking nothing; Close returns to the Hosts", async () => {
+      const { runtime, pairing } = await app("/workbench");
+      await press("Settings");
+      await press("Open Hosts");
+      await press("Add Host");
+      await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
+      expect(screen.getByText("This device's access removed")).toBeTruthy();
+      await press("Review access");
+      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
+      expect(service.begin).toHaveBeenCalledWith(HERE);
+      expect(service.request).not.toHaveBeenCalled();
+      expect(screen).toHavePathname("/pair");
+      await press("Close Onboarding");
+      expect(screen).toHavePathname("/settings/hosts");
+    });
+
+    it("access removed after approval (left), from getting started: the same; Close returns to Settings", async () => {
+      const { runtime, pairing } = await app("/workbench");
+      await press("Settings");
+      await press("Set up a device");
+      await press("Open invitation");
+      await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
+      await press("Review access");
+      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
+      expect(service.begin).toHaveBeenCalledWith(HERE);
+      expect(service.request).not.toHaveBeenCalled();
+      expect(screen).toHavePathname("/pair");
+      await press("Close Onboarding");
+      expect(screen).toHavePathname("/settings");
     });
 
     it("from getting started: reviews this Host again on the same page; Close returns as it would have without it", async () => {

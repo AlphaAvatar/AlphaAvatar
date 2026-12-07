@@ -230,8 +230,13 @@ describe("closing", () => {
     await next.start();
     await clock.advance(2_000);
     await settle();
-    expect(next.services.pairing.snapshot().step).toBe("saved");
+    // Confirmed with the Host; with no pairing page shown, its Host is not chosen behind it.
     expect(next.services.registry.snapshot().hosts[0]?.credential).toMatchObject({ state: "held", stage: "confirmed" });
+    expect(next.services.pairing.snapshot().step).toBe("confirming");
+    expect(next.services.registry.snapshot().selectedId).toBeNull();
+    next.services.pairing.attach(); // The pairing page shown: chosen now, nothing asked again
+    await settle();
+    expect(next.services.pairing.snapshot().step).toBe("saved");
     expect(host.devices.size).toBe(1);
     await next.close();
   });
@@ -277,6 +282,8 @@ describe("a pairing under way while closing", () => {
     await starting;
     await clock.advance(2_000);
     await settle();
+    next.services.pairing.attach(); // Its pairing page shown
+    await settle();
 
     expect(next.services.pairing.snapshot().step).toBe("saved");
     const [entry] = next.services.registry.snapshot().hosts;
@@ -298,6 +305,8 @@ describe("a pairing under way while closing", () => {
     const next = new AppRuntime(platform(anotherTransport()), { after: closing });
     await next.start();
     await clock.advance(2_000);
+    await settle();
+    next.services.pairing.attach(); // Its pairing page shown
     await settle();
     expect(next.services.registry.snapshot().state).toBe("ready");
     expect(next.services.pairing.snapshot().step).toBe("saved");

@@ -339,12 +339,15 @@ platform and the current state need: nobody walks through every page.
 - Leaving or closing the pairing page does not withdraw the request under way: coming back
   resumes the same request, never a second one. Only Cancel request (or Withdraw request)
   withdraws it; if the Host approved it first, this device's access is removed instead (it
-  revokes itself). Declined or canceled, Review access returns to this Host's review page,
-  where nothing is asked until Open approval.
+  revokes itself; other devices keep theirs). Declined, withdrawn, or its access removed, Review
+  access returns to this Host's review page, where nothing is asked until Open approval.
 - A browser page reaches a Host over HTTPS, or on this computer at `http://127.0.0.1` or
   `http://localhost` only (the policy of the page a Host serves). Another loopback address
   (`127.0.0.2`, `[::1]`) is said to be out of the page's reach, nothing sent; the native App has
   no such limit.
+- Choosing the paired Host as the one this App manages belongs to the pairing page: left before
+  that choice is written, it is not written (one already written stays), and it finishes when the
+  page is shown again, asking the Host nothing again.
 - Once the Host approves, the App confirms its access and saves it by itself: no further tap.
   "Saved" is shown only when all three are done, with Open Host overview. Approved by the Host,
   confirmed by this device and saved here are three separate facts, each said as it is.

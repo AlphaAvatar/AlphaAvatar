@@ -86,6 +86,7 @@ async function pair(host: RunningHost, name: string): Promise<{ entry: HostEntry
     newKey,
     sha256: async (text) => createHash("sha256").update(text).digest("hex"),
   });
+  pairing.attach(); // Its page shown, as when the user pairs
   const made = await host.local("POST", "/api/pairing/codes");
   const { url, routes, code, identityKey, spki, expiresAt } = parseInvitation((made.json as { invitation: string }).invitation);
   await pairing.begin({ address: url, routes, code, expected: { identityKey, spki, expiresAt }, deviceName: name, persistence: "session" });

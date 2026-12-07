@@ -863,7 +863,7 @@
   - 最终设计保留这些元素。
 - **仍有的设计差异：**
   - O24 的 "Change save mode" 没有实现（保存方式的切换属于阶段 3）；
-  - "批准在先后取消"之后的页面沿用 "This device left the Host"，设计中没有对应画板。
+  - "批准在先后取消"之后的页面沿用 "This device left the Host"，设计中没有对应画板。（这一判断有误，已在 §65.5 更正：设计已有四个尺寸的 O39 / Access removed after approval。）
 
 ### 64.5 遗留
 
@@ -875,3 +875,122 @@
 ### 64.6 下一步
 
 停在阶段 1.1，等待实际代码 review 和推送后的 CI，通过后再进入 1.2。
+
+## 65. 阶段 1.1 第三轮 review 修复（2026-12-07）
+
+### 65.0 基线、CI 与范围
+
+- **审查对象：** `7ae126c3`。开始时本地与远端 `dev/v0.7.0` 都在这里，工作区干净。
+- **该提交的 CI：**
+  - Docs site、Linux package 已通过。Linux package 的 verify 在全新 Ubuntu 上安装、setup 后，安装好的 Host 本机入口提供了包内的 App（`http://127.0.0.1:41063`）。
+  - Quality 在核对时仍在运行，收尾时已通过。
+- **本轮范围：** 3 项 P2，以及文案和记录收尾。不进入 1.2。
+
+### 65.1 修复
+
+**1. 真实页面离开时，取消尚未写入的 Host 选择**
+
+- **原因：**
+  - `app/pair.tsx` 的 Close 只做导航，选择这个 Host 的意图没有随页面结束；
+  - 上一轮的回归直接调用 `service.cancel()` 代表离页，没有覆盖真实页面。
+- **所有权：** "把已配对的 Host 选为本 App 管理的 Host"归配对页面所有。
+  - 配对页面挂载时 `attach()`，卸载时 `detach()`。根布局是 `Slot`，离开 `/pair` 就会卸载：Close、Back、任何其他页面都一样。
+  - `detach()` 只中止尚未写入的选择（`#choosing`）；等待、确认、撤回和持久恢复都不受影响。Close 不是撤回。
+- **`#choose()` 的三种情况：**
+  - 没有页面显示时：不写入，记为待选择（`#unchosen`），步骤显示 confirming；
+  - 选择被页面离开中止，且存储中没有它：同样记为待选择；
+  - 已经写入的（页面离开之前已提交）：如实显示 saved，不声称取消能撤销它。
+- **页面回来时：** `attach()` 继续这一步本机选择，不重新申请，也不再确认。
+- **新流程或取消：** `#end()` 清除待选择。
+- **行为变化：** App 启动时恢复保留的配对，若在没有配对页面的情况下得到确认，不会再在背后选中这个 Host，要等配对页面显示后才选择。runtime 的 3 项测试已按此更新：先断言"已确认、未选中"，再显示页面，然后完成。直接驱动服务的测试（单元测试、集成测试）在构造服务时 `attach()`，与页面的真实契约一致。
+- **回归测试（`tests/screens/pairing-page.test.tsx`）：**
+  - 真实的 expo-router 测试路由、真实的 `AppRuntime`／配对服务／注册表、fake Host，以及带故障注入的内存存储；
+  - 操作路径：从 Hosts → Add Host → 粘贴邀请 → Request access → 批准 → 选择写入失败（O24）→ Try saving again，使 `select` 的存储读取挂起 → 页面上的 Close Onboarding（回到 `/settings/hosts`）→ 放行；
+  - 断言：没有选中任何 Host，存储没有任何写入；再点 Add Host 回到配对页，只完成选择，没有再向 Host 发送请求或确认。
+  - 另一项：选择写入进行中时离开 → 写入有效，配对显示 saved。
+  - 去掉页面的 `detach()` 后，第一项失败。
+  - 这与上一轮的服务测试不同：那一项用 `service.cancel()` 代表离开，只证明了服务在取消时的行为，没有证明页面会这样做；那一项保留，作为服务层的约束。
+  - 测试路由会打开 Jest 的假计时器；App 的时间走 runtime 自己的 FakeClock，所以渲染后切回真实计时器，让存储和服务的异步步骤推进。
+
+**2. 未知批准结果不因暂时读到 pending 而重新开放决定**
+
+- **原因：** 批准仍在写入时，Host 的查询返回 pending（Host 侧已用测试固定：`test_an_approval_being_written_reads_as_pending_until_it_is`）。窗口把它转回 review，页面会再次开放系统认证和批准。
+- **修复：**
+  - 结果未知（`unknown`）之后读到 pending 时，继续保持核对状态（`pending: true`），页面说明"Host 仍列为等待中，决定可能还在记录"，不显示批准或拒绝；
+  - 只有 Host 明确拒绝执行（`refused`，例如请求已变化）之后读到 pending，才回到审查；
+  - 原操作随后写入时，正常显示批准或拒绝。
+  - 单操作约束、批准历史与当前授权的分开表达都保持不变。
+- **回归测试：**
+  - 批准延迟写入：未知 → pending（不能再批准或拒绝）→ 已批准；
+  - 拒绝延迟写入：未知 → pending → 已拒绝；
+  - 页面层的 O36；
+  - 表驱动用例更新；
+  - 查询失败、连续查询、跨页迟到结果沿用已有回归。
+- **旧规则：** 4 项失败。
+
+**3. 批准后取消的结果页与 Review access**
+
+- **原因：** `left` 步骤没有保留本次请求的 Host 上下文，页面把它排除在本机结果之外，只显示 Pair again。
+- **修复：**
+  - `left` 带上 `of`（种类、请求 ID、地址、设备名）；
+  - 本机请求时显示 O39 / Access removed after approval："This device's access removed · Removed after approval · Other devices keep their access"；
+  - Review access 回到当前 Host 的 O12，点击 Open approval 之前不提交；
+  - Close 的返回规则不变。
+- **回归测试：**
+  - 服务：批准应答迟到时取消 → `left`，带地址和名称，Host 上不留设备；
+  - 页面 1 项；
+  - 导航 2 项：从 Hosts 进入，Close 回到 Hosts；从设置 → 开始使用进入，Close 回到设置。
+
+### 65.2 文案收尾
+
+- **O33／O39／O40 主文案不再出现请求 ID：** 完整 ID 放在 Details（新增的页面 Details 开关，打开状态只属于当前步骤）。O40 不再向用户解释"按同一 ID 重发撤回"；这一幂等写入规则只留在代码注释和本记录中，恢复行为不变。
+- **Host 窗口"批准过但当前无访问"：** 主说明改用客户端名称，ID 在 Request details 中。
+- **README（中英）：**
+  - 新增"选择 Host 归配对页面"的说明；
+  - 三种结果页的 Review access 都回到审查页；
+  - 撤销访问不影响其他设备。
+
+### 65.3 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| Python：`avatar-host/tests/management` 与 `tests/cli/test_host.py`（改动只涉及测试） | 314 项通过 |
+| `ruff check`、`ruff format --check`、`git diff --check` | 通过 |
+| App：`pnpm typecheck`、`pnpm lint`、`pnpm protocol --check`、`build:web` | 通过 |
+| App：`pnpm test` | 32 个套件，631 项通过 |
+| App：`pnpm test:integration`（真实 Host，本机） | 5 个套件，41 项通过 |
+| 浏览器：本机入口 `local_e2e.py` | 21/21 |
+| 浏览器：双 Host 加 127.0.0.2 Host `two_hosts_e2e.py` | 14/14 |
+| 变异检查 | 9 项全部被发现 |
+
+**浏览器 B2 的更新：**
+
+- **流程：** 批准应答丢失 → Cancel connection → 页面显示 "This device's access removed"，Host 上不留设备 → 另一个浏览器确认本机授权已关闭 → 所有者重新开放 → 原页面 Review access 回到 O12（"Authorize this browser on this computer"），Host 上没有新请求 → 点 Open approval 才提交 → 批准、确认、保存。
+- **证据：** `stage1-1/11-access-removed-after-approval.webp`、`stage1-1/12-review-access-after-removal.webp`。
+
+**区分结果的来源：**
+
+- 真实路由加真实服务、受控存储：配对页面测试；
+- 测试替身：消息桥替身、fake Host；
+- 真实 Host：集成测试和浏览器，从当前检出运行；
+- headless 浏览器：Chromium headless shell；
+- 安装包：只有 CI 中 `7ae126c3` 的结果，本轮改动要等推送后的 CI。
+- **未执行：** 真实设备、原生 Host 应用、系统认证、Safari／Firefox 正式版、Figma 原型点击。
+- 浏览器中无法注入存储故障，所以"离开时选择挂起"只在真实路由的 jest 测试中验证。
+
+### 65.4 Figma 对照（收尾时重新读取）
+
+- **规模与示例 ID：** Onboarding 四个尺寸各 75 个画板；O24、O33、两种 O39、O40 在四个尺寸中一致，都不再含示例请求 ID（O33 已由设计 agent 同步）。
+- **返回目标：** 两种 O39 与 O33 的 Review access 都回到当前 Host 的授权审查，已按设计实现。
+- **交设计 agent 的差异：** 设计中只有 O33 带 Details；实现按本轮要求在两种 O39 和 O40 上也提供 Details（放完整请求 ID）。
+- **其余：** 仍属 1.2 的元素不变（§64.4）。
+
+### 65.5 对 §64.4 的更正
+
+§64.4 说"批准在先后取消之后的页面在设计中没有对应画板"，这一判断有误：设计已有四个尺寸的 O39 / Access removed after approval（Large 4698:23498、Laptop 4698:23781、Tablet 4698:24016、Mobile 4698:24196），设计记录也要求两种 O39 都回到当前 Host 的授权审查。本轮已按它实现（§65.1 第 3 项）。
+
+### 65.6 遗留与下一步
+
+- **配对后的 Host 选择：** 只在配对页面显示时进行。用户在等待期间离开且一直没有回到配对页，Host 会是"已确认、未选中"；可在 Hosts 列表中打开它。
+- **其余遗留：** §64.5 的项目不变。
+- **下一步：** 停在阶段 1.1，等待实际代码 review 和推送后的 CI，通过后再进入 1.2。

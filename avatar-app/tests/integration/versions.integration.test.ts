@@ -110,6 +110,7 @@ describe.each(others)("a Host of %s", (_, other, reason) => {
       newKey: (bytes) => randomBytes(bytes).toString("base64url"),
       sha256: async (text) => createHash("sha256").update(text).digest("hex"),
     });
+    pairing.attach(); // Its page shown, as when the user pairs
     try {
       await pairing.begin(await invitation(host));
       expect(pairing.snapshot()).toMatchObject({ step: "incompatible", compatibility: { state: "incompatible", reason } });

@@ -194,6 +194,20 @@ describe("the Host window pages", () => {
     expect(screen.getByText(/withdrew it before a decision/)).toBeTruthy();
   });
 
+  it("O36: still pending when checked after an unknown result: it stays O36, Approve never offered again; recorded later, shown", async () => {
+    const given = bridge([new Error("no answer")], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    await shown(given);
+    await press("Approve access");
+    await press("Continue checking");
+    expect(await screen.findByText(/still lists the request as waiting/)).toBeTruthy();
+    expect(screen.getByText("Checking authorization result")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+    await press("Continue checking");
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
   it("O50: a rejection recorded; returning to the App makes no request", async () => {
     const given = bridge([{ outcome: "rejected" }]);
     await shown(given);

@@ -34,8 +34,16 @@ export type HostWindowStep =
   /** The Host refused the decision: the request decided, ended or changed meanwhile. */
   | { readonly step: "refused"; readonly request: PairingRequest; readonly code: string }
   /** No reliable answer: `check` reads what became of the same request. `unread`: the last
-   * check could not reach the Host either. */
-  | { readonly step: "unknown"; readonly request: PairingRequest; readonly decision: "approve" | "reject"; readonly unread: boolean }
+   * check could not reach the Host either; `pending`: it found the request still waiting, which
+   * proves nothing (the decision may still be being recorded), so it is checked again, never
+   * decided again. */
+  | {
+      readonly step: "unknown";
+      readonly request: PairingRequest;
+      readonly decision: "approve" | "reject";
+      readonly unread: boolean;
+      readonly pending: boolean;
+    }
   /** The request ended without an approval, as the Host's record of it says (`state`: expired,
    * withdrawn, invalidated). */
   | { readonly step: "ended"; readonly request: PairingRequest; readonly state: string }
@@ -148,7 +156,7 @@ export class HostWindow {
         show({ step: "refused", request, code: decided.code });
         return;
       case "unknown":
-        show({ step: "unknown", request, decision, unread: false });
+        show({ step: "unknown", request, decision, unread: false, pending: false });
         return;
     }
   }
@@ -199,7 +207,7 @@ export class HostWindow {
       found = await this.#bridge.decision(request.id, request.credential_sha256);
     } catch {
       // Still not known: it stays so, said so.
-      if (step.step === "unknown") show({ ...step, unread: true });
+      if (step.step === "unknown") show({ ...step, unread: true, pending: false });
       return;
     }
     const now = found.request;
@@ -211,7 +219,12 @@ export class HostWindow {
       show({ step: "approved", request: now, deviceId: null }); // Approved; its access gone since
     } else if (now.state === "rejected") {
       show({ step: "rejected", request: now });
+    } else if (now.state === "pending" && step.step === "unknown") {
+      // A decision whose result is unknown may still be being recorded: still waiting, the
+      // request is checked again, and nothing about it is decided again from here.
+      show({ ...step, unread: false, pending: true });
     } else if (now.state === "pending") {
+      // Refused, nothing was recorded: reviewed again, as the request is now.
       show({ step: "review", request: now, canceled: false, changed: !same(request, now) });
     } else {
       show({ step: "ended", request: now, state: now.state });
@@ -223,7 +236,9 @@ export class HostWindow {
    * request's record (its history: approved, rejected, pending, ended) while the Host keeps it,
    * and the device holding its access now. A device is an approval that stands; a record saying
    * approved without one is an approval whose access is gone; neither (a Host restarted) tells
-   * nothing of before. A check that cannot reach the Host leaves the result unknown. */
+   * nothing of before. Still pending tells nothing after a result not known (a decision may still
+   * be being recorded): it stays to be checked; only after a refusal (nothing recorded) is it
+   * reviewed again. A check that cannot reach the Host leaves the result unknown. */
   check(): Promise<void> {
     return this.#alone("read", () => this.#check());
   }

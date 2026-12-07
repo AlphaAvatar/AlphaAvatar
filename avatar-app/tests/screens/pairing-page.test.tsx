@@ -1,0 +1,167 @@
+/**
+ * The pairing page over the App's real runtime: its real routes (expo-router's testing router),
+ * the real pairing service and registry, a stand-in Host on a stand-in network, and in-memory
+ * storage whose operations a test fails or holds. What only the page shows: leaving it (its Close,
+ * any other page) ends a choosing of the Host paired not written yet, and coming back goes on with
+ * it, asking the Host nothing again.
+ */
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { Slot } from "expo-router";
+import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
+
+import Start from "../../src/app/index";
+import Interaction from "../../src/app/interaction";
+import Pair from "../../src/app/pair";
+import HostOverview from "../../src/app/settings/host/[id]/index";
+import Hosts from "../../src/app/settings/hosts";
+import Settings from "../../src/app/settings/index";
+import Welcome from "../../src/app/welcome";
+import Workbench from "../../src/app/workbench";
+import { NavigationFlows } from "../../src/components/shell/navigation";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { AppServicesProvider } from "../../src/services/react";
+import { AppRuntime } from "../../src/services/runtime";
+import { FakeClock, settle } from "../support/clock";
+import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeNetwork, counterKey, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+
+const HTTPS = "https://192.168.1.20:8091";
+const OWN_KEY = "k".repeat(43);
+const CODE = "ABCD-EFGH";
+
+let clock: FakeClock;
+let network: FakeNetwork;
+let records: MemoryRecords;
+let host: FakeHost;
+let runtime: AppRuntime;
+let locks = 0;
+
+beforeEach(() => {
+  clock = new FakeClock();
+  network = new FakeNetwork(clock);
+  records = new MemoryRecords();
+  host = new FakeHost();
+  host.certificate = { key: OWN_KEY, trusted: false, own: true };
+  host.code = CODE;
+  network.hosts.set(HTTPS, host);
+  locks += 1;
+  let ids = 0;
+  runtime = new AppRuntime({
+    records,
+    secrets: new MemorySecrets(),
+    lock: runtimeLock(`pairing-page-${locks}`),
+    transport: network,
+    activity: new FakeActivity(),
+    network: new FakeDeviceNetwork(),
+    newId: () => `id-${(ids += 1)}`,
+    newKey: counterKey(),
+    sha256: async (text) => sha256Hex(text),
+    crypto: testCrypto,
+    clock,
+  });
+});
+
+const invitation = () =>
+  `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&g=${host.generation}` +
+  `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`;
+
+const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const settled = () => act(() => settle());
+/** Changes sent to the Host: a request, a confirmation, a withdrawal (not reads, not challenges). */
+const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge").length;
+
+async function app(): Promise<void> {
+  await renderRouter(
+    {
+      _layout: () => (
+        <AppServicesProvider runtime={runtime}>
+          <NavigationFlows>
+            <Slot />
+          </NavigationFlows>
+        </AppServicesProvider>
+      ),
+      index: Start,
+      interaction: Interaction,
+      workbench: Workbench,
+      welcome: Welcome,
+      pair: Pair,
+      "settings/index": Settings,
+      "settings/hosts": Hosts,
+      "settings/host/[id]/index": HostOverview,
+    },
+    { initialUrl: "/workbench" },
+  );
+  // The testing router turns Jest's fake timers on; the App's own time is the runtime's clock,
+  // so settling (storage, services) takes real turns of the event loop.
+  jest.useRealTimers();
+  await settled();
+}
+
+/** From the Hosts, Add Host: paired with the invitation, approved, confirmed; its choosing here
+ * then failing (storage refusing that one write). The page shows O24. */
+async function confirmedNotChosen(): Promise<string> {
+  await app();
+  await press("Settings");
+  await press("Open Hosts");
+  await press("Add Host");
+  await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
+  await press("Check invitation");
+  await settled();
+  await press("Request access");
+  await settled();
+  records.faults.fail("set", 1, { skip: 2 }); // Approved and confirmed stages written; choosing not
+  host.approve(host.lastRequest);
+  await act(async () => {
+    await clock.advance(2_000);
+    await settle();
+  });
+  expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+  const [entry] = runtime.services.registry.snapshot().hosts;
+  expect(entry?.credential.stage).toBe("confirmed");
+  expect(runtime.services.registry.snapshot().selectedId).toBeNull();
+  return entry!.id;
+}
+
+describe("the pairing page, left while its Host is being chosen", () => {
+  it("Close before the choice is written: it is never written; back on the page, it is, nothing asked again", async () => {
+    const entryId = await confirmedNotChosen();
+    const asked = changes();
+    const release = records.faults.hold("get", 1); // Choosing's own read of storage
+    await press("Try saving again");
+    await settled();
+    expect(screen.getByText("Finishing your connection")).toBeTruthy();
+
+    await press("Close Onboarding");
+    expect(screen).toHavePathname("/settings/hosts");
+    const writes = records.writes;
+    release();
+    await settled();
+    // Left before it was written: no choice was made at all.
+    expect(runtime.services.registry.snapshot().selectedId).toBeNull();
+    expect(records.writes).toBe(writes);
+
+    await press("Add Host"); // The pairing page again: only the choosing is left, and done
+    await settled();
+    expect(screen).toHavePathname("/pair");
+    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
+    expect(changes()).toBe(asked); // No request, no confirmation again
+  });
+
+  it("Close once the choice is being written: it stays written, and is said so", async () => {
+    const entryId = await confirmedNotChosen();
+    const release = records.faults.hold("set"); // Choosing's write, under way
+    await press("Try saving again");
+    await settled();
+
+    await press("Close Onboarding");
+    expect(screen).toHavePathname("/settings/hosts");
+    release();
+    await settled();
+    // Written before the page left took effect: it stands, and the pairing says it was saved.
+    expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
+    expect(runtime.services.pairing.snapshot()).toMatchObject({ step: "saved", entryId });
+  });
+});

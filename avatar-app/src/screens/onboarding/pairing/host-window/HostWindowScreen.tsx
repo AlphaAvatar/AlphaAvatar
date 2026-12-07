@@ -149,7 +149,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         // The Host's record says approved; no device holds that access any more.
         return {
           title: "Approval recorded",
-          lead: `This computer's Host approved request ${short(step.request)}: its record of the request says so.`,
+          lead: `This computer's Host approved “${step.request.device_name}”: its record of the request says so.`,
           facts: [
             { caption: "Decision", title: "Approved", lines: ["The Host's record of this request · Just checked"] },
             { caption: "Current access", title: "None now", tone: "inactive", lines: ["Its access was removed since: the requesting client withdrew after the approval, or another device revoked it."] },
@@ -202,7 +202,11 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
       return {
         title: "Checking authorization result",
         lead: "The stored decision is not confirmed yet. Keep this request and continue checking.",
-        notice: step.unread ? "The Host did not answer this check either: the result is still unknown." : undefined,
+        notice: step.unread
+          ? "The Host did not answer this check either: the result is still unknown."
+          : step.pending
+            ? "The Host still lists the request as waiting: the decision may still be being recorded. Check again shortly."
+            : undefined,
         facts: [
           { caption: "Unknown", title: "Check before deciding again", tone: "waiting", lines: ["The decision may already be recorded. Keep this request and query its result."] },
           { caption: "Operation", title: "Original authorization request", lines: ["A new request or second approval is not sent"] },

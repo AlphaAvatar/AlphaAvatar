@@ -126,7 +126,7 @@ describe("the Host's local authorization window", () => {
     for (const [answer, step] of [
       [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }, "approved"],
       [{ request: { ...REQUEST, state: "rejected" }, device: null }, "rejected"],
-      [{ request: REQUEST, device: null }, "review"],
+      [{ request: REQUEST, device: null }, "unknown"], // Still waiting proves nothing: checked again
       [{ request: { ...REQUEST, state: "expired" }, device: null }, "ended"],
       [{ request: { ...REQUEST, state: "completed", device_id: "d1" }, device: null }, "approved"],
     ] as const) {
@@ -173,6 +173,34 @@ describe("the Host's local authorization window", () => {
     expect(window.snapshot()).toMatchObject({ step: "unknown", unread: true });
     await window.check();
     expect(window.snapshot()).toMatchObject({ step: "approved" });
+  });
+
+  it("approval recorded late: unknown, still pending when checked (never reviewed or decided again), then approved", async () => {
+    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    const window = new HostWindow(given);
+    await window.load();
+    await window.approve();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", decision: "approve", pending: true });
+    await window.approve(); // Nothing to approve from here
+    await window.reject();
+    expect(given.approve).toHaveBeenCalledTimes(1);
+    expect(given.reject).not.toHaveBeenCalled();
+
+    await window.check(); // The approval was written meanwhile
+    expect(window.snapshot()).toMatchObject({ step: "approved", deviceId: "d1" });
+  });
+
+  it("rejection recorded late: unknown, still pending when checked, then rejected", async () => {
+    const given = bridge({ outcome: "unknown" }, [view(REQUEST)], [{ request: REQUEST, device: null }, { request: { ...REQUEST, state: "rejected" }, device: null }]);
+    const window = new HostWindow(given);
+    await window.load();
+    await window.reject();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", decision: "reject", pending: true });
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "rejected" });
+    expect(given.reject).toHaveBeenCalledTimes(1);
   });
 
   it("a request changed after it was shown is never approved as it was: the Host refuses, and it is reviewed again as it is now", async () => {

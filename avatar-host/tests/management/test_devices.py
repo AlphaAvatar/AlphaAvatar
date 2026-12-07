@@ -538,3 +538,23 @@ async def test_an_approval_revoked_since_stays_recorded_while_its_access_is_gone
         "request": None,
         "device": None,
     }
+
+
+async def test_an_approval_being_written_reads_as_pending_until_it_is(
+    pairing, devices, monkeypatch
+):
+    # What the Host window's check meets after an unknown result: pending proves nothing was
+    # decided only once the decision is over; while the approval is written, it reads pending.
+    code, _ = await pairing.new_code(OWNER)
+    submit(pairing, code)
+    hashed = digest(CREDENTIAL)
+    writing, release = held_write(devices, monkeypatch)
+    approving = asyncio.create_task(approve_shown(pairing, REQUEST))
+    await asyncio.to_thread(writing.wait, 10)
+
+    during = pairing.decision(OWNER, REQUEST, hashed)
+    assert during["request"]["state"] == "pending" and during["device"] is None
+    release.set()
+    device = await approving
+    after = pairing.decision(OWNER, REQUEST, hashed)
+    assert after["request"]["state"] == "approved" and after["device"]["id"] == device.id

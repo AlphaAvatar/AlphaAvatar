@@ -34,7 +34,12 @@ const registry = new HostRegistry({
   lock: runtimeLock("pairing-integration"),
 });
 const transport = fetchTransport();
-const made = () => new PairingService({ registry, transport, crypto: webTestCrypto, newKey, sha256 });
+/** A pairing service with its pairing page shown, as when the user pairs. */
+const made = () => {
+  const service = new PairingService({ registry, transport, crypto: webTestCrypto, newKey, sha256 });
+  service.attach();
+  return service;
+};
 let pairing = made();
 
 async function until(what: string, holds: (step: PairingStep) => boolean, ms = 20_000): Promise<PairingStep> {

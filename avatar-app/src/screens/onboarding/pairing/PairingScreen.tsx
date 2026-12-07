@@ -73,6 +73,11 @@ function requestCode(code: string): string {
   return `${code.slice(0, 3)} ${code.slice(3)}`;
 }
 
+/** A request's ID, for Details only: never in a page's own words. */
+function requestDetails(requestId: string): FactModel[] {
+  return [{ caption: "Request", title: "Request ID", code: requestId, lines: ["For support, or to find it among the Host's records."] }];
+}
+
 const STORAGE = {
   unavailable: "Secure storage is not available here",
   read_failed: "Secure storage could not be read",
@@ -106,6 +111,8 @@ interface Page {
   readonly notes?: readonly { readonly title: string; readonly text: string }[];
   readonly actions?: readonly ButtonProps[];
   readonly status?: string;
+  /** Shown on asking (Details): identifiers a person rarely needs. */
+  readonly details?: readonly FactModel[];
 }
 
 interface Context {
@@ -487,28 +494,44 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         withdrawn: ["Request withdrawn", "The computer no longer lists it."],
         left: ["This device left the Host", "It was approved first; it has revoked itself on the Host."],
       } as const;
-      const local = step.step !== "left" && step.of?.kind === "local" ? step.of : null;
-      if (local !== null && (step.step === "rejected" || step.step === "withdrawn")) {
-        // O33, O39: a new local request is made only by opening approval again.
-        const named = `${local.requestId.slice(0, 8)}…`;
-        const declined = step.step === "rejected";
+      const local = step.of?.kind === "local" ? step.of : null;
+      if (local !== null && (step.step === "rejected" || step.step === "withdrawn" || step.step === "left")) {
+        // O33, O39 (withdrawn, or access removed after approval): back to this Host's review
+        // (O12), checked again; a new local request is made only by Open approval.
         const { address, deviceName } = local;
-        // Back to this Host's review (O12): checked again, nothing asked until Open approval.
         const review =
           address === null
             ? close
             : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: "session" });
+        const pages = {
+          rejected: {
+            title: "Local authorization was declined",
+            lead: "The Host declined this device's access request.",
+            fact: { caption: "Information", title: "No access was granted", lines: ["Review the requested permissions before choosing whether to start another request."] },
+            note: "Review access does not send a new request. Only Open approval asks again.",
+          },
+          withdrawn: {
+            title: "Request withdrawn",
+            lead: "The Host confirmed that your waiting request was withdrawn.",
+            fact: { caption: "This request", title: "Withdrawn before approval", lines: ["Host withdrawal response · Just checked"] },
+            note: "You can review access to this Host without sending a new request.",
+          },
+          left: {
+            title: "This device's access removed",
+            lead: "The Host confirmed that this device's approved access has been removed.",
+            fact: { caption: "Access to this Host", title: "Removed after approval", lines: ["Host response · Just checked"] },
+            note: "Other devices keep their access. Review access does not send a new request.",
+          },
+        } as const;
+        const shown = pages[step.step];
         return {
           stage: 1,
           eyebrow: "This computer",
-          title: declined ? "Local authorization was declined" : "Request withdrawn",
-          lead: declined ? `The Host recorded a rejection for request ${named}.` : `The Host confirmed that your waiting request ${named} was withdrawn.`,
-          facts: [
-            declined
-              ? { caption: "Information", title: "No access was granted", lines: ["Review the requested permissions before choosing whether to start another request."] }
-              : { caption: "This request", title: "Withdrawn before approval", lines: ["Host withdrawal response · Just checked"] },
-          ],
-          notes: [{ title: "No new request", text: "You can review access to this Host without sending a new request: one is sent only when you choose Open approval again." }],
+          title: shown.title,
+          lead: shown.lead,
+          facts: [shown.fact],
+          notes: [{ title: "No new request", text: shown.note }],
+          details: requestDetails(local.requestId),
           actions: [
             { label: "Choose another Host", onPress: again },
             { label: "Review access", onPress: review, primary: true },
@@ -551,8 +574,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           stage: 1,
           eyebrow: "This computer",
           title: "Cancellation not confirmed",
-          lead: `Whether the Host withdrew request ${step.of.requestId.slice(0, 8)}… or removed this device's access is not confirmed yet.`,
-          facts: [{ caption: "Unknown", title: "Your progress is kept", tone: "waiting", lines: ["Continue checking this cancellation: the same withdrawal is sent again, by this request's ID. You don't need to pair again."] }],
+          lead: "Whether the Host withdrew your request or removed this device's access is not confirmed yet.",
+          facts: [{ caption: "Unknown", title: "Your progress is kept", tone: "waiting", lines: ["Continue checking this cancellation. You don't need to pair again."] }],
+          details: requestDetails(step.of.requestId),
           actions: [
             { label: "Close", onPress: close },
             { label: "Continue checking", onPress: () => void actions.withdraw(step.entryId), primary: true },
@@ -672,6 +696,9 @@ export function PairingScreen(props: PairingScreenProps) {
   const [problem, setProblem] = useState<string | null>(null);
   // The request a "leave?" question was asked about: it closes when the wait it was asked in ends.
   const [leaving, setLeaving] = useState<string | null>(null);
+  // Details, opened for the step shown: closed again by any new step.
+  const [detailsOf, setDetailsOf] = useState<PairingStep | null>(null);
+  const detailsShown = detailsOf === step;
   const [, tick] = useState(0);
 
   // An invitation the App was opened with, read once; checked at once, as checking sends
@@ -743,12 +770,14 @@ export function PairingScreen(props: PairingScreenProps) {
     onDone: props.onDone,
   });
   const notes = page.notes ?? [];
+  const facts = [...(page.facts ?? []), ...(detailsShown ? (page.details ?? []) : [])];
+  const details: ButtonProps[] = page.details !== undefined ? [{ label: detailsShown ? "Hide details" : "Details", onPress: () => setDetailsOf(detailsShown ? null : step) }] : [];
   return (
-    <OnboardingShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: page.actions ?? [] }}>
+    <OnboardingShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
       <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
-      {(page.facts ?? []).length + notes.length > 0 ? (
+      {facts.length + notes.length > 0 ? (
         <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
-          {(page.facts ?? []).map((fact) => (
+          {facts.map((fact) => (
             <FactCard key={fact.caption} fact={fact} />
           ))}
         </Panel>
