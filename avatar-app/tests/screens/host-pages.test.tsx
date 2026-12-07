@@ -260,6 +260,25 @@ describe("this computer's Host's connection page (the desktop application)", () 
     expect(dialog.getByText("Stays authorized until revoked there")).toBeTruthy();
   });
 
+  it("not read yet, or its service stopped or failed to start: owner access unknown, never \"Not paired\"", async () => {
+    const unread = local();
+    const stopped = { ...connected(unread), authorization: connectionState({ ...EMPTY_VIEW, supervision: "idle" }).authorization };
+    for (const page of [HostConnectionScreen, HostOverviewScreen] as const) {
+      await render(page === HostConnectionScreen ? <HostConnectionScreen {...pageProps(unread, stopped, { client: DESKTOP })} {...handlers()} /> : <HostOverviewScreen {...pageProps(unread, stopped, { client: DESKTOP })} onContinuePairing={jest.fn()} />);
+      expect(screen.getByText("Owner access not confirmed yet")).toBeTruthy();
+      for (const absent of ["Not paired", "This device holds no access to this Host.", "Your Host on this computer"]) expect(screen.queryByText(absent)).toBeNull();
+      expect(screen.queryByLabelText("Pair this Host")).toBeNull();
+    }
+    // An earlier pairing's credential kept: still this computer's owner access, not that pairing's.
+    const converted = local({ state: "held", stage: "confirmed", persistence: "remembered", requestId: "r", deviceId: "d7", scopes: ["manage"], generation: "g" });
+    await render(<HostOverviewScreen {...pageProps(converted, { ...connected(converted), authorization: stopped.authorization }, { client: DESKTOP })} onContinuePairing={jest.fn()} />);
+    expect(screen.getByText("Owner access not confirmed yet")).toBeTruthy();
+    // A remote Host with no credential is still not paired.
+    const remote = savedHost({ credential: { state: "none", stage: null, requestId: null, deviceId: null, scopes: [], generation: null, persistence: null } });
+    await render(<HostConnectionScreen {...pageProps(remote, { ...connected(remote), authorization: stopped.authorization }, { client: DESKTOP })} {...handlers()} />);
+    expect(screen.getAllByText("Not paired").length).toBeGreaterThan(0);
+  });
+
   it("a remote Host in the desktop application: its transport said as the device's, not a browser's", async () => {
     const entry = savedHost();
     await render(<HostConnectionScreen {...pageProps(entry, connected(entry), { client: DESKTOP })} {...handlers()} />);

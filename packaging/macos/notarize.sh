@@ -5,9 +5,10 @@
 #   packaging/macos/notarize.sh DIR
 #
 # DIR (relative or absolute) is the directory build.sh wrote. The archive there is replaced only
-# by a new one made, checked (the ticket validates, the signature verifies) and complete beside
-# it, then renamed over it; its sums written the same way. Anything failing before leaves the
-# build as it was.
+# by a new one made, checked (the ticket validates, the signature verifies, and the application
+# in it is the build its manifest describes: build number, version, identifier, archive name) and
+# complete beside it, then renamed over it; its sums written the same way. Anything failing
+# before leaves the build as it was.
 #
 # Credentials never come from the repository: App Store Connect API key values in the
 # environment (NOTARY_KEY_PATH: the .p8 file; NOTARY_KEY_ID; NOTARY_ISSUER), as CI's secrets
@@ -18,6 +19,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 [[ $# -eq 1 ]] || die "usage: notarize.sh DIR"
 [[ -d "$1" ]] || die "no directory $1"
 dir="$(cd "$1" && pwd -P)"
+here="$(cd "$(dirname "$0")" && pwd -P)"
 if [[ -z "${NOTARY_KEY_PATH:-}" || -z "${NOTARY_KEY_ID:-}" || -z "${NOTARY_ISSUER:-}" ]]; then
   echo "No notary credentials (NOTARY_KEY_PATH, NOTARY_KEY_ID, NOTARY_ISSUER): not notarized"
   exit 0
@@ -46,6 +48,8 @@ spctl --assess --type execute --verbose "$work/app/AlphaAvatar.app"
 ditto -x -k "$fresh" "$work/check"
 xcrun stapler validate "$work/check/AlphaAvatar.app"
 codesign --verify --deep --strict "$work/check/AlphaAvatar.app"
+python3 -I "$here/bundle_info.py" check "$work/check/AlphaAvatar.app" "$dir/alphaavatar-macos-arm64.manifest.json" --archive "$name" \
+  || die "the notarized application is not the build its manifest describes"
 
 cp "$fresh" "$work/$name" # Its sums computed under its own name
 (cd "$work" && cp "$dir/alphaavatar-macos-arm64.manifest.json" . && shasum -a 256 "$name" alphaavatar-macos-arm64.manifest.json) > "$sums"

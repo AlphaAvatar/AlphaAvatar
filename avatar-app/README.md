@@ -280,14 +280,15 @@ itself, no address, code, approval or prompt. The application runs the Host's ma
 (or uses the one running for this user) and links its App window to it through the Host's local
 socket, as the Host's own user: only the reads a managing App makes pass, with no credential
 (`platform/desktop/local-host.ts`). `services/hosts/local-host.ts` finds that Host, checks its
-signed identity as any Host's, saves it as this computer's (`HostEntry.local`: no route, no
-credential) and finds it again whenever its service changes, another Host in the same place
-included. It never takes another Host found on this computer for the one saved (the user
+signed identity as any Host's, saves it as this computer's (`HostEntry.local`: no route, and no
+credential used to connect; a record converted from an earlier pairing may still keep that
+pairing's credential, unused here, which its connection details say and forgetting removes)
+and finds it again whenever its service changes, another Host in the same place included. It never takes another Host found on this computer for the one saved (the user
 chooses to use it), and never changes the Host Settings shows: remote Hosts stay connected at
 the same time, each its own connection. Until it is connected, first use shows how far it went
 (`screens/settings/hosts/add/this-computer`: connecting, the management service stopped and
-started from there, a start that failed with its reason, another release running, another Host
-found), with no Host saved needed.
+started from there, a start that failed with its reason, an update needed, another Host found),
+with no Host saved needed. What it starts there is the management service, never the Avatar.
 
 The App window's bridge (`platform/desktop/app-window.ts`) gives it what a browser page cannot, as
 the iOS App has it natively: the native transport (the iOS module's contract and Swift code),
@@ -310,7 +311,7 @@ first use points to the installation help (`screens/settings/hosts/add/install`)
 
 ### A Host's devices and access
 
-The Host's own user decides who else gets access, in the same AlphaAvatar application: its
+On macOS, the Host's own user decides who else gets access, in the same AlphaAvatar application: its
 Devices & access (`screens/settings/hosts/host/access`), opened from this computer's Host's page
 in Settings, from the menu, or when a browser on this computer asks. The application's native
 side verifies whoever is at the Mac (the system's authentication) and carries out each decision:
@@ -321,20 +322,31 @@ Host, never decided again.
 
 Recovery is the owner's on this computer and depends on no browser authorized before: verified,
 the owner opens a window for one request here, which a browser on this computer can ask in (the
-developers' path, below). Inviting a phone, scanning its code and reviewing lost devices come
-with a later stage (2): not here yet.
+developers' path, below). While no device holds `pair`, the first device's window is open
+already: the page shows it as it is, and it cannot be closed there (the Host's established rule).
+An approval is history: whether its device still has access now is read from the Host apart (not
+said once it was revoked or the client removed its own access, nor when it cannot be read).
+Inviting a phone, scanning its code and reviewing lost devices come with a later stage (2): not
+here yet.
 
 ### The Web App: developers and demos
 
 On Linux, and for demos, the App runs in a browser. A browser is a client authorized of its own:
 on the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this
 App's Web export), getting started offers "Authorize this browser" (`services/pairing`,
-`beginLocal`): the same pairing, asking for `manage` and `pair`, decided in Devices & access as
-above. Its credential is the browser's own, kept for the tab's session unless remembered, in the
+`beginLocal`): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's
+computer. On macOS, in the desktop application's Devices & access (above). On Linux there is no
+desktop application: in a terminal on that computer, `alphaavatar host pair` shows the requests
+waiting (this browser's included) with their comparison codes and approves one once checked, or
+`alphaavatar host pair --approve REQUEST` or `--reject REQUEST` decides one ([host](../docs/cli/host.md)).
+Once the first device's window has closed (a device holds `pair`), Linux has no command to open
+the local window again yet: a developer calls `POST /api/pairing/local/open` on the local socket;
+other devices pair by the invitation `alphaavatar host pair` shows. Its credential is the browser's own, kept for the tab's session unless remembered, in the
 browser's storage; its device on the Host is its own. Nothing it holds is the desktop
 application's, nor the other way round. When the Host takes no first device (one holds `pair`,
 or another local request waits), the page says so and sends nothing; while its request waits,
-it says when the Devices & access window was closed (closing it decides nothing). The Web export
+it says when the desktop application's Devices & access window was closed (closing it decides
+nothing). The Web export
 checks the Host's version and identity as anywhere: a page left open across an upgrade meets the
 version check.
 
@@ -350,6 +362,12 @@ version check.
   `GET /api/pairing/requests/{id}/decision`: the request's record while the Host keeps it, and the
   device holding its credential now. After a Host restart only the device is known, and neither
   proves the request was never approved: that is said as unknown.
+- **The window as the Host returns it; an approval apart from current access.** A close done
+  whose window the Host returns still open (the first device's window: `reopened` false, no end,
+  closed only once a device holds `pair`; or one whose request still waits) is shown open, with
+  the Host having kept it said. For a request approved (`approved`, `completed`), the page reads
+  the device holding its credential now by `decision`: a device, and it has access; none, and its
+  access was removed; not read, and that is not confirmed, to be checked again.
 - **The local window, by operation.** Opening or closing it is an operation of an ID the page
   made (`POST /api/pairing/local/open` or `close`, `{operation}`); what became of it is read by
   that ID (`GET /api/pairing/local/operations/{operation}`): still waiting for the Host's
@@ -465,7 +483,9 @@ are unchanged (`/welcome`, `/install`, `/pair`).
 
 | Entry | What it opens |
 | --- | --- |
-| First use of the App | The welcome page (no Host saved yet): the installation guide, or connecting by invitation or by address and code. |
+| First use (the App on a phone) | The welcome page (no Host saved yet): the installation guide, or connecting by invitation or by address and code. |
+| First use (the desktop application) | This computer's Host's connection page: the application connects it by itself, with no welcome page. |
+| First use (the Web App in a browser) | The welcome page: a Host's address or the installation guide; served by this computer's Host, see the last row. |
 | Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
 | An invitation link | Pairing with the Host it names. Scanning a QR code inside the App is not available yet; a link the system opens (from a code the camera read) is. |
 | A page served by this computer's Host | "Authorize this browser" for this client, on this Host's review page. When the Host takes no local request now, the page says why: another local request is waiting, or local approval is closed (a device already manages the Host, and its owner has not opened local approval again, or the window opened for one request ended). |
@@ -493,7 +513,10 @@ are unchanged (`/welcome`, `/install`, `/pair`).
 - In the desktop application, first use is this computer's Host: found and connected by itself
   (no address, code, approval or prompt) and the App goes on; where the management service is not
   running, the page says so and starts it; another Host found on this computer than the one saved
-  is not connected to until the user chooses to use it. "Connect another Host" pairs others.
+  is not connected to until the user chooses to use it. Other Hosts opens the saved Hosts over
+  this page (closing back to it), where Add Host pairs others; once connected, Manage this Host
+  hands getting started over to this Host's page in Settings (closing Settings returns where
+  getting started was opened from).
 - Adding a Host connects and authorizes this App. Configuring a Host (its capabilities,
   `alphaavatar setup`, the Host's Setup pages) is separate and not part of it.
 
@@ -504,8 +527,13 @@ unknown, what was read before the connection was lost is "last seen" with its ti
 state about the Host a page names reaches it (a late state of the Host managed before does not).
 A page offers only what this App can do: checking again, pairing where the device is not paired
 or its refused credential was removed (never for a 403), routes entered here, and forgetting a
-Host on this device; there is no install, update, start, stop or diagnosis button. Outcomes not
-known are said to be unknown, never failed.
+Host on this device; there is no install, update or diagnosis button, and no button starting or
+stopping the Avatar. Starting and stopping the management service is another thing: only in the
+desktop application, for this computer's management service, never the Avatar (this computer's
+Host's connection page starts it where it is stopped; the Devices & access home and the
+application's menu start or stop it). Outcomes not known are said to be unknown, never failed:
+until this computer's Host is first read, and while its service is stopped or failed to start,
+its authorization is "Owner access not confirmed yet", never not paired.
 
 ### Layout and accessibility
 

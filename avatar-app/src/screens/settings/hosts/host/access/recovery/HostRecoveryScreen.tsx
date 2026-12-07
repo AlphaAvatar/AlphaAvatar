@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { Shell } from "../../../../../../components/shell/shell";
-import type { PairingRequest } from "../../../../../../protocol";
+import type { LocalWindow } from "../../../../../../protocol";
 import type { RecoveryStep } from "../../../../../../services/pairing/host-recovery";
 
 export interface HostRecoveryActions {
@@ -88,17 +88,31 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         note: "Opening the waiting window does not approve a browser. You will review its request separately.",
         status: "Opening…",
       };
-    case "open":
+    case "open": {
+      // The first authorization's window (no device holds `pair` yet): open until one does, and
+      // never closed from here; else a window reopened for one request, for a while.
+      const first = !step.window.reopened;
+      const review: ButtonProps = { label: "Review request", onPress: onReview, primary: true };
+      const check: ButtonProps = { label: "Check for a request", onPress: () => void actions.check(), primary: true };
       return {
-        title: step.waiting === null ? "Ready for a browser request" : "A request arrived",
-        lead: step.waiting === null ? "In AlphaAvatar Web on this computer, choose Request access." : `“${step.waiting.device_name}” on this computer asks for access.`,
-        facts: [{ caption: "Browser request window is open", title: remaining(step.window.expires_at, now), tone: "running", lines: ["Closes when time runs out or one request arrives"] }],
-        note: "When a request arrives, compare the code in both windows and review permissions. Your desktop App does not use this step.",
-        actions:
-          step.waiting === null
-            ? [{ label: "Close request window", onPress: () => void actions.closeWindow() }, { label: "Check for a request", onPress: () => void actions.check(), primary: true }]
-            : [{ label: "Review request", onPress: onReview, primary: true }],
+        title: step.waiting !== null ? "A request arrived" : first ? "The first-device window is open" : "Ready for a browser request",
+        lead: step.waiting !== null ? `“${step.waiting.device_name}” on this computer asks for access.` : "In AlphaAvatar Web on this computer, choose Request access.",
+        notice: !step.kept
+          ? undefined
+          : step.waiting !== null
+            ? `${host} kept this window open: a request in it waits for your decision.`
+            : `${host} kept this window open: no device can manage pairing yet, so its first-device window is not closed by this action.`,
+        facts: [
+          first
+            ? { caption: "First-device window is open", title: "Open until a device is allowed to pair", tone: "running", lines: ["One request at a time · No time limit", `Window status confirmed by ${host}`] }
+            : { caption: "Browser request window is open", title: remaining(step.window.expires_at, now), tone: "running", lines: ["Closes when time runs out or one request arrives"] },
+        ],
+        note: first
+          ? "This Host has no device that can approve others yet, so a browser on this computer can ask for access until one is approved with pairing permission. No browser gets access without your review."
+          : "When a request arrives, compare the code in both windows and review permissions. Your desktop App does not use this step.",
+        actions: step.waiting !== null ? [review] : first ? [check] : [{ label: "Close request window", onPress: () => void actions.closeWindow() }, check],
       };
+    }
     case "closing":
       return { title: "Closing the browser request window", lead: `${host} is closing the window.`, status: "Closing…" };
     case "closed":
@@ -133,7 +147,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         actions: [{ label: "Back to devices", onPress: () => actions.back(), primary: true }],
       };
     case "decided":
-      return decidedPage(step.request, host, actions);
+      return decidedPage(step, host, actions);
     case "untold":
       return {
         title: "Earlier result unavailable",
@@ -145,30 +159,51 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
   }
 }
 
-/** The window's one request, decided or ended, as the Host's record of it says. */
-function decidedPage(request: PairingRequest, host: string, actions: HostRecoveryActions): Page {
+/** The window as the Host returned it, beside a request decided in it. */
+function windowFact(window: LocalWindow | null, host: string): FactModel {
+  const confirmed = `Window status confirmed by ${host}`;
+  if (window === null) return { caption: "Request window", title: "No request window is open", lines: [confirmed] };
+  if (window.ended !== null) {
+    const how = { expired: "Its time ended", closed: "It was closed", taken: "It took this request and closed" }[window.ended];
+    return { caption: "Request window", title: how, lines: ["No new request can enter it", confirmed] };
+  }
+  if (!window.reopened) return { caption: "First-device window", title: "Still open", tone: "running", lines: ["It stays open until a device is allowed to pair", confirmed] };
+  return { caption: "Request window", title: "It took its one request", lines: ["No new request can enter it", confirmed] };
+}
+
+/** The window's request, decided or ended, as the Host's record of it says. An approval is
+ * history: whether its access stands now is what the Host's devices say, read apart. */
+function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: string, actions: HostRecoveryActions): Page {
+  const { request, window, access } = step;
   const back: ButtonProps = { label: "Back to devices", onPress: () => actions.back(), primary: true };
+  const shown = windowFact(window, host);
   if (request.state === "approved" || request.state === "completed") {
+    const now: FactModel =
+      access === "current"
+        ? { caption: "Access now", title: `“${request.device_name}” has access`, tone: "healthy", lines: [`A device on ${host} holds the access it was given · Checked just now`] }
+        : access === "gone"
+          ? { caption: "Access now", title: "Its access was removed since", tone: "inactive", lines: ["No device on this Host holds it now: it was revoked, or the client removed its own access."] }
+          : { caption: "Access now", title: "Not confirmed", tone: "waiting", lines: ["Whether it still has access could not be read. The approval alone does not say."] };
     return {
-      title: "A request was approved",
-      lead: `${host} approved “${request.device_name}” on this computer.`,
-      facts: [{ caption: "Approved", title: `“${request.device_name}” has access`, tone: "healthy", lines: ["It finishes connecting and saves its access by itself."] }],
-      note: "The window it was opened for is closed: it took this one request.",
-      actions: [back],
+      title: access === "gone" ? "A request was approved earlier" : "A request was approved",
+      lead: `${host} recorded an approval for “${request.device_name}” on this computer.`,
+      facts: [{ caption: "Approved", title: "Approval recorded", lines: ["The request's history on this Host"] }, now, shown],
+      note: access === "gone" ? "To give it access again, the client asks again and you review the new request." : undefined,
+      actions: access === "unchecked" ? [{ label: "Back to devices", onPress: () => actions.back() }, { label: "Check again", onPress: () => void actions.check(), primary: true }] : [back],
     };
   }
   if (request.state === "rejected") {
     return {
       title: "The request was rejected",
       lead: `${host} recorded a rejection for “${request.device_name}”.`,
-      facts: [{ caption: "Rejected", title: "No client was authorized by it", lines: ["The window took this one request."] }],
+      facts: [{ caption: "Rejected", title: "No access was given by it", lines: ["The client can ask again with a new request."] }, shown],
       actions: [back],
     };
   }
   return {
     title: "The request ended without approval",
     lead: `“${request.device_name}” is no longer waiting.`,
-    facts: [{ caption: "Ended", title: "No client was authorized by it", lines: [request.state === "withdrawn" ? "The client withdrew it." : "Its time ran out, or the window ended."] }],
+    facts: [{ caption: "Ended", title: "No access was given by it", lines: [request.state === "withdrawn" ? "The client withdrew it." : "Its time ran out, or the window ended."] }, shown],
     actions: [back],
   };
 }

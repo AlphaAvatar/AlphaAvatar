@@ -2,8 +2,11 @@
  * This computer's Host, in the desktop application: found and connected by the application
  * itself, with no address, code or approval. This page says how far that went and what the user
  * can do where it stopped (start the management service, use the Host running now); it needs no
- * Host saved to show a first connection that failed. "Connect another Host" adds others.
+ * Host saved to show a first connection that failed. "Other Hosts" opens the saved Hosts (Add Host
+ * there pairs others); "Manage this Host" hands over to the Host saved.
  */
+import { useState } from "react";
+
 import { FactCard, Note, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
@@ -31,9 +34,17 @@ interface ComputerPage {
   readonly actions: readonly ButtonProps[];
 }
 
-/** As the design has them (Figma O74–O79); another Host found here has no frame yet. */
-function computerPage({ step, name, entryId, onStart, onRetry, onUseRunning, onContinue }: ThisComputer, navigate: ReturnType<typeof useNavigate>): ComputerPage {
-  const others: ButtonProps = { label: "Other Hosts", onPress: () => navigate.replace(paths.hosts) };
+/** As the design has them (Figma O74–O81). `reviewing`: another Host found here, under review
+ * (O81) before it is used. */
+function computerPage(
+  { step, name, entryId, onStart, onRetry, onUseRunning, onContinue }: ThisComputer,
+  navigate: ReturnType<typeof useNavigate>,
+  reviewing: boolean,
+  review: (reviewing: boolean) => void,
+): ComputerPage {
+  // Settings opened over this page (closing it returns here); this Host, once saved, is where
+  // getting started hands over (`finish`: closing it returns where getting started would).
+  const others: ButtonProps = { label: "Other Hosts", onPress: () => navigate.go(paths.hosts) };
   switch (step.step) {
     case "finding":
       return {
@@ -50,16 +61,25 @@ function computerPage({ step, name, entryId, onStart, onRetry, onUseRunning, onC
         lead: "Your local Host is ready to manage inside AlphaAvatar.",
         fact: { caption: "Connected", title: "Local owner access", tone: "healthy", lines: ["Local Host response"] },
         note: "Avatar has not been started by this connection. Your other connected Hosts remain available.",
-        actions: [...(entryId === null ? [] : [{ label: "Manage this Host", onPress: () => navigate.replace(paths.host(entryId)) }]), { label: "Done", onPress: onContinue, primary: true }],
+        actions: [...(entryId === null ? [] : [{ label: "Manage this Host", onPress: () => navigate.finish("onboarding", paths.host(entryId)) }]), { label: "Done", onPress: onContinue, primary: true }],
       };
     case "changed":
-      return {
-        title: "Another Host runs on this computer",
-        lead: "It is not the Host AlphaAvatar saved for this computer, so nothing was read from it.",
-        fact: { caption: "Not connected", title: "Another Host identity", tone: "failed", lines: ["Use it instead: the Host saved before is removed from this app. Nothing changes on either Host."] },
-        note: "Your other connected Hosts remain available.",
-        actions: [others, { label: "Use the Host running now", onPress: onUseRunning, primary: true }],
-      };
+      // O80, then O81: never used before the user reviews it and chooses to.
+      return reviewing
+        ? {
+            title: "Review this computer's Host",
+            lead: "AlphaAvatar checked the identity of the current user's Host on this computer.",
+            fact: { caption: "Current local Host", title: "Local owner access verified", lines: ["Local owner channel · Not used until you choose it"] },
+            note: "Use this Host to update the local record: the Host saved before for this computer is replaced in this app. Access paired over the network stays separate; it is not transferred. Nothing changes on either Host.",
+            actions: [{ label: "Back", onPress: () => review(false) }, { label: "Use this Host", onPress: onUseRunning, primary: true }],
+          }
+        : {
+            title: "The local Host has changed",
+            lead: "The Host found on this computer is different from the one saved in AlphaAvatar.",
+            fact: { caption: "Local Host identity", title: "A different Host was found", tone: "failed", lines: ["Local identity check · Nothing was read from it"] },
+            note: "Review the Host before updating this local record. Other saved Hosts and their access remain unchanged.",
+            actions: [others, { label: "Review Host", onPress: () => review(true), primary: true }],
+          };
     case "unreadable":
       return {
         title: "Couldn't read Host status",
@@ -113,7 +133,8 @@ function computerPage({ step, name, entryId, onStart, onRetry, onUseRunning, onC
 export function ThisComputerScreen(thisComputer: ThisComputer) {
   const navigate = useNavigate();
   const close = () => navigate.close("onboarding", paths.interaction);
-  const page = computerPage(thisComputer, navigate);
+  const [reviewing, review] = useState(false);
+  const page = computerPage(thisComputer, navigate, reviewing && thisComputer.step.step === "changed", review);
   return (
     <AddHostShell step={0} onClose={close} footer={{ status: page.status, actions: page.actions }}>
       <PageHeading eyebrow="This computer" title={page.title} lead={page.lead} />

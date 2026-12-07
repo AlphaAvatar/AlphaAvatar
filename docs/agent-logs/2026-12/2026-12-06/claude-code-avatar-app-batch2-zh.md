@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69 是它的 review 修复与页面归属。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69、§70 是它的两轮 review 修复（§69 含页面归属）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -1580,3 +1580,84 @@
 ### 69.8 下一步
 
 文档检查和文档站构建在写完本节后运行，结果写在最终报告里。停在阶段 1.2，等待 review、提交和推送后的 CI；不进入阶段 2。
+
+## 70. 阶段 1.2 第二轮 review 修复（2026-12-08）
+
+### 70.0 起点与 CI
+
+- **review 对象：** `c9637225`。核对时本地与远端 `dev/v0.7.0` 一致，工作区干净，没有新提交。
+- **该提交的 CI：** Quality、Linux package、Docs site 成功。macOS package（运行 `47871383021`）第一次运行的注记是 "The job was not acquired by Runner of type hosted"：托管 macOS arm64 runner 容量不足，job 被取消，没有执行任何步骤，也没有日志。
+- **重跑：** 按你的要求重跑（第 2 次 attempt）。这次 runner 领取了 job，在 "HostCore's tests" 一步编译失败。这是第一次拿到真实 macOS 的编译结果：
+  - `Sources/AlphaAvatar/AppDelegate.swift:173:40`：error: call to main actor-isolated instance method 'front' in a synchronous nonisolated context
+  - `Sources/AlphaAvatar/AppDelegate.swift:174:47`：error: call to main actor-isolated instance method 'show' in a synchronous nonisolated context
+  - 另有警告：`AppDelegate.swift` 的 4 处 self 捕获（在 Swift 6 模式下会是错误）；共享的 `PinningTransport.swift:106`，`urlSession(_:task:didReceive:completionHandler:)` 的可发送性与协议要求不符。
+  - 后续步骤（打包、安装、打开即连、退出再打开）因此没有执行。
+- **原因：** AppKit 把 `NSApplicationDelegate`、`NSMenuDelegate` 的方法逐个标为 `@MainActor`，协议本身并不是，所以遵循它们的类不会被推断为主线程隔离。菜单动作 `openApp`、`openRecovery` 因此是非隔离方法，却调用了 `@MainActor` 的 `PageWindow`。上一轮 Linux 替身把这两个协议整体标成 `@MainActor`，没有发现这个问题：替身类型检查不能代替真实编译（§69 已注明）。
+
+### 70.1 修复
+
+| 项 | 修复 | 回归（在旧代码上失败） |
+| --- | --- | --- |
+| CI 编译 | `AppDelegate` 显式标注 `@MainActor`；`supervisor` 改为 `let`（它是 actor，可以跨线程使用）。嵌套闭包改为把 self 作为常量捕获，或直接 `await self?.…`。共享的 `PinningTransport.swift` 的 completionHandler 按 SDK 标为 `@Sendable`。 | Linux 替身改为按 SDK 逐个方法隔离后，旧代码报错，新代码 0 错误、0 警告。iOS 模块类型检查 0 错误。Swift 测试 47 项通过。修复后的代码要等推送后 CI 的真实编译。 |
+| 1 初始窗口 | 恢复页按 Host 实际返回的窗口显示，不按"请求了什么"显示。关闭操作完成后，窗口如果仍开着（首台设备窗口：`reopened` 为 false、没有期限；或其中有请求在等待），显示为开着，并说明 Host 保留了它（`open.kept`）。首台设备窗口不提供关闭按钮，写明它在有设备持有 `pair` 时才关闭。读不到操作记录时的回退同样按关闭操作返回的窗口显示。"初始窗口不能被关闭操作关闭"这一 Host 契约不变。 | 单元测试：首台窗口打开后关闭，或记录读取失败，都显示开着且 `kept` 为真；有请求等待的窗口被 Host 保留。真实 Host 集成测试（`tests/integration/recovery.integration.test.ts`）：新 Host → 本机验证 → Browser access → Close request window：页面显示开着，浏览器仍能经本机入口提出 pending 请求，页面随后找到它。旧代码上两项都失败。 |
+| 2 历史批准与当前访问 | 恢复页的 `decided` 带上窗口和 `access`。对已批准（`approved`、`completed`）的请求，再经 `decision` 读取现在持有其凭据的设备：有设备为 `current`（显示有访问）；没有设备为 `gone`（显示"访问已被移除"）；读取失败为 `unchecked`（显示未确认，可以再次核对）。不再凭请求状态断言当前有访问；去掉了"窗口已被这一个请求用掉"等不一定成立的说法，窗口状态按 Host 返回的显示。 | 单元测试：被吊销或自行撤销时为 `gone`，读取失败为 `unchecked`，再次核对后为 `current`。真实 Host 集成测试：批准 → 客户端 `DELETE /api/devices/self` → `gone`；批准（含 `pair`）→ 所有者 `DELETE /api/devices/{id}` → `gone`。页面测试：不出现"has access"。 |
+| 3 桌面连接页导航 | Manage this Host 改用 `finish("onboarding", …)`：连接完成后的交接。Other Hosts 改用 `go`：普通地打开设置，关闭后回到连接页。导航状态机没有改写。 | 真实路由测试（`tests/screens/navigation.test.tsx`）：Workbench → Settings → Set up a device → Manage this Host → Back to Hosts → Close Settings 回到 Workbench；Other Hosts 关闭后回到连接页，再关闭依次回到 Settings、Workbench；直接打开 `/welcome` 时两条路径也都覆盖。换回旧的 `replace` 后，两个按钮都有测试失败。 |
+| 4 本机授权未核实 | `authorizationFact` 在未知时区分本机与远程：这台电脑的 Host 显示 "Owner access not confirmed yet"（以所有者身份连接，不需要配对），不显示 "Not paired"。远程 Host 没有凭据时仍显示 Not paired。 | 连接页、概览页：首次读取未完成、服务停止或启动失败时；由早先配对转来的记录同样覆盖；不提供 Pair this Host。旧代码上失败。 |
+| 5 CFBundleVersion | `build.sh` 新增 `--build-number`，默认取提交时间（秒，与 Linux 包 `SOURCE_DATE_EPOCH` 同源）：数字、同一提交相同、后来的提交更大。提交身份仍只记在 manifest，manifest 新增 `build_number`。新增 `packaging/macos/bundle_info.py`（只用标准库）：`plist` 从模板写 Info.plist，并检查版本为三个数字、构建号为一到三个以点分隔的整数（不超过 18 个字符）；`check` 核对应用与 manifest 一致（构建号、版本、标识，以及归档名）。`build.sh` 在签名后检查包，在归档后解开再检查一次；`notarize.sh` 在替换之前检查装订后的副本。 | `test_macos_bundle_info.py`：旧的 `0.7.0-c9637225f561` 等格式被拒绝且不写文件，各项不一致被拒绝。`test_macos_notarize.py`：应用不是 manifest 所述构建时拒绝并保留原包。变异：去掉 notarize 的检查、放宽构建号规则，都被测试发现。本项与 macOS CI 的失败无关，没有混为一谈。 |
+| 6 README | 中英同步。Web 开发者路径写明所有者的实际操作：macOS 上用桌面应用的"设备与访问"；Linux 上用终端 `alphaavatar host pair`（显示等待中的请求和比较码），或 `--approve`、`--reject`；首台设备窗口关闭后，Linux 上没有重新开放本机窗口的命令。"没有启动、停止按钮"改为指 Avatar，并写明管理服务的启动和停止只在桌面应用中、在哪里。首次使用入口表按手机、桌面应用、浏览器分开。旧按钮名 "Connect another Host" 改为 Other Hosts、Manage this Host（代码注释同步）。"本机记录无路线、无凭据"改为：没有路线，连接不使用凭据，由早先配对转来的记录可能保留旧凭据。开发说明补充"窗口按 Host 返回的显示，批准与当前访问分开"。`docs/cli/host(-zh).md` 中"Host 应用下一步才有"的旧说法已更正。 | 文档检查 0 问题。 |
+
+### 70.2 对照 Figma 后修正的代码
+
+- **O80、O81（新增画板）：** 这台电脑上发现另一台 Host 时，先显示 O80（Review Host、Other Hosts），确认后进入 O81（Use this Host、Back），之后才使用。原先一步就可以 "Use the Host running now"。真实运行时测试：审查之前不能使用，返回后不改变任何记录，使用后本机记录换成新 Host。把 Use this Host 直接放到 O80 上，测试就会失败。
+- **O73（已修订）：** 属于请求窗口的 `untold`：Host 重启后决定记录不可用。标题、说明和事实按设计改写，并保留"无法判断此前是否批准过"这句话，以及"现在没有设备持有它的访问"这一读取到的事实。
+
+### 70.3 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check`、文档检查、文档站构建（74 项） | 通过 |
+| Python 全量（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`） | 1618 项通过 |
+| 打包测试（`avatar-host/tests/packaging`） | 21 项通过 |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过 |
+| App 测试 | 39 个文件，721 项通过 |
+| App 集成（真实 Host） | 46 项通过（新增 2 项） |
+| 浏览器回归 | 23/23、14/14 |
+| Swift（Linux，含真实 Host） | 47 项通过 |
+| macOS 应用层替身类型检查（按 SDK 逐个方法隔离） | 0 错误、0 警告；旧代码在同一替身上报错 |
+| iOS 模块替身类型检查 | 0 错误 |
+| macOS CI 真实编译（c9637225，重跑） | 失败，原因见 §70.0；修复后的代码要等推送后的 CI |
+
+### 70.4 Figma 对照（只读；没有改动设计文件）
+
+**四种尺寸：** O60–O81、P19、P20 都齐全，文字一致（O69、O70、P19 在平板和手机上页头更短）。
+
+**已对齐：**
+
+- O60–O68、O72、O74–O79（上一轮）；
+- O80、O81、O73 的文字（本轮）；
+- O75 的 Manage this Host、Done。
+
+**设计待修：**
+
+- **O73 `4623:22849`：** 仍有 "Continue checking"。这个状态已经表示决定记录不可用，并且没有设备持有该凭据，再次核对也得不到更多信息。代码只提供返回。
+- **O71 `4761:15919`（已按"先核对"规则修订）：** 新请求只能查看，不能决定，与代码的规则一致。但代码目前在结果未知期间不显示新请求，只读视图和 "View request details" 尚未实现：属于代码与设计的差异，本轮没有实现，等你决定。
+- **首台设备窗口：** 设计里没有"首台设备窗口开着、不能关闭"的画板（O64 只画了限时窗口）。代码的文案待设计确认。
+- **批准后访问已移除：** 设计里没有这种状态的画板。代码的文案待设计确认。
+
+**后续阶段能力：**
+
+- P19（设置中的请求详情）、P20（这台电脑的访问）、O62/O73 的 Review devices、Invite a device：阶段 2；
+- D00–D02 下载安装：需要签名、公证的发布版；
+- C16–C18 扫码：阶段 2，iOS；
+- O78 的 Review updates：第三批；
+- O61 的 Reopen system prompt：需要真实 Mac。
+
+### 70.5 未验收与剩余条件
+
+- **macOS CI：** 修复后的编译、两个窗口的隔离、打开即连、退出再打开，要等推送后的 CI。托管 arm64 runner 可能再次排队或取消，那种情况不代表编译结果。
+- **签名、公证：** 没有执行。`notarize.sh` 和 `bundle_info.py` 只在 Linux 上用替身命令测试过；`build.sh` 中的生成和检查要在 macOS CI 上运行。
+- **真实 Mac、系统认证、钥匙串、Gatekeeper、TestFlight、版本间升级：** 都没有执行。
+
+### 70.6 下一步
+
+停在阶段 1.2，等待 review、提交，以及对应提交的 CI 通过；不进入阶段 2。

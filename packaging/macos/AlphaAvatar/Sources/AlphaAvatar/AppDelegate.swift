@@ -12,17 +12,22 @@ import HostCore
 /// running; quitting stops the service only if this application started it; Stop management
 /// service stops it whoever started it. The management service is not the Avatar: nothing here
 /// starts or stops an Avatar.
+///
+/// All of it runs on the main thread (`@MainActor`): AppKit declares its delegate methods one by
+/// one as the main actor's, which does not make the class so, and its menu actions and windows
+/// are the main thread's too. The Host is reached off it, by the supervisor (an actor of its own).
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let authenticator = SystemAuthenticator()
     private let keeper = DecisionKeeper(file: Bundled.support.appendingPathComponent("decision.json"))
     private let session = OwnerSession()
     private let network = NetworkPath()
-    private lazy var supervisor = ServiceSupervisor(commands: BundledCommands(python: Bundled.python))
+    private let supervisor = ServiceSupervisor(commands: BundledCommands(python: Bundled.python))
     private var app: PageWindow!
     private var owner: PageWindow!
     private var statusItem: NSStatusItem?
     private var watching: Task<Void, Never>?
-    /// What each reading of the Host calls for (HostCore, tested there); used on the main thread.
+    /// What each reading of the Host calls for (HostCore, tested there).
     private var watch = HostWatch()
 
     private func api() async -> HostAPI? {
@@ -46,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func ownerRouter() -> BridgeRouter {
         let api: @Sendable () async -> HostAPI? = { [weak self] in await self?.api() }
         let flow = DecisionFlow(api: api, keeper: keeper, authenticator: authenticator) { [weak self] requestId, phase in
-            DispatchQueue.main.async { self?.owner.dispatch(["type": "phase", "requestId": requestId, "phase": phase]) }
+            DispatchQueue.main.async { [self] in self?.owner.dispatch(["type": "phase", "requestId": requestId, "phase": phase]) }
         }
         return BridgeRouter(
             context: BridgeContext(
@@ -58,8 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     await self.serviceChanged()
                     return await self.host()
                 },
-                openApp: { [weak self] in await MainActor.run { self?.app.front("/") } },
-                close: { [weak self] in await MainActor.run { self?.owner.close() } }
+                openApp: { [weak self] in await self?.app.front("/") },
+                close: { [weak self] in await self?.owner.close() }
             ),
             flow: flow,
             keeper: keeper,
@@ -87,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     return state.forApp
                 },
-                devicesAndAccess: { [weak self] in await MainActor.run { self?.owner.show("/host-window/recovery") } }
+                devicesAndAccess: { [weak self] in await self?.owner.show("/host-window/recovery") }
             )
         )
     }
@@ -102,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let name = (try? JSONSerialization.data(withJSONObject: [computerName])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"This Mac\"]"
         app = PageWindow(kind: PageWindow.app, pages: pages, prelude: "window.alphaavatarComputer = \(name)[0];", handle: { try await appRouter.handle($0) })
         network.start { [weak self] kind in
-            DispatchQueue.main.async { self?.app.dispatch(["type": "network", "kind": kind]) }
+            DispatchQueue.main.async { [self] in self?.app.dispatch(["type": "network", "kind": kind]) }
         }
         makeMenu()
         app.show("/")

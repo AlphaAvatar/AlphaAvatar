@@ -250,9 +250,11 @@ The Host's own lifecycle (`host stop`) stays with its local user.
 
 A browser on the Host's own computer, opened at the local entry, asks as the first device without
 a code: the same request as above (its own ID and credential, kept before it is sent, its request
-code compared), made at `PUT /api/pairing/local/{id}` and decided by the Host's own user alone (now
-`alphaavatar host pair --approve`; the Host's application, with the operating system verifying
-whoever approves, comes next). It asks for `manage` and `pair`.
+code compared), made at `PUT /api/pairing/local/{id}` and decided by the Host's own user alone:
+on Linux in a terminal (`alphaavatar host pair` shows it waiting; or `--approve REQUEST`,
+`--reject REQUEST`), on macOS in the AlphaAvatar application's Devices & access, with the
+operating system verifying whoever decides (built, not yet accepted on a real Mac). It asks for
+`manage` and `pair`.
 
 - **Open until a device holds `pair`.** The approval granting `pair` closes the first authorization
   in the same write as its device, and only then are other local requests still waiting

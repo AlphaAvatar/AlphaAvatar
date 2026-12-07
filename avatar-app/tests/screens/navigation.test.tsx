@@ -29,7 +29,8 @@ import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PairingStep } from "../../src/services/pairing/pairing";
 import { AppServicesProvider } from "../../src/services/react";
 import type { AppRuntime } from "../../src/services/runtime";
-import { connected, savedHost, NO_LOCAL_HOST, connectionsOf, MOBILE } from "../support/screens";
+import type { LocalHostStep } from "../../src/services/hosts/local-host";
+import { connected, savedHost, NO_LOCAL_HOST, connectionsOf, DESKTOP, MOBILE } from "../support/screens";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
@@ -64,9 +65,12 @@ function store<T>(initial: T) {
   };
 }
 
-/** Services as the routes borrow them: one saved Host, managed, read; pairing idle. */
-function services() {
-  const entry = savedHost();
+/** Services as the routes borrow them: one saved Host, managed, read; pairing idle. `desktop`: the
+ * desktop application, its saved Host this computer's, at this step of finding it (saved by
+ * default). */
+function services({ desktop = false, step }: { readonly desktop?: boolean; readonly step?: LocalHostStep } = {}) {
+  const entry = desktop ? savedHost({ address: null, routes: [], local: true }) : savedHost();
+  const localHost = desktop ? { ...NO_LOCAL_HOST, ...store<LocalHostStep>(step ?? { step: "saved", entryId: entry.id }) } : NO_LOCAL_HOST;
   const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [entry], selectedId: entry.id });
   const supervisor = store<ConnectionView>(connected(entry));
   const pairing = store<PairingStep>({ step: "idle" });
@@ -76,8 +80,8 @@ function services() {
       registry: { ...registry, select: jest.fn(async () => undefined), forget: jest.fn(async () => undefined) },
       supervisor: { ...supervisor, refresh: jest.fn() },
       connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
-      localHost: NO_LOCAL_HOST,
-      client: MOBILE, // The App on a device (the tests run as iOS)
+      localHost,
+      client: desktop ? DESKTOP : MOBILE, // The App on a device (the tests run as iOS)
       pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;
@@ -97,8 +101,8 @@ function Container() {
 }
 
 /** The App's routes, under the root layout's providers (no fonts, stand-in services). */
-async function app(initialUrl: string) {
-  const made = services();
+async function app(initialUrl: string, options: { readonly desktop?: boolean; readonly step?: LocalHostStep } = {}) {
+  const made = services(options);
   const Layout = ({ children }: { readonly children?: ReactNode }) => (
     <AppServicesProvider runtime={made.runtime}>
       <Container />
@@ -127,6 +131,54 @@ async function app(initialUrl: string) {
 }
 
 const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+
+describe("this computer's page in the desktop application, with the real router", () => {
+  const STOPPED: LocalHostStep = { step: "service", service: { state: "stopped", owned: false, problem: null } };
+
+  it("opened from Settings: Manage this Host hands over to it, and closing Settings returns where Settings was opened from", async () => {
+    await app("/workbench", { desktop: true });
+    await press("Settings");
+    await press("Set up a device");
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByText("Connected to My Mac")).toBeTruthy();
+    await press("Manage this Host");
+    expect(screen).toHavePathname("/settings/host/host-a");
+    await press("Back to Hosts");
+    expect(screen).toHavePathname("/settings/hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+
+  it("opened from Settings: Other Hosts opens Settings over it, closing back to it; then it closes where it was opened from", async () => {
+    await app("/workbench", { desktop: true, step: STOPPED });
+    await press("Settings");
+    await press("Set up a device");
+    await press("Other Hosts");
+    expect(screen).toHavePathname("/settings/hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByText("Management service is stopped")).toBeTruthy();
+    await press("Close Onboarding");
+    expect(screen).toHavePathname("/settings");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/workbench");
+  });
+
+  it("opened directly: Manage this Host's Settings closes where getting started belongs; Other Hosts closes back to this page", async () => {
+    await app("/welcome", { desktop: true });
+    await press("Manage this Host");
+    expect(screen).toHavePathname("/settings/host/host-a");
+    await press("Back to Hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/interaction");
+
+    await app("/welcome", { desktop: true, step: STOPPED });
+    await press("Other Hosts");
+    expect(screen).toHavePathname("/settings/hosts");
+    await press("Close Settings");
+    expect(screen).toHavePathname("/welcome");
+  });
+});
 
 describe("leaving pages with the real router", () => {
   it("closes getting started opened from Settings back to Settings, however many of its pages were visited", async () => {

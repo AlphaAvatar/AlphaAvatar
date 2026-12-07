@@ -109,7 +109,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 ### Host 所在电脑上的首台设备
 
-在 Host 本机上、从本机入口打开的浏览器，可以作为首台设备不带配对码请求：与上面相同的请求（它自己的 ID 和凭据，先保存再发送，核对请求码），发往 `PUT /api/pairing/local/{id}`，只能由 Host 自己的用户决定（目前是 `alphaavatar host pair --approve`；下一步是 Host 应用，由操作系统验证批准的人）。它申请 `manage` 和 `pair`。
+在 Host 本机上、从本机入口打开的浏览器，可以作为首台设备不带配对码请求：与上面相同的请求（它自己的 ID 和凭据，先保存再发送，核对请求码），发往 `PUT /api/pairing/local/{id}`，只能由 Host 自己的用户决定：在 Linux 上用终端（`alphaavatar host pair` 显示等待中的请求；或 `--approve REQUEST`、`--reject REQUEST`），在 macOS 上用 AlphaAvatar 应用的"设备与访问"，由操作系统验证做决定的人（已实现，尚未在真实 Mac 上验收）。它申请 `manage` 和 `pair`。
 
 - **开放到有设备持有 `pair` 为止。** 授予 `pair` 的那次批准与它的设备在同一次写入中关闭首次授权，之后才作废其他仍在等待的本机请求。吊销设备（即使是最后一台）从不重新开放它。
 - **关闭只拒绝新请求。** 之前已发出的请求仍能查到、以同一 ID 重发并确认：Host 重启之后，它的设备像其他已批准的设备一样，仅凭凭据确认。

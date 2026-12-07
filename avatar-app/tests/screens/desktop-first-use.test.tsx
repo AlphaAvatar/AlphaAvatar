@@ -7,7 +7,7 @@
  * native side, WKWebView and the real Host are not here. Every Host and key is synthetic.
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { Slot } from "expo-router";
+import { Slot, router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 
 import Start from "../../src/app/index";
@@ -131,6 +131,29 @@ describe("the desktop application, opened for the first time", () => {
     expect(link.starts).toBe(1);
     expect(screen).toHavePathname("/welcome"); // Still not running: nothing connected
     expect(runtime.services.registry.snapshot().hosts).toEqual([]);
+  });
+
+  it("another Host found on this computer: reviewed (O80, O81) before it is used, never used by itself", async () => {
+    await app();
+    const [before] = runtime.services.registry.snapshot().hosts;
+    network.hosts.set(SOCKET, new FakeHost(new FakeIdentity())); // A home made afresh, say
+    await act(async () => link.change(link.state)); // The application says the Host running changed
+    await settled();
+    await act(() => router.push("/welcome"));
+    await settled();
+    expect(screen.getByText("The local Host has changed")).toBeTruthy();
+    expect(screen.queryByLabelText("Use this Host")).toBeNull(); // Not before it is reviewed
+    await press("Review Host");
+    expect(screen.getByText("Review this computer's Host")).toBeTruthy();
+    await press("Back");
+    expect(screen.getByText("The local Host has changed")).toBeTruthy();
+    expect(runtime.services.registry.snapshot().hosts).toEqual([before]); // Nothing changed meanwhile
+    await press("Review Host");
+    await press("Use this Host");
+    await settled();
+    const [now] = runtime.services.registry.snapshot().hosts;
+    expect(now).toMatchObject({ local: true });
+    expect(now!.identity.identityKey).not.toBe(before!.identity.identityKey);
   });
 
   it("a Host of another release on this computer: an update is needed, nothing read from it or saved", async () => {

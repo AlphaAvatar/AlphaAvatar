@@ -261,10 +261,11 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     case "untold":
       // Neither the request's record (the Host restarted) nor a device holding its access.
       return {
-        title: "The Host no longer has this request",
-        lead: "It restarted since, and keeps no record of the request. Whether it was approved before cannot be told from here.",
+        // O73: the earlier decision not confirmed, never taken for one not approved.
+        title: "Earlier result unavailable",
+        lead: `${name} restarted and could not provide the earlier decision record. Whether it was approved before cannot be told from here.`,
         facts: [
-          { caption: "Decision", title: "Not known", tone: "waiting", lines: ["The Host keeps request records only while it runs."] },
+          { caption: "Result unknown", title: "Earlier decision not confirmed", tone: "waiting", lines: ["Host restarted · Earlier record unavailable"] },
           { caption: "Current access", title: "None now", tone: "inactive", lines: ["No device holds this request's access."] },
         ],
         notes: [{ title: "Nothing to decide", text: "Nothing is approved again from here. If the client still needs access, it asks again." }],

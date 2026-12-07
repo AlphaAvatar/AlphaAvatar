@@ -12,6 +12,11 @@
  * whose answer was lost (it may still wait for the Host's decision lock), and a window gone says
  * how it went (its request approved, its time up, closed). A Host restarted keeps no record of an
  * operation: that is said as such, never as "closed" or "no client was approved".
+ *
+ * What is shown of the window is what the Host returned, never what was asked of it: a close the
+ * Host answered with the window still open (the first authorization's window, which this action
+ * never closes, or one whose request waits) shows it open. An approval is history: whether its
+ * device still has access is read apart (`decision`), and not said when it could not be read.
  */
 import { randomKey } from "../../platform/crypto";
 import type { HostWindowBridge, LocalChange } from "../../platform/desktop";
@@ -32,18 +37,29 @@ export type RecoveryStep =
   | { readonly step: "verified" }
   /** O63: the Host is opening the window. */
   | { readonly step: "opening" }
-  /** O64: open for one request until `window.expires_at`; `waiting`: one received. `operation`:
-   * the open's, by which what became of it is read. */
-  | { readonly step: "open"; readonly window: LocalWindow; readonly waiting: PairingRequest | null; readonly operation: string }
+  /** O64: open, as the Host returned it: one it reopened, for one request until
+   * `window.expires_at`; or the first authorization's (`reopened` false: no end, closed only once
+   * a device holds `pair`). `waiting`: one received. `operation`: the open's or close's, by which
+   * what became of it is read; `kept`: a close the Host answered with the window still open. */
+  | { readonly step: "open"; readonly window: LocalWindow; readonly waiting: PairingRequest | null; readonly operation: string; readonly kept: boolean }
   | { readonly step: "closing" }
   /** O72: closed, as the Host confirmed; `waiting`: a request received still to decide. */
   | { readonly step: "closed"; readonly waiting: PairingRequest | null; readonly operation: string }
   /** O65: its time ended. Whether a request entered it before (and how that was decided) is read
    * by `operation` again, never assumed: an approval may still be being recorded. */
   | { readonly step: "expired"; readonly operation: string }
-  /** The window's one request was decided, or ended: as the Host's record of it says (approved,
-   * rejected, withdrawn, expired, invalidated). Never taken for the window's expiry. */
-  | { readonly step: "decided"; readonly request: PairingRequest }
+  /** The window's request was decided, or ended: as the Host's record of it says (approved,
+   * rejected, withdrawn, expired, invalidated). Never taken for the window's expiry. `window`: the
+   * window as the Host returned it. `access`, for an approval: a device holds its access now
+   * (`current`), none does (`gone`: revoked since, by the owner or by the client itself), or that
+   * could not be read (`unchecked`); null for a request not approved. */
+  | {
+      readonly step: "decided";
+      readonly request: PairingRequest;
+      readonly window: LocalWindow | null;
+      readonly operation: string;
+      readonly access: "current" | "gone" | "unchecked" | null;
+    }
   /** O66: opening or closing had no reliable answer: read again by its operation, never done
    * again. `pending`: the Host has it, still waiting for its decision lock (it will be done);
    * `unread`: the last check could not reach the Host either. */
@@ -55,18 +71,26 @@ export type RecoveryStep =
    * (`not_done`). */
   | { readonly step: "refused"; readonly code: string };
 
+/** The window as the Host returned it, for an operation of `kind`: open is open, whatever was
+ * asked of it. */
+function windowStep(kind: "open" | "close", window: LocalWindow | null, waiting: PairingRequest | null, operation: string): RecoveryStep {
+  if (window !== null && window.ended === null) return { step: "open", window, waiting, operation, kept: kind === "close" };
+  if (window?.ended === "expired") return { step: "expired", operation };
+  return { step: "closed", waiting, operation };
+}
+
 /** What an operation's record says, as this page shows it: one reading of the window as it is
- * now is never taken for what an operation did. */
+ * now is never taken for what an operation did. An approval's current access is read after. */
 function outcomeOf(found: LocalOperation): RecoveryStep {
   const { operation, kind, window, request } = found;
   if (found.state === "pending") return { step: "unknown", doing: kind, unread: false, pending: true, operation };
   if (found.state === "failed") return { step: "refused", code: "not_done" };
-  // The window's one request decided (or ended): that, whatever the window did since.
-  if (request !== null && request.state !== "pending") return { step: "decided", request };
-  if (kind === "open" && window !== null && window.ended === null) return { step: "open", window, waiting: request, operation };
-  if (window?.ended === "expired") return { step: "expired", operation };
-  return { step: "closed", waiting: request, operation };
+  // The window's request decided (or ended): that, whatever the window did since.
+  if (request !== null && request.state !== "pending") return { step: "decided", request, window, operation, access: null };
+  return windowStep(kind, window, request, operation);
 }
+
+const APPROVED: readonly PairingRequest["state"][] = ["approved", "completed"];
 
 export class HostRecovery {
   readonly #bridge: HostWindowBridge | null;
@@ -119,8 +143,21 @@ export class HostRecovery {
     return running;
   }
 
+  /** What `found` says, an approval's current access read too: whether a device holds the
+   * credential it approved now; not said when that cannot be read. */
+  async #outcome(bridge: HostWindowBridge, found: LocalOperation): Promise<RecoveryStep> {
+    const step = outcomeOf(found);
+    if (step.step !== "decided" || !APPROVED.includes(step.request.state)) return step;
+    try {
+      const { device } = await bridge.decision(step.request.id, step.request.credential_sha256);
+      return { ...step, access: device !== null ? "current" : "gone" };
+    } catch {
+      return { ...step, access: "unchecked" };
+    }
+  }
+
   /** What a change answered: read by its operation, as the Host has it now; else (that read not
-   * answered) what the change itself said. */
+   * answered) what the change itself said of the window. */
   async #changed(bridge: HostWindowBridge, show: (step: RecoveryStep) => boolean, doing: "open" | "close", operation: string, changed: LocalChange): Promise<void> {
     switch (changed.outcome) {
       case "done": {
@@ -131,9 +168,8 @@ export class HostRecovery {
           found = undefined;
         }
         if (found === null) show({ step: "untold", doing });
-        else if (found !== undefined) show(outcomeOf(found));
-        else if (doing === "open" && changed.window !== null && changed.window.reopened) show({ step: "open", window: changed.window, waiting: null, operation });
-        else show({ step: "closed", waiting: null, operation });
+        else if (found !== undefined) show(await this.#outcome(bridge, found));
+        else show(windowStep(doing, changed.window, null, operation));
         return;
       }
       case "not_verified":
@@ -204,7 +240,7 @@ export class HostRecovery {
   async #check(): Promise<void> {
     const bridge = this.#bridge;
     const step = this.#step;
-    if (bridge === null || (step.step !== "open" && step.step !== "unknown" && step.step !== "closed" && step.step !== "expired")) return;
+    if (bridge === null || !("operation" in step)) return;
     const show = this.#on();
     let found: LocalOperation | null;
     try {
@@ -214,11 +250,11 @@ export class HostRecovery {
       return;
     }
     if (found === null) show({ step: "untold", doing: step.step === "unknown" ? step.doing : step.step === "open" ? "open" : "close" });
-    else show(outcomeOf(found));
+    else show(await this.#outcome(bridge, found));
   }
 
-  /** O64, O65, O66, O72: read what became of the operation, and of its window and request, as the
-   * Host has them now. */
+  /** O64, O65, O66, O72, and a decided request: read what became of the operation, and of its
+   * window and request (an approval's current access too), as the Host has them now. */
   check(): Promise<void> {
     return this.#alone(() => this.#check());
   }

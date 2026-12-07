@@ -29,6 +29,8 @@ async function home(step: HostHomeStep, actions = homeActions()) {
   return actions;
 }
 
+const APPROVED = { id: "Zm9yLXRoZS10ZXN0LTAwMQ", kind: "local" as const, generation: "g", device_name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", comparison_code: "714206", credential_sha256: "a".repeat(64), scopes: ["manage" as const, "pair" as const], state: "approved" as const, created_at: "2026-12-07T00:01:00Z", expires_at: "2026-12-07T00:10:00Z", decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
+
 async function recovery(step: RecoveryStep, actions = recoveryActions()) {
   await render(<HostRecoveryScreen step={step} actions={actions} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onClose={jest.fn()} />);
   return actions;
@@ -89,7 +91,7 @@ describe("Devices & access", () => {
 
   it("O64: open for one request, its time left, closable; O72: a request received still to decide", async () => {
     const window = { generation: "g", opened_at: "2026-12-07T00:00:00Z", expires_at: "2099-01-01T00:00:00Z", reopened: true, ended: null };
-    const actions = await recovery({ step: "open", window, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ" });
+    const actions = await recovery({ step: "open", window, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", kept: false });
     expect(screen.getByText(/One request · \d+:\d\d remaining/)).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Close request window"));
     expect(actions.closeWindow).toHaveBeenCalled();
@@ -111,11 +113,35 @@ describe("Devices & access", () => {
   });
 
   it("a request taken by the window: approved said so, never that the window expired with nobody authorized", async () => {
-    const request = { id: "Zm9yLXRoZS10ZXN0LTAwMQ", kind: "local" as const, generation: "g", device_name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", comparison_code: "714206", credential_sha256: "a".repeat(64), scopes: ["manage" as const, "pair" as const], state: "approved" as const, created_at: "2026-12-07T00:01:00Z", expires_at: "2026-12-07T00:10:00Z", decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
-    await recovery({ step: "decided", request });
+    const taken = { generation: "g", opened_at: "2026-12-07T00:00:00Z", expires_at: "2026-12-07T00:10:00Z", reopened: true, ended: "taken" as const };
+    await recovery({ step: "decided", request: APPROVED, window: taken, operation: "b3Blbi1vcGVyYXRpb24tMQ", access: "current" });
     expect(screen.getByText("A request was approved")).toBeTruthy();
+    expect(screen.getByText("“Family browser” has access")).toBeTruthy();
+    expect(screen.getByText("It took this request and closed")).toBeTruthy();
     expect(screen.queryByText(/No client was authorized/)).toBeNull();
     expect(screen.queryByText("The waiting time ended")).toBeNull();
+  });
+
+  it("an approval whose access was removed since, or could not be read: never \"has access\"", async () => {
+    await recovery({ step: "decided", request: APPROVED, window: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", access: "gone" });
+    expect(screen.getByText("A request was approved earlier")).toBeTruthy();
+    expect(screen.getByText("Its access was removed since")).toBeTruthy();
+    expect(screen.queryByText(/” has access/)).toBeNull();
+    const actions = await recovery({ step: "decided", request: { ...APPROVED, state: "completed" }, window: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", access: "unchecked" });
+    expect(screen.getByText("Not confirmed")).toBeTruthy();
+    expect(screen.queryByText(/” has access/)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Check again"));
+    expect(actions.check).toHaveBeenCalled();
+  });
+
+  it("the first authorization's window: shown open with no time limit and nothing to close; a close the Host kept is said so", async () => {
+    const first = { generation: "g1", opened_at: "2026-12-07T00:00:00Z", expires_at: null, reopened: false, ended: null };
+    await recovery({ step: "open", window: first, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", kept: true });
+    expect(screen.getByText("The first-device window is open")).toBeTruthy();
+    expect(screen.getByText("Open until a device is allowed to pair")).toBeTruthy();
+    expect(screen.getByText(/kept this window open: no device can manage pairing yet/)).toBeTruthy();
+    expect(screen.queryByLabelText("Close request window")).toBeNull();
+    for (const closed of ["Browser request window closed", "No new request can enter this window"]) expect(screen.queryByText(closed)).toBeNull();
   });
 
   it("an operation the Host keeps no record of: neither closed nor expired is said, nor that nobody was approved", async () => {

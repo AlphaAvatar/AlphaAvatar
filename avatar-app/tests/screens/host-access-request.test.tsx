@@ -171,7 +171,8 @@ describe("the Host window pages", () => {
     await shown(bridge([{ outcome: "unknown" }], [{ request: null, device: null }]));
     await press("Reject");
     await press("Continue checking");
-    expect(await screen.findByText("The Host no longer has this request")).toBeTruthy();
+    expect(await screen.findByText("Earlier result unavailable")).toBeTruthy();
+    expect(screen.getByText("Earlier decision not confirmed")).toBeTruthy();
     expect(screen.getByText(/Whether it was approved before cannot be told/)).toBeTruthy();
     expect(screen.queryByText(/No approval was recorded/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();

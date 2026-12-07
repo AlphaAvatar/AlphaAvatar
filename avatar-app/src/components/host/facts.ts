@@ -277,9 +277,13 @@ export function compatibilityFact(state: ConnectionState, now: number): FactMode
   });
 }
 
+/** Authorization, as last checked. Not checked yet (its first read under way, its management
+ * service stopped or not started): this computer's Host is reached as its owner, never paired,
+ * so having no credential says nothing of it; a paired Host with none saved is not paired. */
 export function authorizationFact(state: ConnectionState, entry: HostEntry, now: number): FactModel {
-  const unknown =
-    entry.credential.state === "none"
+  const unknown = entry.local
+    ? { title: "Owner access not confirmed yet", lines: ["AlphaAvatar reaches this computer's Host as its owner, with no pairing. It is confirmed when the Host answers."] }
+    : entry.credential.state === "none"
       ? { title: "Not paired", lines: ["This device holds no access to this Host."] }
       : { title: "Not checked yet" };
   return observedFact("Authorization", state.authorization, now, unknown, (value) => authorizationShown(value));

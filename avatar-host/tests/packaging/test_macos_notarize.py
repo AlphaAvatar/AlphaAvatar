@@ -13,10 +13,12 @@
 # limitations under the License.
 """packaging/macos/notarize.sh with stand-ins for Apple's commands (no notary credential, no
 Mac): a build directory given relative or absolute is found as given; the archive is replaced
-only by a new one made and checked first, so a failure leaves the build as it was."""
+only by a new one made and checked first (an application that is not the build its manifest
+describes included), so a failure leaves the build as it was."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -28,6 +30,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "packaging/macos/notarize.sh"
+INFO = ROOT / "packaging/macos/bundle_info.py"
+TEMPLATE = ROOT / "packaging/macos/Info.plist"
 NAME = "AlphaAvatar-0.7.0-test-macos-arm64.zip"
 MANIFEST = "alphaavatar-macos-arm64.manifest.json"
 
@@ -83,17 +87,41 @@ def stand_ins(tmp_path: Path) -> Path:
     return tools
 
 
-def build(directory: Path) -> bytes:
-    """A build directory as build.sh leaves it: the archive, its manifest and their sums."""
+def build(directory: Path, *, built_as: str = "1765100000") -> bytes:
+    """A build directory as build.sh leaves it: the archive (its application's Info.plist written
+    from the template, as build number ``built_as``), its manifest and their sums."""
     directory.mkdir(parents=True)
     app = directory.parent / "staging" / "AlphaAvatar.app" / "Contents"
     app.mkdir(parents=True)
-    (app / "Info.plist").write_text("<plist/>")
+    subprocess.run(
+        [
+            "python3",
+            "-I",
+            str(INFO),
+            "plist",
+            str(TEMPLATE),
+            str(app / "Info.plist"),
+            "--bundle-id",
+            "ai.alphaavatar.app.dev",
+            "--version",
+            "0.7.0",
+            "--build",
+            built_as,
+        ],
+        check=True,
+    )
     with zipfile.ZipFile(directory / NAME, "w") as archive:
         for path in sorted((directory.parent / "staging").rglob("*")):
             archive.write(path, path.relative_to(directory.parent / "staging"))
     shutil.rmtree(directory.parent / "staging")
-    (directory / MANIFEST).write_text("{}\n")
+    manifest = {
+        "id": "0.7.0-test",
+        "version": "0.7.0",
+        "build_number": "1765100000",
+        "commit": "0" * 40,
+        "bundle_id": "ai.alphaavatar.app.dev",
+    }
+    (directory / MANIFEST).write_text(json.dumps(manifest) + "\n")
     sums = subprocess.run(
         ["sha256sum", NAME, MANIFEST], cwd=directory, capture_output=True, text=True, check=True
     )
@@ -157,6 +185,18 @@ def test_a_new_archive_that_cannot_be_made_leaves_the_build_as_it_was(tmp_path, 
     assert result.returncode != 0
     assert (built / NAME).read_bytes() == before
     assert (built / "SHA256SUMS").read_text() == sums
+    assert sorted(path.name for path in built.iterdir()) == sorted([NAME, MANIFEST, "SHA256SUMS"])
+
+
+def test_an_application_that_is_not_the_build_its_manifest_describes_is_refused_and_kept(
+    tmp_path, stand_ins
+):
+    built = tmp_path / "dist" / "macos"
+    before = build(built, built_as="1765099999")  # Another build's number than the manifest's
+    result = run(["dist/macos"], tmp_path, stand_ins)
+    assert result.returncode != 0
+    assert "CFBundleVersion" in result.stderr
+    assert (built / NAME).read_bytes() == before
     assert sorted(path.name for path in built.iterdir()) == sorted([NAME, MANIFEST, "SHA256SUMS"])
 
 
