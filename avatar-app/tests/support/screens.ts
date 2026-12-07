@@ -29,6 +29,7 @@ export function savedHost(change: Omit<Partial<HostEntry>, "credential"> & { rea
     preferred: {},
     addedAt: "2026-12-01T00:00:00Z",
     updatedAt: "2026-12-01T00:00:00Z",
+    local: false,
     identity: { state: "confirmed", hostId: "hostid-a", identityKey: "key-a", fingerprint: FINGERPRINT, sequence: 1, confirmedAt: "2026-12-01T00:00:00Z" },
     ...rest,
     credential: {
@@ -108,4 +109,21 @@ export function lost(state: ConnectionState, reason: "network" | "timeout" | "of
     avatar: lastSeen(state.avatar),
     configs: lastSeen(state.configs),
   });
+}
+
+/** This computer's Host as the services lend it where there is none (not the desktop application). */
+const UNSUPPORTED = { step: "unsupported" as const };
+
+export const NO_LOCAL_HOST = {
+  subscribe: () => () => undefined,
+  snapshot: () => UNSUPPORTED,
+  find: async () => undefined,
+  startService: async () => undefined,
+  useRunning: async () => undefined,
+  devicesAndAccess: async () => undefined,
+};
+
+/** Every saved Host's connection, as one stand-in supervisor's (the managed Host's). */
+export function connectionsOf<T>(supervisor: T) {
+  return { chosen: supervisor, of: () => supervisor, supervised: () => [] };
 }

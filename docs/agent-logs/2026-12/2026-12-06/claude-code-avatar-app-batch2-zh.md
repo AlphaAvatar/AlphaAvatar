@@ -1067,3 +1067,413 @@
 ### 66.5 下一步
 
 停在阶段 1.1，等待实际代码 review 和推送后的 CI。
+
+## 67. 阶段 1.1 收尾（2026-12-07）
+
+- **结束点：** 阶段 1.1 以 `b3ca27e5`（`dev/v0.7.0`）结束。实际代码 review 已通过，该提交的 Quality、Linux package 成功。§62–§66 依次记录了实现与四轮 review 修复。
+- **验证到哪一层：**
+  - 已验证：pytest、jest、真实 Host 集成（本机）、Chromium headless 浏览器；
+  - 只在 CI 上：Linux 安装包的构建与安装后自动发现 App；
+  - 测试替身：Host 窗口的消息桥。
+- **仍未验收（保留原记录，不改为已验证）：**
+  - 真实 Host 应用、本机窗口与系统认证（1.2）；
+  - 真实桌面浏览器正式版、真实设备（iPhone 用 TestFlight）；
+  - Figma 原型点击和跨页连线。
+- **"首台设备无需命令行"尚未交付：** 要在 1.2 的真实安装包、本机窗口与系统认证都验收之后才成立。
+- **下一步：** 阶段 1.2 自 §68 起记录。
+
+## 68. 阶段 1.2：macOS 基础包、Host 应用、本机授权窗口、系统认证与恢复入口（2026-12-07）
+
+### 68.0 基线、环境与范围
+
+- **基线：** `b3ca27e5`（`dev/v0.7.0`），Quality、Linux package 成功；开始时工作区干净。
+- **目标流程：** 普通用户在支持的 Mac 上：
+  1. 安装并打开 AlphaAvatar Host；
+  2. 打开本机 App，请求授权；
+  3. 在 Host 窗口核对比较码与权限；
+  4. 完成系统认证并批准；
+  5. App 自动确认、保存。
+- **平台：** 按 §61.4 的首发建议，macOS arm64（Apple 芯片）。这不是永久的平台限制；Linux 保留现有服务器路径。基础包只满足管理服务与授权；能力、模型和 Avatar 的运行属于后续批次。
+- **本环境：** 只有 Linux。
+  - 在 scratchpad 中重新安装了 Swift 6.2.1 工具链（你此前允许过），用来实际编译并测试 `HostCore`；
+  - macOS 应用层（AppKit、WebKit、LocalAuthentication）只能在推送后的 macOS CI 上编译和运行；
+  - 界面与系统认证需要在你的 Mac 上验收。
+- **不做的事：** 不进入阶段 2；不部署，不改变开发机的网络入口，不使用真实凭据；没有暂存、提交或推送。
+
+### 68.1 Host（Python）
+
+- **`POST /api/pairing/local/close`（所有者，本地 socket）：** 关闭所有者重新开放、且还没有请求在等待的窗口。已经收到的请求仍待决定（批准要求请求属于当前窗口，所以这种窗口保留）；首次授权本身的窗口不被关闭。对应 O64 的 Close approval window 和 O72。
+- **`PUT /api/pairing/local/window`（所有者）：** Host 应用报告窗口是否显示，`local_state` 带出 `host_window`。请求方据此显示 O34，关闭窗口不做任何决定。Host 重启后为 null，直到应用重新报告。
+- **`alphaavatar host locate`：** 输出 JSON：应用主目录（沿用 `ApplicationPaths` 与 `host start` 的选择）、随包 CLI 的版本与协议修订号、按运行文件列出的运行中 Host（socket、本机入口、进程、版本）。原生应用据此判断已有实例和版本，不重写路径规则。
+- **`package_share()`（`tools/setup/environment.py`）：** 在包自带 Python 旁边找 `share/alphaavatar`，以 `manifest.json` 为标记。Web 导出与构建身份共用这一条规则，macOS 应用包（`Contents/Resources/runtime`）同样适用，`host status` 能报告 macOS 构建。
+- **停止信号：** Host 在安装停止信号处理时解除对 SIGINT、SIGTERM 的屏蔽（见 §68.5）。
+- **测试：**
+  - 关闭重新开放的窗口（空窗口关闭；等待中的请求保留并可批准；首次授权窗口不受影响；访客被拒）；
+  - 窗口显示状态（所有者报告、访客读取、重启后为 null）；
+  - 本机入口的路由级测试；
+  - `host locate` 两项；macOS 布局下的导出与构建身份；
+  - 屏蔽了停止信号启动的 Host 仍因 SIGTERM 停止（旧代码下超时失败）。
+
+### 68.2 App（TypeScript）
+
+- **消息桥（`platform/host-window.ts`）：**
+  - 只在 `alphaavatar-host:` scheme 的页面、且存在原生处理器时才有，任何浏览器中为 null；
+  - 原生端的回答和事件都按 zod schema 校验；
+  - "记录中"等阶段与"有变化"由原生端以事件推送，不轮询；
+  - 只发送操作名和页面显示的值，不发送也不接受"已认证"标记。
+- **授权窗口服务（`services/pairing/host-window.ts`）：**
+  - 加载时先读原生端持有的决定：结果未知的显示为核对；进行中的显示其阶段并等待结果；
+  - 核对出确定结果后通知原生端 `settled`；
+  - 遇到 `busy` 改为显示被持有的那个决定；认证中可以取消；
+  - "没有请求"时，收到原生端的变化事件会重新读取，页面离开即取消订阅；
+  - 单操作、页面代次，以及批准历史与当前授权分开表达，这些已有规则都保持不变。
+- **新服务：**
+  - `host-recovery.ts`：O60–O68、O72；未验证不能开放；验证过期回到锁定；开放或关闭结果未知时只读取、不重做；到期与收到请求分开表达；
+  - `host-home.ts`：管理服务与等待中的请求，启停服务同一时间只有一个操作。
+- **页面：**
+  - `/host-window`：Host 应用首页。显示服务状态、由谁启动，以及"不是 Avatar"；没有地址和端口；
+  - `/host-window/request`：O30–O37、O50、O51。显示真实 Host 名称，O31 提供取消认证；
+  - `/host-window/recovery`：O60–O68、O72。O62 只提供允许浏览器请求和完成；邀请手机、查看遗失设备属于阶段 2，不显示。
+- **请求方的 O34：** 本机请求等待时读取 `host_window`；窗口已关闭时显示 O34（继续核对或取消）。"Reopen approval"不显示，因为 App 无法打开 Host 电脑上的原生窗口。
+- **测试：**
+  - 原生端持有的决定 6 项；消息桥（Node 环境，Web 版本）5 项；恢复与首页服务 11 项；页面 9 项；
+  - O34 的服务与页面各 1 项；
+  - 原有的授权窗口测试改用共享的原生端替身（`tests/support/host-bridge.ts`）。
+
+### 68.3 原生 macOS Host 应用（`packaging/macos/HostApp`）
+
+- **`HostCore`（只依赖 Foundation，在 Linux 上实际编译和测试）：**
+  - `LocalHTTP`：经 Unix socket 的 HTTP/1.1，每次请求都带版本与协议修订号，修改请求一律 JSON；
+  - `HostAPI`：调用 Host 的管理 API；
+  - `Binding`：批准前后各读一次请求，核对请求 ID、本机请求、仍未决定、比较码、完整凭据哈希、权限集合；系统认证提示中写明客户端名称、比较码和权限；
+  - `DecisionKeeper`：同一时间只持有一个决定；提交前先写入 Application Support；结果未知时保留，重启后作为未知找回；`settle` 后才放下；
+  - `DecisionFlow`：认证取消或失败不提交；认证期间请求变化不提交；没有应答为未知；Host 的拒绝按其 code 说明；拒绝不需要认证；
+  - `OwnerSession`／`Recovery`：所有者验证有时限，由原生端持有；未验证或已过期时不开放、不关闭；
+  - `ServiceSupervisor`：经 `host locate` 判断已有实例。已有的不归应用，退出时不停；自己启动的，退出或停止时先 `host stop`，超时才发信号；其他版本运行时如实说明，不向它发请求；启动失败显示 Host 给出的原因，端口被占用时不换端口；
+  - `BridgeRouter`：只接受声明过的操作，并校验参数格式（请求 ID、64 位十六进制哈希、6 位比较码、只允许 `manage`／`pair` 权限、`start`／`stop`）；
+  - `PageFiles`：只提供 Web 导出内的文件，路由回退到 `index.html`；`..`、编码后的 `..`、符号链接都不能越出导出目录。
+- **`AlphaAvatarHost`（AppKit、WebKit、LocalAuthentication；只在 macOS 上编译）：**
+  - 状态栏菜单：打开 Host、打开 AlphaAvatar、设备与访问、启停管理服务、退出；
+  - 打开应用时：使用已有的服务，否则自行启动；
+  - 观察循环：只在服务运行时查看本机请求，新请求把窗口带到审查页（每个请求一次），并通知页面重新读取；
+  - 关闭窗口不退出、不停服务；退出时只停止自己启动的服务；
+  - `HostWindow`：
+    - WKWebView 只加载 `alphaavatar-host://app` 包内页面，导航到其他 scheme 一律取消；
+    - 不保留浏览器存储；页面响应带严格的 CSP（`connect-src 'self'`），这些页面只经消息桥通信；
+    - 消息处理器只接受本窗口、主框架、该 scheme 的消息；
+    - 窗口显示或关闭时向 Host 报告；
+  - `SystemAuthenticator`：`deviceOwnerAuthentication`；用户取消、应用取消、系统取消都算作取消；取消认证会使认证上下文失效；
+  - `--self-check`：检查运行时、导出、manifest 和路径映射，供 CI 冒烟。
+- **安装与数据：** Host 的主目录与命令行相同，位于应用包之外，替换应用（升级）保留 Host ID、已配对设备、TLS 密钥和用户数据。应用自己的状态（持有的决定）在 `~/Library/Application Support/AlphaAvatar Host`。
+
+### 68.4 打包、签名、公证与 CI
+
+- **`packaging/macos/build.sh`：**
+  - 固定的 CPython 3.13.12（经 `uv python install`）；
+  - 按 `uv.lock` 带哈希安装 base 依赖（复用 `packaging/linux/catalog.py base`），以及 Host、Agents、Core 三个 wheel；
+  - Web 导出与 `manifest.json`（`platform: macos-arm64`）；SwiftPM release 构建；`Info.plist`；
+  - 签名：提供 `--identity` 时由内到外签名，开启 hardened runtime 和时间戳，使用 `runtime.entitlements`；否则 ad hoc 签名，明确标为开发构建；
+  - 包外冒烟：`--self-check`，随包 Host 的本机入口提供 App；
+  - ZIP 与 SHA256SUMS。
+- **Bundle ID：** 默认开发用 `ai.alphaavatar.host.dev`，正式的由 CI 变量 `MACOS_BUNDLE_ID` 提供。没有注册任何正式标识。
+- **`notarize.sh`：** 只从环境读取 App Store Connect API 密钥（CI secrets），没有就说明并跳过。
+- **`.github/workflows/macos-package.yml`（macos-15，arm64）：**
+  - Web 导出；`HostCore` 测试；构建；
+  - 有 secrets 时签名与公证；
+  - 安装到 `~/Applications`，执行自检，并对随包运行时跑真实 Host 测试；
+  - 打开应用：确认它自动启动并拥有管理服务；退出后服务停止；再次打开时 Host ID 不变。
+- **仓库中没有任何密钥。**
+- **AGENTS（中英）** 的工作区地图新增 `packaging/macos/`。
+
+### 68.5 实现中发现并修正的问题
+
+- **继承的信号屏蔽：**
+  - 现象：`HostCore` 对真实 Host 的测试在停止 Host 时卡住。
+  - 原因：Foundation 的 `Process` 从调度线程启动子进程，Host 继承了几乎全部被屏蔽的信号，永远收不到 SIGTERM。macOS 的 GUI 应用同样可能发生。
+  - 修正：Host 在安装停止信号处理时解除屏蔽；原生端停止自己的 Host 时先走 `host stop`（socket），超时才发信号。
+  - 回归测试：屏蔽了信号启动的 Host 仍因 SIGTERM 停止；旧代码下这条测试会一直等到超时后失败。
+- **`readabilityHandler` 的忙循环：** Linux 的 Foundation 上，它在子进程管道上会忙循环。改为后台线程阻塞读取，读到 EOF 结束。
+- **清理时误杀 shell：** 一次清理中，`pkill -f` 的匹配串也出现在执行它的 shell 命令行里，结果杀掉了 shell，留下了测试 Host。之后改用 PID 清理，残留进程已用 SIGKILL 结束。
+
+### 68.6 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| Python 全量 pytest（离线） | 见下方补记 |
+| `ruff check`、`ruff format --check`、`check_workspace.py`、`git diff --check` | 见下方补记 |
+| App：`pnpm typecheck`、`pnpm lint`、`pnpm protocol --check`、`build:web` | 通过 |
+| App：`pnpm test` | 35 个套件，667 项通过 |
+| App：`pnpm test:integration`（真实 Host，本机） | 5 个套件，41 项通过；协议已变，应答用 `ALPHAAVATAR_RECORD_FIXTURES=1` 重新录制 |
+| Swift `HostCore`（Linux，Swift 6.2.1） | 22 项通过；其中真实 Host 集成在设置 `ALPHAAVATAR_HOST_PYTHON` 时运行，已对本检出的 Host 实跑通过 |
+| 浏览器：本机入口 `local_e2e.py` | 23/23（新增：三个 Host 窗口页面在浏览器中都没有任何控制入口） |
+| 浏览器：双 Host `two_hosts_e2e.py` | 14/14 |
+| 变异检查 | 见下方补记 |
+| 文档检查、文档站本地构建 | 见下方补记 |
+
+**真实 Host 集成（Linux，`HostCore` 对本检出的 Python Host）：**
+
+- 原生端自己启动 Host，并拥有它；
+- 像浏览器一样经本机入口创建本机请求；
+- 认证取消、认证失败都不做决定；与显示不符时拒绝、什么也不提交；
+- 拒绝；首次授权批准；
+- 未验证时不开放；验证后开放、关闭窗口；
+- 停止后再启动（Host 重启），`decision` 给出原批准的设备。
+
+**区分结果的来源：**
+
+- **测试替身：** 消息桥替身（TS）；fake Host、fake 认证器（Swift 单元测试）。
+- **真实 Host：** Python 集成测试；Swift `HostCore` 集成测试（Linux corelibs）；浏览器回归（Chromium headless shell）。
+- **只能在 macOS CI 上：** 应用层编译、应用包构建、自检、安装后真实 Host 测试，以及打开、退出、再打开冒烟。推送后才会运行。
+- **只能在真实 Mac 上：** 系统认证提示（Touch ID／密码）、窗口与状态栏的实际交互、从下载安装与 Gatekeeper。
+
+### 68.7 Figma 对照
+
+- **开始与收尾：** 两次读取了 App 文件（D00–D03、O10–O13、O30–O40、O50–O51、O60–O73）和 Brand System（USZSYH1UCND9t107DhGZPE，节点 4:4）。
+- **规模与跨尺寸：** Onboarding 四个尺寸各 75 个画板。Tablet／Mobile 只有窄屏页头文字不同，实现已按窄屏缩短标题。
+- **已实现：**
+  - O30–O37、O50、O51；
+  - O60–O68、O72；
+  - O34（请求方）；
+  - D01 第 2 步所说的 "Host app → Start management service"（Host 首页）。
+- **交设计 agent 的偏差：**
+  1. Large 尺寸的 O60–O73 中都多出 "Reject"／"Approve access" 文本图层，看起来是从 O30 遗留的。
+  2. O62 的 "Invite a phone"、"Review lost devices" 属于阶段 2，本阶段不显示。
+  3. O34 的 "Reopen approval"：App 无法打开原生窗口，没有真实能力，不显示。
+  4. O31 的 "Reopen system prompt"：没有与"重新认证"不同的能力，不显示；"Cancel authentication" 已实现。
+  5. Host 应用首页（服务状态与启停）在 Figma 中没有单独的画板，按 D01 的说法和共享组件实现。
+  6. O63 / O66 的 "Continue checking" 只读取，不重新开放或关闭。
+  7. O69（保存方式）、O70（请求详情）没有单独页面：O69 属于阶段 3；请求详情由页面的 "Request details" 展开显示。
+- **Brand System：** 有 Foundations v1、Runtime Signal Effects、Product UI Colors & Materials、Edge-attached glass navigation、Liquid glass & motion 五个分区。新窗口使用现有共享组件，材质与动效仍属阶段 5。
+- **其余：** 原型点击与跨页连线仍未验证。
+
+### 68.8 未验收与剩余条件
+
+- **macOS CI：** 应用层的编译、应用包、自检、安装与打开、退出冒烟，都要等推送后的 macOS CI。
+- **真实 Mac：** 系统认证、窗口生命周期、状态栏、从下载安装与 Gatekeeper，都没有验收。
+- **签名与公证：** 没有 Developer ID、Team、正式 Bundle ID 和公证凭据，没有执行。CI 只产出 ad hoc 签名的开发构建，不算普通用户的安装交付。
+- **升级：** 只在 CI 上验证"同一构建再次打开时 Host ID 不变"；不同版本之间的应用升级尚未验证。
+- **"首台设备无需命令行"尚未交付：** 要在真实安装包、本机窗口与系统认证都验收之后才成立。
+
+### 68.9 下一步
+
+停在阶段 1.2，等待 review、提交和推送后的 CI（Quality、Linux package、macOS package、Docs site）。不进入阶段 2。
+
+### 68.10 更正：交付形态、本机无感连接与多 Host 同时连接（2026-12-07，你的更正优先于 §68.0–§68.9 的安排）
+
+**撤销的部分：** "Host 应用启动后，在默认浏览器打开完整 App"不再是普通用户流程。菜单栏工具加外部浏览器不算桌面应用交付。§68.3 中"打开 AlphaAvatar = 在浏览器中打开本机入口"一项相应撤销。
+
+**入口：**
+
+- **普通用户：** 用各设备的 AlphaAvatar 应用。Mac 是桌面应用；iPhone／iPad 是 App（验收用 TestFlight）。
+- **Web 版本：** 只用于 Linux 开发者和 Demo，不是桌面应用之后的必经步骤。
+
+**核对出的差距：**
+
+1. **连接模型：** `ConnectionSupervisor` 只监督注册表中唯一被选中的 Host（`selectedId`），选中谁就只连谁。需要在服务层按 Host 隔离连接作用域，`registry.select()` 只决定当前管理页面的对象。
+2. **本机 Host：** App 现在只能经配对（含本机请求、比较码、批准）连接本机 Host。桌面应用对本机 Host 需要无感连接，并且不能放宽本机入口的来源检查。
+3. **桌面容器：** 原生应用的 WKWebView 只承载 Host 窗口页面（所有者消息桥）。普通 App 页面需要另一个窗口和另一套受限的平台桥接：存储、远程传输、本机连接。不能取得所有者消息桥。
+4. **桌面存储：** 窗口不保留浏览器存储（`nonPersistent`）。凭据和保存的 Host 要由桌面应用自己管理：Keychain，以及应用支持目录中的记录。不能依赖外部浏览器，也不经 URL 搬运。
+
+**设计（不改动已通过 review 的 Host 协议契约）：**
+
+- **本机无感连接：**
+  - 本机 Host 由原生端经所有者 socket 受限转发。
+  - 认定条件：socket 文件与目录属于当前用户，运行文件在当前用户的应用主目录中，Host 身份经其签名文档核实。不凭"地址是回环"。
+  - 转发只放行一份白名单：`/hello`、身份文档，以及 `manage` 级别的读取和操作。配对的批准与拒绝、开放或关闭首次授权、吊销设备、邀请等敏感操作一律拒绝；它们只在所有者窗口中、经系统认证执行。
+  - 不使用凭据，不配对，不需要每次启动时认证。主机重启、应用重开、升级后，经 `host locate` 自动重新找到。
+  - 发现的 Host 身份与记录不同时，不静默连接，说明并给出处理入口。
+- **多 Host：**
+  - 每台已保存的 Host 一个连接监督（连接池），各自的身份、凭据、路线、重试与取消范围，互不影响；
+  - `select()` 只是当前管理页面的对象；切换页面不断开其他 Host；迟到的结果只回到它自己那台 Host 的作用域；
+  - 本机 Host 的自动连接不改变用户的选择；
+  - 同一 Host 的多条路线仍用 R6 的路线机制，不同 Host 之间不互为备用路线。
+- **桌面容器：**
+  - 同一个原生应用（AlphaAvatar）。主窗口在 WKWebView 中承载完整的 avatar-app（自有 scheme 的包内页面），使用受限的应用桥：存储、远程传输（URLSession，带 SPKI 固定）、本机连接。
+  - 所有者窗口（授权、恢复）是另一个 WKWebView，只有它注册所有者消息桥；状态栏保留为辅助入口。
+  - 平台适配都放在 `platform/` 边界内，页面不硬编码设备类型、地址，也不直接访问 socket。
+- **阶段边界：** 不实现 Avatar 启停、实时媒体，也不分别选择 STT／LLM／TTS 的执行来源。连接相关接口不写死为全局唯一的 Host。
+
+**实施顺序：**
+
+1. 连接池（TS）；
+2. 本机 Host 的平台接口与注册表条目（TS）；
+3. 原生端受限转发（`HostCore`）；
+4. 桌面主窗口与应用桥（Swift 与 TS 平台适配）；
+5. 文档、README、Figma 与验收口径。
+
+进度在 §68.11 起记录。
+
+### 68.11 进度（更正之后）
+
+**1. 连接池（已完成）：**
+
+- `ConnectionSupervisor` 新增可选的固定目标 `entryId`；不设时仍跟随注册表的选择（原有行为与测试不变）。
+- `services/connection/connection-pool.ts`：
+  - 每台已保存的 Host 一个监督，共用一个路线探测器；
+  - 注册表增删 Host 时创建或停止监督；
+  - `chosen` 只转发被选中那台 Host 的状态；连接池停止前后显示 `stopped`，与原来一致。
+- `AppRuntime` 改用连接池：`services.supervisor` 是选中 Host 的连接，`services.connections.of(id)` 是每台 Host 自己的连接。
+- **测试：** `tests/unit/connection-pool.test.ts`（4 项）。App 测试全部通过（566 项）。
+
+**2. 本机 Host 的接入（设计已定，进行中）：**
+
+- **原生端（`HostCore`）：** `LocalLink`，受限转发 App 窗口的请求到所有者 socket。
+  - 放行白名单：`GET /hello`、`GET /api/host/identity`，以及 `manage` 级别的读取（状态、Avatar、配置、操作）。
+  - 拒绝其他一切：配对决定、开放或关闭首次授权、窗口状态、设备、邀请。
+  - 认定本机 Host 的条件：socket 及其目录属于当前用户。
+- **App：**
+  - 平台接口 `platform/local-host.ts`，只在桌面应用的 App 窗口中存在；
+  - 注册表新增"这台电脑"一类 Host，不使用凭据，身份由签名文档核实；发现它时不改变用户的选择；
+  - 连接监督对这类 Host 跳过凭据与挑战，经本机连接读取。
+- **Host 协议：** 不改动。
+
+**3. 之后：**
+
+- 桌面主窗口与应用桥（存储：Keychain 和应用支持目录；远程传输：URLSession 加 SPKI 固定；本机连接）；
+- 平台层识别桌面环境；
+- 文档、README、Figma 与验收。
+
+### 68.12 更正后的实施结果
+
+**App（TypeScript）：**
+
+- **多 Host 同时连接：** `services/connection/connection-pool.ts`。
+  - 每台已保存的 Host 一个监督，各自的身份、凭据、路线、重试与取消范围，共用一个路线探测器；
+  - `services.supervisor` 是所选 Host 的连接，`services.connections.of(id)` 是每台 Host 自己的；
+  - `registry.select()` 只改变设置页显示的对象，不断开其他 Host；
+  - Hosts 列表每行显示该 Host 自己的连接（`useConnections`）。
+- **这台电脑的 Host：**
+  - 注册表记录增加 `local`；`saveLocal` 只在没有选择时选中它，身份不同时拒绝（`identity_changed`）；配对不会落到本机 Host 上（`exists`）。
+  - `HostClient` 的 `local` 模式：经本机连接不带凭据。
+  - 连接监督的 `#checkLocal`：`/hello` 版本检查 → 签名文档按保存的身份核实 → 无凭据读取状态与配置。没有路线探测和挑战。传输状态为 `this_computer`，授权状态为 `owner`。
+  - `services/hosts/local-host.ts`：发现、保存、服务变化时重新发现；`startService`；`useRunning`（在本机出现另一台 Host 时，由用户选择改用）；`devicesAndAccess`。
+- **平台：**
+  - `platform/desktop.ts`：App 窗口的消息桥（`alphaavatar-app:` scheme、`alphaavatarApp` 处理器），提供与 iOS 模块同一契约的原生传输、应用记录、钥匙串、本机连接；
+  - `platform/local-host.ts`（iOS 为 null）；
+  - 传输、加密、网络、记录、秘密、ID、SHA-256 的 Web 实现在桌面窗口中改用这套消息桥。不放宽任何来源检查。
+- **页面：**
+  - 桌面首次使用（欢迎页）：连接中、服务已停止时可启动、启动失败显示原因、正在运行其他版本、本机出现另一台 Host 时可选择改用、无法读取时可重试，找到后自动进入 App；
+  - 本机 Host 的概览不出现"配对"，提供 Devices & access；
+  - 浏览器中，原先提示打开"AlphaAvatar Host"的文案改为"AlphaAvatar"（面包屑仍按 Figma）。
+
+**原生（`packaging/macos/AlphaAvatar`，由 `HostApp` 改名）：**
+
+- **应用包：** `AlphaAvatar.app`，可执行文件 `AlphaAvatar`，开发 Bundle ID `ai.alphaavatar.app.dev`。
+- **两个窗口（`PageWindow`）：**
+  - App 窗口：`alphaavatar-app://`，打开应用时显示；
+  - 所有者窗口：`alphaavatar-host://`，按需打开。
+  - 两个窗口各自只注册自己的处理器，只应答自己 scheme 的主框架，都不保留浏览器存储。
+- **HostCore：**
+  - `AppBridgeRouter`：声明的操作和参数校验；
+  - `RecordFile`：0600 权限、原子写入；
+  - 端口协议 `TransportPort`、`CryptoPort`、`SecretVault`；
+  - `ServiceState.forApp`：不含地址。
+- **`Native.swift`：**
+  - `PinningPort` 驱动共享的 iOS 传输：`Shared/` 下是指向 `avatar-app/modules/alphaavatar-transport/ios` 的符号链接，`Package.swift` 在非 macOS 平台上排除它；
+  - `NativeCrypto`（CryptoKit）、`KeychainVault`。
+- **`AppDelegate`：**
+  - 网络路径变化事件；
+  - 服务状态变化时通知 App 窗口重新查找；
+  - 降低 `host locate` 的调用频率：socket 应答状态变化时立即读取，否则正常时每 30 秒、无应答时每 10 秒；
+  - 浏览器的本机请求到达时，所有者窗口打开到审查页；
+  - 菜单：打开 AlphaAvatar、设备与访问、启停管理服务、退出。
+
+**打包与 CI：**
+
+- 名称更新；共享的 iOS Swift 路径纳入 CI 的触发路径。
+- macOS CI 新增一步：打开应用后，从应用记录中确认 App 窗口自行保存了这台电脑的 Host（无路线、无凭据，Host ID 等于运行中的 Host）；再次打开时不重复保存。
+
+**去掉的重复：** 变异检查发现，注册表与发现服务对"另一台 Host"做了两遍等价检查。现在只保留注册表在存储锁内的那一处。
+
+### 68.13 验证（含 §68.6 的补记）
+
+| 检查 | 结果 |
+| --- | --- |
+| Python 全量 pytest（离线） | 更正之前 1591 项通过。更正后只改了一个测试参数（应用包路径），所在两个文件 31 项通过 |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`git diff --check` | 通过 |
+| App：`typecheck`、`lint`、`protocol --check`、`build:web` | 通过（协议未变：`57b5cee206ab5953`） |
+| App：`pnpm test` | 39 个套件，691 项通过 |
+| App：`test:integration`（真实 Host） | 6 个套件，44 项通过。新增 3 项：经真实 socket 发现并核实本机 Host 的真实签名、无凭据读取，与一台按手机方式配对的远程 Host 同时连接，两台各自重启互不影响，用户的选择不变 |
+| Swift `HostCore`（Linux，Swift 6.2.1） | 31 项通过，其中真实 Host 2 项：首次授权全流程；App 窗口经真实 socket 读取，敏感请求被拒、未到达 Host，Host 重启后仍能读取 |
+| 浏览器回归（Web 开发者路径） | 本机 23/23，双 Host 14/14 |
+| 变异：更正部分 | 20/20 被发现（等价变异已换成有效的，并去掉了一处重复检查） |
+| 变异：阶段 1.2 原有部分 | 14/14 被发现（"页面重开时，持有的未知决定被当作进行中显示"一项原先遗漏，已补断言） |
+| 文档检查、文档站本地构建 | 0 问题；74 项通过、0 失败 |
+
+**区分结果的来源：**
+
+- **测试替身：** 本机连接替身（TS）；消息桥替身；Swift 的传输、加密、钥匙串替身。
+- **真实 Host：** TS 集成测试经真实 socket；Swift 真实 Host 测试。
+- **只能在 macOS CI 上：** App 窗口的 WKWebView、原生传输与钥匙串、两个窗口的隔离、打开后自行保存本机 Host、退出后再打开。
+- **只能在真实 Mac 上：**
+  - 从下载安装与 Gatekeeper；
+  - 系统认证；
+  - 状态栏菜单；
+  - 钥匙串访问提示（ad hoc 签名的构建升级后可能提示；Developer ID 签名后应不再提示）；
+  - 自有 scheme 页面是否为安全上下文（App 已不依赖它：加密与 SHA-256 走原生端，UUID 有回退）。
+
+### 68.14 Figma 偏差（交设计 agent；没有改动设计文件）
+
+**普通用户被引向外部浏览器，或本机 App 被画成手动配对：**
+
+1. **D01 `2540:3436`：** "Install and open the Host app … Then open AlphaAvatar and ask to connect"，以及第 3 步的 Request access 和比较码。应为：一个桌面应用，打开后自行连接；申请访问和比较码只用于其他设备。
+2. **D02 `2540:3469`：** "open the Host app. Start its management service, then request access"。问题同上。
+3. **O10 `4485:9720`：** "Host already installed · Open local setup and authorize this device"。桌面 App 不需要授权自己。
+4. **O12 `4485:9844`：** "Authorize this App on My Mac" 把本机 App 画成本机配对请求；后续的 **O14 `4485:9939`、O15 `4485:9986`、O34 `4526:11016`** 应只用于浏览器（开发者路径）。
+5. **O13 `4485:9895`：** "Verify it's you to add this browser"，把浏览器当作普通用户恢复访问的途径。
+6. **O60 `4616:29522`：** "open AlphaAvatar Host → Devices & access"，指向一个单独的 Host 应用；O30–O37、O60–O73 的面包屑 "AlphaAvatar Host / …" 同样如此。
+7. **O62 `4616:29708`、O64 `4616:29906`：** 恢复的选项是 "Allow a browser request"，文案为 "Open AlphaAvatar in a browser on this computer"。实现保留了这条路径（开发者用），并在 O62 说明桌面 App 没有需要恢复的访问。
+
+**缺少的设计：**
+
+- 桌面首次使用时自动连接本机 Host 的各个状态：连接中、服务已停止、启动失败、正在运行其他版本、本机出现另一台 Host（"Use the Host running now"）；
+- Hosts 列表中"这台电脑"的标识，以及"每台 Host 都保持连接"的说明；
+- 本机 Host 概览上的 Devices & access 入口。
+
+**仍然存在：** Large 尺寸的 O60–O73 中多余的 "Reject"／"Approve access" 文本图层（§68.7）。
+
+### 68.15 未验收与剩余条件（取代 §68.8）
+
+- **macOS CI 尚未运行：** 应用层（AppKit、WebKit、Security、Network、CryptoKit）的编译，App 窗口与两个窗口的隔离，打开后自行连接、退出与再次打开的冒烟，都要等推送后的 CI。应用层只在 Linux 上按 `#if canImport(AppKit)` 编为空壳，没有做类型检查。
+- **真实 Mac：** "从安装包打开桌面应用，不启动外部浏览器、不执行命令，完成首台连接和保存"这一验收没有执行。系统认证、钥匙串、Gatekeeper 也没有执行。
+- **签名与公证：** 没有 Developer ID、Team、正式 Bundle ID 和公证凭据，没有执行。CI 只产出 ad hoc 签名的开发构建，不算交付。
+- **升级：** 只在 CI 上验证同一构建再次打开；不同版本之间的应用升级尚未验证。
+- **"首台设备无需命令行"尚未交付。**
+- **阶段边界：** 手机邀请、扫码、设备管理属于阶段 2；保存方式迁移属于阶段 3；外网直连属于阶段 4；不做中继和隧道；不实现 Avatar 启停和实时媒体；不按 STT／LLM／TTS 分别选择执行来源（连接接口按 Host 区分，没有写死为唯一的 Host）。
+
+### 68.16 下一步
+
+停在阶段 1.2，等待 review、提交，以及推送后的 CI（Quality、Linux package、macOS package、Docs site）。macOS CI 结果出来后，再安排真实 Mac 验收。不进入阶段 2。
+
+### 68.17 `src/platform` 按功能分目录（你的要求，2026-12-07）
+
+`avatar-app/src/platform` 不再平铺。在已有的 `http/`、`storage/` 之外，新增四个按功能划分的子目录，各有 `index.ts` 作为对外入口：
+
+| 目录 | 内容（原文件） |
+| --- | --- |
+| `environment/` | `activity`（含 `.native`）、`clock`、`page`（含 `.native`）、`app-info` |
+| `crypto/` | `platform-crypto`（原 `crypto`，含 `.native`）、`web-crypto`、`random` |
+| `network/` | `device-network`（原 `network`，含 `.native`）、`network-state` |
+| `desktop/` | `app-window`（原 `desktop`）、`local-host`（含 `.native`）、`host-window`（含 `.native`） |
+
+- **引用规则：** 平台目录之外只经入口引用。平台目录内部直接引用具体文件，避免入口之间循环引用。测试需要的内部函数（`desktopOver`、`bridgeOver`）直接从文件引入。
+- **入口导出：** 只导出 Web 与 `.native` 两个变体都提供的内容。
+- **重复导出：** 原先 `device-network`、`platform-crypto` 里转出 `network-state`、`web-crypto` 的类型，现在由入口统一导出，原处的转出已删除。
+- **同步更新：** 页面测试、单元测试中的 mock 路径，两份 README 的目录说明，以及注释中的路径。§68 前文提到的 `platform/desktop.ts`、`platform/local-host.ts`、`platform/host-window.ts`，现在分别对应 `platform/desktop/app-window.ts`、`local-host.ts`、`host-window.ts`。
+- **行为不变，验证结果：**
+  - App：typecheck、lint、`build:web` 通过；测试 691 项通过；集成测试 44 项通过；
+  - 浏览器回归：23/23、14/14；
+  - 文档：检查 0 问题，文档站构建 74 项通过。
+
+### 68.18 App README 按类别分小节（你的要求，2026-12-07）
+
+**范围：** `avatar-app/README.md`、`README-zh.md`。两份都在每个二级标题下按类别加三级小节，共 30 个，结构一一对应；正文不改写。
+
+**挪动的段落：**
+
+- 集成测试与 iOS 构建：从"配对"移到"开发"；
+- 桌面应用：一段拆成三个小节；
+- 连接：先讲"一次检查"的步骤，再讲"探测路线"；
+- 中文版：把"撤回与恢复"移到"本机首台设备"之前，与英文顺序一致。
+
+**核对：** 逐词比较前后正文，除新标题外，只有分节所需的衔接措辞变化（"如下"→"各自检查它的 Host"、"下面的第 1、2 步"→"上面的"、"这个窗口"→"App 窗口"等）。

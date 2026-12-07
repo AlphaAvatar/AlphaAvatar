@@ -1,0 +1,168 @@
+name: macOS package
+
+# AlphaAvatar for macOS on Apple silicon: HostCore's tests, the application bundle
+# (packaging/macos/build.sh), and the bundle checked as a person would use it: installed into
+# Applications, opened (it starts the management service it owns, and the App in its window
+# connects this computer's Host by itself: no browser, no command, no pairing), quit (its
+# service stops), and opened again over the same data (the Host's identity and the App's record
+# of it kept). Signing and notarization run
+# only where the repository's secrets provide a Developer ID identity and notary credentials;
+# without them the build is signed ad hoc: a development build, never a delivery.
+on:
+  push:
+    branches: ["main", "dev/**"]
+    paths:
+      - ".github/workflows/macos-package.yml"
+      - "VERSION"
+      - "uv.lock"
+      - "pyproject.toml"
+      - "packaging/macos/**"
+      - "packaging/linux/catalog.py"
+      - "packaging/linux/base.txt"
+      - "avatar-core/**"
+      - "avatar-agents/**"
+      - "avatar-host/**"
+      - "avatar-app/src/**"
+      - "avatar-app/modules/alphaavatar-transport/ios/**"
+      - "avatar-app/assets/**"
+      - "avatar-app/app.config.ts"
+      - "avatar-app/package.json"
+      - "avatar-app/pnpm-lock.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-package-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+      ALPHAAVATAR_MODEL_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The machine
+        run: |
+          [[ "$(uname -m)" == arm64 ]]
+          sw_vers
+          swift --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The App's Web export
+        working-directory: avatar-app
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build:web
+      - name: uv
+        run: |
+          python3 -m pip install --user --break-system-packages uv==0.10.0
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
+      - name: HostCore's tests
+        run: swift test --package-path packaging/macos/AlphaAvatar
+      - name: Signing identity, where the repository provides one
+        id: identity
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          NAME: ${{ secrets.MACOS_DEVELOPER_ID_NAME }}
+        run: |
+          if [[ -z "$CERTIFICATE" || -z "$NAME" ]]; then
+            echo "No Developer ID secrets: an ad hoc signed development build" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+      - name: Build the application bundle
+        env:
+          IDENTITY: ${{ steps.identity.outputs.name }}
+          BUNDLE_ID: ${{ vars.MACOS_BUNDLE_ID }}
+        run: |
+          packaging/macos/build.sh --app avatar-app/dist --out dist/macos \
+            ${IDENTITY:+--identity "$IDENTITY"} ${BUNDLE_ID:+--bundle-id "$BUNDLE_ID"}
+      - name: Notarize, where the repository provides credentials
+        env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          IDENTITY: ${{ steps.identity.outputs.name }}
+        run: |
+          if [[ -z "$IDENTITY" || -z "$NOTARY_KEY" ]]; then
+            echo "Not notarized: no Developer ID or notary credentials" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$NOTARY_KEY" > "$NOTARY_KEY_PATH"
+          packaging/macos/notarize.sh dist/macos
+          rm "$NOTARY_KEY_PATH"
+      - name: Installed into Applications, it checks itself and its runtime runs the Host
+        run: |
+          cd dist/macos && shasum -a 256 -c SHA256SUMS && cd -
+          mkdir -p "$HOME/Applications"
+          ditto -x -k dist/macos/AlphaAvatar-*-macos-arm64.zip "$HOME/Applications"
+          app="$HOME/Applications/AlphaAvatar.app"
+          "$app/Contents/MacOS/AlphaAvatar" --self-check
+          ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
+            swift test --package-path packaging/macos/AlphaAvatar --filter RealHostTests
+      - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host
+        run: |
+          app="$HOME/Applications/AlphaAvatar.app"
+          py="$app/Contents/Resources/runtime/python/bin/python3"
+          records="$HOME/Library/Application Support/AlphaAvatar/records.json"
+          locate() { "$py" -I -m alphaavatar.host.main host locate; }
+          running() { locate | "$py" -I -c 'import json,sys; r=json.load(sys.stdin)["running"]; print(r["host_id"] if r else "")'; }
+          # The Host the App window saved, as its records hold it: this computer's, with no
+          # route and no credential (no browser, no command, no pairing made it).
+          saved() {
+            [[ -f "$records" ]] || return 0
+            "$py" -I - "$records" <<'PY'
+          import json, sys
+          hosts = json.loads(json.load(open(sys.argv[1])).get("alphaavatar.hosts", "{}")).get("hosts", [])
+          mine = [host for host in hosts if host.get("local")]
+          assert len(mine) <= 1, hosts
+          if mine:
+              assert mine[0]["routes"] == [] and mine[0]["credential"] is None, mine[0]
+              print(mine[0]["id"], mine[0]["identity"]["hostId"])
+          PY
+          }
+          [[ -z "$(running)" ]]
+          open "$app"
+          for _ in $(seq 1 150); do [[ -n "$(running)" ]] && break; sleep 0.2; done
+          first="$(running)"
+          [[ -n "$first" ]] || { echo "The application did not start the management service" >&2; exit 1; }
+          for _ in $(seq 1 150); do [[ -n "$(saved)" ]] && break; sleep 0.2; done
+          read -r entry hostId <<< "$(saved)"
+          [[ "$hostId" == "$first" ]] || { echo "The App did not connect this computer's Host by itself" >&2; exit 1; }
+          osascript -e 'quit app "AlphaAvatar"'
+          for _ in $(seq 1 150); do [[ -z "$(running)" ]] && break; sleep 0.2; done
+          [[ -z "$(running)" ]] || { echo "Quitting left its own service running" >&2; exit 1; }
+          open "$app"
+          for _ in $(seq 1 150); do [[ -n "$(running)" ]] && break; sleep 0.2; done
+          [[ "$(running)" == "$first" ]] || { echo "Another Host identity after opening again" >&2; exit 1; }
+          sleep 5
+          [[ "$(saved)" == "$entry $first" ]] || { echo "The App saved this computer's Host again, or another" >&2; exit 1; }
+          osascript -e 'quit app "AlphaAvatar"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphaavatar-macos-arm64-${{ github.sha }}
+          path: dist/macos/
+          if-no-files-found: error
+          retention-days: 30

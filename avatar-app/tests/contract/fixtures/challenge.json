@@ -3,7 +3,7 @@
   "path": "/api/host/challenge",
   "status": 200,
   "body": {
-    "challenge": "{\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"issued_at\":\"2026-12-06T19:04:42.997750+00:00\",\"nonce\":\"lslQMQjDL8kVkfxQRazlw4JhRcZJlKhXVFuiV_By5TY\",\"origin\":\"http://127.0.0.1:8091\",\"purpose\":\"alphaavatar.challenge\",\"tls_spki\":null,\"v\":1}",
+    "challenge": "{\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"issued_at\":\"2026-12-07T10:58:38.105509+00:00\",\"nonce\":\"V9GYya0woZJUbJ0nfPnAny1oDE1eOG2LXu47fXDhBK4\",\"origin\":\"http://127.0.0.1:8091\",\"purpose\":\"alphaavatar.challenge\",\"tls_spki\":null,\"v\":1}",
     "signature": "fixture-signature-not-a-real-one"
   }
 }

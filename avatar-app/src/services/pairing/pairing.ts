@@ -44,9 +44,8 @@
  * ends with it, and what an ended one still receives is dropped. Leaving the screen stops
  * nothing on the Host and keeps what a later run needs.
  */
-import type { AppActivity } from "../../platform/activity";
-import { systemClock, type Clock } from "../../platform/clock";
 import type { PlatformCrypto } from "../../platform/crypto";
+import { systemClock, type AppActivity, type Clock } from "../../platform/environment";
 import type { HttpTransport } from "../../platform/http";
 import { unchangingNetwork, type DeviceNetwork, type NetworkKind } from "../../platform/network";
 import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../platform/storage/types";
@@ -216,6 +215,9 @@ export type PairingStep =
       readonly interrupted: boolean;
       /** The Host's version found not this App's while waiting: nothing is sent until it is. */
       readonly compatibility: CompatibilityValue | null;
+      /** A local request's: whether the Host application's window is shown, as that
+       * application told the Host (null: none did). */
+      readonly hostWindow?: "shown" | "closed" | null;
     }
   | { readonly step: "stopped"; readonly request: PendingRequest }
   /** Ended as the Host has it; `of`, the request it was (its kind and ID), where known. */
@@ -993,6 +995,7 @@ export class PairingService {
     let deviceId: string | null = null;
     let comparisonCode: string | null = null;
     let differs: CompatibilityValue | null = null;
+    let hostWindow: "shown" | "closed" | null = null;
     let gone = false;
     let asked = false;
     let via: Via | null = null;
@@ -1010,6 +1013,9 @@ export class PairingService {
         state = polled.state;
         deviceId = polled.device_id;
         comparisonCode = polled.comparison_code;
+        // A local request: whether the Host's window is shown (its application says so); not
+        // read, it is not known, which changes nothing of the request.
+        if (request.kind === "local" && state === "pending") hostWindow = (await sending.localState({ signal }).catch(() => null))?.host_window ?? null;
         this.#after(via, null);
       }
     } catch (error) {
@@ -1064,7 +1070,7 @@ export class PairingService {
       this.#next();
       return;
     }
-    this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null });
+    this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null, hostWindow });
     this.#later(waiting, POLL_MS);
   }
 

@@ -10,7 +10,8 @@
  * left; the module reclaims its runtimes' owners when it is destroyed too.
  *
  * It also watches the device's network path (`NWPathMonitor`) for as long as it lives: its kind,
- * and each change of it, which route probing follows (src/platform/network.native.ts).
+ * and each change of it, which route probing follows
+ * (src/platform/network/device-network.native.ts).
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 

@@ -9,6 +9,7 @@
  * - `unknown`: online, of a kind not told (a browser; iOS when the path is of no kind it
  *   names): every route is tried, a local network's first, and never taken for "no LAN".
  */
+import type { NativeTransportModule } from "../../../modules/alphaavatar-transport";
 export type NetworkKind = "wifi" | "wired" | "cellular" | "none" | "unknown";
 
 export interface NetworkState {
@@ -56,4 +57,19 @@ export function watchedNetwork(kind: () => NetworkKind, watch: (changed: () => v
       };
     },
   };
+}
+
+const KINDS: readonly string[] = ["wifi", "wired", "cellular", "none", "unknown"];
+
+/** The path a native side watches (`NWPathMonitor`): iOS's module, or the desktop application's
+ * bridge to the same code. */
+export function modulePath(module: Pick<NativeTransportModule, "networkKind" | "addListener">): DeviceNetwork {
+  const kind = (): NetworkKind => {
+    const told = module.networkKind();
+    return KINDS.includes(told) ? (told as NetworkKind) : "unknown";
+  };
+  return watchedNetwork(kind, (changed) => {
+    const subscription = module.addListener("onNetworkChange", changed);
+    return () => subscription.remove();
+  });
 }

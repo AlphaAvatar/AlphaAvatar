@@ -8,7 +8,7 @@
  * not known is read again from the Host (`pairing.decision`), never decided again; and a page
  * left takes no result that arrives after it (`leave`).
  */
-import type { HostWindowBridge, HostWindowOutcome } from "../../platform/host-window";
+import type { HostWindowBridge, HostWindowOutcome } from "../../platform/desktop";
 import type { PairingRequest } from "../../protocol";
 
 /** Each step of the window, as its pages show it. */
@@ -70,7 +70,11 @@ export class HostWindow {
   /** The operation under way (a read, a decision), if any: none overlaps it, so an older answer
    * never arrives over a newer state. */
   #running: { readonly kind: "read" | "decide"; readonly done: Promise<void> } | null = null;
+  /** A decision met another one the native side holds: this page reads again to show it. */
+  #reread = false;
   readonly #listeners = new Set<() => void>();
+  /** Its page's subscription to the native side's changes, ended with the page. */
+  #unsubscribe: (() => void) | null = null;
 
   constructor(bridge: HostWindowBridge | null) {
     this.#bridge = bridge;
@@ -125,16 +129,50 @@ export class HostWindow {
   }
 
   async #load(): Promise<void> {
-    if (this.#bridge === null) return;
+    const bridge = this.#bridge;
+    if (bridge === null) return;
     const show = this.#on();
     show({ step: "reading" });
+    // A decision the native side holds comes first: begun on a page closed since, or before the
+    // application restarted. Its request is never offered for a decision again meanwhile.
+    let held;
+    try {
+      held = await bridge.held();
+    } catch {
+      show({ step: "unreadable" });
+      return;
+    }
+    if (held !== null && held.phase === "unknown") {
+      show({ step: "unknown", request: held.request, decision: held.decision, unread: false, pending: false });
+      return;
+    }
+    if (held !== null) {
+      const { request, decision } = held;
+      show({ step: "deciding", request, decision, stage: held.phase === "recording" ? "recording" : "authenticating" });
+      let decided: HostWindowOutcome;
+      try {
+        decided = await bridge.outcome();
+      } catch {
+        decided = { outcome: "unknown" };
+      }
+      this.#decided(show, request, decision, decided);
+      return;
+    }
     const found = await this.#pending();
     if (found === "unreadable") show({ step: "unreadable" });
     else show(found === null ? { step: "none" } : { step: "review", request: found, canceled: false, changed: false });
   }
 
-  /** Read the request waiting to be decided. */
+  /** Read what this window has to show: a decision the native side holds, else the request
+   * waiting to be decided. Read again when the native side says something changed while none
+   * waits. */
   load(): Promise<void> {
+    if (this.#bridge !== null && this.#unsubscribe === null) {
+      this.#unsubscribe = this.#bridge.subscribe(() => {
+        const { step } = this.#step;
+        if (step === "none" || step === "unreadable") void this.load();
+      });
+    }
     return this.#alone("read", () => this.#load());
   }
 
@@ -157,6 +195,11 @@ export class HostWindow {
         return;
       case "unknown":
         show({ step: "unknown", request, decision, unread: false, pending: false });
+        return;
+      case "busy":
+        // Another decision is held (another window began it): that one is shown instead.
+        show({ step: "reading" });
+        this.#reread = true;
         return;
     }
   }
@@ -188,13 +231,27 @@ export class HostWindow {
     this.#decided(show, request, decision, decided);
   }
 
+  /** After a decision that met another one held: read again, to show that one. */
+  async #then(done: Promise<void>): Promise<void> {
+    await done;
+    if (!this.#reread) return;
+    this.#reread = false;
+    await this.load();
+  }
+
   /** Approve the request reviewed, as shown: the native side authenticates and records it. */
   approve(): Promise<void> {
-    return this.#alone("decide", () => this.#decide("approve"));
+    return this.#then(this.#alone("decide", () => this.#decide("approve")));
   }
 
   reject(): Promise<void> {
-    return this.#alone("decide", () => this.#decide("reject"));
+    return this.#then(this.#alone("decide", () => this.#decide("reject")));
+  }
+
+  /** End the system's authentication prompt under way: nothing is decided. */
+  cancelAuthentication(): void {
+    const step = this.#step;
+    if (step.step === "deciding" && step.stage === "authenticating") void this.#bridge?.cancelAuthentication().catch(() => undefined);
   }
 
   async #check(): Promise<void> {
@@ -211,23 +268,24 @@ export class HostWindow {
       return;
     }
     const now = found.request;
+    const settled = () => void this.#bridge?.settled(request.id).catch(() => undefined);
     if (found.device !== null) {
-      show({ step: "approved", request: now ?? request, deviceId: found.device.id });
+      if (show({ step: "approved", request: now ?? request, deviceId: found.device.id })) settled();
     } else if (now === null) {
-      show({ step: "untold", request });
+      if (show({ step: "untold", request })) settled();
     } else if (now.state === "approved" || now.state === "completed") {
-      show({ step: "approved", request: now, deviceId: null }); // Approved; its access gone since
+      if (show({ step: "approved", request: now, deviceId: null })) settled(); // Approved; its access gone since
     } else if (now.state === "rejected") {
-      show({ step: "rejected", request: now });
+      if (show({ step: "rejected", request: now })) settled();
     } else if (now.state === "pending" && step.step === "unknown") {
       // A decision whose result is unknown may still be being recorded: still waiting, the
       // request is checked again, and nothing about it is decided again from here.
       show({ ...step, unread: false, pending: true });
     } else if (now.state === "pending") {
       // Refused, nothing was recorded: reviewed again, as the request is now.
-      show({ step: "review", request: now, canceled: false, changed: !same(request, now) });
+      if (show({ step: "review", request: now, canceled: false, changed: !same(request, now) })) settled();
     } else {
-      show({ step: "ended", request: now, state: now.state });
+      if (show({ step: "ended", request: now, state: now.state })) settled();
     }
   }
 
@@ -259,6 +317,9 @@ export class HostWindow {
   /** The page left: whatever is still under way for it shows nothing when it ends. */
   leave(): void {
     this.#page += 1;
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
+    this.#reread = false;
     this.#running = null; // The next page's operations do not wait for this one's
     this.#step = this.#bridge === null ? { step: "unavailable" } : { step: "reading" };
   }

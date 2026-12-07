@@ -5,9 +5,10 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 
-import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/host-window";
+import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostWindow } from "../../src/services/pairing/host-window";
+import { nativeRest } from "../support/host-bridge";
 
 const REQUEST: PairingRequest = {
   id: "Zm9yLXRoZS10ZXN0LTAwMQ",
@@ -52,6 +53,7 @@ function bridge(outcome: HostWindowOutcome | Error, views: PairingView[] = [view
       return outcome;
     }),
     close: jest.fn(),
+    ...nativeRest(),
   } satisfies HostWindowBridge;
 }
 
@@ -308,5 +310,92 @@ describe("the Host's local authorization window", () => {
     const unreadable = new HostWindow({ ...bridge({ outcome: "unknown" }), pairing: jest.fn(async () => { throw new Error("socket"); }) });
     await unreadable.load();
     expect(unreadable.snapshot()).toEqual({ step: "unreadable" });
+  });
+});
+
+describe("a decision the native side holds (the window closed, the application restarted)", () => {
+  it("one whose result is not known: a window opened again checks that request, never offers a decision; settled once read", async () => {
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]) };
+    given.held.mockResolvedValue({ decision: "approve", phase: "unknown", request: REQUEST });
+    const window = new HostWindow(given);
+    const steps: string[] = [];
+    window.subscribe(() => steps.push(window.snapshot().step));
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", decision: "approve", request: REQUEST });
+    // Never shown as under way (no system prompt said to wait for), nor waited for as one.
+    expect(steps).not.toContain("deciding");
+    expect(given.outcome).not.toHaveBeenCalled();
+    await window.approve(); // Nothing to approve from here
+    expect(given.approve).not.toHaveBeenCalled();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "approved", deviceId: "d1" });
+    expect(given.settled).toHaveBeenCalledWith(REQUEST.id);
+  });
+
+  it("still pending when checked: kept, not settled, nothing decided again", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [view(REQUEST)], [{ request: REQUEST, device: null }]);
+    given.held.mockResolvedValue({ decision: "reject", phase: "unknown", request: REQUEST });
+    const window = new HostWindow(given);
+    await window.load();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", pending: true });
+    expect(given.settled).not.toHaveBeenCalled();
+    expect(given.reject).not.toHaveBeenCalled();
+  });
+
+  it("one under way when a window opens again: its phase shown, then its outcome", async () => {
+    const outcome = held<HostWindowOutcome>();
+    const given = bridge({ outcome: "approved", deviceId: "d1" });
+    given.held.mockResolvedValue({ decision: "approve", phase: "recording", request: REQUEST });
+    given.outcome.mockImplementation(() => outcome.promise);
+    const window = new HostWindow(given);
+    const loading = window.load();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(window.snapshot()).toMatchObject({ step: "deciding", stage: "recording" });
+    await window.approve(); // None beside it
+    expect(given.approve).not.toHaveBeenCalled();
+    outcome.release({ outcome: "approved", deviceId: "d1" });
+    await loading;
+    expect(window.snapshot()).toMatchObject({ step: "approved", deviceId: "d1" });
+  });
+
+  it("a decision asked while the native side holds another (another window): that one is shown", async () => {
+    const given = bridge({ outcome: "busy" });
+    const window = new HostWindow(given);
+    await window.load();
+    given.held.mockResolvedValue({ decision: "approve", phase: "unknown", request: REQUEST });
+    await window.approve();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST });
+  });
+
+  it("authentication under way can be cancelled from the page; at any other step it is not asked", async () => {
+    const decision = held<HostWindowOutcome>();
+    const given = { ...bridge({ outcome: "approved", deviceId: "d1" }), approve: jest.fn((_id: string, _shown: unknown, _recording?: () => void) => decision.promise) };
+    const window = new HostWindow(given);
+    await window.load();
+    window.cancelAuthentication();
+    expect(given.cancelAuthentication).not.toHaveBeenCalled();
+    const approving = window.approve();
+    window.cancelAuthentication();
+    expect(given.cancelAuthentication).toHaveBeenCalledTimes(1);
+    decision.release({ outcome: "canceled" });
+    await approving;
+    expect(window.snapshot()).toMatchObject({ step: "review", canceled: true });
+  });
+
+  it("a request arriving while none waits is read at once; the page left, nothing more is heard", async () => {
+    const given = bridge({ outcome: "unknown" }, [view(), view(REQUEST)]);
+    const window = new HostWindow(given);
+    await window.load();
+    expect(window.snapshot()).toEqual({ step: "none" });
+    given.changed();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: REQUEST });
+    window.leave();
+    given.changed();
+    expect(given.pairing).toHaveBeenCalledTimes(2);
   });
 });

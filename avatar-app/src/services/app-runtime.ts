@@ -1,9 +1,8 @@
-import { appActivity } from "../platform/activity";
-import { platformCrypto } from "../platform/crypto";
+import { platformCrypto, randomId, randomKey, sha256Hex } from "../platform/crypto";
+import { platformLocalHost } from "../platform/desktop";
+import { appActivity, pageOrigin } from "../platform/environment";
 import { platformTransport } from "../platform/http";
 import { deviceNetwork } from "../platform/network";
-import { pageOrigin } from "../platform/page";
-import { randomId, randomKey, sha256Hex } from "../platform/random";
 import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
 import { AppRuntime, type AppPlatform } from "./runtime";
 
@@ -21,6 +20,7 @@ function platformResources(): AppPlatform {
     sha256: sha256Hex,
     crypto: platformCrypto(),
     pageOrigin: pageOrigin(),
+    localHost: platformLocalHost(),
   };
 }
 

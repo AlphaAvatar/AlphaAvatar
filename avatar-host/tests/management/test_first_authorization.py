@@ -120,7 +120,12 @@ async def test_a_first_device_asks_here_and_its_approval_closes_the_first_author
     assert not reloaded(paths).first_open
     assert pairing.poll(REQUEST, CREDENTIAL).device_id == device.id
     assert refusal(lambda: local(pairing, SECOND, OTHER)) == "bootstrap_closed"
-    assert pairing.local_state(VISITOR) == {"open": False, "waiting": False, "expires_at": None}
+    assert pairing.local_state(VISITOR) == {
+        "open": False,
+        "waiting": False,
+        "expires_at": None,
+        "host_window": None,
+    }
 
 
 async def test_closing_refuses_new_requests_only_a_request_made_is_still_repeated_and_found(
@@ -427,3 +432,47 @@ async def test_a_migration_that_cannot_write_refuses_to_start(paths, monkeypatch
     with pytest.raises(OSError):
         await devices.load()
     assert json.loads(store.read_text())["version"] == 2
+
+
+async def test_closing_a_reopened_window_refuses_new_requests_never_one_received(pairing, devices):
+    local(pairing)
+    await approve(pairing)  # Closed now: a device holds pair
+    await pairing.open_local(OWNER)
+    # Closed before any request: none comes in it; closing again answers the same.
+    assert await pairing.close_local(OWNER) is None
+    assert await pairing.close_local(OWNER) is None
+    assert refusal(lambda: local(pairing, SECOND, OTHER)) == "bootstrap_closed"
+    assert pairing.local_state(VISITOR)["open"] is False
+
+    # Reopened, a request received: closing leaves it, still to be decided.
+    window = await pairing.open_local(OWNER)
+    local(pairing, SECOND, OTHER)
+    assert await pairing.close_local(OWNER) is window
+    device = await approve(pairing, SECOND)
+    assert device.scopes == (Scope.MANAGE, Scope.PAIR)
+    # Decided, the window it was in closes.
+    assert await pairing.close_local(OWNER) is None
+
+    # Only the Host's own user closes one.
+    with pytest.raises(ManagementError) as refused:
+        await pairing.close_local(VISITOR)
+    assert refused.value.code == "unauthorized"
+
+
+async def test_the_first_authorization_s_window_is_not_closed_by_anyone(pairing):
+    window = await pairing.close_local(OWNER)
+    assert window is not None and window.reopened is False
+    assert local(pairing).state == PairingRequestState.PENDING
+
+
+async def test_a_first_device_waiting_is_told_whether_the_host_window_is_shown(pairing, paths):
+    assert pairing.local_state(VISITOR)["host_window"] is None  # No application said so yet
+    pairing.window_shown(OWNER, True)
+    assert pairing.local_state(VISITOR)["host_window"] == "shown"
+    pairing.window_shown(OWNER, False)
+    assert pairing.local_state(VISITOR)["host_window"] == "closed"
+    with pytest.raises(ManagementError) as refused:
+        pairing.window_shown(VISITOR, True)
+    assert refused.value.code == "unauthorized"
+    # A Host started again knows nothing of a window until its application says so.
+    assert Pairing(reloaded(paths)).local_state(VISITOR)["host_window"] is None

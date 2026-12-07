@@ -10,7 +10,7 @@
  */
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify as verifySignature, webcrypto, type KeyObject } from "node:crypto";
 
-import { webCrypto, type PlatformCrypto } from "../../src/platform/web-crypto";
+import { webCrypto, type PlatformCrypto } from "../../src/platform/crypto";
 import {
   TransportError,
   type HttpRequest,
@@ -160,6 +160,8 @@ export class FakeHost {
   /** Whether a first device may ask without a code (until one is granted `pair`; kept across a
    * restart, as the Host stores it with the devices). */
   firstOpen = true;
+  /** Whether the Host application's window is shown, as that application said (null: none). */
+  hostWindow: "shown" | "closed" | null = null;
   /** Wrong codes tried against its current code. */
   wrongCodes = 0;
   #comparisons = 0;
@@ -322,7 +324,7 @@ export class FakeHost {
   localState(now: number) {
     this.#lapse(now);
     const waiting = [...this.requests.values()].some((request) => request.kind === "local" && request.state === "pending");
-    return { open: this.firstOpen && !waiting, waiting, expires_at: null };
+    return { open: this.firstOpen && !waiting, waiting, expires_at: null, host_window: this.hostWindow };
   }
 
   /** A first device's request, without a code: the same again finds it, closed or not. */
@@ -512,6 +514,9 @@ export class FakeNetwork implements OwnedTransport {
   readonly silent = new Set<string>();
   /** The certificate each origin presents, where not its Host's own (a route through a proxy). */
   readonly certificates = new Map<string, FakeCertificate>();
+  /** Origins reached as the Host's own user (the desktop application's link to its socket):
+   * its reads answered with no credential asked. */
+  readonly owners = new Set<string>();
 
   constructor(private readonly clock: FakeClock) {}
 
@@ -624,6 +629,12 @@ export class FakeNetwork implements OwnedTransport {
       }
     }
 
+    if (this.owners.has(origin)) {
+      // The Host's own user, over its socket: no credential asked.
+      if (path === "/api/host/status") return ok(host.status(origin));
+      if (path === "/api/configs") return ok(host.configs);
+      return refused(404, "not_found");
+    }
     const hash = credential === null ? null : sha256Hex(credential);
     const device = hash === null ? undefined : host.devices.get(hash);
     if (device === undefined) return refused(401, "unauthorized");

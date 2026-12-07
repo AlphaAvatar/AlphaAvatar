@@ -72,9 +72,10 @@ export interface Link {
  * `plain_loopback` (HTTP on this machine only), `system_trusted` (a certificate the system or
  * browser trusts), `pinned` (a native transport matched a key the Host's signed
  * document lists), or `untrusted` (plain HTTP to another machine, or a certificate nothing
- * vouches for). Nothing secret is sent unless it is trusted.
+ * vouches for). Nothing secret is sent unless it is trusted. `this_computer`: the desktop
+ * application's link to this computer's Host (its local socket, this user's own; no network).
  */
-export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned" | "untrusted";
+export type TransportTrustState = "plain_loopback" | "system_trusted" | "pinned" | "untrusted" | "this_computer";
 
 /**
  * The TLS server that answered, apart from the Host application behind it: how it is trusted,
@@ -149,6 +150,9 @@ export interface AuthorizationValue {
     | "pairing"
     | "withheld"
     | "authorized"
+    /** This computer's Host, over the desktop application's link: the access of the Host's own
+     * user, with no credential and no pairing. */
+    | "owner"
     | "insufficient"
     | "rejected"
     | "storage_failed";

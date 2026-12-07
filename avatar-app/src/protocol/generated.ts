@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "6c27ef3fad95b512";
+export const PROTOCOL = "57b5cee206ab5953";
 export const SEMANTIC_REVISION = 2;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -112,6 +112,19 @@ export const chooseDefaultSchema = z.strictObject({
   bundle: z.string().min(1),
 });
 export type ChooseDefault = z.infer<typeof chooseDefaultSchema>;
+
+export const localWindowSchema = z.strictObject({
+  expires_at: z.string().nullable(),
+  generation: z.string(),
+  opened_at: z.string(),
+  reopened: z.boolean(),
+});
+export type LocalWindow = z.infer<typeof localWindowSchema>;
+
+export const closedLocalSchema = z.strictObject({
+  window: localWindowSchema.nullable(),
+});
+export type ClosedLocal = z.infer<typeof closedLocalSchema>;
 
 export const configFileSchema = z.strictObject({
   name: z.string(),
@@ -329,18 +342,11 @@ export type IssuedCode = z.infer<typeof issuedCodeSchema>;
 
 export const localStateSchema = z.strictObject({
   expires_at: z.string().nullable(),
+  host_window: z.enum(["shown", "closed"]).nullable(),
   open: z.boolean(),
   waiting: z.boolean(),
 });
 export type LocalState = z.infer<typeof localStateSchema>;
-
-export const localWindowSchema = z.strictObject({
-  expires_at: z.string().nullable(),
-  generation: z.string(),
-  opened_at: z.string(),
-  reopened: z.boolean(),
-});
-export type LocalWindow = z.infer<typeof localWindowSchema>;
 
 export const newCodeSchema = z.strictObject({
   url: z.string().min(1).nullable().optional(),
@@ -525,6 +531,11 @@ export const versionMismatchSchema = z.strictObject({
   host: versionsSchema,
 });
 export type VersionMismatch = z.infer<typeof versionMismatchSchema>;
+
+export const windowShownSchema = z.strictObject({
+  shown: z.boolean(),
+});
+export type WindowShown = z.infer<typeof windowShownSchema>;
 
 /** Each endpoint: its method, path and parameters, who may call it, its status and refusals. */
 export const ENDPOINTS = {
@@ -1517,6 +1528,54 @@ export const ENDPOINTS = {
     "idempotency": null,
     "cancellation": null
   },
+  "pairing.close_local": {
+    "method": "POST",
+    "path": "/api/pairing/local/close",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "owner"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "pairing.window_shown": {
+    "method": "PUT",
+    "path": "/api/pairing/local/window",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "owner"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "invalid_media_type",
+      "misdirected",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
   "devices.confirm_self": {
     "method": "POST",
     "path": "/api/devices/self/confirm",
@@ -1661,6 +1720,8 @@ export const ANSWERS = {
   "pairing.local_state": localStateSchema,
   "pairing.submit_local": pairingRequestSchema,
   "pairing.open_local": openedLocalSchema,
+  "pairing.close_local": closedLocalSchema,
+  "pairing.window_shown": localStateSchema,
   "devices.confirm_self": deviceAnswerSchema,
   "devices.revoke_self": deviceAnswerSchema,
   "devices.list": deviceListSchema,
@@ -1701,6 +1762,8 @@ export const BODIES = {
   "pairing.local_state": null,
   "pairing.submit_local": submitLocalSchema,
   "pairing.open_local": null,
+  "pairing.close_local": null,
+  "pairing.window_shown": windowShownSchema,
   "devices.confirm_self": null,
   "devices.revoke_self": null,
   "devices.list": null,

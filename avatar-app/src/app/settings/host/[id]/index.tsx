@@ -10,7 +10,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostOverview() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor, pairing } = useServices();
+  const { supervisor, pairing, localHost } = useServices();
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const now = useNow();
@@ -29,6 +29,7 @@ export default function HostOverview() {
         void pairing.resume(entryId);
         navigate.go(paths.pair());
       }}
+      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
     />
   );
 }

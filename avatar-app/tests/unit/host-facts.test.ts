@@ -233,7 +233,7 @@ describe("a Host's facts", () => {
     const other = savedHost({ id: "host-b", name: "Lab Mac" });
     const state = connected(other);
     expect(hostSummary(mine, state).title).toBe("Paired · manage");
-    expect(hostSummary(mine, state).lines).toEqual(["Checked when you open it: only the Host being managed is checked."]);
+    expect(hostSummary(mine, state).lines).toEqual(["Not checked yet."]);
     expect(hostSummary(other, state).title).toBe("Connected · Paired · manage");
   });
 

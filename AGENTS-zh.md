@@ -71,6 +71,7 @@ Python 工作区包含四个基础包和十二个插件包。
 | `examples/` | 完整配置示例及配套示例。 | [示例 README](examples/README.md)。 |
 | `tests/fixtures/` | 共享小样本及按需启用的大样本清单。 | `conftest.py` 和样本清单。 |
 | `packaging/linux/` | Linux 包构建、安装及能力 wheel。 | [Setup 指南](docs/cli/setup.md)、[升级指南](docs/cli/upgrade.md)、[清理指南](docs/cli/cleanup.md)。 |
+| `packaging/macos/` | macOS 桌面应用（Swift：`AlphaAvatar`，其中 `HostCore` 可在任何平台测试，传输与 iOS 共用）、应用包、签名与公证。 | [Host 指南](docs/cli/host-zh.md#macos-桌面应用)。 |
 | `scripts/` | 质量、文档、维护和发布工具。 | [任务导航](#21-常见改动路径)。 |
 | `docs/` | 指南、CLI 参考、路线图、部署、发布历史和 Agent 记录。 | [文档索引](#22-文档索引)。 |
 

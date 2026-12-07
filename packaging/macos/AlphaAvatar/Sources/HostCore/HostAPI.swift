@@ -1,0 +1,77 @@
+// The Host's management API as the Host application uses it, through the local socket: the
+// requests to decide, what became of one, the decisions, and the local window. Answers the page
+// reads are passed on as the Host gave them (the page checks them against the protocol).
+import Foundation
+
+/// A refusal the Host gave, by its status and code (`{"error": {"code"}}`): nothing was done.
+public struct HostRefusal: Error, Equatable {
+    public let status: Int
+    public let code: String
+}
+
+public typealias JSONObject = [String: Any]
+
+public struct HostAPI: Sendable {
+    let transport: HostTransport
+
+    public init(transport: HostTransport) {
+        self.transport = transport
+    }
+
+    /// The JSON the Host answered; a refusal thrown as `HostRefusal`, no answer as `TransportError`.
+    func call(_ method: String, _ path: String, _ body: JSONObject? = nil) async throws -> JSONObject {
+        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        let answer = try await transport.send(method, path, body: data)
+        let parsed = answer.body.isEmpty ? [:] : try JSONSerialization.jsonObject(with: answer.body)
+        guard let object = parsed as? JSONObject else { throw TransportError.malformed }
+        guard (200..<300).contains(answer.status) else {
+            let code = (object["error"] as? JSONObject)?["code"] as? String ?? "refused"
+            // A 5xx says nothing of what was done: not a refusal.
+            if answer.status >= 500 { throw TransportError.unreachable("the Host failed (\(answer.status))") }
+            throw HostRefusal(status: answer.status, code: code)
+        }
+        return object
+    }
+
+    public func pairing() async throws -> JSONObject { try await call("GET", "/api/pairing") }
+
+    /// The request as the Host's own user reads it now, raw and as facts; nil when it has none
+    /// under that ID.
+    public func request(_ id: String) async throws -> (raw: JSONObject, facts: RequestFacts)? {
+        let view = try await pairing()
+        let requests = view["requests"] as? [JSONObject] ?? []
+        guard let raw = requests.first(where: { $0["id"] as? String == id }), let facts = RequestFacts(raw) else {
+            return nil
+        }
+        return (raw, facts)
+    }
+
+    public func decision(_ id: String, credentialSha256: String) async throws -> JSONObject {
+        try await call("GET", "/api/pairing/requests/\(id)/decision?credential_sha256=\(credentialSha256)")
+    }
+
+    /// Approve naming it in full, as it was shown: the Host refuses (409 `pairing_mismatch`) a
+    /// request that is not that one.
+    public func approve(_ id: String, expected: ShownRequest) async throws -> JSONObject {
+        let named: JSONObject = [
+            "comparison_code": expected.comparisonCode,
+            "credential_sha256": expected.credentialSha256,
+            "scopes": expected.scopes,
+        ]
+        return try await call("POST", "/api/pairing/requests/\(id)/approve", named)
+    }
+
+    public func reject(_ id: String) async throws -> JSONObject {
+        try await call("POST", "/api/pairing/requests/\(id)/reject", [:])
+    }
+
+    public func openLocal() async throws -> JSONObject { try await call("POST", "/api/pairing/local/open", [:]) }
+
+    public func closeLocal() async throws -> JSONObject { try await call("POST", "/api/pairing/local/close", [:]) }
+
+    public func windowShown(_ shown: Bool) async throws {
+        _ = try await call("PUT", "/api/pairing/local/window", ["shown": shown])
+    }
+
+    public func status() async throws -> JSONObject { try await call("GET", "/api/host/status") }
+}

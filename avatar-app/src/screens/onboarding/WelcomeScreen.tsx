@@ -1,13 +1,26 @@
 /**
  * First use (Figma D00 on a device, D01 in a browser): how to connect this App to a Host, and
- * where installing one is explained. Nothing here acts on a Host. The App has no camera scanner:
- * the system camera opens an invitation's code, which opens the App's pairing page; an invitation
- * can be pasted, or an address and code entered by hand.
+ * where installing one is explained. In the desktop application, this computer's Host instead:
+ * found and connected by the application itself, with no address, code or approval; this page
+ * only says how far that went, and what the user can do where it stopped (start the management
+ * service, use the Host running now). Nothing here acts on a Host otherwise. The App has no
+ * camera scanner: the system camera opens an invitation's code, which opens the App's pairing
+ * page; an invitation can be pasted, or an address and code entered by hand.
  */
-import { Body, FactCard, Grid, GridCell, Note, PageHeading, Panel } from "../../components/content/blocks";
-import { Button } from "../../components/controls/inputs";
+import { Body, FactCard, Grid, GridCell, Note, PageHeading, Panel, type FactModel } from "../../components/content/blocks";
+import { Button, type ButtonProps } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
+import type { LocalHostStep } from "../../services/hosts/local-host";
 import { OnboardingShell } from "./OnboardingShell";
+
+/** This computer's Host, in the desktop application. */
+export interface ThisComputer {
+  readonly step: Exclude<LocalHostStep, { step: "unsupported" }>;
+  readonly onStart: () => void;
+  readonly onRetry: () => void;
+  readonly onUseRunning: () => void;
+  readonly onContinue: () => void;
+}
 
 export interface WelcomeScreenProps {
   readonly web: boolean;
@@ -15,14 +28,105 @@ export interface WelcomeScreenProps {
   /** This page is served by a Host on this same computer: ask it as this computer's first
    * device, without a code (Figma O10 "Host already installed" → O12). */
   readonly onAuthorizeHere?: () => void;
+  readonly thisComputer?: ThisComputer;
 }
 
-export function WelcomeScreen({ web, hasHosts, onAuthorizeHere }: WelcomeScreenProps) {
+interface ComputerPage {
+  readonly title: string;
+  readonly lead: string;
+  readonly fact: FactModel;
+  readonly status?: string;
+  readonly actions: readonly ButtonProps[];
+}
+
+function computerPage({ step, onStart, onRetry, onUseRunning, onContinue }: ThisComputer): ComputerPage {
+  const caption = "This computer";
+  switch (step.step) {
+    case "finding":
+      return {
+        title: "Connecting to this computer",
+        lead: "AlphaAvatar is finding the Host on this computer. No address, code or approval is needed.",
+        fact: { caption, title: "Connecting…", tone: "waiting" },
+        status: "Connecting…",
+        actions: [],
+      };
+    case "saved":
+      return {
+        title: "Connected to this computer",
+        lead: "AlphaAvatar manages the Host on this computer directly.",
+        fact: { caption, title: "Connected", tone: "healthy", lines: ["No pairing needed: you are this computer's user."] },
+        actions: [{ label: "Continue", onPress: onContinue, primary: true }],
+      };
+    case "changed":
+      return {
+        title: "Another Host runs on this computer",
+        lead: "It is not the Host AlphaAvatar saved for this computer, so nothing was read from it.",
+        fact: { caption, title: "Not connected", tone: "failed", lines: ["Use it instead: the Host saved before is removed from this app. Nothing changes on either Host."] },
+        actions: [{ label: "Use the Host running now", onPress: onUseRunning, primary: true }],
+      };
+    case "unreadable":
+      return {
+        title: "Couldn't connect to this computer's Host",
+        lead: "Nothing was changed on this computer.",
+        fact: { caption, title: "Not connected", tone: "failed", lines: [step.problem] },
+        actions: [{ label: "Try again", onPress: onRetry, primary: true }],
+      };
+    case "service":
+      switch (step.service.state) {
+        case "stopped":
+          return {
+            title: "Start the management service",
+            lead: "The Host on this computer is installed, but its management service is not running.",
+            fact: { caption, title: "Management service stopped", tone: "inactive" },
+            actions: [{ label: "Start management service", onPress: onStart, primary: true }],
+          };
+        case "failed":
+          return {
+            title: "The management service didn't start",
+            lead: "AlphaAvatar could not connect to the Host on this computer.",
+            fact: { caption, title: "Not running", tone: "failed", lines: [step.service.problem ?? "It stopped, or could not start."] },
+            actions: [{ label: "Try again", onPress: onStart, primary: true }],
+          };
+        case "other_version":
+          return {
+            title: "Another version of the Host is running",
+            lead: "A Host of another release runs for this computer's user, so AlphaAvatar did not connect to it.",
+            fact: { caption, title: "Not connected", tone: "failed", lines: ["Quit the other version, then try again."] },
+            actions: [{ label: "Try again", onPress: onRetry, primary: true }],
+          };
+        case "starting":
+        case "stopping":
+          return {
+            title: step.service.state === "starting" ? "Starting the management service" : "The management service is stopping",
+            lead: "This takes a moment.",
+            fact: { caption, title: step.service.state === "starting" ? "Starting…" : "Stopping…", tone: "waiting" },
+            status: "Working…",
+            actions: [],
+          };
+        case "running":
+          return { title: "Connecting to this computer", lead: "", fact: { caption, title: "Connecting…", tone: "waiting" }, actions: [] };
+      }
+  }
+}
+
+export function WelcomeScreen({ web, hasHosts, onAuthorizeHere, thisComputer }: WelcomeScreenProps) {
   const navigate = useNavigate();
   const close = () => navigate.close("onboarding", paths.interaction);
   const manual = () => navigate.replace(paths.pair({}));
   const invitation = () => navigate.replace(paths.pair());
   const install = () => navigate.replace(paths.install);
+
+  if (thisComputer !== undefined) {
+    const page = computerPage(thisComputer);
+    return (
+      <OnboardingShell step={0} onClose={close} footer={{ status: page.status, actions: [{ label: "Connect another Host", onPress: invitation }, ...page.actions] }}>
+        <PageHeading eyebrow="Welcome to AlphaAvatar" title={page.title} lead={page.lead} />
+        <Panel side={<Note title="Not the Avatar">The management service lets AlphaAvatar find and manage the Host on this computer. Starting it does not start the Avatar.</Note>}>
+          <FactCard fact={page.fact} />
+        </Panel>
+      </OnboardingShell>
+    );
+  }
 
   if (web) {
     return (

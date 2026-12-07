@@ -310,4 +310,6 @@ ENV_FILE=.env.dev alphaavatar dev
 
 <h3>💻 笔记本电脑</h3>
 
+适用于 Apple 芯片的 AlphaAvatar 正在开发中：桌面应用会自行连接这台 Mac 上的 Host，不需要终端、浏览器或配对。由 CI 构建（`packaging/macos`）；签名并公证的下载会随正式发布提供。手机和平板使用各自的 App（iOS：之后经 TestFlight）；Web 版本用于 Linux 开发者和 Demo。
+
 <h3>📱 移动设备</h3>

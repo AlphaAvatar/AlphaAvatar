@@ -8,11 +8,12 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import HostWindowPage from "../../src/app/host-window";
-import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/host-window";
+import HostWindowPage from "../../src/app/host-window/request";
+import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostWindowScreen } from "../../src/screens/onboarding/pairing/host-window/HostWindowScreen";
 import { HostWindow } from "../../src/services/pairing/host-window";
+import { nativeRest } from "../support/host-bridge";
 
 const mockReplace = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
@@ -53,6 +54,7 @@ function bridge(outcomes: (HostWindowOutcome | Error)[], decisions: PairingDecis
     approve: jest.fn((_id: string, _shown: unknown, _recording?: () => void) => answer()),
     reject: jest.fn((_id: string) => answer()),
     close: jest.fn(),
+    ...nativeRest(),
   } satisfies HostWindowBridge;
 }
 
@@ -81,7 +83,7 @@ async function press(label: string) {
 describe("the Host window pages", () => {
   it("outside the Host's application (no bridge): says where it works; nothing to approve, reject or authenticate", async () => {
     await render(<HostWindowPage />);
-    expect(await screen.findByText("Open AlphaAvatar Host on this computer")).toBeTruthy();
+    expect(await screen.findByText("Open AlphaAvatar on this computer")).toBeTruthy();
     for (const label of ["Approve access", "Reject", "Try system authentication", "Continue checking"]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
     }

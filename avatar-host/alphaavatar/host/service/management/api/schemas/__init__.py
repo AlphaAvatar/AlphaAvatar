@@ -58,6 +58,7 @@ from .operations import (
 from .pairing import (
     Approved,
     ApprovePairing,
+    ClosedLocal,
     DecisionQuery,
     IssuedCode,
     LocalState,
@@ -72,11 +73,14 @@ from .pairing import (
     Rejected,
     SubmitLocal,
     SubmitPairing,
+    WindowShown,
 )
 
 __all__ = [
     "ApprovePairing",
+    "ClosedLocal",
     "DecisionQuery",
+    "WindowShown",
     "PairingDecision",
     "LocalState",
     "LocalWindow",

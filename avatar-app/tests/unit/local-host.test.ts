@@ -1,0 +1,247 @@
+/**
+ * This computer's Host in the desktop application (log §68.10), on a clock and a network the
+ * tests control: found over the application's link and saved with no address, pairing or prompt;
+ * found again after the service restarts and when the App opens again; connected beside a
+ * remote Host, neither replacing the other; never taking another Host found on this computer for
+ * the one saved; never changing the Host the user chose. Every Host, credential and key here is
+ * synthetic.
+ */
+import { beforeEach, describe, expect, it } from "@jest/globals";
+
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { ConnectionPool } from "../../src/services/connection/connection-pool";
+import { HostRegistry, HostRegistryError, type HostEntry } from "../../src/services/hosts/host-registry";
+import { LocalHostService } from "../../src/services/hosts/local-host";
+import { FakeClock, settle } from "../support/clock";
+import { FakeActivity, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, testCrypto } from "../support/fake-hosts";
+import { FakeLocalLink, SOCKET } from "../support/local-host";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+
+const AWAY = "http://127.0.0.1:8092";
+
+let clock: FakeClock;
+let network: FakeNetwork;
+let records: MemoryRecords;
+let secrets: MemorySecrets;
+let registry: HostRegistry;
+let link: FakeLocalLink;
+let here: FakeHost;
+let lock = 0;
+let ids = 0;
+
+async function openRegistry(): Promise<HostRegistry> {
+  lock += 1;
+  const opened = new HostRegistry({ records, secrets, newId: () => `id-${(ids += 1)}`, now: () => new Date(clock.now()), lock: runtimeLock(`local-${lock}`) });
+  await opened.load();
+  return opened;
+}
+
+/** The App as it opens: its saved Hosts, every connection, and this computer's Host found. */
+function open(on: HostRegistry = registry): { pool: ConnectionPool; local: LocalHostService } {
+  const pool = new ConnectionPool({ registry: on, transport: network, crypto: testCrypto, newKey: counterKey(), clock, activity: new FakeActivity(), random: () => 1, localHost: link.transport });
+  const local = new LocalHostService({ registry: on, link, crypto: testCrypto, clock });
+  pool.start();
+  local.start();
+  return { pool, local };
+}
+
+async function run(ms = 0): Promise<void> {
+  await clock.advance(ms);
+  await settle();
+}
+
+const localEntry = (on: HostRegistry = registry): HostEntry | undefined => on.snapshot().hosts.find((host) => host.local);
+
+beforeEach(async () => {
+  clock = new FakeClock();
+  network = new FakeNetwork(clock);
+  records = new MemoryRecords();
+  secrets = new MemorySecrets();
+  registry = await openRegistry();
+  link = new FakeLocalLink(network);
+  here = new FakeHost(new FakeIdentity());
+  network.hosts.set(SOCKET, here);
+});
+
+describe("this computer's Host, found by the desktop application", () => {
+  it("is saved and chosen with nothing asked of the user, and connected with no credential sent", async () => {
+    const { pool, local } = open();
+    await run();
+    const entry = localEntry()!;
+    expect(local.snapshot()).toEqual({ step: "saved", entryId: entry.id });
+    expect(entry).toMatchObject({ local: true, name: "Test Mac", address: null, routes: [], identity: { state: "confirmed", hostId: here.identity.hostId } });
+    expect(entry.credential.state).toBe("none");
+    expect(registry.snapshot().selectedId).toBe(entry.id);
+
+    const view = pool.chosen.snapshot();
+    expect(view.link.state).toBe("reachable");
+    expect(view.transport).toMatchObject({ value: { state: "this_computer" } });
+    expect(view.identity).toMatchObject({ value: { state: "verified" } });
+    expect(view.authorization).toMatchObject({ value: { state: "owner" } });
+    expect(view.host).toMatchObject({ value: { hostId: here.identity.hostId } });
+    expect(network.authenticated()).toEqual([]); // No credential, anywhere
+    expect(link.sent()).not.toContain("POST /api/host/challenge"); // No challenge: nothing secret goes
+    expect(link.sent().every((sent) => !sent.includes("/pairing"))).toBe(true);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("opened again: the same Host, connected again, nothing saved twice", async () => {
+    const first = open();
+    await run();
+    const saved = localEntry()!;
+    first.local.stop();
+    await first.pool.stop();
+    const writes = records.writes;
+
+    const reopened = await openRegistry();
+    const again = open(reopened);
+    await run();
+    expect(reopened.snapshot().hosts.filter((host) => host.local)).toHaveLength(1);
+    expect(localEntry(reopened)!.id).toBe(saved.id);
+    expect(records.writes).toBe(writes); // Nothing changed: nothing written
+    expect(again.pool.chosen.snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    again.local.stop();
+    await again.pool.stop();
+  });
+
+  it("the service stopped, started again and restarted: shown, then found again by itself", async () => {
+    link.state = { state: "stopped", owned: false, problem: null };
+    const { pool, local } = open();
+    await run();
+    expect(local.snapshot()).toEqual({ step: "service", service: link.state });
+    expect(localEntry()).toBeUndefined();
+
+    await local.startService();
+    await run();
+    expect(link.starts).toBe(1);
+    expect(local.snapshot().step).toBe("saved");
+
+    // Restarted (an upgrade, say): the same identity, found again; the connection follows.
+    here.startedAt = "2026-12-07T09:00:00Z";
+    link.change({ state: "running", owned: true, problem: null });
+    await run(31_000);
+    expect(local.snapshot().step).toBe("saved");
+    expect(registry.snapshot().hosts.filter((host) => host.local)).toHaveLength(1);
+    expect(pool.chosen.snapshot().restarts.count).toBeGreaterThan(0);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("another Host on this computer than the one saved is not taken for it, nor connected to", async () => {
+    const first = open();
+    await run();
+    const saved = localEntry()!;
+    first.local.stop();
+    await first.pool.stop();
+
+    const other = new FakeHost(new FakeIdentity()); // A home made afresh, say
+    network.hosts.set(SOCKET, other);
+    const reads = () => network.at(SOCKET).filter((request) => request.path === "/api/host/status").length;
+    const before = reads();
+    const again = open();
+    await run(31_000);
+    expect(again.local.snapshot()).toEqual({ step: "changed", hostId: saved.identity.hostId });
+    expect(localEntry()!.identity.identityKey).toBe(saved.identity.identityKey); // Kept as it was
+    expect(again.pool.chosen.snapshot().identity).toMatchObject({ value: { state: "changed" } });
+    expect(reads()).toBe(before); // Nothing read from it
+    again.local.stop();
+    await again.pool.stop();
+  });
+
+  it("another Host found here, used only once the user chooses it: the one saved before forgotten here, the new one connected", async () => {
+    const first = open();
+    await run();
+    const saved = localEntry()!;
+    first.local.stop();
+    await first.pool.stop();
+    const other = new FakeHost(new FakeIdentity());
+    network.hosts.set(SOCKET, other);
+
+    const again = open();
+    await run();
+    expect(again.local.snapshot().step).toBe("changed");
+    await again.local.useRunning();
+    await run(31_000);
+    const now = localEntry()!;
+    expect(now.id).not.toBe(saved.id);
+    expect(now.identity.identityKey).toBe(other.identity.identityKey);
+    expect(registry.snapshot().hosts).toHaveLength(1);
+    expect(again.local.snapshot()).toEqual({ step: "saved", entryId: now.id });
+    expect(again.pool.of(now.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    again.local.stop();
+    await again.pool.stop();
+  });
+
+  it("not changed, nothing is forgotten by using the Host running now", async () => {
+    const { pool, local } = open();
+    await run();
+    const saved = localEntry()!;
+    await local.useRunning();
+    expect(localEntry()!.id).toBe(saved.id);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("beside a remote Host the user chose: both connected, the choice kept, one gone leaving the other", async () => {
+    const away = new FakeHost(new FakeIdentity());
+    network.hosts.set(AWAY, away);
+    const remote = await savePaired(registry, away, AWAY, "synthetic-credential-for-the-remote-host-012");
+    await registry.select(remote.id);
+
+    const { pool, local } = open();
+    await run();
+    const mine = localEntry()!;
+    expect(registry.snapshot().selectedId).toBe(remote.id); // Found, never chosen over the user's
+    expect(pool.of(mine.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+
+    network.silent.add(SOCKET); // This computer's Host gone
+    await run(120_000);
+    expect(pool.of(mine.id).snapshot().link.state).toBe("unreachable");
+    expect(pool.of(remote.id).snapshot().link.state).toBe("reachable");
+    network.silent.delete(SOCKET);
+    network.silent.add(AWAY); // And the other way round
+    await run(120_000);
+    expect(pool.of(mine.id).snapshot().link.state).toBe("reachable");
+    expect(pool.of(remote.id).snapshot().link.state).toBe("unreachable");
+    expect(network.authenticated(SOCKET)).toEqual([]);
+    local.stop();
+    await pool.stop();
+  });
+});
+
+describe("the registry's record of this computer's Host", () => {
+  const identity = (host: FakeHost, sequence = host.sequence) => ({ ...host.identity, sequence });
+
+  it("saved once; a newer document raises its sequence; another identity is refused", async () => {
+    const entry = await registry.saveLocal({ name: "Test Mac", identity: identity(here) });
+    const writes = records.writes;
+    expect((await registry.saveLocal({ name: "Renamed", identity: identity(here) })).id).toBe(entry.id);
+    expect(records.writes).toBe(writes);
+    const raised = await registry.saveLocal({ name: "Test Mac", identity: identity(here, here.sequence + 3) });
+    expect(raised.identity.sequence).toBe(here.sequence + 3);
+    await expect(registry.saveLocal({ name: "Test Mac", identity: identity(here, here.sequence) })).rejects.toMatchObject({ kind: "replayed" });
+    const other = new FakeHost(new FakeIdentity());
+    await expect(registry.saveLocal({ name: "Test Mac", identity: identity(other) })).rejects.toBeInstanceOf(HostRegistryError);
+    expect(registry.snapshot().hosts).toHaveLength(1);
+  });
+
+  it("a Host paired before is this computer's once found here: one record, its credential kept", async () => {
+    network.hosts.set(AWAY, here);
+    const paired = await savePaired(registry, here, AWAY, "synthetic-credential-for-this-host-0123456");
+    const entry = await registry.saveLocal({ name: "Test Mac", identity: identity(here) });
+    expect(entry.id).toBe(paired.id);
+    expect(entry.local).toBe(true);
+    expect(entry.credential.state).toBe("held");
+    expect(registry.snapshot().hosts).toHaveLength(1);
+  });
+
+  it("no route and no pairing go on it", async () => {
+    await registry.saveLocal({ name: "Test Mac", identity: identity(here) });
+    network.hosts.set(AWAY, here);
+    await expect(savePaired(registry, here, AWAY, "synthetic-credential-for-this-host-0123456")).rejects.toMatchObject({ kind: "exists" });
+    expect(localEntry()!.routes).toEqual([]);
+    expect(localEntry()!.credential.state).toBe("none");
+  });
+});

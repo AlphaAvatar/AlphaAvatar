@@ -119,6 +119,10 @@ class Pairing:
         # nor is invalidated (by wrong codes) while its device is stored.
         self._approving: str | None = None
 
+        # Whether the Host application's local window is shown, as that application says
+        # (None: none has said, as with no application or after a restart).
+        self._window_shown: bool | None = None
+
     @staticmethod
     def _matches(
         request: PairingRequest, comparison_code: str, credential_sha256: str, scopes: Iterable[str]
@@ -280,18 +284,44 @@ class Pairing:
             self._local = LocalWindow(secrets.token_hex(8), now, now + LOCAL_SECONDS, reopened=True)
             return self._local
 
-    def local_state(self, principal: Principal) -> dict[str, Any]:
-        """What a visitor of the local entry may know: whether a first device may ask now, and
-        whether one request waits already."""
-        permit(principal, Action.PAIRING_LOCAL_STATE)
+    async def close_local(self, principal: Principal) -> LocalWindow | None:
+        """The Host's own user closes a window they reopened before its time: no request may
+        come in it any more. One already received still waits for a decision, so a window whose
+        request waits stays as it is; the first authorization's is not closed by anyone. Closing
+        again, or with none open, answers the window as it is (none, mostly)."""
+        permit(principal, Action.PAIRING_LOCAL_OPEN)
+        async with self._deciding:
+            window = self._window()
+            if window is not None and window.reopened and self._waiting(window) is None:
+                self._local = None
+            return self._local
+
+    def _local_state(self) -> dict[str, Any]:
         window = self._window()
         waiting = window is not None and self._waiting(window) is not None
         spent = window is not None and window.reopened and bool(window.requests)
+        shown = self._window_shown
         return {
             "open": window is not None and not waiting and not spent,
             "waiting": waiting,
             "expires_at": None if window is None else window.to_dict()["expires_at"],
+            "host_window": None if shown is None else ("shown" if shown else "closed"),
         }
+
+    def window_shown(self, principal: Principal, shown: bool) -> dict[str, Any]:
+        """The Host application says whether its local window is shown: what a first device
+        waiting on this computer is told (it cannot see that window). Answers the local state
+        as that device reads it."""
+        permit(principal, Action.PAIRING_LOCAL_OPEN)
+        self._window_shown = shown
+        return self._local_state()
+
+    def local_state(self, principal: Principal) -> dict[str, Any]:
+        """What a visitor of the local entry may know: whether a first device may ask now,
+        whether one request waits already, and whether the Host application's window is shown
+        (null: no application said so since the Host started)."""
+        permit(principal, Action.PAIRING_LOCAL_STATE)
+        return self._local_state()
 
     def view(self, principal: Principal) -> dict[str, Any]:
         """The current code's generation, if any, and the requests made with it; the first

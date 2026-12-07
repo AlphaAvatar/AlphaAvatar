@@ -1,5 +1,5 @@
 import { nativeTransportModule } from "../../../modules/alphaavatar-transport";
-import { randomId } from "../random";
+import { randomId } from "../crypto/random";
 import { nativeTransport } from "./native-transport";
 import type { OwnedTransport } from "./types";
 

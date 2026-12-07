@@ -5,10 +5,9 @@
  */
 import { CryptoDigestAlgorithm, digest } from "expo-crypto";
 
-import { nativeTransportModule } from "../../modules/alphaavatar-transport";
+import { nativeTransportModule } from "../../../modules/alphaavatar-transport";
 import type { PlatformCrypto } from "./web-crypto";
 
-export type { PlatformCrypto } from "./web-crypto";
 
 function b64url(bytes: Uint8Array): string {
   let text = "";

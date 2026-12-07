@@ -348,15 +348,17 @@ async def test_a_host_without_an_export_says_so_on_its_local_entry(
     [
         ("tree/python", True),  # The build's tree, as its smoke check runs it
         ("prefix/versions/0.7.0-0123456789ab/python", True),  # Installed (a setup env's base too)
+        ("AlphaAvatar.app/Contents/Resources/runtime/python", True),  # The macOS application
         ("uv/cpython-3.13.12-linux-x86_64-gnu", False),  # A source checkout's Python
     ],
-    ids=["build-tree", "installed", "source-checkout"],
+    ids=["build-tree", "installed", "macos-app", "source-checkout"],
 )
 def test_the_package_s_export_is_found_beside_its_own_python_however_it_lies(
     tmp_path, monkeypatch, python, found
 ):
     import sys
 
+    from alphaavatar.host.service.management import service
     from alphaavatar.host.service.management.access import web_app
 
     base = tmp_path / python
@@ -364,11 +366,38 @@ def test_the_package_s_export_is_found_beside_its_own_python_however_it_lies(
     if found:
         share = base.parent / "share" / "alphaavatar"
         (share / "app").mkdir(parents=True)
-        (share / "manifest.json").write_text("{}")
+        (share / "manifest.json").write_text('{"id": "0.7.0-0123456789ab", "release": null}')
         (share / "app" / "index.html").write_text("<!doctype html>")
     monkeypatch.setattr(sys, "base_prefix", str(base))
     assert web_app.bundled() == ((base.parent / "share/alphaavatar/app") if found else None)
+    # The build the Host says it runs, from the same manifest.
+    built = {"id": "0.7.0-0123456789ab", "release": None} if found else None
+    assert service._build() == built
 
     if found:  # The package's, without its export: none, never another directory
         (base.parent / "share/alphaavatar/app/index.html").unlink()
         assert web_app.bundled() is None
+
+
+async def test_the_host_application_reports_its_window_and_closes_a_reopened_one_owner_only(
+    paths, owned_addresses, socket_root
+):
+    async with serving(host(paths), owned_addresses) as service:
+        # Its window, as the Host application says: what a first device waiting is told.
+        status, state = await owner(service, "PUT", "/api/pairing/local/window", {"shown": False})
+        assert status == 200 and state["host_window"] == "closed"
+        status, _, text = await send(service.local + "/api/pairing/local")
+        assert status == 200 and '"host_window":"closed"' in text.replace(" ", "")
+        # The first authorization's window: closing leaves it.
+        status, closed = await owner(service, "POST", "/api/pairing/local/close")
+        assert status == 200 and closed["window"]["reopened"] is False
+
+        # Neither from the local entry: anyone on this computer reaches it.
+        for method, path, body in (
+            ("PUT", "/api/pairing/local/window", {"shown": True}),
+            ("POST", "/api/pairing/local/close", {}),
+        ):
+            status, _, _ = await send(
+                service.local + path, method, json=body, headers=page_headers(service)
+            )
+            assert status == 401

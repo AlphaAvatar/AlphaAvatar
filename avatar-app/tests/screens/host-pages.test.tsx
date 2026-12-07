@@ -234,16 +234,21 @@ describe("the saved Hosts", () => {
     const a = savedHost();
     const b = savedHost({ id: "host-b", name: "Lab Mac", address: "https://lab.local:8091" });
     const list: RegistrySnapshot = { state: "ready", failure: null, hosts: [a, b], selectedId: "host-b" };
-    await render(<HostsScreen list={list} connection={connected(b)} />);
-    expect(screen.getByText("Connected · Paired · manage")).toBeTruthy();
+    const here = savedHost({ id: "host-c", name: "This Mac", address: null, routes: [], local: true, credential: { state: "none", stage: null, requestId: null, deviceId: null, scopes: [], generation: null, persistence: null } });
+    const listed: RegistrySnapshot = { ...list, hosts: [a, b, here] };
+    // Each Host its own connection: every saved Host is connected at once.
+    await render(<HostsScreen list={listed} connections={{ "host-a": connected(a), "host-b": connected(b), "host-c": connectionState({ ...EMPTY_VIEW, supervision: "idle" }) }} />);
+    expect(screen.getAllByText("Connected · Paired · manage")).toHaveLength(2);
     expect(screen.getByText(/My Mac · https:\/\/my-mac.local:8091$/)).toBeTruthy();
     expect(screen.getByText("Lab Mac · https://lab.local:8091 · Managed in Settings")).toBeTruthy();
+    expect(screen.getByText("This Mac · On this computer")).toBeTruthy(); // No address shown
+    expect(screen.getByText("Your Host on this computer")).toBeTruthy(); // Not "Not paired"
     await fireEvent.press(screen.getByLabelText("My Mac, manage"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/settings/host/host-a");
   });
 
   it("say when they cannot be read, without calling the device unpaired", async () => {
-    await render(<HostsScreen list={{ state: "failed", failure: "read_failed", hosts: [], selectedId: null }} connection={connectionState(EMPTY_VIEW)} />);
+    await render(<HostsScreen list={{ state: "failed", failure: "read_failed", hosts: [], selectedId: null }} connections={{}} />);
     expect(screen.getByText("Couldn't read the saved Hosts")).toBeTruthy();
     expect(screen.queryByText("No saved Hosts")).toBeNull();
   });

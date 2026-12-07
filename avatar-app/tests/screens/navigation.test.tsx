@@ -29,7 +29,7 @@ import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PairingStep } from "../../src/services/pairing/pairing";
 import { AppServicesProvider } from "../../src/services/react";
 import type { AppRuntime } from "../../src/services/runtime";
-import { connected, savedHost } from "../support/screens";
+import { connected, savedHost, NO_LOCAL_HOST, connectionsOf } from "../support/screens";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
@@ -75,6 +75,8 @@ function services() {
     services: {
       registry: { ...registry, select: jest.fn(async () => undefined), forget: jest.fn(async () => undefined) },
       supervisor: { ...supervisor, refresh: jest.fn() },
+      connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
+      localHost: NO_LOCAL_HOST,
       pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;

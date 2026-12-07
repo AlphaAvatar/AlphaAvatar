@@ -1,0 +1,192 @@
+// HTTP/1.1 to the Host's local socket: whoever reaches it is the Host's own user, as the CLI is.
+// One exchange per connection (Connection: close), its own timeout; nothing but this socket.
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+public struct HTTPResponse: Sendable, Equatable {
+    public let status: Int
+    public let body: Data
+
+    public init(status: Int, body: Data) {
+        self.status = status
+        self.body = body
+    }
+}
+
+public enum TransportError: Error, Equatable {
+    /// No answer: the socket is not there, refused, or the exchange broke or timed out. Whatever
+    /// was asked may or may not have been done.
+    case unreachable(String)
+    /// An answer that is not HTTP.
+    case malformed
+}
+
+public protocol HostTransport: Sendable {
+    func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse
+}
+
+/// The local socket the Host's run file names, with the release version and protocol revision
+/// every request to it carries (`alphaavatar host locate`).
+public struct UnixSocketTransport: HostTransport {
+    public let socketPath: String
+    public let version: String
+    public let protocolRevision: String
+    public let timeout: TimeInterval
+
+    public init(socketPath: String, version: String, protocolRevision: String, timeout: TimeInterval = 30) {
+        self.socketPath = socketPath
+        self.version = version
+        self.protocolRevision = protocolRevision
+        self.timeout = timeout
+    }
+
+    public func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                do {
+                    continuation.resume(returning: try self.exchange(method, path, body: body))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// The request as written: every change JSON (one of no fields `{}`), as the Host requires.
+    func request(_ method: String, _ path: String, body: Data?) -> Data {
+        let changes = ["POST", "PUT", "PATCH", "DELETE"].contains(method)
+        let sent = body ?? (changes ? Data("{}".utf8) : nil)
+        var head = "\(method) \(path) HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+        head += "AlphaAvatar-Version: \(version)\r\nAlphaAvatar-Protocol: \(protocolRevision)\r\n"
+        if let sent {
+            head += "Content-Type: application/json\r\nContent-Length: \(sent.count)\r\n"
+        }
+        var data = Data((head + "\r\n").utf8)
+        if let sent { data.append(sent) }
+        return data
+    }
+
+    func exchange(_ method: String, _ path: String, body: Data?) throws -> HTTPResponse {
+        let descriptor = try connected()
+        defer { close(descriptor) }
+        try writeAll(descriptor, request(method, path, body: body))
+        return try HTTPResponse.parse(try readAll(descriptor))
+    }
+
+    private func connected() throws -> Int32 {
+        #if os(Linux)
+        let descriptor = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        #endif
+        guard descriptor >= 0 else { throw TransportError.unreachable("no socket") }
+        var wait = timeval(tv_sec: Int(timeout), tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(socketPath.utf8)
+        let room = MemoryLayout.size(ofValue: address.sun_path)
+        guard path.count < room else {
+            close(descriptor)
+            throw TransportError.unreachable("socket path too long")
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { bytes in
+            bytes.copyBytes(from: path)
+            bytes[path.count] = 0
+        }
+        let joined = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard joined == 0 else {
+            close(descriptor)
+            throw TransportError.unreachable(String(cString: strerror(errno)))
+        }
+        return descriptor
+    }
+
+    private func writeAll(_ descriptor: Int32, _ data: Data) throws {
+        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            var sent = 0
+            while sent < raw.count {
+                let wrote = write(descriptor, raw.baseAddress! + sent, raw.count - sent)
+                guard wrote > 0 else { throw TransportError.unreachable("write failed") }
+                sent += wrote
+            }
+        }
+    }
+
+    private func readAll(_ descriptor: Int32) throws -> Data {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let read = buffer.withUnsafeMutableBytes { Glue.read(descriptor, $0.baseAddress!, $0.count) }
+            if read == 0 { return data }
+            guard read > 0 else { throw TransportError.unreachable("no answer") }
+            data.append(contentsOf: buffer[0..<read])
+        }
+    }
+}
+
+/// The C `read`, named apart from the methods called read here.
+enum Glue {
+    static func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
+        #if canImport(Darwin)
+        return Darwin.read(descriptor, buffer, count)
+        #else
+        return Glibc.read(descriptor, buffer, count)
+        #endif
+    }
+}
+
+extension HTTPResponse {
+    /// A whole answer: its status line, its headers, its body (by its length, or chunked).
+    static func parse(_ data: Data) throws -> HTTPResponse {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { throw TransportError.malformed }
+        guard let head = String(data: data[data.startIndex..<end.lowerBound], encoding: .utf8) else {
+            throw TransportError.malformed
+        }
+        let lines = head.components(separatedBy: "\r\n")
+        let status = lines.first?.split(separator: " ")
+        guard let status, status.count >= 2, status[0].hasPrefix("HTTP/1."), let code = Int(status[1]) else {
+            throw TransportError.malformed
+        }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        var body = Data(data[end.upperBound...])
+        if headers["transfer-encoding"]?.lowercased() == "chunked" {
+            body = try dechunked(body)
+        } else if let length = headers["content-length"].flatMap(Int.init) {
+            guard body.count >= length else { throw TransportError.malformed }
+            body = body.prefix(length)
+        }
+        return HTTPResponse(status: code, body: body)
+    }
+
+    static func dechunked(_ data: Data) throws -> Data {
+        var out = Data()
+        var at = data.startIndex
+        while true {
+            guard let line = data[at...].range(of: Data("\r\n".utf8)),
+                  let text = String(data: data[at..<line.lowerBound], encoding: .ascii),
+                  let size = Int(text.split(separator: ";")[0].trimmingCharacters(in: .whitespaces), radix: 16)
+            else { throw TransportError.malformed }
+            if size == 0 { return out }
+            let start = line.upperBound
+            guard data.distance(from: start, to: data.endIndex) >= size + 2 else { throw TransportError.malformed }
+            let stop = data.index(start, offsetBy: size)
+            out.append(data[start..<stop])
+            at = data.index(stop, offsetBy: 2)
+        }
+    }
+}

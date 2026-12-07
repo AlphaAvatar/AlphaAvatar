@@ -46,6 +46,9 @@ export interface HostClientOptions {
   /** The SPKI pin the user confirmed for this Host's certificate, if it is not one the system
    * trusts (see `HttpRequest.pin`). */
   readonly pin?: string | null;
+  /** Over the desktop application's link to this computer's Host (its local socket, this
+   * user's own): the link carries the access of the Host's own user, and no credential goes. */
+  readonly local?: boolean;
 }
 
 export interface CallOptions {
@@ -117,6 +120,7 @@ export class HostClient {
   readonly #credential: DeviceCredential | undefined;
   readonly #timeouts: Timeouts;
   readonly #pin: string | null;
+  readonly #local: boolean;
 
   constructor(options: HostClientOptions) {
     this.baseUrl = normalizeHostAddress(options.baseUrl);
@@ -124,6 +128,7 @@ export class HostClient {
     this.#credential = options.credential;
     this.#timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
     this.#pin = options.pin ?? null;
+    this.#local = options.local === true;
   }
 
   /** Whether this client holds a device credential for the routes that need one. */
@@ -154,6 +159,7 @@ export class HostClient {
       transport: this.#transport,
       timeouts: this.#timeouts,
       pin,
+      local: this.#local,
       ...(this.#credential === undefined ? {} : { credential: this.#credential }),
     });
   }
@@ -166,6 +172,7 @@ export class HostClient {
       credential,
       timeouts: this.#timeouts,
       pin: this.#pin,
+      local: this.#local,
     });
   }
 
@@ -190,7 +197,7 @@ export class HostClient {
       headers[VERSION_HEADER] = APP_VERSIONS.version;
       headers[PROTOCOL_HEADER] = APP_VERSIONS.protocol;
     }
-    if (options.auth) {
+    if (options.auth && !this.#local) {
       if (this.#credential === undefined) {
         throw new HostError("unauthorized", "This App holds no credential for this Host");
       }

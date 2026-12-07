@@ -40,6 +40,8 @@ def _host(args: argparse.Namespace) -> int:
             return host.status(as_json=args.json)
         if args.action == "stop":
             return host.shutdown()
+        if args.action == "locate":
+            return host.locate()
         if args.action == "pair":
             return host.pair(approve=args.approve, reject=args.reject, url=args.url)
         return host.devices(revoke=args.revoke)
@@ -97,6 +99,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     host_status = host_actions.add_parser("status", help="Show the running Host and its Avatar")
     host_status.add_argument("--json", action="store_true", help="Print JSON for tools")
     host_actions.add_parser("stop", help="Stop the running Host and its Avatar")
+    host_actions.add_parser(
+        "locate",
+        help="Print, as JSON for tools, this application home and its running Host, if any",
+    )
     pair = host_actions.add_parser(
         "pair", help="Create a pairing code and decide the requests made with it"
     )

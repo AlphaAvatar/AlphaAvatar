@@ -287,6 +287,13 @@ class ManagementAPI:
         window = await self._service.pairing.open_local(call.principal)
         return {"window": window.to_dict()}
 
+    async def _close_local(self, call: Call) -> Any:
+        window = await self._service.pairing.close_local(call.principal)
+        return {"window": None if window is None else window.to_dict()}
+
+    async def _window_shown(self, call: Call) -> Any:
+        return self._service.pairing.window_shown(call.principal, call.body.shown)
+
     """Devices"""
 
     async def _devices(self, call: Call) -> Any:
@@ -341,6 +348,8 @@ class ManagementAPI:
             "pairing.local_state": self._local_state,
             "pairing.submit_local": self._submit_local,
             "pairing.open_local": self._open_local,
+            "pairing.close_local": self._close_local,
+            "pairing.window_shown": self._window_shown,
             "devices.confirm_self": self._confirm_self,
             "devices.revoke_self": self._revoke_self,
             "devices.list": self._devices,

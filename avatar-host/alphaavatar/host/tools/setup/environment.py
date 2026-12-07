@@ -72,6 +72,17 @@ INSTALL_STAGE, INSTALL_MARK = ".install-", ".alphaavatar-install"
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
+def package_share() -> Path | None:
+    """``share/alphaavatar`` of the package this Python belongs to, beside that Python, the
+    package's manifest marking it, however the package lies: the Linux base's build tree (its
+    smoke check), installed under ``versions/<id>`` or extended by a setup environment (whose
+    Python is a virtual environment of the base's), or the macOS Host application's bundle
+    (``Contents/Resources/runtime``). None outside one: a source checkout, whose Python is no
+    package's."""
+    share = Path(sys.base_prefix).resolve().parent / "share" / "alphaavatar"
+    return share if (share / "manifest.json").is_file() else None
+
+
 class SetupError(RuntimeError):
     """An installation that cannot proceed; the message is safe to show."""
 

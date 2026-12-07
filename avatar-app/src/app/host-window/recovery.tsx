@@ -1,0 +1,33 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+import { paths, useNavigate } from "../../components/shell/navigation";
+import { hostWindowBridge } from "../../platform/desktop";
+import { HostRecoveryScreen } from "../../screens/onboarding/pairing/host-window/recovery/HostRecoveryScreen";
+import { HostRecovery } from "../../services/pairing/host-recovery";
+
+/** Devices & access in the Host application: recovering access on this computer. */
+export default function HostRecoveryPage() {
+  const navigate = useNavigate();
+  const bridge = useMemo(() => hostWindowBridge(), []);
+  const recovery = useMemo(() => new HostRecovery(bridge), [bridge]);
+  const step = useSyncExternalStore(recovery.subscribe, recovery.snapshot, recovery.snapshot);
+  const [name, setName] = useState("this computer");
+  useEffect(() => {
+    let shown = true;
+    void bridge?.host().then((read) => shown && setName(read.name), () => undefined);
+    return () => {
+      shown = false;
+      recovery.leave();
+    };
+  }, [bridge, recovery]);
+  return (
+    <HostRecoveryScreen
+      step={step}
+      actions={recovery}
+      host={name}
+      onReview={() => navigate.replace(paths.hostRequest)}
+      onHome={() => navigate.replace(paths.hostApp)}
+      onClose={() => bridge?.close()}
+    />
+  );
+}

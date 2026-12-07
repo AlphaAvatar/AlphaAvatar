@@ -115,6 +115,10 @@ const recordSchema = z.object({
   updatedAt: timestamp,
   identity: identitySchema.nullable(),
   credential: credentialSchema.nullable(),
+  /** This computer's Host, as the desktop application reaches it: over its link to the Host's
+   * local socket (this user's own), with no route and no credential. Its identity is checked by
+   * its signed document like any other's. */
+  local: z.boolean().default(false),
 });
 type HostRecord = z.infer<typeof recordSchema>;
 type Route = z.infer<typeof routeSchema>;
@@ -169,6 +173,15 @@ const credentialSecretSchema = z.object({
 
 export type PairingKind = "invitation" | "local";
 
+/** This computer's Host's identity, as its signed document over the desktop application's local
+ * link shows it (`saveLocal`). */
+export interface LocalIdentity {
+  readonly hostId: string;
+  readonly identityKey: string;
+  readonly fingerprint: string;
+  readonly sequence: number;
+}
+
 /** Whether a secret is in the secret store, and how; `unknown` when it could not be read. */
 type Presence = SecretPersistence | null | "unknown";
 
@@ -206,6 +219,9 @@ export interface HostEntry {
   readonly preferred: Readonly<Partial<Record<PreferredNetwork, string>>>;
   readonly addedAt: string;
   readonly updatedAt: string;
+  /** This computer's Host, reached by the desktop application's local link (no route, no
+   * credential); see `saveLocal`. */
+  readonly local: boolean;
   readonly identity: {
     readonly state: IdentityState;
     readonly hostId: string | null;
@@ -421,6 +437,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     preferred: record.preferred,
     addedAt: record.addedAt,
     updatedAt: record.updatedAt,
+    local: record.local,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
       hostId: record.identity?.hostId ?? null,
@@ -824,6 +841,7 @@ export class HostRegistry {
         updatedAt: now,
         identity: null,
         credential: null,
+        local: false,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
       return this.#entry(record);
@@ -999,6 +1017,10 @@ export class HostRegistry {
     if (saved?.identity != null && saved.identity.identityKey !== identity.identityKey) {
       throw new HostRegistryError("identity_changed", "This is not the Host saved here: its identity key is another");
     }
+    if (saved?.local === true) {
+      // Reached on this computer by its own link: no route and no pairing go on it.
+      throw new HostRegistryError("exists", "This computer's Host is saved already: AlphaAvatar on this computer reaches it without pairing");
+    }
     if (saved?.identity != null && identity.sequence < saved.identity.sequence) {
       throw new HostRegistryError("replayed", "The Host's document is older than one already seen");
     }
@@ -1016,6 +1038,7 @@ export class HostRegistry {
       updatedAt: now,
       identity: null,
       credential: null,
+      local: false,
     };
 
     // The keys the document vouches for: a route held to another is held to none any more.
@@ -1087,6 +1110,55 @@ export class HostRegistry {
       if (!changed) return this.#entry(record);
       const hosts = known ? data.hosts.map((host) => (host.id === record.id ? record : host)) : [...data.hosts, record];
       await this.#commit(data, { ...data, hosts }, "Saving the Host's identity and transport trust");
+      return this.#entry(record);
+    });
+  }
+
+  /**
+   * Save this computer's Host as the desktop application found it over its local link: its
+   * identity, as its signed document there shows it. Saved once: a later document only raises the
+   * sequence seen. Another identity than the one saved (another Host runs on this computer now)
+   * is not taken (`identity_changed`): the user decides, nothing is connected to it. A record of
+   * that identity saved before by pairing becomes this computer's, its routes and credential
+   * kept, unused while it is. Chosen only when no Host is: the user's choice is never changed.
+   */
+  saveLocal(found: { readonly name: string; readonly identity: LocalIdentity }): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const { hostId, identityKey, fingerprint, sequence } = found.identity;
+      if (hostId.length === 0 || identityKey.length === 0 || !Number.isInteger(sequence) || sequence < 0) {
+        throw new HostRegistryError("invalid", "A Host identity is not empty");
+      }
+      // The one saved as this computer's, else one of that identity saved by pairing.
+      const saved = data.hosts.find((host) => host.local) ?? data.hosts.find((host) => host.identity?.hostId === hostId);
+      if (saved?.identity != null && saved.identity.identityKey !== identityKey) {
+        throw new HostRegistryError("identity_changed", "Another Host runs on this computer than the one saved");
+      }
+      if (saved?.identity != null && sequence < saved.identity.sequence) {
+        throw new HostRegistryError("replayed", "The Host's document is older than one already seen");
+      }
+
+      const now = this.#stamp();
+      const identity = { hostId, identityKey, fingerprint, sequence, confirmedAt: now };
+      if (saved !== undefined) {
+        const newer = saved.identity === null || sequence > saved.identity.sequence;
+        if (saved.local && !newer) return this.#entry(saved);
+        const record: HostRecord = { ...saved, local: true, identity: newer ? identity : saved.identity, updatedAt: now };
+        await this.#commit(data, { ...data, hosts: data.hosts.map((host) => (host.id === record.id ? record : host)) }, "Saving this computer's Host");
+        return this.#entry(record);
+      }
+      const record: HostRecord = {
+        id: this.#newId(),
+        name: checkName(found.name),
+        routes: [],
+        preferred: {},
+        addedAt: now,
+        updatedAt: now,
+        identity,
+        credential: null,
+        local: true,
+      };
+      const selected = data.selected ?? record.id;
+      await this.#commit(data, { ...data, hosts: [...data.hosts, record], selected }, "Saving this computer's Host");
       return this.#entry(record);
     });
   }

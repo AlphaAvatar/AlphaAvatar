@@ -1,10 +1,12 @@
-import type { AppActivity } from "../platform/activity";
-import { systemClock, type Clock } from "../platform/clock";
 import type { PlatformCrypto } from "../platform/crypto";
+import type { LocalHostLink } from "../platform/desktop";
+import { systemClock, type AppActivity, type Clock } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
-import { ConnectionSupervisor, type BorrowedSupervisor } from "./connection/connection-supervisor";
+import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
+import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
+import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
 import { RouteProber } from "./hosts/routes";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
@@ -29,12 +31,19 @@ export interface AppPlatform {
   readonly clock?: Clock;
   /** The origin a Web page was served from (null natively): where a Host's local entry may be. */
   readonly pageOrigin?: string | null;
+  /** The desktop application's link to this computer's Host; null elsewhere. */
+  readonly localHost?: LocalHostLink | null;
 }
 
 /** The services as screens borrow them: one set per runtime, whatever screens come and go. */
 export interface AppServices {
   readonly registry: BorrowedRegistry;
+  /** The chosen Host's connection: the Host the managing pages show. */
   readonly supervisor: BorrowedSupervisor;
+  /** Every saved Host's connection, each its own (`of`). */
+  readonly connections: BorrowedConnections;
+  /** This computer's Host, in the desktop application (unsupported elsewhere). */
+  readonly localHost: BorrowedLocalHost;
   readonly pairing: BorrowedPairing;
 }
 
@@ -53,7 +62,8 @@ export class RuntimeCloseError extends Error {
  * secret store). It makes them, starts them in order, and closes them in the reverse order;
  * the services borrow what is shared, and none closes what it borrows.
  *
- * Starting: the transport opened, the saved Hosts loaded, supervision started, a pairing kept
+ * Starting: the transport opened, the saved Hosts loaded, supervision started (every saved
+ * Host's, at once), this computer's Host found (the desktop application), a pairing kept
  * from an earlier run gone on with (sent, waited for, confirmed or left, as far as it went). A
  * step that fails ends what began, as closing does. Closing: pairing (what it runs is
  * abandoned: what a later run needs is kept before anything is sent), supervision, the
@@ -73,8 +83,9 @@ export class AppRuntime {
   readonly #platform: AppPlatform;
   readonly #after: Promise<unknown> | null;
   readonly #registry: HostRegistry;
-  readonly #supervisor: ConnectionSupervisor;
+  readonly #connections: ConnectionPool;
   readonly #pairing: PairingService;
+  readonly #localHost: LocalHostService;
 
   #starting: Promise<void> | null = null;
   #closing: Promise<void> | null = null;
@@ -82,16 +93,23 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
     const registry = this.#registry;
     // One prober: what a route failed of on this network, supervision and pairing both know.
     const routes = new RouteProber({ network, clock: clock ?? systemClock });
-    this.#supervisor = new ConnectionSupervisor({ registry, transport, crypto, newKey, activity, network, routes, clock });
+    this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null });
+    this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin });
-    this.services = { registry: this.#registry, supervisor: this.#supervisor, pairing: this.#pairing };
+    this.services = {
+      registry: this.#registry,
+      supervisor: this.#connections.chosen,
+      connections: this.#connections,
+      localHost: this.#localHost,
+      pairing: this.#pairing,
+    };
   }
 
   /** Whether a close began: a start step after it does not run. */
@@ -110,7 +128,8 @@ export class AppRuntime {
       this.#platform.transport?.open();
       await this.#registry.load();
       this.#stopIfClosing();
-      this.#supervisor.start();
+      this.#connections.start();
+      this.#localHost.start();
       const kept = this.#registry.snapshot().hosts.find((host) => host.credential.state === "pairing");
       if (kept !== undefined) await this.#pairing.resume(kept.id);
     } catch (error) {
@@ -132,7 +151,8 @@ export class AppRuntime {
     };
 
     await end(() => this.#pairing.close());
-    await end(() => this.#supervisor.stop());
+    await end(() => this.#localHost.stop());
+    await end(() => this.#connections.stop());
     await end(() => this.#registry.close());
     await end(() => this.#platform.transport?.close());
     await end(() => this.#platform.secrets.close());

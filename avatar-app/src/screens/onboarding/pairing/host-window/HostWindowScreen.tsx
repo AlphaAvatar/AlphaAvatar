@@ -12,6 +12,7 @@ import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../.
 import type { ButtonProps } from "../../../../components/controls/inputs";
 import { useLayout } from "../../../../components/shell/layout";
 import { Shell } from "../../../../components/shell/shell";
+import type { HostInfo } from "../../../../services/pairing/host-home";
 import type { PairingRequest } from "../../../../protocol";
 import type { HostWindowStep } from "../../../../services/pairing/host-window";
 
@@ -21,6 +22,7 @@ export interface HostWindowActions {
   reject(): Promise<void>;
   check(): Promise<void>;
   review(): void;
+  cancelAuthentication(): void;
   close(): void;
 }
 
@@ -56,7 +58,18 @@ function details(request: PairingRequest): FactModel[] {
   ];
 }
 
-function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions): Page {
+/** The Host as this page names it: its computer's name, once the application said it. */
+function hostCard(host: HostInfo | null): FactModel {
+  if (host === null) return { caption: "Host", title: "This computer's Host", lines: ["Identity from the local Host service · Verified channel"] };
+  return {
+    caption: "Host",
+    title: host.hostId === null ? host.name : `${host.name} · ${host.hostId.slice(0, 8)}`,
+    lines: ["Identity from the local Host service · Verified channel"],
+  };
+}
+
+function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null): Page {
+  const name = host?.name ?? "this Host";
   const back: ButtonProps = { label: "Return to App", onPress: () => actions.close(), primary: true };
   switch (step.step) {
     case "reading":
@@ -91,12 +104,12 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
       }
       // O30
       return {
-        title: "Allow this client to access this Host?",
-        lead: "This is the Host's local authorization window on this computer. Review before approving.",
+        title: `Allow this client to access ${name}?`,
+        lead: `This is the Host's local authorization window on ${host?.name ?? "this computer"}. Review before approving.`,
         notice: step.changed ? "This request changed since it was shown: review it again before deciding." : undefined,
         facts: [
           { caption: "Comparison code", title: code(request.comparison_code), lines: ["Host-generated · Compare both screens. Do not enter this code."], testID: "comparison-code" },
-          { caption: "Host", title: "This computer's Host", lines: ["Identity from the local Host service · Verified channel"] },
+          hostCard(host),
           { caption: "Requesting client", title: `This computer · “${request.device_name}”`, lines: ["Name supplied by client; not a verified app or OS-user identity."] },
           ...request.scopes.map((scope): FactModel => {
             const [title, line] = ACCESS[scope] ?? [scope, "As the Host's permission model defines it."];
@@ -127,6 +140,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
           ],
           notes: [{ title: "Two separate checks", text: "System authentication verifies the local operator, not the requesting client. Host records the separate access decision. Canceling the prompt leaves the request pending." }],
           status: "Waiting for system authentication…",
+          actions: [{ label: "Cancel authentication", onPress: () => actions.cancelAuthentication() }],
           request,
         };
       }
@@ -260,21 +274,35 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
   }
 }
 
-export function HostWindowScreen({ step, actions, onOpenApp }: { readonly step: HostWindowStep; readonly actions: HostWindowActions; readonly onOpenApp: () => void }) {
+export function HostWindowScreen({
+  step,
+  actions,
+  onOpenApp,
+  host = null,
+  onHome,
+}: {
+  readonly step: HostWindowStep;
+  readonly actions: HostWindowActions;
+  readonly onOpenApp: () => void;
+  /** This computer's Host, as its application says it (null: not read). */
+  readonly host?: HostInfo | null;
+  /** Back to the Host application's own page. */
+  readonly onHome?: () => void;
+}) {
   const [shown, setShown] = useState(false);
   const { compact } = useLayout();
-  const location = { title: compact ? "Host / Authorization" : "AlphaAvatar Host / Local authorization", subtitle: "This computer · Host local window" };
+  const location = { title: compact ? "Host / Authorization" : "AlphaAvatar Host / Local authorization", subtitle: `${host?.name ?? "This computer"} · Host local window` };
 
   if (step.step === "unavailable") {
     // A browser, not the Host's application: nothing here can approve, reject or authenticate.
     return (
       <Shell section="host_window" location={location} footer={{ actions: [{ label: "Open the App", onPress: onOpenApp, primary: true }] }}>
-        <PageHeading eyebrow="This computer" title="Open AlphaAvatar Host on this computer" lead="This page is the Host's local authorization window. Requests are decided only in the AlphaAvatar Host application, which has the operating system authenticate whoever uses this computer. Nothing can be decided here." />
+        <PageHeading eyebrow="This computer" title="Open AlphaAvatar on this computer" lead="This page is the Host's local authorization window. Requests are decided only in the AlphaAvatar desktop app, which has the operating system authenticate whoever uses this computer. Nothing can be decided here." />
       </Shell>
     );
   }
 
-  const page = pageOf(step, actions);
+  const page = pageOf(step, actions, host);
   const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? "Hide details" : "Request details", onPress: () => setShown((open) => !open) }] : [];
   const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request) : [])];
   const notes = page.notes ?? [];
@@ -282,6 +310,7 @@ export function HostWindowScreen({ step, actions, onOpenApp }: { readonly step: 
     <Shell
       section="host_window"
       location={location}
+      leave={onHome !== undefined ? { label: "Back to AlphaAvatar Host", icon: "back", onPress: onHome } : undefined}
       close={{ label: "Close", onPress: () => actions.close() }}
       banner={page.notice !== undefined ? <Notice>{page.notice}</Notice> : undefined}
       footer={{ status: page.status, actions: [...extra, ...(page.actions ?? [])] }}

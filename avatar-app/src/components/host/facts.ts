@@ -99,16 +99,16 @@ function observedFact<T>(
 
 /** A saved Host in a list: what is saved on this device, and, for the one managed, how it is. */
 export function hostSummary(entry: HostEntry, state: ConnectionState): FactModel {
-  const caption = entry.address ?? "No saved route";
-  const credential = {
+  const caption = entry.local ? "On this computer" : (entry.address ?? "No saved route");
+  const credential = entry.local
+    ? "Your Host on this computer"
+    : {
     none: "Not paired",
     pairing: "Pairing not finished",
     held: entry.credential.scopes.includes("manage") ? "Paired · manage" : `Paired · ${entry.credential.scopes.join(", ")}`,
     unknown: "Access unknown: secure storage could not be read",
   }[entry.credential.state];
-  if (!about(state, entry)) {
-    return { caption, title: credential, lines: ["Checked when you open it: only the Host being managed is checked."] };
-  }
+  if (!about(state, entry)) return { caption, title: credential, lines: ["Not checked yet."] };
   const link = linkTitle(state, entry, false);
   return { caption, title: `${link.title} · ${credential}`, tone: link.tone };
 }
@@ -152,6 +152,18 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
   const lines: string[] = [];
   const taken = route === null ? null : `${route.address} (${ROUTE_KINDS[route.kind]})`;
   const count = entry.routes.length;
+  if (entry.local) {
+    // This computer's Host: no route, no address, no network; the application reaches it.
+    lines.push(
+      link.state === "reachable"
+        ? "On this computer: AlphaAvatar reaches it directly, with no address or network."
+        : link.state === "unreachable"
+          ? "The management service on this computer did not answer. A failed request cannot show whether the Host or its Avatar stopped."
+          : "On this computer: reached only by the AlphaAvatar app.",
+    );
+    if (link.checkedAt !== null) lines.push(`Checked ${ago(link.checkedAt, now)}${state.checking ? "; checking again" : ""}.`);
+    return { caption: "Connection", title, tone, lines, testID: "fact-routes" };
+  }
   switch (link.state) {
     case "unknown":
       lines.push(count === 0 ? "No saved route." : `${count} saved ${count === 1 ? "route" : "routes"}.`);
@@ -242,6 +254,8 @@ export function transportFact(state: ConnectionState, now: number, web: boolean)
           : { title: "Verified TLS key", code: value.key, lines: ["The key the Host's signed identity lists."] };
       case "untrusted":
         return { title: "Not trusted", code: value.key, lines: ["Nothing is sent over it."] };
+      case "this_computer":
+        return { title: "On this computer", lines: ["AlphaAvatar reaches this Host directly on this computer. Nothing goes over a network."] };
     }
   });
 }
@@ -279,6 +293,8 @@ function authorizationShown(value: AuthorizationValue): Omit<FactModel, "caption
           "This device's access is kept.",
         ],
       };
+    case "owner":
+      return { title: "Your Host on this computer", lines: ["AlphaAvatar manages it as this computer's user: no pairing needed."] };
     case "authorized":
       return {
         title: value.scopes.includes("manage") ? "Management access allowed" : "Access allowed",

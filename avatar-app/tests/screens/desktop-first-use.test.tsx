@@ -1,0 +1,155 @@
+/**
+ * The desktop application's first use over the App's real runtime and real routes (expo-router's
+ * testing router): this computer's Host found and connected by the application, with no address,
+ * code, approval or prompt, and the App going on into use; its management service started from
+ * the page where it is not running; beside a remote Host the user chose, which stays chosen.
+ * The application's link is a stand-in (tests/support/local-host.ts) to a stand-in Host: the
+ * native side, WKWebView and the real Host are not here. Every Host and key is synthetic.
+ */
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { Slot } from "expo-router";
+import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
+
+import Start from "../../src/app/index";
+import Interaction from "../../src/app/interaction";
+import Pair from "../../src/app/pair";
+import HostOverview from "../../src/app/settings/host/[id]/index";
+import Hosts from "../../src/app/settings/hosts";
+import Settings from "../../src/app/settings/index";
+import Welcome from "../../src/app/welcome";
+import { NavigationFlows } from "../../src/components/shell/navigation";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { AppServicesProvider } from "../../src/services/react";
+import { AppRuntime } from "../../src/services/runtime";
+import { FakeClock, settle } from "../support/clock";
+import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";
+import { FakeLocalLink, SOCKET } from "../support/local-host";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+
+let clock: FakeClock;
+let network: FakeNetwork;
+let link: FakeLocalLink;
+let records: MemoryRecords;
+let secrets: MemorySecrets;
+let runtime: AppRuntime;
+let locks = 0;
+
+beforeEach(() => {
+  clock = new FakeClock();
+  network = new FakeNetwork(clock);
+  network.hosts.set(SOCKET, new FakeHost(new FakeIdentity()));
+  link = new FakeLocalLink(network);
+  records = new MemoryRecords();
+  secrets = new MemorySecrets();
+  locks += 1;
+  let ids = 0;
+  runtime = new AppRuntime({
+    records,
+    secrets,
+    lock: runtimeLock(`desktop-${locks}`),
+    transport: network,
+    activity: new FakeActivity(),
+    network: new FakeDeviceNetwork(),
+    newId: () => `id-${(ids += 1)}`,
+    newKey: counterKey(),
+    sha256: async (text) => sha256Hex(text),
+    crypto: testCrypto,
+    clock,
+    localHost: link,
+  });
+});
+
+const settled = () => act(() => settle());
+const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+
+async function app(initialUrl = "/"): Promise<void> {
+  await renderRouter(
+    {
+      _layout: () => (
+        <AppServicesProvider runtime={runtime}>
+          <NavigationFlows>
+            <Slot />
+          </NavigationFlows>
+        </AppServicesProvider>
+      ),
+      index: Start,
+      interaction: Interaction,
+      welcome: Welcome,
+      pair: Pair,
+      "settings/index": Settings,
+      "settings/hosts": Hosts,
+      "settings/host/[id]/index": HostOverview,
+    },
+    { initialUrl },
+  );
+  // The testing router turns Jest's fake timers on; the App's own time is the runtime's clock.
+  jest.useRealTimers();
+  await settled();
+  await settled();
+}
+
+describe("the desktop application, opened for the first time", () => {
+  it("connects this computer's Host by itself and goes on into the App: no address, code, approval or prompt", async () => {
+    await app();
+    expect(screen).toHavePathname("/interaction");
+    const [entry] = runtime.services.registry.snapshot().hosts;
+    expect(entry).toMatchObject({ local: true, routes: [] });
+    expect(runtime.services.registry.snapshot().selectedId).toBe(entry!.id);
+    expect(runtime.services.supervisor.snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    expect(network.received.filter((request) => request.method !== "GET")).toEqual([]); // No request, approval or challenge
+    expect(network.authenticated()).toEqual([]);
+    await expect(secrets.names()).resolves.toEqual([]); // No credential made
+  });
+
+  it("the management service not running: says so; started from the page, the App goes on", async () => {
+    link.state = { state: "stopped", owned: false, problem: null };
+    await app();
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByText("Start the management service")).toBeTruthy();
+    expect(screen.getByText("Not the Avatar")).toBeTruthy();
+    await press("Start management service");
+    await settled();
+    expect(link.starts).toBe(1);
+    expect(screen).toHavePathname("/interaction");
+  });
+
+  it("failed to start: its reason shown, and tried again from the page", async () => {
+    link.state = { state: "failed", owned: false, problem: "Port 8091 is in use" };
+    link.startsAs = { state: "failed", owned: false, problem: "Port 8091 is in use" };
+    await app();
+    expect(screen.getByText("The management service didn't start")).toBeTruthy();
+    expect(screen.getByText("Port 8091 is in use")).toBeTruthy();
+    await press("Try again");
+    await settled();
+    expect(link.starts).toBe(1);
+    expect(screen).toHavePathname("/welcome"); // Still not running: nothing connected
+    expect(runtime.services.registry.snapshot().hosts).toEqual([]);
+  });
+
+  it("beside a remote Host the user chose: listed on this computer, the choice kept; its Devices & access opens the application's window", async () => {
+    const away = new FakeHost(new FakeIdentity());
+    network.hosts.set("http://127.0.0.1:8092", away);
+    await runtime.start();
+    const remote = await savePaired(runtime.services.registry as never, away, "http://127.0.0.1:8092", "synthetic-credential-for-the-remote-host-012");
+    await runtime.services.registry.select(remote.id);
+    await app("/settings/hosts");
+    const mine = runtime.services.registry.snapshot().hosts.find((host) => host.local)!;
+    expect(runtime.services.registry.snapshot().selectedId).toBe(remote.id);
+    expect(screen.getByText(`${mine.name} · On this computer`)).toBeTruthy();
+    // Each row its own Host's connection: both connected, each said as its own.
+    expect(screen.getByText("Connected · Your Host on this computer")).toBeTruthy();
+    expect(screen.getByText("Connected · Paired · manage")).toBeTruthy();
+
+    await press(`${mine.name}, manage`);
+    await settled();
+    expect(screen).toHavePathname(`/settings/host/${mine.id}`);
+    expect(screen.queryByLabelText("Pair this Host")).toBeNull();
+    await press("Devices & access");
+    expect(link.opened).toBe(1);
+    // Both still connected, each its own.
+    expect(runtime.services.connections.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
+    expect(runtime.services.connections.of(mine.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+  });
+});

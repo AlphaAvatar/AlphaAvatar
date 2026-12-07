@@ -17,7 +17,8 @@ const STORAGE = {
   corrupt: "What is stored cannot be read.",
 } as const;
 
-export function HostsScreen({ list, connection }: { readonly list: RegistrySnapshot; readonly connection: ConnectionState }) {
+/** `connections`: each saved Host's own connection (every saved Host is connected at once). */
+export function HostsScreen({ list, connections }: { readonly list: RegistrySnapshot; readonly connections: Readonly<Record<string, ConnectionState>> }) {
   const navigate = useNavigate();
   const add = { label: "Add Host", onPress: () => navigate.go(paths.pair()), primary: true };
 
@@ -42,13 +43,13 @@ export function HostsScreen({ list, connection }: { readonly list: RegistrySnaps
     );
   } else {
     body = (
-      <Panel side={<Note title="Managing one Host">Opening a Host makes it the one Settings manages. Interaction and Workbench do not follow this choice.</Note>}>
+      <Panel side={<Note title="Every Host stays connected">Opening a Host chooses the one Settings shows. The others stay connected; Interaction and Workbench do not follow this choice.</Note>}>
         {list.hosts.map((entry) => (
           <PressableCard key={entry.id} label={`${entry.name}, manage`} hint="Opens this Host's overview" onPress={() => navigate.replace(paths.host(entry.id))} testID={`host-${entry.id}`}>
             <FactCard
               fact={{
-                ...hostSummary(entry, connection),
-                caption: [entry.name, entry.address ?? "No saved route", list.selectedId === entry.id ? "Managed in Settings" : null].filter(Boolean).join(" · "),
+                ...hostSummary(entry, connections[entry.id]!),
+                caption: [entry.name, entry.local ? "On this computer" : (entry.address ?? "No saved route"), list.selectedId === entry.id ? "Managed in Settings" : null].filter(Boolean).join(" · "),
               }}
             />
           </PressableCard>

@@ -32,6 +32,10 @@ export const paths = {
   host: (id: string) => `/settings/host/${encodeURIComponent(id)}`,
   hostConfiguration: (id: string) => `/settings/host/${encodeURIComponent(id)}/configuration`,
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
+  // The Host application's own pages (its window only).
+  hostApp: "/host-window",
+  hostRequest: "/host-window/request",
+  hostRecovery: "/host-window/recovery",
 } as const;
 
 export type Flow = "settings" | "onboarding";

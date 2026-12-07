@@ -38,6 +38,10 @@ def shutdown_signals(request_stop: Callable[[], None]) -> Iterator[None]:
             )
             request_stop()
 
+    # Received whatever mask the launcher left: a process an application started from one of its
+    # own threads (the macOS Host application's) can inherit these signals blocked, and would
+    # never stop on them.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT, signal.SIGTERM})
     try:
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous = signal.getsignal(signum)

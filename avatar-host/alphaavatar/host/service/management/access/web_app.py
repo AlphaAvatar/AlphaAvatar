@@ -57,16 +57,13 @@ _HASHED = "_expo/static/"  # Named by their content: kept as long as wanted
 
 
 def bundled() -> Path | None:
-    """The export the Linux package carries: in ``share/alphaavatar/app`` beside the package's
-    own Python, the package's manifest marking it, however the package lies: the build's tree
-    (its smoke check), installed under ``versions/<id>``, or extended by a setup environment
-    (whose Python is a virtual environment of the base's). None outside one: a source checkout,
-    whose Python is no package's."""
-    import sys
-    from pathlib import Path
+    """The export the package carries, in its ``share/alphaavatar/app``
+    (``tools.setup.environment.package_share``): the Linux base's, or the macOS Host
+    application's. None outside a package, or a package without one."""
+    from alphaavatar.host.tools.setup.environment import package_share
 
-    share = Path(sys.base_prefix).resolve().parent / "share" / "alphaavatar"
-    if not (share / "manifest.json").is_file():
+    share = package_share()
+    if share is None:
         return None
     app = share / "app"
     return app if (app / "index.html").is_file() else None

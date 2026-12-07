@@ -1494,6 +1494,19 @@ describe("a first device on the Host's own computer", () => {
     expect(host.requests.size).toBe(1);
   });
 
+  it("waiting, says whether the Host application's window is shown, as that application told the Host", async () => {
+    const service = pairing();
+    await local(service);
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting", hostWindow: null }); // No application said
+    host.hostWindow = "closed";
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting", hostWindow: "closed" });
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending"); // Closing decided nothing
+  });
+
   it("approved first, then canceled: its access removed (it revokes itself), saying which Host and name, to review that Host again", async () => {
     const service = pairing();
     await local(service);

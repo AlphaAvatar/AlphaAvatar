@@ -1,14 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../components/shell/navigation";
 import { WelcomeScreen } from "../screens/onboarding/WelcomeScreen";
-import { useHostRegistry, useServices } from "../services/react";
+import { useHostRegistry, useLocalHost, useServices } from "../services/react";
 
 export default function Welcome() {
   const navigate = useNavigate();
-  const { registry, pairing } = useServices();
+  const { registry, pairing, localHost } = useServices();
   const saved = useHostRegistry(registry);
+  // The desktop application: this computer's Host, found by itself. Found while this page is
+  // shown, the App goes on into use; already found when it opened, the page says so.
+  const computer = useLocalHost(localHost);
+  const foundBefore = useRef(computer.step === "saved");
+  useEffect(() => {
+    if (computer.step === "saved" && !foundBefore.current) navigate.replace(paths.interaction);
+  }, [computer.step, navigate]);
   // The Host this page is served from, on its own computer, if any: asked once per page.
   const [here, setHere] = useState<string | null>(null);
   useEffect(() => {
@@ -26,5 +33,15 @@ export default function Welcome() {
           void pairing.beginLocal({ address: here, deviceName: "AlphaAvatar in a browser", persistence: "session" });
           navigate.replace(paths.pair());
         };
-  return <WelcomeScreen web={Platform.OS === "web"} hasHosts={saved.hosts.length > 0} onAuthorizeHere={authorizeHere} />;
+  const thisComputer =
+    computer.step === "unsupported"
+      ? undefined
+      : {
+          step: computer,
+          onStart: () => void localHost.startService(),
+          onRetry: () => void localHost.find(),
+          onUseRunning: () => void localHost.useRunning(),
+          onContinue: () => navigate.replace(paths.interaction),
+        };
+  return <WelcomeScreen web={Platform.OS === "web"} hasHosts={saved.hosts.length > 0} onAuthorizeHere={authorizeHere} thisComputer={thisComputer} />;
 }

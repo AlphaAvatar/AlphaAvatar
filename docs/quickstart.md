@@ -2,7 +2,9 @@
 
 From nothing to a running AlphaAvatar Host on a Linux server, with the latest release's Linux
 package. Other versions, mirrors and unattended installs are in
-[DEPLOY.md](DEPLOY.md#or-install-the-linux-package-then-choose-capabilities).
+[DEPLOY.md](DEPLOY.md#or-install-the-linux-package-then-choose-capabilities). On a Mac, the
+desktop application (in development) runs the Host and connects to it by itself, with no terminal:
+see [the macOS desktop application](cli/host.md#the-macos-desktop-application).
 
 ## What you need
 

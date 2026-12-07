@@ -28,6 +28,10 @@ import { refreshAction, type HostPageProps } from "../page";
 /** The next step a fact calls for, when this App can take it: never pairing again for a 403. */
 export function nextStep(entry: HostEntry, connection: ConnectionState, navigate: Pick<Navigate, "go" | "replace">, onContinuePairing: () => void): ButtonProps | null {
   const { link, identity, authorization } = connection;
+  if (entry.local) {
+    // This computer's Host: no route, no pairing; only another identity calls for anything.
+    return identity.freshness === "current" && identity.value.state === "changed" ? { label: "Review Host identity", onPress: () => navigate.replace(paths.hostConnection(entry.id)), primary: true } : null;
+  }
   if (entry.credential.state === "pairing") return { label: "Continue pairing", onPress: onContinuePairing, primary: true };
   if (link.state === "unreachable" && link.reason === "no_route") return { label: "Add a route", onPress: () => navigate.replace(paths.hostConnection(entry.id)), primary: true };
   if (identity.freshness === "current" && identity.value.state === "changed") return { label: "Review Host identity", onPress: () => navigate.replace(paths.hostConnection(entry.id)), primary: true };
@@ -37,7 +41,9 @@ export function nextStep(entry: HostEntry, connection: ConnectionState, navigate
   return null;
 }
 
-export function HostOverviewScreen({ entry, connection, now, web, problem, onRetry, onRefresh, onContinuePairing }: HostPageProps & { readonly onContinuePairing: () => void }) {
+/** `onDevicesAndAccess`: this computer's Host, in the desktop application: its Devices & access
+ * (the application's own window, where the system verifies whoever is at this computer). */
+export function HostOverviewScreen({ entry, connection, now, web, problem, onRetry, onRefresh, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void; readonly onDevicesAndAccess?: () => void }) {
   const navigate = useNavigate();
   const routes = routesFact(connection, entry, now, web);
   const next = nextStep(entry, connection, navigate, onContinuePairing);
@@ -52,7 +58,12 @@ export function HostOverviewScreen({ entry, connection, now, web, problem, onRet
       onRetry={onRetry}
       footer={{
         status: "Read-only Host details",
-        actions: [refreshAction(connection, onRefresh), { label: "Connection details", onPress: () => navigate.replace(paths.hostConnection(entry.id)) }, ...(next === null ? [] : [next])],
+        actions: [
+          refreshAction(connection, onRefresh),
+          { label: "Connection details", onPress: () => navigate.replace(paths.hostConnection(entry.id)) },
+          ...(entry.local && onDevicesAndAccess !== undefined ? [{ label: "Devices & access", onPress: onDevicesAndAccess }] : []),
+          ...(next === null ? [] : [next]),
+        ],
       }}
     >
       <PageHeading title={entry.name} lead={lead} />

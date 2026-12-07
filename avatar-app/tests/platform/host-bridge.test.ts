@@ -1,0 +1,80 @@
+/**
+ * The page's side of the Host application's bridge (`platform/host-window`): which pages get it,
+ * what they send, and that what the native side answers or dispatches is read as its schema
+ * says. The native side is a stand-in handler: neither WKWebView nor the application is here.
+ */
+import { describe, expect, it, jest } from "@jest/globals";
+
+import { bridgeOver, hostWindowBridge } from "../../src/platform/desktop/host-window";
+
+const OUTCOME = { outcome: "approved", deviceId: "d1" };
+const SHOWN = { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] };
+
+function handler(answer: (message: { op: string; args: Record<string, unknown> }) => unknown) {
+  return { postMessage: jest.fn(async (message: { op: string; args: Record<string, unknown> }) => answer(message)) };
+}
+
+const phase = (requestId: string, phase: string) => new CustomEvent("alphaavatar-host", { detail: { type: "phase", requestId, phase } });
+
+describe("the Host application's bridge, as a page sees it", () => {
+  it("exists only on the application's own pages (its scheme), with its native handler", () => {
+    const page = globalThis as { location?: unknown; webkit?: unknown };
+    const had = { location: page.location, webkit: page.webkit };
+    try {
+      page.webkit = { messageHandlers: { alphaavatarHost: handler(() => ({})) } };
+      page.location = { protocol: "http:" };
+      expect(hostWindowBridge()).toBeNull(); // A browser at the local entry: none
+      page.location = { protocol: "alphaavatar-host:" };
+      expect(hostWindowBridge()).not.toBeNull();
+      page.webkit = undefined;
+      expect(hostWindowBridge()).toBeNull(); // Its scheme, but no native side
+    } finally {
+      page.location = had.location;
+      page.webkit = had.webkit;
+    }
+  });
+
+  it("sends an operation and what the page showed, never anything said to be authenticated", async () => {
+    const native = handler(() => OUTCOME);
+    const bridge = bridgeOver(native, new EventTarget());
+    await expect(bridge.approve("r1", SHOWN)).resolves.toEqual(OUTCOME);
+    expect(native.postMessage).toHaveBeenCalledWith({ op: "approve", args: { requestId: "r1", ...SHOWN } });
+  });
+
+  it("refuses an answer that is not what its schema says", async () => {
+    const bridge = bridgeOver(handler(() => ({ outcome: "approved" })), new EventTarget()); // No device ID
+    await expect(bridge.approve("r1", SHOWN)).rejects.toThrow();
+    const info = bridgeOver(handler(() => ({ name: "Mac", authenticated: true })), new EventTarget());
+    await expect(info.host()).rejects.toThrow();
+  });
+
+  it("says recording as the native side dispatches it for this approval only, and stops listening once answered", async () => {
+    const events = new EventTarget();
+    let answer!: (value: unknown) => void;
+    const bridge = bridgeOver({ postMessage: jest.fn(() => new Promise((resolve) => (answer = resolve))) }, events);
+    const recording = jest.fn();
+    const approving = bridge.approve("r1", SHOWN, recording);
+    events.dispatchEvent(phase("r2", "recording")); // Another request's
+    events.dispatchEvent(phase("r1", "authenticating"));
+    expect(recording).not.toHaveBeenCalled();
+    events.dispatchEvent(phase("r1", "recording"));
+    expect(recording).toHaveBeenCalledTimes(1);
+    answer(OUTCOME);
+    await approving;
+    events.dispatchEvent(phase("r1", "recording"));
+    expect(recording).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells subscribers of changes the native side dispatches, nothing it does not recognize", () => {
+    const events = new EventTarget();
+    const bridge = bridgeOver(handler(() => ({})), events);
+    const changed = jest.fn();
+    const stop = bridge.subscribe(changed);
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "changed" } }));
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "approved_everything" } }));
+    expect(changed).toHaveBeenCalledTimes(1);
+    stop();
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "changed" } }));
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+});

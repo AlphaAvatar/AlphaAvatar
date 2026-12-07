@@ -319,6 +319,27 @@ def serve(bind: str | None, port: int | None, local_port: int | None = None) -> 
         logs.close()
 
 
+def locate() -> int:
+    """``alphaavatar host locate``: JSON for a tool that manages the Host (the macOS Host
+    application): the application home, chosen as ``host start`` chooses it; this CLI's own
+    release version and protocol revision, which every request to a Host carries; and the Host
+    running for it, as its run file names it (its socket, local entry, process, version), or
+    null. Exits 0 either way; nothing is asked of the Host."""
+    from alphaavatar.host.service.management.api.contract import protocol
+    from alphaavatar.host.service.management.client import running_host
+    from alphaavatar.host.version import __version__
+
+    paths = _home()
+    found = running_host(paths, wait=0)
+    running = None
+    if found is not None:
+        keys = ("pid", "socket", "local", "url", "listen", "host_id", "version", "started_at")
+        running = {key: found.get(key) for key in keys}
+    client = {"version": __version__, "protocol": protocol()}
+    print(json.dumps({"home": str(paths.root), "client": client, "running": running}, indent=2))
+    return 0
+
+
 def status(*, as_json: bool) -> int:
     """``alphaavatar host status``: the running Host, its Avatar and, failed, why."""
     report = Report()

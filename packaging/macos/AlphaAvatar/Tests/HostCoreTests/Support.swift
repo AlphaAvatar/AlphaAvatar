@@ -1,0 +1,67 @@
+import Foundation
+@testable import HostCore
+
+/// A Host stand-in behind the transport: answers by method and path, and keeps what it was sent.
+final class FakeHost: HostTransport, @unchecked Sendable {
+    struct Sent: Equatable {
+        let method: String
+        let path: String
+        let body: String?
+    }
+
+    private let lock = NSLock()
+    private(set) var sent: [Sent] = []
+    var request: JSONObject = [
+        "id": "Zm9yLXRoZS10ZXN0LTAwMQ", "kind": "local", "state": "pending", "device_name": "Family browser",
+        "comparison_code": "714206", "credential_sha256": String(repeating: "a", count: 64), "scopes": ["manage", "pair"],
+    ]
+    /// Answer to a decision: status and body, or nil for no answer (the exchange broke).
+    var decide: (Int, JSONObject)? = (200, ["device": ["id": "d1"]])
+    /// Before the second read of the request: what a test changes meanwhile.
+    var reads = 0
+    var onRead: ((Int) -> Void)?
+
+    func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
+        lock.withLock { sent.append(Sent(method: method, path: path, body: body.flatMap { String(data: $0, encoding: .utf8) })) }
+        if method == "GET", path == "/api/pairing" {
+            reads += 1
+            onRead?(reads)
+            return try answer(200, ["code": NSNull(), "requests": [request], "first_authorization": "open", "local_window": NSNull()])
+        }
+        if method == "POST", path.hasSuffix("/approve") || path.hasSuffix("/reject") {
+            guard let decide else { throw TransportError.unreachable("broken") }
+            return try answer(decide.0, decide.1)
+        }
+        return try answer(200, [:])
+    }
+
+    var decisions: [Sent] { sent.filter { $0.method == "POST" } }
+
+    private func answer(_ status: Int, _ body: JSONObject) throws -> HTTPResponse {
+        HTTPResponse(status: status, body: try JSONSerialization.data(withJSONObject: body))
+    }
+}
+
+final class FakeAuthenticator: Authenticator, @unchecked Sendable {
+    var result: AuthResult
+    private(set) var reasons: [String] = []
+    private(set) var cancels = 0
+    var during: (() -> Void)?
+
+    init(_ result: AuthResult = .verified) { self.result = result }
+
+    func authenticate(reason: String) async -> AuthResult {
+        reasons.append(reason)
+        during?()
+        return result
+    }
+
+    func cancel() { cancels += 1 }
+}
+
+let shown = ShownRequest(comparisonCode: "714206", credentialSha256: String(repeating: "a", count: 64), scopes: ["manage", "pair"])
+let requestId = "Zm9yLXRoZS10ZXN0LTAwMQ"
+
+func temporaryFile(_ name: String) -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("hostcore-\(UUID().uuidString)").appendingPathComponent(name)
+}

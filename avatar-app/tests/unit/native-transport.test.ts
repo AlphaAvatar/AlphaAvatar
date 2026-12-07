@@ -307,9 +307,9 @@ describe("observing a Host's identity", () => {
     jest.doMock("../../modules/alphaavatar-transport", () => ({ nativeTransportModule: () => module }));
     try {
       jest.isolateModules(() => {
-        // The App project resolves platform files as iOS does: this is crypto.native.ts.
+        // The App project resolves platform files as iOS does: this is platform-crypto.native.ts.
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        crypto = (require("../../src/platform/crypto") as typeof import("../../src/platform/crypto.native")).platformCrypto();
+        crypto = (require("../../src/platform/crypto") as typeof import("../../src/platform/crypto/platform-crypto.native")).platformCrypto();
       });
     } finally {
       jest.dontMock("../../modules/alphaavatar-transport");

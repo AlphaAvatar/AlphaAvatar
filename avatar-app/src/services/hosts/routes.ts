@@ -30,7 +30,7 @@
  * It only reads. A change is its caller's to send, once, over the route taken: never again over
  * another route, whatever became of it.
  */
-import type { Clock } from "../../platform/clock";
+import type { Clock } from "../../platform/environment";
 import type { DeviceNetwork, NetworkKind } from "../../platform/network";
 import { HostError } from "../../protocol";
 import { IdentityError } from "./verify";

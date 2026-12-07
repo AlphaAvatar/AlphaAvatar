@@ -6,6 +6,7 @@ Run the Host management service, and manage the Host that runs for an applicatio
 alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT]
 alphaavatar host status [--json]
 alphaavatar host stop
+alphaavatar host locate
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
 alphaavatar stop
@@ -133,7 +134,15 @@ These exit 1 when no Host runs for the home. They exit 1 too when the running Ho
 release version or protocol revision than the CLI, as one still running from before an upgrade
 is: the CLI says which is older and to stop the Host and start it again from this version (or,
 when the Host is the newer, to use its CLI). `host stop` still stops such a Host: its API refuses
-this CLI, so the CLI sends its process SIGTERM, which stops a Host of any version.
+this CLI, so the CLI sends its process SIGTERM, which stops a Host of any version. A Host
+receives SIGINT and SIGTERM whatever signal mask its launcher left it (an application's thread
+can start it with them blocked).
+
+`host locate` prints JSON for a tool that manages the Host, as the macOS desktop application does:
+the application home, chosen as `host start` chooses it; this CLI's release version and protocol
+revision, which its requests to a Host carry; and the Host running for that home, as its run file
+names it (its socket, local entry, process, version), or null. It asks the Host nothing and exits
+0 either way.
 
 ## The Host's identity
 
@@ -256,6 +265,14 @@ whoever approves, comes next). It asks for `manage` and `pair`.
   again (a second click, a retry after an answer lost, two at once) answers the window open as it
   is while it has no request or its request still waits; a new one opens only once that request
   was decided or ended, so no request is left waiting where nothing can approve it.
+- **Closed again before its time:** `POST /api/pairing/local/close` (the local socket only) closes a
+  window the Host's own user reopened, while no request waits in it: no request comes in it any
+  more. A request already received stays to be decided, and the first authorization's window is
+  not closed by anyone.
+- **The Host application's window:** that application says whether its window is shown
+  (`PUT /api/pairing/local/window`, the local socket only); a first device waiting on this
+  computer reads it (`host_window` in `GET /api/pairing/local`), so it can say the window was
+  closed. Closing it decides nothing. Null until an application says so after the Host started.
 - **What became of a request:** `GET /api/pairing/requests/{id}/decision?credential_sha256=`
   (whoever decides requests) answers two facts. The request, while the Host keeps its record
   under that ID and hash (until the Host restarts): its state is the decision's history, so an
@@ -263,6 +280,46 @@ whoever approves, comes next). It asks for `manage` and `pair`.
   now: its current access. After a restart only the device is known, and neither says nothing of
   whether it was approved before. It reads; it never decides again.
 - An approval rechecks all of it under the one decision lock every approval takes.
+
+## The macOS desktop application
+
+AlphaAvatar for Macs with Apple silicon (`packaging/macos`) is the App in a desktop application of
+its own: it holds its runtime (a Python, the Host and its base packages) and the App's Web export,
+so a person needs no terminal, Python, Node or browser. It is the first release's platform for an
+ordinary person's Host, not a lasting limit; Linux keeps this CLI path for servers, and the Web
+App is for Linux developers and demos.
+
+- **This computer's Host, with no pairing:** opened, the application uses the management service
+  running for this user's application home (`host locate`), else starts its own (`host start`),
+  and links the App's window to it through the Host's local socket, the channel of the Host's own
+  user. Only the reads a managing App makes pass the link (`/hello`, the identity document, status,
+  Avatar, configurations, operations); nothing that decides access does. No address, port, code,
+  approval or prompt; no credential is made. The App checks the Host's signed identity as any
+  Host's, saves it as this computer's Host, and finds it again after a restart or an upgrade. A
+  socket that is not this user's is not used; another Host found on this computer than the one
+  saved is not connected to, and the App says so. Other Hosts stay connected at the same time,
+  and the Host the user chose to manage is never changed.
+- **Its management service:** quitting the application stops only a service it started; Stop
+  management service (its menu) stops the Host whoever started it. Closing a window stops nothing.
+  The management service is not the Avatar: starting it starts no Avatar. A port in use stops its
+  start, said so: never another port.
+- **Devices & access, its own window:** opened from the App, from the menu, or when a browser on
+  this computer asks for access. Reviewing a request: the comparison code, the client's name (its
+  own, not an identity the Host checked) and the access asked for; approving, the application
+  reads the request itself, has macOS authenticate whoever uses the Mac, reads it again, and
+  approves it only as shown (`comparison_code`, `credential_sha256`, `scopes`). Cancelled or
+  failed, nothing is decided. A decision is written down before it is sent, found again after the
+  window closes or the application restarts, and a result not known is read from the Host
+  (`decision`), never decided again. Verified, it can open the local window for one browser
+  request for 10 minutes (and close it again). Its bridge answers that window only; the App's
+  window has none of it.
+- **Its data:** the App's records in `~/Library/Application Support/AlphaAvatar`, its secrets in
+  the Keychain (this device only), never a browser's storage. The Host's home is the same
+  application home the CLI uses, outside the bundle: replacing the application (an upgrade) keeps
+  the Host's identity, its devices, their keys and its data.
+
+A build is installable for a person only once signed with a Developer ID and notarized
+(`build.sh --identity`, `notarize.sh`); without them CI makes an ad hoc signed development build.
 
 ## The management API
 
@@ -315,6 +372,8 @@ hash of all of it.
 | `GET /api/pairing/local` | a visitor of the local entry | Whether a first device may ask now, and whether one request waits |
 | `PUT /api/pairing/local/{id}` | a visitor of the local entry | A first device's request without a code; the same again finds it, closed or not |
 | `POST /api/pairing/local/open` | the local user | Reopen the first authorization's window for one request |
+| `POST /api/pairing/local/close` | the local user | Close a reopened window no request waits in |
+| `PUT /api/pairing/local/window` | the local user | Whether the Host application's window is shown |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
 | `POST /api/host/stop` | the local user | Stop the Host |

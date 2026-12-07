@@ -1,0 +1,183 @@
+// What the native side does for the pages: deciding a request (the system's authentication
+// bound to the request shown, then the Host's record of it), and Devices & access (verifying the
+// person at this computer, then opening or closing the local window). Each outcome is said as it
+// is: cancelled or failed authentication decides nothing; no answer is unknown.
+import Foundation
+
+public enum AuthResult: Equatable, Sendable { case verified, canceled, failed }
+
+/// The operating system's authentication of whoever uses this computer (LocalAuthentication on
+/// macOS): its prompt, and ending it.
+public protocol Authenticator: Sendable {
+    func authenticate(reason: String) async -> AuthResult
+    func cancel()
+}
+
+public final class DecisionFlow: @unchecked Sendable {
+    let api: @Sendable () async -> HostAPI?
+    let keeper: DecisionKeeper
+    let authenticator: Authenticator
+    /// Told as a decision moves on (`requestId`, `phase`): the pages hear it as an event.
+    let phase: @Sendable (String, String) -> Void
+
+    public init(api: @escaping @Sendable () async -> HostAPI?, keeper: DecisionKeeper, authenticator: Authenticator, phase: @escaping @Sendable (String, String) -> Void) {
+        self.api = api
+        self.keeper = keeper
+        self.authenticator = authenticator
+        self.phase = phase
+    }
+
+    /// The request as the Host has it now, bound to what was shown; or why not.
+    private enum Bound {
+        case read(JSONObject, RequestFacts)
+        case not(Outcome)
+    }
+
+    private func bound(_ api: HostAPI, _ requestId: String, _ shown: ShownRequest) async -> Bound {
+        let read: (raw: JSONObject, facts: RequestFacts)?
+        do {
+            read = try await api.request(requestId)
+        } catch {
+            return .not(.refused("unreadable")) // Nothing sent: nothing decided
+        }
+        if let code = Binding.refusal(requestId, shown: shown, read: read?.facts) { return .not(.refused(code)) }
+        return .read(read!.raw, read!.facts)
+    }
+
+    public func approve(_ requestId: String, shown: ShownRequest) async -> Outcome {
+        guard let api = await api() else { return .refused("unreadable") }
+        guard await keeper.held() == nil else { return .busy }
+        let raw: JSONObject, facts: RequestFacts
+        switch await bound(api, requestId, shown) {
+        case let .read(found, read): (raw, facts) = (found, read)
+        case let .not(outcome): return outcome // Nothing begun, nothing sent
+        }
+        guard await keeper.begin(.approve, requestId: requestId, credentialSha256: shown.credentialSha256, request: raw) else {
+            return .busy
+        }
+
+        phase(requestId, "authenticating")
+        switch await authenticator.authenticate(reason: Binding.reason(facts)) {
+        case .verified: break
+        case .canceled:
+            await keeper.finish(.canceled)
+            return .canceled
+        case .failed:
+            await keeper.finish(.notVerified)
+            return .notVerified
+        }
+
+        // Read again: the same request, still to decide, as shown.
+        if case let .not(outcome) = await bound(api, requestId, shown) {
+            await keeper.finish(outcome)
+            return outcome
+        }
+        do {
+            try await keeper.recording()
+        } catch {
+            await keeper.finish(.refused("not_written"))
+            return .refused("not_written")
+        }
+        phase(requestId, "recording")
+        let outcome: Outcome
+        do {
+            let answer = try await api.approve(requestId, expected: shown)
+            let device = (answer["device"] as? JSONObject)?["id"] as? String
+            outcome = device.map { .approved(deviceId: $0) } ?? .unknown
+        } catch let refusal as HostRefusal {
+            outcome = .refused(refusal.code)
+        } catch {
+            outcome = .unknown
+        }
+        await keeper.finish(outcome)
+        return outcome
+    }
+
+    public func reject(_ requestId: String) async -> Outcome {
+        guard let api = await api() else { return .refused("unreadable") }
+        let read: (raw: JSONObject, facts: RequestFacts)?
+        do {
+            read = try await api.request(requestId)
+        } catch {
+            return .refused("unreadable")
+        }
+        guard let read, read.facts.kind == "local" else { return .refused("not_found") }
+        guard read.facts.state == "pending" else { return .refused("pairing_decided") }
+        guard await keeper.begin(.reject, requestId: requestId, credentialSha256: read.facts.credentialSha256, request: read.raw) else {
+            return .busy
+        }
+        do {
+            try await keeper.recording()
+        } catch {
+            await keeper.finish(.refused("not_written"))
+            return .refused("not_written")
+        }
+        phase(requestId, "recording")
+        let outcome: Outcome
+        do {
+            _ = try await api.reject(requestId)
+            outcome = .rejected
+        } catch let refusal as HostRefusal {
+            outcome = .refused(refusal.code)
+        } catch {
+            outcome = .unknown
+        }
+        await keeper.finish(outcome)
+        return outcome
+    }
+}
+
+/// The person at this computer, verified for Devices & access for a short while: a page never
+/// asserts it, and once it lapses nothing is opened or closed until verified again.
+public actor OwnerSession {
+    private var until: Date?
+    private let lasts: TimeInterval
+    private let now: @Sendable () -> Date
+
+    public init(lasts: TimeInterval = 300, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.lasts = lasts
+        self.now = now
+    }
+
+    public func verify(_ authenticator: Authenticator) async -> AuthResult {
+        let result = await authenticator.authenticate(reason: "open Devices & access on this computer")
+        until = result == .verified ? now().addingTimeInterval(lasts) : nil
+        return result
+    }
+
+    public func valid() -> Bool { until.map { now() < $0 } ?? false }
+}
+
+public final class Recovery: @unchecked Sendable {
+    let api: @Sendable () async -> HostAPI?
+    let session: OwnerSession
+    let authenticator: Authenticator
+
+    public init(api: @escaping @Sendable () async -> HostAPI?, session: OwnerSession, authenticator: Authenticator) {
+        self.api = api
+        self.session = session
+        self.authenticator = authenticator
+    }
+
+    public func verify() async -> String {
+        switch await session.verify(authenticator) {
+        case .verified: return "verified"
+        case .canceled: return "canceled"
+        case .failed: return "not_verified"
+        }
+    }
+
+    /// Open (or close) the local window, verified only; as the bridge answers it (`LocalChange`).
+    public func change(open: Bool) async -> JSONObject {
+        guard await session.valid() else { return ["outcome": "not_verified"] }
+        guard let api = await api() else { return ["outcome": "unknown"] }
+        do {
+            let answer = open ? try await api.openLocal() : try await api.closeLocal()
+            return ["outcome": "done", "window": answer["window"] ?? NSNull()]
+        } catch let refusal as HostRefusal {
+            return ["outcome": "refused", "code": refusal.code]
+        } catch {
+            return ["outcome": "unknown"]
+        }
+    }
+}

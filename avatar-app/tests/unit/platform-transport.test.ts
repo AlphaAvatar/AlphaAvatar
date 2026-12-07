@@ -23,7 +23,7 @@ describe("on iOS", () => {
     const opened: [string, string][] = [];
     let ids = 0;
     // expo-crypto's stand-in in tests answers one UUID: a counter tells the calls apart here.
-    jest.doMock("../../src/platform/random", () => ({ randomId: () => `id-${(ids += 1)}` }));
+    jest.doMock("../../src/platform/crypto/random", () => ({ randomId: () => `id-${(ids += 1)}` }));
     jest.doMock("../../modules/alphaavatar-transport", () => ({
       nativeTransportModule: () => ({
         open: (runtime: string, owner: string) => void opened.push([runtime, owner]),
@@ -38,7 +38,7 @@ describe("on iOS", () => {
       delete (globalThis as Record<symbol, unknown>)[Symbol.for("alphaavatar.transport.runtime")];
       evaluated()()!.open();
     } finally {
-      jest.dontMock("../../src/platform/random");
+      jest.dontMock("../../src/platform/crypto/random");
       jest.dontMock("../../modules/alphaavatar-transport");
     }
 

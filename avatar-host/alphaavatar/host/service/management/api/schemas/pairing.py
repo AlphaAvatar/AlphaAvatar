@@ -16,6 +16,8 @@ their decisions."""
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from ...components.devices.enums import FirstAuthorization
@@ -109,15 +111,31 @@ class SubmitLocal(Body):
 
 class LocalState(Answer):
     """Whether a first device may ask now through this computer's local entry, whether one
-    request waits already, and when the window ends (null: the first authorization's)."""
+    request waits already, when the window ends (null: the first authorization's), and whether
+    the Host application's window is shown (null: no application said so since the Host
+    started)."""
 
     open: bool
     waiting: bool
     expires_at: str | None
+    host_window: Literal["shown", "closed"] | None
 
 
 class OpenedLocal(Answer):
     window: LocalWindow
+
+
+class ClosedLocal(Answer):
+    """The local window once closed: none, or the one a request still waits in (or the first
+    authorization's), which closing leaves."""
+
+    window: LocalWindow | None
+
+
+class WindowShown(Body):
+    """Whether the Host application's local window is shown now."""
+
+    shown: bool
 
 
 class PairingPoll(Answer):

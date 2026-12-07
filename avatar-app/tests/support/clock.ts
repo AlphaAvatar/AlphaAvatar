@@ -1,5 +1,5 @@
 /** A clock tests move themselves: its timers fire only when `advance` reaches them. */
-import type { Clock } from "../../src/platform/clock";
+import type { Clock } from "../../src/platform/environment";
 
 /** Let every promise that can settle now settle. */
 export async function settle(): Promise<void> {

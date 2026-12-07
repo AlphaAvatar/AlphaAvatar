@@ -1,4 +1,4 @@
-import { appVersion } from "../../platform/app-info";
+import { appVersion } from "../../platform/environment";
 import { SettingsScreen } from "../../screens/settings/overview/SettingsScreen";
 import { useHostRegistry, useServices } from "../../services/react";
 

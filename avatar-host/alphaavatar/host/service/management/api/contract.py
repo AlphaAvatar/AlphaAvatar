@@ -52,6 +52,7 @@ from .schemas import (
     Challenge,
     ChallengeRequest,
     ChooseDefault,
+    ClosedLocal,
     ConfigList,
     ConfigText,
     Configuration,
@@ -91,6 +92,7 @@ from .schemas import (
     SubmitPairing,
     UpdateCredentials,
     VersionMismatch,
+    WindowShown,
 )
 from .schemas.endpoint import Endpoint, Header
 
@@ -417,6 +419,21 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/pairing/local/open",
         Action.PAIRING_LOCAL_OPEN,
         OpenedLocal,
+    ),
+    Endpoint(
+        "pairing.close_local",
+        "POST",
+        "/api/pairing/local/close",
+        Action.PAIRING_LOCAL_OPEN,
+        ClosedLocal,
+    ),
+    Endpoint(
+        "pairing.window_shown",
+        "PUT",
+        "/api/pairing/local/window",
+        Action.PAIRING_LOCAL_OPEN,
+        LocalState,
+        body=WindowShown,
     ),
     # Devices: a device's own before any device by ID, which "self" is not.
     Endpoint(

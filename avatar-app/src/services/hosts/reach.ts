@@ -133,6 +133,28 @@ export async function reachRoute(
   return { versions, reached };
 }
 
+/**
+ * Reach this computer's Host over the desktop application's link (`client`, local): its version
+ * first, then its document, signed by the identity expected, valid now, no older than one seen.
+ * The link is the Host's local socket, this user's own: no TLS, no route, no key to hold to.
+ */
+export async function reachLocal(
+  client: HostClient,
+  expected: Expected,
+  crypto: PlatformCrypto,
+  now: () => number,
+  { signal }: CallOptions = {},
+): Promise<{ readonly versions: Versions; readonly verified: Verified }> {
+  let versions: Versions;
+  try {
+    versions = versionsOf((await client.hello({ signal })).hello);
+  } catch (error) {
+    throw atHello(error);
+  }
+  refuseOther(versions);
+  return { versions, verified: await verifyIdentity(client, expected, crypto, now(), { signal }) };
+}
+
 /** The routes a document lists, as the registry keeps them; those it cannot use left out. */
 function listedRoutes(routes: readonly string[]): string[] {
   return routes.flatMap((route) => {

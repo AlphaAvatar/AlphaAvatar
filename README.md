@@ -310,4 +310,6 @@ See [DEPLOY.md](docs/DEPLOY.md) for other versions and mirrors, a release's sour
 
 <h3>💻 Laptop</h3>
 
+AlphaAvatar for Apple silicon is in development: a desktop app that connects the Host on the Mac by itself, with no terminal, browser or pairing. CI builds it (`packaging/macos`); a signed, notarized download comes with a release. Phones and tablets use their App (iOS: TestFlight, later); the Web App is for Linux developers and demos.
+
 <h3>📱 Mobile</h3>

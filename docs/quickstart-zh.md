@@ -1,6 +1,6 @@
 # 快速开始
 
-用最新发布版本的 Linux 安装包，从零开始在 Linux 服务器上运行 AlphaAvatar Host。其他版本、镜像和无人值守安装见 [DEPLOY.md](DEPLOY.md#or-install-the-linux-package-then-choose-capabilities)。
+用最新发布版本的 Linux 安装包，从零开始在 Linux 服务器上运行 AlphaAvatar Host。其他版本、镜像和无人值守安装见 [DEPLOY.md](DEPLOY.md#or-install-the-linux-package-then-choose-capabilities)。在 Mac 上，桌面应用（开发中）会运行 Host 并自行连接，不需要终端：见 [macOS 桌面应用](cli/host-zh.md#macos-桌面应用)。
 
 ## 准备条件
 

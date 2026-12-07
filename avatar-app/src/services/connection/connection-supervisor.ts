@@ -1,5 +1,6 @@
 /**
- * Supervision of the connection to the Host chosen in the registry: which of its routes reaches
+ * Supervision of the connection to one Host (its own, in a connection pool; or the one chosen in
+ * the registry): which of its routes reaches
  * it, whether to trust it, whether to send it this device's credential, and what it then says,
  * checked again and again for as long as the App is in use (plan §13.10, §13.14 step 4).
  *
@@ -45,15 +46,15 @@
  * save or any other change, so reconnecting or another route never replays one, and stopping
  * supervision, switching Hosts or networks stops nothing on a Host.
  */
-import type { AppActivity } from "../../platform/activity";
-import { systemClock, type Clock } from "../../platform/clock";
 import type { PlatformCrypto } from "../../platform/crypto";
+import { systemClock, type AppActivity, type Clock } from "../../platform/environment";
 import type { HttpTransport } from "../../platform/http";
 import { unchangingNetwork, type DeviceNetwork } from "../../platform/network";
 import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions } from "../../protocol";
 import { HostClient, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
-import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
+import { THIS_COMPUTER } from "../hosts/local-host";
+import { reachLocal, reachRoute, recordReached, type RouteReached } from "../hosts/reach";
 import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
 import { IdentityError, prove, type Expected } from "../hosts/verify";
 import {
@@ -112,6 +113,12 @@ export type BorrowedSupervisor = Omit<ConnectionSupervisor, "start" | "stop">;
 
 export interface ConnectionSupervisorOptions {
   readonly registry: BorrowedRegistry;
+  /** The saved Host it supervises, whichever is chosen (a connection pool's, one per Host);
+   * unset, the registry's chosen one, following each choice. */
+  readonly entryId?: string;
+  /** The desktop application's link to this computer's Host, for a Host saved as this
+   * computer's (`HostEntry.local`); null elsewhere, where such a Host is unsupported. */
+  readonly localHost?: HttpTransport | null;
   /** The Host transport, borrowed from the App's runtime; null where the platform has none. */
   readonly transport: HttpTransport | null;
   /** The platform's cryptography: null where it has none, and then nothing is sent. */
@@ -138,6 +145,7 @@ function targetKey(entry: HostEntry): string {
   // connection. Its routes, and the key each is held to, do.
   return JSON.stringify([
     entry.id,
+    entry.local,
     entry.identity.state,
     entry.identity.identityKey,
     entry.credential.state,
@@ -163,6 +171,7 @@ function authorization(
 
 /** Authorization when the credential is not sent `because` of what the check found. */
 function notSent(entry: HostEntry, because: AuthorizationValue["because"]): AuthorizationValue {
+  if (entry.local) return authorization("withheld", entry, { because });
   if (entry.credential.state === "none") return authorization("unpaired", entry);
   if (entry.credential.state === "pairing") return authorization("pairing", entry);
   return authorization("withheld", entry, { because });
@@ -199,7 +208,9 @@ interface Rejection {
 
 export class ConnectionSupervisor {
   readonly #registry: BorrowedRegistry;
+  readonly #target: string | null;
   readonly #transport: HttpTransport | null;
+  readonly #local: HttpTransport | null;
   readonly #crypto: PlatformCrypto | null;
   readonly #newKey: (bytes: number) => string;
   readonly #clock: Clock;
@@ -251,7 +262,9 @@ export class ConnectionSupervisor {
 
   constructor(options: ConnectionSupervisorOptions) {
     this.#registry = options.registry;
+    this.#target = options.entryId ?? null;
     this.#transport = options.transport;
+    this.#local = options.localHost ?? null;
     this.#crypto = options.crypto;
     this.#newKey = options.newKey;
     this.#clock = options.clock ?? systemClock;
@@ -381,12 +394,13 @@ export class ConnectionSupervisor {
     this.#runCycle();
   }
 
-  /** Follow the registry's chosen Host and the App's activity. */
+  /** Follow its Host (its own, or the registry's chosen one) and the App's activity. */
   readonly #retarget = (): void => {
     if (!this.#started) return;
     const snapshot = this.#registry.snapshot();
     const ready = snapshot.state === "ready";
-    const entry = (ready && snapshot.hosts.find((host) => host.id === snapshot.selectedId)) || null;
+    const wanted = this.#target ?? snapshot.selectedId;
+    const entry = (ready && snapshot.hosts.find((host) => host.id === wanted)) || null;
     const key = entry === null ? null : targetKey(entry);
     const switched = entry?.id !== this.#entry?.id;
     const changed = key !== this.#key;
@@ -696,7 +710,7 @@ export class ConnectionSupervisor {
       host: current(host, now),
       avatar: current(status.avatar, now),
       configs: configs === null || restarted ? lastSeen(view.configs) : current(configs, now),
-      authorization: current(authorization("authorized", entry), now),
+      authorization: current(authorization(entry.local ? "owner" : "authorized", entry), now),
       restarts,
     });
 
@@ -738,8 +752,73 @@ export class ConnectionSupervisor {
     return this.#routes.probe(entry.routes.map((route) => route.address), attempt, { preferred, signal });
   }
 
+  /**
+   * One check of this computer's Host, over the desktop application's link (its local socket,
+   * this user's own): its version and its identity's signed document as for any Host, then its
+   * status and configurations, read with no credential (the link carries the access of the Host's
+   * own user). No route is probed and no challenge asked: nothing secret goes.
+   */
+  async #checkLocal(entry: HostEntry, generation: number, signal: AbortSignal): Promise<number | null> {
+    const fresh = () => generation === this.#generation;
+    const link = this.#local;
+    const crypto = this.#crypto;
+    if (link === null || crypto === null) {
+      this.#update({ link: { ...NO_LINK, state: "unsupported", checkedAt: this.#clock.now() } });
+      return null;
+    }
+    const client = new HostClient({ baseUrl: THIS_COMPUTER, transport: link, timeouts: this.#timeouts, local: true });
+    const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
+    let reached;
+    try {
+      reached = await reachLocal(client, expected, crypto, () => this.#clock.now(), { signal });
+    } catch (error) {
+      return fresh() ? this.#identityFailed(entry, error) : null;
+    }
+    if (!fresh()) return null;
+    const { versions, verified } = reached;
+    const { document } = verified;
+    let now = this.#clock.now();
+    this.#update({ address: THIS_COMPUTER, route: null, link: reachable(now, this.#failures) });
+
+    const identity = verifiedIdentity(entry, document.host_id, entry.identity.fingerprint);
+    const known = this.#incompatible.get(entry.id);
+    const checked = {
+      transport: current<TransportValue>({ state: "this_computer", key: null, listed: null }, now),
+      identity: current(identity, now),
+      compatibility: known !== undefined ? lastSeen(known) : current(compatibilityOf(versions), now),
+    };
+    if (identity.state !== "verified") {
+      this.#update({ ...this.#staled(), ...checked, authorization: current(notSent(entry, "identity"), now) });
+      return this.#timing.waiting;
+    }
+    this.#update(checked);
+    if (document.sequence > entry.identity.sequence) {
+      // A newer document: its sequence recorded (a failure changes nothing: the next records it).
+      const { host_id: hostId, identity_key: identityKey } = document;
+      const fingerprint = entry.identity.fingerprint ?? "";
+      await this.#registry.saveLocal({ name: entry.name, identity: { hostId, identityKey, fingerprint, sequence: document.sequence } }).catch(() => undefined);
+      if (!fresh()) return null;
+    }
+
+    if (!this.#reads) return this.#timing.waiting;
+    const due = this.#configsDue || this.#configsAt === null || now - this.#configsAt >= this.#timing.configsEvery;
+    const [status, configs] = await Promise.allSettled([client.status({ signal }), due ? client.configs({ signal }) : Promise.resolve(null)]);
+    if (!fresh()) return null;
+    now = this.#clock.now();
+    if (status.status === "rejected" || configs.status === "rejected") {
+      const failed = [
+        ...(status.status === "rejected" ? [{ error: status.reason as unknown, during: "status" as const }] : []),
+        ...(configs.status === "rejected" ? [{ error: configs.reason as unknown, during: "configs" as const }] : []),
+      ];
+      const { error, during } = [...failed].sort((a, b) => rank(a.error) - rank(b.error))[0]!;
+      return this.#failed(entry, error, during);
+    }
+    return this.#read(entry, versions, status.value, configs.value, now);
+  }
+
   /** One check; the delay until the next, or null for none. */
   async #check(entry: HostEntry, generation: number, signal: AbortSignal): Promise<number | null> {
+    if (entry.local) return this.#checkLocal(entry, generation, signal);
     const fresh = () => generation === this.#generation;
     if (this.#transport === null || this.#crypto === null) {
       this.#update({ link: { ...NO_LINK, state: "unsupported", checkedAt: this.#clock.now() } });

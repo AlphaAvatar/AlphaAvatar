@@ -1,7 +1,9 @@
-import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
+import type { BorrowedConnections } from "./connection/connection-pool";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
-import { connectionState, type ConnectionState } from "./connection/connection-view";
+import { connectionState, type ConnectionState, type ConnectionView } from "./connection/connection-view";
+import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
 import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
 import type { AppRuntime, AppServices } from "./runtime";
@@ -32,6 +34,35 @@ export function useServices(): AppServices {
 export function useConnection(supervisor: BorrowedSupervisor): ConnectionState {
   const view = useSyncExternalStore(supervisor.subscribe, supervisor.snapshot, supervisor.snapshot);
   return connectionState(view);
+}
+
+/** Each Host's own connection (`ids`: the saved Hosts shown), axis by axis; rendered again when
+ * any of them changes. */
+export function useConnections(connections: BorrowedConnections, ids: readonly string[]): Readonly<Record<string, ConnectionState>> {
+  const key = ids.join("\n");
+  const kept = useRef<{ key: string; views: readonly ConnectionView[]; states: Record<string, ConnectionState> } | null>(null);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const offs = key.split("\n").filter(Boolean).map((id) => connections.of(id).subscribe(listener));
+      return () => offs.forEach((off) => off());
+    },
+    [connections, key],
+  );
+  const snapshot = useCallback(() => {
+    const shown = key.split("\n").filter(Boolean);
+    const views = shown.map((id) => connections.of(id).snapshot());
+    const last = kept.current;
+    if (last !== null && last.key === key && last.views.every((view, at) => view === views[at])) return last.states;
+    const states = Object.fromEntries(shown.map((id, at) => [id, connectionState(views[at]!)]));
+    kept.current = { key, views, states };
+    return states;
+  }, [connections, key]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** This computer's Host, as the desktop application finds it. */
+export function useLocalHost(localHost: BorrowedLocalHost): LocalHostStep {
+  return useSyncExternalStore(localHost.subscribe, localHost.snapshot, localHost.snapshot);
 }
 
 /** The registry's current list, for a component; it renders again on each change. */

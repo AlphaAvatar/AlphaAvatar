@@ -360,6 +360,15 @@ describe("the pairing screens", () => {
       expect(given.begin).not.toHaveBeenCalled();
     });
 
+    it("O34: the Host window was closed: still waiting, nothing decided by it; keep checking the same request", async () => {
+      const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL, hostWindow: "closed" });
+      expect(screen.getByText("The Host window was closed")).toBeTruthy();
+      expect(screen.getByText("Your local request is still waiting for a decision.")).toBeTruthy();
+      expect(screen.queryByLabelText("Reopen approval")).toBeNull(); // The App cannot open that window
+      await fireEvent.press(screen.getByLabelText("Continue checking"));
+      expect(given.resume).toHaveBeenCalledWith("e");
+    });
+
     it("O38: cancelling withdraws it (or, approved first, removes this device's access); closing is a different action", async () => {
       const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL });
       await fireEvent.press(screen.getByLabelText("Cancel request"));

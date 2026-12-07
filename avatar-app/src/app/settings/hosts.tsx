@@ -1,9 +1,9 @@
 import { HostsScreen } from "../../screens/settings/hosts/HostsScreen";
-import { useConnection, useHostRegistry, useServices } from "../../services/react";
+import { useConnections, useHostRegistry, useServices } from "../../services/react";
 
 export default function Hosts() {
-  const { registry, supervisor } = useServices();
+  const { registry, connections } = useServices();
   const list = useHostRegistry(registry);
-  const connection = useConnection(supervisor);
-  return <HostsScreen list={list} connection={connection} />;
+  const states = useConnections(connections, list.hosts.map((host) => host.id));
+  return <HostsScreen list={list} connections={states} />;
 }

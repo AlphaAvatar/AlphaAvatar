@@ -43,9 +43,9 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
 beforeEach(() => {
   made = [];
   delete (globalThis as Record<symbol, unknown>)[Symbol.for("alphaavatar.app.runtime")];
-  jest.doMock("../../src/platform/activity", () => ({ appActivity: () => ({}) }));
+  jest.doMock("../../src/platform/environment/activity", () => ({ appActivity: () => ({}) }));
   jest.doMock("../../src/platform/http", () => ({ platformTransport: () => null }));
-  jest.doMock("../../src/platform/random", () => ({ randomId: () => "id", randomKey: () => "key", sha256Hex: async () => "" }));
+  jest.doMock("../../src/platform/crypto/random", () => ({ randomId: () => "id", randomKey: () => "key", sha256Hex: async () => "" }));
   jest.doMock("../../src/platform/storage", () => ({
     asyncStorageStore: () => ({}),
     createSecretStore: () => ({}),
@@ -71,7 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const name of ["platform/activity", "platform/http", "platform/random", "platform/storage", "services/runtime"]) {
+  for (const name of ["platform/environment/activity", "platform/http", "platform/crypto/random", "platform/storage", "services/runtime"]) {
     jest.dontMock(`../../src/${name}`);
   }
   jest.restoreAllMocks();

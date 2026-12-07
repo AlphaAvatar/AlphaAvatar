@@ -1,14 +1,18 @@
 # AlphaAvatar App
 
-The client that connects to and manages AlphaAvatar Hosts, for the Web and iOS from one
-TypeScript + React Native (Expo) code base. It is under development: today it holds the
+The client that connects to and manages AlphaAvatar Hosts, for macOS (a desktop application), iOS
+and the Web from one TypeScript + React Native (Expo) code base. People use the App of each
+device; the Web App is for Linux developers and demos. It is under development: today it holds the
 App's framework, its client for the Host management API, the list of saved Hosts with the
-secrets the App keeps for them, the supervision of the connection to the chosen Host, pairing
-by invitation, on iOS its own HTTP transport, and its pages: first use, pairing, and Settings for
-this App and for the Hosts it manages. Interaction and Workbench keep their places for later
-batches. No installable App is released yet.
+secrets the App keeps for them, the supervision of every saved Host's connection at once, pairing
+by invitation, on iOS and macOS its own HTTP transport, on macOS this computer's Host connected
+without pairing, and its pages: first use, pairing, and Settings for this App and for the Hosts it
+manages. Interaction and Workbench keep their places for later batches. No installable App is
+released yet.
 
 ## 📦 Package structure
+
+### Layout
 
 ```text
 avatar-app/
@@ -19,7 +23,7 @@ avatar-app/
 │   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
 │   └── icons/           # The design's App icons, drawn from their vectors (source/)
 ├── modules/
-│   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift)
+│   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift; macOS shares it)
 ├── scripts/
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
@@ -33,21 +37,27 @@ avatar-app/
 │   │                    # (inputs, icons, dialog), content/ (panels, cards), host/ (a Host's facts
 │   │                    # and versions in words)
 │   ├── theme/           # The design's variables: colors, state colors, type, spacing
-│   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts and the
-│   │                    # management client (hosts/), supervision (connection/), pairing/;
-│   │                    # react.tsx lends them to screens
+│   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts, the
+│   │                    # management client and this computer's Host (hosts/), every Host's
+│   │                    # supervision (connection/), pairing/; react.tsx lends them to screens
 │   ├── protocol/        # The Host's management protocol (generated.ts) and versions, invitations,
 │   │                    # addresses, secret values: types, checks
-│   └── platform/        # Platform boundaries: HTTP, storage, clock, activity, App information
+│   └── platform/        # Platform boundaries, by function: http/, storage/, crypto/ (identity
+│                        # checks, randomness), network/, environment/ (activity, clock, page,
+│                        # App information), desktop/ (the desktop application's bridges:
+│                        # app-window, local-host, host-window); each lent through its index
 └── tests/
     ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── storage/         # The Web secret store over IndexedDB and WebCrypto
+    ├── platform/        # The desktop application's bridges, as their pages see them
     ├── lint/            # The import rules between the layers, as ESLint applies them
     ├── protocol/        # The generator: current, stable, and failing on what it does not read
     ├── contract/        # Answers recorded from a real Host
     └── integration/     # Against a real Host started from this repository
 ```
+
+### Layers
 
 Who may import whom is checked by ESLint (`eslint.config.js`, one complete rule per directory,
 and `tests/lint`): routes compose freely; screens and shared components reach services only
@@ -57,6 +67,8 @@ the platform never reaches the services; the protocol and the theme depend on no
 App.
 
 ## Development
+
+### Commands
 
 Node.js 22.13 or later (22.x or 24.x) and pnpm 10, which `corepack enable` provides as
 `package.json` names it.
@@ -70,6 +82,8 @@ pnpm build:web           # The Web version as static files in dist/
 pnpm protocol            # src/protocol/generated.ts from the Host's contract; --check: is it current
 ```
 
+### The management protocol
+
 The management protocol has one source: the Host's protocol models. Their contract
 (`avatar-host/alphaavatar/host/service/management/api/contract.json`, written by
 `python scripts/protocol/export.py` from the repository root) holds every endpoint and schema
@@ -80,16 +94,37 @@ repository and checked in CI: change the Host's models, export, then generate. E
 an iOS build's number (`ALPHAAVATAR_IOS_BUILD_NUMBER`) and a build's own identity
 (`ALPHAAVATAR_BUILD_ID`) are set where it is built, for diagnosis only.
 
+### Redirects and the iOS transport
+
 The App never follows a redirect from a Host's address, so nothing meant for that Host reaches
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
 iOS Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession),
 which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
 
+### Integration tests
+
+`pnpm test:integration` runs the management client, the connection's supervision and pairing
+against real Hosts: `alphaavatar host start` in temporary application homes, using the repository's
+`.venv` (or `ALPHAAVATAR_BIN`). It also renders the pages, as their routes compose them, over the
+App's real runtime against those Hosts (in React Native's test environment, which keeps Node's own
+`fetch` for them).
+It needs no Avatar configuration, model or paid service. With
+`ALPHAAVATAR_RECORD_FIXTURES=1` it records the Host's answers again for the contract tests.
+
+### iOS builds
+
+The iOS version builds on a Mac with Xcode: `pnpm ios` generates the native project from
+`app.config.ts`, with the App's own transport module, and runs a development build. Simulator, device and distribution steps are
+in [CONTRIBUTING](../CONTRIBUTING.md#app-development).
+
 ## The App's runtime
 
+### Ownership and order
+
 One runtime per JS runtime (`services/runtime.ts`, made by the root layout through
-`services/app-runtime.ts`) owns the services (the saved Hosts, the chosen Host's supervision,
-pairing) and the platform resources they run on (the Host transport, the secret store). The
+`services/app-runtime.ts`) owns the services (the saved Hosts, every saved Host's supervision,
+this computer's Host in the desktop application, pairing) and the platform resources they run on
+(the Host transport, the secret store). The
 services borrow what is shared and cannot close it; screens borrow the services through
 `services/react.tsx`, so moving between screens creates and stops nothing. It starts in order
 (transport opened, saved Hosts loaded, supervision, a kept pairing gone on with) and closes in
@@ -101,6 +136,8 @@ runtime in development, the next starts only once the replaced ones have closed,
 never waited for twice. Nothing the runtime does changes a Host: it never stops a Host or its
 Avatar.
 
+### The iOS transport's owners
+
 On iOS each transport instance is a native owner with an ID of its own, within its JS runtime's
 code: its exchange IDs are unique in the module, and only it cancels or closes its exchanges and
 URLSessions. The first transport a reloaded JS runtime opens reclaims everything the previous
@@ -108,6 +145,8 @@ runtime left natively, and the module reclaims its runtimes when it is destroyed
 transport of the same runtime leaves the first alone.
 
 ## Saved Hosts and their secrets
+
+### Records and secrets
 
 A saved Host is a Host identity (its identity key, `host_id`, fingerprint, the highest document
 sequence seen) reached by one or more routes that can change, each with the transport trust its
@@ -124,6 +163,8 @@ request is made of, only in the platform's secret store:
   keeps it, a new tab usually starts without it, and a page that tab opens may be given a copy);
   the user can choose to have this browser remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
 
+### Changes under one lock
+
 Every change to the saved Hosts runs under one exclusive lock (Web Locks across the browser's
 tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot
 bring it back. A browser without Web Locks keeps no saved Hosts, rather than ones another tab
@@ -133,6 +174,8 @@ two change together. A failed change says whether it changed nothing, part of it
 amount until the next load. Saved Hosts of an earlier development build (tokens a Host gave) read
 as none, and their secrets are removed; those saved before routes (one address each) read as that
 address, a route given here, their pairing kept.
+
+### Routes
 
 A Host's routes are its management URLs: those given on this device (entered, or the invitation
 route a pairing went over), kept until changed here, and those its latest signed document lists,
@@ -145,13 +188,42 @@ never gets it; a route only a document lists never names a Host by itself. Forge
 the device stays paired on the Host until revoked there (or until it leaves, withdrawing or
 revoking itself), and the Avatar keeps running.
 
-## Connection to the chosen Host
+## Connections to the Hosts
 
-The connection supervisor follows the Host chosen in the list. Each check asks the Host's version
-and identity with nothing secret, then proves the identity over the connection and reads the
-Host's status and configurations with the credential. It goes over the route taken; with none
-taken (at start, back in the foreground, after the network changed, or once the route taken
-failed), every route is probed, each over its own connection, steps 1 and 2 checked on each:
+### Every Host at once
+
+Every saved Host is connected at once (`services/connection/connection-pool.ts`): one supervisor
+per Host, its identity, credential, routes, checks, retries and cancellation its own, so one Host
+refused, restarted or unreachable leaves the others as they are. Choosing a Host in the list only
+chooses the one Settings shows (`services.supervisor` is the chosen Host's connection,
+`services.connections.of(id)` each Host's own): choosing another disconnects nothing, and a late
+answer of the Host left stays that Host's. The routes of one Host are that Host's: no Host is
+another's route. A connection never starts or stops an Avatar.
+
+### A check
+
+Each Host's supervisor checks its own Host. Each check asks the Host's version and identity with
+nothing secret, then proves the identity over the connection and reads the Host's status and
+configurations with the credential:
+
+1. Is the route reachable, and are the Host's release version and protocol revision this
+   App's (`GET /hello`).
+2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid,
+   and no older than one seen. Its transport must be trusted: HTTPS the system or browser trusts,
+   a key the identity lists, or plain HTTP on this machine only. On iOS, which sees each
+   connection's TLS key, the document must list that key, whoever vouches for the certificate,
+   and the connection is then held to it (pinned). A newer document's sequence and keys are
+   recorded.
+3. Only then is the credential read, and only a confirmed one sent: right after a fresh challenge
+   the identity signed, bound to this connection (on iOS, the TLS key it is held to; in a
+   browser, which sees no key, the origin reached, which the Host signs only as one of its
+   routes), every request with it held to the same key.
+
+### Probing the routes
+
+A check goes over the route taken; with none taken (at start, back in the foreground, after the
+network changed, or once the route taken failed), every route is probed, each over its own
+connection, steps 1 and 2 above checked on each:
 
 - a route of a local network at once, given 1.5 s; the others 250 ms later, or at once when a
   local network's route already failed on this network, or for the route taken last time on this
@@ -170,18 +242,7 @@ failed), every route is probed, each over its own connection, steps 1 and 2 chec
 - a change of network ends the generation's probes and reads (their late answers dropped) and
   probes again; it changes nothing on the Host, and the Avatar runs on.
 
-1. Is the route reachable, and are the Host's release version and protocol revision this
-   App's (`GET /hello`).
-2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid,
-   and no older than one seen. Its transport must be trusted: HTTPS the system or browser trusts,
-   a key the identity lists, or plain HTTP on this machine only. On iOS, which sees each
-   connection's TLS key, the document must list that key, whoever vouches for the certificate,
-   and the connection is then held to it (pinned). A newer document's sequence and keys are
-   recorded.
-3. Only then is the credential read, and only a confirmed one sent: right after a fresh challenge
-   the identity signed, bound to this connection (on iOS, the TLS key it is held to; in a
-   browser, which sees no key, the origin reached, which the Host signs only as one of its
-   routes), every request with it held to the same key.
+### Versions
 
 A Host of another release says which to upgrade (the Host, or the App); the same release of
 another protocol revision is a mismatch of development builds, to rebuild with the matching
@@ -191,6 +252,8 @@ kept, never sent, and not taken as refused; only `/hello` is asked again, so an 
 found by itself. A server error answering `/hello` (the Host failing or restarting, a proxy before
 it) says nothing of its version: it is a failure like any other, retried with backoff, and
 nothing secret is sent until the Host answers.
+
+### What is shown, and refusals
 
 The App shows each of these apart, with the Avatar's state and the configuration as facts (a
 running configuration's source, the bundles, the default bundle, the last failure, a needed
@@ -207,7 +270,34 @@ the background. The App only reads (and asks the identity to sign its challenges
 over the same route or another, never repeats a start, stop or save, and disconnecting stops
 nothing on the Host.
 
+## The desktop application (macOS)
+
+### The App window's bridge
+
+The App's own window in AlphaAvatar for macOS (`packaging/macos`) is this App, served from the
+application's bundle under its own scheme (`alphaavatar-app://`). Its bridge
+(`platform/desktop/app-window.ts`) gives it what a browser page cannot, as the iOS App has it
+natively: the native transport (the iOS module's contract and Swift code: URLSession, SPKI pins,
+observing a Host's identity, P-256), records in the application's Application Support and
+secrets in the Keychain (never a browser's storage), and the link to this computer's Host.
+
+### This computer's Host
+
+The link to this computer's Host (`platform/desktop/local-host.ts`) is the Host's local socket,
+through which only the reads a managing App makes pass, with no credential. `services/hosts/local-host.ts` finds that Host,
+checks its signed identity, saves it as this computer's (no route, no credential:
+`HostEntry.local`) and finds it again when the service changes; it never changes the Host
+chosen, nor takes another Host on this computer for the one saved.
+
+### Apart from Devices & access
+
+The App window's pages have nothing of Devices & access: approving a device, opening the first authorization and the
+system's authentication are that window's (`platform/desktop/host-window.ts`), reached from
+Settings (this computer's Host, Devices & access).
+
 ## Pairing
+
+### Invitations
 
 The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which
 the phone's camera opens in the App (or which is pasted; an address and code can also be entered
@@ -217,6 +307,8 @@ certificate the Host serves itself; never a credential. It is no network path: t
 reach one of those routes, on the same network or through a secure remote address the Host's
 owner provides. The App probes them all, as supervision does, and pairs over the first that
 proves the identity.
+
+### Checking, then asking
 
 The App checks before it asks, and says which check failed: the address not reachable, or
 answering with an error; the Host's version not this App's (nothing but `/hello` is sent: no code,
@@ -242,6 +334,8 @@ expired is the Host's answer, never this device's clock. Approved, the device co
 supervised. A Host restarted meanwhile knows no request: the device confirms by its credential
 alone (approved) or is told it is unknown.
 
+### Leaving and resuming
+
 Stopping the wait stops it on this device only; withdrawing asks the Host: a pending request is
 withdrawn, and one approved first stays approved while the device revokes itself. Without an
 answer, what leaving needs is kept, and it goes on later. Each step is kept before it is taken,
@@ -256,6 +350,8 @@ same request. A change of network ends a check or a poll under way, which begins
 new network. A new invitation that comes while a request is being sent or waited for waits until
 that ends; the App says so.
 
+### The first device on the Host's computer (a browser)
+
 On the Host's own computer, a browser opened at the Host's local entry (`http://127.0.0.1:<port>`,
 which serves this App's Web export) asks as the first device, without a code: getting started
 offers "Authorize this browser" when a Host answers `/hello` at the page's own origin, and the
@@ -264,15 +360,22 @@ request code compared) asks for `manage` and `pair` there (`services/pairing`, `
 local request it keeps already is gone on with, never a second one, in the same order as above:
 its credential confirmed first, so a window the Host's owner opened again never takes it as a
 new request. When the Host takes no first device (one holds `pair`, or another local request
-waits), it says so and sends nothing. The decision is the Host's own user's, in the Host
-application's local window (`/host-window`, `screens/onboarding/pairing/host-window`): the
+waits), it says so and sends nothing. The decision is the Host's own user's, in the desktop
+application's Devices & access window (`/host-window/request`, `screens/onboarding/pairing/host-window`): the
 operating system authenticates whoever approves; cancelled or failed, nothing is decided; a
-result not known is read from the Host (`GET /api/pairing/requests/{id}/decision`, the request
-and the device holding its credential), never decided again; a page left takes no later result.
-The window's native side, its bridge (`platform/host-window.ts`), is the next stage: no browser
-has it, and there the page decides nothing. The Web
+decision is the application's native side's, written down before it is sent, so a window opened
+again (or the application restarted) checks the original request, and a result not known is read
+from the Host (`GET /api/pairing/requests/{id}/decision`: the request's record and the device
+holding its credential, two facts), never decided again. The window also has the application's
+own page (`/host-window`: its management service) and Devices & access (`/host-window/recovery`).
+Its bridge (`platform/desktop/host-window.ts`) exists only in that window, under its own scheme
+(macOS: `packaging/macos/AlphaAvatar`); in any browser and in the App's own window these pages
+decide nothing. While a local request waits, the App says when that window was closed (O34):
+closing it decides nothing. The Web
 export served there checks the Host's version and identity as anywhere: a page left open across
 an upgrade meets the version check.
+
+### Transport trust on iOS and in a browser
 
 On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its
 certificate: at first contact by the key the connection presented, once the document lists it
@@ -289,19 +392,9 @@ a Host's own certificate is unreachable there, a remote Host needs a certificate
 trusts, and a page that is not a secure context cannot check a Host's identity, so it pairs with
 nothing.
 
-`pnpm test:integration` runs the management client, the connection's supervision and pairing
-against real Hosts: `alphaavatar host start` in temporary application homes, using the repository's
-`.venv` (or `ALPHAAVATAR_BIN`). It also renders the pages, as their routes compose them, over the
-App's real runtime against those Hosts (in React Native's test environment, which keeps Node's own
-`fetch` for them).
-It needs no Avatar configuration, model or paid service. With
-`ALPHAAVATAR_RECORD_FIXTURES=1` it records the Host's answers again for the contract tests.
-
-The iOS version builds on a Mac with Xcode: `pnpm ios` generates the native project from
-`app.config.ts`, with the App's own transport module, and runs a development build. Simulator, device and distribution steps are
-in [CONTRIBUTING](../CONTRIBUTING.md#app-development).
-
 ## Pages
+
+### Sections and navigation
 
 The App has three sections: Interaction, Workbench and Settings. Settings holds this App's pages
 (its preferences, the Hosts saved here) apart from the Hosts it manages: a Host's pages
@@ -351,11 +444,18 @@ platform and the current state need: nobody walks through every page.
 - Once the Host approves, the App confirms its access and saves it by itself: no further tap.
   "Saved" is shown only when all three are done, with Open Host overview. Approved by the Host,
   confirmed by this device and saved here are three separate facts, each said as it is.
-- The Host's local authorization window (`/host-window`, Figma O30–O37, O50, O51) works only
-  inside the Host's own application, which is not delivered yet: in any browser that page decides
+- The Devices & access window (`/host-window`, Figma O30–O37, O50, O51, O60–O68, O72) works only
+  inside the desktop application (macOS: AlphaAvatar, `packaging/macos`, built by CI; not yet
+  accepted on a real Mac, nor signed and notarized for installing): in any browser it decides
   nothing and says so.
+- In the desktop application, first use is this computer's Host: found and connected by itself
+  (no address, code, approval or prompt) and the App goes on; where the management service is not
+  running, the page says so and starts it; another Host found on this computer than the one saved
+  is not connected to until the user chooses to use it. "Connect another Host" pairs others.
 - Onboarding connects and authorizes this App. Configuring a Host (its capabilities, `alphaavatar
   setup`, the Host's Setup pages) is separate and not part of it.
+
+### A Host's facts
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is
 unknown, what was read before the connection was lost is "last seen" with its time, and only a
@@ -364,6 +464,8 @@ A page offers only what this App can do: checking again, pairing where the devic
 or its refused credential was removed (never for a 403), routes entered here, and forgetting a
 Host on this device; there is no install, update, start, stop or diagnosis button. Outcomes not
 known are said to be unknown, never failed.
+
+### Layout and accessibility
 
 The layouts follow the design's Large, Laptop, Tablet and Mobile frames, chosen by the width the
 text has (text at 200% reflows a laptop's page into one column). Controls are at least 44 points,

@@ -339,7 +339,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           stage: 1,
           eyebrow: "This computer · 2 of 3",
           title: "Authorize this browser on this computer",
-          lead: "Approve it in the AlphaAvatar Host window on this computer: no pairing code or command.",
+          lead: "Approve it in AlphaAvatar's Devices & access window on this computer: no pairing code or command.",
           facts: [
             { caption: "Host identity", title: `Fingerprint ${step.host.fingerprint} · version ${step.host.version}`, lines: ["Proved by the Host's identity key over this computer's own address, before anything is sent."] },
             { caption: "This client", title: "This browser, on this computer", lines: ["Its credential is saved here before the request is sent; the Host receives only its hash."] },
@@ -447,6 +447,22 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         tone: compatibility !== null || interrupted ? "waiting" : "running",
         lines: ["The same request is resumed after an interruption. Approval is followed by this device's confirmation, then the connection."],
       });
+      if (here && step.hostWindow === "closed") {
+        // O34: the Host application's window was closed; the request is not decided by it.
+        return {
+          stage: 1,
+          eyebrow: "This computer · waiting for approval",
+          title: "The Host window was closed",
+          lead: "Your local request is still waiting for a decision.",
+          facts: [{ caption: "Request", title: "Pending", tone: "waiting", lines: ["Host status checked just now"] }, ...facts.filter((fact) => fact.caption === "Comparison code")],
+          notes: [{ title: "Closing decides nothing", text: "Closing a window does not approve, reject or cancel. Open AlphaAvatar on this computer to review it in Devices & access, or keep checking the same request." }],
+          details: requestDetails(request.requestId),
+          actions: [
+            { label: "Cancel request", onPress: context.leave },
+            { label: "Continue checking", onPress: () => void actions.resume(request.entryId), primary: true },
+          ],
+        };
+      }
       if (here) {
         return {
           stage: 1,

@@ -87,12 +87,16 @@ class HostRunning(Exception):
 
 
 def _build() -> dict[str, Any] | None:
-    """The Linux package build this Host runs from, as its manifest names it; None outside one."""
-    from alphaavatar.host.tools.setup.environment import Installation, SetupError
+    """The package build this Host runs from (the Linux base, the macOS Host application), as
+    its manifest names it; None outside one."""
+    from alphaavatar.host.tools.setup.environment import package_share
 
+    share = package_share()
     try:
-        manifest = Installation.running().manifest
-    except (SetupError, OSError, ValueError, KeyError):
+        manifest = json.loads((share / "manifest.json").read_text("utf-8")) if share else None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict):
         return None
     return {"id": manifest.get("id"), "release": manifest.get("release")}
 

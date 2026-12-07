@@ -6,6 +6,7 @@
 alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT]
 alphaavatar host status [--json]
 alphaavatar host stop
+alphaavatar host locate
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
 alphaavatar stop
@@ -73,7 +74,9 @@ management:
 - `stop` 停止 Avatar，并等到它这次运行拥有的资源都已释放。没有 Avatar 在运行时，它会说明这一点并以 1 退出。
 - `host stop` 停止 Host，并等到它释放应用主目录。
 
-没有 Host 在运行时，这些命令以 1 退出。正在运行的 Host 与 CLI 的发布版本或协议修订不同时（例如升级之后仍在运行的旧 Host），这些命令同样以 1 退出：CLI 会说明哪一方较旧，并提示停止 Host、再用当前版本启动（Host 较新时，则提示使用它那个版本的 CLI）。`host stop` 仍能停止这样的 Host：它的 API 拒绝这个 CLI，CLI 便向它的进程发送 SIGTERM，任何版本的 Host 都会因此停止。
+没有 Host 在运行时，这些命令以 1 退出。正在运行的 Host 与 CLI 的发布版本或协议修订不同时（例如升级之后仍在运行的旧 Host），这些命令同样以 1 退出：CLI 会说明哪一方较旧，并提示停止 Host、再用当前版本启动（Host 较新时，则提示使用它那个版本的 CLI）。`host stop` 仍能停止这样的 Host：它的 API 拒绝这个 CLI，CLI 便向它的进程发送 SIGTERM，任何版本的 Host 都会因此停止。无论启动方留下了怎样的信号屏蔽（应用的线程启动它时，这些信号可能处于屏蔽状态），Host 都会接收 SIGINT 和 SIGTERM。
+
+`host locate` 为管理 Host 的工具（例如 macOS 桌面应用）输出 JSON：应用主目录（选择方式与 `host start` 相同）；这个 CLI 的发布版本和协议修订，它发往 Host 的请求都携带这两项；以及为该主目录运行的 Host（按其运行文件列出 socket、本机入口、进程、版本），没有则为 null。它不向 Host 请求任何东西，总是以 0 退出。
 
 ## Host 的身份
 
@@ -112,8 +115,21 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 - **关闭只拒绝新请求。** 之前已发出的请求仍能查到、以同一 ID 重发并确认：Host 重启之后，它的设备像其他已批准的设备一样，仅凭凭据确认。
 - **同一时间只有一个在等待**（另一个返回 `local_request_pending`）；关闭后返回 `bootstrap_closed`。
 - **由 Host 自己的用户重新开放：** `POST /api/pairing/local/open`（只能经本地 socket）开放一个窗口，只接受一个请求，10 分钟后结束；Host 重启也会结束它。再次开放（重复点击、应答丢失后重试、同时开放两次）时，只要窗口还没有请求，或它的请求仍在等待，就返回这个已开放的窗口；只有那个请求已决定或结束后才开放新窗口，因此不会留下无法批准的等待请求。
+- **提前关闭：** `POST /api/pairing/local/close`（只能经本地 socket）关闭所有者重新开放、且还没有请求在等待的窗口，此后不会再有请求进入。已经收到的请求仍待决定；首次授权本身的窗口不由任何人关闭。
+- **Host 应用的窗口：** 该应用报告它的窗口是否显示（`PUT /api/pairing/local/window`，只能经本地 socket）；在这台电脑上等待的首台设备可以读到它（`GET /api/pairing/local` 中的 `host_window`），从而说明窗口已关闭。关闭窗口不做任何决定。Host 启动后、应用报告之前为 null。
 - **请求的结果：** `GET /api/pairing/requests/{id}/decision?credential_sha256=`（由决定请求的人调用）返回两项不同的事实。一是请求本身：Host 以该 ID 和哈希保留其记录期间（直到 Host 重启）可读到，它的状态就是决定的历史，因此设备之后被吊销，批准仍有记录。二是现在持有该凭据的设备，即当前授权。Host 重启后只知道设备；两者都没有时，无法据此判断此前是否批准过。它只读取，绝不再次决定。
 - 每次批准都在所有批准共用的同一把决定锁中重新检查以上条件。
+
+## macOS 桌面应用
+
+适用于 Apple 芯片 Mac 的 AlphaAvatar（`packaging/macos`）是 App 自己的桌面应用：自带运行环境（Python、Host 及其基础包）和 App 的 Web 导出，用户不需要终端、Python、Node 或浏览器。它是普通用户 Host 的首发平台，不是永久的平台限制；Linux 保留本命令行路径，用于服务器；Web 版本用于 Linux 开发者和 Demo。
+
+- **这台电脑的 Host，无需配对：** 打开时，应用使用为当前用户应用主目录运行的管理服务（`host locate`），没有则自行启动（`host start`），并经 Host 的本地 socket（Host 所有者的通道）把 App 窗口连到它。经这条连接只放行管理 App 的读取（`/hello`、身份文档、状态、Avatar、配置、操作），任何决定访问的请求都不能通过。不需要地址、端口、配对码、批准或系统提示，也不生成凭据。App 像对待任何 Host 一样核实它的签名身份，保存为这台电脑的 Host，重启或升级后自动重新找到。不属于当前用户的 socket 不会使用；这台电脑上运行的 Host 与保存的不同时不连接，并说明原因。其他 Host 同时保持连接，用户选择管理的 Host 不会被改变。
+- **管理服务：** 退出应用只停止它自己启动的服务；菜单中的"Stop management service"会停止 Host，不论由谁启动。关闭窗口不停止任何东西。管理服务不是 Avatar：启动它不会启动 Avatar。端口被占用时启动失败并说明原因，不会改用其他端口。
+- **设备与访问（Devices & access），独立窗口：** 从 App、菜单打开，或在这台电脑上的浏览器申请访问时打开。审查请求时显示比较码、客户端名称（客户端自己提供，不是 Host 核实过的身份）和申请的权限；批准时，应用自己读取请求，由 macOS 验证使用这台 Mac 的人，再次读取，只按显示的内容批准（`comparison_code`、`credential_sha256`、`scopes`）。认证被取消或失败时不做任何决定。决定在提交前先写下来，窗口关闭或应用重启后仍能找回；结果未知时从 Host 读取（`decision`），绝不再次决定。验证本人后，可以为这台电脑上的一个浏览器请求开放本机窗口 10 分钟（也可以提前关闭）。它的消息桥只应答这个窗口；App 窗口没有这些能力。
+- **数据：** App 的记录在 `~/Library/Application Support/AlphaAvatar`，秘密在钥匙串（仅限本机），从不使用浏览器的存储。Host 的主目录与命令行使用的应用主目录相同，位于应用包之外：替换应用（升级）会保留 Host 的身份、设备、密钥和数据。
+
+只有经 Developer ID 签名并公证（`build.sh --identity`、`notarize.sh`）的构建，才能交给普通用户安装；没有这些凭据时，CI 只产出 ad hoc 签名的开发构建。
 
 ## 管理 API
 
@@ -148,6 +164,8 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET /api/pairing/local` | 本机入口的访问者 | 现在首台设备能否请求，是否已有一个请求在等待 |
 | `PUT /api/pairing/local/{id}` | 本机入口的访问者 | 首台设备不带配对码的请求；再次发送得到同一个请求，无论是否已关闭 |
 | `POST /api/pairing/local/open` | 本地用户 | 为一个请求重新开放首次授权的窗口 |
+| `POST /api/pairing/local/close` | 本地用户 | 关闭没有请求在等待的、重新开放的窗口 |
+| `PUT /api/pairing/local/window` | 本地用户 | Host 应用的窗口是否显示 |
 | `GET /api/devices`、`DELETE /api/devices/{id}` | pair | 已配对的设备；吊销其中一台 |
 | `POST /api/devices/self/confirm`、`DELETE /api/devices/self` | 已配对的设备 | 确认自己持有凭据；吊销自己 |
 | `POST /api/host/stop` | 本地用户 | 停止 Host |

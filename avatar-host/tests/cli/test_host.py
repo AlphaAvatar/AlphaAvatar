@@ -136,6 +136,28 @@ def test_a_host_without_configuration_runs_once_and_stops_on_request(host, envir
     assert cli("host", "status", environ=environ).returncode == 1  # None runs now
 
 
+def test_locate_names_the_home_and_the_host_running_for_it_as_its_run_file_does(environ):
+    # None running: the home as start would choose it, and no Host. Asking starts nothing.
+    found = cli("host", "locate", environ=environ)
+    assert found.returncode == 0
+    said = json.loads(found.stdout)
+    assert said["home"] == environ["ALPHAAVATAR_HOME"] and said["running"] is None
+    # What its requests carry: the release version and protocol revision /hello says.
+    from alphaavatar.host.service.management.api.contract import protocol
+    from alphaavatar.host.version import __version__
+
+    assert said["client"] == {"version": __version__, "protocol": protocol()}
+
+
+def test_locate_finds_the_running_host_s_socket_and_local_entry(host, environ):
+    found = json.loads(cli("host", "locate", environ=environ).stdout)
+    running = found["running"]
+    status = json.loads(cli("host", "status", "--json", environ=environ).stdout)
+    assert running["pid"] == host.pid and running["host_id"] == status["host_id"]
+    assert running["local"] == status["management"]["local"]
+    assert Path(running["socket"]).is_socket()
+
+
 def test_a_host_that_cannot_move_its_files_says_where_both_are_and_what_to_do(environ):
     settings = Path(environ["ALPHAAVATAR_HOME"]) / "settings"
     (settings / "host").mkdir(parents=True, exist_ok=True)
@@ -250,3 +272,33 @@ def test_a_host_of_another_version_is_told_apart_and_host_stop_stops_its_process
             old.wait()
         old.stdout.close()
         shutil.rmtree(short, ignore_errors=True)
+
+
+def test_a_host_started_with_its_stop_signals_blocked_still_stops_on_them(environ, tmp_path):
+    # As an application's thread may start it (the macOS Host application's): SIGTERM blocked.
+    import signal
+
+    def blocked() -> None:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+
+    log = tmp_path / "host.log"
+    with log.open("w") as stream:
+        started = subprocess.Popen(
+            [sys.executable, "-m", "alphaavatar.host.main", "host", "start"],
+            env=environ,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            preexec_fn=blocked,
+        )
+    try:
+        deadline = time.monotonic() + HANG_GUARD
+        while cli("host", "status", "--json", environ=environ).returncode != 0:
+            assert started.poll() is None, log.read_text()
+            assert time.monotonic() < deadline
+            time.sleep(0.3)
+        started.send_signal(signal.SIGTERM)
+        assert started.wait(HANG_GUARD) == 0
+    finally:
+        if started.poll() is None:
+            started.kill()
+            started.wait()
