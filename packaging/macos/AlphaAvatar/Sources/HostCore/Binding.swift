@@ -1,7 +1,7 @@
 // An approval is bound to the request its approver was shown: the native side reads the request
 // itself before the system's authentication and again after it, and approves only the same
-// request (its ID, comparison code, credential hash and scopes), local, still pending, naming
-// those values to the Host, which refuses any other.
+// request (its ID, comparison code, credential hash and scopes), made on this computer or with
+// an invitation, still pending, naming those values to the Host, which refuses any other.
 import Foundation
 
 public struct ShownRequest: Equatable, Sendable {
@@ -18,6 +18,10 @@ public struct ShownRequest: Equatable, Sendable {
 
 /// What of a request the binding reads, from the Host's own view of it.
 public struct RequestFacts: Equatable, Sendable {
+    /// The kinds of request the Host's own user decides here: one made on this computer, and
+    /// one made with an invitation (another device).
+    public static let decidable: Set<String> = ["local", "invitation"]
+
     public let id: String
     public let kind: String
     public let state: String
@@ -46,7 +50,7 @@ public enum Binding {
     /// when it is.
     public static func refusal(_ requestId: String, shown: ShownRequest, read: RequestFacts?) -> String? {
         guard let read else { return "not_found" }
-        guard read.id == requestId, read.kind == "local" else { return "pairing_mismatch" }
+        guard read.id == requestId, RequestFacts.decidable.contains(read.kind) else { return "pairing_mismatch" }
         guard read.state == "pending" else { return "pairing_decided" }
         let same = read.comparisonCode == shown.comparisonCode
             && read.credentialSha256 == shown.credentialSha256

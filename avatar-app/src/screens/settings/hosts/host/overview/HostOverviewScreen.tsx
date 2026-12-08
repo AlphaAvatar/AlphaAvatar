@@ -41,9 +41,7 @@ export function nextStep(entry: HostEntry, connection: ConnectionState, navigate
   return null;
 }
 
-/** `onDevicesAndAccess`: this computer's Host, in the desktop application: its Devices & access
- * (the application's own window, where the system verifies whoever is at this computer). */
-export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onRefresh, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void; readonly onDevicesAndAccess?: () => void }) {
+export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onRefresh, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void }) {
   const navigate = useNavigate();
   const routes = routesFact(connection, entry, now, client);
   const next = nextStep(entry, connection, navigate, onContinuePairing);
@@ -51,9 +49,9 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
   const lead = checkedAt === null ? routes.title : `${routes.title} · checked ${ago(checkedAt, now)}`;
   return (
     <HostShell
-      id={entry.id}
-      name={entry.name}
+      entry={entry}
       page="overview"
+      onDevicesAndAccess={onDevicesAndAccess}
       problem={problem}
       onRetry={onRetry}
       footer={{
@@ -61,7 +59,6 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
         actions: [
           refreshAction(connection, onRefresh),
           { label: "Connection details", onPress: () => navigate.replace(paths.hostConnection(entry.id)) },
-          ...(entry.local && onDevicesAndAccess !== undefined ? [{ label: "Devices & access", onPress: onDevicesAndAccess }] : []),
           ...(next === null ? [] : [next]),
         ],
       }}

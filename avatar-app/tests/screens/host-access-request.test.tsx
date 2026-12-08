@@ -16,7 +16,7 @@ import { HostWindow } from "../../src/services/pairing/host-window";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 
 const mockReplace = jest.fn();
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useLocalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
 const REQUEST: PairingRequest = {
@@ -285,5 +285,37 @@ describe("the Host window pages", () => {
     expect(await screen.findByText("This computer · “Second browser”")).toBeTruthy();
     expect(screen.getByText("550 012")).toBeTruthy();
     expect(screen.queryByText("Request rejected")).toBeNull();
+  });
+});
+
+describe("the window's request page in stage 2 (invitations)", () => {
+  const INVITED: PairingRequest = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwNA", kind: "invitation", device_name: "Studio iPhone", comparison_code: "220481", credential_sha256: "c".repeat(64), scopes: ["manage"] };
+
+  it("an invited device is named as one, not as this computer's client", async () => {
+    const of = bridge([{ outcome: "rejected" }], [], [view(INVITED)]);
+    function Focused() {
+      const window = useMemo(() => new HostWindow(of, { focus: INVITED.id }), []);
+      const step = useSyncExternalStore(window.subscribe, window.snapshot, window.snapshot);
+      useEffect(() => {
+        void window.load();
+        return () => window.leave();
+      }, [window]);
+      return <HostRequestScreen step={step} actions={window} onOpenApp={() => undefined} />;
+    }
+    await render(<Focused />);
+    expect(await screen.findByText("“Studio iPhone”")).toBeTruthy();
+    expect(screen.getByText("Requesting device")).toBeTruthy();
+    expect(screen.queryByText(/This computer · “/)).toBeNull();
+  });
+
+  it("O71: a decision not known, a newer request beside it: seen, its code shown, never offered for a decision", async () => {
+    const of = bridge([{ outcome: "unknown" }], [{ host_id: HOST_INFO.hostId!, request: REQUEST, device: null }], [view(INVITED)]);
+    of.held.mockResolvedValue({ decision: "approve", phase: "unknown", hostId: HOST_INFO.hostId!, request: REQUEST });
+    await render(<Window of={of} />);
+    expect(await screen.findByText("A new request arrived")).toBeTruthy();
+    expect(screen.getByText("“Studio iPhone”")).toBeTruthy();
+    expect(screen.getByText(/Comparison code 220 481/)).toBeTruthy();
+    for (const label of ["Approve access", "Reject"]) expect(screen.queryByRole("button", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue checking" })).toBeTruthy();
   });
 });

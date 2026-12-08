@@ -31,8 +31,11 @@ async function home(step: HostHomeStep, actions = homeActions()) {
 
 const APPROVED = { id: "Zm9yLXRoZS10ZXN0LTAwMQ", kind: "local" as const, generation: "g", device_name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", comparison_code: "714206", credential_sha256: "a".repeat(64), scopes: ["manage" as const, "pair" as const], state: "approved" as const, created_at: "2026-12-07T00:01:00Z", expires_at: "2026-12-07T00:10:00Z", decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
 
+const onDevices = jest.fn();
+
 async function recovery(step: RecoveryStep, actions = recoveryActions()) {
-  await render(<HostRecoveryScreen step={step} actions={actions} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onClose={jest.fn()} />);
+  onDevices.mockClear();
+  await render(<HostRecoveryScreen step={step} actions={actions} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onDevices={onDevices} onClose={jest.fn()} />);
   return actions;
 }
 
@@ -81,10 +84,12 @@ describe("Devices & access", () => {
     expect(actions.cancelVerification).toHaveBeenCalled();
   });
 
-  it("O62: only what works now (a browser request); inviting a phone and lost devices come later", async () => {
+  it("O62: inviting a device and reviewing devices open Devices & access; a browser request stays here", async () => {
     const actions = await recovery({ step: "verified" });
-    expect(screen.queryByLabelText("Invite a phone")).toBeNull();
-    expect(screen.queryByLabelText("Review lost devices")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Invite a device"));
+    expect(onDevices).toHaveBeenLastCalledWith(true);
+    await fireEvent.press(screen.getByLabelText("Review devices"));
+    expect(onDevices).toHaveBeenLastCalledWith(false);
     await fireEvent.press(screen.getByLabelText("Browser access (advanced)"));
     expect(actions.allowBrowser).toHaveBeenCalled();
   });

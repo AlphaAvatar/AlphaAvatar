@@ -19,9 +19,12 @@ import {
   type EndpointId,
   type Hello,
   type HostStatus,
+  type IssuedCode,
   type LocalState,
+  type PairingDecision,
   type PairingPoll,
   type PairingRequest,
+  type PairingView,
   type SignedChallenge,
   type SignedDocument,
   type Scope,
@@ -262,14 +265,16 @@ export class HostClient {
   async #call<Id extends EndpointId>(
     id: Id,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown; params?: Record<string, string> },
+    options: CallOptions & { auth?: boolean; body?: unknown; params?: Record<string, string>; query?: Record<string, string> },
   ): Promise<z.infer<(typeof ANSWERS)[Id]>> {
     const endpoint = ENDPOINTS[id];
-    const path = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const named = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
       const value = options.params?.[name];
       if (value === undefined) throw new Error(`${id}: no ${name}`);
       return encodeURIComponent(value);
     });
+    const query = options.query === undefined ? "" : `?${new URLSearchParams(options.query).toString()}`;
+    const path = named + query;
     const schema = ANSWERS[id] as (typeof ANSWERS)[Id];
     return (await this.#exchange(endpoint.method, path, schema, timeoutMs, options)).value as z.infer<(typeof ANSWERS)[Id]>;
   }
@@ -370,6 +375,42 @@ export class HostClient {
   /** `GET /api/configs` (scope `manage`). */
   configs(options: CallOptions = {}): Promise<ConfigList> {
     return this.#call("configs.list", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /** `POST /api/pairing/codes` (scope `pair`): a new invitation, the code before it invalidated
+   * (and the requests made with it). Its link, and the code, are told here only. */
+  newCode(options: CallOptions = {}): Promise<IssuedCode> {
+    return this.#call("pairing.new_code", this.#timeouts.pairing, { ...options, auth: true, body: {} });
+  }
+
+  /** `GET /api/pairing` (scope `pair`): the current code's state, the requests made with it or in
+   * the local window, and the Host that answered. */
+  pairing(options: CallOptions = {}): Promise<PairingView> {
+    return this.#call("pairing.get", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /** `POST /api/pairing/requests/{id}/approve` (scope `pair`): naming the request as it was shown
+   * (its comparison code, credential hash and scopes); the Host refuses any other. */
+  approve(request: Pick<PairingRequest, "id" | "comparison_code" | "credential_sha256" | "scopes">, options: CallOptions = {}): Promise<DeviceView> {
+    const body = { comparison_code: request.comparison_code, credential_sha256: request.credential_sha256, scopes: [...request.scopes] };
+    return this.#call("pairing.approve", this.#timeouts.pairing, { ...options, auth: true, params: { id: request.id }, body }).then((answer) => answer.device);
+  }
+
+  /** `POST /api/pairing/requests/{id}/reject` (scope `pair`). */
+  reject(requestId: string, options: CallOptions = {}): Promise<PairingRequest> {
+    return this.#call("pairing.reject", this.#timeouts.pairing, { ...options, auth: true, params: { id: requestId }, body: {} }).then((answer) => answer.request);
+  }
+
+  /** `GET /api/pairing/requests/{id}/decision` (scope `pair`): what became of a request, read
+   * after an answer was lost: its record while the Host keeps it, the device holding its
+   * credential now. */
+  decision(requestId: string, credentialSha256: string, options: CallOptions = {}): Promise<PairingDecision> {
+    return this.#call("pairing.decision", this.#timeouts.read, { ...options, auth: true, params: { id: requestId }, query: { credential_sha256: credentialSha256 } });
+  }
+
+  /** `DELETE /api/devices/{id}` (scope `pair`): another device's access revoked. */
+  revokeDevice(deviceId: string, options: CallOptions = {}): Promise<DeviceView> {
+    return this.#call("devices.revoke", this.#timeouts.pairing, { ...options, auth: true, params: { id: deviceId } }).then((answer) => answer.device);
   }
 
   /** `GET /api/devices` (scope `pair`). */

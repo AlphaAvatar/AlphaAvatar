@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
+import type { AccessState, HostAccess } from "./access/host-access";
 import type { BorrowedConnections } from "./connection/connection-pool";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { connectionState, type ConnectionState, type ConnectionView } from "./connection/connection-view";
@@ -76,4 +77,14 @@ export function usePairing(pairing: BorrowedPairing): { step: PairingStep; queue
   const step = useSyncExternalStore(pairing.subscribe, pairing.snapshot, pairing.snapshot);
   const queued = useSyncExternalStore(pairing.subscribe, pairing.queued, pairing.queued);
   return { step, queued: queued !== null };
+}
+
+/** Devices & access of one Host, while its page shows it: read now and again while it is,
+ * everything it began dropped when it leaves. */
+export function useAccess(access: HostAccess): AccessState {
+  useEffect(() => {
+    access.start();
+    return () => access.leave();
+  }, [access]);
+  return useSyncExternalStore(access.subscribe, access.snapshot, access.snapshot);
 }

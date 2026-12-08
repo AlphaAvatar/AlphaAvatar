@@ -7,6 +7,7 @@ export {
   expired,
   parseInvitation,
   pinForPeople,
+  reachesOtherDevices,
 } from "./invitation";
 export type { Invitation, InvitationProblem } from "./invitation";
 export { DeviceCredential } from "./secrets";

@@ -9,6 +9,8 @@
  */
 import { systemClock } from "../../platform/environment";
 import { unchangingNetwork } from "../../platform/network";
+import { HostError } from "../../protocol";
+import type { HostClient } from "../hosts/host-client";
 import { RouteProber } from "../hosts/routes";
 import { ConnectionSupervisor, type BorrowedSupervisor, type ConnectionSupervisorOptions } from "./connection-supervisor";
 import { EMPTY_VIEW, type ConnectionView } from "./connection-view";
@@ -21,12 +23,13 @@ const IDLE: ConnectionView = { ...EMPTY_VIEW, supervision: "idle" };
 /** The view once the pool stopped (the App's runtime closed). */
 const STOPPED: ConnectionView = { ...EMPTY_VIEW, supervision: "stopped" };
 
-/** A Host not supervised: idle, nothing to refresh. */
+/** A Host not supervised: idle, nothing to refresh, nothing operated. */
 const NONE: BorrowedSupervisor = {
   subscribe: () => () => undefined,
   snapshot: () => IDLE,
   refresh: () => undefined,
   toJSON: () => IDLE,
+  operate: () => Promise.reject(new HostError("not_found", "This Host is not connected here")),
 };
 
 /** The chosen Host's connection, as one supervisor shows it: the supervisor of whichever Host
@@ -56,6 +59,10 @@ class ChosenConnection implements BorrowedSupervisor {
 
   refresh(): void {
     this.#shown?.refresh();
+  }
+
+  operate<T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, options?: { readonly signal?: AbortSignal }): Promise<T> {
+    return this.#shown?.operate(work, options) ?? Promise.reject(new HostError("not_found", "No Host is chosen"));
   }
 
   toJSON(): ConnectionView {

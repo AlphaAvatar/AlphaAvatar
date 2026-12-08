@@ -1,6 +1,7 @@
 /**
- * The Host's local authorization window (Figma Onboarding O30–O32, O35–O37, O50, O51): the
- * first device's request on this computer, reviewed and decided by whoever uses it, inside the
+ * The Host's local authorization window (Figma Onboarding O30–O32, O35–O37, O50, O51; Host
+ * Access O71): the first device's request on this computer, or one Devices & access opened it for
+ * (a device invited), reviewed and decided by whoever uses it, inside the
  * Host's own application. Each page says only what the Host recorded: an approval is the Host's
  * decision; the requesting client confirming it, and saving its access, are its own steps, which
  * this window does not see. Without the application's bridge (any other browser), it decides
@@ -85,7 +86,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     case "none":
       return {
         title: "No request is waiting",
-        lead: "No browser or App on this computer is waiting for approval. When one asks, its request shows here.",
+        lead: "No request is waiting for approval here. When a device asks, its request shows here.",
         actions: [{ label: "Check again", onPress: () => void actions.load(), primary: true }],
       };
 
@@ -110,7 +111,9 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         facts: [
           { caption: "Comparison code", title: code(request.comparison_code), lines: ["Host-generated · Compare both screens. Do not enter this code."], testID: "comparison-code" },
           hostCard(host),
-          { caption: "Requesting client", title: `This computer · “${request.device_name}”`, lines: ["Name supplied by client; not a verified app or OS-user identity."] },
+          request.kind === "local"
+            ? { caption: "Requesting client", title: `This computer · “${request.device_name}”`, lines: ["Name supplied by client; not a verified app or OS-user identity."] }
+            : { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Asked with an invitation from this Host · Name given by the device: not proof of who it is."] },
           ...request.scopes.map((scope): FactModel => {
             const [title, line] = ACCESS[scope] ?? [scope, "As the Host's permission model defines it."];
             return { caption: "Access", title, lines: [line] };
@@ -212,9 +215,9 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
       };
 
     case "unknown":
-      // O36: read again, never decided again.
+      // O36: read again, never decided again; O71: a newer request shown beside it, view only.
       return {
-        title: "Checking authorization result",
+        title: step.newer === null ? "Checking authorization result" : "A new request arrived",
         lead: "The stored decision is not confirmed yet. Keep this request and continue checking.",
         notice: step.unread
           ? "The Host did not answer this check either: the result is still unknown."
@@ -228,6 +231,9 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         facts: [
           { caption: "Unknown", title: "Check before deciding again", tone: "waiting", lines: ["The decision may already be recorded. Keep this request and query its result."] },
           { caption: "Operation", title: "Original authorization request", lines: ["A new request or second approval is not sent"] },
+          ...(step.newer === null
+            ? []
+            : [{ caption: "Newer request · View only", title: `“${step.newer.device_name}”`, lines: [`Comparison code ${code(step.newer.comparison_code)}`, "It can be approved or rejected once the earlier result is confirmed."] }]),
         ],
         actions: [{ label: "Continue checking", onPress: () => void actions.check(), primary: true }],
         request: step.request,
@@ -288,15 +294,15 @@ export function HostRequestScreen({
   actions,
   onOpenApp,
   host = null,
-  onHome,
+  home,
 }: {
   readonly step: HostWindowStep;
   readonly actions: HostWindowActions;
   readonly onOpenApp: () => void;
   /** This computer's Host, as its application says it (null: not read). */
   readonly host?: HostInfo | null;
-  /** Back to the Host application's own page. */
-  readonly onHome?: () => void;
+  /** Back to the Host application's own page, or its devices (opened from there). */
+  readonly home?: { readonly label: string; readonly onPress: () => void };
 }) {
   const [shown, setShown] = useState(false);
   const { compact } = useLayout();
@@ -319,7 +325,7 @@ export function HostRequestScreen({
     <Shell
       section="host_window"
       location={location}
-      leave={onHome !== undefined ? { label: "Back to AlphaAvatar Host", icon: "back", onPress: onHome } : undefined}
+      leave={home !== undefined ? { label: home.label, icon: "back", onPress: home.onPress } : undefined}
       close={{ label: "Close", onPress: () => actions.close() }}
       banner={page.notice !== undefined ? <Notice>{page.notice}</Notice> : undefined}
       footer={{ status: page.status, actions: [...extra, ...(page.actions ?? [])] }}

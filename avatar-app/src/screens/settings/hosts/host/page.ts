@@ -15,6 +15,9 @@ export interface HostPageProps {
   /** Choose it again, after `problem`. */
   readonly onRetry: () => void;
   readonly onRefresh: () => void;
+  /** This computer's Host, in the desktop application: its Devices & access (the application's
+   * own window, where the system verifies whoever is at this computer). */
+  readonly onDevicesAndAccess?: () => void;
 }
 
 /** Check again: offered while supervision runs over this Host (not before it is the one chosen, not

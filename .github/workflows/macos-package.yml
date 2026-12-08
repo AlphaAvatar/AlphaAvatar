@@ -121,8 +121,23 @@ jobs:
           ditto -x -k dist/macos/AlphaAvatar-*-macos-arm64.zip "$HOME/Applications"
           app="$HOME/Applications/AlphaAvatar.app"
           "$app/Contents/MacOS/AlphaAvatar" --self-check
+          # Each step the real-Host tests reach is saved on its own, flushed at once: a hang cut
+          # short at this step's timeout still leaves the last one, read and kept below.
+          ALPHAAVATAR_TEST_PROGRESS="$RUNNER_TEMP/realhost-progress.log" \
           ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
             swift test --package-path packaging/macos/AlphaAvatar --filter RealHostTests
+      - name: The real-Host tests' last progress
+        if: always()
+        run: |
+          progress="$RUNNER_TEMP/realhost-progress.log"
+          if [[ -s "$progress" ]]; then tail -n 5 "$progress"; else echo "No progress recorded: the real-Host tests did not begin"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realhost-progress-${{ github.sha }}
+          path: ${{ runner.temp }}/realhost-progress.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host
         timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
         run: |

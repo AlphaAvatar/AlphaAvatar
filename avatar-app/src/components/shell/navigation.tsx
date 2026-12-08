@@ -32,10 +32,15 @@ export const paths = {
   host: (id: string) => `/settings/host/${encodeURIComponent(id)}`,
   hostConfiguration: (id: string) => `/settings/host/${encodeURIComponent(id)}/configuration`,
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
+  hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
   // The Host application's own pages (its window only).
   hostApp: "/host-window",
   hostRequest: "/host-window/request",
+  /** The window's request page for request `id` (one Devices & access lists). */
+  hostRequestOf: (id: string) => `/host-window/request?request=${encodeURIComponent(id)}`,
   hostRecovery: "/host-window/recovery",
+  hostDevices: "/host-window/access",
+  hostInvite: "/host-window/access?view=invite",
 } as const;
 
 export type Flow = "settings" | "onboarding";

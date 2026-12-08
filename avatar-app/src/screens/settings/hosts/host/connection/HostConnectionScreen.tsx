@@ -70,6 +70,7 @@ function ConnectionPage({
   client,
   problem,
   onRetry,
+  onDevicesAndAccess,
   onRefresh,
   onForget,
   onAddRoute,
@@ -98,11 +99,11 @@ function ConnectionPage({
 
   return (
     <HostShell
-      id={entry.id}
-      name={entry.name}
+      entry={entry}
       page="connection"
       problem={problem}
       onRetry={onRetry}
+      onDevicesAndAccess={onDevicesAndAccess}
       footer={{
         actions: [
           { label: "Forget on this device", onPress: () => setForgetting(true) },

@@ -108,7 +108,7 @@ public final class DecisionFlow: @unchecked Sendable {
         } catch {
             return .refused("unreadable")
         }
-        guard let read, read.facts.kind == "local" else { return .refused("not_found") }
+        guard let read, RequestFacts.decidable.contains(read.facts.kind) else { return .refused("not_found") }
         guard read.facts.state == "pending" else { return .refused("pairing_decided") }
         guard await keeper.begin(.reject, hostId: host, requestId: requestId, credentialSha256: read.facts.credentialSha256, request: read.raw) else {
             return .busy
@@ -184,6 +184,45 @@ public final class Recovery: @unchecked Sendable {
         do {
             let answer = open ? try await api.openLocal(operation: operation) : try await api.closeLocal(operation: operation)
             return ["outcome": "done", "window": answer["window"] ?? NSNull()]
+        } catch let refusal as HostRefusal {
+            return ["outcome": "refused", "code": refusal.code]
+        } catch {
+            return ["outcome": "unknown"]
+        }
+    }
+
+    /// A new invitation on Host `host` (the one the page shows), verified only: the code before
+    /// it, and the requests made with it, invalidated by the Host. Its link and code are told in
+    /// this answer only; one not known is read by the pairing (the code's generation), never made
+    /// again here.
+    public func invite(host: String) async -> JSONObject {
+        await changed(host) { try await $0.newCode() }
+    }
+
+    /// Revoke device `deviceId` on Host `host`, verified only: what the Host answered, or not
+    /// known (then read from its devices, never revoked again here).
+    public func revoke(_ deviceId: String, host: String) async -> JSONObject {
+        await changed(host) { try await $0.revoke(deviceId) }
+    }
+
+    /// Host `host`'s devices, as its own user reads them; `{"other_host": true}` when another Host
+    /// answers here now. Throws when no Host can be read.
+    public func devices(host: String) async throws -> Any {
+        guard let api = await api()?.addressed(to: host) else { throw BridgeError.unavailable }
+        do {
+            return try await api.devices()
+        } catch let refusal as HostRefusal where refusal.code == "other_host" {
+            return ["other_host": true] as JSONObject
+        }
+    }
+
+    /// A change of the owner's, verified only, sent once to Host `host`: done with its answer,
+    /// refused (the Host's code), or not known.
+    private func changed(_ host: String, _ change: (HostAPI) async throws -> JSONObject) async -> JSONObject {
+        guard await session.valid() else { return ["outcome": "not_verified"] }
+        guard let api = await api()?.addressed(to: host) else { return ["outcome": "refused", "code": "host_unavailable"] }
+        do {
+            return ["outcome": "done", "answer": try await change(api)]
         } catch let refusal as HostRefusal {
             return ["outcome": "refused", "code": refusal.code]
         } catch {

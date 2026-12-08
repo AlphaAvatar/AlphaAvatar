@@ -373,8 +373,8 @@ describe("the request shown and its Host, from one answer (review of 8e6b9e5e)",
     given.showsAgain();
     given.changed();
     await settle();
-    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST });
-    expect(given.pairing).not.toHaveBeenCalled(); // B's list never read over the decision held
+    // B's list may be read for a newer request (O71), but B's request is never A's newer one.
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST, newer: null });
     await window.check();
     expect(given.decision).toHaveBeenLastCalledWith(REQUEST.id, REQUEST.credential_sha256, A);
     expect(window.snapshot()).toMatchObject({ step: "unknown", elsewhere: true });
@@ -585,5 +585,60 @@ describe("the same window hidden and shown again, its page kept (the application
     decide({ outcome: "rejected" });
     await rejecting;
     expect(window.snapshot()).toMatchObject({ step: "rejected", request: { id: REQUEST.id } });
+  });
+});
+
+describe("a request Devices & access opened the window for (stage 2: invitations)", () => {
+  const INVITED: PairingRequest = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwNA", kind: "invitation", device_name: "Studio iPhone", comparison_code: "220481", credential_sha256: "c".repeat(64), scopes: ["manage"] };
+  const A = HOST_INFO.hostId!;
+
+  it("shows that request, an invited device's, not the first device's waiting beside it; decided on its Host", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d4" }, [view(REQUEST, INVITED)]);
+    const window = new HostWindow(given, { focus: INVITED.id });
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: INVITED });
+    await window.approve();
+    expect(given.approve).toHaveBeenCalledWith(INVITED.id, { comparisonCode: "220481", credentialSha256: INVITED.credential_sha256, scopes: ["manage"] }, A, expect.any(Function));
+  });
+
+  it("that request no longer waiting: none shown, never the first device's in its place", async () => {
+    const window = new HostWindow(bridge({ outcome: "rejected" }, [view(REQUEST, { ...INVITED, state: "expired" })]), { focus: INVITED.id });
+    await window.load();
+    expect(window.snapshot()).toEqual({ step: "none" });
+  });
+
+  it("the application bringing the window up for the first device's request: that one shown instead", async () => {
+    const given = bridge({ outcome: "rejected" }, [view(REQUEST, INVITED)]);
+    const window = new HostWindow(given, { focus: INVITED.id });
+    await window.load();
+    given.waits(REQUEST.id);
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: REQUEST });
+  });
+
+  it("O71: a decision held not known; a newer request is shown beside it, view only, and the decision held stays what is recovered", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d4" }, [view(INVITED)], [{ host_id: A, request: REQUEST, device: null }]);
+    given.held.mockResolvedValue({ decision: "approve", phase: "unknown", hostId: A, request: REQUEST });
+    const window = new HostWindow(given, { focus: INVITED.id });
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST, newer: INVITED });
+    await window.approve();
+    await window.reject();
+    expect(given.approve).not.toHaveBeenCalled();
+    expect(given.reject).not.toHaveBeenCalled();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST, pending: true, newer: INVITED });
+    expect(given.settled).not.toHaveBeenCalled();
+  });
+
+  it("O71: a newer request arriving while the result is not known is shown, never in the decision's place", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d4" }, [view(REQUEST), view(REQUEST, INVITED)]);
+    given.held.mockResolvedValue({ decision: "reject", phase: "unknown", hostId: A, request: REQUEST });
+    const window = new HostWindow(given);
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST, newer: null });
+    given.showsAgain();
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST, newer: INVITED });
   });
 });

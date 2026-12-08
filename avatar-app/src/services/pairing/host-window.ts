@@ -1,6 +1,7 @@
 /**
  * The Host's local authorization window (Figma Onboarding O30–O40, O50, O51), as a service its
- * pages show: the first device's request waiting on this computer, decided by whoever uses it.
+ * pages show: the first device's request waiting on this computer, or the request Devices &
+ * access opened it for (`focus`: one made with an invitation, say), decided by whoever uses it.
  * The window runs inside the Host's own application, which gives it the bridge
  * (`platform/desktop/host-window`): its native side authenticates the operator and records the decision
  * through the Host's local socket, naming the request as shown. Here, each outcome stays apart:
@@ -15,6 +16,10 @@
  * clears what it is recovered from, and is never taken for that Host's history lost. A decision
  * kept from before Hosts were named is ended only by its request's own records, never by a Host
  * that has none.
+ *
+ * While a decision's result is not known, a newer request waiting is shown beside it, to be seen
+ * only (Figma O71): nothing else is decided until that result is, and the decision held stays
+ * what the window recovers.
  */
 import type { HostWindowBridge, HostWindowOutcome } from "../../platform/desktop";
 import type { PairingRequest } from "../../protocol";
@@ -55,6 +60,9 @@ export type HostWindowStep =
       readonly pending: boolean;
       readonly elsewhere: boolean;
       readonly unbound: boolean;
+      /** Another request waiting on the same Host meanwhile: shown, never decided until this
+       * result is known. */
+      readonly newer: PairingRequest | null;
     }
   /** The request ended without an approval, as the Host's record of it says (`state`: expired,
    * withdrawn, invalidated). */
@@ -80,6 +88,9 @@ function same(shown: PairingRequest, found: PairingRequest): boolean {
 
 export class HostWindow {
   readonly #bridge: HostWindowBridge | null;
+  /** The request this page was opened for, or the application said waits, if any; else the
+   * first device's waiting here. */
+  #focus: string | null;
   #step: HostWindowStep;
   /** Advanced by each page leaving: a result for an earlier one is dropped. */
   #page = 0;
@@ -98,8 +109,9 @@ export class HostWindow {
   #unwaiting: (() => void) | null = null;
   #unshown: (() => void) | null = null;
 
-  constructor(bridge: HostWindowBridge | null) {
+  constructor(bridge: HostWindowBridge | null, { focus = null }: { readonly focus?: string | null } = {}) {
     this.#bridge = bridge;
+    this.#focus = focus;
     this.#step = bridge === null ? { step: "unavailable" } : { step: "reading" };
   }
 
@@ -140,15 +152,36 @@ export class HostWindow {
     return made.done;
   }
 
-  /** The local request waiting, as the Host's own user reads it, and the Host that answered:
-   * both from the one answer, so that a request is never taken for another Host's. */
-  async #pending(): Promise<{ readonly request: PairingRequest | null; readonly hostId: string } | "unreadable"> {
+  /** The request waiting (the one this page was opened for, else the first device's), as the
+   * Host's own user reads it, and the Host that answered: both from the one answer, so that a
+   * request is never taken for another Host's. `besides`: a request not to take (one whose
+   * decision is held), any waiting other than it. */
+  async #pending(besides: string | null = null): Promise<{ readonly request: PairingRequest | null; readonly hostId: string } | "unreadable"> {
+    const wanted = (request: PairingRequest) =>
+      request.state === "pending" && (besides !== null ? request.id !== besides : this.#focus !== null ? request.id === this.#focus : request.kind === "local");
     try {
       const view = await this.#bridge!.pairing();
-      return { request: view.requests.find((request) => request.kind === "local" && request.state === "pending") ?? null, hostId: view.host_id };
+      return { request: view.requests.find(wanted) ?? null, hostId: view.host_id };
     } catch {
       return "unreadable";
     }
+  }
+
+  /** Another request waiting on the Host a decision held was made on, to be seen only. */
+  async #newer(held: PairingRequest, host: string | null): Promise<PairingRequest | null> {
+    if (host === null) return null; // A decision kept from before Hosts were named: whose would it be?
+    const found = await this.#pending(held.id);
+    return found !== "unreadable" && found.hostId === host ? found.request : null;
+  }
+
+  /** Read again what waits besides the decision held whose result is not known. */
+  async #readNewer(): Promise<void> {
+    const step = this.#step;
+    if (step.step !== "unknown") return;
+    const show = this.#on();
+    const newer = await this.#newer(step.request, this.#host);
+    const now = this.#step;
+    if (now.step === "unknown" && now.request === step.request && now.newer?.id !== newer?.id) show({ ...now, newer });
   }
 
   async #load(): Promise<void> {
@@ -167,7 +200,8 @@ export class HostWindow {
     }
     if (held !== null && held.phase === "unknown") {
       this.#host = held.hostId;
-      show({ step: "unknown", request: held.request, decision: held.decision, unread: false, pending: false, elsewhere: false, unbound: false });
+      const newer = await this.#newer(held.request, held.hostId);
+      show({ step: "unknown", request: held.request, decision: held.decision, unread: false, pending: false, elsewhere: false, unbound: false, newer });
       return;
     }
     if (held !== null) {
@@ -207,13 +241,19 @@ export class HostWindow {
   readonly #waiting = (requestId: string): void => {
     const step = this.#step;
     if ("request" in step && step.request.id === requestId && !this.#elsewhere()) return;
-    if (SETTLED.includes(step.step)) void this.load();
+    if (SETTLED.includes(step.step)) {
+      // The window was brought up for the first device's request: that one is shown now.
+      if (this.#focus !== requestId) this.#focus = null;
+      void this.load();
+    }
+    else if (step.step === "unknown") void this.#alone("read", () => this.#readNewer());
   };
 
   /** The window shown again, its page kept: read again, unless something is under way here or a
    * result not known is shown (read first, by its own Host). */
   readonly #shown = (): void => {
     if (SETTLED.includes(this.#step.step)) void this.load();
+    else if (this.#step.step === "unknown") void this.#alone("read", () => this.#readNewer());
   };
 
   /** Read what this window has to show: a decision the native side holds, else the request
@@ -250,7 +290,7 @@ export class HostWindow {
         show({ step: "refused", request, code: decided.code });
         return;
       case "unknown":
-        show({ step: "unknown", request, decision, unread: false, pending: false, elsewhere: false, unbound: false });
+        show({ step: "unknown", request, decision, unread: false, pending: false, elsewhere: false, unbound: false, newer: null });
         return;
       case "busy":
         // Another decision is held (another window began it): that one is shown instead.
@@ -328,9 +368,10 @@ export class HostWindow {
       if (step.step === "unknown") show({ ...step, unread: true, pending: false, elsewhere: false, unbound: false });
       return;
     }
+    const newer = step.step === "unknown" && found !== "other_host" ? await this.#newer(request, host) : null;
     if (found === "other_host") {
       // Another Host answers here now: nothing of it is taken, the decision held is kept.
-      if (step.step === "unknown") show({ ...step, unread: false, pending: false, elsewhere: true, unbound: false });
+      if (step.step === "unknown") show({ ...step, unread: false, pending: false, elsewhere: true, unbound: false, newer: null });
       return;
     }
     const now = found.request;
@@ -340,7 +381,7 @@ export class HostWindow {
     } else if (now === null && host === null) {
       // Kept from before Hosts were named, and nothing found of it: whichever Host answered
       // may not be the one it was made on. Kept; nothing is concluded from it.
-      if (step.step === "unknown") show({ ...step, unread: false, pending: false, elsewhere: false, unbound: true });
+      if (step.step === "unknown") show({ ...step, unread: false, pending: false, elsewhere: false, unbound: true, newer });
     } else if (now === null) {
       if (show({ step: "untold", request })) settled();
     } else if (now.state === "approved" || now.state === "completed") {
@@ -350,7 +391,7 @@ export class HostWindow {
     } else if (now.state === "pending" && step.step === "unknown") {
       // A decision whose result is unknown may still be being recorded: still waiting, the
       // request is checked again, and nothing about it is decided again from here.
-      show({ ...step, unread: false, pending: true, elsewhere: false, unbound: false });
+      show({ ...step, unread: false, pending: true, elsewhere: false, unbound: false, newer });
     } else if (now.state === "pending") {
       // Refused, nothing was recorded: reviewed again, as the request is now.
       if (show({ step: "review", request: now, canceled: false, changed: !same(request, now) })) settled();

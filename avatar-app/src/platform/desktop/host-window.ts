@@ -14,11 +14,16 @@
 import { z } from "zod";
 
 import {
+  deviceAnswerSchema,
+  deviceListSchema,
+  issuedCodeSchema,
   localOperationSchema,
   localWindowSchema,
   pairingDecisionSchema,
   pairingRequestSchema,
   pairingViewSchema,
+  type DeviceView,
+  type IssuedCode,
   type LocalOperation,
   type LocalWindow,
   type PairingDecision,
@@ -63,6 +68,16 @@ export interface HeldDecision {
 /** Another Host than the one a call was meant for answers this computer's socket now: it
  * refused the call, having done nothing, and nothing of its records is given. */
 export type OtherHost = "other_host";
+
+/** A change of the Host's own user's (an invitation, a revocation), verified only: done, with
+ * what the Host answered; `not_verified` (the verification lapsed: nothing sent); refused (the
+ * Host's code: `other_host` when another Host answers here); or not known (read again, never
+ * sent again). */
+export type OwnerChange<T> =
+  | { readonly outcome: "done"; readonly answer: T }
+  | { readonly outcome: "not_verified" }
+  | { readonly outcome: "refused"; readonly code: string }
+  | { readonly outcome: "unknown" };
 
 /** The management service as the Host application sees it. `owned`: the application started it
  * (quitting the application stops it); otherwise it was running already (a terminal, a service
@@ -142,6 +157,12 @@ export interface HostWindowBridge {
    * on: null when that Host keeps no record of it (it restarted since, or never received it),
    * which says nothing of whether it was done; `other_host` when another Host answers now. */
   localOperation(operation: string, hostId: string): Promise<LocalOperation | null | OtherHost>;
+  /** A new invitation on Host `hostId` (verified only); the code before it invalidated. */
+  invite(hostId: string): Promise<OwnerChange<IssuedCode>>;
+  /** Host `hostId`'s devices; `other_host` when another Host answers here now. */
+  devices(hostId: string): Promise<readonly DeviceView[] | OtherHost>;
+  /** Revoke device `deviceId` on Host `hostId` (verified only). */
+  revoke(deviceId: string, hostId: string): Promise<OwnerChange<DeviceView>>;
   /** Told when something the pages show changed on the native side (its service, a decision's
    * phase): they read again. */
   subscribe(listener: () => void): () => void;
@@ -172,6 +193,18 @@ const heldSchema = z
   })
   .nullable();
 const otherHostSchema = z.strictObject({ other_host: z.literal(true) }).transform((): OtherHost => "other_host");
+/** An owner change's answer, its done value read by `value`. */
+function ownerChangeSchema<T>(value: z.ZodType<T>) {
+  return z.discriminatedUnion("outcome", [
+    z.strictObject({ outcome: z.literal("done"), answer: value }),
+    z.strictObject({ outcome: z.literal("not_verified") }),
+    z.strictObject({ outcome: z.literal("refused"), code: z.string() }),
+    z.strictObject({ outcome: z.literal("unknown") }),
+  ]);
+}
+const invitedSchema = ownerChangeSchema(issuedCodeSchema);
+const revokedSchema = ownerChangeSchema(deviceAnswerSchema.transform((answer) => answer.device));
+const devicesSchema = z.union([otherHostSchema, deviceListSchema.transform((listed) => listed.devices)]);
 const infoSchema = z.strictObject({
   name: z.string(),
   hostId: z.string().nullable(),
@@ -267,6 +300,9 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
     openLocal: (operation, hostId) => ask("openLocal", localChangeSchema, { operation, hostId }),
     closeLocal: (operation, hostId) => ask("closeLocal", localChangeSchema, { operation, hostId }),
     localOperation: (operation, hostId) => ask("localOperation", z.union([otherHostSchema, localOperationSchema.nullable()]), { operation, hostId }),
+    invite: (hostId) => ask("invite", invitedSchema, { hostId }) as Promise<OwnerChange<IssuedCode>>,
+    devices: (hostId) => ask("devices", devicesSchema, { hostId }),
+    revoke: (deviceId, hostId) => ask("revoke", revokedSchema, { deviceId, hostId }) as Promise<OwnerChange<DeviceView>>,
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),
     shown: (listener) => on((event) => event.type === "shown" && listener()),
     waiting: (listener) => on((event) => event.type === "request" && listener(event.requestId)),

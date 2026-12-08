@@ -37,7 +37,7 @@ public struct BridgeContext: Sendable {
 public final class BridgeRouter: @unchecked Sendable {
     static let operations: Set<String> = [
         "pairing", "decision", "held", "approve", "reject", "outcome", "cancelAuthentication", "settled", "close",
-        "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation",
+        "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation", "invite", "devices", "revoke",
     ]
 
     let context: BridgeContext
@@ -65,6 +65,7 @@ public final class BridgeRouter: @unchecked Sendable {
     static func sha(_ args: JSONObject) throws -> String { try string(args, "credentialSha256", "[0-9a-f]{64}") }
     static func operation(_ args: JSONObject) throws -> String { try string(args, "operation", "[A-Za-z0-9_-]{22}") }
     static func host(_ args: JSONObject) throws -> String { try string(args, "hostId", "[a-z2-7]{32}") }
+    static func device(_ args: JSONObject) throws -> String { try string(args, "deviceId", "[0-9a-f]{16}") }
     /// A Host ID, or none (`null`: a decision held from before Hosts were named).
     static func optionalHost(_ args: JSONObject) throws -> String? { args["hostId"] is NSNull || args["hostId"] == nil ? nil : try host(args) }
 
@@ -131,6 +132,12 @@ public final class BridgeRouter: @unchecked Sendable {
             return await recovery.change(open: false, operation: try Self.operation(args), host: try Self.host(args))
         case "localOperation":
             return try await recovery.operation(try Self.operation(args), host: try Self.host(args))
+        case "invite":
+            return await recovery.invite(host: try Self.host(args))
+        case "devices":
+            return try await recovery.devices(host: try Self.host(args))
+        case "revoke":
+            return await recovery.revoke(try Self.device(args), host: try Self.host(args))
         default:
             throw BridgeError.unsupported(op)
         }

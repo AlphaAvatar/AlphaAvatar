@@ -1,7 +1,7 @@
 /** Invitations v2 as a Host makes them, read by the App: what it takes, and what it refuses. */
 import { describe, expect, it } from "@jest/globals";
 
-import { InvitationError, expired, parseInvitation, pinForPeople } from "../../src/protocol";
+import { InvitationError, expired, parseInvitation, pinForPeople, reachesOtherDevices } from "../../src/protocol";
 
 const PIN = "aF5vNmwIl8YqJJy7_bu2oyOiQ2LUgXFNbpiAEksh27I";
 const KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEL8zjCQW2sy7VAMHITQkupElJ8yEauPy5XI-vBAvrgcr18KW9qKiiFlUqdkbP_uutOpc6ZWIwNQqowW48D-H-LQ";
@@ -77,5 +77,20 @@ describe("an invitation", () => {
     expect(pinForPeople(PIN)).toMatch(/^([0-9A-F]{4} ){15}[0-9A-F]{4}$/);
     // As the Host's CLI shows it (avatar-host tls.pin_for_people), for people to compare.
     expect(pinForPeople(PIN).startsWith("685E 6F36 6C08 97C6")).toBe(true);
+  });
+});
+
+describe("an invitation another device can use", () => {
+  const routes = (...given: string[]) => parseInvitation(link([...without("r"), ...given.map((route): [string, string] => ["r", route])]));
+
+  it("names a route off this computer's loopback", () => {
+    expect(reachesOtherDevices(routes("https://192.168.1.20:8091"))).toBe(true);
+    expect(reachesOtherDevices(routes("https://127.0.0.1:8091", "https://mac.example:8443"))).toBe(true);
+  });
+
+  it("is not one with this computer's loopback only: a phone would take it for itself", () => {
+    expect(reachesOtherDevices(routes("https://127.0.0.1:8091"))).toBe(false);
+    expect(reachesOtherDevices(routes("https://127.8.9.10:8091", "https://localhost:8443"))).toBe(false);
+    expect(reachesOtherDevices(routes("https://[::1]:8091"))).toBe(false);
   });
 });

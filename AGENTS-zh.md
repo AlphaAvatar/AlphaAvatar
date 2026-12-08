@@ -67,7 +67,7 @@ Python 工作区包含四个基础包和十二个插件包。
 | `avatar-plugins/foundation/` | Context、Loop、Provider 和 Voice 的实现。 | [插件边界](avatar-plugins/README.md)。 |
 | `avatar-plugins/perception/` | Router、Memory、Persona、Character 和 Status。 | [插件目录](README.md#alphaavatar-plugins)。 |
 | `avatar-plugins/tools/` | DeepResearch、MCP 和 RAG。 | [插件边界](avatar-plugins/README.md)。 |
-| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储、连接监督、通过邀请配对，以及 iOS 传输层模块（`modules/`）；尚未提供可安装的 App。 | [App README](avatar-app/README.md)。 |
+| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储、连接监督、通过邀请配对、Host 的设备与访问（邀请、审批、吊销），以及 iOS 传输层模块（`modules/`）；尚未提供可安装的 App。 | [App README](avatar-app/README.md)。 |
 | `examples/` | 完整配置示例及配套示例。 | [示例 README](examples/README.md)。 |
 | `tests/fixtures/` | 共享小样本及按需启用的大样本清单。 | `conftest.py` 和样本清单。 |
 | `packaging/linux/` | Linux 包构建、安装及能力 wheel。 | [Setup 指南](docs/cli/setup.md)、[升级指南](docs/cli/upgrade.md)、[清理指南](docs/cli/cleanup.md)。 |

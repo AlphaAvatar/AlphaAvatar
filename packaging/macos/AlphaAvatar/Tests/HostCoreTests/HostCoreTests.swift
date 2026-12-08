@@ -65,7 +65,9 @@ final class BindingTests: XCTestCase {
         other["state"] = "approved"
         XCTAssertEqual(Binding.refusal(requestId, shown: shown, read: RequestFacts(other)), "pairing_decided")
         other = read.raw
-        other["kind"] = "invitation"
+        other["kind"] = "invitation" // Another device's, invited: decided here too
+        XCTAssertNil(Binding.refusal(requestId, shown: shown, read: RequestFacts(other)))
+        other["kind"] = "unknown_kind"
         XCTAssertEqual(Binding.refusal(requestId, shown: shown, read: RequestFacts(other)), "pairing_mismatch")
     }
 
@@ -256,6 +258,79 @@ final class RecoveryTests: XCTestCase {
     }
 }
 
+final class OwnerAccessTests: XCTestCase {
+    func recovery(_ host: FakeHost, _ session: OwnerSession = OwnerSession()) -> Recovery {
+        let api = HostAPI(transport: host)
+        return Recovery(api: { api }, session: session, authenticator: FakeAuthenticator(.verified))
+    }
+
+    func testNoInvitationNorRevocationUntilVerifiedNorOnceItLapsed() async {
+        let host = FakeHost()
+        let clock = TestClock()
+        let recovery = recovery(host, OwnerSession(lasts: 60, now: { clock.now }))
+        let invited = await recovery.invite(host: hostA)
+        let revoked = await recovery.revoke("0123456789abcdef", host: hostA)
+        XCTAssertEqual(invited["outcome"] as? String, "not_verified")
+        XCTAssertEqual(revoked["outcome"] as? String, "not_verified")
+        XCTAssertTrue(host.sent.isEmpty)
+        _ = await recovery.verify()
+        clock.now = clock.now.addingTimeInterval(61)
+        let lapsed = await recovery.invite(host: hostA)
+        XCTAssertEqual(lapsed["outcome"] as? String, "not_verified")
+        XCTAssertTrue(host.sent.isEmpty)
+    }
+
+    func testEachIsSentOnceToTheHostItNamesItsAnswerKept() async throws {
+        let host = FakeHost()
+        let recovery = recovery(host)
+        _ = await recovery.verify()
+        host.answers["POST /api/pairing/codes"] = (201, ["code": "ABCD2345", "generation": "0123456789abcdef"])
+        let invited = await recovery.invite(host: hostA)
+        XCTAssertEqual(invited["outcome"] as? String, "done")
+        XCTAssertEqual((invited["answer"] as? JSONObject)?["code"] as? String, "ABCD2345")
+        host.answers["DELETE /api/devices/0123456789abcdef"] = (200, ["device": ["id": "0123456789abcdef"]])
+        let revoked = await recovery.revoke("0123456789abcdef", host: hostA)
+        XCTAssertEqual(revoked["outcome"] as? String, "done")
+        XCTAssertEqual(host.sent.map { "\($0.method) \($0.path)" }, ["POST /api/pairing/codes", "DELETE /api/devices/0123456789abcdef"])
+        XCTAssertEqual(host.sent.map(\.host), [hostA, hostA])
+    }
+
+    func testAnotherHostRefusesHavingDoneNothingAnAnswerLostIsUnknownARefusalItsCode() async throws {
+        let host = FakeHost()
+        let recovery = recovery(host)
+        _ = await recovery.verify()
+        let other = String(repeating: "b", count: 32)
+        let elsewhere = await recovery.revoke("0123456789abcdef", host: other)
+        XCTAssertEqual(elsewhere["outcome"] as? String, "refused")
+        XCTAssertEqual(elsewhere["code"] as? String, "other_host")
+        XCTAssertTrue(host.sent.isEmpty)
+        host.answers["POST /api/pairing/codes"] = .some(nil)
+        let lost = await recovery.invite(host: hostA)
+        XCTAssertEqual(lost["outcome"] as? String, "unknown")
+        host.answers["DELETE /api/devices/0123456789abcdef"] = (404, ["error": ["code": "not_found", "message": "", "details": NSNull()]])
+        let gone = await recovery.revoke("0123456789abcdef", host: hostA)
+        XCTAssertEqual(gone["code"] as? String, "not_found")
+        host.answers["POST /api/pairing/codes"] = (503, ["error": ["code": "host_stopping", "message": "", "details": NSNull()]])
+        let failed = await recovery.invite(host: hostA)
+        XCTAssertEqual(failed["outcome"] as? String, "unknown") // A 5xx says nothing of what was done
+    }
+
+    func testDevicesAreReadFromTheHostTheyAreAskedOfAnotherSaysSo() async throws {
+        let host = FakeHost()
+        let recovery = recovery(host)
+        host.answers["GET /api/devices"] = (200, ["devices": [["id": "0123456789abcdef"]]])
+        let listed = try await recovery.devices(host: hostA) as? JSONObject
+        XCTAssertEqual((listed?["devices"] as? [JSONObject])?.count, 1)
+        let other = try await recovery.devices(host: String(repeating: "b", count: 32)) as? JSONObject
+        XCTAssertEqual(other?["other_host"] as? Bool, true)
+        host.answers["GET /api/devices"] = .some(nil)
+        do {
+            _ = try await recovery.devices(host: hostA)
+            XCTFail("unreadable")
+        } catch {}
+    }
+}
+
 final class BridgeTests: XCTestCase {
     func router(_ host: FakeHost = FakeHost()) -> BridgeRouter {
         let api = HostAPI(transport: host)
@@ -293,6 +368,12 @@ final class BridgeTests: XCTestCase {
             ["op": "closeLocal", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ", "hostId": "not-a-host-id"]],
             ["op": "localOperation", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ", "hostId": hostA.uppercased()]],
             ["op": "decision", "args": ["requestId": requestId, "credentialSha256": shown.credentialSha256, "hostId": "x"]],
+            // Devices & access: each names its Host, and a device by its ID only.
+            ["op": "invite", "args": [:]],
+            ["op": "devices", "args": ["hostId": "not-a-host-id"]],
+            ["op": "revoke", "args": ["deviceId": "0123456789abcdef"]],
+            ["op": "revoke", "args": ["deviceId": "../self", "hostId": hostA]],
+            ["op": "revoke", "args": ["deviceId": "0123456789ABCDEF", "hostId": hostA]],
         ]
         for message in wrong {
             do {

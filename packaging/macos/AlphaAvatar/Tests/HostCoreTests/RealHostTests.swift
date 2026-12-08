@@ -11,10 +11,19 @@ import Darwin
 import Glibc
 #endif
 
-/// Where a real-Host test has got to, written at once (standard error, unbuffered): a run cut
-/// short still shows the last step it reached, which buffered test output does not.
+/// Where a real-Host test has got to, written at once: on standard error (unbuffered), and on its
+/// own to the file `ALPHAAVATAR_TEST_PROGRESS` names, each line flushed to disk before the test
+/// goes on. A run cut short (killed at a timeout, say) keeps the last step it reached there,
+/// whatever becomes of the test's own output.
 func reached(_ step: String) {
-    FileHandle.standardError.write(Data("RealHostTests: \(step)\n".utf8))
+    let line = Data("RealHostTests: \(step)\n".utf8)
+    FileHandle.standardError.write(line)
+    guard let path = ProcessInfo.processInfo.environment["ALPHAAVATAR_TEST_PROGRESS"] else { return }
+    let file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard file >= 0 else { return }
+    defer { close(file) }
+    _ = line.withUnsafeBytes { write(file, $0.baseAddress, $0.count) }
+    fsync(file)
 }
 
 final class RealHostTests: XCTestCase {
@@ -153,6 +162,25 @@ final class RealHostTests: XCTestCase {
         let decision = try await restarted.decision(second.id, credentialSha256: sha2)
         XCTAssertTrue(decision["request"] is NSNull)
         XCTAssertEqual((decision["device"] as? JSONObject)?["id"] as? String, deviceId)
+
+        reached("Devices & access as the owner: invite, list and revoke, verified, on the Host named")
+        let owner = Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth)
+        let unverified = await owner.invite(host: mine)
+        XCTAssertEqual(unverified["outcome"] as? String, "not_verified")
+        _ = await owner.verify()
+        let invited = await owner.invite(host: mine)
+        XCTAssertEqual(invited["outcome"] as? String, "done")
+        let issued = try XCTUnwrap(invited["answer"] as? JSONObject)
+        XCTAssertEqual(issued["host_id"] as? String, mine)
+        XCTAssertNotNil(issued["generation"] as? String)
+        let held = try await owner.devices(host: mine) as? JSONObject
+        XCTAssertTrue(((held?["devices"] as? [JSONObject]) ?? []).contains { $0["id"] as? String == deviceId })
+        let misaddressedRevoke = await owner.revoke(deviceId, host: hostB)
+        XCTAssertEqual(misaddressedRevoke["code"] as? String, "other_host")
+        let revoked = await owner.revoke(deviceId, host: mine)
+        XCTAssertEqual(revoked["outcome"] as? String, "done")
+        let after = try await owner.devices(host: mine) as? JSONObject
+        XCTAssertFalse(((after?["devices"] as? [JSONObject]) ?? []).contains { $0["id"] as? String == deviceId })
     }
 
     /// The App window's link to this computer's Host, over its real socket: the reads a managing

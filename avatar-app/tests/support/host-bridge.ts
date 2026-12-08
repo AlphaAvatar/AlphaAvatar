@@ -6,8 +6,8 @@
  */
 import { jest } from "@jest/globals";
 
-import type { HostInfo, HostWindowBridge, HostWindowOutcome, LocalChange, Verification } from "../../src/platform/desktop";
-import type { LocalOperation } from "../../src/protocol";
+import type { HostInfo, HostWindowBridge, HostWindowOutcome, LocalChange, OwnerChange, Verification } from "../../src/platform/desktop";
+import type { DeviceView, IssuedCode, LocalOperation } from "../../src/protocol";
 
 export const HOST_INFO: HostInfo = {
   name: "Studio Mac",
@@ -35,6 +35,9 @@ export function nativeRest(more: { readonly verification?: Verification; readonl
     openLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.opened ?? { outcome: "done", window: null }),
     closeLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.closed ?? { outcome: "done", window: null }),
     localOperation: jest.fn(async (_operation: string, _hostId: string): Promise<LocalOperation | null | "other_host"> => null),
+    invite: jest.fn(async (_hostId: string): Promise<OwnerChange<IssuedCode>> => ({ outcome: "unknown" })),
+    devices: jest.fn(async (_hostId: string): Promise<readonly DeviceView[] | "other_host"> => []),
+    revoke: jest.fn(async (_deviceId: string, _hostId: string): Promise<OwnerChange<DeviceView>> => ({ outcome: "unknown" })),
     subscribe: jest.fn((listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

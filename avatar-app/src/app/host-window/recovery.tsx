@@ -26,6 +26,7 @@ export default function HostRecoveryPage() {
       actions={recovery}
       host={name}
       onReview={() => navigate.replace(paths.hostRequest)}
+      onDevices={(invite) => navigate.replace(invite ? paths.hostInvite : paths.hostDevices)}
       onHome={() => navigate.replace(paths.hostApp)}
       onClose={() => bridge?.close()}
     />

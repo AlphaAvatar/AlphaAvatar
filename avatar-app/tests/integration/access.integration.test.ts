@@ -1,0 +1,294 @@
+/**
+ * Devices & access against real Hosts (`alphaavatar host start` in temporary homes, no Avatar
+ * configuration, no model, no paid service), over real HTTP: a device holding `pair` invites
+ * another (its invitation made by the Host), the other asks with the App's own pairing, is
+ * approved from Devices & access, confirms and saves its access by itself, and is revoked; a
+ * device with `manage` only is refused by the Host itself, whatever a page shows; two Hosts' lists
+ * never mix; the owner's calls name their Host. Credentials are synthetic.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { networkInterfaces } from "node:os";
+
+import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+
+import { fetchTransport, type HttpTransport } from "../../src/platform/http";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { DeviceCredential, HostError, parseInvitation, type DeviceView, type IssuedCode, type PairingView } from "../../src/protocol";
+import { HostAccess } from "../../src/services/access/host-access";
+import { devicePort, ownerPort, type AccessPort } from "../../src/services/access/ports";
+import { ConnectionSupervisor, type BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
+import { HostClient } from "../../src/services/hosts/host-client";
+import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
+import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
+import { webTestCrypto } from "../support/fake-hosts";
+import { HOST_INFO, nativeRest } from "../support/host-bridge";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
+import { startHost, type RunningHost } from "./support/host";
+
+const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const newKey = (bytes: number) => randomBytes(bytes).toString("base64url");
+const credential = () => new DeviceCredential(randomBytes(32).toString("base64url"));
+const still = { now: () => Date.now(), setTimeout: () => 0, clearTimeout: () => undefined };
+
+/** A browser on `on`'s computer, at its local entry, as its page asks: its own origin. */
+function browser(on: RunningHost): HostClient {
+  const origin = new URL(on.localUrl).origin;
+  const transport: HttpTransport = {
+    seesKeys: false,
+    send: (request) => fetchTransport().send({ ...request, headers: { ...request.headers, Origin: origin, "Sec-Fetch-Site": "same-origin" } }),
+  };
+  return new HostClient({ baseUrl: on.localUrl, transport });
+}
+
+/** A device of `on` holding `scopes`: asked on its computer (in a local window its own user
+ * opens), approved by that user, confirmed; it calls the Host at its local entry. */
+async function deviceOf(on: RunningHost, scopes: ("manage" | "pair")[]): Promise<{ readonly client: HostClient; readonly id: string }> {
+  const held = credential();
+  const requestId = randomBytes(16).toString("base64url");
+  expect((await on.local("POST", "/api/pairing/local/open", { operation: randomBytes(16).toString("base64url") })).status).toBe(200);
+  await browser(on).submitLocal(requestId, { deviceName: "Family browser", scopes, credentialSha256: sha256(held.reveal()) });
+  const approved = await on.approve(requestId);
+  expect(approved.status).toBe(200);
+  const client = browser(on).withCredential(held);
+  const confirmed = await client.confirmSelf();
+  return { client, id: confirmed.id };
+}
+
+/** Its saved entry and supervisor, as far as Devices & access reads them: its credential's scopes
+ * and device, and each call made with its credential on the Host. */
+function portOf(device: { readonly client: HostClient; readonly id: string }, scopes: ("manage" | "pair")[]): AccessPort {
+  const entry = { credential: { deviceId: device.id, scopes } } as unknown as HostEntry;
+  const supervisor = { operate: async <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>) => work(device.client, new AbortController().signal) } as unknown as BorrowedSupervisor;
+  return devicePort(entry, supervisor);
+}
+
+async function until(service: PairingService, what: string, holds: (step: PairingStep) => boolean, ms = 20_000): Promise<PairingStep> {
+  for (let waited = 0; waited < ms; waited += 50) {
+    if (holds(service.snapshot())) return service.snapshot();
+    await delay(50);
+  }
+  throw new Error(`Not ${what} within ${ms} ms: ${JSON.stringify(service.snapshot())}`);
+}
+
+function target(issued: IssuedCode, deviceName: string): PairingTarget {
+  const { url, routes, code, generation, identityKey, spki, expiresAt } = parseInvitation(issued.invitation!);
+  return { kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: "remembered" };
+}
+
+describe("Devices & access with a real Host", () => {
+  let host: RunningHost;
+  let admin: { readonly client: HostClient; readonly id: string };
+  let registry: HostRegistry;
+
+  beforeAll(async () => {
+    host = await startHost();
+    admin = await deviceOf(host, ["manage", "pair"]);
+    let ids = 0;
+    registry = new HostRegistry({ records: new MemoryRecords(), secrets: new MemorySecrets(), newId: () => `id-${(ids += 1)}`, lock: runtimeLock("access-integration") });
+    await registry.load();
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  it("invite → the new device asks → approved here → it confirms and saves by itself → revoked here", async () => {
+    const port = portOf(admin, ["manage", "pair"]);
+    const access = new HostAccess(port, { clock: still });
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "ready", devices: [{ id: admin.id }] });
+
+    // This Host serves on this computer's loopback only: its invitation is never offered.
+    await access.invite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unreachable" });
+
+    // The invitation the Host made, as a phone on its network would open it (the test is on the
+    // same computer, so its loopback route works here).
+    const made = await port.invite(access.snapshot().hostId!, new AbortController().signal);
+    expect(made.outcome).toBe("done");
+    const issued = (made as { value: IssuedCode }).value;
+    const phone = new PairingService({ registry, transport: fetchTransport(), crypto: webTestCrypto, newKey, sha256: async (text) => sha256(text) });
+    phone.attach();
+    try {
+      await phone.begin(target(issued, "Studio iPhone"));
+      await phone.request();
+      await until(phone, "waiting", (step) => step.step === "waiting");
+
+      await access.load();
+      const [waiting] = access.snapshot().requests;
+      expect(waiting).toMatchObject({ kind: "invitation", device_name: "Studio iPhone", state: "pending" });
+      await Promise.all([access.approve(waiting!), access.approve(waiting!)]); // Twice pressed: once sent
+      expect(access.snapshot().decisions[waiting!.id]).toMatchObject({ step: "approved", access: "current" });
+
+      expect(await until(phone, "saved", (step) => step.step === "saved")).toMatchObject({ scopes: ["manage"] });
+      const saved = registry.snapshot().hosts[0]!;
+      expect(saved.credential).toMatchObject({ state: "held", stage: "confirmed", scopes: ["manage"] });
+
+      // The phone with manage only: Devices & access says so (P08) — and the Host refuses it
+      // itself, whatever a page shows.
+      const supervisor = new ConnectionSupervisor({ registry, entryId: saved.id, transport: fetchTransport(), crypto: webTestCrypto, newKey });
+      supervisor.start();
+      for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) await delay(50);
+      const phonePort = devicePort(saved, supervisor);
+      expect(phonePort.allowed).toBe(false);
+      await expect(supervisor.operate((client) => client.newCode())).rejects.toMatchObject({ kind: "forbidden" });
+      await expect(supervisor.operate((client) => client.revokeDevice(admin.id))).rejects.toMatchObject({ kind: "forbidden" });
+      expect(await supervisor.operate((client) => client.pairing().then(() => "read", (error: HostError) => error.kind))).toBe("forbidden");
+
+      // Revoked from Devices & access: listed no more, and its credential refused.
+      await access.load();
+      const phoneDevice = access.snapshot().devices.find((shown) => shown.name === "Studio iPhone")!;
+      expect(phoneDevice.confirmed_at).not.toBeNull();
+      await access.revoke(phoneDevice.id);
+      expect(access.snapshot().revocations[phoneDevice.id]).toEqual({ step: "revoked" });
+      await access.load();
+      expect(access.snapshot().devices.map((shown) => shown.id)).not.toContain(phoneDevice.id);
+      await expect(supervisor.operate((client) => client.status())).rejects.toMatchObject({ kind: "unauthorized" });
+      await supervisor.stop();
+    } finally {
+      await phone.close();
+      for (const saved of registry.snapshot().hosts) await registry.forget(saved.id);
+    }
+  }, 120_000);
+
+  it("a decision refused by the Host is said so; the request read as the Host has it, never decided twice", async () => {
+    const port = portOf(admin, ["manage", "pair"]);
+    const made = await port.invite((await port.pairing(new AbortController().signal) as PairingView).host_id, new AbortController().signal);
+    const issued = (made as { value: IssuedCode }).value;
+    const asking = credential();
+    const requestId = randomBytes(16).toString("base64url");
+    const plain = new HostClient({ baseUrl: host.url, transport: fetchTransport() });
+    await plain.submitPairing(requestId, { code: issued.code, generation: issued.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(asking.reveal()) });
+
+    const access = new HostAccess(port, { clock: still });
+    await access.load();
+    const shown = access.snapshot().requests.find((request) => request.id === requestId)!;
+    // Rejected meanwhile (another device holding pair): this page's approval refused, nothing approved.
+    expect((await host.local("POST", `/api/pairing/requests/${requestId}/reject`, {})).status).toBe(200);
+    await access.approve(shown);
+    expect(access.snapshot().decisions[requestId]).toMatchObject({ step: "refused" });
+    const decision = await admin.client.decision(requestId, sha256(asking.reveal()));
+    expect(decision).toMatchObject({ request: { state: "rejected" }, device: null });
+  }, 60_000);
+
+  it("an expired or replaced invitation: its code ended, said so; the Host makes a new generation", async () => {
+    const port = portOf(admin, ["manage", "pair"]);
+    const access = new HostAccess(port, { clock: still });
+    await access.load();
+    const first = (await port.invite(access.snapshot().hostId!, new AbortController().signal)) as { value: IssuedCode };
+    const second = (await port.invite(access.snapshot().hostId!, new AbortController().signal)) as { value: IssuedCode };
+    expect(second.value.generation).not.toBe(first.value.generation);
+    await access.load();
+    expect(access.snapshot().code?.generation).toBe(second.value.generation);
+    // The first code, used now, is told its code ended: never counted against the current one.
+    const plain = new HostClient({ baseUrl: host.url, transport: fetchTransport() });
+    await expect(
+      plain.submitPairing(randomBytes(16).toString("base64url"), { code: first.value.code, generation: first.value.generation, deviceName: "Late phone", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) }),
+    ).rejects.toBeInstanceOf(HostError);
+  }, 60_000);
+});
+
+describe("two Hosts, each its own devices", () => {
+  let one: RunningHost;
+  let two: RunningHost;
+
+  beforeAll(async () => {
+    [one, two] = await Promise.all([startHost(), startHost()]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await Promise.all([one?.stop(), two?.stop()]);
+  });
+
+  it("each page lists its own Host's devices only; a credential of one is nothing on the other", async () => {
+    // One local request at a time on each Host: its devices made one after another.
+    const [a, b] = await Promise.all([deviceOf(one, ["manage", "pair"]), deviceOf(two, ["manage", "pair"])]);
+    const others = [await deviceOf(one, ["manage"]), await deviceOf(one, ["manage"]), await deviceOf(two, ["manage"])];
+    const onOne = new HostAccess(portOf(a, ["manage", "pair"]), { clock: still });
+    const onTwo = new HostAccess(portOf(b, ["manage", "pair"]), { clock: still });
+    await Promise.all([onOne.load(), onTwo.load()]);
+    expect(onOne.snapshot().hostId).not.toBe(onTwo.snapshot().hostId);
+    expect(onOne.snapshot().devices.map((device) => device.id).sort()).toEqual([a.id, others[0]!.id, others[1]!.id].sort());
+    expect(onTwo.snapshot().devices.map((device) => device.id).sort()).toEqual([b.id, others[2]!.id].sort());
+
+    // One's device revoked on one; two's devices untouched.
+    await onOne.revoke(others[0]!.id);
+    await onTwo.load();
+    expect(onTwo.snapshot().devices).toHaveLength(2);
+    const crossed = new HostClient({ baseUrl: two.url, transport: fetchTransport() }).withCredential(credential());
+    await expect(crossed.devices()).rejects.toMatchObject({ kind: "unauthorized" });
+  }, 120_000);
+
+  it("the owner's calls name their Host: another answering this computer refuses them, having done nothing", async () => {
+    const status = async (on: RunningHost) => ((await on.local("GET", "/api/host/status")).json as { host_id: string }).host_id;
+    let current = one;
+    const json = <T,>(answer: { status: number; json: unknown }) => answer.json as T;
+    const refused = (answer: { status: number; json: unknown }) => (answer.json as { error: { code: string } }).error.code;
+    const owner = ownerPort({
+      ...nativeRest(),
+      host: async () => ({ ...HOST_INFO, hostId: await status(current) }),
+      pairing: async () => json<PairingView>(await current.local("GET", "/api/pairing")),
+      decision: async () => "other_host",
+      approve: async () => ({ outcome: "unknown" }),
+      reject: async () => ({ outcome: "unknown" }),
+      close: () => undefined,
+      devices: async (hostId) => {
+        const answer = await current.local("GET", "/api/devices", undefined, hostId);
+        return answer.status === 421 ? "other_host" : json<{ devices: DeviceView[] }>(answer).devices;
+      },
+      invite: async (hostId) => {
+        const answer = await current.local("POST", "/api/pairing/codes", {}, hostId);
+        return answer.status === 201 ? { outcome: "done", answer: json<IssuedCode>(answer) } : { outcome: "refused", code: refused(answer) };
+      },
+      revoke: async (deviceId, hostId) => {
+        const answer = await current.local("DELETE", `/api/devices/${deviceId}`, undefined, hostId);
+        return answer.status === 200 ? { outcome: "done", answer: json<{ device: DeviceView }>(answer).device } : { outcome: "refused", code: refused(answer) };
+      },
+    });
+    const kept = await deviceOf(one, ["manage"]);
+    const access = new HostAccess(owner, { clock: still });
+    await access.load();
+    const shownHost = access.snapshot().hostId!;
+    expect(shownHost).toBe(await status(one));
+
+    // Two answers this computer now: the page's invitation and revocation are meant for one.
+    current = two;
+    await access.invite();
+    expect(access.snapshot().invite).toEqual({ step: "refused", code: "other_host" });
+    await access.revoke(kept.id);
+    expect(access.snapshot().revocations[kept.id]).toEqual({ step: "refused", code: "other_host" });
+    expect((await one.local("GET", "/api/devices")).json).toMatchObject({ devices: expect.arrayContaining([expect.objectContaining({ id: kept.id })]) });
+    await access.load();
+    expect(access.snapshot().load).toBe("elsewhere"); // Two's list is never shown as one's
+    current = one;
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "ready", hostId: shownHost });
+    current = two;
+    await access.load();
+    await access.follow(); // Asked for: two shown, as itself, nothing of one's kept
+    expect(access.snapshot()).toMatchObject({ load: "ready", hostId: await status(two), revocations: {} });
+  }, 120_000);
+});
+
+describe("a Host reachable on this computer's network", () => {
+  let host: RunningHost;
+  const lan = Object.values(networkInterfaces()).flat().some((address) => address !== undefined && !address.internal && address.family === "IPv4");
+
+  beforeAll(async () => {
+    host = await startHost({ bind: "0.0.0.0" });
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  it("its invitation names a route another device can use, and is offered", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"]), { clock: still });
+    await access.load();
+    await access.invite();
+    // Without a network address on this machine, the Host has none to name: said so, never 127.0.0.1.
+    expect(access.snapshot().invite).toMatchObject({ step: lan ? "shown" : "unreachable" });
+  }, 60_000);
+});

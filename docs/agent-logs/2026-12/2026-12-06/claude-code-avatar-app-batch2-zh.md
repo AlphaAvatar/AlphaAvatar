@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -2043,8 +2043,110 @@
 - `RealHostTests` 在每个阶段向标准错误无缓冲写一行进度（`RealHostTests: …`），被取消时也能看到最后到达的步骤；
 - 测试用的本机入口 TCP 请求加 30 秒读写超时（原先没有）。
 
-**另外已重跑该提交（第 2 次 attempt），用来判断能否重现：** 结果见最终报告。
+**第 2 次 attempt（重跑，用来判断能否重现）：** 没有执行。job `147342742467` 没有分配到 runner、0 个步骤；你推送 `661f6eaf` 后，工作流的并发规则把它取消了（"Canceling since a higher priority waiting request … exists"）。所以 `8e6b9e5e` 的 macOS 结果只有第 1 次：编译、单元测试、打包通过，安装后的真实 Host 测试卡住。
+
+**`661f6eaf`（包含本轮修复和上述诊断）的 macOS 运行 `48027621209`：** 成功，job `147344168858`，09:16:04–09:19:38，所有步骤都执行了。
+
+| 步骤 | 结果 |
+| --- | --- |
+| 编译与单元测试（HostCore's tests） | macOS 15.8.2、Swift 6.1.2；执行 53 项，2 项真实 Host 测试按设计跳过 |
+| 打包（Build the application bundle） | 成功，生成 `AlphaAvatar-0.6.9-661f6eaf5fff-macos-arm64.zip`；ad hoc 签名（没有 Developer ID） |
+| 公证 | 没有凭据，按设计未执行 |
+| 安装后检查（Installed into Applications） | `--self-check` 通过；用内置运行时跑的 2 项真实 Host 测试通过（6.2 秒、5.3 秒），新加的进度行从启动 Host 一直到 tear down，按顺序都出现了 |
+| 打开 → 自动连接 → 退出 → 再次打开 | 成功 |
+
+**仍不知道的：** 这次没有重现 `8e6b9e5e` 的卡住，原因仍未确定。现在有了 10 分钟的步骤超时和进度行，再出现时会在该步骤失败，并显示最后到达的阶段。
+
+**仍不能当作完成的：** 签名、公证和真实 Mac 人工验收。
+
+**写入本节时：** `661f6eaf` 的 Docs site 已成功；Quality、Linux package 仍在运行。
 
 ### 73.8 下一步
 
 停在阶段 1.2，等待 review、提交，以及本轮提交对应的 CI；不进入阶段 2。
+
+## 74. 阶段 2 第一段：邀请、审批与设备管理（2026-12-08）
+
+### 74.0 起点与阶段 1.2 的记录
+
+- **起点：** `661f6eaf`。它的 Quality（`48027621207`）、Linux package（`48027621343`）、macOS package（`48027621209`）、Docs site（`48027622099`）均成功；§73.7 写入时后两项还在运行，此处补记结果，不改 §73。
+- **阶段 1.2：** 已实现，CI 通过；交付验收仍未完成。仍未完成的有：Developer ID 签名、公证、真实 Mac 上的系统认证、钥匙串、窗口隔离和版本升级。iOS 的验收走 TestFlight。
+- **macOS 测试卡住（`8e6b9e5e`）：** 根因仍未知，不算已修复。本段补上了进度文件，见 §74.4。
+
+### 74.1 结构
+
+不新增配对、连接监督或身份管理机制，全部复用现有的：
+
+| 部分 | 位置 | 说明 |
+| --- | --- | --- |
+| 两种访问方式 | `services/access/ports.ts` | `device`：持有 `pair` 的远程设备。经连接池中该 Host 的监督器（新增 `ConnectionSupervisor.operate`：先探测路线，在凭据发出前当场证明 Host 身份；本机 Host 一律拒绝）。<br>`owner`：桌面应用的独立窗口，走 owner 桥的 `invite`、`devices`、`revoke`，每次都带 `AlphaAvatar-Host` |
+| 页面状态 | `services/access/host-access.ts` | 申请、设备和本页创建的邀请；邀请、审批、吊销各只发送一次；离开页面后，迟到的结果全部丢弃 |
+| 管理客户端 | `HostClient` | `newCode`、`pairing`、`approve`、`reject`、`decision`、`revokeDevice`；`#call` 支持查询参数 |
+| 原生端 | `Recovery.invite/revoke/devices`、`HostAPI.newCode/devices/revoke`、`Bridge` 的三个新操作 | 只认 16 位十六进制设备 ID 和 32 位 Host ID；邀请和吊销只在验证有效期（300 秒）内发送，过期返回 `not_verified`；5xx 视为结果未知 |
+| 审批 | 原生 `RequestFacts.decidable` = local、invitation | 所有者的申请页可以按 ID 审查邀请申请（`/host-window/request?request=`）。审批仍要每次系统认证；拒绝不需要 |
+| O71 | `HostWindow` 的 `unknown` 步骤带 `newer`；`HostAccess.decidable` | 决定结果未知时，同一 Host 上更新的申请只能查看。它不会取代原决定，也不会让原决定被清除 |
+| 页面 | `screens/settings/hosts/host/access/devices/AccessScreen.tsx` | P00–P20。路由：远程 `/settings/host/<id>/access`，所有者 `/host-window/access`（`?view=invite` 直接进入邀请） |
+| 入口 | Host 设置的导航"Devices & access"；O62 的 Invite a device、Review devices；O73 与 P20 的入口 | 这台电脑的 Host 打开原生窗口；远程 Host 只在凭据已确认时显示入口。Overview 页脚原有的重复按钮已移除 |
+| 平台 | `platform/share`（Web：`navigator.clipboard`／`share`；原生：`expo-clipboard`、`Share`）、`components/content/qr-code.tsx`（`qrcode-generator`） | 平台不支持复制或分享时，不显示对应按钮 |
+
+### 74.2 规则
+
+- **网络前提：** 邀请必须至少有一条不在本机回环地址上的路线（`reachesOtherDevices`）。只有 `127.0.0.0/8`、`localhost`、`::1`，或者 Host 给出 `invitation_problem` 时，页面说明需要让 Host 在网络上可达，不显示链接和二维码。本段没有改动开发机的网络入口。
+- **权限：** `manage` 不等于审批权限。没有 `pair` 的设备看到 P08，且不向 Host 发送任何请求；Host 本身也会以 403 拒绝它（集成测试中由真实 Host 证明，不靠隐藏按钮）。页面一旦收到 403 就保持 P08，直到离开页面。
+- **Host 绑定：** 页面绑定第一次读到的 Host。之后换成另一个 Host 应答（所有者的套接字）时，页面说明"A different Host answered"，不显示它的内容，也不对它做任何操作；所有者点 "Show the Host answering now" 才切换，并丢弃前一个 Host 的邀请、审批和吊销状态。
+- **结果未知：** 邀请的应答丢失时，以配对码的代际判断：出现了更新的代际，说明邀请已创建，但链接没看到，要用就再建一个；代际没变，说明没有创建。审批的应答丢失时用 `decision` 判断（区分有设备、只有记录、两者都没有）。吊销的应答丢失时读设备列表。读不到 Host 时一律保持"未知"，不拿旧列表当作现状。
+- **其他：** 不能在页面上吊销本设备自己。本机原生端只会为本机请求自动唤起窗口；邀请申请要在 Devices & access 里查看。
+
+### 74.3 测试中发现并修复的问题
+
+1. 读取失败后，检查吊销或邀请的结果时，会把上一次读到的列表当作现状。现在 `load()` 会返回这次是否真的读到了。
+2. 套接字背后换成另一个 Host 后，所有者页面会直接显示它的设备列表。现在页面绑定 Host，见 §74.2。
+3. 收到 403 后，轮询或变更后的重读会把 P08 改回"就绪"。
+4. 离开页面后，前一个页面的变更完成时还会触发新页面重读。
+5. 离开页面时如果正有一次轮询读取在进行，读完后会重新排定轮询；现在只在原页面仍显示时才继续。`follow()` 同样会切断为前一个 Host 发起的操作。
+
+### 74.4 macOS CI 进度文件
+
+- `RealHostTests` 的 `reached()` 除了写 stderr，还会把每一行追加到 `ALPHAAVATAR_TEST_PROGRESS` 指定的文件。写法是 `O_APPEND` 加逐行 `fsync`，不依赖测试结束时才统一输出的内容。
+- 工作流在安装步骤里设置这个文件。之后有两个 `if: always()` 步骤：一个打印最后 5 行，一个上传 `realhost-progress-<sha>`，保留 14 天。安装步骤本身有 10 分钟超时，超时失败后这两步照样执行。
+- 本机验证（Linux corelibs）：完整运行时，文件以 tear down 结束。在 1.5 秒时用 SIGKILL 中断，文件仍保留最后一步 "first authorization: starting the Host"。
+- 被 SIGKILL 的测试会留下它启动的 Host 进程和临时 home，这是预期行为，本机已清理；CI 的 runner 用完就丢弃。
+- 卡住的根因仍未知。
+
+### 74.5 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过（`dist` 已删除） |
+| App 测试 | 41 个文件，804 项通过；新增 `host-access`、`host-devices-access`，并扩充了 supervisor、invitation、host-window、请求页测试 |
+| App 集成（真实 Host） | 8 个文件，54 项通过。新增 `access.integration`，覆盖：邀请 → 新设备用 PairingService 申请 → 本页审批（连点两次只发一次）→ 新设备自动确认并保存 → 吊销后凭据被拒；只有 `manage` 的设备被 Host 以 403 拒绝；被拒的审批；新旧邀请代际；两个 Host 的设备互不混入；所有者调用遇到另一个 Host 时被拒、什么也没做；绑定 `0.0.0.0` 时邀请可以提供 |
+| 变异检查 | 7 处关键守卫（O71、离页重读、离页轮询、Host 绑定、回环、吊销本设备、读取失败）改坏后，都有测试失败 |
+| Swift（Linux） | 55 项单元测试，加 2 项真实 Host 测试（含所有者邀请、列表、吊销和另一个 Host 被拒）通过 |
+| macOS 应用层替身类型检查 | 0 错误。这只是替身检查，真实编译以 macOS CI 为准 |
+| Python | 本段没有改 Host 代码，没有运行 pytest；`ruff check`、`ruff format --check`（941 个文件）、`git diff --check` 通过 |
+| 文档检查、文档站构建 | 101 个文档 0 问题；文档站从工作树克隆构建成功，74 项通过（克隆已删除） |
+
+### 74.6 Figma 对照（只读，交给设计 agent）
+
+| 节点 | 设计稿 | 实际，以及需要的修订 |
+| --- | --- | --- |
+| P00 | 有邀请有效期选项"15 minutes"和请求权限的选择 | Host 的配对码固定 10 分钟，权限由申请方提出。需要改为只读说明 |
+| P02 | 有 "Invalidate invitation" | Host 没有单独作废邀请的接口：新建邀请会作废旧邀请。需要删除这个按钮，或改为"新建会作废旧邀请"的说明 |
+| PCOPY | 有 "Connection & verification detail"、"Advanced / headless Host" | 普通用户路径不提供这些入口；本实现在标题和通知中说明已复制 |
+| P09、P11 | "Back to Host" | 本实现统一为 "Back to devices"（返回 Devices & access 首页）。需要设计确认用词 |
+| P19 | 请求详情是单独的页面 | 本实现在当前页展开或收起 |
+| O71 | 在 Host — Access 页，有 "View request details" | 本实现在所有者申请页的 `unknown` 步骤里显示较新申请的名称和比较码，只读，主操作仍是 Continue checking |
+| 邀请码 | 部分画面示例为 6 位数字 | Host 的邀请码是 8 个字符；6 位数字的是比较码。需要区分示例 |
+
+### 74.7 未验收与剩余
+
+- 真实 Mac：邀请和吊销的系统认证、窗口隔离。
+- iOS 真机：复制和分享。
+- 留在下一段：App 内扫码、本地网络权限、局域网真机联调、TestFlight。
+- 外网直接连接属于阶段 4。
+- 邀请申请到来时，原生端不会自动唤起所有者窗口。
+- Avatar-Core 投影只定了边界，没有实现：设备秘密和审批权限不广播；"新增或移除设备"这类用户可见的事实，以后可以作为运行时事实提供。
+
+### 74.8 下一步
+
+停在 review，不提交、不推送、不部署。等推送后对应提交的 CI 通过，再进入下一段：扫码、平台权限和 TestFlight 联调。

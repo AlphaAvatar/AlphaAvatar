@@ -10,6 +10,7 @@ import { ButtonRow, FactCard, Panel } from "../../components/content/blocks";
 import { Button } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { Shell, type ShellProps } from "../../components/shell/shell";
+import type { HostEntry } from "../../services/hosts/host-registry";
 
 type Footer = ShellProps["footer"];
 
@@ -53,36 +54,47 @@ export function AppSettingsShell({
  * until it is.
  */
 export function HostShell({
-  id,
-  name,
+  entry,
   page,
   problem,
   onRetry,
+  onDevicesAndAccess,
   footer,
   children,
 }: {
-  readonly id: string;
-  readonly name: string;
-  readonly page: "overview" | "configuration" | "connection";
+  readonly entry: HostEntry;
+  readonly page: "overview" | "configuration" | "connection" | "access";
   readonly problem: string | null;
   readonly onRetry: () => void;
+  /** This computer's Host's Devices & access, in the application's own window. */
+  readonly onDevicesAndAccess?: () => void;
   readonly footer?: Footer;
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const { id, name } = entry;
+  // Devices & access: this computer's Host in the application's own window (the system verifies
+  // whoever is at it there); a remote one this device holds access to on its own page (which says
+  // so when this device may not manage access); none before it is paired.
+  const access = entry.local
+    ? (onDevicesAndAccess ?? null)
+    : entry.credential.state === "held" && entry.credential.stage === "confirmed"
+      ? () => navigate.replace(paths.hostAccess(id))
+      : null;
   const items = [
-    { key: "overview", label: "Overview", path: paths.host(id) },
-    { key: "configuration", label: "Configuration", path: paths.hostConfiguration(id) },
-    { key: "connection", label: "Connection", path: paths.hostConnection(id) },
-  ] as const;
+    { key: "overview", label: "Overview", onPress: () => navigate.replace(paths.host(id)) },
+    { key: "configuration", label: "Configuration", onPress: () => navigate.replace(paths.hostConfiguration(id)) },
+    { key: "connection", label: "Connection", onPress: () => navigate.replace(paths.hostConnection(id)) },
+    ...(access === null ? [] : [{ key: "access", label: "Devices & access", onPress: access }]),
+  ];
   return (
     <Shell
       section="settings"
-      location={{ title: `Settings / Hosts / ${name}${page === "overview" ? "" : ` / ${items.find((item) => item.key === page)!.label}`}`, subtitle: `${name} · Host management` }}
+      location={{ title: `Settings / Hosts / ${name}${page === "overview" ? "" : ` / ${items.find((item) => item.key === page)?.label ?? "Devices & access"}`}`, subtitle: `${name} · Host management` }}
       leave={{ label: "Back to Hosts", icon: "back", onPress: () => navigate.replace(paths.hosts) }}
       nav={{
         caption: "Selected Host",
-        items: items.map((item) => ({ key: item.key, label: item.label, current: item.key === page, onPress: () => navigate.replace(item.path) })),
+        items: items.map((item) => ({ ...item, current: item.key === page })),
         note: "These pages manage this Host only.",
       }}
       footer={footer}

@@ -103,6 +103,15 @@ export function parseInvitation(text: string): Invitation {
   return { url: routes[0]!, routes, code: field(query, "code"), generation, expiresAt, identityKey, spki };
 }
 
+/** Whether an invitation names a route another device can use: one not on this computer's own
+ * loopback (`127.0.0.0/8`, `::1`, `localhost`), which a phone would take for itself. */
+export function reachesOtherDevices(invitation: Pick<Invitation, "routes">): boolean {
+  return invitation.routes.some((route) => {
+    const host = new URL(route).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return !(host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host));
+  });
+}
+
 export function expired(invitation: Pick<Invitation, "expiresAt">, now: number): boolean {
   return now >= invitation.expiresAt;
 }

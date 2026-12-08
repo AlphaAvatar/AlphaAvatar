@@ -3,5 +3,5 @@
  * owner window's, Devices & access (`host-window`). Anywhere else (a browser, iOS): none. */
 export { desktopBridge, type DesktopBridge } from "./app-window";
 export { hostWindowBridge } from "./host-window";
-export type { HeldDecision, HostInfo, HostService, HostWindowBridge, HostWindowOutcome, LocalChange, OtherHost, ShownRequest, Verification } from "./host-window";
+export type { HeldDecision, HostInfo, HostService, HostWindowBridge, HostWindowOutcome, LocalChange, OtherHost, OwnerChange, ShownRequest, Verification } from "./host-window";
 export { platformLocalHost, type LocalHostLink, type LocalService } from "./local-host";

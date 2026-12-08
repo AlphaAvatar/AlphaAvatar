@@ -1316,3 +1316,49 @@ describe("routes", () => {
     await supervisor.stop();
   });
 });
+
+describe("an operation on the Host (Devices & access)", () => {
+  it("proves the Host's identity right before its credential goes, then runs on that connection", async () => {
+    const { entry } = await pairedHost(A, ID_A, CRED_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const before = network.received.length;
+    const status = await supervisor.operate((client) => client.status());
+    expect(status).toBeTruthy();
+    const sent = paths().slice(before);
+    expect(sent.lastIndexOf("/api/host/challenge")).toBeGreaterThanOrEqual(0);
+    expect(sent.lastIndexOf("/api/host/challenge")).toBeLessThan(sent.lastIndexOf("/api/host/status"));
+  });
+
+  it("another Host answering at the address: refused, its credential never sent, the work never run", async () => {
+    const { host, entry } = await pairedHost(A, ID_A, CRED_A);
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    host.identity = ID_B;
+    const sent = network.authenticated().length;
+    let ran = false;
+    await expect(
+      supervisor.operate((client) => {
+        ran = true;
+        return client.status();
+      }),
+    ).rejects.toBeTruthy();
+    expect(ran).toBe(false);
+    expect(network.authenticated().length).toBe(sent);
+  });
+
+  it("a Host this device holds no access to: refused before anything is sent", async () => {
+    const host = new FakeHost(ID_A);
+    network.hosts.set(A, host);
+    const entry = await registry.add({ name: "Studio", address: A });
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    const before = network.received.length;
+    await expect(supervisor.operate((client) => client.status())).rejects.toMatchObject({ detail: { code: "not_paired" } });
+    expect(network.authenticated()).toHaveLength(0);
+    expect(network.received.length).toBe(before);
+  });
+});

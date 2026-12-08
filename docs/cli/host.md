@@ -327,8 +327,12 @@ App is for Linux developers and demos.
   failed, nothing is decided. A decision is written down before it is sent, found again after the
   window closes or the application restarts, and a result not known is read from the Host
   (`decision`), never decided again. Verified, it can open the local window for one browser
-  request for 10 minutes (and close it again). Its bridge answers that window only; the App's
-  window has none of it.
+  request for 10 minutes (and close it again), create an invitation (`POST /api/pairing/codes`)
+  and revoke a device (`DELETE /api/devices/{id}`), each naming its Host; a request made with that
+  invitation is reviewed and approved the same way. An invitation naming only this computer's
+  loopback is not offered: another device needs the Host on the network. Its bridge answers that
+  window only; the App's window has none of it. A device granted `pair` does the same from its own
+  App, in the Host's Settings; one with `manage` alone is refused by the Host.
 - **Its data:** the App's records in `~/Library/Application Support/AlphaAvatar`, its secrets in
   the Keychain (this device only), never a browser's storage. The Host's home is the same
   application home the CLI uses, outside the bundle: replacing the application (an upgrade) keeps

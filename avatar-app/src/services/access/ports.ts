@@ -1,0 +1,116 @@
+/**
+ * What Devices & access asks of a Host, two ways (log §74):
+ *
+ * - `device`: this device, paired with a remote Host and holding `pair`, over the connection
+ *   pool's supervisor of that Host (`operate`: its route, its identity proved right before the
+ *   credential goes). It decides requests itself.
+ * - `owner`: the desktop application's own window, for this computer's Host (its local socket,
+ *   the Host's own user): every call named for the Host the page shows (`AlphaAvatar-Host`); an
+ *   invitation or a revocation only once the operating system verified whoever is at this
+ *   computer; requests decided on the window's request page, where each approval is verified.
+ *
+ * A change is sent once: done (what the Host answered), refused (the Host's code, or nothing
+ * sent at all), or not known (sent, no answer: read again, never sent again).
+ */
+import type { HostWindowBridge, OwnerChange } from "../../platform/desktop";
+import { HostError, type DeviceView, type IssuedCode, type PairingDecision, type PairingRequest, type PairingView } from "../../protocol";
+import type { BorrowedSupervisor } from "../connection/connection-supervisor";
+import type { HostClient } from "../hosts/host-client";
+import type { HostEntry } from "../hosts/host-registry";
+
+export type Change<T> =
+  | { readonly outcome: "done"; readonly value: T }
+  | { readonly outcome: "refused"; readonly code: string }
+  | { readonly outcome: "unknown" }
+  | { readonly outcome: "not_verified" };
+
+export type OtherHost = "other_host";
+
+export interface AccessPort {
+  readonly kind: "device" | "owner";
+  /** Whether this way may manage access at all: a device needs `pair` (the Host checks it too). */
+  readonly allowed: boolean;
+  /** This device's own device record on the Host, if any: never revoked from here. */
+  readonly selfId: string | null;
+  /** The pairing as the Host that answered has it (its `host_id` with it). */
+  pairing(signal: AbortSignal): Promise<PairingView | OtherHost>;
+  devices(hostId: string, signal: AbortSignal): Promise<readonly DeviceView[] | OtherHost>;
+  invite(hostId: string, signal: AbortSignal): Promise<Change<IssuedCode>>;
+  revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
+  /** Deciding here (`device` only; the owner decides on the window's request page). */
+  readonly decides: {
+    approve(request: PairingRequest, signal: AbortSignal): Promise<Change<DeviceView>>;
+    reject(request: PairingRequest, signal: AbortSignal): Promise<Change<PairingRequest>>;
+    decision(request: PairingRequest, signal: AbortSignal): Promise<PairingDecision>;
+  } | null;
+}
+
+/** A failure as a change's outcome: before anything was sent, refused (nothing to read again);
+ * a Host's refusal, its code; sent and unanswered (or a server error, which says nothing), not
+ * known. */
+function failed(error: unknown, sent: boolean): Change<never> {
+  const status = error instanceof HostError ? error.detail.status : undefined;
+  if (status !== undefined && status >= 400 && status < 500) return { outcome: "refused", code: (error as HostError).detail.code ?? (error as HostError).kind };
+  if (!sent) return { outcome: "refused", code: error instanceof HostError ? (error.detail.code ?? error.kind) : "unreachable" };
+  return { outcome: "unknown" };
+}
+
+/** A remote Host this device holds `pair` on, over its supervisor. */
+export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor): AccessPort {
+  const change = async <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<Change<T>> => {
+    let sent = false;
+    try {
+      const value = await supervisor.operate((client, own) => {
+        sent = true; // From here, the Host may have it
+        return work(client, own);
+      }, { signal });
+      return { outcome: "done", value };
+    } catch (error) {
+      return failed(error, sent);
+    }
+  };
+  return {
+    kind: "device",
+    allowed: entry.credential.scopes.includes("pair"),
+    selfId: entry.credential.deviceId,
+    pairing: (signal) => supervisor.operate((client, own) => client.pairing({ signal: own }), { signal }),
+    devices: (_hostId, signal) => supervisor.operate((client, own) => client.devices({ signal: own }), { signal }),
+    invite: (_hostId, signal) => change((client, own) => client.newCode({ signal: own }), signal),
+    revoke: (deviceId, _hostId, signal) => change((client, own) => client.revokeDevice(deviceId, { signal: own }), signal),
+    decides: {
+      approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
+      reject: (request, signal) => change((client, own) => client.reject(request.id, { signal: own }), signal),
+      decision: (request, signal) => supervisor.operate((client, own) => client.decision(request.id, request.credential_sha256, { signal: own }), { signal }),
+    },
+  };
+}
+
+function ownerChange<T>(answer: OwnerChange<T>): Change<T> {
+  return answer.outcome === "done" ? { outcome: "done", value: answer.answer } : answer;
+}
+
+/** This computer's Host, in the desktop application's own window. */
+export function ownerPort(bridge: HostWindowBridge): AccessPort {
+  return {
+    kind: "owner",
+    allowed: true,
+    selfId: null,
+    pairing: () => bridge.pairing(),
+    devices: (hostId) => bridge.devices(hostId),
+    invite: async (hostId) => {
+      try {
+        return ownerChange(await bridge.invite(hostId));
+      } catch {
+        return { outcome: "unknown" }; // The bridge's answer lost: read again
+      }
+    },
+    revoke: async (deviceId, hostId) => {
+      try {
+        return ownerChange(await bridge.revoke(deviceId, hostId));
+      } catch {
+        return { outcome: "unknown" };
+      }
+    },
+    decides: null,
+  };
+}

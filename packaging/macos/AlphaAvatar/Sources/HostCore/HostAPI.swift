@@ -88,6 +88,19 @@ public struct HostAPI: Sendable {
         try await call("GET", "/api/pairing/local/operations/\(operation)")
     }
 
+    /// A new invitation (`IssuedCode`): the code before it invalidated.
+    public func newCode() async throws -> JSONObject {
+        try await call("POST", "/api/pairing/codes", [:])
+    }
+
+    /// The paired devices (`DeviceList`).
+    public func devices() async throws -> JSONObject { try await call("GET", "/api/devices") }
+
+    /// Revoke a device (`DeviceAnswer`).
+    public func revoke(_ deviceId: String) async throws -> JSONObject {
+        try await call("DELETE", "/api/devices/\(deviceId)")
+    }
+
     public func windowShown(_ shown: Bool) async throws {
         _ = try await call("PUT", "/api/pairing/local/window", ["shown": shown])
     }

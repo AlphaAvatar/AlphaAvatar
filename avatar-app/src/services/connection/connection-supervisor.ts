@@ -951,6 +951,37 @@ export class ConnectionSupervisor {
     return this.#read(entry, versions, status.value, configs.value, now);
   }
 
+  // Operations
+
+  /**
+   * One operation on this Host with this device's credential (Devices & access: inviting,
+   * deciding, revoking), over the route checks take (else every route, probed as a check
+   * probes them), its identity shown by its signed document and proved over that very connection
+   * right before the credential goes on it, as for a check. Sent once: never again over another
+   * route, whatever became of it (its caller reads that). This computer's Host is never operated
+   * from here: its owner's changes go through the desktop application's own window.
+   */
+  async operate<T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, { signal }: { readonly signal?: AbortSignal } = {}): Promise<T> {
+    const entry = this.#entry;
+    if (entry === null) throw new HostError("not_found", "No Host is supervised here");
+    if (entry.local) throw new HostError("forbidden", "This computer's Host is managed in its own window", { code: "owner_window" });
+    if (this.#transport === null || this.#crypto === null) throw new HostError("unreachable", "This platform has no Host transport yet");
+    if (entry.identity.identityKey === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
+    const own = signal ?? new AbortController().signal;
+    const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
+    let taken: Taken<RouteReached>;
+    try {
+      taken = await this.#probe(entry, expected, own);
+    } catch (error) {
+      throw error instanceof RoutesFailed ? (mostTelling(error.failures)?.error ?? error) : error;
+    }
+    const held = await this.#registry.credential(entry.id);
+    if (held === null || held.stage !== "confirmed") throw new HostError("unauthorized", "This device holds no access to this Host", { code: "not_paired" });
+    const { sending } = taken.value.reached;
+    await prove(sending, held, this.#crypto, this.#newKey(32), { signal: own });
+    return work(sending.withCredential(held.credential), own);
+  }
+
   // Lifecycle
 
   /** Check again now: after the user asked, the reads given up (a 401, a 403) included. A

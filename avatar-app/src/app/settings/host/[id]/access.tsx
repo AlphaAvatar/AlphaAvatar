@@ -1,0 +1,52 @@
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, type ReactNode } from "react";
+
+import { paths, useNavigate } from "../../../../components/shell/navigation";
+import { textOut } from "../../../../platform/share";
+import { AccessScreen, type AccessFrame } from "../../../../screens/settings/hosts/host/access/devices/AccessScreen";
+import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
+import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
+import { useNow } from "../../../../screens/settings/hosts/host/now";
+import { HostShell } from "../../../../screens/settings/shells";
+import { HostAccess } from "../../../../services/access/host-access";
+import { devicePort } from "../../../../services/access/ports";
+import type { HostEntry } from "../../../../services/hosts/host-registry";
+import { useAccess, useServices } from "../../../../services/react";
+
+/** A remote Host's Devices & access, over this device's own connection to it (its supervisor in
+ * the pool: choosing it to manage disconnects no other Host). Its access to this Host decides
+ * what can be done, and the Host checks it again on every call. */
+function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; readonly problem: string | null; readonly onRetry: () => void }) {
+  const navigate = useNavigate();
+  const { connections } = useServices();
+  const now = useNow(1000);
+  const out = useMemo(() => textOut(), []);
+  // One service per Host and its access here: another Host, or access changed, is another page.
+  const { id, credential } = entry;
+  const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
+  const access = useMemo(() => new HostAccess(devicePort(entry, connections.of(id))), [connections, id, grant]);
+  const state = useAccess(access);
+  const frame = ({ footer, children }: AccessFrame): ReactNode => (
+    <HostShell entry={entry} page="access" problem={problem} onRetry={onRetry} footer={footer}>
+      {children}
+    </HostShell>
+  );
+  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} onBack={() => navigate.replace(paths.host(id))} />;
+}
+
+export default function HostAccessPage() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { localHost } = useServices();
+  const managed = useManagedHost(id);
+  const local = managed.entry?.local === true;
+  // This computer's Host is managed in the application's own window, never from here.
+  useEffect(() => {
+    if (!local) return;
+    void localHost.devicesAndAccess();
+    navigate.replace(paths.host(id));
+  }, [id, local, localHost, navigate]);
+  if (managed.entry === null || local) return <HostMissing list={managed.list} />;
+  return <RemoteAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} />;
+}

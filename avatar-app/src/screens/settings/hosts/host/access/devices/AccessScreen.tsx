@@ -1,0 +1,419 @@
+/**
+ * Devices & access of one Host (Figma Settings — Host — Access: P00–P20, O71): requests to
+ * review, devices and their access, and inviting another device, over `HostAccess`. The same
+ * pages in two places: a Host's Settings (a device holding `pair` on it) and the desktop
+ * application's own window (this computer's Host: its requests reviewed on that window's request
+ * page, where the system verifies each approval). Words for whoever uses it; the rules behind
+ * them are the service's (services/access).
+ */
+import { useState, type ReactNode } from "react";
+
+import { Body, FactCard, Note, Notice, PageHeading, Panel, SectionCaption, type FactModel } from "../../../../../../components/content/blocks";
+import { QrCode } from "../../../../../../components/content/qr-code";
+import { PressableCard, type ButtonProps } from "../../../../../../components/controls/inputs";
+import type { DeviceView, PairingRequest } from "../../../../../../protocol";
+import type { AccessState, DecisionStep, HostAccess, InviteStep, RevokeStep } from "../../../../../../services/access/host-access";
+
+/** Handing an invitation's link on, each way only where the platform can (from the route). */
+export interface TextOut {
+  readonly copy: ((text: string) => Promise<boolean>) | null;
+  readonly share: ((text: string, title: string) => Promise<boolean>) | null;
+}
+
+export interface AccessFrame {
+  readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
+  readonly children: ReactNode;
+}
+
+type Focus = { readonly view: "home" } | { readonly view: "invite" } | { readonly view: "request"; readonly id: string } | { readonly view: "device"; readonly id: string } | { readonly view: "this_computer" };
+
+const SCOPES: Readonly<Record<string, string>> = { manage: "Manage Host", pair: "Manage device access" };
+
+function scopes(list: readonly string[]): string {
+  return list.map((scope) => SCOPES[scope] ?? scope).join(" · ") || "Use Avatar";
+}
+
+function comparison(code: string): string {
+  return `${code.slice(0, 3)} ${code.slice(3)}`;
+}
+
+function left(until: string, now: number): string {
+  const seconds = Math.max(0, Math.round((Date.parse(until) - now) / 1000));
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function when(at: string | null): string {
+  return at === null ? "not yet" : new Date(at).toLocaleString();
+}
+
+interface Shown {
+  readonly title: string;
+  readonly lead: string;
+  readonly facts?: readonly FactModel[];
+  readonly note?: string;
+  readonly notice?: string;
+  readonly status?: string;
+  readonly actions?: readonly ButtonProps[];
+  readonly body?: ReactNode;
+}
+
+function Page({ shown, frame, eyebrow }: { readonly shown: Shown; readonly frame: (props: AccessFrame) => ReactNode; readonly eyebrow: string }) {
+  return frame({
+    footer: shown.actions === undefined && shown.status === undefined ? undefined : { status: shown.status, actions: shown.actions ?? [] },
+    children: (
+      <>
+        {shown.notice !== undefined ? <Notice>{shown.notice}</Notice> : null}
+        <PageHeading eyebrow={eyebrow} title={shown.title} lead={shown.lead} />
+        <Panel side={shown.note === undefined ? undefined : <Note title="Good to know">{shown.note}</Note>}>
+          {(shown.facts ?? []).map((fact) => (
+            <FactCard key={`${fact.caption}:${fact.title}`} fact={fact} />
+          ))}
+          {shown.body}
+        </Panel>
+      </>
+    ),
+  });
+}
+
+/* Invitations */
+
+function invitePage(step: InviteStep, host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void, onVerify?: () => void): Shown {
+  const create: ButtonProps = { label: "Create invitation", onPress: () => void access.invite(), primary: true };
+  const back: ButtonProps = { label: "Back to devices", onPress: home };
+  switch (step.step) {
+    case "none":
+      return {
+        title: "Invite a device",
+        lead: `Create an invitation for ${host}. The new device will still need your approval.`,
+        facts: [
+          { caption: "Requested access", title: "Chosen on the new device", lines: ["You see what it asks for, and approve or reject it here."] },
+          { caption: "Invitation expiry", title: "10 minutes", lines: ["Set by the Host. New requests are blocked after it ends."] },
+        ],
+        note: "Creating an invitation ends the one before it, and any request waiting with it. An invitation does not give access to use outside your network.",
+        actions: [back, create],
+      };
+    case "creating":
+      // P01: leaving goes on with it; the list shows it once made.
+      return { title: "Creating an invitation", lead: `Asking ${host} for a new invitation.`, status: "Working…", note: "A new invitation ends the one before it and its waiting requests.", actions: [{ label: "Leave this page", onPress: home }] };
+    case "unreachable":
+      return {
+        title: "Other devices can't reach this Host yet",
+        lead: step.problem,
+        facts: [{ caption: "Invitation", title: "Not offered", lines: ["A phone or another computer needs this Host on your network to use an invitation."] }],
+        note: "Turning on the Host's network address is part of setting up the Host. Nothing was shared from this page.",
+        actions: [back],
+      };
+    case "unknown":
+      return {
+        title: "Invitation result unknown",
+        lead: `${host} may have created the invitation, but its answer was interrupted.`,
+        facts: [{ caption: "Unknown", title: "Check the existing invitation", tone: "waiting", lines: ["Nothing has been shared from this page."] }],
+        note: "Checking reads what the Host has; it never creates another invitation by itself.",
+        actions: [back, { label: "Check invitation", onPress: () => void access.checkInvite(), primary: true }],
+      };
+    case "unseen":
+      return {
+        title: "An invitation was created",
+        lead: "Its link can't be shown again here. Create a new invitation to share one: that ends this one.",
+        actions: [back, create],
+      };
+    case "refused":
+      return {
+        title: "Could not create invitation",
+        lead: `${host} did not create it (${step.code}).`,
+        facts: [{ caption: "Result", title: "Not created", tone: "failed" }],
+        actions: [back, create],
+      };
+    case "not_verified":
+      return {
+        title: "Verify it's you again",
+        lead: "Your verification on this computer ended. Nothing was created.",
+        actions: onVerify === undefined ? [back] : [back, { label: "Verify it's you", onPress: onVerify, primary: true }],
+      };
+    case "shown": {
+      const ended = access.invitation(now) ?? "replaced";
+      if (ended !== "active") {
+        const said = {
+          expired: { title: "Invitation expired", lead: "No new request can use it. Create another to invite a device." },
+          replaced: { title: "Invitation invalidated", lead: `A newer invitation was made, or ${host} restarted. Requests waiting with this one can no longer be used.` },
+          invalidated: { title: "Invitation invalidated", lead: "Its requests can no longer be used. Devices already allowed keep their access." },
+          used: { title: "Invitation used", lead: "A device was approved with it. Create another to invite one more." },
+        }[ended];
+        return { ...said, actions: [back, create] };
+      }
+      const share: ButtonProps[] = [
+        ...(out.share === null ? [] : [{ label: "Share", onPress: () => void out.share!(step.link, `Connect to ${host}`) }]),
+        ...(out.copy === null ? [] : [{ label: "Copy invitation", onPress: () => void out.copy!(step.link).then(setCopied), primary: true }]),
+      ];
+      return {
+        title: copied ? "Invitation copied" : "Share this invitation",
+        lead: "On the new device, scan this code or open the shared invitation in AlphaAvatar.",
+        notice: copied ? "The invitation's link was copied. It holds no device credential or service key." : undefined,
+        body: <QrCode text={step.link} size={240} label={`Invitation to ${host}`} />,
+        facts: [
+          { caption: "Invitation", title: `Expires in ${left(step.issued.expires_at, now)}`, tone: "running", lines: [`Generated by ${host}`] },
+          { caption: "Invitation code", title: step.issued.code, lines: ["Only to open this invitation: it is not the comparison code."] },
+          { caption: "Link", title: "The same invitation, to paste on the new device", code: step.link },
+        ],
+        note: "On the new device, check that it is connecting to this Host. Then compare the code both devices show before approving.",
+        actions: [{ label: "View requests", onPress: home }, ...share],
+      };
+    }
+  }
+}
+
+/* Requests */
+
+function requestFacts(request: PairingRequest, host: string, now: number): FactModel[] {
+  return [
+    { caption: "Comparison code", title: comparison(request.comparison_code), lines: ["Compare with the requesting device. Don't enter it anywhere."], testID: "comparison-code" },
+    { caption: "Requesting device", title: request.device_name, lines: ["Name given by the device: not proof of who it is."] },
+    { caption: "Requested access", title: scopes(request.scopes), lines: [`On ${host} · Expires in ${left(request.expires_at, now)}`] },
+  ];
+}
+
+function requestPage(request: PairingRequest, step: DecisionStep | undefined, host: string, now: number, access: HostAccess, details: boolean, setDetails: (shown: boolean) => void, home: () => void): Shown {
+  const back: ButtonProps = { label: "Back to devices", onPress: home };
+  const detail: FactModel = { caption: "Request details", title: "Request ID", code: request.id, lines: [`Fingerprint of its credential ${request.fingerprint}`, "You don't need to remember or type the request ID."] };
+  switch (step?.step) {
+    case undefined:
+    case "refused": {
+      const blocked = !access.decidable(request.id);
+      return {
+        title: "Approve this device?",
+        lead: "Check the comparison code on the requesting device. Approve only when both codes match.",
+        notice: step?.step === "refused" ? `${host} did not take that decision (${step.code}). Check the request again.` : blocked ? "An earlier decision isn't confirmed yet. You can view this request, but can't approve or reject it until that is checked." : undefined,
+        facts: [...requestFacts(request, host, now), ...(details ? [detail] : [])],
+        actions: [
+          back,
+          { label: details ? "Hide details" : "Request details", onPress: () => setDetails(!details) },
+          ...(blocked ? [] : [{ label: "Reject", onPress: () => void access.reject(request) }, { label: "Codes match · Approve", onPress: () => void access.approve(request), primary: true }]),
+        ],
+      };
+    }
+    case "deciding":
+      return { title: step.decision === "approve" ? "Approving" : "Rejecting", lead: `${host} is recording your decision.`, status: "Working…", facts: requestFacts(request, host, now) };
+    case "approved":
+      if (step.access === "gone") {
+        return { title: "Access has been removed", lead: `${host} approved this device earlier. It no longer has access.`, facts: [{ caption: "Earlier request", title: "Approved" }, { caption: "Current device access", title: "Removed", tone: "inactive" }], note: "Removing access does not erase the earlier approval.", actions: [back] };
+      }
+      return {
+        title: "Request approved",
+        lead: `${request.device_name} confirms ${host} and saves its access by itself.`,
+        facts: [{ caption: "Approval", title: `Granted · ${scopes(request.scopes)}`, tone: "healthy", lines: [step.device === null ? `Recorded by ${host}` : `Device ${step.device.id} · Recorded by ${host}`] }],
+        note: "Approval does not mean the new device has finished saving its access yet.",
+        actions: [{ label: "View devices", onPress: home, primary: true }],
+      };
+    case "rejected":
+      return { title: "Request rejected", lead: "No access was given.", facts: [{ caption: "Decision", title: `Rejected · ${request.device_name}` }], actions: [back] };
+    case "unknown":
+      return {
+        title: "Checking approval result",
+        lead: `${host} may have applied your decision, but the answer was interrupted.`,
+        notice: step.unread ? "The Host didn't answer this check either: the result is still unknown." : step.pending ? "The Host still lists the request as waiting: your decision may still be being recorded." : undefined,
+        facts: [{ caption: "Unknown", title: "Reading the request's result", tone: "waiting", lines: ["Nothing is decided again from here."] }],
+        note: "An interrupted answer is not a rejection. Other requests can be viewed meanwhile, but not decided.",
+        actions: [back, { label: "Continue checking", onPress: () => void access.check(request.id), primary: true }],
+      };
+    case "untold":
+      return { title: "Earlier result can't be recovered", lead: `${host} has no record of this request and no device holds its access.`, note: "Whether it was approved before can't be told from here.", actions: [back] };
+    case "ended":
+      return { title: "This request is no longer waiting", lead: `It ended (${step.state}) without an approval.`, actions: [back] };
+  }
+}
+
+/* Devices */
+
+function devicePage(device: DeviceView, step: RevokeStep | undefined, self: boolean, host: string, access: HostAccess, confirming: boolean, setConfirming: (shown: boolean) => void, home: () => void, onVerify?: () => void): Shown {
+  const back: ButtonProps = { label: "Back to devices", onPress: home };
+  const facts: FactModel[] = [
+    { caption: "Permission", title: scopes(device.scopes), lines: [`Authorization record · ${host}`] },
+    { caption: "Access history", title: `Last used ${when(device.last_seen_at)}`, lines: [`Allowed ${when(device.created_at)} · ${device.confirmed_at === null ? "Not confirmed by the device yet" : `Confirmed ${when(device.confirmed_at)}`}`] },
+    { caption: "Authorization details", title: device.fingerprint, code: device.id, lines: ["A name can change: the ID tells devices of the same name apart."] },
+  ];
+  switch (step?.step) {
+    case "revoking":
+      return { title: "Revoking access", lead: `${host} is revoking ${device.name}'s access.`, status: "Working…" };
+    case "revoked":
+      return { title: "Access revoked", lead: `${host} confirmed that ${device.name}'s access is revoked.`, facts: [{ caption: "Authorization", title: "Revoked", tone: "inactive", lines: [`Confirmed by ${host}`] }], note: "The device needs a new invitation and approval to get access again.", actions: [{ ...back, primary: true }] };
+    case "unknown":
+      return {
+        title: "Revocation result unknown",
+        lead: "Access may already have been revoked. The answer was interrupted.",
+        notice: step.unread ? "The Host could not be read either: still unknown." : undefined,
+        actions: [back, { label: "Check device access", onPress: () => void access.checkRevoke(device.id), primary: true }],
+      };
+    case "not_verified":
+      return { title: "Verify it's you again", lead: "Your verification on this computer ended. Nothing was revoked.", actions: onVerify === undefined ? [back] : [back, { label: "Verify it's you", onPress: onVerify, primary: true }] };
+    default:
+      break;
+  }
+  if (confirming) {
+    return {
+      title: "Revoke this device's access?",
+      lead: `${host} will refuse ${device.name} from now on. It needs a new invitation and approval to come back.`,
+      facts: [{ caption: "Information", title: "This is different from Forget", lines: ["Forget removes a Host from this App only. Revoking changes the device's access on the Host."] }],
+      actions: [{ label: "Keep access", onPress: () => setConfirming(false) }, { label: "Revoke access", onPress: () => { setConfirming(false); void access.revoke(device.id); }, primary: true }],
+    };
+  }
+  return {
+    title: "Device permissions",
+    lead: `${device.name} has access to ${host}.`,
+    notice: step?.step === "kept" ? "The Host still lists this device: its access was not revoked." : step?.step === "refused" ? `${host} did not revoke it (${step.code}).` : undefined,
+    facts,
+    note: self ? "This is the device you are using. Another device with permission to manage access can revoke it." : undefined,
+    actions: self ? [back] : [back, { label: "Revoke access", onPress: () => setConfirming(true), primary: true }],
+  };
+}
+
+/* Home */
+
+function Home({ state, access, now, open, onReview }: { readonly state: AccessState; readonly access: HostAccess; readonly now: number; readonly open: (focus: Focus) => void; readonly onReview?: (id: string) => void }) {
+  const shownInvite = state.invite.step === "shown" && access.invitation(now) === "active" ? state.invite : null;
+  const others = state.devices.filter((device) => device.id !== access.selfId);
+  const self = state.devices.find((device) => device.id === access.selfId) ?? null;
+  return (
+    <>
+      <SectionCaption>Requests</SectionCaption>
+      {state.requests.length === 0 ? <Body>No request is waiting.</Body> : null}
+      {state.requests.map((request) => (
+        <PressableCard key={request.id} label={`Review ${request.device_name}`} onPress={() => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id }))}>
+          <FactCard fact={{ caption: "Waiting for your decision", title: request.device_name, tone: "waiting", lines: [`${scopes(request.scopes)} · Expires in ${left(request.expires_at, now)}`] }} />
+        </PressableCard>
+      ))}
+      <SectionCaption>Invitation</SectionCaption>
+      {shownInvite === null ? (
+        <Body>No invitation made here is open.</Body>
+      ) : (
+        <PressableCard label="Show invitation" onPress={() => open({ view: "invite" })}>
+          <FactCard fact={{ caption: "Invitation", title: `Expires in ${left(shownInvite.issued.expires_at, now)}`, tone: "running", lines: ["Show it to the new device"] }} />
+        </PressableCard>
+      )}
+      <SectionCaption>Devices</SectionCaption>
+      {access.kind === "owner" ? (
+        <PressableCard label="This computer" onPress={() => open({ view: "this_computer" })}>
+          <FactCard fact={{ caption: "This computer", title: "Local owner access", lines: ["No pairing credential · Current"] }} />
+        </PressableCard>
+      ) : self !== null ? (
+        <PressableCard label="This device" onPress={() => open({ view: "device", id: self.id })}>
+          <FactCard fact={{ caption: "This device", title: self.name, lines: [scopes(self.scopes)] }} />
+        </PressableCard>
+      ) : null}
+      {others.length === 0 ? <Body>No other device has access.</Body> : null}
+      {others.map((device) => (
+        <PressableCard key={device.id} label={`Manage ${device.name}`} onPress={() => open({ view: "device", id: device.id })}>
+          <FactCard fact={{ caption: "Device", title: device.name, lines: [`${scopes(device.scopes)} · Last used ${when(device.last_seen_at)}`] }} />
+        </PressableCard>
+      ))}
+    </>
+  );
+}
+
+export function AccessScreen({
+  state,
+  access,
+  host,
+  now,
+  out,
+  frame,
+  start = "home",
+  onReview,
+  onVerify,
+  onBack,
+}: {
+  readonly state: AccessState;
+  readonly access: HostAccess;
+  /** The Host's name, as this App has it. */
+  readonly host: string;
+  readonly now: number;
+  readonly out: TextOut;
+  /** The page's frame (a Host's Settings, the application's window), around what it shows. */
+  readonly frame: (props: AccessFrame) => ReactNode;
+  /** What is shown first: the list, or inviting a device. */
+  readonly start?: "home" | "invite";
+  /** The owner's window: a request is reviewed on its request page. */
+  readonly onReview?: (id: string) => void;
+  /** The owner's window: verify again, after the verification lapsed. */
+  readonly onVerify?: () => void;
+  /** Where leaving Devices & access goes (the Host's Overview, the window's home). */
+  readonly onBack: () => void;
+}) {
+  const [focus, setFocus] = useState<Focus>({ view: start });
+  const [details, setDetails] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const home = () => {
+    setFocus({ view: "home" });
+    setDetails(false);
+    setConfirming(false);
+    setCopied(false);
+  };
+  const eyebrow = `${host} · Devices & access`;
+
+  if (state.load === "forbidden") {
+    const shown: Shown = {
+      title: "Device management requires permission",
+      lead: "This device can use what it was allowed, but can't create invitations, approve requests or revoke other devices.",
+      note: "Ask a device that may manage access. The owner can also recover access in AlphaAvatar on the Host's computer.",
+      actions: [{ label: "Back to Overview", onPress: onBack, primary: true }],
+    };
+    return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
+  }
+  if (state.load === "elsewhere") {
+    const shown: Shown = {
+      title: "A different Host answered",
+      lead: `A different Host is answering instead of ${host}. Nothing of it is shown here, and nothing was changed on it.`,
+      note: "When your Host is back, this page shows it again by itself. Showing the Host that answers now drops what this page held for the one before.",
+      actions: [{ label: "Back", onPress: onBack }, { label: "Show the Host answering now", onPress: () => void access.follow(), primary: true }],
+    };
+    return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
+  }
+  if (state.load === "reading" || (state.load === "unreadable" && state.hostId === null)) {
+    const unreadable = state.load === "unreadable";
+    return (
+      <Page
+        shown={{
+          title: "Devices & access",
+          lead: unreadable ? `${host} couldn't be read: ${state.problem ?? "no answer"}` : `Reading ${host}…`,
+          status: unreadable ? undefined : "Reading…",
+          actions: unreadable ? [{ label: "Back", onPress: onBack }, { label: "Try again", onPress: () => void access.load(), primary: true }] : [],
+        }}
+        frame={frame}
+        eyebrow={eyebrow}
+      />
+    );
+  }
+
+  if (focus.view === "invite") return <Page shown={invitePage(state.invite, host, now, access, out, copied, setCopied, home, onVerify)} frame={frame} eyebrow={eyebrow} />;
+  if (focus.view === "request") {
+    const request = state.requests.find((found) => found.id === focus.id) ?? state.decided[focus.id];
+    if (request !== undefined) return <Page shown={requestPage(request, state.decisions[focus.id], host, now, access, details, setDetails, home)} frame={frame} eyebrow={eyebrow} />;
+  }
+  if (focus.view === "device") {
+    const device = state.devices.find((found) => found.id === focus.id);
+    const step = state.revocations[focus.id];
+    if (device !== undefined || step?.step === "revoked") {
+      const shown = device ?? { id: focus.id, name: "This device", fingerprint: "", scopes: [], created_at: "", confirmed_at: null, last_seen_at: null };
+      return <Page shown={devicePage(shown, step, focus.id === access.selfId, host, access, confirming, setConfirming, home, onVerify)} frame={frame} eyebrow={eyebrow} />;
+    }
+  }
+  if (focus.view === "this_computer") {
+    const shown: Shown = {
+      title: "This computer's access",
+      lead: `AlphaAvatar connects to ${host} through your local owner access.`,
+      facts: [{ caption: "Access on this computer", title: "Local owner · Connected", lines: ["Local Host · Just checked"] }],
+      note: "This App uses no paired-device credential. To remove another device's access, review that device.",
+      actions: [{ label: "Back to devices", onPress: home, primary: onVerify === undefined }, ...(onVerify === undefined ? [] : [{ label: "Recover other devices", onPress: onVerify, primary: true }])],
+    };
+    return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
+  }
+
+  const shown: Shown = {
+    title: "Devices & access",
+    lead: `Access applies to ${host}. Review requests before granting access.`,
+    notice: state.load === "unreadable" ? `${host} couldn't be read just now: what is shown is from before.` : undefined,
+    body: <Home state={state} access={access} now={now} open={(next) => setFocus(next)} onReview={onReview} />,
+    actions: [{ label: "Back", onPress: onBack }, { label: state.invite.step === "shown" ? "Show invitation" : "Create invitation", onPress: () => setFocus({ view: "invite" }), primary: true }],
+  };
+  return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
+}

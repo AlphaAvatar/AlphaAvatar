@@ -32,20 +32,23 @@ avatar-app/
 │   │                    # preferences/, hosts/: add/ (first use, install, this-computer/,
 │   │                    # pairing/), and host/ for the Host Settings manages: overview/,
 │   │                    # configuration/, connection/, access/ (request/, recovery/, home/: the
-│   │                    # Devices & access window)); a page's own components beside it
+│   │                    # Devices & access window; devices/: invitations, requests, devices));
+│   │                    # a page's own components beside it
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/
-│   │                    # (inputs, icons, dialog), content/ (panels, cards), host/ (a Host's facts
-│   │                    # and versions in words)
+│   │                    # (inputs, icons, dialog), content/ (panels, cards, a QR code), host/ (a
+│   │                    # Host's facts and versions in words)
 │   ├── theme/           # The design's variables: colors, state colors, type, spacing
 │   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts, the
 │   │                    # management client and this computer's Host (hosts/), every Host's
-│   │                    # supervision (connection/), pairing/; react.tsx lends them to screens
+│   │                    # supervision (connection/), pairing/, a Host's devices and access
+│   │                    # (access/); react.tsx lends them to screens
 │   ├── protocol/        # The Host's management protocol (generated.ts) and versions, invitations,
 │   │                    # addresses, secret values: types, checks
 │   └── platform/        # Platform boundaries, by function: http/, storage/, crypto/ (identity
 │                        # checks, randomness), network/, environment/ (activity, clock, page,
 │                        # App information), desktop/ (the desktop application's bridges:
-│                        # app-window, local-host, host-window); each lent through its index
+│                        # app-window, local-host, host-window), share/ (copying, the share
+│                        # sheet); each lent through its index
 └── tests/
     ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
@@ -335,8 +338,29 @@ cannot be closed there (the Host's established rule). The first authorization cl
 is granted `pair`; revoking the last device holding `pair` later never opens it again.
 An approval is history: whether its device still has access now is read from the Host apart (not
 said once it was revoked or the client removed its own access, nor when it cannot be read).
-Inviting a phone, scanning its code and reviewing lost devices come with a later stage (2): not
-here yet.
+
+Verified, the owner can also invite a device and review the devices (`access/devices`, route
+`/host-window/access`): the Host's pending requests, its devices, and an invitation made there,
+read as the Host's own user and every call naming the Host the page shows (another Host answering
+this computer is said, nothing of it shown, until the owner asks to see it). An invitation or a
+revocation goes only while the verification lasts; lapsed, nothing is sent and the page says to
+verify again. A request is reviewed on the window's request page, the same approval as above.
+
+A remote Host's Devices & access (`/settings/host/<id>/access`, in its Settings) works over this
+device's own connection to it (`services/access`: the pool's supervisor for that Host, its
+identity proved right before the credential goes); choosing it to manage disconnects no other
+Host. Only a device granted `pair` invites, approves and revokes; one with `manage` alone is told
+it lacks the permission, and the Host refuses it too, whatever a page shows. A device never
+revokes itself from there.
+
+An invitation is offered only when it names a route another device can use: one on this
+computer's loopback only (`127.0.0.1`, `localhost`, `::1`), or none, is said to need the Host on
+the network, never shown as a link or a QR code. Its link is copied or shared only where the
+platform can (`platform/share`), and the device receiving it opens it in Add Host, which pairs,
+confirms and saves by itself. Each change is sent once; one whose answer is lost (an invitation,
+a decision, a revocation) is read back from the Host, never sent again by itself. While a
+decision's result is not known, other requests can be seen, not decided. Scanning a code in the
+App, local network permission and TestFlight come with the next segment.
 
 ### The Web App: developers and demos
 

@@ -1,7 +1,7 @@
 /**
  * Devices & access in the Host application (Figma Host Access O60–O68, O72, O73): verify the person at
- * this computer, then allow one browser request here. Inviting a phone and reviewing lost
- * devices come with stage 2: no button for them until they work.
+ * this computer, then invite a device, review the devices (`AccessScreen`), or allow one browser
+ * request here.
  */
 import { useEffect, useState } from "react";
 
@@ -36,7 +36,15 @@ function remaining(expiresAt: string | null, now: number): string {
   return `One request · ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")} remaining`;
 }
 
-function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: HostRecoveryActions, host: string, now: number, onReview: () => void, onHome: () => void): Page {
+function pageOf(
+  step: Exclude<RecoveryStep, { step: "unavailable" }>,
+  actions: HostRecoveryActions,
+  host: string,
+  now: number,
+  onReview: () => void,
+  onHome: () => void,
+  onDevices: (invite: boolean) => void,
+): Page {
   const verify: ButtonProps = { label: "Verify it's you", onPress: () => void actions.verify(), primary: true };
   switch (step.step) {
     case "entry":
@@ -78,7 +86,12 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         lead: "Restore access on another device or review devices that may be lost.",
         facts: [{ caption: "You're verified", title: "Verified for access recovery", tone: "healthy", lines: ["Verified on this computer"] }],
         note: "Adding a new device does not remove a lost device's access. Lost devices keep their access until you remove them.",
-        actions: [{ label: "Done", onPress: onHome }, { label: "Browser access (advanced)", onPress: () => void actions.allowBrowser(), primary: true }],
+        actions: [
+          { label: "Done", onPress: onHome },
+          { label: "Browser access (advanced)", onPress: () => void actions.allowBrowser() },
+          { label: "Review devices", onPress: () => onDevices(false) },
+          { label: "Invite a device", onPress: () => onDevices(true), primary: true },
+        ],
       };
     case "opening":
       return {
@@ -165,7 +178,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         lead: "This Host has no record of this change: it restarted since, or never received it.",
         facts: [{ caption: "Result unknown", title: "Earlier decision not confirmed", tone: "waiting", lines: ["Earlier history unavailable"] }],
         note: "A closed window does not mean access was denied or removed. Whether a client was approved meanwhile can't be told; existing devices keep their access.",
-        actions: [{ label: "Review devices", onPress: () => actions.back() }, { label: "Verify again", onPress: () => void actions.verify(), primary: true }],
+        actions: [{ label: "Review devices", onPress: () => onDevices(false) }, { label: "Verify again", onPress: () => void actions.verify(), primary: true }],
       };
   }
 }
@@ -227,6 +240,7 @@ export function HostRecoveryScreen({
   host,
   onReview,
   onHome,
+  onDevices,
   onClose,
 }: {
   readonly step: RecoveryStep;
@@ -235,6 +249,8 @@ export function HostRecoveryScreen({
   readonly host: string;
   readonly onReview: () => void;
   readonly onHome: () => void;
+  /** This Host's devices (`invite`: inviting one first). */
+  readonly onDevices: (invite: boolean) => void;
   readonly onClose: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -259,7 +275,7 @@ export function HostRecoveryScreen({
       </Shell>
     );
   }
-  const page = pageOf(step, actions, host, now, onReview, onHome);
+  const page = pageOf(step, actions, host, now, onReview, onHome, onDevices);
   return (
     <Shell
       section="host_window"

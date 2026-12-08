@@ -9,7 +9,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostConnection() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor, registry, client } = useServices();
+  const { supervisor, registry, client, localHost } = useServices();
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const showing = useStillShowing(id);
@@ -24,6 +24,7 @@ export default function HostConnection() {
       problem={managed.problem}
       onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}
+      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
       onForget={async () => {
         // Forgetting, once admitted, ends; going on to the Hosts is this page's only while it
         // still shows this Host (it does, saying it is gone, unless left meanwhile).
