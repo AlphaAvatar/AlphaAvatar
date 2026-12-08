@@ -11,6 +11,12 @@ import Darwin
 import Glibc
 #endif
 
+/// Where a real-Host test has got to, written at once (standard error, unbuffered): a run cut
+/// short still shows the last step it reached, which buffered test output does not.
+func reached(_ step: String) {
+    FileHandle.standardError.write(Data("RealHostTests: \(step)\n".utf8))
+}
+
 final class RealHostTests: XCTestCase {
     var home: URL!
     var supervisor: ServiceSupervisor!
@@ -33,6 +39,7 @@ final class RealHostTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        reached("tear down")
         if let supervisor { _ = await supervisor.stop() }
         if let home { try? FileManager.default.removeItem(at: home) }
     }
@@ -45,6 +52,7 @@ final class RealHostTests: XCTestCase {
     }
 
     func testFirstAuthorizationThroughTheHostApplication() async throws {
+        reached("first authorization: starting the Host")
         let started = await supervisor.start()
         XCTAssertEqual(started.state, .running, started.problem ?? "")
         XCTAssertTrue(started.owned)
@@ -57,7 +65,12 @@ final class RealHostTests: XCTestCase {
         let flow = DecisionFlow(api: { api }, keeper: keeper, authenticator: auth, phase: { _, _ in })
         let status = try await api.status()
         let mine = try XCTUnwrap(status["host_id"] as? String)
+        reached("The pairing a page reviews names its Host in the same answer as its…")
+        // The pairing a page reviews names its Host in the same answer as its requests.
+        let listed = try await api.pairing()
+        XCTAssertEqual(listed["host_id"] as? String, mine)
 
+        reached("A request; the system's prompt cancelled, then failed: nothing…")
         // A request; the system's prompt cancelled, then failed: nothing decided.
         let sha = String(repeating: "c", count: 64)
         XCTAssertEqual(try ask(local, "Zm9yLXRoZS10ZXN0LTAwMQ", sha, client), 200)
@@ -72,12 +85,14 @@ final class RealHostTests: XCTestCase {
         let still = try await api.request(facts.id)
         XCTAssertEqual(still?.facts.state, "pending")
 
+        reached("Not what was shown: refused, by this side before anything is sent")
         // Not what was shown: refused, by this side before anything is sent.
         auth.result = .verified
         let other = ShownRequest(comparisonCode: facts.comparisonCode == "000000" ? "000001" : "000000", credentialSha256: sha, scopes: ["manage", "pair"])
         let mismatch = await flow.approve(facts.id, shown: other, host: mine)
         XCTAssertEqual(mismatch, .refused("pairing_mismatch"))
 
+        reached("Rejected; then another request, approved as shown")
         // Rejected; then another request, approved as shown.
         let rejected = await flow.reject(facts.id, host: mine)
         XCTAssertEqual(rejected, .rejected)
@@ -88,6 +103,7 @@ final class RealHostTests: XCTestCase {
         let approved = await flow.approve(second.id, shown: ShownRequest(comparisonCode: second.comparisonCode, credentialSha256: sha2, scopes: ["manage", "pair"]), host: mine)
         guard case let .approved(deviceId) = approved else { return XCTFail("\(approved)") }
 
+        reached("Devices & access: verified, open the window for one request, close it…")
         // Devices & access: verified, open the window for one request, close it again.
         let recovery = Recovery(api: { api }, session: OwnerSession(), authenticator: auth)
         let locked = await recovery.change(open: true, operation: "bG9ja2VkLW9wZXJhdGlvbi", host: mine)
@@ -96,6 +112,7 @@ final class RealHostTests: XCTestCase {
         XCTAssertEqual(verified, "verified")
         let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ", host: mine)
         XCTAssertEqual((opened["window"] as? JSONObject)?["reopened"] as? Bool, true)
+        reached("Meant for another Host: refused by this one before anything is done…")
         // Meant for another Host: refused by this one before anything is done; its window stays open,
         // and a read meant for another Host is said so, never this Host's "not found".
         let misaddressed = await recovery.change(open: false, operation: "b3RoZXItaG9zdC1jbG9zZS0", host: hostB)
@@ -106,12 +123,14 @@ final class RealHostTests: XCTestCase {
         XCTAssertTrue((stillOpen?["window"] as? JSONObject)?["ended"] is NSNull)
         let closed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ", host: mine)
         XCTAssertTrue(closed["window"] is NSNull)
+        reached("Each found again by its operation: the open done, its window closed…")
         // Each found again by its operation: the open done, its window closed since; the close done.
         let openedOperation = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ", host: mine) as? JSONObject
         XCTAssertEqual(openedOperation?["state"] as? String, "done")
         XCTAssertEqual((openedOperation?["window"] as? JSONObject)?["ended"] as? String, "closed")
         let closedOperation = try await recovery.operation("Y2xvc2Utb3BlcmF0aW9uLQ", host: mine) as? JSONObject
         XCTAssertEqual(closedOperation?["kind"] as? String, "close")
+        reached("Each answer names the Host that gave it: the pages never combine two…")
         // Each answer names the Host that gave it: the pages never combine two Hosts' answers.
         let hostId = try await api.status()["host_id"] as? String
         XCTAssertNotNil(hostId)
@@ -119,12 +138,15 @@ final class RealHostTests: XCTestCase {
         let answered = try await api.decision(second.id, credentialSha256: sha2)
         XCTAssertEqual(answered["host_id"] as? String, hostId)
 
+        reached("The Host restarted: the request gone, the device it approved says so")
         // The Host restarted: the request gone, the device it approved says so.
+        reached("restarting the Host")
         _ = await supervisor.stop()
         let again = await supervisor.start()
         XCTAssertEqual(again.state, .running)
         let restartedTransport = await supervisor.transport()
         let restarted = HostAPI(transport: try XCTUnwrap(restartedTransport))
+        reached("Restarted, it keeps no operation: said to be unknown, never that…")
         // Restarted, it keeps no operation: said to be unknown, never that nothing was done.
         let forgotten = try await Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth).operation("b3Blbi1vcGVyYXRpb24tMQ", host: mine)
         XCTAssertTrue(forgotten is NSNull)
@@ -137,6 +159,7 @@ final class RealHostTests: XCTestCase {
     /// App makes answered with no credential; nothing that decides access reaches the Host; after
     /// the Host restarts, read again through the same link.
     func testTheAppWindowReadsThisComputersHostOverItsSocketOnly() async throws {
+        reached("App window link: starting the Host")
         let started = await supervisor.start()
         XCTAssertEqual(started.state, .running)
         let supervisor = supervisor!
@@ -159,6 +182,7 @@ final class RealHostTests: XCTestCase {
         let status = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data((statusAnswer["text"] as? String ?? "").utf8)) as? JSONObject)
         let hostId = try XCTUnwrap(status["host_id"] as? String)
 
+        reached("Nothing that decides access passes, and the Host shows nothing done")
         // Nothing that decides access passes, and the Host shows nothing done.
         for (method, path) in [("POST", "/api/pairing/local/open"), ("POST", "/api/pairing/codes"), ("GET", "/api/pairing"), ("GET", "/api/devices")] {
             let refused = try await read(method, path)
@@ -167,10 +191,12 @@ final class RealHostTests: XCTestCase {
         let owned = await supervisor.transport()
         let api = HostAPI(transport: try XCTUnwrap(owned))
         let pairing = try await api.pairing()
+        reached("No window reopened (the first authorization's own stays as the Host…")
         // No window reopened (the first authorization's own stays as the Host made it), no code made.
         XCTAssertNotEqual((pairing["local_window"] as? JSONObject)?["reopened"] as? Bool, true)
         XCTAssertNil(pairing["code"] as? JSONObject)
 
+        reached("The Host started again: the same Host, read through the same link")
         // The Host started again: the same Host, read through the same link.
         _ = await supervisor.stop()
         let stopped = try await read("GET", "/api/host/status")
@@ -192,6 +218,9 @@ enum TCP {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         #endif
         defer { close(descriptor) }
+        var wait = timeval(tv_sec: 30, tv_usec: 0) // An answer that does not come fails the test, never hangs it
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = in_port_t(UInt16(url.port!).bigEndian)

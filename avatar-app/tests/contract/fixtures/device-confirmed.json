@@ -4,15 +4,15 @@
   "status": 200,
   "body": {
     "device": {
-      "id": "7710dabb464062be",
+      "id": "2bc9a64f7949d62f",
       "name": "Integration test",
-      "fingerprint": "70DD-B53C-4E99-3A25",
+      "fingerprint": "0B14-3D2E-316F-9389",
       "scopes": [
         "manage"
       ],
-      "created_at": "2026-12-08T05:17:28.050832+00:00",
-      "confirmed_at": "2026-12-08T05:17:28.052917+00:00",
-      "last_seen_at": "2026-12-08T05:17:28.052880+00:00"
+      "created_at": "2026-12-08T08:36:52.756328+00:00",
+      "confirmed_at": "2026-12-08T08:36:52.758189+00:00",
+      "last_seen_at": "2026-12-08T08:36:52.758161+00:00"
     }
   }
 }

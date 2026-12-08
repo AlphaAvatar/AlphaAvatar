@@ -53,11 +53,15 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScri
     var isVisible: Bool { window?.isVisible == true }
 
     /// Show the window at a page of it (`/`, `/host-window/request`, ...): loaded only when it is
-    /// not that page already, so a page the user is on is not reloaded.
+    /// not that page already, so a page the user is on is not reloaded; that page is told it is
+    /// shown again (`{type: "shown"}`), and reads again what it shows (another Host may answer
+    /// this computer since it was hidden).
     func show(_ path: String) {
         let view = webView ?? makeWindow()
         if view.url == nil || view.url?.path != path {
             view.load(URLRequest(url: URL(string: "\(kind.scheme)://app\(path)")!))
+        } else {
+            dispatch(["type": "shown"])
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

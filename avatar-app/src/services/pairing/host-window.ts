@@ -65,6 +65,10 @@ export type HostWindowStep =
   /** The Host could not be read. */
   | { readonly step: "unreadable" };
 
+/** Steps showing what was read or decided, read again when told to: never one under way
+ * (`reading`, `deciding`) nor a result not known (read first, by its own Host). */
+const SETTLED: readonly HostWindowStep["step"][] = ["none", "unreadable", "review", "approved", "rejected", "not_verified", "refused", "ended", "untold"];
+
 /** The same request as shown: what the Host compares approving it. */
 function same(shown: PairingRequest, found: PairingRequest): boolean {
   return (
@@ -92,6 +96,7 @@ export class HostWindow {
   /** Its page's subscription to the native side's changes, ended with the page. */
   #unsubscribe: (() => void) | null = null;
   #unwaiting: (() => void) | null = null;
+  #unshown: (() => void) | null = null;
 
   constructor(bridge: HostWindowBridge | null) {
     this.#bridge = bridge;
@@ -135,11 +140,12 @@ export class HostWindow {
     return made.done;
   }
 
-  /** The local request waiting, as the Host's own user reads it. */
-  async #pending(): Promise<PairingRequest | null | "unreadable"> {
+  /** The local request waiting, as the Host's own user reads it, and the Host that answered:
+   * both from the one answer, so that a request is never taken for another Host's. */
+  async #pending(): Promise<{ readonly request: PairingRequest | null; readonly hostId: string } | "unreadable"> {
     try {
       const view = await this.#bridge!.pairing();
-      return view.requests.find((request) => request.kind === "local" && request.state === "pending") ?? null;
+      return { request: view.requests.find((request) => request.kind === "local" && request.state === "pending") ?? null, hostId: view.host_id };
     } catch {
       return "unreadable";
     }
@@ -177,19 +183,22 @@ export class HostWindow {
       this.#decided(show, request, decision, decided);
       return;
     }
-    // The Host the request is read from: the one a decision of it is meant for.
-    let host: string | null;
-    try {
-      host = (await bridge.host()).hostId;
-    } catch {
-      host = null;
-    }
-    const found = host === null ? "unreadable" : await this.#pending();
+    // The request and the Host it is read from, in one answer: a decision of it is meant for
+    // that Host only.
+    const found = await this.#pending();
     if (found === "unreadable") {
       show({ step: "unreadable" });
       return;
     }
-    if (show(found === null ? { step: "none" } : { step: "review", request: found, canceled: false, changed: false })) this.#host = host;
+    const { request, hostId } = found;
+    if (show(request === null ? { step: "none" } : { step: "review", request, canceled: false, changed: false })) this.#host = hostId;
+  }
+
+  /** What this window shows is another Host's, as one now answering here said refusing a
+   * decision of it: read again, whichever Host answers now. */
+  #elsewhere(): boolean {
+    const step = this.#step;
+    return step.step === "refused" && step.code === "other_host";
   }
 
   /** A request the application says waits, while this window shows another, or none: read
@@ -197,8 +206,14 @@ export class HostWindow {
    * shown, which is read first (`#load` takes the decision held before any request). */
   readonly #waiting = (requestId: string): void => {
     const step = this.#step;
-    if ("request" in step && step.request.id === requestId) return;
-    if (["none", "unreadable", "review", "approved", "rejected", "not_verified", "refused", "ended", "untold"].includes(step.step)) void this.load();
+    if ("request" in step && step.request.id === requestId && !this.#elsewhere()) return;
+    if (SETTLED.includes(step.step)) void this.load();
+  };
+
+  /** The window shown again, its page kept: read again, unless something is under way here or a
+   * result not known is shown (read first, by its own Host). */
+  readonly #shown = (): void => {
+    if (SETTLED.includes(this.#step.step)) void this.load();
   };
 
   /** Read what this window has to show: a decision the native side holds, else the request
@@ -209,9 +224,10 @@ export class HostWindow {
     if (this.#bridge !== null && this.#unsubscribe === null) {
       this.#unsubscribe = this.#bridge.subscribe(() => {
         const { step } = this.#step;
-        if (step === "none" || step === "unreadable") void this.load();
+        if (step === "none" || step === "unreadable" || this.#elsewhere()) void this.load();
       });
       this.#unwaiting = this.#bridge.waiting(this.#waiting);
+      this.#unshown = this.#bridge.shown(this.#shown);
     }
     return this.#alone("read", () => this.#load());
   }
@@ -298,6 +314,8 @@ export class HostWindow {
 
   async #check(): Promise<void> {
     const step = this.#step;
+    // Refused by another Host than the request's: nothing was decided; read again as it is now.
+    if (this.#elsewhere()) return this.#load();
     if (this.#bridge === null || (step.step !== "unknown" && step.step !== "refused")) return;
     const { request } = step;
     const host = this.#host;
@@ -373,6 +391,8 @@ export class HostWindow {
     this.#unsubscribe = null;
     this.#unwaiting?.();
     this.#unwaiting = null;
+    this.#unshown?.();
+    this.#unshown = null;
     this.#reread = false;
     this.#host = null;
     this.#running = null; // The next page's operations do not wait for this one's

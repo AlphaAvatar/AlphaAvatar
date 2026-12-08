@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "a95d76560a7255a7";
+export const PROTOCOL = "43bd874339bfda3e";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -461,6 +461,7 @@ export type PairingPoll = z.infer<typeof pairingPollSchema>;
 export const pairingViewSchema = z.strictObject({
   code: pairingCodeSchema.nullable(),
   first_authorization: firstAuthorizationSchema,
+  host_id: z.string(),
   local_window: localWindowSchema.nullable(),
   requests: z.array(pairingRequestSchema),
 });

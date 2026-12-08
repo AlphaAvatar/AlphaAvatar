@@ -220,7 +220,7 @@ class ManagementAPI:
         }
 
     async def _pairing(self, call: Call) -> Any:
-        return self._service.pairing.view(call.principal)
+        return {"host_id": self._service.host_id, **self._service.pairing.view(call.principal)}
 
     async def _submit(self, call: Call) -> Any:
         given = call.body

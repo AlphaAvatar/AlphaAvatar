@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§72 是它的四轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -1945,3 +1945,106 @@
 ### 72.9 下一步
 
 停在阶段 1.2，等待 review、提交，以及对应提交的 CI；不进入阶段 2。
+
+## 73. 阶段 1.2 第五轮 review 修复（2026-12-08）
+
+### 73.0 起点
+
+- **review 对象：** `8e6b9e5e`。核对时本地与远端 `dev/v0.7.0` 一致，工作区干净。
+- **该提交的 CI（开始时）：** Docs site、Linux package、Quality 成功；macOS package（运行 `48017253741`）仍在运行，结果见 §73.4。
+- **本轮内容：** 上一轮三项 P2 已复验通过，不重做；本轮修一项 P2 和一处文案。
+
+### 73.1 P2：待审请求与 Host 身份来自同一次回答
+
+**问题：**
+- 请求窗口先读身份（`host()`），再读没有指定目标的配对列表（`pairing()`）。
+- 两次读取之间换了 Host，就会出现"身份是 A、请求是 B 的"混合结果，审批被 B 以 `other_host` 拒绝。
+- 之后服务变化、同一请求的 waiting 通知、Continue checking，以及隐藏后再次打开，都不会纠正。
+
+**修复（沿用现有架构，没有另建状态机）：**
+- **Host：** `GET /api/pairing` 的回答带上 `host_id`，与请求列表在同一次回答中。契约重新导出（协议 `43bd874339bfda3e`），`generated.ts` 已同步，契约应答已按真实 Host 重新录制。
+- **App（`services/pairing/host-window.ts`）：**
+  - `#pending` 返回请求和 `view.host_id`，`#load` 不再单独读身份，所以不可能出现混合结果。
+  - 被另一台 Host 拒绝（`refused other_host`）的决定什么也没决定；以下任一情况都会重新读取此刻应答的 Host：
+    - Check the request（`#check`）；
+    - 应用说有请求在等待，同一个请求 ID 也算；
+    - 服务变化；
+    - 窗口再次显示（新的 `shown`）。
+  - 结果未知的保留决定仍然最先核对，由原 Host 核对；waiting、shown、服务变化都不会让 B 的请求取代它。
+- **原生端：** `PageWindow.show` 在页面保留（路径相同、不重新加载）时发送 `{type: "shown"}`。App 窗口按 schema 用 `safeParse` 读取事件，会忽略这个未知事件。配对列表在原生端原样透传，已经带有 `host_id`；决定流程中对请求的再读取已经发往目标 Host（§72）。
+
+**回归：**
+- **单元测试 6 项：**
+  - 身份读取说 A、配对列表回答 B：显示 B 的请求，审批和拒绝都发往 B；
+  - Check the request、同一请求 waiting、服务变化、再次显示这四种情况，各自都能从"被 B 拒绝"恢复到 B 的审查，并在 B 上完成批准；
+  - 保留的未知决定仍优先由 A 核对，B 的请求和 waiting 不会取代或清除它。
+- **页面测试 1 项、桥接测试 1 项（`shown` 事件），Host 路由测试与 Swift 真实 Host 测试：** 配对列表的 `host_id` 等于该 Host 的 ID。
+- **用 `8e6b9e5e` 的旧实现运行新测试：** 6 项中有 5 项失败。保留决定优先这一项在旧实现上同样成立，它用来防止回退。
+- **变异：** 分别去掉四种恢复路径，各有 1 项失败。
+
+### 73.2 文案
+
+`HostRecoveryScreen` 的 untold 不再把"另一台 Host 在应答"列为原因（那已经是单独的状态），改为"This Host has no record of this change: it restarted since, or never received it."
+
+### 73.3 README 与文档
+
+- **中英 README 开发说明：** 新增"请求在读出它的 Host 上决定"，内容包括同一次回答、四种重新读取的方式，以及保留决定优先。
+- **`docs/cli/host(-zh).md`：** 配对列表也带有 `host_id`。
+
+### 73.4 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check` | 通过 |
+| Host 管理与 CLI 测试 | 455 项通过 |
+| Python 全量（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`） | 1619 项通过 |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过 |
+| App 测试 | 39 个文件，756 项通过 |
+| App 集成（真实 Host，契约应答重新录制） | 48 项通过 |
+| 浏览器回归 | 23/23、14/14 |
+| Swift（Linux，含真实 Host） | 53 项通过 |
+| macOS 应用层替身类型检查（`PageWindow` 改动） | 0 错误 |
+| 文档检查、文档站构建 | 0 问题；74 项通过 |
+| `8e6b9e5e` 的 macOS CI | 见 §73.7 |
+
+### 73.5 Figma 对照（只读）
+
+- **四种尺寸：** 齐全（Large 24、Laptop 25、Tablet 24、Mobile 25），本轮没有新画板。
+- **设计 agent 在补：** Close 连线，以及"另一台 Host 应答""决定保留""O81 更新中""更新结果未知"这几个状态的画板，都还没有出现。
+- **代码：** 保持现有退出语义，没有照搬原型连线。
+
+### 73.6 未验收与剩余条件
+
+- **本轮改动的 CI：** 改了 Host 契约、App 和 `PageWindow`，需要在本轮提交上完整运行一次 CI，包括 macOS 的真实编译、安装后检查和打开、退出、再打开。
+- **签名与公证：** Developer ID 签名、公证都没有执行。
+- **人工验收与平台验证：** 真实 Mac、系统认证、钥匙串、Gatekeeper、TestFlight、版本间升级都没有执行。
+- **遗留警告：** `PinningTransport.swift:106` 仍未处理。
+
+### 73.7 `8e6b9e5e` 的 macOS CI（运行 `48017253741`）
+
+**第 1 次 attempt：** 分配到了 runner，job `147309217574`，08:11:45 开始。
+
+| 步骤 | 结果 |
+| --- | --- |
+| HostCore's tests（真实编译与单元测试） | 成功。`AddressedHostTests` 等单元测试在 macOS 上通过；2 项真实 Host 测试按设计跳过（这一步还没有内置 Python） |
+| Build the application bundle | 成功（08:13:01–08:13:38），包括 `bundle_info.py` 的检查 |
+| Notarize | 没有凭据，按设计未公证 |
+| Installed into Applications | 08:13:38 开始。安装后的 `--self-check` 输出 "bundle complete"，随后用内置运行时运行 `RealHostTests`：构建完成后没有任何测试输出，一直运行到 job 的 60 分钟上限，09:12:03 被取消 |
+| Opened … quit … again、upload-artifact | 跳过 |
+
+**结论：** 这次是真实的卡住，不是 runner 未分配。
+
+- **不能确定卡在哪一步：** XCTest 的输出有缓冲，job 被取消时丢失了。
+- **在 Linux 上无法重现：** 同一版本的真实 Host 测试在 Linux 上约 9 秒通过，使用相同的 Host 代码。
+- **两次运行之间的变化：** 与上一次通过的 macOS 运行（`5b476a87`）相比，真实 Host 测试多了 §72 的按 Host 定向调用。在 macOS 上的原因尚未确定。
+
+**本轮已做的处理（进入下一次推送）：**
+- `macos-package.yml` 的两个安装后步骤各加 `timeout-minutes: 10`，卡住时在该步骤失败，不再耗满整个 job 的一小时；
+- `RealHostTests` 在每个阶段向标准错误无缓冲写一行进度（`RealHostTests: …`），被取消时也能看到最后到达的步骤；
+- 测试用的本机入口 TCP 请求加 30 秒读写超时（原先没有）。
+
+**另外已重跑该提交（第 2 次 attempt），用来判断能否重现：** 结果见最终报告。
+
+### 73.8 下一步
+
+停在阶段 1.2，等待 review、提交，以及本轮提交对应的 CI；不进入阶段 2。

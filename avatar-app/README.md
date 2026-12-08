@@ -390,6 +390,13 @@ version check.
   operation ("A different Host answered"), checked again once its own Host answers, and only
   that Host saying it has no record is history lost. An approval's device read asks that Host
   only.
+- **A request is decided on the Host it was read from.** The pairing list names its Host in the
+  same answer as its requests (`host_id`): the request window takes both from that one answer,
+  never a Host read apart. A decision another Host refused (it answers here now) decides nothing
+  and is read again, whichever Host answers then: from Check the request, the application saying a
+  request waits (the same one too), the service changing, or the window shown again (its page
+  kept, told `shown`). A decision held whose result is not known is still read first, by its own
+  Host.
 - **A decision held keeps its Host.** A decision whose result is not known is written down with
   its Host's ID (`HeldDecision.hostId`) and checked with it after the window is opened again and
   the application restarts; another Host's answer never ends it or clears it (`settled` names

@@ -37,7 +37,12 @@ const REQUEST: PairingRequest = {
 const DEVICE = { id: "d1", name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", scopes: ["manage", "pair"], created_at: "2026-12-06T00:01:00Z", last_seen_at: null, confirmed_at: null } as unknown as PairingDecision["device"];
 
 function view(...requests: PairingRequest[]): PairingView {
-  return { code: null, requests, first_authorization: "open", local_window: null };
+  return viewOn(HOST_INFO.hostId!, ...requests);
+}
+
+/** Host `hostId`'s pairing, as it answers: its requests and its own ID in the one answer. */
+function viewOn(hostId: string, ...requests: PairingRequest[]): PairingView {
+  return { host_id: hostId, code: null, requests, first_authorization: "open", local_window: null };
 }
 
 /** A bridge whose decisions answer as given, in turn; what the Host says of a decision too. */
@@ -185,6 +190,20 @@ describe("the Host window pages", () => {
     await press("Approve access");
     expect(await screen.findByText("A different Host answered")).toBeTruthy();
     expect(screen.getByText(/nothing was decided/)).toBeTruthy();
+  });
+
+  it("refused by a different Host: Check the request reads again, and the request of the Host answering now is reviewed and approved on it", async () => {
+    const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const other: PairingRequest = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwMg", device_name: "Other browser", comparison_code: "550012", credential_sha256: "b".repeat(64) };
+    const given = bridge([{ outcome: "refused", code: "other_host" }, { outcome: "approved", deviceId: "d2" }], [], [view(REQUEST), viewOn(B, other)]);
+    await shown(given);
+    await press("Approve access");
+    expect(await screen.findByText("A different Host answered")).toBeTruthy();
+    await press("Check the request");
+    expect(await screen.findByText("“Other browser”", { exact: false })).toBeTruthy();
+    await press("Approve access");
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+    expect(given.approve).toHaveBeenLastCalledWith(other.id, expect.anything(), B, expect.any(Function));
   });
 
   it("O36 after a restart, neither request nor device: whether it was approved is not known; never said to be none", async () => {

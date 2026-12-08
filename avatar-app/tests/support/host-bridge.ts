@@ -22,6 +22,7 @@ export const HOST_INFO: HostInfo = {
 export function nativeRest(more: { readonly verification?: Verification; readonly opened?: LocalChange; readonly closed?: LocalChange } = {}) {
   const listeners = new Set<() => void>();
   const waiting = new Set<(requestId: string) => void>();
+  const shownAgain = new Set<() => void>();
   return {
     held: jest.fn(async (): ReturnType<HostWindowBridge["held"]> => null),
     outcome: jest.fn(async (): Promise<HostWindowOutcome> => ({ outcome: "unknown" })),
@@ -44,5 +45,11 @@ export function nativeRest(more: { readonly verification?: Verification; readonl
       return () => waiting.delete(listener);
     }),
     waits: (requestId: string) => waiting.forEach((listener) => listener(requestId)),
+    shown: jest.fn((listener: () => void) => {
+      shownAgain.add(listener);
+      return () => shownAgain.delete(listener);
+    }),
+    /** The window shown again, as the application says it. */
+    showsAgain: () => shownAgain.forEach((listener) => listener()),
   };
 }

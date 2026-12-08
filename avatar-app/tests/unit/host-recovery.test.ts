@@ -38,7 +38,7 @@ const DEVICE = { id: "d2", name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-
 const FIRST: LocalWindow = { generation: "g1", opened_at: "2026-12-07T00:00:00Z", expires_at: null, reopened: false, ended: null };
 
 function view(window: LocalWindow | null, ...requests: PairingRequest[]): PairingView {
-  return { code: null, requests, first_authorization: "closed", local_window: window };
+  return { host_id: HOST_INFO.hostId!, code: null, requests, first_authorization: "closed", local_window: window };
 }
 
 /** What the Host says of an operation, in turn (its last kept): by default, done, its window as

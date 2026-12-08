@@ -116,4 +116,17 @@ describe("the Host application's bridge, as a page sees it", () => {
     const held = bridgeOver(handler(() => ({ decision: "approve", phase: "unknown", hostId: null, request: { other_host: true } })), new EventTarget());
     await expect(held.held()).rejects.toThrow();
   });
+
+  it("tells the page it is shown again, as the native side dispatches it; nothing else taken for it", () => {
+    const events = new EventTarget();
+    const bridge = bridgeOver(handler(() => ({})), events);
+    const told = jest.fn();
+    const off = bridge.shown(told);
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "changed" } }));
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "shown" } }));
+    expect(told).toHaveBeenCalledTimes(1);
+    off();
+    events.dispatchEvent(new CustomEvent("alphaavatar-host", { detail: { type: "shown" } }));
+    expect(told).toHaveBeenCalledTimes(1);
+  });
 });

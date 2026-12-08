@@ -145,6 +145,9 @@ export interface HostWindowBridge {
   /** Told when something the pages show changed on the native side (its service, a decision's
    * phase): they read again. */
   subscribe(listener: () => void): () => void;
+  /** Told when the window, hidden with its page kept, is shown again: what it shows is read
+   * again (whichever Host answers this computer now). */
+  shown(listener: () => void): () => void;
   /** Told, while a first device's request waits, which one: the application says so each time
    * it reads the Host, so that a window kept while hidden (its page with it) shows a request that
    * arrived since. */
@@ -195,7 +198,8 @@ export const HOST_APP_SCHEME = "alphaavatar-host:";
 const HANDLER = "alphaavatarHost";
 /** The event the native side dispatches on the page's window: `{ type: "phase", requestId,
  * phase }` as a decision moves on, `{ type: "request", requestId }` while a request waits,
- * `{ type: "changed" }` for anything else to read again. */
+ * `{ type: "shown" }` when the window is shown again, `{ type: "changed" }` for anything else to
+ * read again. */
 const EVENT = "alphaavatar-host";
 
 /** WKWebView's handler with a reply: `postMessage` answers with what the native side returns. */
@@ -214,6 +218,7 @@ const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("phase"), requestId: z.string(), phase: z.enum(["authenticating", "recording", "unknown"]) }),
   z.strictObject({ type: z.literal("changed") }),
   z.strictObject({ type: z.literal("request"), requestId: z.string() }),
+  z.strictObject({ type: z.literal("shown") }),
 ]);
 
 /** A bridge over the native handler, its events dispatched on `events` (the page's window): each
@@ -263,6 +268,7 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
     closeLocal: (operation, hostId) => ask("closeLocal", localChangeSchema, { operation, hostId }),
     localOperation: (operation, hostId) => ask("localOperation", z.union([otherHostSchema, localOperationSchema.nullable()]), { operation, hostId }),
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),
+    shown: (listener) => on((event) => event.type === "shown" && listener()),
     waiting: (listener) => on((event) => event.type === "request" && listener(event.requestId)),
   };
 }

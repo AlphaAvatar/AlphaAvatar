@@ -132,6 +132,9 @@ async def test_a_first_device_asks_through_the_local_entry_and_confirms_and_leav
         _, pairing = await owner(service, "GET", "/api/pairing")
         shown = pairing["requests"][0]
         assert pairing["first_authorization"] == "open" and shown["kind"] == "local"
+        # Its requests and the Host they are this one's, in the same answer.
+        _, status_now = await owner(service, "GET", "/api/host/status")
+        assert pairing["host_id"] == status_now["host_id"]
         named = {key: shown[key] for key in ("comparison_code", "credential_sha256", "scopes")}
         status, approved = await owner(
             service, "POST", f"/api/pairing/requests/{REQUEST}/approve", named

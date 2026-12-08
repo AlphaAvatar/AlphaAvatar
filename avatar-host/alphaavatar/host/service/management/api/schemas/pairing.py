@@ -177,8 +177,10 @@ class PairingPoll(Answer):
 
 class PairingView(Answer):
     """The current code's generation, if any, the first authorization's state, the local
-    window, and the requests made with either."""
+    window, and the requests made with either. ``host_id``: the Host that answered, in the same
+    answer as its requests, so that a request is always decided on the Host it was read from."""
 
+    host_id: str
     code: PairingCode | None
     requests: list[PairingRequest]
     first_authorization: FirstAuthorization

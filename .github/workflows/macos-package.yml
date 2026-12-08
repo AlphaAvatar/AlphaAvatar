@@ -114,6 +114,7 @@ jobs:
           packaging/macos/notarize.sh dist/macos
           rm "$NOTARY_KEY_PATH"
       - name: Installed into Applications, it checks itself and its runtime runs the Host
+        timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
         run: |
           cd dist/macos && shasum -a 256 -c SHA256SUMS && cd -
           mkdir -p "$HOME/Applications"
@@ -123,6 +124,7 @@ jobs:
           ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
             swift test --package-path packaging/macos/AlphaAvatar --filter RealHostTests
       - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host
+        timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
         run: |
           app="$HOME/Applications/AlphaAvatar.app"
           py="$app/Contents/Resources/runtime/python/bin/python3"

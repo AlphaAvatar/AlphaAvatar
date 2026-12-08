@@ -1657,7 +1657,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "a95d76560a7255a7",
+  "protocol": "43bd874339bfda3e",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3532,6 +3532,9 @@
         "first_authorization": {
           "$ref": "#/schemas/FirstAuthorization"
         },
+        "host_id": {
+          "type": "string"
+        },
         "local_window": {
           "anyOf": [
             {
@@ -3550,6 +3553,7 @@
         }
       },
       "required": [
+        "host_id",
         "code",
         "requests",
         "first_authorization",

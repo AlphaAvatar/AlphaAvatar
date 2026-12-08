@@ -162,7 +162,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
     case "untold":
       return {
         title: "Earlier result unavailable",
-        lead: "The Host answering on this computer has no record of this change: it restarted since, another Host answers here now, or it never received it.",
+        lead: "This Host has no record of this change: it restarted since, or never received it.",
         facts: [{ caption: "Result unknown", title: "Earlier decision not confirmed", tone: "waiting", lines: ["Earlier history unavailable"] }],
         note: "A closed window does not mean access was denied or removed. Whether a client was approved meanwhile can't be told; existing devices keep their access.",
         actions: [{ label: "Review devices", onPress: () => actions.back() }, { label: "Verify again", onPress: () => void actions.verify(), primary: true }],

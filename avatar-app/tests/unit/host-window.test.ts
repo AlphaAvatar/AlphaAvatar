@@ -28,7 +28,12 @@ const REQUEST: PairingRequest = {
 };
 
 function view(...requests: PairingRequest[]): PairingView {
-  return { code: null, requests, first_authorization: "open", local_window: null };
+  return viewOn(HOST_INFO.hostId!, ...requests);
+}
+
+/** Host `hostId`'s pairing, as it answers: its requests and its own ID in the one answer. */
+function viewOn(hostId: string, ...requests: PairingRequest[]): PairingView {
+  return { host_id: hostId, code: null, requests, first_authorization: "open", local_window: null };
 }
 
 const DEVICE = { id: "d1", name: "AlphaAvatar in a browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", scopes: ["manage", "pair"], created_at: "2026-12-06T00:01:00Z", last_seen_at: null, confirmed_at: null } as unknown as PairingDecision["device"];
@@ -311,6 +316,72 @@ describe("the Host's local authorization window", () => {
     const unreadable = new HostWindow({ ...bridge({ outcome: "unknown" }), pairing: jest.fn(async () => { throw new Error("socket"); }) });
     await unreadable.load();
     expect(unreadable.snapshot()).toEqual({ step: "unreadable" });
+  });
+});
+
+describe("the request shown and its Host, from one answer (review of 8e6b9e5e)", () => {
+  const A = HOST_INFO.hostId!;
+  const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const R_B: PairingRequest = { ...REQUEST, id: "Zm9yLXRoZS10ZXN0LTAwMg", device_name: "B's browser", comparison_code: "550012", credential_sha256: "b".repeat(64) };
+
+  it("the application's Host read says A, the pairing answers B (B in A's place between them): B's request, decided on B, never a mixed one", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [viewOn(B, R_B)]);
+    given.host.mockResolvedValue(HOST_INFO); // A, read just before
+    const window = new HostWindow(given);
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "review", request: R_B });
+    await window.approve();
+    expect(given.approve).toHaveBeenCalledWith(R_B.id, expect.anything(), B, expect.any(Function));
+    expect(window.snapshot()).toMatchObject({ step: "approved", request: R_B });
+    await window.load();
+    await window.reject();
+    expect(given.reject).toHaveBeenCalledWith(R_B.id, B);
+  });
+
+  // Each way back from a decision another Host refused: reading again, whichever Host answers now.
+  const ways: [string, (window: HostWindow, given: ReturnType<typeof bridge>) => void | Promise<void>][] = [
+    ["Check the request", (window) => window.check()],
+    ["the application saying the same request waits", (_window, given) => given.waits(REQUEST.id)],
+    ["the service changing", (_window, given) => given.changed()],
+    ["the window shown again, its page kept", (_window, given) => given.showsAgain()],
+  ];
+  for (const [way, back] of ways) {
+    it(`A's request shown, B answering now: Approve refused by B, nothing decided; ${way}: B's request reviewed and approved on B`, async () => {
+      const given = bridge({ outcome: "approved", deviceId: "d1" }, [viewOn(A, REQUEST), viewOn(B, R_B)]);
+      given.approve.mockResolvedValueOnce({ outcome: "refused", code: "other_host" });
+      const window = new HostWindow(given);
+      await window.load();
+      await window.approve();
+      expect(given.approve).toHaveBeenLastCalledWith(REQUEST.id, expect.anything(), A, expect.any(Function));
+      expect(window.snapshot()).toMatchObject({ step: "refused", code: "other_host" });
+      await back(window, given);
+      await settle();
+      expect(window.snapshot()).toMatchObject({ step: "review", request: R_B });
+      await window.approve();
+      expect(given.approve).toHaveBeenLastCalledWith(R_B.id, expect.anything(), B, expect.any(Function));
+      expect(window.snapshot()).toMatchObject({ step: "approved", request: R_B });
+    });
+  }
+
+  it("a decision held, its result not known, on A: still read first, by A; B's waiting request never takes its place, nor clears it", async () => {
+    const given = bridge({ outcome: "approved", deviceId: "d1" }, [viewOn(B, R_B)], ["other_host", { host_id: A, request: { ...REQUEST, state: "approved", device_id: "d1" }, device: DEVICE }]);
+    given.held.mockResolvedValue({ decision: "approve", phase: "unknown", hostId: A, request: REQUEST });
+    const window = new HostWindow(given);
+    await window.load();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST });
+    given.waits(R_B.id);
+    given.showsAgain();
+    given.changed();
+    await settle();
+    expect(window.snapshot()).toMatchObject({ step: "unknown", request: REQUEST });
+    expect(given.pairing).not.toHaveBeenCalled(); // B's list never read over the decision held
+    await window.check();
+    expect(given.decision).toHaveBeenLastCalledWith(REQUEST.id, REQUEST.credential_sha256, A);
+    expect(window.snapshot()).toMatchObject({ step: "unknown", elsewhere: true });
+    expect(given.settled).not.toHaveBeenCalled();
+    await window.check();
+    expect(window.snapshot()).toMatchObject({ step: "approved", deviceId: "d1" });
+    expect(given.settled).toHaveBeenCalledWith(REQUEST.id, A);
   });
 });
 
