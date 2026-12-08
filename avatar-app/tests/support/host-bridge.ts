@@ -26,14 +26,14 @@ export function nativeRest(more: { readonly verification?: Verification; readonl
     held: jest.fn(async (): ReturnType<HostWindowBridge["held"]> => null),
     outcome: jest.fn(async (): Promise<HostWindowOutcome> => ({ outcome: "unknown" })),
     cancelAuthentication: jest.fn(async () => undefined),
-    settled: jest.fn(async (_requestId: string) => undefined),
+    settled: jest.fn(async (_requestId: string, _hostId: string | null) => undefined),
     host: jest.fn(async () => HOST_INFO),
     service: jest.fn(async (_action: "start" | "stop") => HOST_INFO),
     openApp: jest.fn(async () => undefined),
     verify: jest.fn(async (): Promise<Verification> => more.verification ?? "verified"),
-    openLocal: jest.fn(async (_operation: string): Promise<LocalChange> => more.opened ?? { outcome: "done", window: null }),
-    closeLocal: jest.fn(async (_operation: string): Promise<LocalChange> => more.closed ?? { outcome: "done", window: null }),
-    localOperation: jest.fn(async (_operation: string): Promise<LocalOperation | null> => null),
+    openLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.opened ?? { outcome: "done", window: null }),
+    closeLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.closed ?? { outcome: "done", window: null }),
+    localOperation: jest.fn(async (_operation: string, _hostId: string): Promise<LocalOperation | null | "other_host"> => null),
     subscribe: jest.fn((listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

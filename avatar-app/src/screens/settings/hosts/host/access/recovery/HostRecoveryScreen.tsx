@@ -142,8 +142,11 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
       };
     case "refused":
       return {
-        title: "The Host did not make this change",
-        lead: "Nothing was opened or closed.",
+        title: step.code === "other_host" ? "A different Host answered" : step.code === "host_unavailable" ? "This computer's Host couldn't be read" : "The Host did not make this change",
+        lead:
+          step.code === "other_host"
+            ? "A different Host is answering on this computer right now. Nothing was opened or closed."
+            : "Nothing was opened or closed.",
         actions: [{ label: "Back to devices", onPress: () => actions.back(), primary: true }],
       };
     case "decided":

@@ -2,7 +2,8 @@
 // recorded with no reliable answer (unknown). It is the native side's, not a page's: a page
 // closed, or the application restarted, finds it again and checks the original request; nothing
 // is decided again meanwhile. It is written down before a decision is sent to the Host, and kept
-// until its outcome is known (by its answer, or by a page that read what became of it).
+// until its outcome is known (by its answer, or by a page that read what became of it). It names
+// the Host it was made on: what another Host answers says nothing of it, and never ends it.
 import Foundation
 
 public enum Outcome: Equatable, Sendable {
@@ -34,6 +35,9 @@ public struct HeldDecision: Codable, Equatable, Sendable {
 
     public let decision: Kind
     public var phase: Phase
+    /// The Host it was made on (`host_id`); nil for one written down before Hosts were named
+    /// (only what that request's own records say ends it then).
+    public let hostId: String?
     public let requestId: String
     public let credentialSha256: String
     /// The request as the Host had it when the decision began (its JSON), for a page to show.
@@ -41,7 +45,7 @@ public struct HeldDecision: Codable, Equatable, Sendable {
 
     public var json: JSONObject {
         let shown = (try? JSONSerialization.jsonObject(with: request)) ?? [:]
-        return ["decision": decision.rawValue, "phase": phase.rawValue, "request": shown]
+        return ["decision": decision.rawValue, "phase": phase.rawValue, "hostId": hostId ?? NSNull(), "request": shown]
     }
 }
 
@@ -63,10 +67,10 @@ public actor DecisionKeeper {
     public func held() -> HeldDecision? { current }
 
     /// Begin a decision: refused (false) while another is held.
-    public func begin(_ decision: HeldDecision.Kind, requestId: String, credentialSha256: String, request: JSONObject) -> Bool {
+    public func begin(_ decision: HeldDecision.Kind, hostId: String, requestId: String, credentialSha256: String, request: JSONObject) -> Bool {
         guard current == nil else { return false }
         let raw = (try? JSONSerialization.data(withJSONObject: request)) ?? Data("{}".utf8)
-        current = HeldDecision(decision: decision, phase: .authenticating, requestId: requestId, credentialSha256: credentialSha256, request: raw)
+        current = HeldDecision(decision: decision, phase: .authenticating, hostId: hostId, requestId: requestId, credentialSha256: credentialSha256, request: raw)
         return true
     }
 
@@ -101,9 +105,11 @@ public actor DecisionKeeper {
         return await withCheckedContinuation { waiting.append($0) }
     }
 
-    /// A page read what became of this decision: let go, if it is the one held and not known.
-    public func settle(_ requestId: String) {
+    /// A page read what became of this decision from the Host it was made on (`hostId`): let go,
+    /// if it is the one held, not known, and that Host's. Another Host's reading never ends it.
+    public func settle(_ requestId: String, hostId: String?) {
         guard let held = current, held.requestId == requestId, held.phase == .unknown else { return }
+        if let made = held.hostId, made != hostId { return }
         current = nil
         if let file { try? FileManager.default.removeItem(at: file) }
     }

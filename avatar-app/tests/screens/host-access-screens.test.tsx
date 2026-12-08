@@ -148,6 +148,14 @@ describe("Devices & access", () => {
     expect(actions.check).toHaveBeenCalled();
   });
 
+  it("a change a different Host refused, or no Host to send it to: nothing opened or closed, said so", async () => {
+    await recovery({ step: "refused", code: "other_host" });
+    expect(screen.getByText("A different Host answered")).toBeTruthy();
+    expect(screen.getByText("A different Host is answering on this computer right now. Nothing was opened or closed.")).toBeTruthy();
+    await recovery({ step: "refused", code: "host_unavailable" });
+    expect(screen.getByText("This computer's Host couldn't be read")).toBeTruthy();
+  });
+
   it("the first authorization's window: shown open with no time limit and nothing to close; a close the Host kept is said so", async () => {
     const first = { generation: "g1", opened_at: "2026-12-07T00:00:00Z", expires_at: null, reopened: false, ended: null };
     await recovery({ step: "open", window: first, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", kept: true });

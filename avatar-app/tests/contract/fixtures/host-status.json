@@ -8,19 +8,19 @@
     "version": "0.6.9",
     "url": "http://127.0.0.1:8091",
     "tls": false,
-    "fingerprint": "7078-C2BE-D7F4-D861",
+    "fingerprint": "1472-7FCE-FB64-3E5F",
     "tls_spki": null,
     "pairing": {
       "active": true
     },
     "pid": 4242,
     "home": "/home/user/.local/share/alphaavatar",
-    "started_at": "2026-12-07T19:12:11.197053+00:00",
+    "started_at": "2026-12-08T05:17:27.927400+00:00",
     "bound": false,
     "build": null,
-    "protocol": "2471b6689237302a",
+    "protocol": "a95d76560a7255a7",
     "management": {
-      "local": "http://127.0.0.1:44401",
+      "local": "http://127.0.0.1:44341",
       "listen": "http://127.0.0.1:8091",
       "bind": "127.0.0.1",
       "port": 0,

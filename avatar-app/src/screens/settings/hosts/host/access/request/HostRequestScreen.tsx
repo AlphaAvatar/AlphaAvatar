@@ -218,9 +218,13 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         lead: "The stored decision is not confirmed yet. Keep this request and continue checking.",
         notice: step.unread
           ? "The Host did not answer this check either: the result is still unknown."
-          : step.pending
-            ? "The Host still lists the request as waiting: the decision may still be being recorded. Check again shortly."
-            : undefined,
+          : step.elsewhere
+            ? "A different Host is answering on this computer right now. Your decision is kept: check again when your Host is back."
+            : step.unbound
+              ? "AlphaAvatar can't tell which Host this earlier decision was made on, so it keeps it and keeps checking."
+              : step.pending
+                ? "The Host still lists the request as waiting: the decision may still be being recorded. Check again shortly."
+                : undefined,
         facts: [
           { caption: "Unknown", title: "Check before deciding again", tone: "waiting", lines: ["The decision may already be recorded. Keep this request and query its result."] },
           { caption: "Operation", title: "Original authorization request", lines: ["A new request or second approval is not sent"] },
@@ -231,13 +235,17 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
 
     case "refused": {
       const titles: Readonly<Record<string, string>> = {
+        other_host: "A different Host answered",
         pairing_mismatch: "The request changed",
         pairing_decided: "Already decided",
         not_found: "The request is no longer there",
       };
       return {
         title: titles[step.code] ?? "The Host did not record this decision",
-        lead: "Nothing was recorded by this decision. Check the request to see it as the Host has it now.",
+        lead:
+          step.code === "other_host"
+            ? "A different Host is answering on this computer right now: nothing was decided. Check the request when your Host is back."
+            : "Nothing was recorded by this decision. Check the request to see it as the Host has it now.",
         actions: [{ label: "Check the request", onPress: () => void actions.check(), primary: true }],
         request: step.request,
       };

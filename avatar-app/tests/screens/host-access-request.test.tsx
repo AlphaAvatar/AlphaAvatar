@@ -13,7 +13,7 @@ import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/des
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostRequestScreen } from "../../src/screens/settings/hosts/host/access/request/HostRequestScreen";
 import { HostWindow } from "../../src/services/pairing/host-window";
-import { nativeRest } from "../support/host-bridge";
+import { HOST_INFO, nativeRest } from "../support/host-bridge";
 
 const mockReplace = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: mockReplace }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
@@ -41,7 +41,7 @@ function view(...requests: PairingRequest[]): PairingView {
 }
 
 /** A bridge whose decisions answer as given, in turn; what the Host says of a decision too. */
-function bridge(outcomes: (HostWindowOutcome | Error)[], decisions: PairingDecision[] = [], views: PairingView[] = [view(REQUEST)]) {
+function bridge(outcomes: (HostWindowOutcome | Error)[], decisions: (PairingDecision | "other_host")[] = [], views: PairingView[] = [view(REQUEST)]) {
   const next = <T,>(list: T[]): T => (list.length > 1 ? list.shift()! : list[0]!);
   const answer = async () => {
     const outcome = next(outcomes);
@@ -50,9 +50,9 @@ function bridge(outcomes: (HostWindowOutcome | Error)[], decisions: PairingDecis
   };
   return {
     pairing: jest.fn(async () => next(views)),
-    decision: jest.fn(async (_id: string, _sha: string) => next(decisions)),
-    approve: jest.fn((_id: string, _shown: unknown, _recording?: () => void) => answer()),
-    reject: jest.fn((_id: string) => answer()),
+    decision: jest.fn(async (_id: string, _sha: string, _hostId: string | null) => next(decisions)),
+    approve: jest.fn((_id: string, _shown: unknown, _host: string, _recording?: () => void) => answer()),
+    reject: jest.fn((_id: string, _host: string) => answer()),
     close: jest.fn(),
     ...nativeRest(),
   } satisfies HostWindowBridge;
@@ -103,7 +103,7 @@ describe("the Host window pages", () => {
     expect(screen.getByText(REQUEST.fingerprint)).toBeTruthy();
 
     await press("Approve access");
-    expect(given.approve).toHaveBeenCalledWith(REQUEST.id, { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] }, expect.any(Function));
+    expect(given.approve).toHaveBeenCalledWith(REQUEST.id, { comparisonCode: "714206", credentialSha256: "a".repeat(64), scopes: ["manage", "pair"] }, HOST_INFO.hostId!, expect.any(Function));
     // O37: the Host's decision; the client confirming and saving it are its own steps.
     expect(await screen.findByText("Approval recorded")).toBeTruthy();
     expect(screen.getByText("Confirming and saving are its own steps")).toBeTruthy();
@@ -114,7 +114,7 @@ describe("the Host window pages", () => {
   it("O31 → O32: the system's authentication, then the Host recording it", async () => {
     let recording: (() => void) | undefined;
     let release!: (outcome: HostWindowOutcome) => void;
-    const given = { ...bridge([]), approve: jest.fn((_id: string, _shown: unknown, said?: () => void) => { recording = said; return new Promise<HostWindowOutcome>((resolve) => (release = resolve)); }) };
+    const given = { ...bridge([]), approve: jest.fn((_id: string, _shown: unknown, _host: string, said?: () => void) => { recording = said; return new Promise<HostWindowOutcome>((resolve) => (release = resolve)); }) };
     await shown(given);
     await press("Approve access");
     expect(screen.getByText("Verify the local operator")).toBeTruthy();
@@ -162,9 +162,29 @@ describe("the Host window pages", () => {
     expect(await screen.findByText("Checking authorization result")).toBeTruthy();
     expect(screen.getByText("A new request or second approval is not sent")).toBeTruthy();
     await press("Continue checking");
-    expect(given.decision).toHaveBeenCalledWith(REQUEST.id, REQUEST.credential_sha256);
+    expect(given.decision).toHaveBeenCalledWith(REQUEST.id, REQUEST.credential_sha256, HOST_INFO.hostId);
     expect(await screen.findByText("Approval recorded")).toBeTruthy();
     expect(given.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("O36, a different Host answering the check: the decision kept and said so; its Host back, it is read", async () => {
+    const given = bridge([new Error("no answer")], ["other_host", { host_id: HOST_INFO.hostId!, request: null, device: DEVICE }]);
+    await shown(given);
+    await press("Approve access");
+    await press("Continue checking");
+    expect(await screen.findByText(/A different Host is answering on this computer right now\. Your decision is kept/)).toBeTruthy();
+    expect(screen.queryByText("Earlier result can't be recovered")).toBeNull();
+    expect(given.settled).not.toHaveBeenCalled();
+    await press("Continue checking");
+    expect(await screen.findByText("Approval recorded")).toBeTruthy();
+  });
+
+  it("a decision meant for the Host shown, a different Host answering: nothing decided, said so", async () => {
+    const given = bridge([{ outcome: "refused", code: "other_host" }]);
+    await shown(given);
+    await press("Approve access");
+    expect(await screen.findByText("A different Host answered")).toBeTruthy();
+    expect(screen.getByText(/nothing was decided/)).toBeTruthy();
   });
 
   it("O36 after a restart, neither request nor device: whether it was approved is not known; never said to be none", async () => {

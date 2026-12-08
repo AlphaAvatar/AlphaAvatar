@@ -24,6 +24,8 @@ export interface ThisComputer {
   readonly onRetry: () => void;
   /** Use the Host reviewed: its identity, as the review showed it. */
   readonly onUseRunning: (reviewed: LocalIdentity) => void;
+  /** After an update whose result is not known: read again which Host is saved. */
+  readonly onCheckReplacement: () => void;
   readonly onContinue: () => void;
 }
 
@@ -39,7 +41,7 @@ interface ComputerPage {
 /** As the design has them (Figma O74–O81). `reviewing`: the identity of another Host found here,
  * under review (O81) before it is used: only the one the page shows now. */
 function computerPage(
-  { step, name, entryId, onStart, onRetry, onUseRunning, onContinue }: ThisComputer,
+  { step, name, entryId, onStart, onRetry, onUseRunning, onCheckReplacement, onContinue }: ThisComputer,
   navigate: ReturnType<typeof useNavigate>,
   reviewing: LocalIdentity | null,
   review: (reviewing: LocalIdentity | null) => void,
@@ -83,6 +85,23 @@ function computerPage(
             note: "Review the Host before updating this local record. Other saved Hosts and their access remain unchanged.",
             actions: [others, { label: "Review Host", onPress: () => review(step.candidate), primary: true }],
           };
+    case "replacing":
+      return {
+        title: "Review this computer's Host",
+        lead: "AlphaAvatar is updating the local record to this Host.",
+        fact: { caption: "Current local Host", title: "Local owner access verified", code: step.candidate.fingerprint || undefined, lines: [`Host ID ${step.candidate.hostId}`] },
+        note: "The Host saved before is kept until the update is written. Nothing changes on either Host.",
+        status: "Updating…",
+        actions: [],
+      };
+    case "replace_unknown":
+      return {
+        title: "Couldn't confirm the update",
+        lead: "AlphaAvatar couldn't confirm whether this computer's record was updated.",
+        fact: { caption: "Update result", title: "Not confirmed", tone: "waiting", lines: [`Host ID ${step.candidate.hostId}`] },
+        note: "Nothing else was changed. Check again to see which Host is saved for this computer.",
+        actions: [others, { label: "Check again", onPress: onCheckReplacement, primary: true }],
+      };
     case "unreadable":
       return {
         title: "Couldn't read Host status",

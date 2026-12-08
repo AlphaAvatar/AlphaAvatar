@@ -36,6 +36,7 @@
       "errors": [
         "version_required",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -66,6 +67,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -94,6 +96,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -124,6 +127,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -153,6 +157,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -185,6 +190,7 @@
         "forbidden",
         "not_found",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -230,6 +236,7 @@
         "operation_ended",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -267,6 +274,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -309,6 +317,7 @@
         "operation_in_progress",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -362,6 +371,7 @@
         "operation_in_progress",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -404,6 +414,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -438,6 +449,7 @@
         "exists",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -472,6 +484,7 @@
         "not_found",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -512,6 +525,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -556,6 +570,7 @@
         "forbidden",
         "not_found",
         "misdirected",
+        "other_host",
         "config_not_yaml",
         "version_mismatch",
         "internal",
@@ -612,6 +627,7 @@
         "revision_conflict",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "invalid_config_text",
         "version_mismatch",
         "internal"
@@ -658,6 +674,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -691,6 +708,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "invalid_credentials",
         "version_mismatch",
         "internal"
@@ -720,6 +738,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -761,6 +780,7 @@
         "operation_in_progress",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal",
         "host_stopping"
@@ -808,6 +828,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -836,6 +857,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -870,6 +892,7 @@
         "request_conflict",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -910,6 +933,7 @@
         "version_required",
         "not_found",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -954,6 +978,7 @@
         "already_approved",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -997,6 +1022,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1044,6 +1070,7 @@
         "pairing_mismatch",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1086,6 +1113,7 @@
         "pairing_decided",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1122,6 +1150,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1158,6 +1187,7 @@
         "request_conflict",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1204,6 +1234,7 @@
         "request_conflict",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1241,6 +1272,7 @@
         "request_conflict",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1273,6 +1305,7 @@
         "forbidden",
         "not_found",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1314,6 +1347,7 @@
         "origin_refused",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1345,6 +1379,7 @@
         "not_found",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1376,6 +1411,7 @@
         "not_found",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1404,6 +1440,7 @@
         "unauthorized",
         "forbidden",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1436,6 +1473,7 @@
         "not_found",
         "invalid_media_type",
         "misdirected",
+        "other_host",
         "version_mismatch",
         "internal"
       ],
@@ -1552,6 +1590,10 @@
       "details": null,
       "status": 403
     },
+    "other_host": {
+      "details": null,
+      "status": 421
+    },
     "pairing_decided": {
       "details": null,
       "status": 409
@@ -1596,6 +1638,7 @@
     }
   },
   "headers": {
+    "host": "AlphaAvatar-Host",
     "protocol": "AlphaAvatar-Protocol",
     "version": "AlphaAvatar-Version"
   },
@@ -1614,7 +1657,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "2471b6689237302a",
+  "protocol": "a95d76560a7255a7",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3859,7 +3902,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 2,
+  "semantic_revision": 3,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

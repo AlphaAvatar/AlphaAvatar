@@ -6,7 +6,7 @@
  * the one saved; never changing the Host the user chose. Every Host, credential and key here is
  * synthetic.
  */
-import { beforeEach, describe, expect, it } from "@jest/globals";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { ConnectionPool } from "../../src/services/connection/connection-pool";
@@ -409,6 +409,72 @@ describe("another Host found here: only the identity the user reviewed is used, 
     expect(local.snapshot()).toEqual({ step: "saved", entryId: now.id });
     expect(pool.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });
     expect(pool.of(now.id).snapshot().authorization).toMatchObject({ value: { state: "owner" } });
+    local.stop();
+    await pool.stop();
+  });
+});
+
+describe("confirming another Host: one choice, one write, its outcome said as it is (review of 5b476a87, item 3)", () => {
+  async function reviewing() {
+    const opened = open();
+    await run();
+    const saved = localEntry()!;
+    const b = replaced();
+    await run();
+    return { ...opened, saved, b, reviewed: candidate(opened.local) };
+  }
+
+  it("Use this Host tapped twice: one replacement, B saved, said so; never \"failed, A kept\"", async () => {
+    const { pool, local, b, reviewed } = await reviewing();
+    const replacing = jest.spyOn(registry, "replaceLocal");
+    const release = records.faults.hold("set"); // The first tap's write, under way
+    const first = local.useRunning(reviewed);
+    expect(local.snapshot()).toMatchObject({ step: "replacing", candidate: { identityKey: b.identity.identityKey } });
+    let secondDone = false;
+    const second = local.useRunning(reviewed).then(() => (secondDone = true)); // The second tap: the same choice
+    await settle();
+    expect(secondDone).toBe(false); // It is the first one's, under way: it ends with it
+    release();
+    await Promise.all([first, second]);
+    await run();
+    expect(replacing).toHaveBeenCalledTimes(1);
+    const now = localEntry()!;
+    expect(now.identity.identityKey).toBe(b.identity.identityKey);
+    expect(local.snapshot()).toEqual({ step: "saved", entryId: now.id });
+    await local.useRunning(reviewed); // Once more, after: nothing to replace
+    expect(replacing).toHaveBeenCalledTimes(1);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("B written, but neither the write nor its reading back answered: not known, never \"A kept\"; read again, B saved; nothing replaced twice", async () => {
+    const { pool, local, saved, b, reviewed } = await reviewing();
+    const replacing = jest.spyOn(registry, "replaceLocal");
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" }); // Written, the answer lost
+    records.faults.fail("get", 1, { skip: 1 }); // The replacement's own read passes; reading back fails
+    await local.useRunning(reviewed);
+    expect(local.snapshot()).toMatchObject({ step: "replace_unknown", candidate: { identityKey: b.identity.identityKey }, replacing: saved.identity.identityKey });
+    await local.checkReplacement();
+    const now = localEntry()!;
+    expect(now.identity.identityKey).toBe(b.identity.identityKey);
+    expect(local.snapshot()).toEqual({ step: "saved", entryId: now.id });
+    expect(replacing).toHaveBeenCalledTimes(1);
+    local.stop();
+    await pool.stop();
+  });
+
+  it("not written, the answer lost and not read back: not known; read again, A still saved, B to review (the user chooses anew)", async () => {
+    const { pool, local, saved, b, reviewed } = await reviewing();
+    records.faults.fail("set", 1, { done: false, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    await local.useRunning(reviewed);
+    expect(local.snapshot()).toMatchObject({ step: "replace_unknown" });
+    records.faults.fail("get", 1); // Reading back fails again: still not known
+    await local.checkReplacement();
+    expect(local.snapshot()).toMatchObject({ step: "replace_unknown" });
+    await local.checkReplacement();
+    expect(localEntry()!.identity.identityKey).toBe(saved.identity.identityKey);
+    expect(local.snapshot()).toMatchObject({ step: "changed", candidate: { identityKey: b.identity.identityKey } });
     local.stop();
     await pool.stop();
   });

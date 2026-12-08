@@ -14,8 +14,8 @@
 """What every management route goes through: refusals answered as the API answers them; on the
 local entry, where a request comes from (``local_entry``); the browsers of the configured
 origins allowed (network entry); a modifying request read as JSON only (``json_only``); the
-release version and protocol revision checked under ``/api/`` before anything else; and the
-caller authenticated and checked against the security policy before the route reads anything of
+release version and protocol revision checked under ``/api/`` before anything else, and the Host
+a request names, if it names one (``addressed``); and the caller authenticated and checked against the security policy before the route reads anything of
 the request."""
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from ..errors import ManagementError
 from ..security.access import authenticate, permit
 from ..security.enums import Channel
 from .compatibility import relation
-from .contract import HELLO, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
+from .contract import HELLO, HOST_HEADER, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
 from .responses import refusal
 from .schemas import VersionMismatch, Versions
 
@@ -49,7 +49,7 @@ CHANNEL = web.AppKey("channel", Channel)
 # What a browser may send: the version headers too, which its preflight names but never holds.
 _HEADERS = (
     f"Authorization, Content-Type, Idempotency-Key, X-Device-Key, {VERSION_HEADER}, "
-    f"{PROTOCOL_HEADER}"
+    f"{PROTOCOL_HEADER}, {HOST_HEADER}"
 )
 _METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 MODIFYING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -186,6 +186,23 @@ def versioned(version: str, protocol: str) -> Middleware:
             if client != host:
                 details = VersionMismatch(host=host, client=client).model_dump(mode="json")
                 raise ManagementError("version_mismatch", _mismatch(host, client), result=details)
+        return await handler(request)
+
+    return checking
+
+
+def addressed(host_id: str) -> Middleware:
+    """Requests under ``/api/`` that name the Host they are meant for (``AlphaAvatar-Host``):
+    answered only by that Host. Another refuses (``other_host``) before the caller is
+    authenticated or the request read: whoever reaches a socket another Host now answers changes
+    nothing there, and is told so rather than given this Host's answers (no record, no device)
+    as if they were the other's. A request naming none is answered as before."""
+
+    @web.middleware
+    async def checking(request: web.Request, handler: Handler) -> web.StreamResponse:
+        named = request.headers.get(HOST_HEADER)
+        if named is not None and request.path.startswith(PREFIX) and named != host_id:
+            raise ManagementError("other_host", f"This is not the Host {HOST_HEADER} names")
         return await handler(request)
 
     return checking

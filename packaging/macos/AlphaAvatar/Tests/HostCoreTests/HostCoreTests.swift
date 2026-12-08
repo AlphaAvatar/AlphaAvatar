@@ -78,9 +78,9 @@ final class KeeperTests: XCTestCase {
     func testOneAtATimeWrittenBeforeItIsSentAndFoundAgainAsUnknown() async throws {
         let file = temporaryFile("decision.json")
         let keeper = DecisionKeeper(file: file)
-        let began = await keeper.begin(.approve, requestId: requestId, credentialSha256: shown.credentialSha256, request: ["id": requestId])
+        let began = await keeper.begin(.approve, hostId: hostA, requestId: requestId, credentialSha256: shown.credentialSha256, request: ["id": requestId])
         XCTAssertTrue(began)
-        let second = await keeper.begin(.reject, requestId: requestId, credentialSha256: shown.credentialSha256, request: [:])
+        let second = await keeper.begin(.reject, hostId: hostA, requestId: requestId, credentialSha256: shown.credentialSha256, request: [:])
         XCTAssertFalse(second)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path)) // Not before recording
         try await keeper.recording()
@@ -93,10 +93,10 @@ final class KeeperTests: XCTestCase {
         XCTAssertEqual(found?.requestId, requestId)
         let outcome = await restarted.outcome()
         XCTAssertEqual(outcome, .unknown)
-        await restarted.settle("another-request-id-0000")
+        await restarted.settle("another-request-id-0000", hostId: hostA)
         let kept = await restarted.held()
         XCTAssertNotNil(kept)
-        await restarted.settle(requestId)
+        await restarted.settle(requestId, hostId: hostA)
         let gone = await restarted.held()
         XCTAssertNil(gone)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
@@ -104,7 +104,7 @@ final class KeeperTests: XCTestCase {
 
     func testAnOutcomeKnownLetsItGoAndWakesWhoWaits() async throws {
         let keeper = DecisionKeeper(file: nil)
-        _ = await keeper.begin(.approve, requestId: requestId, credentialSha256: shown.credentialSha256, request: [:])
+        _ = await keeper.begin(.approve, hostId: hostA, requestId: requestId, credentialSha256: shown.credentialSha256, request: [:])
         async let waited = keeper.outcome()
         try await Task.sleep(nanoseconds: 50_000_000)
         await keeper.finish(.approved(deviceId: "d1"))
@@ -126,7 +126,7 @@ final class DecisionFlowTests: XCTestCase {
         let host = FakeHost()
         let auth = FakeAuthenticator(.verified)
         let (flow, keeper) = flow(host, auth)
-        let outcome = await flow.approve(requestId, shown: shown)
+        let outcome = await flow.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(outcome, .approved(deviceId: "d1"))
         XCTAssertEqual(auth.reasons.count, 1)
         XCTAssertEqual(host.decisions.count, 1)
@@ -142,7 +142,7 @@ final class DecisionFlowTests: XCTestCase {
         for (result, outcome) in [(AuthResult.canceled, Outcome.canceled), (.failed, .notVerified)] {
             let host = FakeHost()
             let (flow, keeper) = flow(host, FakeAuthenticator(result))
-            let decided = await flow.approve(requestId, shown: shown)
+            let decided = await flow.approve(requestId, shown: shown, host: hostA)
             XCTAssertEqual(decided, outcome)
             XCTAssertTrue(host.decisions.isEmpty)
             let held = await keeper.held()
@@ -155,14 +155,14 @@ final class DecisionFlowTests: XCTestCase {
         let auth = FakeAuthenticator(.verified)
         auth.during = { host.request["comparison_code"] = "130572" }
         let (changing, _) = flow(host, auth)
-        let decided = await changing.approve(requestId, shown: shown)
+        let decided = await changing.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(decided, .refused("pairing_mismatch"))
         XCTAssertTrue(host.decisions.isEmpty)
 
         let shownOther = FakeHost()
         shownOther.request["scopes"] = ["manage"] // Not what the page showed
         let (other, _) = flow(shownOther, FakeAuthenticator(.verified))
-        let refused = await other.approve(requestId, shown: shown)
+        let refused = await other.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(refused, .refused("pairing_mismatch"))
         XCTAssertTrue(shownOther.decisions.isEmpty)
     }
@@ -172,14 +172,14 @@ final class DecisionFlowTests: XCTestCase {
         host.decide = nil // The exchange broke after it was sent
         let file = temporaryFile("decision.json")
         let (flow, keeper) = flow(host, FakeAuthenticator(.verified), file: file)
-        let decided = await flow.approve(requestId, shown: shown)
+        let decided = await flow.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(decided, .unknown)
         let held = await keeper.held()
         XCTAssertEqual(held?.phase, .unknown)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-        let again = await flow.approve(requestId, shown: shown)
+        let again = await flow.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(again, .busy)
-        let rejected = await flow.reject(requestId)
+        let rejected = await flow.reject(requestId, host: hostA)
         XCTAssertEqual(rejected, .busy)
         XCTAssertEqual(host.decisions.count, 1) // Never sent again
     }
@@ -188,7 +188,7 @@ final class DecisionFlowTests: XCTestCase {
         let host = FakeHost()
         host.decide = (409, ["error": ["code": "pairing_mismatch", "message": "", "details": [:]]])
         let (flow, keeper) = flow(host, FakeAuthenticator(.verified))
-        let decided = await flow.approve(requestId, shown: shown)
+        let decided = await flow.approve(requestId, shown: shown, host: hostA)
         XCTAssertEqual(decided, .refused("pairing_mismatch"))
         let held = await keeper.held()
         XCTAssertNil(held)
@@ -199,7 +199,7 @@ final class DecisionFlowTests: XCTestCase {
         host.decide = (200, ["request": [:]])
         let auth = FakeAuthenticator(.verified)
         let (flow, _) = flow(host, auth)
-        let decided = await flow.reject(requestId)
+        let decided = await flow.reject(requestId, host: hostA)
         XCTAssertEqual(decided, .rejected)
         XCTAssertTrue(host.decisions[0].path.hasSuffix("/reject"))
         XCTAssertTrue(auth.reasons.isEmpty)
@@ -214,18 +214,18 @@ final class RecoveryTests: XCTestCase {
         let session = OwnerSession(lasts: 60, now: { clock.now })
         let auth = FakeAuthenticator(.canceled)
         let recovery = Recovery(api: { api }, session: session, authenticator: auth)
-        let locked = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
+        let locked = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ", host: hostA)
         XCTAssertEqual(locked["outcome"] as? String, "not_verified")
         let canceled = await recovery.verify()
         XCTAssertEqual(canceled, "canceled")
         auth.result = .verified
         let verified = await recovery.verify()
         XCTAssertEqual(verified, "verified")
-        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
+        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ", host: hostA)
         XCTAssertEqual(opened["outcome"] as? String, "done")
         XCTAssertEqual(host.sent.last?.path, "/api/pairing/local/open")
         clock.now = clock.now.addingTimeInterval(61)
-        let lapsed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ")
+        let lapsed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ", host: hostA)
         XCTAssertEqual(lapsed["outcome"] as? String, "not_verified")
     }
 
@@ -237,20 +237,20 @@ final class RecoveryTests: XCTestCase {
         _ = await recovery.verify()
         let operation = "b3Blbi1vcGVyYXRpb24tMQ"
         host.answers["POST /api/pairing/local/open"] = .some(nil) // The answer lost
-        let lost = await recovery.change(open: true, operation: operation)
+        let lost = await recovery.change(open: true, operation: operation, host: hostA)
         XCTAssertEqual(lost["outcome"] as? String, "unknown")
         let sentBody = try XCTUnwrap(host.sent.last?.body)
         XCTAssertTrue(sentBody.contains(operation)) // Sent under the page's ID
 
         host.answers["GET /api/pairing/local/operations/\(operation)"] = (200, ["operation": operation, "kind": "open", "state": "pending", "window": NSNull(), "request": NSNull()])
-        let pending = try await recovery.operation(operation) as? JSONObject
+        let pending = try await recovery.operation(operation, host: hostA) as? JSONObject
         XCTAssertEqual(pending?["state"] as? String, "pending")
         host.answers["GET /api/pairing/local/operations/\(operation)"] = (404, ["error": ["code": "not_found", "message": "no", "details": NSNull()]])
-        let unknown = try await recovery.operation(operation)
+        let unknown = try await recovery.operation(operation, host: hostA)
         XCTAssertTrue(unknown is NSNull) // The Host knows none: said so, never "nothing happened"
         host.answers["GET /api/pairing/local/operations/\(operation)"] = .some(nil)
         do {
-            _ = try await recovery.operation(operation)
+            _ = try await recovery.operation(operation, host: hostA)
             XCTFail("unreadable")
         } catch {}
     }
@@ -285,7 +285,14 @@ final class BridgeTests: XCTestCase {
             ["op": "service", "args": ["action": "restart"]],
             ["op": "openLocal", "args": [:]], // An open names its operation
             ["op": "closeLocal", "args": ["operation": "short"]],
-            ["op": "localOperation", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ/../x"]],
+            ["op": "localOperation", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ/../x", "hostId": hostA]],
+            // Every write and every read of an operation names the Host it is meant for.
+            ["op": "approve", "args": ["requestId": requestId, "comparisonCode": "714206", "credentialSha256": shown.credentialSha256, "scopes": ["manage"]]],
+            ["op": "reject", "args": ["requestId": requestId]],
+            ["op": "openLocal", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ"]],
+            ["op": "closeLocal", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ", "hostId": "not-a-host-id"]],
+            ["op": "localOperation", "args": ["operation": "b3Blbi1vcGVyYXRpb24tMQ", "hostId": hostA.uppercased()]],
+            ["op": "decision", "args": ["requestId": requestId, "credentialSha256": shown.credentialSha256, "hostId": "x"]],
         ]
         for message in wrong {
             do {
@@ -300,7 +307,7 @@ final class BridgeTests: XCTestCase {
         let bridge = router(host)
         let held = try await bridge.handle(["op": "held", "args": [:]])
         XCTAssertTrue(held is NSNull)
-        let answer = try await bridge.handle(["op": "approve", "args": ["requestId": requestId, "comparisonCode": "714206", "credentialSha256": shown.credentialSha256, "scopes": ["manage", "pair"]]]) as! JSONObject
+        let answer = try await bridge.handle(["op": "approve", "args": ["requestId": requestId, "comparisonCode": "714206", "credentialSha256": shown.credentialSha256, "scopes": ["manage", "pair"], "hostId": hostA]]) as! JSONObject
         XCTAssertEqual(answer["outcome"] as? String, "approved")
         XCTAssertEqual(host.decisions.count, 1)
     }

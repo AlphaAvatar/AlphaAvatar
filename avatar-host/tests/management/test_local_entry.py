@@ -90,13 +90,14 @@ async def send(url, method="GET", *, json=None, data=None, headers=None, raw=Fal
             return response.status, response.headers, text
 
 
-async def owner(service, method, path, body=None):
-    """The Host's own user, through its local socket."""
+async def owner(service, method, path, body=None, *, host=None):
+    """The Host's own user, through its local socket; ``host``: the Host it names."""
     connector = aiohttp.UnixConnector(path=service.socket_path)
     async with aiohttp.ClientSession(connector=connector) as session:
         sent = {} if body is None and method != "GET" else body
+        named = {} if host is None else {"AlphaAvatar-Host": host}
         async with session.request(
-            method, "http://localhost" + path, json=sent, headers=VERSIONS
+            method, "http://localhost" + path, json=sent, headers={**VERSIONS, **named}
         ) as response:
             return response.status, await response.json()
 
@@ -420,3 +421,36 @@ async def test_the_host_application_reports_its_window_and_closes_a_reopened_one
                 service.local + path, method, json=body, headers=page_headers(service)
             )
             assert status == 401
+
+
+async def test_a_request_naming_another_host_is_refused_before_anything_runs(
+    paths, owned_addresses, socket_root
+):
+    """Review of 50ea5e3d, items 1 and 2: whoever reaches a socket another Host answers now
+    changes nothing there and is told so, never given this Host's answers as the other's."""
+    async with serving(host(paths), owned_addresses) as service:
+        _, status_now = await owner(service, "GET", "/api/host/status")
+        mine = status_now["host_id"]
+        other = "b" * 32
+        opening = {"operation": "b3Blbi1vcGVyYXRpb24tMQ"}
+        status, refused = await owner(
+            service, "POST", "/api/pairing/local/open", opening, host=other
+        )
+        assert status == 421 and refused["error"]["code"] == "other_host"
+        # Nothing was done: the operation is unknown here, and a read naming another Host is
+        # refused too (never this Host's "not found" given as the other's).
+        status, unknown = await owner(
+            service, "GET", "/api/pairing/local/operations/b3Blbi1vcGVyYXRpb24tMQ"
+        )
+        assert status == 404 and unknown["error"]["code"] == "not_found"
+        status, refused = await owner(
+            service, "GET", "/api/pairing/local/operations/b3Blbi1vcGVyYXRpb24tMQ", host=other
+        )
+        assert status == 421 and refused["error"]["code"] == "other_host"
+        # Naming this Host, or none, it is answered as ever.
+        status, opened = await owner(service, "POST", "/api/pairing/local/open", opening, host=mine)
+        assert status == 200 and opened["window"]["ended"] is None
+        status, found = await owner(
+            service, "GET", "/api/pairing/local/operations/b3Blbi1vcGVyYXRpb24tMQ", host=mine
+        )
+        assert status == 200 and found["host_id"] == mine and found["state"] == "done"

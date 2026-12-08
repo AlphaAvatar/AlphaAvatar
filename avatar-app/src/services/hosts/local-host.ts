@@ -32,6 +32,11 @@ export type LocalHostStep =
   /** Another Host runs on this computer than the one saved (`hostId`): not connected to.
    * `candidate`: its identity, as read, which the user reviews before choosing to use it. */
   | { readonly step: "changed"; readonly hostId: string; readonly candidate: LocalIdentity }
+  /** The user chose `candidate`: the one saved (`replacing`, its identity key) is being replaced. */
+  | { readonly step: "replacing"; readonly hostId: string; readonly candidate: LocalIdentity; readonly replacing: string }
+  /** The replacement's write ended with no reliable answer: whether `candidate` or the one it
+   * was replacing is saved now is not known, until storage is read again (`checkReplacement`). */
+  | { readonly step: "replace_unknown"; readonly hostId: string; readonly candidate: LocalIdentity; readonly replacing: string }
   /** What it said could not be read or checked, or not saved: found again on the next change. */
   | { readonly step: "unreadable"; readonly problem: string };
 
@@ -52,8 +57,9 @@ export class LocalHostService {
   #finding: AbortController | null = null;
   /** Starting the service, once at a time. */
   #starting: Promise<void> | null = null;
-  /** Using another Host found here, the user's choice under way: a finding since ends it. */
-  #confirming: AbortController | null = null;
+  /** Using another Host found here, the user's choice under way: a finding since ends it; the
+   * same choice asked again (a second tap) is that one. */
+  #confirming: { readonly controller: AbortController; readonly identityKey: string; readonly done: Promise<void> } | null = null;
   #unsubscribe: (() => void) | null = null;
   #started = false;
   readonly #listeners = new Set<() => void>();
@@ -135,7 +141,7 @@ export class LocalHostService {
     }
     // What runs here is read again: a choice under way to use another Host ends (not written,
     // where it was not yet), and the user reviews what runs now.
-    this.#confirming?.abort();
+    this.#confirming?.controller.abort();
     this.#finding?.abort();
     const controller = new AbortController();
     this.#finding = controller;
@@ -167,18 +173,28 @@ export class LocalHostService {
    * Host running changing before the write (a finding since) ends the choice, nothing written;
    * once written, a finding since shows what runs now. Nothing changes on either Host.
    */
-  async useRunning(reviewed: LocalIdentity): Promise<void> {
+  useRunning(reviewed: LocalIdentity): Promise<void> {
+    // The same choice asked again while it is under way (a second tap): that one, never another
+    // replacement expecting what the first may have replaced already.
+    const under = this.#confirming;
+    if (under !== null && under.identityKey === reviewed.identityKey && !under.controller.signal.aborted) return under.done;
     const link = this.#link;
     const crypto = this.#crypto;
     const step = this.#step;
     const saved = this.#registry.snapshot().hosts.find((host) => host.local);
     const replacing = saved?.identity.identityKey ?? null;
-    if (!this.#started || link === null || crypto === null || saved === undefined || replacing === null) return;
-    if (step.step !== "changed" || step.candidate.identityKey !== reviewed.identityKey) return; // Another one to review since
-    this.#confirming?.abort();
+    if (!this.#started || link === null || crypto === null || saved === undefined || replacing === null) return Promise.resolve();
+    if (step.step !== "changed" || step.candidate.identityKey !== reviewed.identityKey) return Promise.resolve(); // Another one to review since
+    under?.controller.abort();
     const controller = new AbortController();
-    this.#confirming = controller;
-    const fresh = () => this.#started && this.#confirming === controller && !controller.signal.aborted;
+    const done = this.#use(link, crypto, reviewed, saved.identity.hostId ?? "", replacing, controller);
+    this.#confirming = { controller, identityKey: reviewed.identityKey, done };
+    return done;
+  }
+
+  async #use(link: LocalHostLink, crypto: PlatformCrypto, reviewed: LocalIdentity, savedHostId: string, replacing: string, controller: AbortController): Promise<void> {
+    const fresh = () => this.#started && this.#confirming?.controller === controller && !controller.signal.aborted;
+    this.#show({ step: "replacing", hostId: savedHostId, candidate: reviewed, replacing });
     try {
       let running: LocalIdentity;
       try {
@@ -189,20 +205,51 @@ export class LocalHostService {
       }
       if (!fresh()) return;
       if (running.identityKey !== reviewed.identityKey) {
-        this.#show({ step: "changed", hostId: saved.identity.hostId ?? "", candidate: running }); // Reviewed again
+        this.#show({ step: "changed", hostId: savedHostId, candidate: running }); // Reviewed again
         return;
       }
       let entry;
       try {
         entry = await this.#registry.replaceLocal({ name: link.computerName, identity: running }, replacing, { signal: controller.signal });
-      } catch {
-        if (fresh()) this.#show({ step: "unreadable", problem: "The Host saved for this computer could not be replaced: it is kept" });
+      } catch (error) {
+        if (!fresh()) return;
+        const outcome = error instanceof HostRegistryError ? error.outcome : null;
+        if (outcome === "unknown" || outcome === "partial") {
+          // Written or not, nobody can say yet: neither is claimed, nothing is replaced again.
+          this.#show({ step: "replace_unknown", hostId: savedHostId, candidate: reviewed, replacing });
+        } else if (error instanceof HostRegistryError && error.kind === "superseded") {
+          void this.find(); // The one saved is not the one replaced any more: as it is now
+        } else {
+          this.#show({ step: "unreadable", problem: "The Host saved for this computer could not be replaced: it is kept" });
+        }
         return;
       }
       if (fresh()) this.#show({ step: "saved", entryId: entry.id });
     } finally {
-      if (this.#confirming === controller) this.#confirming = null;
+      if (this.#confirming?.controller === controller) this.#confirming = null;
     }
+  }
+
+  /**
+   * After a replacement whose outcome was not known (`replace_unknown`): read storage again and
+   * say which is saved, the one reviewed (saved) or the one it replaced (to review again, the
+   * user choosing anew); anything else, found as it is. Read back failing, still not known.
+   * Nothing is written here.
+   */
+  async checkReplacement(): Promise<void> {
+    const step = this.#step;
+    if (!this.#started || step.step !== "replace_unknown") return;
+    try {
+      await this.#registry.reread();
+    } catch {
+      return; // Still not known: said so, as it is shown
+    }
+    if (this.#step !== step) return;
+    const saved = this.#registry.snapshot().hosts.find((host) => host.local);
+    const key = saved?.identity.identityKey ?? null;
+    if (saved !== undefined && key === step.candidate.identityKey) this.#show({ step: "saved", entryId: saved.id });
+    else if (key === step.replacing) this.#show({ step: "changed", hostId: step.hostId, candidate: step.candidate });
+    else await this.find();
   }
 
   /** Open Devices & access, the application's own window (the system verifies whoever is at this
@@ -227,7 +274,7 @@ export class LocalHostService {
     this.#unsubscribe = null;
     this.#finding?.abort();
     this.#finding = null;
-    this.#confirming?.abort();
+    this.#confirming?.controller.abort();
     this.#confirming = null;
   }
 }

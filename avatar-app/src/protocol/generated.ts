@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "2471b6689237302a";
-export const SEMANTIC_REVISION = 2;
+export const PROTOCOL = "a95d76560a7255a7";
+export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -586,6 +586,7 @@ export const ENDPOINTS = {
     "errors": [
       "version_required",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -608,6 +609,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -630,6 +632,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -654,6 +657,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -677,6 +681,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -710,6 +715,7 @@ export const ENDPOINTS = {
       "forbidden",
       "not_found",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -747,6 +753,7 @@ export const ENDPOINTS = {
       "operation_ended",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -769,6 +776,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -801,6 +809,7 @@ export const ENDPOINTS = {
       "operation_in_progress",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -850,6 +859,7 @@ export const ENDPOINTS = {
       "operation_in_progress",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -884,6 +894,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -910,6 +921,7 @@ export const ENDPOINTS = {
       "exists",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -936,6 +948,7 @@ export const ENDPOINTS = {
       "not_found",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -966,6 +979,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -1023,6 +1037,7 @@ export const ENDPOINTS = {
       "forbidden",
       "not_found",
       "misdirected",
+      "other_host",
       "config_not_yaml",
       "version_mismatch",
       "internal",
@@ -1071,6 +1086,7 @@ export const ENDPOINTS = {
       "revision_conflict",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "invalid_config_text",
       "version_mismatch",
       "internal"
@@ -1094,6 +1110,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1119,6 +1136,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "invalid_credentials",
       "version_mismatch",
       "internal"
@@ -1142,6 +1160,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1173,6 +1192,7 @@ export const ENDPOINTS = {
       "operation_in_progress",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal",
       "host_stopping"
@@ -1214,6 +1234,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1236,6 +1257,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1271,6 +1293,7 @@ export const ENDPOINTS = {
       "request_conflict",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1310,6 +1333,7 @@ export const ENDPOINTS = {
       "version_required",
       "not_found",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1348,6 +1372,7 @@ export const ENDPOINTS = {
       "already_approved",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1380,6 +1405,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1417,6 +1443,7 @@ export const ENDPOINTS = {
       "pairing_mismatch",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1453,6 +1480,7 @@ export const ENDPOINTS = {
       "pairing_decided",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1474,6 +1502,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1511,6 +1540,7 @@ export const ENDPOINTS = {
       "request_conflict",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1540,6 +1570,7 @@ export const ENDPOINTS = {
       "request_conflict",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1569,6 +1600,7 @@ export const ENDPOINTS = {
       "request_conflict",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1604,6 +1636,7 @@ export const ENDPOINTS = {
       "forbidden",
       "not_found",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1628,6 +1661,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1653,6 +1687,7 @@ export const ENDPOINTS = {
       "not_found",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1678,6 +1713,7 @@ export const ENDPOINTS = {
       "not_found",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1700,6 +1736,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1735,6 +1772,7 @@ export const ENDPOINTS = {
       "not_found",
       "invalid_media_type",
       "misdirected",
+      "other_host",
       "version_mismatch",
       "internal"
     ],
@@ -1855,6 +1893,7 @@ export const ERRORS = {
   operation_ended: 409,
   operation_in_progress: 409,
   origin_refused: 403,
+  other_host: 421,
   pairing_decided: 409,
   pairing_mismatch: 409,
   pairing_refused: 403,

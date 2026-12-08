@@ -46,6 +46,7 @@ from .middleware import (
     CHANNEL,
     MODIFYING,
     Handler,
+    addressed,
     cors,
     errors,
     guarded,
@@ -400,7 +401,12 @@ class ManagementAPI:
     def application(self, channel: Channel) -> web.Application:
         """The API on ``channel``: the local socket, the local entry (with the App's Web
         export after the API's routes), or the network entry."""
-        middlewares: list[Middleware] = [errors, json_only, versioned(__version__, protocol())]
+        middlewares: list[Middleware] = [
+            errors,
+            json_only,
+            versioned(__version__, protocol()),
+            addressed(self._service.host_id),
+        ]
         if channel == Channel.LOOPBACK:
             middlewares.insert(1, local_entry)
         if channel == Channel.NETWORK and (origins := self._service.config.origins):

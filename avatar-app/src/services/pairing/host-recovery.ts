@@ -18,11 +18,14 @@
  * never closes, or one whose request waits) shows it open. An approval is history: whether its
  * device still has access is read apart (`decision`), and not said when it could not be read.
  *
- * Every answer names the Host that gave it (`host_id`): the native side reaches whichever Host
- * answers this computer's socket at each call, and another may have taken the place of the one
- * an operation was made on. An operation is bound to the Host that first answered for it; an
- * answer from another is never combined with its: its record not shown (`another_host`), its
- * devices never taken to say this approval's access was removed (`other_host`).
+ * Every change and every reading is meant for one Host (its `host_id`): the native side reaches
+ * whichever Host answers this computer's socket at each call, and another may have taken the
+ * place of the one shown. The page's Host is read once the operator is verified; each operation
+ * is bound to it before it is sent (a close, to the Host of the window it closes), and another
+ * Host answering refuses, having done nothing (`other_host`). So another Host's window is never
+ * changed, its "no such operation" is never taken for the first Host's, and the operation stays,
+ * checked again once its own Host answers (`another_host`); another Host's devices never say an
+ * approval's access was removed (`other_host`).
  */
 import { randomKey } from "../../platform/crypto";
 import type { HostWindowBridge, LocalChange } from "../../platform/desktop";
@@ -130,7 +133,9 @@ export class HostRecovery {
     this.#listeners.forEach((listener) => listener());
   }
 
-  /** Each operation's Host: the one that first answered for it. */
+  /** The Host the page shows, as read once the operator was verified: what is opened is its. */
+  #target: string | null = null;
+  /** Each operation's Host, bound before it was sent. */
   readonly #hosts = new Map<string, string>();
   /** What each operation made here was: an open or a close. */
   readonly #kinds = new Map<string, "open" | "close">();
@@ -159,16 +164,14 @@ export class HostRecovery {
 
   /** What `found` says, an approval's current access read too: whether a device holds the
    * credential it approved now; not said when that cannot be read. */
-  async #outcome(bridge: HostWindowBridge, found: LocalOperation): Promise<RecoveryStep> {
-    const bound = this.#hosts.get(found.operation);
-    if (bound === undefined) this.#hosts.set(found.operation, found.host_id);
-    else if (bound !== found.host_id) return { step: "another_host", operation: found.operation };
+  async #outcome(bridge: HostWindowBridge, found: LocalOperation, host: string): Promise<RecoveryStep> {
+    if (found.host_id !== host) return { step: "another_host", operation: found.operation }; // Never another's
     const step = outcomeOf(found);
     if (step.step !== "decided" || !APPROVED.includes(step.request.state)) return step;
     try {
-      const decided = await bridge.decision(step.request.id, step.request.credential_sha256);
+      const decided = await bridge.decision(step.request.id, step.request.credential_sha256, host);
       // Another Host's devices say nothing of this approval: not confirmed, never "removed".
-      if (decided.host_id !== found.host_id) return { ...step, access: "other_host" };
+      if (decided === "other_host" || decided.host_id !== host) return { ...step, access: "other_host" };
       return { ...step, access: decided.device !== null ? "current" : "gone" };
     } catch {
       return { ...step, access: "unchecked" };
@@ -177,17 +180,18 @@ export class HostRecovery {
 
   /** What a change answered: read by its operation, as the Host has it now; else (that read not
    * answered) what the change itself said of the window. */
-  async #changed(bridge: HostWindowBridge, show: (step: RecoveryStep) => boolean, doing: "open" | "close", operation: string, changed: LocalChange): Promise<void> {
+  async #changed(bridge: HostWindowBridge, show: (step: RecoveryStep) => boolean, doing: "open" | "close", operation: string, host: string, changed: LocalChange, kept: string | null): Promise<void> {
     switch (changed.outcome) {
       case "done": {
-        let found: LocalOperation | null | undefined;
+        let found: LocalOperation | null | "other_host" | undefined;
         try {
-          found = await bridge.localOperation(operation);
+          found = await bridge.localOperation(operation, host);
         } catch {
           found = undefined;
         }
         if (found === null) show({ step: "untold", doing });
-        else if (found !== undefined) show(await this.#outcome(bridge, found));
+        else if (found === "other_host") show({ step: "another_host", operation });
+        else if (found !== undefined) show(await this.#outcome(bridge, found, host));
         else show(windowStep(doing, changed.window, null, operation));
         return;
       }
@@ -196,7 +200,10 @@ export class HostRecovery {
         show({ step: "entry" });
         return;
       case "refused":
-        show({ step: "refused", code: changed.code });
+        // Another Host answers here: nothing was changed anywhere. A close leaves the window it
+        // was for, read again by its own operation once its Host answers.
+        if (changed.code === "other_host" && kept !== null) show({ step: "another_host", operation: kept });
+        else show({ step: "refused", code: changed.code });
         return;
       case "unknown":
         show({ step: "unknown", doing, unread: false, pending: false, operation });
@@ -216,6 +223,14 @@ export class HostRecovery {
     } catch {
       verified = "not_verified" as const;
     }
+    // The Host shown, read now that the operator is verified: what is opened is its.
+    if (verified === "verified") {
+      try {
+        this.#target = (await bridge.host()).hostId;
+      } catch {
+        this.#target = null;
+      }
+    }
     show({ step: verified === "verified" ? "verified" : verified });
   }
 
@@ -231,20 +246,28 @@ export class HostRecovery {
 
   async #change(doing: "open" | "close"): Promise<void> {
     const bridge = this.#bridge;
-    const step = this.#step.step;
-    if (bridge === null || (doing === "open" ? step !== "verified" : step !== "open")) return;
+    const step = this.#step;
+    if (bridge === null || (doing === "open" ? step.step !== "verified" : step.step !== "open")) return;
+    // Bound before it is sent: an open to the Host shown, a close to the Host of the window shown.
+    const window = step.step === "open" ? step.operation : null;
+    const host = window !== null ? this.#hosts.get(window) : this.#target;
     const show = this.#on();
+    if (host === undefined || host === null) {
+      show({ step: "refused", code: "host_unavailable" }); // No Host read to send it to
+      return;
+    }
     show({ step: doing === "open" ? "opening" : "closing" });
     // Its ID made here: whatever becomes of the answer, the Host is asked about this very one.
     const operation = this.#newOperation();
     this.#kinds.set(operation, doing);
+    this.#hosts.set(operation, host);
     let changed: LocalChange;
     try {
-      changed = doing === "open" ? await bridge.openLocal(operation) : await bridge.closeLocal(operation);
+      changed = doing === "open" ? await bridge.openLocal(operation, host) : await bridge.closeLocal(operation, host);
     } catch {
       changed = { outcome: "unknown" };
     }
-    await this.#changed(bridge, show, doing, operation, changed);
+    await this.#changed(bridge, show, doing, operation, host, changed, window);
   }
 
   /** O62 → O63: open the local window for one browser request on this computer. */
@@ -261,16 +284,20 @@ export class HostRecovery {
     const bridge = this.#bridge;
     const step = this.#step;
     if (bridge === null || !("operation" in step)) return;
+    const host = this.#hosts.get(step.operation);
+    if (host === undefined) return;
     const show = this.#on();
-    let found: LocalOperation | null;
+    let found: LocalOperation | null | "other_host";
     try {
-      found = await bridge.localOperation(step.operation);
+      found = await bridge.localOperation(step.operation, host);
     } catch {
       if (step.step === "unknown") show({ ...step, unread: true });
       return;
     }
-    if (found === null) show({ step: "untold", doing: this.#kinds.get(step.operation) ?? "open" });
-    else show(await this.#outcome(bridge, found));
+    // Its own Host's "no such operation" only: another Host's answer keeps it to check again.
+    if (found === "other_host") show({ step: "another_host", operation: step.operation });
+    else if (found === null) show({ step: "untold", doing: this.#kinds.get(step.operation) ?? "open" });
+    else show(await this.#outcome(bridge, found, host));
   }
 
   /** O64, O65, O66, O72, and a decided request: read what became of the operation, and of its
@@ -289,6 +316,7 @@ export class HostRecovery {
     this.#page += 1;
     this.#hosts.clear();
     this.#kinds.clear();
+    this.#target = null;
     this.#running = null;
     this.#step = this.#bridge === null ? { step: "unavailable" } : { step: "entry" };
   }

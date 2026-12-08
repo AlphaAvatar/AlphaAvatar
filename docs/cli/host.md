@@ -355,6 +355,10 @@ hash of all of it.
   version and protocol), before anything runs. The CLI's requests on the local socket are checked
   too. A different release is refused whichever is older: there is no compatibility layer, and no
   `/v1/` path.
+- **A request may name its Host:** `AlphaAvatar-Host` with a `host_id`. Another Host refuses it with
+  421 (`other_host`) before anything runs, so that a caller reaching whichever Host answers a
+  socket (the desktop application, after this computer's Host was replaced) never changes or
+  reads another one than it means. A request naming none is answered as before.
 - **Every change is JSON:** a `POST`, `PUT`, `PATCH` or `DELETE` carries `Content-Type:
   application/json` and an object, `{}` for one of no fields; anything else is refused before it
   is read (415, `invalid_media_type`), on every channel.

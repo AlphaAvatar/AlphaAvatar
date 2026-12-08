@@ -30,6 +30,9 @@ exported file, so that what it announces is what was published, whichever pydant
 Each request under ``/api/`` carries the client's release version and protocol revision
 (``AlphaAvatar-Version``, ``AlphaAvatar-Protocol``); the Host answers only its own, and refuses
 any other with 426 before anything else runs. ``GET /hello``, outside ``/api/``, says both.
+A request may also name the Host it is meant for (``AlphaAvatar-Host``, its ``host_id``): another
+Host refuses it (``other_host``) before anything runs, so that a caller reaching whichever Host
+answers a socket never changes, or reads, another one than it means.
 """
 
 from __future__ import annotations
@@ -106,10 +109,12 @@ if TYPE_CHECKING:
 # Increment when behavior changes in a way the structure does not show.
 # 2: every modifying request is JSON (an operation of no fields sends {}); the local entry
 #    checks where a request comes from (``api/middleware.py``).
-SEMANTIC_REVISION = 2
+# 3: a request naming another Host (``AlphaAvatar-Host``) is refused (``other_host``).
+SEMANTIC_REVISION = 3
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
+HOST_HEADER = "AlphaAvatar-Host"
 FILE = Path(__file__).with_name("contract.json")
 
 # The status each refusal code answers with: ``{"error": {"code", "message", "details"}}``.
@@ -140,6 +145,7 @@ ERRORS: dict[str, int] = {
     "local_request_pending": 409,
     "invalid_media_type": 415,
     "misdirected": 421,
+    "other_host": 421,
     "invalid_config_text": 422,
     "config_not_yaml": 422,
     "invalid_credentials": 422,
@@ -523,7 +529,7 @@ def _errors(endpoint: Endpoint) -> list[str]:
     if endpoint.method != "GET":
         found |= {"origin_refused", "invalid_media_type", "invalid_request"}
     if endpoint.versioned:
-        found |= {"version_required", "version_mismatch"}
+        found |= {"version_required", "version_mismatch", "other_host"}
     if POLICY[endpoint.action] != Requirement.PUBLIC:
         found |= {"unauthorized", "forbidden"}
     if endpoint.body or endpoint.query or any(header.required for header in endpoint.headers):
@@ -601,7 +607,7 @@ def document() -> dict[str, Any]:
         "semantic_revision": SEMANTIC_REVISION,
         "bootstrap": HELLO,
         "prefix": PREFIX,
-        "headers": {"version": VERSION_HEADER, "protocol": PROTOCOL_HEADER},
+        "headers": {"version": VERSION_HEADER, "protocol": PROTOCOL_HEADER, "host": HOST_HEADER},
         "principals": {
             "owner": "local_socket",
             "device": "bearer_credential_of_a_paired_device",

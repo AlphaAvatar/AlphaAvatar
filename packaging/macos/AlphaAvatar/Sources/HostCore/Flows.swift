@@ -37,6 +37,8 @@ public final class DecisionFlow: @unchecked Sendable {
         let read: (raw: JSONObject, facts: RequestFacts)?
         do {
             read = try await api.request(requestId)
+        } catch let refusal as HostRefusal where refusal.code == "other_host" {
+            return .not(.refused("other_host")) // Another Host answers here: nothing sent to it
         } catch {
             return .not(.refused("unreadable")) // Nothing sent: nothing decided
         }
@@ -44,15 +46,18 @@ public final class DecisionFlow: @unchecked Sendable {
         return .read(read!.raw, read!.facts)
     }
 
-    public func approve(_ requestId: String, shown: ShownRequest) async -> Outcome {
-        guard let api = await api() else { return .refused("unreadable") }
+    /// Approve request `requestId` of Host `host` (the one the page showed it from), as shown:
+    /// every call is that Host's only (another answering refuses, having done nothing), and the
+    /// decision held names it.
+    public func approve(_ requestId: String, shown: ShownRequest, host: String) async -> Outcome {
+        guard let api = await api()?.addressed(to: host) else { return .refused("unreadable") }
         guard await keeper.held() == nil else { return .busy }
         let raw: JSONObject, facts: RequestFacts
         switch await bound(api, requestId, shown) {
         case let .read(found, read): (raw, facts) = (found, read)
         case let .not(outcome): return outcome // Nothing begun, nothing sent
         }
-        guard await keeper.begin(.approve, requestId: requestId, credentialSha256: shown.credentialSha256, request: raw) else {
+        guard await keeper.begin(.approve, hostId: host, requestId: requestId, credentialSha256: shown.credentialSha256, request: raw) else {
             return .busy
         }
 
@@ -93,17 +98,19 @@ public final class DecisionFlow: @unchecked Sendable {
         return outcome
     }
 
-    public func reject(_ requestId: String) async -> Outcome {
-        guard let api = await api() else { return .refused("unreadable") }
+    public func reject(_ requestId: String, host: String) async -> Outcome {
+        guard let api = await api()?.addressed(to: host) else { return .refused("unreadable") }
         let read: (raw: JSONObject, facts: RequestFacts)?
         do {
             read = try await api.request(requestId)
+        } catch let refusal as HostRefusal where refusal.code == "other_host" {
+            return .refused("other_host")
         } catch {
             return .refused("unreadable")
         }
         guard let read, read.facts.kind == "local" else { return .refused("not_found") }
         guard read.facts.state == "pending" else { return .refused("pairing_decided") }
-        guard await keeper.begin(.reject, requestId: requestId, credentialSha256: read.facts.credentialSha256, request: read.raw) else {
+        guard await keeper.begin(.reject, hostId: host, requestId: requestId, credentialSha256: read.facts.credentialSha256, request: read.raw) else {
             return .busy
         }
         do {
@@ -167,12 +174,13 @@ public final class Recovery: @unchecked Sendable {
         }
     }
 
-    /// Open (or close) the local window, verified only, as operation `operation` (an ID the page
-    /// made: a result not known is read by it, `operation(_:)`, never by one reading of the
-    /// window); as the bridge answers it (`LocalChange`).
-    public func change(open: Bool, operation: String) async -> JSONObject {
+    /// Open (or close) the local window of Host `host` (the one the page shows), verified only,
+    /// as operation `operation` (an ID the page made: a result not known is read by it,
+    /// `operation(_:host:)`, never by one reading of the window); as the bridge answers it
+    /// (`LocalChange`). Another Host answering refuses it (`other_host`), having done nothing.
+    public func change(open: Bool, operation: String, host: String) async -> JSONObject {
         guard await session.valid() else { return ["outcome": "not_verified"] }
-        guard let api = await api() else { return ["outcome": "refused", "code": "host_unavailable"] }
+        guard let api = await api()?.addressed(to: host) else { return ["outcome": "refused", "code": "host_unavailable"] }
         do {
             let answer = open ? try await api.openLocal(operation: operation) : try await api.closeLocal(operation: operation)
             return ["outcome": "done", "window": answer["window"] ?? NSNull()]
@@ -183,14 +191,18 @@ public final class Recovery: @unchecked Sendable {
         }
     }
 
-    /// What became of operation `operation` (`LocalOperation`), or null when the Host knows none
-    /// (restarted since, or never received it); throws when the Host cannot be read.
-    public func operation(_ operation: String) async throws -> Any {
-        guard let api = await api() else { throw BridgeError.unavailable }
+    /// What became of operation `operation` (`LocalOperation`) on Host `host`, the one it was
+    /// made on: null when that very Host knows none (restarted since, or never received it);
+    /// `{"other_host": true}` when another Host answers here now (nothing of its is taken);
+    /// throws when no Host can be read.
+    public func operation(_ operation: String, host: String) async throws -> Any {
+        guard let api = await api()?.addressed(to: host) else { throw BridgeError.unavailable }
         do {
             return try await api.localOperation(operation)
         } catch let refusal as HostRefusal where refusal.code == "not_found" {
             return NSNull()
+        } catch let refusal as HostRefusal where refusal.code == "other_host" {
+            return ["other_host": true] as JSONObject
         }
     }
 }

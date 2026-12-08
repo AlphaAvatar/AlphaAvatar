@@ -121,6 +121,7 @@ export const NO_LOCAL_HOST = {
   find: async () => undefined,
   startService: async () => undefined,
   useRunning: async (_reviewed: unknown) => undefined,
+  checkReplacement: async () => undefined,
   devicesAndAccess: async () => undefined,
 };
 

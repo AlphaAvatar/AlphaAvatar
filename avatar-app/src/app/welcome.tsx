@@ -43,6 +43,7 @@ export default function Welcome() {
         onStart={() => void localHost.startService()}
         onRetry={() => void localHost.find()}
         onUseRunning={(reviewed) => void localHost.useRunning(reviewed)}
+        onCheckReplacement={() => void localHost.checkReplacement()}
         onContinue={() => navigate.replace(paths.interaction)}
       />
     );

@@ -53,7 +53,7 @@ public struct LocalLink: Sendable {
     public func send(_ method: String, _ target: String, body: Data?) async throws -> HTTPResponse {
         guard let checked = Self.checked(method, target) else { throw LinkError.refused(method) }
         guard let transport = await transport() else { throw LinkError.unavailable }
-        return try await transport.send(method, checked.text, body: body)
+        return try await transport.send(method, checked.text, body: body, host: nil)
     }
 }
 

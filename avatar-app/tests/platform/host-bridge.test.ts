@@ -16,6 +16,8 @@ function handler(answer: (message: { op: string; args: Record<string, unknown> }
 
 const phase = (requestId: string, phase: string) => new CustomEvent("alphaavatar-host", { detail: { type: "phase", requestId, phase } });
 
+const HOST = "abcdefghijklmnopqrstuvwxyz234567";
+
 describe("the Host application's bridge, as a page sees it", () => {
   it("exists only on the application's own pages (its scheme), with its native handler", () => {
     const page = globalThis as { location?: unknown; webkit?: unknown };
@@ -37,13 +39,13 @@ describe("the Host application's bridge, as a page sees it", () => {
   it("sends an operation and what the page showed, never anything said to be authenticated", async () => {
     const native = handler(() => OUTCOME);
     const bridge = bridgeOver(native, new EventTarget());
-    await expect(bridge.approve("r1", SHOWN)).resolves.toEqual(OUTCOME);
-    expect(native.postMessage).toHaveBeenCalledWith({ op: "approve", args: { requestId: "r1", ...SHOWN } });
+    await expect(bridge.approve("r1", SHOWN, HOST)).resolves.toEqual(OUTCOME);
+    expect(native.postMessage).toHaveBeenCalledWith({ op: "approve", args: { requestId: "r1", ...SHOWN, hostId: HOST } });
   });
 
   it("refuses an answer that is not what its schema says", async () => {
     const bridge = bridgeOver(handler(() => ({ outcome: "approved" })), new EventTarget()); // No device ID
-    await expect(bridge.approve("r1", SHOWN)).rejects.toThrow();
+    await expect(bridge.approve("r1", SHOWN, HOST)).rejects.toThrow();
     const info = bridgeOver(handler(() => ({ name: "Mac", authenticated: true })), new EventTarget());
     await expect(info.host()).rejects.toThrow();
   });
@@ -53,7 +55,7 @@ describe("the Host application's bridge, as a page sees it", () => {
     let answer!: (value: unknown) => void;
     const bridge = bridgeOver({ postMessage: jest.fn(() => new Promise((resolve) => (answer = resolve))) }, events);
     const recording = jest.fn();
-    const approving = bridge.approve("r1", SHOWN, recording);
+    const approving = bridge.approve("r1", SHOWN, HOST, recording);
     events.dispatchEvent(phase("r2", "recording")); // Another request's
     events.dispatchEvent(phase("r1", "authenticating"));
     expect(recording).not.toHaveBeenCalled();
@@ -92,18 +94,26 @@ describe("the Host application's bridge, as a page sees it", () => {
     expect(told).toHaveBeenCalledTimes(1);
   });
 
-  it("opens and closes the local window under the page's operation ID, and reads that operation; none known is null", async () => {
+  it("opens and closes the local window under the page's operation ID, each meant for its Host, and reads that operation; none known is null", async () => {
     const native = handler((message) => (message.op === "localOperation" ? null : { outcome: "unknown" }));
     const bridge = bridgeOver(native, new EventTarget());
-    await expect(bridge.openLocal("b3Blbi1vcGVyYXRpb24tMQ")).resolves.toEqual({ outcome: "unknown" });
-    await expect(bridge.closeLocal("Y2xvc2Utb3BlcmF0aW9uLQ")).resolves.toEqual({ outcome: "unknown" });
-    await expect(bridge.localOperation("b3Blbi1vcGVyYXRpb24tMQ")).resolves.toBeNull();
+    await expect(bridge.openLocal("b3Blbi1vcGVyYXRpb24tMQ", HOST)).resolves.toEqual({ outcome: "unknown" });
+    await expect(bridge.closeLocal("Y2xvc2Utb3BlcmF0aW9uLQ", HOST)).resolves.toEqual({ outcome: "unknown" });
+    await expect(bridge.localOperation("b3Blbi1vcGVyYXRpb24tMQ", HOST)).resolves.toBeNull();
     expect(native.postMessage.mock.calls.map(([message]) => message)).toEqual([
-      { op: "openLocal", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ" } },
-      { op: "closeLocal", args: { operation: "Y2xvc2Utb3BlcmF0aW9uLQ" } },
-      { op: "localOperation", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ" } },
+      { op: "openLocal", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ", hostId: HOST } },
+      { op: "closeLocal", args: { operation: "Y2xvc2Utb3BlcmF0aW9uLQ", hostId: HOST } },
+      { op: "localOperation", args: { operation: "b3Blbi1vcGVyYXRpb24tMQ", hostId: HOST } },
     ]);
     const lying = bridgeOver(handler(() => ({ operation: "x", kind: "open", state: "done" })), new EventTarget()); // No window, no request
-    await expect(lying.localOperation("x")).rejects.toThrow();
+    await expect(lying.localOperation("x", HOST)).rejects.toThrow();
+  });
+
+  it("another Host answering, as the native side says it: its own value, never null nor a record", async () => {
+    const bridge = bridgeOver(handler(() => ({ other_host: true })), new EventTarget());
+    await expect(bridge.localOperation("b3Blbi1vcGVyYXRpb24tMQ", HOST)).resolves.toBe("other_host");
+    await expect(bridge.decision("r1", "a".repeat(64), HOST)).resolves.toBe("other_host");
+    const held = bridgeOver(handler(() => ({ decision: "approve", phase: "unknown", hostId: null, request: { other_host: true } })), new EventTarget());
+    await expect(held.held()).rejects.toThrow();
   });
 });

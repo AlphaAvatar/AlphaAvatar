@@ -182,6 +182,29 @@ describe("the desktop application, opened for the first time", () => {
     expect(now!.identity).toMatchObject({ hostId: c.identity.hostId, identityKey: c.identity.identityKey });
   });
 
+  it("the update written but its answer lost: not confirmed, never \"kept\"; Check again shows B saved", async () => {
+    await app();
+    const b = new FakeHost(new FakeIdentity());
+    network.hosts.set(SOCKET, b);
+    await act(async () => link.change(link.state));
+    await settled();
+    await act(() => router.push("/welcome"));
+    await settled();
+    await press("Review Host");
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" }); // Written, the answer lost
+    records.faults.fail("get", 1, { skip: 1 }); // Read back: no answer either
+    await press("Use this Host");
+    await settled();
+    expect(screen.getByText("Couldn't confirm the update")).toBeTruthy();
+    expect(screen.queryByText(/is kept/)).toBeNull();
+    expect(screen.queryByLabelText("Use this Host")).toBeNull(); // Not replaced again from here
+    await press("Check again");
+    await settled();
+    const [now] = runtime.services.registry.snapshot().hosts;
+    expect(now!.identity).toMatchObject({ hostId: b.identity.hostId, identityKey: b.identity.identityKey });
+    expect(screen).toHavePathname("/interaction");
+  });
+
   it("a Host of another release on this computer: an update is needed, nothing read from it or saved", async () => {
     const other = new FakeHost(new FakeIdentity());
     other.version = "0.0.1";

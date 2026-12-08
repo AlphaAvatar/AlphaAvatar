@@ -64,6 +64,9 @@ public final class BridgeRouter: @unchecked Sendable {
     static func requestId(_ args: JSONObject) throws -> String { try string(args, "requestId", "[A-Za-z0-9_-]{16,64}") }
     static func sha(_ args: JSONObject) throws -> String { try string(args, "credentialSha256", "[0-9a-f]{64}") }
     static func operation(_ args: JSONObject) throws -> String { try string(args, "operation", "[A-Za-z0-9_-]{22}") }
+    static func host(_ args: JSONObject) throws -> String { try string(args, "hostId", "[a-z2-7]{32}") }
+    /// A Host ID, or none (`null`: a decision held from before Hosts were named).
+    static func optionalHost(_ args: JSONObject) throws -> String? { args["hostId"] is NSNull || args["hostId"] == nil ? nil : try host(args) }
 
     static func shown(_ args: JSONObject) throws -> ShownRequest {
         let code = try string(args, "comparisonCode", "[0-9]{6}")
@@ -87,20 +90,27 @@ public final class BridgeRouter: @unchecked Sendable {
         case "pairing":
             return try await api().pairing()
         case "decision":
-            return try await api().decision(try Self.requestId(args), credentialSha256: try Self.sha(args))
+            // Addressed to the Host the decision was made on: another one answering is said so,
+            // never read as that Host's records.
+            let api = try await api().addressed(to: try Self.optionalHost(args))
+            do {
+                return try await api.decision(try Self.requestId(args), credentialSha256: try Self.sha(args))
+            } catch let refusal as HostRefusal where refusal.code == "other_host" {
+                return ["other_host": true] as JSONObject
+            }
         case "held":
             return await keeper.held()?.json ?? NSNull()
         case "approve":
-            return await flow.approve(try Self.requestId(args), shown: try Self.shown(args)).json
+            return await flow.approve(try Self.requestId(args), shown: try Self.shown(args), host: try Self.host(args)).json
         case "reject":
-            return await flow.reject(try Self.requestId(args)).json
+            return await flow.reject(try Self.requestId(args), host: try Self.host(args)).json
         case "outcome":
             return await keeper.outcome().json
         case "cancelAuthentication":
             authenticator.cancel()
             return [:] as JSONObject
         case "settled":
-            await keeper.settle(try Self.requestId(args))
+            await keeper.settle(try Self.requestId(args), hostId: try Self.optionalHost(args))
             return [:] as JSONObject
         case "close":
             await context.close()
@@ -116,11 +126,11 @@ public final class BridgeRouter: @unchecked Sendable {
         case "verify":
             return await recovery.verify()
         case "openLocal":
-            return await recovery.change(open: true, operation: try Self.operation(args))
+            return await recovery.change(open: true, operation: try Self.operation(args), host: try Self.host(args))
         case "closeLocal":
-            return await recovery.change(open: false, operation: try Self.operation(args))
+            return await recovery.change(open: false, operation: try Self.operation(args), host: try Self.host(args))
         case "localOperation":
-            return try await recovery.operation(try Self.operation(args))
+            return try await recovery.operation(try Self.operation(args), host: try Self.host(args))
         default:
             throw BridgeError.unsupported(op)
         }

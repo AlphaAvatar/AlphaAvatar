@@ -39,7 +39,9 @@ export interface RunningHost {
    * across `halt` and `resume`. */
   readonly localUrl: string;
   /** A call as the Host's own user, through its local socket. */
-  local(method: string, path: string, body?: unknown): Promise<LocalAnswer>;
+  /** `host`: the Host the call is meant for (`AlphaAvatar-Host`), as the desktop application's
+   * native side names it; another Host refuses it (`other_host`). */
+  local(method: string, path: string, body?: unknown, host?: string): Promise<LocalAnswer>;
   /** The Host's own user approves request `id` as it shows it (its comparison code, credential
    * hash and scopes, read first, as `alphaavatar host pair --approve` does). */
   approve(id: string): Promise<LocalAnswer>;
@@ -69,7 +71,7 @@ function versionsOf(other: OtherBuild | null) {
   return { version: other?.version ?? APP_VERSIONS.version, protocol: other?.protocol ?? APP_VERSIONS.protocol };
 }
 
-function socketCall(socket: string, method: string, path: string, body: unknown, other: OtherBuild | null) {
+function socketCall(socket: string, method: string, path: string, body: unknown, other: OtherBuild | null, host?: string) {
   const { version, protocol } = versionsOf(other);
   return new Promise<LocalAnswer>((done, fail) => {
     // Every change is JSON: one of no fields sends {}.
@@ -82,6 +84,7 @@ function socketCall(socket: string, method: string, path: string, body: unknown,
         headers: {
           [VERSION_HEADER]: version,
           [PROTOCOL_HEADER]: protocol,
+          ...(host === undefined ? {} : { "AlphaAvatar-Host": host }),
           ...(payload === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }),
         },
       },
@@ -193,7 +196,7 @@ export async function startHost({ bind = "127.0.0.1", other = null }: { bind?: s
     home,
     url,
     localUrl,
-    local: (method, path, body) => socketCall(running.socket, method, path, body, other),
+    local: (method, path, body, host) => socketCall(running.socket, method, path, body, other, host),
     async approve(id) {
       const listed = (await socketCall(running.socket, "GET", "/api/pairing", undefined, other)).json as {
         requests: { id: string; comparison_code: string; credential_sha256: string; scopes: string[] }[];

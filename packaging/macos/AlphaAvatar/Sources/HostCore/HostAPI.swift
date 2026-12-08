@@ -13,15 +13,22 @@ public typealias JSONObject = [String: Any]
 
 public struct HostAPI: Sendable {
     let transport: HostTransport
+    /// The Host its calls are meant for (`addressed(to:)`): another one answering refuses them
+    /// (`HostRefusal` `other_host`), having done nothing. Nil: whichever Host answers.
+    public let host: String?
 
-    public init(transport: HostTransport) {
+    public init(transport: HostTransport, host: String? = nil) {
         self.transport = transport
+        self.host = host
     }
+
+    /// The same API, its calls meant for Host `host` only (nil: whichever answers).
+    public func addressed(to host: String?) -> HostAPI { HostAPI(transport: transport, host: host) }
 
     /// The JSON the Host answered; a refusal thrown as `HostRefusal`, no answer as `TransportError`.
     func call(_ method: String, _ path: String, _ body: JSONObject? = nil) async throws -> JSONObject {
         let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-        let answer = try await transport.send(method, path, body: data)
+        let answer = try await transport.send(method, path, body: data, host: host)
         let parsed = answer.body.isEmpty ? [:] : try JSONSerialization.jsonObject(with: answer.body)
         guard let object = parsed as? JSONObject else { throw TransportError.malformed }
         guard (200..<300).contains(answer.status) else {

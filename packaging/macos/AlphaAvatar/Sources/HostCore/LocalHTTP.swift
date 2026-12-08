@@ -53,7 +53,20 @@ public enum TransportError: Error, Equatable {
 }
 
 public protocol HostTransport: Sendable {
-    func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse
+    /// `host`: the Host the request is meant for (its `host_id`), named to it
+    /// (`AlphaAvatar-Host`): another Host answering refuses it (`other_host`); nil names none.
+    func send(_ method: String, _ path: String, body: Data?, host: String?) async throws -> HTTPResponse
+}
+
+extension HostTransport {
+    func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
+        try await send(method, path, body: body, host: nil)
+    }
+}
+
+/// A Host's ID as `AlphaAvatar-Host` names it: 32 base32 characters, nothing else written.
+public enum HostID {
+    public static func valid(_ id: String) -> Bool { id.range(of: #"\A[a-z2-7]{32}\z"#, options: .regularExpression) != nil }
 }
 
 /// The local socket the Host's run file names, with the release version and protocol revision
@@ -71,11 +84,11 @@ public struct UnixSocketTransport: HostTransport {
         self.timeout = timeout
     }
 
-    public func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
+    public func send(_ method: String, _ path: String, body: Data?, host: String?) async throws -> HTTPResponse {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
                 do {
-                    continuation.resume(returning: try self.exchange(method, path, body: body))
+                    continuation.resume(returning: try self.exchange(method, path, body: body, host: host))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -84,11 +97,12 @@ public struct UnixSocketTransport: HostTransport {
     }
 
     /// The request as written: every change JSON (one of no fields `{}`), as the Host requires.
-    func request(_ method: String, _ path: String, body: Data?) -> Data {
+    func request(_ method: String, _ path: String, body: Data?, host: String? = nil) -> Data {
         let changes = ["POST", "PUT", "PATCH", "DELETE"].contains(method)
         let sent = body ?? (changes ? Data("{}".utf8) : nil)
         var head = "\(method) \(path) HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
         head += "AlphaAvatar-Version: \(version)\r\nAlphaAvatar-Protocol: \(protocolRevision)\r\n"
+        if let host { head += "AlphaAvatar-Host: \(host)\r\n" }
         if let sent {
             head += "Content-Type: application/json\r\nContent-Length: \(sent.count)\r\n"
         }
@@ -97,12 +111,13 @@ public struct UnixSocketTransport: HostTransport {
         return data
     }
 
-    func exchange(_ method: String, _ path: String, body: Data?) throws -> HTTPResponse {
-        // Nothing that is not one method and one request target is ever written.
+    func exchange(_ method: String, _ path: String, body: Data?, host: String? = nil) throws -> HTTPResponse {
+        // Nothing that is not one method, one request target and one Host ID is ever written.
         guard RequestTarget.isMethod(method), RequestTarget(path) != nil else { throw TransportError.malformed }
+        if let host, !HostID.valid(host) { throw TransportError.malformed }
         let descriptor = try connected()
         defer { close(descriptor) }
-        try writeAll(descriptor, request(method, path, body: body))
+        try writeAll(descriptor, request(method, path, body: body, host: host))
         return try HTTPResponse.parse(try readAll(descriptor))
     }
 

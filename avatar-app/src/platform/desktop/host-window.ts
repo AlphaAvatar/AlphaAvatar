@@ -55,8 +55,14 @@ export interface ShownRequest {
 export interface HeldDecision {
   readonly decision: "approve" | "reject";
   readonly phase: "authenticating" | "recording" | "unknown";
+  /** The Host it was made on (its `host_id`); null for one kept from before Hosts were named. */
+  readonly hostId: string | null;
   readonly request: PairingRequest;
 }
+
+/** Another Host than the one a call was meant for answers this computer's socket now: it
+ * refused the call, having done nothing, and nothing of its records is given. */
+export type OtherHost = "other_host";
 
 /** The management service as the Host application sees it. `owned`: the application started it
  * (quitting the application stops it); otherwise it was running already (a terminal, a service
@@ -93,22 +99,27 @@ export type LocalChange =
 export interface HostWindowBridge {
   /** The Host's pairing as its own user reads it. */
   pairing(): Promise<PairingView>;
-  /** What became of a request, named by its ID and the credential hash shown: the request while
-   * the Host still has it, the device holding that credential if any (`pairing.decision`). */
-  decision(requestId: string, credentialSha256: string): Promise<PairingDecision>;
+  /** What became of a request, named by its ID and the credential hash shown, as Host `hostId`
+   * (the one it was decided on) has it: the request while that Host still has it, the device
+   * holding that credential if any (`pairing.decision`); `other_host` when another Host answers
+   * now. `hostId` null (a decision kept from before Hosts were named): whichever Host answers. */
+  decision(requestId: string, credentialSha256: string, hostId: string | null): Promise<PairingDecision | OtherHost>;
   /** The decision the native side holds, if any: one a page left, or one from before the
    * application restarted. */
   held(): Promise<HeldDecision | null>;
   /** `recording`, said once the system authenticated the operator and the Host is recording the
    * approval (until then it is authenticating). */
-  approve(requestId: string, shown: ShownRequest, recording?: () => void): Promise<HostWindowOutcome>;
-  reject(requestId: string): Promise<HostWindowOutcome>;
+  approve(requestId: string, shown: ShownRequest, hostId: string, recording?: () => void): Promise<HostWindowOutcome>;
+  /** Approve or reject request `requestId` of Host `hostId`, the one the page showed it from:
+   * another Host answering refuses (`refused` `other_host`), nothing decided anywhere. */
+  reject(requestId: string, hostId: string): Promise<HostWindowOutcome>;
   /** The outcome of the decision held under way, once it ends (at once for one not known). */
   outcome(): Promise<HostWindowOutcome>;
   /** End the system's authentication prompt under way, deciding nothing. */
   cancelAuthentication(): Promise<void>;
-  /** A held decision whose result a page has now read from the Host: the native side forgets it. */
-  settled(requestId: string): Promise<void>;
+  /** A held decision whose result a page has now read from Host `hostId`: the native side
+   * forgets it, if it was that Host's (another Host's reading never ends it). */
+  settled(requestId: string, hostId: string | null): Promise<void>;
   /** Close the window: the requesting browser or App, wherever it is, goes on by itself. */
   close(): void;
 
@@ -123,12 +134,14 @@ export interface HostWindowBridge {
   verify(): Promise<Verification>;
   /** Open the local window for one request (verified only), as operation `operation` (an ID
    * the page made: what became of it is read by it, `localOperation`). */
-  openLocal(operation: string): Promise<LocalChange>;
-  /** Close a window opened for one request before its time (verified only), as `operation`. */
-  closeLocal(operation: string): Promise<LocalChange>;
-  /** What became of an open or a close, by its operation: null when the Host keeps no record of
-   * it (it restarted since, or never received it), which says nothing of whether it was done. */
-  localOperation(operation: string): Promise<LocalOperation | null>;
+  openLocal(operation: string, hostId: string): Promise<LocalChange>;
+  /** Close a window opened for one request before its time (verified only), as `operation`, on
+   * Host `hostId` (another Host answering refuses: `refused` `other_host`, nothing closed). */
+  closeLocal(operation: string, hostId: string): Promise<LocalChange>;
+  /** What became of an open or a close, by its operation, on Host `hostId`, the one it was made
+   * on: null when that Host keeps no record of it (it restarted since, or never received it),
+   * which says nothing of whether it was done; `other_host` when another Host answers now. */
+  localOperation(operation: string, hostId: string): Promise<LocalOperation | null | OtherHost>;
   /** Told when something the pages show changed on the native side (its service, a decision's
    * phase): they read again. */
   subscribe(listener: () => void): () => void;
@@ -151,9 +164,11 @@ const heldSchema = z
   .strictObject({
     decision: z.enum(["approve", "reject"]),
     phase: z.enum(["authenticating", "recording", "unknown"]),
+    hostId: z.string().nullable(),
     request: pairingRequestSchema,
   })
   .nullable();
+const otherHostSchema = z.strictObject({ other_host: z.literal(true) }).transform((): OtherHost => "other_host");
 const infoSchema = z.strictObject({
   name: z.string(),
   hostId: z.string().nullable(),
@@ -215,25 +230,25 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
   };
   return {
     pairing: () => ask("pairing", pairingViewSchema),
-    decision: (requestId, credentialSha256) => ask("decision", pairingDecisionSchema, { requestId, credentialSha256 }),
+    decision: (requestId, credentialSha256, hostId) => ask("decision", z.union([otherHostSchema, pairingDecisionSchema]), { requestId, credentialSha256, hostId }),
     held: () => ask("held", heldSchema),
-    approve: async (requestId, shown, recording) => {
+    approve: async (requestId, shown, hostId, recording) => {
       const off = on((event) => {
         if (event.type === "phase" && event.requestId === requestId && event.phase === "recording") recording?.();
       });
       try {
-        return await ask("approve", outcomeSchema, { requestId, comparisonCode: shown.comparisonCode, credentialSha256: shown.credentialSha256, scopes: [...shown.scopes] });
+        return await ask("approve", outcomeSchema, { requestId, comparisonCode: shown.comparisonCode, credentialSha256: shown.credentialSha256, scopes: [...shown.scopes], hostId });
       } finally {
         off();
       }
     },
-    reject: (requestId) => ask("reject", outcomeSchema, { requestId }),
+    reject: (requestId, hostId) => ask("reject", outcomeSchema, { requestId, hostId }),
     outcome: () => ask("outcome", outcomeSchema),
     cancelAuthentication: async () => {
       await ask("cancelAuthentication", nothing);
     },
-    settled: async (requestId) => {
-      await ask("settled", nothing, { requestId });
+    settled: async (requestId, hostId) => {
+      await ask("settled", nothing, { requestId, hostId });
     },
     close: () => {
       void handler.postMessage({ op: "close", args: {} }).catch(() => undefined);
@@ -244,9 +259,9 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
       await ask("openApp", nothing);
     },
     verify: () => ask("verify", verificationSchema),
-    openLocal: (operation) => ask("openLocal", localChangeSchema, { operation }),
-    closeLocal: (operation) => ask("closeLocal", localChangeSchema, { operation }),
-    localOperation: (operation) => ask("localOperation", localOperationSchema.nullable(), { operation }),
+    openLocal: (operation, hostId) => ask("openLocal", localChangeSchema, { operation, hostId }),
+    closeLocal: (operation, hostId) => ask("closeLocal", localChangeSchema, { operation, hostId }),
+    localOperation: (operation, hostId) => ask("localOperation", z.union([otherHostSchema, localOperationSchema.nullable()]), { operation, hostId }),
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),
     waiting: (listener) => on((event) => event.type === "request" && listener(event.requestId)),
   };

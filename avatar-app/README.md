@@ -287,8 +287,12 @@ forgetting removes) and finds it again whenever its service changes, another Hos
 place included. It never takes another Host found on this computer for the one saved: the user
 reviews it (its identity shown) and chooses to use it, and only the identity reviewed is used.
 Confirming reads the Host running again, and another identity goes back to review; the
-replacement is one write, the record saved kept until then and on any failure. It never changes
-the Host Settings shows: remote Hosts stay connected at the same time, each its own connection. Until it is connected, first use shows how far it went
+replacement is one write, the record saved kept until then and whenever nothing was written; the
+same confirmation tapped again waits for the one under way; a write whose outcome is not known
+is never said to have kept the record saved, nor made again: storage is read back to say which
+is saved. It never changes
+the Host Settings shows: remote Hosts stay connected at the same time, each its own connection.
+Until it is connected, first use shows how far it went
 (`screens/settings/hosts/add/this-computer`: connecting, the management service stopped and
 started from there, a start that failed with its reason, an update needed, another Host found),
 with no Host saved needed. What it starts there is the management service, never the Avatar.
@@ -344,15 +348,17 @@ computer. On macOS, in the desktop application's Devices & access (above). On Li
 desktop application: in a terminal on that computer, `alphaavatar host pair` shows the requests
 waiting (this browser's included) with their comparison codes and approves one once checked, or
 `alphaavatar host pair --approve REQUEST` or `--reject REQUEST` decides one ([host](../docs/cli/host.md)).
-Once the first device's window has closed (a device holds `pair`), Linux has no command to open
-the local window again yet: a developer calls `POST /api/pairing/local/open` on the local socket;
-other devices pair by the invitation `alphaavatar host pair` shows. Its credential is the browser's own, kept for the tab's session unless remembered, in the
-browser's storage; its device on the Host is its own. Nothing it holds is the desktop
-application's, nor the other way round. When the Host takes no first device (one holds `pair`,
-or another local request waits), the page says so and sends nothing; while its request waits,
-it says when the desktop application's Devices & access window was closed (closing it decides
-nothing). The Web export
-checks the Host's version and identity as anywhere: a page left open across an upgrade meets the
+Once the first authorization has closed (a device was granted `pair`; revoking the last device
+holding `pair` later never opens it again), Linux has no command to open the local window again
+yet: a developer calls `POST /api/pairing/local/open` on the local socket;
+other devices pair by the invitation `alphaavatar host pair` shows. Its credential is the
+browser's own, kept for the tab's session unless remembered, in the browser's storage; its
+device on the Host is its own. Nothing it holds is the desktop application's, nor the other way
+round. When the Host takes no first device (the first authorization closed and no window
+reopened for one request, or another local request waits), the page says so and sends nothing;
+while its request waits, it says when the desktop application's Devices & access window was
+closed (closing it decides nothing). The Web export checks the Host's version and identity as
+anywhere: a page left open across an upgrade meets the
 version check.
 
 ### For developers: bridges, authentication, isolation, results not known
@@ -374,11 +380,21 @@ version check.
   the Host having kept it said. For a request approved (`approved`, `completed`), the page reads
   the device holding its credential now by `decision`: a device, and it has access; none, and its
   access was removed; not read, and that is not confirmed, to be checked again.
-- **One Host's answers only.** The native side reaches whichever Host answers this computer's
-  socket at each call, so the operation record and the device read each name the Host that gave
-  them (`host_id`). An operation is bound to the Host that first answered for it; another Host's
-  answer is never combined with it: its record is not shown ("Another Host answered"), and its
-  devices never say this approval's access was removed (not confirmed instead).
+- **Each request names its Host.** The native side reaches whichever Host answers this
+  computer's socket at each call, so decisions, the local window's opens and closes, and the
+  readings of them carry the Host they are meant for (`AlphaAvatar-Host`, its ID). Another Host
+  refuses before doing anything (`other_host`): nothing changes there, and its "no record" or
+  "no device" is never given as the first Host's. Devices & access reads the Host shown once
+  the operator is verified and binds each operation before it is sent (an open to the Host
+  shown, a close to the Host of the window it closes); another Host answering keeps the
+  operation ("A different Host answered"), checked again once its own Host answers, and only
+  that Host saying it has no record is history lost. An approval's device read asks that Host
+  only.
+- **A decision held keeps its Host.** A decision whose result is not known is written down with
+  its Host's ID (`HeldDecision.hostId`) and checked with it after the window is opened again and
+  the application restarts; another Host's answer never ends it or clears it (`settled` names
+  the Host too). One written down before this, with no Host ID, ends only by its request's own
+  records (the request, or a device holding its credential); an empty answer keeps it.
 - **The local window, by operation.** Opening or closing it is an operation of an ID the page
   made (`POST /api/pairing/local/open` or `close`, `{operation}`); what became of it is read by
   that ID (`GET /api/pairing/local/operations/{operation}`): still waiting for the Host's
@@ -499,7 +515,7 @@ are unchanged (`/welcome`, `/install`, `/pair`).
 | First use (the Web App in a browser) | The welcome page: a Host's address or the installation guide; served by this computer's Host, see the last row. |
 | Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
 | An invitation link | Pairing with the Host it names. Scanning a QR code inside the App is not available yet; a link the system opens (from a code the camera read) is. |
-| A page served by this computer's Host | "Authorize this browser" for this client, on this Host's review page. When the Host takes no local request now, the page says why: another local request is waiting, or local approval is closed (a device already manages the Host, and its owner has not opened local approval again, or the window opened for one request ended). |
+| A page served by this computer's Host | "Authorize this browser" for this client, on this Host's review page. When the Host takes no local request now, the page says why: another local request is waiting, or local approval is closed (the first authorization has closed, and its owner has not reopened a window for one request, or that window ended). |
 
 - Opened from the Hosts, Close returns to the Hosts; any other entry returns as the flow
   records it (above).

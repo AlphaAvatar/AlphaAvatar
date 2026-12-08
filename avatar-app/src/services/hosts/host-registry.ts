@@ -1212,6 +1212,12 @@ export class HostRegistry {
     });
   }
 
+  /** Read the saved Hosts again from storage: after a write whose outcome was not known, what
+   * was written, if anything, is what this shows. */
+  reread(): Promise<void> {
+    return this.#run(async () => undefined);
+  }
+
   // Credentials
 
   async #secretOf(record: HostRecord): Promise<z.infer<typeof credentialSecretSchema> | null> {

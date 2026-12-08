@@ -7,7 +7,14 @@ final class FakeHost: HostTransport, @unchecked Sendable {
         let method: String
         let path: String
         let body: String?
+        /// The Host it named (`AlphaAvatar-Host`), if any.
+        var host: String? = nil
     }
+
+    /// Its `host_id`: a request naming another is refused (`other_host`), as a Host does.
+    var hostId = String(repeating: "a", count: 32)
+    /// Requests it refused for naming another Host.
+    private(set) var misaddressed: [Sent] = []
 
     private let lock = NSLock()
     private(set) var sent: [Sent] = []
@@ -23,8 +30,13 @@ final class FakeHost: HostTransport, @unchecked Sendable {
     /// Answers by method and path, before any other: status and body, or nil for no answer.
     var answers: [String: (Int, JSONObject)?] = [:]
 
-    func send(_ method: String, _ path: String, body: Data?) async throws -> HTTPResponse {
-        lock.withLock { sent.append(Sent(method: method, path: path, body: body.flatMap { String(data: $0, encoding: .utf8) })) }
+    func send(_ method: String, _ path: String, body: Data?, host: String?) async throws -> HTTPResponse {
+        let made = Sent(method: method, path: path, body: body.flatMap { String(data: $0, encoding: .utf8) }, host: host)
+        if let host, host != hostId {
+            lock.withLock { misaddressed.append(made) }
+            return try answer(421, ["error": ["code": "other_host", "message": "Another Host"]])
+        }
+        lock.withLock { sent.append(made) }
         if let planned = answers["\(method) \(path)"] {
             guard let planned else { throw TransportError.unreachable("broken") }
             return try answer(planned.0, planned.1)
@@ -67,6 +79,9 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
 
 let shown = ShownRequest(comparisonCode: "714206", credentialSha256: String(repeating: "a", count: 64), scopes: ["manage", "pair"])
 let requestId = "Zm9yLXRoZS10ZXN0LTAwMQ"
+/// The Host a FakeHost is by default, and another.
+let hostA = String(repeating: "a", count: 32)
+let hostB = String(repeating: "b", count: 32)
 
 func temporaryFile(_ name: String) -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("hostcore-\(UUID().uuidString)").appendingPathComponent(name)

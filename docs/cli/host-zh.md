@@ -139,6 +139,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 - **先问版本。** `GET /hello` 不需要任何凭据，也不携带秘密，返回 `{product, version, protocol, build}`：客户端拿来与自己比较的发布版本和协议修订，以及只用于诊断的 Linux 包构建。
 - **每个 `/api/` 请求**都携带 `AlphaAvatar-Version` 和 `AlphaAvatar-Protocol`，两项都与 Host 相同才会处理：缺少时以 400（`version_required`）拒绝；不同时以 426（`version_mismatch`，`details` 给出双方的版本和协议修订）拒绝，任何处理都不会执行。本地 socket 上 CLI 的请求同样检查。发布版本不同时无论哪一方较旧都会拒绝：没有兼容层，也没有 `/v1/` 路径。
+- **请求可以写明目标 Host：** 请求头 `AlphaAvatar-Host` 带上 `host_id`。另一台 Host 在执行任何处理之前以 421（`other_host`）拒绝，这样调用方即使连到的是此刻应答某个 socket 的另一台 Host（例如这台电脑的 Host 被换掉之后的桌面应用），也不会改动或读取它并不想要的 Host。不写明目标的请求照旧处理。
 - **每个修改都是 JSON：** `POST`、`PUT`、`PATCH` 和 `DELETE` 都带 `Content-Type: application/json` 和一个对象，没有字段的修改发送 `{}`；其他请求在读取之前就被拒绝（415，`invalid_media_type`），在所有通道上都是如此。
 - 通过网络访问时，已配对的设备发送 `Authorization: Bearer <credential>`，即配对时它自己生成的凭据，并在同一连接上先完成[挑战](#host-的身份)。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、422 或 426，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
 

@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§71 是它的三轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§72 是它的四轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -1811,5 +1811,137 @@
 - **本轮改动的 CI：** 需要你推送后在对应提交上运行。
 
 ### 71.8 下一步
+
+停在阶段 1.2，等待 review、提交，以及对应提交的 CI；不进入阶段 2。
+
+## 72. 阶段 1.2 第四轮 review 修复（2026-12-08）
+
+### 72.0 起点
+
+- **review 对象：** `5b476a87`。核对时本地与远端 `dev/v0.7.0` 一致，工作区干净。
+- **该提交的 CI：** Quality、Linux package、Docs site、macOS package 全部成功。macOS 运行 `47903881605` 完成了编译、打包、安装后的真实 Host 测试，以及打开、退出、再次打开的检查。
+- **仍未完成：** 产物仍是 ad hoc 开发构建，Developer ID 签名、公证和真实 Mac 人工验收都没有完成。
+- **本轮内容：** 三项 P2 和 README 收尾。Figma 中 Close 连线由设计 agent 修复，我没有改设计文件。
+
+### 72.1 共同根因与契约
+
+原生端每次调用都连到此刻应答本机 socket 的 Host，而写操作和查询都没有写明目标 Host。写入前读一次身份再写入，中间仍有空隙；所以改为由 Host 自己核对。
+
+- **请求头：** 新增 `AlphaAvatar-Host`（`host_id`）。`/api/` 下的请求写明了另一台 Host 时，以 421 `other_host` 拒绝，在鉴权和任何处理之前（`api/middleware.py` 的 `addressed`）。没有这个头的请求照旧处理。
+- **契约：** `SEMANTIC_REVISION` 为 3，契约重新导出（协议 `a95d76560a7255a7`），`generated.ts` 已同步，契约应答已按真实 Host 重新录制。
+- **原生端：**
+  - `HostTransport.send` 新增 `host` 参数；`UnixSocketTransport` 写入请求头之前先用 `\A[a-z2-7]{32}\z` 校验，不合格时连接之前就报 `malformed`。
+  - `HostAPI.addressed(to:)` 返回只发往该 Host 的副本。
+  - 桥接上 `approve`、`reject`、`openLocal`、`closeLocal`、`localOperation` 必须带 `hostId`；`decision`、`settled` 可带 `null`，供没有 Host ID 的旧决定使用。
+  - 另一台 Host 应答时：读操作返回 `{"other_host": true}`，写操作返回 `refused other_host`。
+
+### 72.2 第 1 项：请求审批窗口绑定原 Host
+
+- **原生端：**
+  - `HeldDecision` 新增 `hostId`，可选：这次改动之前写下的文件，解码后为 nil。
+  - `DecisionFlow.approve/reject(…, host:)` 的每次调用都发往该 Host。
+  - `DecisionKeeper.begin` 记下 Host，写入文件，窗口重开、应用重启后都还在。
+  - `settle(requestId, hostId:)`：决定记着 Host 时，只有同一 Host 才能结束它。
+- **App（`services/pairing/host-window.ts`）：**
+  - 页面读出请求时，同时读取它所在 Host（`bridge.host()`）；保留的决定使用它记下的 Host。
+  - 决定、核对、`settled` 都发往该 Host。
+  - 另一台 Host 应答时：`unknown` 带 `elsewhere`，不 settle。
+  - 没有 Host ID 的旧决定：空回答记为 `unbound`，不结束也不删除；只有请求本身的记录或持有其凭据的设备才能结束它。
+  - 原 Host 确实丢失记录（它自己回答没有请求、也没有设备）：照常显示 untold，并结束该 Host 的决定。
+- **回归：**
+  - 单元测试 5 项：A 未知 → B 应答 → 保留，回到 A 后核对并结束；窗口重开、应用重启时仍用 A；同一 Host 丢失记录；旧决定；发往 B 的审批不做任何决定。
+  - 页面测试 2 项。
+  - Swift 测试 3 项：保留的决定经过重启仍记着 A，B 的 settle 被忽略；旧文件解码为没有 Host；发往 A 的审批或拒绝落到 B 时，什么也没决定。
+  - 变异 4 项，都被发现：把 B 的回答当成 A 的；settle 不写 Host；去掉旧决定的分支；核对时改用当前 Host。
+
+### 72.3 第 2 项：恢复页写操作在写入前绑定目标
+
+- **修复（`services/pairing/host-recovery.ts`）：**
+  - 操作者验证后读取页面所示 Host（`#target`）。
+  - 每次操作在发送前绑定：开放发往页面所示 Host，关闭发往所关窗口的 Host。
+  - 不再以"第一份回答"来建立归属。
+  - 关闭被另一台 Host 拒绝时，回到原窗口的操作（`another_host`）。
+  - 查询发往原 Host：B 的"没有这个操作"在 Host 端就成了 `other_host`，不会变成 null，操作保留，原 Host 回来后继续核对。
+  - 只有原 Host 自己说没有记录，才显示 untold。
+  - 读不到 Host 时什么都不发送（`host_unavailable`）。
+- **回归：**
+  - 单元测试 3 项。
+  - 真实双 Host 集成测试（`recovery.integration.test.ts`）：A、B 都已关闭初始授权，B 重新开放了一个窗口；页面显示 A 的窗口时 B 接管 socket → Close：B 拒绝，两个窗口都还开着，页面显示 another_host；B 仍在时再核对，仍是 another_host；A 回来后核对，回到 A 的开放窗口；再关闭，只有 A 被关闭。
+  - Host 路由测试：写明另一台 Host 的开放和查询都返回 421，什么也不做。
+  - Swift 真实 Host 测试与 Swift 单元测试：发往另一台 Host 的关闭被拒绝，窗口仍开着；查询返回 other_host，不是 null。
+- **变异：**
+  - 关闭发往此刻应答的 Host：单元测试 3 项失败。
+  - 去掉关闭被拒绝时回到原操作的分支：1 项失败。
+  - 去掉查询的 `other_host` 分支：2 项失败。
+  - 关闭不写明 Host：真实双 Host 集成测试失败。
+
+### 72.4 第 3 项：O81 重复确认与写入结果未知
+
+- **修复（`services/hosts/local-host.ts`）：**
+  - 新增 `replacing` 步骤：确认进行中，页面只显示"Updating…"，不显示按钮。
+  - 同一候选再次确认时，复用进行中的那一次，等它结束。
+  - 结果区分三种：
+    - 成功：saved；
+    - 明确未写入（`unchanged`）：说明原记录保留；
+    - 被取代（`superseded`）：重新查找，显示当前实际情况。
+  - 写入结果未知（`unknown`、`partial`）：进入 `replace_unknown`，保留候选和被替换的身份，不说原记录保留，也不再次替换。页面显示"Couldn't confirm the update"，"Check again" 调用新增的 `checkReplacement()`：用注册表新增的 `reread()` 读回存储；保存的是候选，就显示 saved；仍是原记录，就回到审查（由用户重新选择）；读回失败，仍是未知。
+- **回归：**
+  - 单元测试 3 项：
+    - 连点两次：挂起第一次写入，第二次一直等到它释放；只调用一次 `replaceLocal`，结果是 saved。
+    - B 已写入但写入应答和读回都失败：显示未知；`checkReplacement` 后为 saved；没有再次替换。
+    - 没有写入且读回失败：未知；再次读回失败仍是未知；之后 A 仍在，回到审查。
+  - 页面测试 1 项：真实运行时中写入结果未知，页面不出现"kept"，也不再提供 Use this Host；Check again 后保存的是 B。
+  - 变异：去掉复用进行中的确认、把未知当作原记录保留，都被发现。
+- **保留的边界：**
+  - 审查 B 时不接受 C；
+  - 写入前发生变化则不替换；
+  - 已写入的结果如实保留；
+  - 远程 Host 的连接和用户的选择不受影响。
+
+  这些都有上一轮的测试覆盖，本轮全部通过。
+
+### 72.5 第 4 项：README 与文档
+
+- **中英 README：**
+  - Web 段落和入口表改为持久化的初始授权状态：初始授权关闭后，即使吊销最后一个持有 `pair` 的设备，也不会重新开放。
+  - 开发说明：新增"每个请求写明它要去的 Host"和"保留的决定记着它的 Host"；本机 Host 段落补充 O81 的规则：重复确认复用、未知结果读回。
+  - 面向用户的文案用简单说法，技术规则放在开发说明。
+- **`docs/cli/host(-zh).md`：** 新增 `AlphaAvatar-Host` 和 421 `other_host` 的说明。
+
+### 72.6 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`git diff --check` | 通过 |
+| Host 管理测试 | 319 项通过（新增 1 项：写明另一台 Host 的请求被拒绝） |
+| Python 全量（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`） | 1619 项通过 |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过 |
+| App 测试 | 39 个文件，748 项通过 |
+| App 集成（真实 Host，契约应答重新录制） | 48 项通过（新增双 Host 关闭 1 项） |
+| 浏览器回归 | 23/23、14/14 |
+| Swift（Linux，含真实 Host） | 53 项通过（新增 `AddressedHostTests` 6 项） |
+| macOS 应用层替身类型检查 | 0 错误、0 警告 |
+| 文档检查、文档站构建 | 0 问题；74 项通过 |
+
+### 72.7 Figma 对照（只读）
+
+四种尺寸齐全（Large 24、Laptop 25、Tablet 24、Mobile 25），本轮没有新画板。
+
+- **已对齐：** O72、O73、O80、O81 与代码一致。
+- **设计待补：** 新状态都还没有画板：
+  - 恢复页和请求页的"A different Host answered"；
+  - 保留决定时另一台 Host 在应答；
+  - O81 的"Updating…"和"Couldn't confirm the update"。
+- **设计 agent 在修：** Close 连线。代码保持现有退出语义。
+- **后续阶段：** O71 只读新请求视图、P19、P20、Review devices、扫码、下载安装、更新。
+
+### 72.8 未验收与剩余条件
+
+- **本轮改动的 CI：** 要等你推送后在对应提交上运行。本轮改了 HostCore、桥接和契约，需要 macOS CI 再完整跑一次。
+- **签名与公证：** Developer ID 签名、公证都没有执行。
+- **人工验收与平台验证：** 真实 Mac、系统认证、钥匙串、Gatekeeper、TestFlight、版本间升级都没有执行。
+- **遗留警告：** `PinningTransport.swift:106`（§71.1）仍未处理。
+
+### 72.9 下一步
 
 停在阶段 1.2，等待 review、提交，以及对应提交的 CI；不进入阶段 2。

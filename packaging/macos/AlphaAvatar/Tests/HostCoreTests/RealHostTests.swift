@@ -55,6 +55,8 @@ final class RealHostTests: XCTestCase {
         let keeper = DecisionKeeper(file: home.appendingPathComponent("decision.json"))
         let auth = FakeAuthenticator(.canceled)
         let flow = DecisionFlow(api: { api }, keeper: keeper, authenticator: auth, phase: { _, _ in })
+        let status = try await api.status()
+        let mine = try XCTUnwrap(status["host_id"] as? String)
 
         // A request; the system's prompt cancelled, then failed: nothing decided.
         let sha = String(repeating: "c", count: 64)
@@ -62,10 +64,10 @@ final class RealHostTests: XCTestCase {
         let read = try await api.request("Zm9yLXRoZS10ZXN0LTAwMQ")
         let facts = try XCTUnwrap(read?.facts)
         let shown = ShownRequest(comparisonCode: facts.comparisonCode, credentialSha256: sha, scopes: ["manage", "pair"])
-        let canceled = await flow.approve(facts.id, shown: shown)
+        let canceled = await flow.approve(facts.id, shown: shown, host: mine)
         XCTAssertEqual(canceled, .canceled)
         auth.result = .failed
-        let failed = await flow.approve(facts.id, shown: shown)
+        let failed = await flow.approve(facts.id, shown: shown, host: mine)
         XCTAssertEqual(failed, .notVerified)
         let still = try await api.request(facts.id)
         XCTAssertEqual(still?.facts.state, "pending")
@@ -73,34 +75,42 @@ final class RealHostTests: XCTestCase {
         // Not what was shown: refused, by this side before anything is sent.
         auth.result = .verified
         let other = ShownRequest(comparisonCode: facts.comparisonCode == "000000" ? "000001" : "000000", credentialSha256: sha, scopes: ["manage", "pair"])
-        let mismatch = await flow.approve(facts.id, shown: other)
+        let mismatch = await flow.approve(facts.id, shown: other, host: mine)
         XCTAssertEqual(mismatch, .refused("pairing_mismatch"))
 
         // Rejected; then another request, approved as shown.
-        let rejected = await flow.reject(facts.id)
+        let rejected = await flow.reject(facts.id, host: mine)
         XCTAssertEqual(rejected, .rejected)
         let sha2 = String(repeating: "d", count: 64)
         XCTAssertEqual(try ask(local, "Zm9yLXRoZS10ZXN0LTAwMg", sha2, client), 200)
         let secondRead = try await api.request("Zm9yLXRoZS10ZXN0LTAwMg")
         let second = try XCTUnwrap(secondRead?.facts)
-        let approved = await flow.approve(second.id, shown: ShownRequest(comparisonCode: second.comparisonCode, credentialSha256: sha2, scopes: ["manage", "pair"]))
+        let approved = await flow.approve(second.id, shown: ShownRequest(comparisonCode: second.comparisonCode, credentialSha256: sha2, scopes: ["manage", "pair"]), host: mine)
         guard case let .approved(deviceId) = approved else { return XCTFail("\(approved)") }
 
         // Devices & access: verified, open the window for one request, close it again.
         let recovery = Recovery(api: { api }, session: OwnerSession(), authenticator: auth)
-        let locked = await recovery.change(open: true, operation: "bG9ja2VkLW9wZXJhdGlvbi")
+        let locked = await recovery.change(open: true, operation: "bG9ja2VkLW9wZXJhdGlvbi", host: mine)
         XCTAssertEqual(locked["outcome"] as? String, "not_verified")
         let verified = await recovery.verify()
         XCTAssertEqual(verified, "verified")
-        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ")
+        let opened = await recovery.change(open: true, operation: "b3Blbi1vcGVyYXRpb24tMQ", host: mine)
         XCTAssertEqual((opened["window"] as? JSONObject)?["reopened"] as? Bool, true)
-        let closed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ")
+        // Meant for another Host: refused by this one before anything is done; its window stays open,
+        // and a read meant for another Host is said so, never this Host's "not found".
+        let misaddressed = await recovery.change(open: false, operation: "b3RoZXItaG9zdC1jbG9zZS0", host: hostB)
+        XCTAssertEqual(misaddressed["code"] as? String, "other_host")
+        let elsewhere = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ", host: hostB) as? JSONObject
+        XCTAssertEqual(elsewhere?["other_host"] as? Bool, true)
+        let stillOpen = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ", host: mine) as? JSONObject
+        XCTAssertTrue((stillOpen?["window"] as? JSONObject)?["ended"] is NSNull)
+        let closed = await recovery.change(open: false, operation: "Y2xvc2Utb3BlcmF0aW9uLQ", host: mine)
         XCTAssertTrue(closed["window"] is NSNull)
         // Each found again by its operation: the open done, its window closed since; the close done.
-        let openedOperation = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ") as? JSONObject
+        let openedOperation = try await recovery.operation("b3Blbi1vcGVyYXRpb24tMQ", host: mine) as? JSONObject
         XCTAssertEqual(openedOperation?["state"] as? String, "done")
         XCTAssertEqual((openedOperation?["window"] as? JSONObject)?["ended"] as? String, "closed")
-        let closedOperation = try await recovery.operation("Y2xvc2Utb3BlcmF0aW9uLQ") as? JSONObject
+        let closedOperation = try await recovery.operation("Y2xvc2Utb3BlcmF0aW9uLQ", host: mine) as? JSONObject
         XCTAssertEqual(closedOperation?["kind"] as? String, "close")
         // Each answer names the Host that gave it: the pages never combine two Hosts' answers.
         let hostId = try await api.status()["host_id"] as? String
@@ -116,7 +126,7 @@ final class RealHostTests: XCTestCase {
         let restartedTransport = await supervisor.transport()
         let restarted = HostAPI(transport: try XCTUnwrap(restartedTransport))
         // Restarted, it keeps no operation: said to be unknown, never that nothing was done.
-        let forgotten = try await Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth).operation("b3Blbi1vcGVyYXRpb24tMQ")
+        let forgotten = try await Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth).operation("b3Blbi1vcGVyYXRpb24tMQ", host: mine)
         XCTAssertTrue(forgotten is NSNull)
         let decision = try await restarted.decision(second.id, credentialSha256: sha2)
         XCTAssertTrue(decision["request"] is NSNull)
