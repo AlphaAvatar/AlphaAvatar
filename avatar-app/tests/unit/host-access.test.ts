@@ -287,10 +287,10 @@ describe("the owner's protected review (reviews of 69161a32 and 4e7903e3)", () =
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     await access.invite();
     const operation = (access.snapshot().invite as { operation: string }).operation;
-    given.recover.mockResolvedValueOnce("lapsed");
     session({ state: "lapsed", endsAt: null });
     await access.checkInvite();
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed" });
+    expect(given.recover).not.toHaveBeenCalled(); // Nothing asked while locked
     expect(await given.held.list()).toHaveLength(1); // The original kept
 
     await access.verify();
@@ -662,6 +662,181 @@ describe("revoking a device", () => {
     first.leave();
     const again = await ready(given);
     expect(again.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: false, attempt: null });
+  });
+});
+
+/** A Host's codes as the Host keeps them: one made only while the code it replaces is current
+ * (a code is never current again), an operation's result kept and answered as made. */
+function hostCodes() {
+  let current: string | null = null;
+  let made = 0;
+  const operations = new Map<string, IssuedCode>();
+  return {
+    get current() {
+      return current;
+    },
+    make(operation: string, replaces: string | null): Change<IssuedCode> {
+      const known = operations.get(operation);
+      if (known !== undefined) return { outcome: "done", value: known };
+      if (replaces !== current) return { outcome: "refused", code: "pairing_code_changed" };
+      made += 1;
+      current = String(made).padStart(16, "0");
+      const value = issued(current);
+      operations.set(operation, value);
+      return { outcome: "done", value };
+    },
+    recover(operation: string): CodeOperation | null {
+      const value = operations.get(operation);
+      return value === undefined ? null : { host_id: HOST, operation, state: "done", issued: value };
+    },
+    view: () => view([], current === null ? null : code(current)),
+  };
+}
+
+const OP_A = "aW52aXRhdGlvbi1hLTAwMDE";
+const OP_B = "aW52aXRhdGlvbi1iLTAwMDE";
+
+describe("an invitation's late success lets go only what it proves (review of 82d4343a, item 1)", () => {
+  it("two runtimes on one storage: A made, its answer late in one; the other recovers A, makes B, B's answer lost; A's answer then (its page left) keeps B, found again after a restart", async () => {
+    const records = new MemoryRecords();
+    const shared = runtimeLock(`shared-${(locks += 1)}`); // Both runtimes' writers hold one lock
+    const runtime = () => new HeldChanges({ records, lock: shared }).scope("entry-1");
+    const host = hostCodes();
+    const late = later<void>();
+    const reads = { pairing: jest.fn(async () => host.view()), recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)) };
+
+    // Runtime one: A, made by the Host at once, its answer late.
+    const one = port({ ...reads, invite: jest.fn(async (_hostId: string, operation: string, replaces: string | null) => { const made = host.make(operation, replaces); await late.promise; return made; }) }, runtime());
+    const first = new HostAccess(one, { clock: still, newOperation: () => OP_A });
+    await first.load();
+    const sendingA = first.invite();
+    await settle();
+
+    // Runtime two: finds A held (not its own to wait on), recovers it, then makes B, whose answer is lost.
+    const two = port({ ...reads, invite: jest.fn(async (_hostId: string, operation: string, replaces: string | null) => (host.make(operation, replaces), { outcome: "unknown" as const })) }, runtime());
+    const second = new HostAccess(two, { clock: still, newOperation: () => OP_B });
+    await second.load();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A });
+    await second.checkInvite();
+    expect(second.snapshot().invite).toMatchObject({ step: "shown" }); // A, recovered
+    await second.invite();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+
+    first.leave(); // A's page left; its answer arrives after
+    late.resolve();
+    await sendingA;
+    await settle();
+    expect((await two.held.list()).map((change) => (change as { operation: string }).operation)).toEqual([OP_B]);
+
+    // Closed and opened again, or the App restarted: B is still checked, and recovered.
+    const third = new HostAccess(port(reads, runtime()), { clock: still, newOperation });
+    await third.load();
+    expect(third.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+    await third.checkInvite();
+    expect(third.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(await one.held.list()).toEqual([]);
+  });
+
+  it("an ordinary replacement still lets go the earlier one it proves dead: A not arrived, B made replacing the same code", async () => {
+    const host = hostCodes();
+    const ops = [OP_A, OP_B];
+    const given = port({ pairing: jest.fn(async () => host.view()), recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)), invite: jest.fn(async (_hostId: string, operation: string, replaces: string | null) => (operation === OP_A ? { outcome: "unknown" as const } : host.make(operation, replaces))) });
+    const access = new HostAccess(given, { clock: still, newOperation: () => ops.shift()! });
+    await access.load();
+    await access.invite(); // A: not arrived
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", missing: true });
+    await access.inviteAnother(); // B, replacing the code A would have
+    expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    expect(await given.held.list()).toEqual([]); // A can never be made: let go
+    expect(host.make(OP_A, null)).toEqual({ outcome: "refused", code: "pairing_code_changed" }); // As the Host says
+  });
+});
+
+describe("an invitation made between the two readings is recovered (review of 82d4343a, item 2)", () => {
+  /** A port whose A arrives right after the check's first question to the Host. */
+  function racing() {
+    const host = hostCodes();
+    const arriving = { armed: false };
+    const arrive = () => {
+      if (!arriving.armed) return;
+      arriving.armed = false;
+      host.make(OP_A, null);
+    };
+    const given = port({
+      pairing: jest.fn(async () => {
+        const read = host.view();
+        arrive();
+        return read;
+      }),
+      recover: jest.fn(async (_hostId: string, operation: string) => {
+        const found = host.recover(operation);
+        arrive();
+        return found;
+      }),
+      invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "unknown" })), // A: on its way
+    });
+    return { host, arriving, given };
+  }
+
+  it("A arriving between the two: recovered as made, never taken for lost; nothing made by checking", async () => {
+    const { host, arriving, given } = racing();
+    const access = new HostAccess(given, { clock: still, newOperation: () => OP_A });
+    await access.load();
+    await access.invite();
+    arriving.armed = true;
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    expect(await given.held.list()).toEqual([]);
+  });
+
+  it("no record, the code it replaces still current when read: kept; read failing, another Host, the verification ended, still being made: kept", async () => {
+    const { given } = racing();
+    const access = new HostAccess(given, { clock: still, newOperation: () => OP_A });
+    await access.load();
+    await access.invite();
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", missing: true });
+
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", unread: true });
+    given.recover.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", unread: true });
+    given.recover.mockResolvedValueOnce("other_host");
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", elsewhere: true });
+    given.recover.mockResolvedValueOnce({ host_id: HOST, operation: OP_A, state: "pending", issued: null });
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", pending: true });
+    expect(await given.held.list()).toHaveLength(1); // Kept through every one
+  });
+
+  it("the owner's verification ending between the reading and the asking: locked, A kept, asked again once verified", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
+    const { given, session } = owner(devices);
+    session({ state: "verified", endsAt: Date.now() + 300_000 });
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    const access = await ready(given);
+    await access.invite();
+    given.recover.mockResolvedValueOnce("lapsed");
+    await access.checkInvite();
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed" });
+    expect(await given.held.list()).toHaveLength(1);
+  });
+
+  it("truly gone: no record after another code was read, the Host can never make it: said so, let go", async () => {
+    const { host, given } = racing();
+    const access = new HostAccess(given, { clock: still, newOperation: () => OP_A });
+    await access.load();
+    await access.invite();
+    host.make("b3RoZXItY29kZS1vcGVyYQ", null); // Another code made first
+    await access.checkInvite();
+    expect(access.snapshot().invite).toEqual({ step: "untold" });
+    expect(await given.held.list()).toEqual([]);
+    expect(host.make(OP_A, null)).toEqual({ outcome: "refused", code: "pairing_code_changed" });
   });
 });
 

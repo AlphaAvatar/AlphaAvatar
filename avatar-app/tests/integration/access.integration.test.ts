@@ -21,6 +21,7 @@ import { ConnectionSupervisor, type BorrowedSupervisor } from "../../src/service
 import { HostClient } from "../../src/services/hosts/host-client";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { PairingService, type PairingStep, type PairingTarget } from "../../src/services/pairing/pairing";
+import { settle } from "../support/clock";
 import { webTestCrypto } from "../support/fake-hosts";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -89,6 +90,27 @@ function delaying(client: HostClient): { readonly client: HostClient; arrive(): 
     },
   });
   return { client: delayed, arrive: () => held!().then((made) => made, (error: unknown) => error) };
+}
+
+/** `client`, its next invitation made by the Host at once but its answer held back until
+ * `answer` is called. */
+function answeringLate(client: HostClient): { readonly client: HostClient; answer(): void } {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((done) => (release = done));
+  let used = false;
+  const late = new Proxy(client, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver) as unknown;
+      if (name !== "newCode" || typeof value !== "function" || used) return value;
+      return async (...given: unknown[]) => {
+        used = true;
+        const made = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        await gate;
+        return made;
+      };
+    },
+  });
+  return { client: late, answer: () => release() };
 }
 
 /** `client`, its answers to `lost` methods dropped once each after the Host did the work: the
@@ -364,6 +386,57 @@ describe("an invitation arriving late (review of df350c15, item 1)", () => {
     expect(page.snapshot().invite).toMatchObject({ step: "unreachable" }); // A, as made (this Host on loopback)
     expect((await admin.client.pairing()).code?.generation).toBe(madeA.generation);
     await expect(admin.client.codeOperation(opB)).resolves.toMatchObject({ state: "failed" });
+  }, 120_000);
+});
+
+describe("two runtimes on one storage (review of 82d4343a)", () => {
+  let host: RunningHost;
+  let admin: { readonly client: HostClient; readonly id: string };
+
+  beforeAll(async () => {
+    host = await startHost();
+    admin = await deviceOf(host, ["manage", "pair"]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  it("A made, its answer late in one runtime; the other recovers A and makes B, B's answer lost; A's answer then keeps B, which a restart recovers", async () => {
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`two-runtimes-${randomBytes(4).toString("hex")}`);
+    const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+
+    const a = answeringLate(admin.client);
+    const first = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), a.client), { clock: still, newOperation: () => opA });
+    await first.load();
+    const sendingA = first.invite();
+    for (let waited = 0; waited < 5_000 && (await admin.client.codeOperation(opA).catch(() => null))?.state !== "done"; waited += 50) await delay(50);
+
+    const second = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), losing(admin.client, ["newCode"])), { clock: still, newOperation: () => opB });
+    await second.load();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    await second.checkInvite(); // A, recovered as the Host made it
+    expect(second.snapshot().invite.step).toBe("unreachable"); // Made (this test Host is on loopback only)
+    await second.invite(); // B, replacing A; its answer lost
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: opB });
+
+    first.leave();
+    a.answer(); // A's answer, late, its page left
+    await sendingA;
+    await settle();
+    const kept = await runtime().list();
+    expect(kept.map((change) => (change as { operation: string }).operation)).toEqual([opB]);
+
+    const restarted = new HostAccess(portOf(admin, ["manage", "pair"], runtime()), { clock: still });
+    await restarted.load();
+    expect(restarted.snapshot().invite).toMatchObject({ step: "unknown", operation: opB });
+    await restarted.checkInvite();
+    const b = (await admin.client.codeOperation(opB)).issued!;
+    expect(restarted.snapshot().invite.step).toBe("unreachable"); // B, as the Host made it
+    expect((await admin.client.pairing()).code?.generation).toBe(b.generation);
+    expect(await runtime().list()).toEqual([]);
   }, 120_000);
 });
 

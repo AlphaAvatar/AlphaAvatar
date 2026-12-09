@@ -371,10 +371,14 @@ meanwhile no other request is decided (they can be seen). An invitation is sent 
 page names, replacing the invitation the page read: the Host makes it only while that is still its
 current one, so a creation arriving late never ends a newer invitation or its waiting requests. One
 whose answer was lost is recovered by asking the Host about that operation, never by making it
-again. No record of it proves nothing by itself (it may not have arrived yet): it stays held while
-the invitation it replaces is still current, and once another was made since, the Host can never
-make it. Another invitation is made only when the person asks for it and confirms; it ends the
-current one and its waiting requests (devices already allowed keep their access). A revocation whose answer was lost is
+again; the current invitation is read first and the operation asked about after, so one made in
+between is found. No record of it proves nothing by itself (it may not have arrived yet): it stays
+held while the invitation it replaces was still current when read, and once another was read in its
+place, the Host can never make it. Another invitation is made only when the person asks for it and
+confirms; it ends the current one and its waiting requests (devices already allowed keep their
+access). An invitation known made lets go only the held ones that replaced the same invitation (the
+Host made it in their place); any other, such as one made after it, is kept and asked about by
+itself, whatever runtime or page sent it. A revocation whose answer was lost is
 settled by the device gone from the list; still listed proves nothing (it may still be applied),
 and revoking again, only when asked, is the same revocation. A recovery that could not be made
 (another Host answered, the verification ended, no Host answered), or a revocation sent again and
