@@ -386,6 +386,35 @@ describe("inviting a device", () => {
     expect(await given.held.list()).toEqual([]); // A can never be made after B: let go
   });
 
+  it("review of 52419f4c: A replacing none, no record; another asked for, confirmed and made replacing none: A kept (a restarted Host may still make it), taken up again by a reopened page", async () => {
+    const records = new MemoryRecords();
+    const shared = runtimeLock(`shared-${(locks += 1)}`);
+    const runtime = () => new HeldChanges({ records, lock: shared }).scope("entry-1");
+    const host = hostCodes();
+    const ops = [OP_A, OP_B];
+    const reads = { pairing: jest.fn(async () => host.view()), recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)) };
+    const sent = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => (operation === OP_A ? { outcome: "unknown" } : host.make(operation, replaces)));
+    const access = new HostAccess(port({ ...reads, invite: sent }, runtime()), { clock: still, newOperation: () => ops.shift()! });
+    await access.load();
+    await access.invite(); // A, replacing none: not arrived
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A, missing: true });
+    await access.inviteAnother(); // B, asked for and confirmed, replacing none as A did
+    expect(sent).toHaveBeenLastCalledWith(HOST, OP_B, null, expect.anything());
+    expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    expect((await runtime().list()).map((change) => (change as { operation: string }).operation)).toEqual([OP_A]); // A kept
+
+    host.restart();
+    expect(host.make(OP_A, null)).toMatchObject({ outcome: "done" }); // A arriving at the restarted Host: made
+    const reopened = new HostAccess(port(reads, runtime()), { clock: still, newOperation });
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A });
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(sent).toHaveBeenCalledTimes(2); // Nothing made by checking
+    expect(await runtime().list()).toEqual([]);
+  });
+
   it("no record of A, and the code changed since it was asked for: the Host can never make it now; said so, let go, nothing made", async () => {
     const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad")], code(G2))) });
     const access = await ready(given);
@@ -801,14 +830,15 @@ describe("an invitation's late success lets go only what it proves (review of 82
 });
 
 describe("an invitation made between the two readings is recovered (review of 82d4343a, item 2)", () => {
-  /** A port whose A arrives right after the check's first question to the Host. */
-  function racing() {
-    const host = hostCodes();
+  /** A port whose A arrives right after the check's first question to the Host. `first`: a
+   * code current from the start (A replacing it). */
+  function racing(first: string | null = null) {
+    const host = hostCodes(first);
     const arriving = { armed: false };
     const arrive = () => {
       if (!arriving.armed) return;
       arriving.armed = false;
-      host.make(OP_A, null);
+      host.make(OP_A, first);
     };
     const given = port({
       pairing: jest.fn(async () => {
@@ -874,16 +904,63 @@ describe("an invitation made between the two readings is recovered (review of 82
     expect(await given.held.list()).toHaveLength(1);
   });
 
-  it("truly gone: no record after another code was read, the Host can never make it: said so, let go", async () => {
-    const { host, given } = racing();
+  it("truly gone: no record after another code was read in place of the (non-null) one it replaces, the Host can never make it: said so, let go", async () => {
+    const FIRST = "00000000000000ff";
+    const { host, given } = racing(FIRST);
     const access = new HostAccess(given, { clock: still, newOperation: () => OP_A });
     await access.load();
     await access.invite();
-    host.make("b3RoZXItY29kZS1vcGVyYQ", null); // Another code made first
+    host.make("b3RoZXItY29kZS1vcGVyYQ", FIRST); // Another code made first
     await access.checkInvite();
     expect(access.snapshot().invite).toEqual({ step: "untold" });
     expect(await given.held.list()).toEqual([]);
-    expect(host.make(OP_A, null)).toEqual({ outcome: "refused", code: "pairing_code_changed" });
+    expect(host.make(OP_A, FIRST)).toEqual({ outcome: "refused", code: "pairing_code_changed" });
+  });
+
+  it("review of 52419f4c: A replacing none, on its way; B made; the Host restarts between the reading and the asking; no record of A: kept, and once A arrives (its answer lost) a reopened page recovers it, nothing made by checking", async () => {
+    const records = new MemoryRecords();
+    const shared = runtimeLock(`shared-${(locks += 1)}`);
+    const runtime = () => new HeldChanges({ records, lock: shared }).scope("entry-1");
+    const host = hostCodes();
+    let arriveA: () => void = () => undefined;
+    const sent = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => {
+      arriveA = () => void host.make(operation, replaces); // On its way: arrives later, its answer lost
+      return { outcome: "unknown" };
+    });
+    const first = new HostAccess(port({ pairing: jest.fn(async () => host.view()), invite: sent }, runtime()), { clock: still, newOperation: () => OP_A });
+    await first.load();
+    await first.invite(); // A, replacing none
+    host.make("b3RoZXItY2xpZW50cy1iMQ", null); // Another client's B
+
+    const restartBeforeAsking = { armed: false }; // Armed for the check only
+    const reads = {
+      pairing: jest.fn(async () => {
+        const read = host.view();
+        if (restartBeforeAsking.armed) {
+          restartBeforeAsking.armed = false;
+          host.restart(); // Between the reading (B) and the asking: none current again
+        }
+        return read;
+      }),
+      recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)),
+    };
+    const second = new HostAccess(port(reads, runtime()), { clock: still, newOperation });
+    await second.load();
+    restartBeforeAsking.armed = true;
+    await second.checkInvite();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A, missing: true });
+    expect(await runtime().list()).toHaveLength(1); // Kept, its way back
+    expect(host.current).toBeNull(); // Asking changed nothing
+
+    arriveA(); // A arrives: the Host, none current, makes it; its answer lost
+    expect(host.recover(OP_A)).toMatchObject({ state: "done" });
+    const reopened = new HostAccess(port({ pairing: jest.fn(async () => host.view()), recover: reads.recover }, runtime()), { clock: still, newOperation });
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A });
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(sent).toHaveBeenCalledTimes(1); // Nothing made by checking
+    expect(await runtime().list()).toEqual([]);
   });
 });
 

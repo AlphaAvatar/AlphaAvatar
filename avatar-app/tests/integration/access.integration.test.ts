@@ -481,6 +481,61 @@ describe("two runtimes on one storage (review of 82d4343a)", () => {
     expect((await admin.client.pairing()).code?.generation).toBe(b.generation); // Nothing else made
     expect(await runtime().list()).toEqual([]);
   }, 180_000);
+
+  it("a Host restart between the reading and the asking (review of 52419f4c): A replacing none, on its way; another client's B read, then the Host restarts; no record of A: kept; A arrives, its answer lost; a reopened page recovers A, nothing made by checking", async () => {
+    await host.halt();
+    await host.resume(); // A fresh start: no code current
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`restart-between-${randomBytes(4).toString("hex")}`);
+    const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
+    const opA = randomBytes(16).toString("base64url");
+
+    const a = delaying(admin.client);
+    const first = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), a.client), { clock: still, newOperation: () => opA });
+    await first.load();
+    expect(first.snapshot().code).toBeNull();
+    await first.invite(); // A replacing none: its answer lost, not arrived yet
+    expect(first.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    const b = await admin.client.newCode(randomBytes(16).toString("base64url"), null); // Another client's B
+
+    const restarting = { armed: false };
+    const restartAfterReading = new Proxy(admin.client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (name !== "pairing" || typeof value !== "function") return value;
+        return async (...given: unknown[]) => {
+          const read = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+          if (restarting.armed) {
+            restarting.armed = false;
+            await host.halt();
+            await host.resume(); // Between the reading (B) and the asking: none current again
+          }
+          return read;
+        };
+      },
+    });
+    const second = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), restartAfterReading), { clock: still });
+    await second.load();
+    expect(second.snapshot().code?.generation).toBe(b.generation);
+    restarting.armed = true;
+    await second.checkInvite();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: opA, missing: true }); // Kept
+    expect((await runtime().list()).map((change) => (change as { operation: string }).operation)).toEqual([opA]);
+    expect((await admin.client.pairing()).code).toBeNull(); // Asking made nothing
+
+    const madeA = (await a.arrive()) as IssuedCode; // A arrives: the Host, none current, makes it; its answer lost
+    expect(madeA.generation).toBeTruthy();
+    first.leave();
+    second.leave();
+
+    const reopened = new HostAccess(portOf(admin, ["manage", "pair"], runtime()), { clock: still });
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite.step).toBe("unreachable"); // A, as the Host made it (on loopback)
+    expect((await admin.client.pairing()).code?.generation).toBe(madeA.generation); // Nothing made by checking
+    expect(await runtime().list()).toEqual([]);
+  }, 180_000);
 });
 
 describe("an invitation recovered after the Host restarted (review of 4e7903e3, item 1)", () => {
@@ -494,7 +549,7 @@ describe("an invitation recovered after the Host restarted (review of 4e7903e3, 
     await host?.stop();
   });
 
-  it("A's answer lost, the Host restarted, B made since with a request waiting: recovering A makes nothing, B and its request stand", async () => {
+  it("A's answer lost, the Host restarted, B made since with a request waiting: recovering A makes nothing, B and its request stand; A, replacing none, kept (review of 52419f4c)", async () => {
     const admin = await deviceOf(host, ["manage", "pair"]);
     const page = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), losing(admin.client, ["newCode"])), { clock: still });
     await page.load();
@@ -508,7 +563,9 @@ describe("an invitation recovered after the Host restarted (review of 4e7903e3, 
     await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(waitingId, { code: b.code, generation: b.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
 
     await page.checkInvite(); // Continue checking A
-    expect(page.snapshot().invite).toEqual({ step: "untold" });
+    // No record of A, B read: A replaced none, which a restarted Host has again, so it may still
+    // be made: kept, never taken for gone.
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown", missing: true });
     const pairing = await admin.client.pairing();
     expect(pairing.code).toMatchObject({ generation: b.generation, state: "active" });
     expect(pairing.requests.find((request) => request.id === waitingId)?.state).toBe("pending");

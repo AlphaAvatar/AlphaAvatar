@@ -138,8 +138,8 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
       };
     case "unknown": {
       // P18, and what the last check could not do (no answer; another Host, or the verification
-      // ended); no record yet (`missing`): it may still arrive, while the current code is the one
-      // it replaces.
+      // ended); no record yet (`missing`): it may still arrive (the code it replaces still current,
+      // or none replaced: a restarted Host has none again).
       if (confirming && step.missing) return separate(host, access, setConfirming);
       return {
         title: step.unread
@@ -157,7 +157,7 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
           : step.elsewhere
             ? `A different Host answered instead of ${host}. This invitation is kept: check again when ${host} is back.`
             : step.missing
-              ? `${host} has no record of it now. That doesn't mean it ended or was never made: it may still arrive while ${host}'s current invitation is unchanged.`
+              ? `${host} has no record of it now. That doesn't mean it ended or was never made: it may still arrive.`
               : step.pending
                 ? `${host} is still making it. Check again in a moment.`
                 : undefined,

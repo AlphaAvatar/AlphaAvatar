@@ -15,10 +15,11 @@
  *   again; the current code is read first, then the operation asked about, so that one made in
  *   between is found. No record of it says nothing by itself (it may not have arrived): while the
  *   code it replaces was still current when read it is kept (`missing`); when it had changed
- *   already, the Host can never make it (`untold`). Another invitation is the person's own, asked
- *   for and confirmed. One made lets go only those held invitations that replaced the same code
- *   (the Host made it in their place; replacing none proves nothing, a restarted Host has none
- *   again); each other one is asked about by itself.
+ *   already, the Host can never make it (`untold`), unless it replaced none (a restarted Host
+ *   has none again: kept). Another invitation is the person's own, asked for and confirmed. One
+ *   made lets go only those held invitations that replaced the same code (the Host made it in
+ *   their place; replacing none proves nothing, a restarted Host has none again); each other one
+ *   is asked about by itself.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -58,7 +59,8 @@ export type InviteStep =
   /** P18: sent, no answer: asked about by its `operation`, replacing the code generation
    * `before`. `pending`: the Host still makes it; `unread`: the last asking found no Host;
    * `elsewhere`: another Host answered it (kept, its own Host's to say); `missing`: the Host has no
-   * record of it while the code it replaces is still current (it may still arrive: kept). */
+   * record of it, and it may still be made (the code it replaces still current, or none replaced:
+   * a restarted Host has none again): kept. */
   | {
       readonly step: "unknown";
       readonly operation: string;
@@ -656,7 +658,8 @@ export class HostAccess {
   }
 
   /** Another invitation while one is not known, asked for and confirmed by the person: it ends
-   * the current one and its waiting requests; the one not known can never be made after it. */
+   * the current one and its waiting requests; the one not known can never be made after it,
+   * unless it replaced none (a restarted Host has none again): kept, asked about by itself. */
   inviteAnother(): Promise<void> {
     return this.#alone("invite", () => this.#invite(true));
   }
@@ -705,8 +708,9 @@ export class HostAccess {
     if (found === null) {
       // No record now proves nothing by itself: it may not have arrived. The code it replaces
       // still current when read before asking: it may still be made (kept). Another one read:
-      // that code is never current again, so the Host can never make it.
-      if (seen === step.before) {
+      // that code is never current again, so the Host can never make it; but replacing none
+      // proves nothing so (a restarted Host has none again): kept.
+      if (step.before === null || seen === step.before) {
         still({ missing: true });
         return;
       }
