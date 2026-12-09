@@ -342,9 +342,13 @@ said once it was revoked or the client removed its own access, nor when it canno
 Verified, the owner can also invite a device and review the devices (`access/devices`, route
 `/host-window/access`): the Host's pending requests, its devices, and an invitation made there,
 read as the Host's own user and every call naming the Host the page shows (another Host answering
-this computer is said, nothing of it shown, until the owner asks to see it). An invitation or a
-revocation goes only while the verification lasts; lapsed, nothing is sent and the page says to
-verify again. A request is reviewed on the window's request page, the same approval as above.
+this computer is said, nothing of it shown, until the owner asks to see it). The device list is a
+protected review: the native side reads it only while the system's verification lasts, and sends
+nothing otherwise; the page shows it locked (never verified, cancelled, failed, or ended since) and
+verifies there. An invitation or a revocation goes only while the verification lasts too. A request
+is reviewed on the window's request page, the same approval as above; that page names the Host the
+request came from (its own answer's `host_id`), and the application's name for it only when both
+are the same Host. This computer's connection to its own Host needs no verification.
 
 A remote Host's Devices & access (`/settings/host/<id>/access`, in its Settings) works over this
 device's own connection to it (`services/access`: the pool's supervisor for that Host, its
@@ -357,10 +361,19 @@ An invitation is offered only when it names a route another device can use: one 
 computer's loopback only (`127.0.0.1`, `localhost`, `::1`), or none, is said to need the Host on
 the network, never shown as a link or a QR code. Its link is copied or shared only where the
 platform can (`platform/share`), and the device receiving it opens it in Add Host, which pairs,
-confirms and saves by itself. Each change is sent once; one whose answer is lost (an invitation,
-a decision, a revocation) is read back from the Host, never sent again by itself. While a
-decision's result is not known, other requests can be seen, not decided. Scanning a code in the
-App, local network permission and TestFlight come with the next segment.
+confirms and saves by itself.
+
+A change is written down before it is sent and kept apart from any page
+(`services/access/held-changes.ts`, per saved Host, or the owner's window), until what the Host
+says settles it; leaving the page, or restarting the App, keeps it, and the page shown again checks
+it. A decision whose answer was lost is read by its request (`decision`), never made again, and
+meanwhile no other request is decided (they can be seen). An invitation is sent as an operation the
+page names: asked again by it, the Host answers the invitation it made then, never a second one,
+and no other invitation is made until it is known. A revocation whose answer was lost is settled by
+the device gone from the list; still listed proves nothing (it may still be applied), and revoking
+again, only when asked, is the same revocation. What a page shows is as the Host last said, and
+said to be: after a read that failed, it stays marked as last confirmed, never as current. Scanning
+a code in the App, local network permission and TestFlight come with the next segment.
 
 ### The Web App: developers and demos
 

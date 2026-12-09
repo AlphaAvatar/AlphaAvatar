@@ -69,6 +69,10 @@ export interface HeldDecision {
  * refused the call, having done nothing, and nothing of its records is given. */
 export type OtherHost = "other_host";
 
+/** A protected read refused, nothing read: the owner was never verified (or the verification was
+ * cancelled or failed: `unverified`), or the verification ended since (`lapsed`). */
+export type Unverified = "unverified" | "lapsed";
+
 /** A change of the Host's own user's (an invitation, a revocation), verified only: done, with
  * what the Host answered; `not_verified` (the verification lapsed: nothing sent); refused (the
  * Host's code: `other_host` when another Host answers here); or not known (read again, never
@@ -158,9 +162,10 @@ export interface HostWindowBridge {
    * which says nothing of whether it was done; `other_host` when another Host answers now. */
   localOperation(operation: string, hostId: string): Promise<LocalOperation | null | OtherHost>;
   /** A new invitation on Host `hostId` (verified only); the code before it invalidated. */
-  invite(hostId: string): Promise<OwnerChange<IssuedCode>>;
-  /** Host `hostId`'s devices; `other_host` when another Host answers here now. */
-  devices(hostId: string): Promise<readonly DeviceView[] | OtherHost>;
+  invite(hostId: string, operation: string): Promise<OwnerChange<IssuedCode>>;
+  /** Host `hostId`'s devices, verified only (a protected review: nothing read otherwise);
+   * `other_host` when another Host answers here now. */
+  devices(hostId: string): Promise<readonly DeviceView[] | OtherHost | Unverified>;
   /** Revoke device `deviceId` on Host `hostId` (verified only). */
   revoke(deviceId: string, hostId: string): Promise<OwnerChange<DeviceView>>;
   /** Told when something the pages show changed on the native side (its service, a decision's
@@ -204,7 +209,8 @@ function ownerChangeSchema<T>(value: z.ZodType<T>) {
 }
 const invitedSchema = ownerChangeSchema(issuedCodeSchema);
 const revokedSchema = ownerChangeSchema(deviceAnswerSchema.transform((answer) => answer.device));
-const devicesSchema = z.union([otherHostSchema, deviceListSchema.transform((listed) => listed.devices)]);
+const unverifiedSchema = z.strictObject({ outcome: z.literal("not_verified"), lapsed: z.boolean() }).transform(({ lapsed }): Unverified => (lapsed ? "lapsed" : "unverified"));
+const devicesSchema = z.union([otherHostSchema, unverifiedSchema, deviceListSchema.transform((listed) => listed.devices)]);
 const infoSchema = z.strictObject({
   name: z.string(),
   hostId: z.string().nullable(),
@@ -300,7 +306,7 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
     openLocal: (operation, hostId) => ask("openLocal", localChangeSchema, { operation, hostId }),
     closeLocal: (operation, hostId) => ask("closeLocal", localChangeSchema, { operation, hostId }),
     localOperation: (operation, hostId) => ask("localOperation", z.union([otherHostSchema, localOperationSchema.nullable()]), { operation, hostId }),
-    invite: (hostId) => ask("invite", invitedSchema, { hostId }) as Promise<OwnerChange<IssuedCode>>,
+    invite: (hostId, operation) => ask("invite", invitedSchema, { hostId, operation }) as Promise<OwnerChange<IssuedCode>>,
     devices: (hostId) => ask("devices", devicesSchema, { hostId }),
     revoke: (deviceId, hostId) => ask("revoke", revokedSchema, { deviceId, hostId }) as Promise<OwnerChange<DeviceView>>,
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),

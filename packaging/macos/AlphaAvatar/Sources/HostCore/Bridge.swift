@@ -133,7 +133,7 @@ public final class BridgeRouter: @unchecked Sendable {
         case "localOperation":
             return try await recovery.operation(try Self.operation(args), host: try Self.host(args))
         case "invite":
-            return await recovery.invite(host: try Self.host(args))
+            return await recovery.invite(host: try Self.host(args), operation: try Self.operation(args))
         case "devices":
             return try await recovery.devices(host: try Self.host(args))
         case "revoke":

@@ -28,9 +28,12 @@ from .devices import DeviceView
 
 
 class NewCode(Body):
-    """The address the invitation names, when not the Host's own (a remote HTTPS entry)."""
+    """The address the invitation names, when not the Host's own (a remote HTTPS entry), and the
+    operation ID its caller made (22 base64url characters): asked again with it, the Host
+    answers the code it made then, never a second one."""
 
     url: str | None = Field(None, min_length=1)
+    operation: str | None = None
 
 
 class PairingCode(Answer):

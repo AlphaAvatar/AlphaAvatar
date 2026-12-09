@@ -12,8 +12,9 @@ import { networkInterfaces } from "node:os";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport, type HttpTransport } from "../../src/platform/http";
-import { runtimeLock } from "../../src/platform/storage/lock";
 import { DeviceCredential, HostError, parseInvitation, type DeviceView, type IssuedCode, type PairingView } from "../../src/protocol";
+import { runtimeLock } from "../../src/platform/storage/lock";
+import { HeldChanges, type ScopedChanges } from "../../src/services/access/held-changes";
 import { HostAccess } from "../../src/services/access/host-access";
 import { devicePort, ownerPort, type AccessPort } from "../../src/services/access/ports";
 import { ConnectionSupervisor, type BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
@@ -55,12 +56,38 @@ async function deviceOf(on: RunningHost, scopes: ("manage" | "pair")[]): Promise
   return { client, id: confirmed.id };
 }
 
+let locks = 0;
+/** Changes held apart from pages, as an App keeps them (`records`: its storage, kept across a
+ * restart when given again). */
+function heldOf(records = new MemoryRecords(), scope = "entry-1"): ScopedChanges {
+  locks += 1;
+  return new HeldChanges({ records, lock: runtimeLock(`access-it-${locks}`) }).scope(scope);
+}
+
 /** Its saved entry and supervisor, as far as Devices & access reads them: its credential's scopes
- * and device, and each call made with its credential on the Host. */
-function portOf(device: { readonly client: HostClient; readonly id: string }, scopes: ("manage" | "pair")[]): AccessPort {
+ * and device, and each call made with its credential on the Host (`client`: another, one that
+ * loses answers, say). */
+function portOf(device: { readonly client: HostClient; readonly id: string }, scopes: ("manage" | "pair")[], held: ScopedChanges = heldOf(), client: HostClient = device.client): AccessPort {
   const entry = { credential: { deviceId: device.id, scopes } } as unknown as HostEntry;
-  const supervisor = { operate: async <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>) => work(device.client, new AbortController().signal) } as unknown as BorrowedSupervisor;
-  return devicePort(entry, supervisor);
+  const supervisor = { operate: async <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>) => work(client, new AbortController().signal) } as unknown as BorrowedSupervisor;
+  return devicePort(entry, supervisor, held);
+}
+
+/** `client`, its answers to `lost` methods dropped once each after the Host did the work: the
+ * call is made, its answer never arrives. */
+function losing(client: HostClient, lost: readonly ("approve" | "newCode" | "revokeDevice")[]): HostClient {
+  const left = new Set(lost);
+  return new Proxy(client, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver) as unknown;
+      if (typeof value !== "function") return value;
+      return async (...given: unknown[]) => {
+        const answer = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        if (left.delete(name as "approve")) throw new HostError("unreachable", "The answer was lost");
+        return answer;
+      };
+    },
+  });
 }
 
 async function until(service: PairingService, what: string, holds: (step: PairingStep) => boolean, ms = 20_000): Promise<PairingStep> {
@@ -105,7 +132,7 @@ describe("Devices & access with a real Host", () => {
 
     // The invitation the Host made, as a phone on its network would open it (the test is on the
     // same computer, so its loopback route works here).
-    const made = await port.invite(access.snapshot().hostId!, new AbortController().signal);
+    const made = await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal);
     expect(made.outcome).toBe("done");
     const issued = (made as { value: IssuedCode }).value;
     const phone = new PairingService({ registry, transport: fetchTransport(), crypto: webTestCrypto, newKey, sha256: async (text) => sha256(text) });
@@ -130,9 +157,9 @@ describe("Devices & access with a real Host", () => {
       const supervisor = new ConnectionSupervisor({ registry, entryId: saved.id, transport: fetchTransport(), crypto: webTestCrypto, newKey });
       supervisor.start();
       for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) await delay(50);
-      const phonePort = devicePort(saved, supervisor);
+      const phonePort = devicePort(saved, supervisor, heldOf());
       expect(phonePort.allowed).toBe(false);
-      await expect(supervisor.operate((client) => client.newCode())).rejects.toMatchObject({ kind: "forbidden" });
+      await expect(supervisor.operate((client) => client.newCode(randomBytes(16).toString("base64url")))).rejects.toMatchObject({ kind: "forbidden" });
       await expect(supervisor.operate((client) => client.revokeDevice(admin.id))).rejects.toMatchObject({ kind: "forbidden" });
       expect(await supervisor.operate((client) => client.pairing().then(() => "read", (error: HostError) => error.kind))).toBe("forbidden");
 
@@ -154,7 +181,7 @@ describe("Devices & access with a real Host", () => {
 
   it("a decision refused by the Host is said so; the request read as the Host has it, never decided twice", async () => {
     const port = portOf(admin, ["manage", "pair"]);
-    const made = await port.invite((await port.pairing(new AbortController().signal) as PairingView).host_id, new AbortController().signal);
+    const made = await port.invite((await port.pairing(new AbortController().signal) as PairingView).host_id, randomBytes(16).toString("base64url"), new AbortController().signal);
     const issued = (made as { value: IssuedCode }).value;
     const asking = credential();
     const requestId = randomBytes(16).toString("base64url");
@@ -176,8 +203,8 @@ describe("Devices & access with a real Host", () => {
     const port = portOf(admin, ["manage", "pair"]);
     const access = new HostAccess(port, { clock: still });
     await access.load();
-    const first = (await port.invite(access.snapshot().hostId!, new AbortController().signal)) as { value: IssuedCode };
-    const second = (await port.invite(access.snapshot().hostId!, new AbortController().signal)) as { value: IssuedCode };
+    const first = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal)) as { value: IssuedCode };
+    const second = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal)) as { value: IssuedCode };
     expect(second.value.generation).not.toBe(first.value.generation);
     await access.load();
     expect(access.snapshot().code?.generation).toBe(second.value.generation);
@@ -186,6 +213,77 @@ describe("Devices & access with a real Host", () => {
     await expect(
       plain.submitPairing(randomBytes(16).toString("base64url"), { code: first.value.code, generation: first.value.generation, deviceName: "Late phone", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) }),
     ).rejects.toBeInstanceOf(HostError);
+  }, 60_000);
+});
+
+describe("answers lost after the Host did the work (review of 69161a32, items 2 and 3)", () => {
+  let host: RunningHost;
+  let admin: { readonly client: HostClient; readonly id: string };
+
+  beforeAll(async () => {
+    host = await startHost();
+    admin = await deviceOf(host, ["manage", "pair"]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  /** A request made with a fresh invitation, as a phone makes one. */
+  async function asked(name: string): Promise<string> {
+    const issued = await admin.client.newCode(randomBytes(16).toString("base64url"));
+    const id = randomBytes(16).toString("base64url");
+    await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(id, { code: issued.code, generation: issued.generation, deviceName: name, scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+    return id;
+  }
+
+  it("an approval whose answer was lost, its page closed, the App restarted: checked, never approved again; meanwhile no other decided", async () => {
+    const records = new MemoryRecords();
+    const firstId = await asked("Studio iPhone");
+    const page = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(records), losing(admin.client, ["approve"])), { clock: still });
+    await page.load();
+    await page.approve(page.snapshot().requests.find((request) => request.id === firstId)!);
+    expect(page.snapshot().decisions[firstId]).toMatchObject({ step: "unknown" });
+    page.leave(); // Close
+
+    // A newer request arrives; the App restarts (a new store over the same records).
+    const secondId = await asked("Kitchen iPad");
+    const again = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(records)), { clock: still });
+    await again.load();
+    expect(again.snapshot().decisions[firstId]).toMatchObject({ step: "unknown" });
+    expect(again.snapshot().requests.map((request) => request.id)).toContain(secondId);
+    expect(again.decidable(secondId)).toBe(false);
+    await again.approve(again.snapshot().requests.find((request) => request.id === secondId)!);
+    expect(again.snapshot().decisions[secondId]).toBeUndefined(); // Not sent
+
+    await again.check(firstId); // The Host's records: it was approved, its device holds it
+    expect(again.snapshot().decisions[firstId]).toMatchObject({ step: "approved", access: "current" });
+    expect(again.decidable(secondId)).toBe(true);
+    expect((await admin.client.pairing()).requests.find((request) => request.id === secondId)?.state).toBe("pending"); // B never decided
+  }, 60_000);
+
+  it("an invitation whose answer was lost: asked again by its operation, the Host answers the same invitation; the code unchanged meanwhile proves nothing", async () => {
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), losing(admin.client, ["newCode"])), { clock: still });
+    await access.load();
+    await access.invite();
+    const step = access.snapshot().invite;
+    expect(step).toMatchObject({ step: "unknown" });
+    const made = (await access.load(), access.snapshot().code!.generation); // The Host made it
+    await access.checkInvite();
+    const shown = access.snapshot().invite;
+    expect(shown).toMatchObject({ step: "unreachable" }); // Loopback only: made, not offered
+    await access.load();
+    expect(access.snapshot().code!.generation).toBe(made); // Asked again: no second invitation
+  }, 60_000);
+
+  it("a revocation whose answer was lost: the device gone at the next reading settles it", async () => {
+    const target = await deviceOf(host, ["manage"]);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), losing(admin.client, ["revokeDevice"])), { clock: still });
+    await access.load();
+    await access.revoke(target.id);
+    expect(access.snapshot().revocations[target.id]).toMatchObject({ step: "unknown" });
+    await access.checkRevoke(target.id);
+    expect(access.snapshot().revocations[target.id]).toEqual({ step: "revoked" });
   }, 60_000);
 });
 
@@ -225,6 +323,7 @@ describe("two Hosts, each its own devices", () => {
     let current = one;
     const json = <T,>(answer: { status: number; json: unknown }) => answer.json as T;
     const refused = (answer: { status: number; json: unknown }) => (answer.json as { error: { code: string } }).error.code;
+    let verified = true;
     const owner = ownerPort({
       ...nativeRest(),
       host: async () => ({ ...HOST_INFO, hostId: await status(current) }),
@@ -234,18 +333,19 @@ describe("two Hosts, each its own devices", () => {
       reject: async () => ({ outcome: "unknown" }),
       close: () => undefined,
       devices: async (hostId) => {
+        if (!verified) return "lapsed"; // As the native side: nothing read
         const answer = await current.local("GET", "/api/devices", undefined, hostId);
         return answer.status === 421 ? "other_host" : json<{ devices: DeviceView[] }>(answer).devices;
       },
-      invite: async (hostId) => {
-        const answer = await current.local("POST", "/api/pairing/codes", {}, hostId);
+      invite: async (hostId, operation) => {
+        const answer = await current.local("POST", "/api/pairing/codes", { operation }, hostId);
         return answer.status === 201 ? { outcome: "done", answer: json<IssuedCode>(answer) } : { outcome: "refused", code: refused(answer) };
       },
       revoke: async (deviceId, hostId) => {
         const answer = await current.local("DELETE", `/api/devices/${deviceId}`, undefined, hostId);
         return answer.status === 200 ? { outcome: "done", answer: json<{ device: DeviceView }>(answer).device } : { outcome: "refused", code: refused(answer) };
       },
-    });
+    }, heldOf(new MemoryRecords(), "owner"));
     const kept = await deviceOf(one, ["manage"]);
     const access = new HostAccess(owner, { clock: still });
     await access.load();
@@ -268,6 +368,11 @@ describe("two Hosts, each its own devices", () => {
     await access.load();
     await access.follow(); // Asked for: two shown, as itself, nothing of one's kept
     expect(access.snapshot()).toMatchObject({ load: "ready", hostId: await status(two), revocations: {} });
+
+    // The owner's verification ends: the device list is no longer read, nor shown.
+    verified = false;
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed", devices: [] });
   }, 120_000);
 });
 

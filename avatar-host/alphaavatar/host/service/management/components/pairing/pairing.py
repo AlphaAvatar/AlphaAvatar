@@ -58,7 +58,7 @@ from ...security.access import permit
 from ...security.enums import Action, PrincipalKind, Scope
 from ..devices import digest, fingerprint
 from .enums import PairingCodeState, PairingKind, PairingRequestState
-from .schemas import LocalOperation, LocalWindow, PairingCode, PairingRequest
+from .schemas import LocalWindow, PairingCode, PairingOperation, PairingRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -73,7 +73,7 @@ LOCAL_SECONDS = 600  # A window the Host's own user reopened
 CODE_FAILURES = 10
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # No 0/O, 1/I/L: read aloud, typed by hand
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # 128 bits, base64url, the device's own
-OPERATION_ID = REQUEST_ID  # A local window's open or close, as its caller made it
+OPERATION_ID = REQUEST_ID  # A local window's open or close, or a new code, as its caller made it
 OPERATIONS_KEPT = 64
 CREDENTIAL_SHA256 = re.compile(r"[0-9a-f]{64}")
 COMPARISON_CODE = re.compile(r"[0-9]{6}")
@@ -125,9 +125,9 @@ class Pairing:
         # (None: none has said, as with no application or after a restart).
         self._window_shown: bool | None = None
 
-        # Each open or close of the local window by the ID its caller made, the latest kept:
-        # what became of one whose answer was lost.
-        self._operations: dict[str, LocalOperation] = {}
+        # Each open or close of the local window, and each new code, by the ID its caller made,
+        # the latest kept: what became of one whose answer was lost.
+        self._operations: dict[str, PairingOperation] = {}
 
     @staticmethod
     def _matches(
@@ -263,20 +263,36 @@ class Pairing:
 
     """Codes and windows"""
 
-    async def new_code(self, principal: Principal) -> tuple[str, PairingCode]:
+    async def new_code(
+        self, principal: Principal, *, operation: str | None = None
+    ) -> tuple[str, PairingCode]:
         """A new one-time code, shown once as ``XXXX-XXXX``; the last is invalidated. A
-        decision under way ends first: a new code and a decision never interleave."""
+        decision under way ends first: a new code and a decision never interleave. ``operation``
+        names this code as its caller made it: asked again (its answer lost, or the first still
+        waiting for the decision lock), it answers the code that operation made, as it is now
+        (expired, replaced or used since), and never makes a second one."""
         permit(principal, Action.PAIRING_CODE)
-        async with self._deciding:
-            if self._code is not None and self._code.state == PairingCodeState.ACTIVE:
-                self._invalidate(self._code)
-            code = "".join(secrets.choice(_ALPHABET) for _ in range(8))
-            now = time.time()
-            generated = PairingCode(secrets.token_hex(8), digest(code), now, now + CODE_SECONDS)
-            self._code = generated
-            return f"{code[:4]}-{code[4:]}", generated
+        made = None if operation is None else self._operation(operation, "code")
+        try:
+            async with self._deciding:
+                if made is not None and made.state == "done" and made.issued is not None:
+                    self._expire()
+                    return made.code or "", made.issued
+                if self._code is not None and self._code.state == PairingCodeState.ACTIVE:
+                    self._invalidate(self._code)
+                code = "".join(secrets.choice(_ALPHABET) for _ in range(8))
+                now = time.time()
+                generated = PairingCode(secrets.token_hex(8), digest(code), now, now + CODE_SECONDS)
+                self._code = generated
+                shown = f"{code[:4]}-{code[4:]}"
+                if made is not None:
+                    made.code, made.issued, made.state = shown, generated, "done"
+                return shown, generated
+        finally:
+            if made is not None and made.state == "pending":
+                made.state = "failed"
 
-    def _operation(self, operation: str, kind: str) -> LocalOperation:
+    def _operation(self, operation: str, kind: str) -> PairingOperation:
         """The operation under ``operation``: the one kept, asked again; else a new one,
         ``pending`` from now. The same ID for another kind of operation is refused."""
         if not OPERATION_ID.fullmatch(operation):
@@ -288,7 +304,7 @@ class Pairing:
                     "request_conflict", "This operation ID is another operation's"
                 )
             return known
-        made = LocalOperation(operation, kind)
+        made = PairingOperation(operation, kind)
         self._operations[operation] = made
         while len(self._operations) > OPERATIONS_KEPT:
             del self._operations[next(iter(self._operations))]

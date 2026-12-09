@@ -165,14 +165,20 @@ final class RealHostTests: XCTestCase {
 
         reached("Devices & access as the owner: invite, list and revoke, verified, on the Host named")
         let owner = Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth)
-        let unverified = await owner.invite(host: mine)
+        let unverified = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(unverified["outcome"] as? String, "not_verified")
+        let protected = try await owner.devices(host: mine) as? JSONObject
+        XCTAssertEqual(protected?["outcome"] as? String, "not_verified") // A protected review
         _ = await owner.verify()
-        let invited = await owner.invite(host: mine)
+        let invited = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(invited["outcome"] as? String, "done")
         let issued = try XCTUnwrap(invited["answer"] as? JSONObject)
         XCTAssertEqual(issued["host_id"] as? String, mine)
-        XCTAssertNotNil(issued["generation"] as? String)
+        let generation = try XCTUnwrap(issued["generation"] as? String)
+        // Its answer lost: asked again by the same operation, the same invitation, not a second.
+        let askedAgain = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        XCTAssertEqual((askedAgain["answer"] as? JSONObject)?["generation"] as? String, generation)
+        XCTAssertEqual((askedAgain["answer"] as? JSONObject)?["code"] as? String, issued["code"] as? String)
         let held = try await owner.devices(host: mine) as? JSONObject
         XCTAssertTrue(((held?["devices"] as? [JSONObject]) ?? []).contains { $0["id"] as? String == deviceId })
         let misaddressedRevoke = await owner.revoke(deviceId, host: hostB)

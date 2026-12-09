@@ -207,7 +207,9 @@ class ManagementAPI:
         if url is not None:
             url = invitation.checked_url(url)
 
-        code, generated = await self._service.pairing.new_code(call.principal)
+        code, generated = await self._service.pairing.new_code(
+            call.principal, operation=call.body.operation
+        )
         made = generated.to_dict()
         return {
             "code": code,

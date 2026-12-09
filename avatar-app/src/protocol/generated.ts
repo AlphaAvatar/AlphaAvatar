@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "43bd874339bfda3e";
+export const PROTOCOL = "d1850883d72c4a2d";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -388,6 +388,7 @@ export const localStateSchema = z.strictObject({
 export type LocalState = z.infer<typeof localStateSchema>;
 
 export const newCodeSchema = z.strictObject({
+  operation: z.string().nullable().optional(),
   url: z.string().min(1).nullable().optional(),
 });
 export type NewCode = z.infer<typeof newCodeSchema>;
@@ -1233,13 +1234,18 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "request_conflict",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
       "internal"
     ],
-    "idempotency": null,
+    "idempotency": {
+      "compares_body": false,
+      "key": "operation",
+      "survives_restart": false
+    },
     "cancellation": null
   },
   "pairing.get": {

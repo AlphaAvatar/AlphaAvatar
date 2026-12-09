@@ -122,6 +122,11 @@ export class HostWindow {
 
   readonly snapshot = (): HostWindowStep => this.#step;
 
+  /** The Host the request shown is (or its decision held was made on), from the answer that
+   * showed it: the one its page names, never one read apart. Null: none read, or a decision kept
+   * from before Hosts were named. */
+  readonly target = (): string | null => this.#host;
+
   #show(step: HostWindowStep): void {
     this.#step = step;
     this.#listeners.forEach((listener) => listener());
@@ -187,6 +192,7 @@ export class HostWindow {
   async #load(): Promise<void> {
     const bridge = this.#bridge;
     if (bridge === null) return;
+    const page = this.#page;
     const show = this.#on();
     show({ step: "reading" });
     // A decision the native side holds comes first: begun on a page closed since, or before the
@@ -225,7 +231,9 @@ export class HostWindow {
       return;
     }
     const { request, hostId } = found;
-    if (show(request === null ? { step: "none" } : { step: "review", request, canceled: false, changed: false })) this.#host = hostId;
+    if (page !== this.#page) return;
+    this.#host = hostId; // Before it is shown: the page names the Host of the request it shows
+    show(request === null ? { step: "none" } : { step: "review", request, canceled: false, changed: false });
   }
 
   /** What this window shows is another Host's, as one now answering here said refusing a

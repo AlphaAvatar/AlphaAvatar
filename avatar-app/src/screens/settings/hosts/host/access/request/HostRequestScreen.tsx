@@ -59,17 +59,16 @@ function details(request: PairingRequest): FactModel[] {
   ];
 }
 
-/** The Host as this page names it: its computer's name, once the application said it. */
-function hostCard(host: HostInfo | null): FactModel {
-  if (host === null) return { caption: "Host", title: "This computer's Host", lines: ["Identity from the local Host service · Verified channel"] };
-  return {
-    caption: "Host",
-    title: host.hostId === null ? host.name : `${host.name} · ${host.hostId.slice(0, 8)}`,
-    lines: ["Identity from the local Host service · Verified channel"],
-  };
+/** The Host as this page names it: the request's own (`target`, from the answer that showed it),
+ * named as the application says only when the application names that same Host (`host`, matched
+ * by the caller); otherwise its ID, its name not confirmed, never said to be verified. */
+function hostCard(host: HostInfo | null, target: string | null): FactModel {
+  if (host !== null && target !== null) return { caption: "Host", title: `${host.name} · ${target.slice(0, 8)}`, lines: ["Identity from the local Host service · Verified channel"] };
+  if (target !== null) return { caption: "Host", title: `Host ${target.slice(0, 8)}`, tone: "waiting", lines: ["The Host this request came from · Its name isn't confirmed"] };
+  return { caption: "Host", title: "This computer's Host", tone: "waiting", lines: ["Which Host this request came from isn't known"] };
 }
 
-function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null): Page {
+function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null): Page {
   const name = host?.name ?? "this Host";
   const back: ButtonProps = { label: "Return to App", onPress: () => actions.close(), primary: true };
   switch (step.step) {
@@ -110,7 +109,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         notice: step.changed ? "This request changed since it was shown: review it again before deciding." : undefined,
         facts: [
           { caption: "Comparison code", title: code(request.comparison_code), lines: ["Host-generated · Compare both screens. Do not enter this code."], testID: "comparison-code" },
-          hostCard(host),
+          hostCard(host, target),
           request.kind === "local"
             ? { caption: "Requesting client", title: `This computer · “${request.device_name}”`, lines: ["Name supplied by client; not a verified app or OS-user identity."] }
             : { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Asked with an invitation from this Host · Name given by the device: not proof of who it is."] },
@@ -294,6 +293,7 @@ export function HostRequestScreen({
   actions,
   onOpenApp,
   host = null,
+  target = null,
   home,
 }: {
   readonly step: HostWindowStep;
@@ -301,12 +301,16 @@ export function HostRequestScreen({
   readonly onOpenApp: () => void;
   /** This computer's Host, as its application says it (null: not read). */
   readonly host?: HostInfo | null;
+  /** The Host the request shown came from, as its answer says (`HostWindow.target`). */
+  readonly target?: string | null;
   /** Back to the Host application's own page, or its devices (opened from there). */
   readonly home?: { readonly label: string; readonly onPress: () => void };
 }) {
   const [shown, setShown] = useState(false);
   const { compact } = useLayout();
-  const location = { title: compact ? "Host / Authorization" : "AlphaAvatar Host / Local authorization", subtitle: `${host?.name ?? "This computer"} · Host local window` };
+  // The application's name for the Host only when it is the request's Host (`target`).
+  const named = host !== null && target !== null && host.hostId === target ? host : null;
+  const location = { title: compact ? "Host / Authorization" : "AlphaAvatar Host / Local authorization", subtitle: `${named?.name ?? "This computer"} · Host local window` };
 
   if (step.step === "unavailable") {
     // A browser, not the Host's application: nothing here can approve, reject or authenticate.
@@ -317,7 +321,7 @@ export function HostRequestScreen({
     );
   }
 
-  const page = pageOf(step, actions, host);
+  const page = pageOf(step, actions, named, target);
   const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? "Hide details" : "Request details", onPress: () => setShown((open) => !open) }] : [];
   const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request) : [])];
   const notes = page.notes ?? [];

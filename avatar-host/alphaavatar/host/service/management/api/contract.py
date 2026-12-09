@@ -352,6 +352,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         IssuedCode,
         status=201,
         body=NewCode,
+        errors=("request_conflict",),
+        idempotency={"key": "operation", "compares_body": False, "survives_restart": False},
     ),
     Endpoint("pairing.get", "GET", "/api/pairing", Action.PAIRING_READ, PairingView),
     Endpoint(

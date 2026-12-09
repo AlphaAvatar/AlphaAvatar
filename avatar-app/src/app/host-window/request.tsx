@@ -21,22 +21,28 @@ export default function HostRequestPage() {
   const bridge = useMemo(() => hostWindowBridge(), []);
   const window = useMemo(() => new HostWindow(bridge, { focus }), [bridge, focus]);
   const step = useSyncExternalStore(window.subscribe, window.snapshot, window.snapshot);
+  // The request's own Host, set with each step shown; the application's name for it is read again
+  // whenever that changes, and used only when it names the same Host.
+  const target = window.target();
   const [host, setHost] = useState<HostInfo | null>(null);
   useEffect(() => {
     void window.load();
+    return () => window.leave();
+  }, [window]);
+  useEffect(() => {
     let shown = true;
     void bridge?.host().then((read) => shown && setHost(read), () => undefined);
     return () => {
       shown = false;
-      window.leave();
     };
-  }, [bridge, window]);
+  }, [bridge, target]);
   const home = focus === null ? { label: "Back to AlphaAvatar Host", path: paths.hostApp } : { label: "Back to devices", path: paths.hostDevices };
   return (
     <HostRequestScreen
       step={step}
       actions={window}
       host={host}
+      target={target}
       onOpenApp={() => navigate.replace(paths.welcome)}
       home={bridge === null ? undefined : { label: home.label, onPress: () => navigate.replace(home.path) }}
     />

@@ -15,17 +15,18 @@ import { useAccess, useServices } from "../../../../services/react";
 
 /** A remote Host's Devices & access, over this device's own connection to it (its supervisor in
  * the pool: choosing it to manage disconnects no other Host). Its access to this Host decides
- * what can be done, and the Host checks it again on every call. */
+ * what can be done, and the Host checks it again on every call. Changes sent from here are kept
+ * under its saved entry, whatever page comes and goes. */
 function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; readonly problem: string | null; readonly onRetry: () => void }) {
   const navigate = useNavigate();
-  const { connections } = useServices();
+  const { connections, changes } = useServices();
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
   // One service per Host and its access here: another Host, or access changed, is another page.
   const { id, credential } = entry;
   const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
-  const access = useMemo(() => new HostAccess(devicePort(entry, connections.of(id))), [connections, id, grant]);
+  const access = useMemo(() => new HostAccess(devicePort(entry, connections.of(id), changes.scope(id))), [changes, connections, id, grant]);
   const state = useAccess(access);
   const frame = ({ footer, children }: AccessFrame): ReactNode => (
     <HostShell entry={entry} page="access" problem={problem} onRetry={onRetry} footer={footer}>

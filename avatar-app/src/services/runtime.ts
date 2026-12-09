@@ -4,6 +4,7 @@ import { systemClock, type AppActivity, type ClientKind, type Clock } from "../p
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
+import { HeldChanges } from "./access/held-changes";
 import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
 import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
@@ -64,6 +65,9 @@ export interface AppServices {
   readonly localHost: BorrowedLocalHost;
   readonly client: ClientProfile;
   readonly pairing: BorrowedPairing;
+  /** Changes sent to Hosts from Devices & access whose outcome is not known yet, kept apart
+   * from any page. */
+  readonly changes: HeldChanges;
 }
 
 /** Closing ended with parts that failed to close; the others were closed all the same. */
@@ -128,6 +132,7 @@ export class AppRuntime {
       connections: this.#connections,
       localHost: this.#localHost,
       pairing: this.#pairing,
+      changes: new HeldChanges({ records, lock }),
       client: {
         kind: client,
         sessionSecrets: secrets.persistences.includes("session"),

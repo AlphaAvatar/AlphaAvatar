@@ -156,3 +156,42 @@ async def test_an_operation_is_the_host_s_own_user_s_and_unknown_after_a_restart
     with pytest.raises(ManagementError) as unknown:
         restarted.local_operation(OWNER, OPEN)
     assert unknown.value.code == "not_found"
+
+
+CODE = "Y29kZS1vcGVyYXRpb24tMQ"
+CODE_AGAIN = "Y29kZS1vcGVyYXRpb24tMg"
+
+
+async def test_a_new_code_asked_again_by_its_operation_is_the_same_code_never_a_second(pairing):
+    """Stage 2 review of 69161a32, item 3: an invitation whose answer was lost is asked again by
+    its operation, which answers the code it made; a reading of the pairing proves nothing."""
+    code, made = await pairing.new_code(OWNER, operation=CODE)
+    again, same = await pairing.new_code(OWNER, operation=CODE)
+    assert (again, same.generation) == (code, made.generation)
+    assert pairing.view(OWNER)["code"]["generation"] == made.generation  # Nothing replaced it
+
+
+async def test_a_new_code_still_waiting_for_the_decision_lock_and_asked_again_makes_one_code(
+    pairing,
+):
+    async with pairing._deciding:  # A decision under way: both wait for it
+        first = asyncio.create_task(pairing.new_code(OWNER, operation=CODE))
+        second = asyncio.create_task(pairing.new_code(OWNER, operation=CODE))
+        await asyncio.sleep(0)
+        assert pairing.view(OWNER)["code"] is None  # One reading proves nothing
+    (code, made), (again, same) = await asyncio.gather(first, second)
+    assert (again, same.generation) == (code, made.generation)
+
+
+async def test_a_code_its_operation_made_is_answered_as_it_is_now_replaced_or_used(pairing):
+    code, made = await pairing.new_code(OWNER, operation=CODE)
+    await pairing.new_code(OWNER, operation=CODE_AGAIN)  # Another invitation since
+    _, replaced = await pairing.new_code(OWNER, operation=CODE)
+    assert replaced.generation == made.generation and replaced.state.value == "invalidated"
+    assert pairing.view(OWNER)["code"]["generation"] != made.generation  # The newer one stands
+
+    _, other = await pairing.new_code(OWNER, operation="b3RoZXItY29kZS1vcGVyYQ")
+    with pytest.raises(ManagementError) as refused:
+        await pairing.open_local(OWNER, operation="b3RoZXItY29kZS1vcGVyYQ")
+    assert refused.value.code == "request_conflict"  # One ID, one kind of operation
+    assert other.state.value == "active"

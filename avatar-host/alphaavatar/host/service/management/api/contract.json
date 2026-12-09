@@ -826,6 +826,7 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "request_conflict",
         "invalid_media_type",
         "misdirected",
         "other_host",
@@ -834,7 +835,11 @@
       ],
       "headers": [],
       "id": "pairing.new_code",
-      "idempotency": null,
+      "idempotency": {
+        "compares_body": false,
+        "key": "operation",
+        "survives_restart": false
+      },
       "method": "POST",
       "path": "/api/pairing/codes",
       "path_params": [],
@@ -1657,7 +1662,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "43bd874339bfda3e",
+  "protocol": "d1850883d72c4a2d",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2999,6 +3004,17 @@
     "NewCode": {
       "additionalProperties": false,
       "properties": {
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "url": {
           "anyOf": [
             {

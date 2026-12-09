@@ -268,16 +268,47 @@ final class OwnerAccessTests: XCTestCase {
         let host = FakeHost()
         let clock = TestClock()
         let recovery = recovery(host, OwnerSession(lasts: 60, now: { clock.now }))
-        let invited = await recovery.invite(host: hostA)
+        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         let revoked = await recovery.revoke("0123456789abcdef", host: hostA)
         XCTAssertEqual(invited["outcome"] as? String, "not_verified")
         XCTAssertEqual(revoked["outcome"] as? String, "not_verified")
         XCTAssertTrue(host.sent.isEmpty)
         _ = await recovery.verify()
         clock.now = clock.now.addingTimeInterval(61)
-        let lapsed = await recovery.invite(host: hostA)
+        let lapsed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(lapsed["outcome"] as? String, "not_verified")
         XCTAssertTrue(host.sent.isEmpty)
+    }
+
+    /// Review of 69161a32, item 1: the device list is a protected review. Never verified, the
+    /// verification cancelled or failed, or lapsed: nothing is read from the Host, and the page
+    /// is told which (never verified, or lapsed since).
+    func testTheDeviceListIsReadOnlyWhileVerifiedNothingSentOtherwise() async throws {
+        let host = FakeHost()
+        let clock = TestClock()
+        let auth = FakeAuthenticator(.canceled)
+        let api = HostAPI(transport: host)
+        let recovery = Recovery(api: { api }, session: OwnerSession(lasts: 60, now: { clock.now }), authenticator: auth)
+        host.answers["GET /api/devices"] = (200, ["devices": [] as [JSONObject]])
+        let never = try await recovery.devices(host: hostA) as? JSONObject
+        XCTAssertEqual(never?["outcome"] as? String, "not_verified")
+        XCTAssertEqual(never?["lapsed"] as? Bool, false)
+        _ = await recovery.verify() // Cancelled
+        auth.result = .failed
+        _ = await recovery.verify() // Failed
+        let refused = try await recovery.devices(host: hostA) as? JSONObject
+        XCTAssertEqual(refused?["lapsed"] as? Bool, false)
+        XCTAssertTrue(host.sent.isEmpty)
+        auth.result = .verified
+        _ = await recovery.verify()
+        let read = try await recovery.devices(host: hostA) as? JSONObject
+        XCTAssertNotNil(read?["devices"])
+        XCTAssertEqual(host.sent.map(\.path), ["/api/devices"])
+        clock.now = clock.now.addingTimeInterval(61)
+        let lapsed = try await recovery.devices(host: hostA) as? JSONObject
+        XCTAssertEqual(lapsed?["outcome"] as? String, "not_verified")
+        XCTAssertEqual(lapsed?["lapsed"] as? Bool, true)
+        XCTAssertEqual(host.sent.count, 1)
     }
 
     func testEachIsSentOnceToTheHostItNamesItsAnswerKept() async throws {
@@ -285,7 +316,7 @@ final class OwnerAccessTests: XCTestCase {
         let recovery = recovery(host)
         _ = await recovery.verify()
         host.answers["POST /api/pairing/codes"] = (201, ["code": "ABCD2345", "generation": "0123456789abcdef"])
-        let invited = await recovery.invite(host: hostA)
+        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(invited["outcome"] as? String, "done")
         XCTAssertEqual((invited["answer"] as? JSONObject)?["code"] as? String, "ABCD2345")
         host.answers["DELETE /api/devices/0123456789abcdef"] = (200, ["device": ["id": "0123456789abcdef"]])
@@ -293,6 +324,7 @@ final class OwnerAccessTests: XCTestCase {
         XCTAssertEqual(revoked["outcome"] as? String, "done")
         XCTAssertEqual(host.sent.map { "\($0.method) \($0.path)" }, ["POST /api/pairing/codes", "DELETE /api/devices/0123456789abcdef"])
         XCTAssertEqual(host.sent.map(\.host), [hostA, hostA])
+        XCTAssertTrue(host.sent[0].body?.contains("Y29kZS1vcGVyYXRpb24tMQ") == true) // Named by the page's operation
     }
 
     func testAnotherHostRefusesHavingDoneNothingAnAnswerLostIsUnknownARefusalItsCode() async throws {
@@ -305,19 +337,20 @@ final class OwnerAccessTests: XCTestCase {
         XCTAssertEqual(elsewhere["code"] as? String, "other_host")
         XCTAssertTrue(host.sent.isEmpty)
         host.answers["POST /api/pairing/codes"] = .some(nil)
-        let lost = await recovery.invite(host: hostA)
+        let lost = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(lost["outcome"] as? String, "unknown")
         host.answers["DELETE /api/devices/0123456789abcdef"] = (404, ["error": ["code": "not_found", "message": "", "details": NSNull()]])
         let gone = await recovery.revoke("0123456789abcdef", host: hostA)
         XCTAssertEqual(gone["code"] as? String, "not_found")
         host.answers["POST /api/pairing/codes"] = (503, ["error": ["code": "host_stopping", "message": "", "details": NSNull()]])
-        let failed = await recovery.invite(host: hostA)
+        let failed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
         XCTAssertEqual(failed["outcome"] as? String, "unknown") // A 5xx says nothing of what was done
     }
 
     func testDevicesAreReadFromTheHostTheyAreAskedOfAnotherSaysSo() async throws {
         let host = FakeHost()
         let recovery = recovery(host)
+        _ = await recovery.verify()
         host.answers["GET /api/devices"] = (200, ["devices": [["id": "0123456789abcdef"]]])
         let listed = try await recovery.devices(host: hostA) as? JSONObject
         XCTAssertEqual((listed?["devices"] as? [JSONObject])?.count, 1)
@@ -370,6 +403,7 @@ final class BridgeTests: XCTestCase {
             ["op": "decision", "args": ["requestId": requestId, "credentialSha256": shown.credentialSha256, "hostId": "x"]],
             // Devices & access: each names its Host, and a device by its ID only.
             ["op": "invite", "args": [:]],
+            ["op": "invite", "args": ["hostId": hostA]], // An invitation names its operation
             ["op": "devices", "args": ["hostId": "not-a-host-id"]],
             ["op": "revoke", "args": ["deviceId": "0123456789abcdef"]],
             ["op": "revoke", "args": ["deviceId": "../self", "hostId": hostA]],

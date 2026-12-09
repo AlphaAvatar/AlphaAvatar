@@ -378,9 +378,10 @@ export class HostClient {
   }
 
   /** `POST /api/pairing/codes` (scope `pair`): a new invitation, the code before it invalidated
-   * (and the requests made with it). Its link, and the code, are told here only. */
-  newCode(options: CallOptions = {}): Promise<IssuedCode> {
-    return this.#call("pairing.new_code", this.#timeouts.pairing, { ...options, auth: true, body: {} });
+   * (and the requests made with it), as `operation` (an ID the caller made): asked again by it,
+   * the Host answers the code it made then, never a second one. */
+  newCode(operation: string, options: CallOptions = {}): Promise<IssuedCode> {
+    return this.#call("pairing.new_code", this.#timeouts.pairing, { ...options, auth: true, body: { operation } });
   }
 
   /** `GET /api/pairing` (scope `pair`): the current code's state, the requests made with it or in

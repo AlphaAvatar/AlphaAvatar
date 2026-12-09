@@ -198,6 +198,25 @@ async def test_a_pairing_code_comes_with_its_invitation_and_nothing_that_outlive
     assert code["host_id"] == channels.service.host_id
 
 
+async def test_an_invitation_asked_again_by_its_operation_is_answered_the_same(channels):
+    """An answer lost: the same operation asked again is the same invitation, never a second
+    one that would end the first (review of 69161a32, item 3)."""
+    body = {"operation": "Y29kZS1vcGVyYXRpb24tMQ"}
+    status, first = await channels.call("local", "POST", "/api/pairing/codes", body=body)
+    status_again, again = await channels.call("local", "POST", "/api/pairing/codes", body=body)
+    assert (status, status_again) == (201, 201)
+    assert (again["code"], again["generation"], again["invitation"]) == (
+        first["code"],
+        first["generation"],
+        first["invitation"],
+    )
+    assert channels.service.pairing.view(OWNER)["code"]["generation"] == first["generation"]
+    status, refused = await channels.call(
+        "local", "POST", "/api/pairing/codes", body={"operation": "short"}
+    )
+    assert status == 400 and refused["error"]["code"] == "invalid_request"
+
+
 async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http_off_loopback(
     channels,
 ):

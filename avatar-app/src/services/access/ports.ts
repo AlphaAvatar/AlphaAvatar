@@ -1,22 +1,24 @@
 /**
- * What Devices & access asks of a Host, two ways (log §74):
+ * What Devices & access asks of a Host, two ways (log §74, §75):
  *
  * - `device`: this device, paired with a remote Host and holding `pair`, over the connection
  *   pool's supervisor of that Host (`operate`: its route, its identity proved right before the
  *   credential goes). It decides requests itself.
  * - `owner`: the desktop application's own window, for this computer's Host (its local socket,
- *   the Host's own user): every call named for the Host the page shows (`AlphaAvatar-Host`); an
- *   invitation or a revocation only once the operating system verified whoever is at this
- *   computer; requests decided on the window's request page, where each approval is verified.
+ *   the Host's own user): every call named for the Host the page shows (`AlphaAvatar-Host`); the
+ *   device list, an invitation and a revocation only while the operating system's verification
+ *   of whoever is at this computer lasts (nothing is read or sent otherwise); requests decided on
+ *   the window's request page, where each approval is verified.
  *
- * A change is sent once: done (what the Host answered), refused (the Host's code, or nothing
- * sent at all), or not known (sent, no answer: read again, never sent again).
+ * A change is sent once, written down first (`held`): done (what the Host answered), refused (the
+ * Host's code, or nothing sent at all), or not known (sent, no answer: kept, and checked).
  */
-import type { HostWindowBridge, OwnerChange } from "../../platform/desktop";
+import type { HostWindowBridge, OwnerChange, Unverified, Verification } from "../../platform/desktop";
 import { HostError, type DeviceView, type IssuedCode, type PairingDecision, type PairingRequest, type PairingView } from "../../protocol";
 import type { BorrowedSupervisor } from "../connection/connection-supervisor";
 import type { HostClient } from "../hosts/host-client";
 import type { HostEntry } from "../hosts/host-registry";
+import type { ScopedChanges } from "./held-changes";
 
 export type Change<T> =
   | { readonly outcome: "done"; readonly value: T }
@@ -32,10 +34,14 @@ export interface AccessPort {
   readonly allowed: boolean;
   /** This device's own device record on the Host, if any: never revoked from here. */
   readonly selfId: string | null;
+  /** Where its changes not known yet are kept, apart from any page. */
+  readonly held: ScopedChanges;
   /** The pairing as the Host that answered has it (its `host_id` with it). */
   pairing(signal: AbortSignal): Promise<PairingView | OtherHost>;
-  devices(hostId: string, signal: AbortSignal): Promise<readonly DeviceView[] | OtherHost>;
-  invite(hostId: string, signal: AbortSignal): Promise<Change<IssuedCode>>;
+  devices(hostId: string, signal: AbortSignal): Promise<readonly DeviceView[] | OtherHost | Unverified>;
+  /** A new invitation as `operation`: asked again by it, the same one, never a second. */
+  invite(hostId: string, operation: string, signal: AbortSignal): Promise<Change<IssuedCode>>;
+  /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
   /** Deciding here (`device` only; the owner decides on the window's request page). */
   readonly decides: {
@@ -43,6 +49,8 @@ export interface AccessPort {
     reject(request: PairingRequest, signal: AbortSignal): Promise<Change<PairingRequest>>;
     decision(request: PairingRequest, signal: AbortSignal): Promise<PairingDecision>;
   } | null;
+  /** Verifying whoever is at this computer (`owner` only): the system's prompt, and ending it. */
+  readonly verification: { verify(): Promise<Verification>; cancel(): void } | null;
 }
 
 /** A failure as a change's outcome: before anything was sent, refused (nothing to read again);
@@ -55,8 +63,9 @@ function failed(error: unknown, sent: boolean): Change<never> {
   return { outcome: "unknown" };
 }
 
-/** A remote Host this device holds `pair` on, over its supervisor. */
-export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor): AccessPort {
+/** A remote Host this device holds `pair` on, over its supervisor; its changes kept in `held`
+ * (its saved entry's). */
+export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, held: ScopedChanges): AccessPort {
   const change = async <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<Change<T>> => {
     let sent = false;
     try {
@@ -73,15 +82,17 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor): Ac
     kind: "device",
     allowed: entry.credential.scopes.includes("pair"),
     selfId: entry.credential.deviceId,
+    held,
     pairing: (signal) => supervisor.operate((client, own) => client.pairing({ signal: own }), { signal }),
     devices: (_hostId, signal) => supervisor.operate((client, own) => client.devices({ signal: own }), { signal }),
-    invite: (_hostId, signal) => change((client, own) => client.newCode({ signal: own }), signal),
+    invite: (_hostId, operation, signal) => change((client, own) => client.newCode(operation, { signal: own }), signal),
     revoke: (deviceId, _hostId, signal) => change((client, own) => client.revokeDevice(deviceId, { signal: own }), signal),
     decides: {
       approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
       reject: (request, signal) => change((client, own) => client.reject(request.id, { signal: own }), signal),
       decision: (request, signal) => supervisor.operate((client, own) => client.decision(request.id, request.credential_sha256, { signal: own }), { signal }),
     },
+    verification: null,
   };
 }
 
@@ -89,19 +100,20 @@ function ownerChange<T>(answer: OwnerChange<T>): Change<T> {
   return answer.outcome === "done" ? { outcome: "done", value: answer.answer } : answer;
 }
 
-/** This computer's Host, in the desktop application's own window. */
-export function ownerPort(bridge: HostWindowBridge): AccessPort {
+/** This computer's Host, in the desktop application's own window; its changes kept in `held`. */
+export function ownerPort(bridge: HostWindowBridge, held: ScopedChanges): AccessPort {
   return {
     kind: "owner",
     allowed: true,
     selfId: null,
+    held,
     pairing: () => bridge.pairing(),
     devices: (hostId) => bridge.devices(hostId),
-    invite: async (hostId) => {
+    invite: async (hostId, operation) => {
       try {
-        return ownerChange(await bridge.invite(hostId));
+        return ownerChange(await bridge.invite(hostId, operation));
       } catch {
-        return { outcome: "unknown" }; // The bridge's answer lost: read again
+        return { outcome: "unknown" }; // The bridge's answer lost: asked again by the operation
       }
     },
     revoke: async (deviceId, hostId) => {
@@ -112,5 +124,9 @@ export function ownerPort(bridge: HostWindowBridge): AccessPort {
       }
     },
     decides: null,
+    verification: {
+      verify: () => bridge.verify().catch((): Verification => "not_verified"),
+      cancel: () => void bridge.cancelAuthentication().catch(() => undefined),
+    },
   };
 }

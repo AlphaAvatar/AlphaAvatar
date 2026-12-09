@@ -76,15 +76,18 @@ class LocalWindow:
 
 
 @dataclass(slots=True)
-class LocalOperation:
-    """An open or a close of the local window, under the ID its caller made: ``pending`` while it
-    waits for the decision lock, ``done`` with the window it opened or left, ``failed`` when it
+class PairingOperation:
+    """An open or a close of the local window, or a new code, under the ID its caller made:
+    ``pending`` while it waits for the decision lock, ``done`` with what it did (the window it
+    opened or left; the code it made, shown again only to the same operation), ``failed`` when it
     ended without being done. Kept in memory: a Host restarted knows none."""
 
     operation: str
     kind: str
     state: str = "pending"
     window: LocalWindow | None = None
+    code: str | None = field(default=None, repr=False)
+    issued: PairingCode | None = None
 
 
 @dataclass(slots=True)

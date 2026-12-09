@@ -153,6 +153,9 @@ public actor OwnerSession {
     }
 
     public func valid() -> Bool { until.map { now() < $0 } ?? false }
+
+    /// Whether a verification has lapsed since (not cancelled, failed or never made).
+    public func lapsed() -> Bool { until.map { now() >= $0 } ?? false }
 }
 
 public final class Recovery: @unchecked Sendable {
@@ -191,23 +194,27 @@ public final class Recovery: @unchecked Sendable {
         }
     }
 
-    /// A new invitation on Host `host` (the one the page shows), verified only: the code before
-    /// it, and the requests made with it, invalidated by the Host. Its link and code are told in
-    /// this answer only; one not known is read by the pairing (the code's generation), never made
-    /// again here.
-    public func invite(host: String) async -> JSONObject {
-        await changed(host) { try await $0.newCode() }
+    /// A new invitation on Host `host` (the one the page shows), verified only, as operation
+    /// `operation` (an ID the page made): the code before it, and the requests made with it,
+    /// invalidated by the Host. One whose answer was lost is asked again by the same operation,
+    /// which the Host answers with the code it made then, never a second one.
+    public func invite(host: String, operation: String) async -> JSONObject {
+        await changed(host) { try await $0.newCode(operation: operation) }
     }
 
     /// Revoke device `deviceId` on Host `host`, verified only: what the Host answered, or not
-    /// known (then read from its devices, never revoked again here).
+    /// known. A revocation is the same however often it is sent: asked again, the Host revokes
+    /// it, or says it is gone (`not_found`).
     public func revoke(_ deviceId: String, host: String) async -> JSONObject {
         await changed(host) { try await $0.revoke(deviceId) }
     }
 
-    /// Host `host`'s devices, as its own user reads them; `{"other_host": true}` when another Host
-    /// answers here now. Throws when no Host can be read.
+    /// Host `host`'s devices, as its own user reads them, verified only: a protected review, read
+    /// from the Host only while the verification lasts (`not_verified`, `lapsed` when it ended
+    /// since; nothing sent). `{"other_host": true}` when another Host answers here now. Throws
+    /// when no Host can be read.
     public func devices(host: String) async throws -> Any {
+        guard await session.valid() else { return ["outcome": "not_verified", "lapsed": await session.lapsed()] as JSONObject }
         guard let api = await api()?.addressed(to: host) else { throw BridgeError.unavailable }
         do {
             return try await api.devices()

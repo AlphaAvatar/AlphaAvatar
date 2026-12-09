@@ -89,8 +89,8 @@ public struct HostAPI: Sendable {
     }
 
     /// A new invitation (`IssuedCode`): the code before it invalidated.
-    public func newCode() async throws -> JSONObject {
-        try await call("POST", "/api/pairing/codes", [:])
+    public func newCode(operation: String) async throws -> JSONObject {
+        try await call("POST", "/api/pairing/codes", ["operation": operation])
     }
 
     /// The paired devices (`DeviceList`).

@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75 是它的 review 修复。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -2126,17 +2126,46 @@
 | Python | 本段没有改 Host 代码，没有运行 pytest；`ruff check`、`ruff format --check`（941 个文件）、`git diff --check` 通过 |
 | 文档检查、文档站构建 | 101 个文档 0 问题；文档站从工作树克隆构建成功，74 项通过（克隆已删除） |
 
-### 74.6 Figma 对照（只读，交给设计 agent）
+### 74.6 Figma 对照（只读；按 69161a32 的 review 重新整理）
 
-| 节点 | 设计稿 | 实际，以及需要的修订 |
-| --- | --- | --- |
-| P00 | 有邀请有效期选项"15 minutes"和请求权限的选择 | Host 的配对码固定 10 分钟，权限由申请方提出。需要改为只读说明 |
-| P02 | 有 "Invalidate invitation" | Host 没有单独作废邀请的接口：新建邀请会作废旧邀请。需要删除这个按钮，或改为"新建会作废旧邀请"的说明 |
-| PCOPY | 有 "Connection & verification detail"、"Advanced / headless Host" | 普通用户路径不提供这些入口；本实现在标题和通知中说明已复制 |
-| P09、P11 | "Back to Host" | 本实现统一为 "Back to devices"（返回 Devices & access 首页）。需要设计确认用词 |
-| P19 | 请求详情是单独的页面 | 本实现在当前页展开或收起 |
-| O71 | 在 Host — Access 页，有 "View request details" | 本实现在所有者申请页的 `unknown` 步骤里显示较新申请的名称和比较码，只读，主操作仍是 Continue checking |
-| 邀请码 | 部分画面示例为 6 位数字 | Host 的邀请码是 8 个字符；6 位数字的是比较码。需要区分示例 |
+第一版把几项实现限制写成了设计修订。现在按以下三类重新整理：契约已经确认、只需要同步设计的项；属于工程缺口、由代码补上的项；真正需要设计决定的项。
+
+**按已确认的契约同步设计：**
+
+| 节点 | 设计稿 | 已确认的契约 | 设计需要同步的内容 |
+| --- | --- | --- | --- |
+| P00 | 邀请有效期选项为"15 minutes" | Host 的配对码固定 10 分钟（`CODE_SECONDS = 600`），没有可选项 | 改为只读的"10 分钟，由 Host 设定" |
+| 示例码 | 部分画面示例为 6 位数字 | 邀请码为 8 个字符（`XXXX-XXXX`），比较码为 6 位数字 | 两种码的示例分开 |
+
+**工程缺口（不要求设计删除）：**
+
+- **P02 "Invalidate invitation"**
+  - **现状：** 停止当前邀请和创建新邀请是两个不同的操作。目前只有后者能作废前一个邀请，Host 没有单独的作废接口，所以本实现暂未显示这个按钮。
+  - **最小实现：**
+    - Host 新增 `POST /api/pairing/codes/{generation}/invalidate`，需要 `pair` 权限，所有者也可调用。请求体带页面生成的 `operation`。
+    - 只作废指定代次、并且仍有效的配对码，复用现有的 `_invalidate`。
+    - 指定的代次已经过期、已被替换、已被使用或已作废时，直接返回它当前的状态，不做任何改动。
+    - 所有者路径走原生桥，同样只在验证有效期内发送。
+    - App 端：P02 先确认，成功后进入 P09。
+  - **对待审批请求的影响：** 用这个代次发出、仍待审批的请求变为 `invalidated`（与新建邀请替换旧邀请时相同）。正在批准的那一个不受影响。已经批准的设备保留访问权。
+  - **恢复语义：** 应答丢失时，用同一 `operation` 和代次再发一次。按代次判断，这个操作是幂等的：重发只会得到配对码当前的状态，不会作废别的配对码。页面读到配对码仍有效，并不能证明作废没有执行，所以未知结果要像邀请一样保留在 `HeldChanges` 中，直到 Host 的回答能确定结果。
+
+**需要设计侧处理（逐项说明现状、缺口和建议）：**
+
+- **P00 权限选择**
+  - **现状：** 权限由申请设备提出。邀请来的设备只申请 `manage`（`PAIRING_SCOPES`）；审批时必须与申请的权限完全一致，Host 拒绝改动。因此通过邀请加入的设备拿不到 `pair`。
+  - **缺口：** 邀请方不能指定权限。
+  - **建议：** 先由产品和设计决定邀请方能否授予"管理设备访问"。如果可以，工程上让配对码携带允许的权限，Host 校验申请不超出这个范围。在此之前，P00 只显示说明。
+- **P19 请求详情**
+  - **现状：** 请求 ID 和凭据指纹都已经取得，目前在审批页内展开显示。
+  - **缺口：** 没有单独的页面。
+  - **建议：** 由设计决定详情是否需要单独一页。数据已经齐全，不需要改契约。
+- **PCOPY 高级连接信息**
+  - **"Connection & verification detail"：** Host 的身份指纹（`host_fingerprint`）、TLS 证书公钥指纹（`tls_spki`）和邀请里的路线，`IssuedCode` 都已经提供，App 可以做成只读详情。这一项属于工程实现，在设计确认位置后完成。
+  - **"Advanced / headless Host"：** 对应 Linux 上的 `alphaavatar host pair`，见 `docs/cli/host.md`。建议放在高级入口中，不放在普通用户路径上。
+  - **两项的位置和层级：** 由设计决定。
+- **P09、P11 的 "Back to Host"：** 本实现统一为 "Back to devices"（返回 Devices & access 首页）。请设计确认用词。
+- **O71 的位置：** 设计稿放在 Host — Access 页，带 "View request details"。本实现放在所有者申请页的 `unknown` 步骤里，以只读方式显示较新申请的名称和比较码；远程设备的页面也是只读查看。请设计确认 O71 放在哪个页面。
 
 ### 74.7 未验收与剩余
 
@@ -2150,3 +2179,93 @@
 ### 74.8 下一步
 
 停在 review，不提交、不推送、不部署。等推送后对应提交的 CI 通过，再进入下一段：扫码、平台权限和 TestFlight 联调。
+
+## 75. 阶段 2 第一段 review 修复（2026-12-09）
+
+### 75.0 起点与 CI
+
+**起点：** `69161a32`，工作区干净。它的 Quality（`48150670656`）、Linux package（`48150670679`）、macOS package（`48150670825`）和 Docs site（`48150671549`）都已成功，本轮没有重新启动任何运行。
+
+macOS 运行 `48150670825`（job `147776622331`）的逐项结果：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 编译与单元测试 | macOS 实机编译（Swift 6.1.2）；执行 57 项，其中 2 项真实 Host 测试在这一步按设计跳过 |
+| 打包 | 生成 `AlphaAvatar-0.6.9-69161a32c6e0-macos-arm64.zip`，ad hoc 签名，没有 Developer ID |
+| 公证 | 没有凭据，按设计未执行 |
+| 安装后检查 | `--self-check` 通过；用内置运行时跑的 2 项真实 Host 测试通过（11.8 秒） |
+| 进度文件 | "last progress" 步骤打印了最后 5 行，以 tear down 结束；`realhost-progress-69161a32…` 已上传 |
+| 打开 → 自动连接 → 退出 → 再次打开 | 成功 |
+
+仍有一个旧警告：`PinningTransport.swift:106`。签名、公证和真机验收仍单独记录、尚未完成。`8e6b9e5e` 卡住的根因仍未知，这次没有重现。
+
+### 75.1 P2-1：受保护的设备审查必须经过系统认证
+
+- **原生端：** `Recovery.devices` 先检查 `OwnerSession.valid()`。无效时返回 `{"outcome": "not_verified", "lapsed": …}`，不向 Host 发送 `GET /api/devices`；`OwnerSession.lapsed()` 用来区分"验证过但已过期"和"从未验证、已取消或失败"。
+- **App 端：** `devices` 返回 `unverified` 或 `lapsed` 时，`HostAccess` 进入 `locked`：不显示任何申请和设备，`lock` 区分 needed、lapsed、verifying、canceled、failed，页面上直接验证或取消（O60、O61、O67、O68 及"Verify it's you again"）。邀请或吊销遇到 `not_verified` 时同样进入 locked，并释放已记录的变更（什么也没发送）。
+- **范围：** 只针对受保护的设备审查。桌面 App 自动连接本机 Host 不受影响。
+
+### 75.2 P2-2：远程审批的恢复记录与页面分离
+
+- **复现：** 持有 `pair` 的设备批准 A → 应答丢失 → 关闭页面 → 返回后可以批准 B，A 没有被核对。
+- **修复：** 新增 `services/access/held-changes.ts`（`HeldChanges`），由运行时作为 `services.changes` 提供。审批、邀请和吊销都在发送前写入 App 的记录存储（`alphaavatar.access`），按已保存 Host 的 entry ID 分开（所有者窗口用 `owner`），并带上目标 `host_id`。结果确定（完成，或被拒绝而未执行）后才删除，未知则保留。同一 Host 上一次只允许一个审批、一个邀请；同一设备的吊销允许再次发送。
+- **离开页面：** 只停止读取和轮询。发送中的变更使用不随页面结束的信号；新页面如果遇到同一运行时里仍在发送的变更，会等待同一个应答。
+- **返回页面或重启 App：** 读到保留的记录后显示为未知，按请求核对（`decision`），不会重新批准；其他申请只能查看。P12 增加了 "Earlier result" 入口，原申请已不在待审列表时也能回到它。
+- **存储不可读：** 读到无法解析的存储时报错，不会当作"没有记录"（否则恢复材料会被丢弃），这时什么也不发送。
+- 原生审批窗口已有的持久恢复机制（`DecisionKeeper`）保持不变。
+
+### 75.3 P2-3：旧状态不能证明未知的写入没有执行
+
+**核对现有协议：** 吊销按设备 ID 天然幂等；邀请的创建不是幂等的，需要补一个最小契约。
+
+| 项 | 改动 |
+| --- | --- |
+| Host | `pairing.new_code` 的请求体增加可选的 `operation`（22 个 base64url 字符）。沿用本机窗口的操作记录：组件内的 `LocalOperation` 改名为 `PairingOperation`，`kind` 增加 `code`。用同一 operation 再次请求时（应答丢失，或第一次请求仍在等待锁），返回它当时创建的配对码及其当前状态（过期、被替换或已使用），不会再建第二个。Host 重启后不保留这些操作记录，此时再次请求会创建一次——原来的配对码本来就会随重启失效。契约记为 `idempotency: {key: operation, compares_body: false, survives_restart: false}`，错误码加 `request_conflict`，协议修订变为 `d1850883d72c4a2d` |
+| 使用方 | 原生 `HostAPI.newCode(operation:)`、`Recovery.invite(host:operation:)`，`Bridge` 的 `invite` 必须带 operation；App 端 `HostClient.newCode(operation)`、所有者桥 `invite(hostId, operation)`、两个 port、`generated.ts`、契约应答的重新录制、`docs/cli/host(-zh).md` |
+| 邀请 | 读到代次没有变化不能证明任何事。未知时，"Continue checking" 用同一 operation 再请求一次；结果确定之前不允许新建邀请 |
+| 吊销 | 设备仍在列表中不能证明任何事，状态保持未知（不再显示"没有吊销"）；设备从列表消失才算确定。只有在用户要求时才再次发送，而且是同一个吊销："Revoke again"，Host 只会执行一次 |
+| 核对用的读取 | 核对必须等一次在核对开始之后才发起的读取（`#fresh`），不能借用核对前已经在进行的那次读取 |
+
+### 75.4 P2-4：审批页显示的 Host 身份必须与审批目标一致
+
+- **复现：** 身份卡显示 A，并标记 "Verified channel"；请求实际来自 B，批准也发往 B。写操作的目标是对的，但用户审查时看到的身份是错的。
+- **修复：** `HostWindow.target()` 给出请求所属的 Host，取自显示这个请求的那次应答，并在显示之前写入。申请页在 target 变化时重新读取 `bridge.host()`；只有两者的 `host_id` 一致时，才使用应用读到的名称并标记 "Verified channel"。不一致时只显示 `Host <ID 前 8 位>`，注明名称未确认。窗口重新显示、服务变化、应答交错时都按 target 处理。
+- 所有者设备页的 Host 名称也按同样规则匹配。
+
+### 75.5 P2-5：刷新失败时不能把历史状态当作当前状态
+
+- `AccessState` 增加 `current` 和 `confirmedAt`。读取失败时，如果之前读到过内容，就保留这些内容，并把 `current` 设为 false、记录 `problem`；重新读取成功后恢复为当前状态。
+- 首页、设备详情、请求详情都会提示"Shown as last confirmed at …: not confirmed now"。本机访问详情（P20）只在当前确认时显示 "Connected"，否则显示 "Not confirmed now" 和上次确认的时间。
+
+### 75.6 Figma（只读）
+
+- §74.6 已按 review 重新整理为三类：同步设计、工程缺口（Invalidate invitation 的最小方案、对待审批请求的影响和恢复语义）、设计问题（权限选择、请求详情、高级连接信息、用词、O71 的位置）。
+- 本轮复核：设计 agent 已经把 P00 改为 10 分钟；P11 改为 "<Host> declined this invitation"；P16 改为 "Checking access removal"、P18 改为 "Checking invitation result"，两者的主按钮都是 "Continue checking"；新增 "Recording your decision"、"Checking <Host>"，以及 P12 的 "Earlier result" 入口。代码已按这些修改对齐。
+- 需要设计补充：P16 在设备仍在列表时的 "Revoke again"（同一个吊销再次发送，幂等）。设计稿中还没有这个按钮。
+
+### 75.7 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过（`dist` 已删除） |
+| App 测试 | 43 个文件，824 项通过。新增 `held-changes`、`host-request-identity`，重写 `host-access`，扩充 `host-devices-access` |
+| App 集成（真实 Host，契约应答已重新录制） | 8 个文件，57 项通过。新增的真实 Host 场景：批准 A 时应答丢失 → 关闭页面 → 新请求 B → App 重启（同一份记录）→ A 仍为未知，B 未被发送 → 核对后 A 为已批准、B 仍待审；邀请应答丢失后用同一 operation 再请求，Host 的代次不变；吊销应答丢失后，设备从列表消失即确定；所有者验证过期后设备列表锁定 |
+| 变异检查 | 9 处中 8 处有测试失败：未找回保留的审批、仍在列表就判为没有吊销、再次请求时换了新 operation、代次没变就判为没有创建、读取失败后仍显示为当前、未验证仍读取设备列表、申请页使用单独读到的名称、Host 端去掉重放分支、原生端去掉会话检查。唯一没有测试失败的一处（先显示、后写入 target）不是真实缺陷：React 在同步代码执行完之后才重新渲染，此时 target 已经写入；保留先写入后显示的顺序 |
+| Python | Host 1084 项通过；全量 1623 项通过（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）。`ruff check`、`ruff format --check`、`uv lock --check`、`check_workspace.py`、`export.py --check`、`git diff --check` 通过 |
+| Swift（Linux） | 单元测试 56 项；真实 Host 测试 2 项通过（所有者路径：未验证时不读取设备列表；同一 operation 返回同一个邀请） |
+| macOS 应用层替身类型检查 | 0 错误；真实编译以 macOS CI 为准 |
+
+### 75.8 未验收与剩余
+
+- 真实 Mac：系统认证（设备审查、邀请、吊销）、窗口隔离；签名和公证。
+- iOS 真机：复制和分享。
+- 留在下一段：App 内扫码、本地网络权限、局域网真机联调、TestFlight。
+- 工程缺口：Invalidate invitation（方案见 §74.6）；PCOPY 中的 "Connection & verification detail"，等设计确认位置后实现。
+- 设计问题：邀请方能否授予 `pair`；P19 是否做成单独页面；O71 放在哪个页面。
+- `HeldChanges` 中属于已被遗忘的 Host 的记录不会再显示，也不会阻挡其他 Host；目前没有清理，以后可以在遗忘 Host 时一并删除。
+
+### 75.9 收尾检查与下一步
+
+- 文档检查：101 个文档，0 个问题。文档站从工作树克隆构建成功，74 项通过，克隆已删除。
+- 清理：`__pycache__`、`dist`、测试用的临时 Host 目录都已清理。
+- 停在 review，不提交、不推送、不部署。下一段（App 内扫码、本地网络权限、TestFlight）要等推送后的对应提交 CI 通过再开始。
