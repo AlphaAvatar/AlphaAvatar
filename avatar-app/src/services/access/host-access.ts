@@ -20,8 +20,10 @@
  *   made lets go only those held invitations that replaced the same code (the Host made it in
  *   their place; replacing none proves nothing, a restarted Host has none again); each other one
  *   is asked about by itself. Several held: a page takes up the newest (the one last asked for),
- *   and a check asks about every one, each by its operation; one made is shown (the current code
- *   first, else the one asked for last), and those not known stay held.
+ *   and a check asks about every one, each by its operation; of those made, the one the Host made
+ *   last is shown (none of the others replaced it; else the latest by the Host's clock), and
+ *   those not known stay held. Asking about another stopped (no Host, another Host, the
+ *   verification ended) is said of the page as a failed reading is; what was found stays.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -748,36 +750,46 @@ export class HostAccess {
     } catch {
       // Only the shown one asked this time
     }
-    const order = (one: HeldInvite) => held.findIndex((other) => keyOf(other) === keyOf(one));
     const others = held.filter((one): one is HeldInvite => one.kind === "invite" && one.hostId === hostId && one.operation !== change.operation && this.#port.held.running(one) === null && !this.#clearing.has(keyOf(one)));
     const made = "made" in asked ? [{ change, issued: asked.made }] : [];
     const kept: { readonly change: HeldInvite; readonly kept: Extract<Asked, { kept: unknown }>["kept"] }[] = [];
+    let stopped: Extract<Asked, { not: unknown }>["not"] | null = null;
     for (const other of [...others].reverse()) {
       const answer = await this.#askInvite(other, seen);
-      if ("not" in answer) break; // Kept, asked again at the next check
+      if ("not" in answer) {
+        stopped = answer.not; // Those left kept, asked about again at the next check
+        break;
+      }
       if ("made" in answer) made.push({ change: other, issued: answer.made });
       if ("kept" in answer) kept.push({ change: other, kept: answer.kept });
     }
 
-    // Made: the one that is the current code as read, else the one asked for last.
-    const shown = made.find((one) => one.issued.generation === seen) ?? [...made].sort((a, b) => order(a.change) - order(b.change)).at(-1);
-    if (shown !== undefined) {
-      show({ invite: this.#issued(shown.issued) });
+    // Shown: the one made last, never by the code read before asking (one may be made since)
+    // nor by the order they were asked for. One made while another of them was the Host's code
+    // (its `before`) replaced that one; of those none replaced, the latest by the Host's clock.
+    const standing = made.filter((one) => !made.some((other) => other.change.before === one.issued.generation));
+    const at = (one: (typeof made)[number]) => Date.parse(one.issued.created_at) || 0;
+    const last = (standing.length > 0 ? standing : made).reduce<(typeof made)[number] | null>((best, one) => (best === null || at(one) > at(best) ? one : best), null);
+    if (last !== null) {
+      show({ invite: this.#issued(last.issued) });
       for (const one of made) await this.#settleReplaced(one.change);
-      return;
-    }
-    if ("kept" in asked) {
+    } else if ("kept" in asked) {
       still(asked.kept);
-      return;
-    }
-    // The shown one ended unmade: another still not known is shown in its place (the one asked
-    // for last); none, its end.
-    const following = kept[0];
-    if (following !== undefined) {
+    } else if (kept[0] !== undefined) {
+      // The shown one ended unmade: another still not known is shown in its place (the one asked
+      // for last).
+      const following = kept[0];
       show({ invite: { step: "unknown", operation: following.change.operation, before: following.change.before, pending: false, unread: false, elsewhere: false, missing: false, ...following.kept } });
-      return;
+    } else {
+      show({ invite: "ended" in asked && asked.ended === "untold" ? { step: "untold" } : { step: "refused", code: "not_made" } });
     }
-    show({ invite: "ended" in asked && asked.ended === "untold" ? { step: "untold" } : { step: "refused", code: "not_made" } });
+
+    // What stopped the asking about another, said of the page as a reading's would be; what was
+    // found stays shown (kept under a lock), the rest held: no Host answered, shown as last
+    // confirmed; another Host answered; the verification ended, locked.
+    if (stopped === "unread") show((state) => (state.load === "ready" ? { current: false, problem: "The Host didn't answer while another invitation was being checked" } : {}));
+    else if (stopped === "elsewhere") show({ load: "elsewhere" });
+    else if (stopped !== null) this.#lockOn(show, stopped === "lapsed" ? "lapsed" : "needed");
   }
 
   /** P18: ask the Host what became of the invitation whose answer was lost, by its operation. */

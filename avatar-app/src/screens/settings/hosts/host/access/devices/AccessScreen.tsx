@@ -532,7 +532,11 @@ export function AccessScreen({
   const staleNotice = stale(state, host);
   // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
   const retry = (shown: Shown): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: "Try again", onPress: () => void access.load() }] });
-  if (focus.view === "invite") return <Page shown={invitePage(state.invite, host, now, access, out, copied, setCopied, home, confirming, setConfirming)} frame={frame} eyebrow={eyebrow} />;
+  if (focus.view === "invite") {
+    // As last confirmed (a reading, or asking about another invitation, that failed): said here too.
+    const shown = invitePage(state.invite, host, now, access, out, copied, setCopied, home, confirming, setConfirming);
+    return <Page shown={retry({ ...shown, notice: shown.notice ?? staleNotice })} frame={frame} eyebrow={eyebrow} />;
+  }
   if (focus.view === "request") {
     const request = state.requests.find((found) => found.id === focus.id) ?? state.decided[focus.id];
     if (request !== undefined) return <Page shown={retry(requestPage(request, state.decisions[focus.id], host, now, access, details, setDetails, home, staleNotice))} frame={frame} eyebrow={eyebrow} />;

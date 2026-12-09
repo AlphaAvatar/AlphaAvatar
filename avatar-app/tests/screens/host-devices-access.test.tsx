@@ -382,3 +382,24 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
     expect(given.decides.approve).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("several invitations held (review of 0ee72b0b, item 2)", () => {
+  it("B found made, asking about A stopped: B's invitation shown, said as last confirmed with Try again; A held", async () => {
+    const [A, B] = ["aW52aXRhdGlvbi1hLTAwMDE", "aW52aXRhdGlvbi1iLTAwMDE"];
+    const records = new MemoryRecords();
+    records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": [A, B].map((operation) => ({ kind: "invite", hostId: HOST, operation, before: null })) } }));
+    const given = port({}, records);
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => {
+      if (operation === A) throw new Error("offline"); // No Host answered
+      return { host_id: HOST, operation, state: "done", issued: issued() };
+    });
+    await open(given);
+    await press("Checking invitation result"); // B, the one asked for last
+    await press("Continue checking");
+    expect(screen.getByText(/Couldn't read Studio Mac just now/)).toBeTruthy();
+    expect(screen.getByLabelText("Try again")).toBeTruthy();
+    expect(screen.getByText("Share this invitation")).toBeTruthy(); // B's invitation, shown
+    const held = JSON.parse(records.values.get("alphaavatar.access")!) as { held: Record<string, { operation: string }[]> };
+    expect(held.held["entry-1"]!.map((change) => change.operation)).toEqual([A]);
+  });
+});

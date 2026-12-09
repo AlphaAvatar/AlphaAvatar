@@ -730,4 +730,83 @@ describe("a Host reachable on this computer's network", () => {
     // Without a network address on this machine, the Host has none to name: said so, never 127.0.0.1.
     expect(access.snapshot().invite).toMatchObject({ step: lan ? "shown" : "unreachable" });
   }, 60_000);
+
+  /** A made, its answer lost (one page); another page takes A up and asks for B, confirmed,
+   * replacing A, through `sendingB`; storage shared, a third page reopened over `reading`. */
+  async function aThenB(admin: { readonly client: HostClient; readonly id: string }, sendingB: HostClient) {
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`made-last-${randomBytes(4).toString("hex")}`);
+    const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+    const first = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), losing(admin.client, ["newCode"])), { clock: still, newOperation: () => opA });
+    await first.load();
+    await first.invite(); // A: made, its answer lost
+    first.leave();
+    const second = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), sendingB), { clock: still, newOperation: () => opB });
+    await second.load();
+    expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    const a = (await admin.client.codeOperation(opA)).issued!;
+    expect(second.snapshot().code?.generation).toBe(a.generation); // A read as the Host's code
+    await second.inviteAnother(); // B, replacing A
+    second.leave();
+    const reopen = (reading: HostClient) => new HostAccess(portOf(admin, ["manage", "pair"], runtime(), reading), { clock: still });
+    return { opA, opB, reopen, kept: async () => (await runtime().list()).map((change) => (change as { operation: string }).operation) };
+  }
+
+  (lan ? it : it.skip)("of several made, the one the Host made last (review of 0ee72b0b, item 1): B, held back, arrives after the check read A; B shown and current, never A", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const b = delaying(admin.client);
+    const { opB, reopen, kept } = await aThenB(admin, b.client);
+    const arming = { armed: false };
+    const reading = new Proxy(admin.client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (name !== "pairing" || typeof value !== "function") return value;
+        return async (...given: unknown[]) => {
+          const read = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+          if (arming.armed) {
+            arming.armed = false;
+            await b.arrive(); // After the reading (A), before the asking: B made
+          }
+          return read;
+        };
+      },
+    });
+    const reopened = reopen(reading);
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: opB });
+    arming.armed = true;
+    await reopened.checkInvite();
+    const made = (await admin.client.codeOperation(opB)).issued!;
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: made.generation } });
+    await reopened.load();
+    expect(reopened.invitation(Date.now())).toBe("active");
+    expect((await admin.client.pairing()).code?.generation).toBe(made.generation); // Nothing made by checking
+    expect(await kept()).toEqual([]);
+  }, 120_000);
+
+  (lan ? it : it.skip)("asking about another stopped (review of 0ee72b0b, item 2): B found made, the Host stopped before A is asked; said as last confirmed, B shown, A held", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const { opA, opB, reopen, kept } = await aThenB(admin, losing(admin.client, ["newCode"]));
+    const stopping = new Proxy(admin.client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (name !== "codeOperation" || typeof value !== "function") return value;
+        return async (...given: unknown[]) => {
+          if (given[0] === opA) await host.halt(); // The Host stops: A not asked
+          return (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        };
+      },
+    });
+    const made = (await admin.client.codeOperation(opB)).issued!; // B, as the Host made it
+    const reopened = reopen(stopping);
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: opB });
+    await reopened.checkInvite();
+    await host.resume();
+    expect(reopened.snapshot()).toMatchObject({ load: "ready", current: false });
+    expect(reopened.snapshot().problem).toMatch(/didn't answer/);
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: made.generation } });
+    expect(await kept()).toEqual([opA]); // A not known: kept
+  }, 180_000);
 });

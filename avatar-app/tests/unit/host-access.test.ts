@@ -696,8 +696,9 @@ describe("revoking a device", () => {
 
 /** A Host's codes as the Host keeps them: one made only while the code it replaces is current
  * (a code is never current again), an operation's result kept and answered as made; restarted,
- * it keeps neither its current code nor its operations. `first`: a code current from the start. */
-function hostCodes(first: string | null = null) {
+ * it keeps neither its current code nor its operations. `first`: a code current from the start;
+ * `stamp`: the Host's clock for the nth code made (a second apart by default). */
+function hostCodes(first: string | null = null, stamp = (made: number) => new Date(Date.UTC(2026, 11, 8, 0, 0, made)).toISOString()) {
   let current: string | null = first;
   let made = 0;
   const operations = new Map<string, IssuedCode>();
@@ -715,7 +716,7 @@ function hostCodes(first: string | null = null) {
       if (replaces !== current) return { outcome: "refused", code: "pairing_code_changed" };
       made += 1;
       current = String(made).padStart(16, "0");
-      const value = issued(current);
+      const value = { ...issued(current), created_at: stamp(made) };
       operations.set(operation, value);
       return { outcome: "done", value };
     },
@@ -1043,6 +1044,91 @@ describe("every invitation held is asked about, the newest shown (review of 0d12
     await reopened.checkInvite();
     expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A, missing: true }); // B gone; A in its place
     expect(await kept()).toEqual([OP_A]);
+  });
+});
+
+describe("of several made, the one the Host made last is shown; asking about another stopped is said (review of 0ee72b0b)", () => {
+  const OP_C = "aW52aXRhdGlvbi1jLTAwMDM";
+
+  /** A made, its answer lost; the page reads the Host's code then (`between`: what is made
+   * before it does); B asked for and confirmed, held back on its way. Reopened, B is taken up,
+   * and arrives once the check has read the Host's code, before asking. */
+  async function bArrivingAfterTheReading(host: ReturnType<typeof hostCodes>, between: () => void = () => undefined, recover?: (operation: string) => Promise<unknown>) {
+    const records = new MemoryRecords();
+    const lock = `shared-${(locks += 1)}`;
+    const changes = () => new HeldChanges({ records, lock: runtimeLock(lock) }).scope("entry-1");
+    let arriveB = () => undefined as unknown;
+    const sent = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => {
+      if (operation === OP_A) host.make(operation, replaces); // Made, its answer lost
+      else arriveB = () => host.make(operation, replaces);
+      return { outcome: "unknown" };
+    });
+    const ops = [OP_A, OP_B];
+    const plain = { pairing: jest.fn(async () => host.view()), recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)) };
+    const page = new HostAccess(port({ ...plain, invite: sent }, changes()), { clock: still, newOperation: () => ops.shift()! });
+    await page.load();
+    await page.invite(); // A
+    between();
+    await page.load(); // The Host's code read (A's, or what was made since)
+    const before = host.current;
+    await page.inviteAnother(); // B, replacing it: held back
+    expect(sent).toHaveBeenLastCalledWith(HOST, OP_B, before, expect.anything());
+    page.leave();
+
+    const arming = { armed: false };
+    const reads = {
+      pairing: jest.fn(async () => {
+        const read = host.view();
+        if (arming.armed) {
+          arming.armed = false;
+          arriveB(); // After the reading, before the asking: B made, replacing that code
+        }
+        return read;
+      }),
+      recover: jest.fn(async (_hostId: string, operation: string) => (recover !== undefined && operation === OP_A ? recover(operation) : host.recover(operation))) as AccessPort["recover"],
+    };
+    const reopened = new HostAccess(port(reads, changes()), { clock: still, newOperation });
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+    arming.armed = true;
+    await reopened.checkInvite();
+    return { reopened, sent, kept: async () => (await changes().list()).map((change) => (change as { operation: string }).operation) };
+  }
+
+  it("item 1: A read as the Host's code, B made after the reading: B shown, never A for being read; current at the next reading", async () => {
+    const host = hostCodes();
+    const { reopened, sent, kept } = await bArrivingAfterTheReading(host);
+    const b = host.current;
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: b } });
+    expect(await kept()).toEqual([]); // Both known made
+    await reopened.load();
+    expect(reopened.invitation(Date.now())).toBe("active");
+    expect(sent).toHaveBeenCalledTimes(2); // Nothing made by checking
+  });
+
+  it("item 1, its order: A then another client's C, B made after the reading replacing C; none the code read: the one made last (B), never A for B's record being let go first", async () => {
+    const host = hostCodes();
+    const { reopened, kept } = await bArrivingAfterTheReading(host, () => void host.make(OP_C, host.current));
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(await kept()).toEqual([]);
+  });
+
+  it("item 1: B replaced A though the Host's clock went back between them: B, as the one that replaced A", async () => {
+    const host = hostCodes(null, (made) => new Date(Date.UTC(2026, 11, 8, 0, 0, 60 - made)).toISOString());
+    const { reopened } = await bArrivingAfterTheReading(host);
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+  });
+
+  it.each([
+    ["no Host answered", async () => Promise.reject(new HostError("unreachable", "offline")), { load: "ready", current: false }],
+    ["another Host answered", async () => "other_host", { load: "elsewhere" }],
+    ["the verification ended", async () => "lapsed", { load: "locked", lock: "lapsed" }],
+  ])("item 2: B found made, asking about A then stopped (%s): said of the page; B stays shown, A held", async (_what, recover, said) => {
+    const host = hostCodes();
+    const { reopened, kept } = await bArrivingAfterTheReading(host, () => undefined, recover);
+    expect(reopened.snapshot()).toMatchObject(said);
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(await kept()).toEqual([OP_A]); // A: not known, kept
   });
 });
 
