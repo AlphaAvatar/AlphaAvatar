@@ -24,6 +24,8 @@ const KEY = "alphaavatar.access";
 export type HeldChange =
   | { readonly kind: "approve" | "reject"; readonly hostId: string; readonly request: PairingRequest }
   /** `before`: the code generation the Host had before it (none read: null). */
+  /** `before`: the code generation it replaces, as the page saw it (null: none): the Host makes it
+   * only while that is still its current code. */
   | { readonly kind: "invite"; readonly hostId: string; readonly operation: string; readonly before: string | null }
   | { readonly kind: "revoke"; readonly hostId: string; readonly deviceId: string };
 
@@ -48,14 +50,14 @@ export function keyOf(change: HeldChange): string {
   }
 }
 
-/** Whether `held` stops `change` being sent: one decision at a time on a Host, and one invitation
- * (until it is settled, a new one could be ended by the first arriving late). The same device's
- * revocation is sent again (the Host revokes once however often it is asked). */
+/** Whether `held` stops `change` being sent: one decision at a time on a Host. Invitations do not
+ * stop one another: the Host makes one only while the code it replaces is still current, so one
+ * arriving late never ends a newer one. The same device's revocation is sent again (the Host
+ * revokes once however often it is asked). */
 function blocks(held: HeldChange, change: HeldChange): boolean {
   if (held.hostId !== change.hostId) return false;
   const decision = (one: HeldChange) => one.kind === "approve" || one.kind === "reject";
-  if (decision(held) && decision(change)) return true;
-  return held.kind === "invite" && change.kind === "invite";
+  return decision(held) && decision(change);
 }
 
 /** A held change sent: its `outcome`; `resent`: it was held already (its first outcome not known:

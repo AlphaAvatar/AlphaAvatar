@@ -232,6 +232,14 @@ async def test_an_invitation_asked_again_by_its_operation_is_answered_the_same(c
     assert status == 404 and unknown["error"]["code"] == "not_found"
     assert channels.service.pairing.view(OWNER)["code"]["generation"] == first["generation"]
 
+    # Made only while the code it replaces is still the current one: a late one is refused.
+    late = {"operation": "bGF0ZS1vcGVyYXRpb24tMQ", "replaces": None}
+    status, refused = await channels.call("local", "POST", "/api/pairing/codes", body=late)
+    assert status == 409 and refused["error"]["code"] == "pairing_code_changed"
+    knowing = {"operation": "a25vd2luZy1vcGVyYXRpbw", "replaces": first["generation"]}
+    status, replaced = await channels.call("local", "POST", "/api/pairing/codes", body=knowing)
+    assert status == 201 and replaced["generation"] != first["generation"]
+
 
 async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http_off_loopback(
     channels,

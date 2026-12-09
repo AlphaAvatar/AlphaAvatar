@@ -826,6 +826,7 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "pairing_code_changed",
         "request_conflict",
         "invalid_media_type",
         "misdirected",
@@ -1638,6 +1639,10 @@
       "details": null,
       "status": 421
     },
+    "pairing_code_changed": {
+      "details": null,
+      "status": 409
+    },
     "pairing_decided": {
       "details": null,
       "status": 409
@@ -1701,7 +1706,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "a083c4c91656a7b5",
+  "protocol": "45e958deb430c6d5",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3080,6 +3085,17 @@
       "additionalProperties": false,
       "properties": {
         "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "replaces": {
           "anyOf": [
             {
               "type": "string"

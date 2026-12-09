@@ -39,6 +39,7 @@ from alphaavatar.host.version import __version__
 
 from ..access import invitation
 from ..access.web_app import WebApp, app_root
+from ..components.pairing.schemas import Replacing
 from ..security.enums import Channel
 from . import parsing
 from .contract import ENDPOINTS, protocol
@@ -221,8 +222,13 @@ class ManagementAPI:
         if url is not None:
             url = invitation.checked_url(url)
 
+        # Given (even as null): made only while that code is still the current one.
+        given = "replaces" in call.body.model_fields_set
         code, generated = await self._service.pairing.new_code(
-            call.principal, operation=call.body.operation, url=url
+            call.principal,
+            operation=call.body.operation,
+            url=url,
+            replacing=Replacing(call.body.replaces) if given else None,
         )
         return self._issued(code, generated, url)
 

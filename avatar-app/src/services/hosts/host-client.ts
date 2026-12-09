@@ -379,10 +379,11 @@ export class HostClient {
   }
 
   /** `POST /api/pairing/codes` (scope `pair`): a new invitation, the code before it invalidated
-   * (and the requests made with it), as `operation` (an ID the caller made): asked again by it,
-   * the Host answers the code it made then, never a second one. */
-  newCode(operation: string, options: CallOptions = {}): Promise<IssuedCode> {
-    return this.#call("pairing.new_code", this.#timeouts.pairing, { ...options, auth: true, body: { operation } });
+   * (and the requests made with it), as `operation` (an ID the caller made), replacing the code
+   * the caller saw (`replaces`: its generation, null for none): made only while that is still the
+   * Host's current code (else `pairing_code_changed`, nothing made). */
+  newCode(operation: string, replaces: string | null, options: CallOptions = {}): Promise<IssuedCode> {
+    return this.#call("pairing.new_code", this.#timeouts.pairing, { ...options, auth: true, body: { operation, replaces } });
   }
 
   /** `GET /api/pairing` (scope `pair`): the current code's state, the requests made with it or in
@@ -411,8 +412,9 @@ export class HostClient {
   }
 
   /** `GET /api/pairing/codes/operations/{operation}` (scope `pair`): what became of the
-   * invitation asked for as `operation`, as it is now; never makes one. `not_found` when the
-   * Host knows none (restarted since, or no longer keeping it). */
+   * invitation asked for as `operation`, as it is now; never makes one. `not_found`: the Host has
+   * no record of it now (not arrived yet, restarted since, no longer kept), which says neither
+   * that it ended nor that it was never made. */
   codeOperation(operation: string, options: CallOptions = {}): Promise<CodeOperation> {
     return this.#call("pairing.code_operation", this.#timeouts.read, { ...options, auth: true, params: { operation } });
   }

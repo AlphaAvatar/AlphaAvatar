@@ -198,11 +198,11 @@ public final class Recovery: @unchecked Sendable {
     }
 
     /// A new invitation on Host `host` (the one the page shows), verified only, as operation
-    /// `operation` (an ID the page made): the code before it, and the requests made with it,
-    /// invalidated by the Host. One whose answer was lost is asked again by the same operation,
-    /// which the Host answers with the code it made then, never a second one.
-    public func invite(host: String, operation: String) async -> JSONObject {
-        await changed(host) { try await $0.newCode(operation: operation) }
+    /// `operation` (an ID the page made), replacing the code the page saw (`replaces`): the Host
+    /// makes it only while that is still its current code, so that one arriving late never ends a
+    /// newer one. One whose answer was lost is asked about (`codeOperation`), never made again.
+    public func invite(host: String, operation: String, replaces: String?) async -> JSONObject {
+        await changed(host) { try await $0.newCode(operation: operation, replaces: replaces) }
     }
 
     /// Revoke device `deviceId` on Host `host`, verified only: what the Host answered, or not
@@ -250,7 +250,8 @@ public final class Recovery: @unchecked Sendable {
 
     /// What became of the invitation asked for as `operation` on Host `host` (`CodeOperation`),
     /// verified only (it carries the invitation): asked, never made again. Null when that Host
-    /// knows none (it restarted since, or no longer keeps it), which makes nothing either;
+    /// has no record of it now (not arrived yet, restarted since, no longer kept), which says
+    /// neither that it ended nor that it was never made, and makes nothing either;
     /// `{"other_host": true}` when another Host answers here now; `not_verified` (`lapsed`) when
     /// the verification ended, nothing asked.
     public func codeOperation(_ operation: String, host: String) async throws -> Any {

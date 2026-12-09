@@ -68,7 +68,7 @@ function hostCard(host: HostInfo | null, target: string | null): FactModel {
   return { caption: "Host", title: "This computer's Host", tone: "waiting", lines: ["Which Host this request came from isn't known"] };
 }
 
-function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null, onCheckHost?: () => void): Page {
+function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null, onCheckAgain?: () => void): Page {
   const name = host?.name ?? "this Host";
   const back: ButtonProps = { label: "Return to App", onPress: () => actions.close(), primary: true };
   switch (step.step) {
@@ -109,7 +109,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
           title: "Check this Host before deciding",
           lead: "AlphaAvatar couldn't confirm which Host on this computer this request came from. Nothing can be approved or rejected until it can.",
           facts: [hostCard(host, target), { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Still waiting: nothing was decided"] }],
-          actions: onCheckHost === undefined ? [] : [{ label: "Try again", onPress: onCheckHost, primary: true }],
+          actions: onCheckAgain === undefined ? [] : [{ label: "Try again", onPress: onCheckAgain, primary: true }],
           request,
         };
       }
@@ -305,7 +305,7 @@ export function HostRequestScreen({
   onOpenApp,
   host = null,
   target = null,
-  onCheckHost,
+  onCheckAgain,
   home,
 }: {
   readonly step: HostWindowStep;
@@ -315,8 +315,9 @@ export function HostRequestScreen({
   readonly host?: HostInfo | null;
   /** The Host the request shown came from, as its answer says (`HostWindow.target`). */
   readonly target?: string | null;
-  /** Read the application's name for this computer's Host again (it names another, or none). */
-  readonly onCheckHost?: () => void;
+  /** Read again what the page decides by: a decision held, the request and its Host, and the
+   * application's name for this computer's Host (it named another, or none). */
+  readonly onCheckAgain?: () => void;
   /** Back to the Host application's own page, or its devices (opened from there). */
   readonly home?: { readonly label: string; readonly onPress: () => void };
 }) {
@@ -335,7 +336,7 @@ export function HostRequestScreen({
     );
   }
 
-  const page = pageOf(step, actions, named, target, onCheckHost);
+  const page = pageOf(step, actions, named, target, onCheckAgain);
   const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? "Hide details" : "Request details", onPress: () => setShown((open) => !open) }] : [];
   const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request) : [])];
   const notes = page.notes ?? [];

@@ -159,8 +159,8 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
-| `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它），以 `operation`（22 个 base64url 字符）命名：Host 仍保留该操作时再次发送，得到的是它当时创建的配对码，不会再建第二个；当前配对码及其请求 |
-| `GET /api/pairing/codes/operations/{operation}` | pair | 以 `operation` 请求的配对码的结果（`pending`、`done` 及配对码现在的状态、`failed`）；从不创建配对码：Host 不知道这个操作时（已重启，或不再保留）返回 `not_found`，当前配对码保持不变 |
+| `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它），以 `operation`（22 个 base64url 字符）命名：Host 仍保留该操作时再次发送，得到的是它当时创建的配对码，不会再建第二个。给出 `replaces`（调用方最后看到的代次，或 null）时，只有它仍是当前配对码才会创建；否则返回 `pairing_code_changed`，什么也不创建，晚到的创建请求因此不会作废更新的配对码及其待审批申请。当前配对码及其请求 |
+| `GET /api/pairing/codes/operations/{operation}` | pair | 以 `operation` 请求的配对码的结果（`pending`、`done` 及配对码现在的状态、`failed`）；从不创建配对码。`not_found` 只表示现在没有记录，既不说明它已结束，也不说明它从未执行（请求可能还没到达）；当前配对码保持不变 |
 | `PUT /api/pairing/requests/{id}` | 任何人 | 设备用自己的 ID 提交的配对请求：配对码、名称、权限范围和凭据的哈希；再次发送相同内容得到同一个请求 |
 | `GET`、`DELETE /api/pairing/requests/{id}` | 请求自己的凭据 | 它的状态，批准后还有设备 ID；撤回它 |
 | `GET /api/pairing/requests/{id}/decision` | pair | 请求的结果，以凭据哈希指明：Host 仍保存时返回请求本身，并返回持有该凭据的设备 |

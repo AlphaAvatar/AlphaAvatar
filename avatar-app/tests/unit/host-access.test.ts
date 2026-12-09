@@ -94,7 +94,7 @@ function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store()
     held,
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view()),
     devices: jest.fn(async (_hostId: string, _signal: AbortSignal): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d0", "This phone")]),
-    invite: jest.fn(async (_hostId: string, _operation: string, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
+    invite: jest.fn(async (_hostId: string, _operation: string, _replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId) })),
     decides,
@@ -310,7 +310,7 @@ describe("inviting a device", () => {
     given.pairing.mockResolvedValue(view([], code("0123456789abcdef")));
     await Promise.all([access.invite(), access.invite()]);
     expect(given.invite).toHaveBeenCalledTimes(1);
-    expect(given.invite).toHaveBeenCalledWith(HOST, expect.stringMatching(/^[A-Za-z0-9_-]{22}$/), expect.anything());
+    expect(given.invite).toHaveBeenCalledWith(HOST, expect.stringMatching(/^[A-Za-z0-9_-]{22}$/), null, expect.anything()); // Replacing the code read: none
     expect(access.snapshot().invite).toMatchObject({ step: "shown", link: expect.stringContaining("alphaavatar://pair?") });
     await access.load(); // Its code, as the pairing lists it
     expect(access.invitation(Date.now())).toBe("active");
@@ -364,20 +364,52 @@ describe("inviting a device", () => {
     expect(await given.held.list()).toEqual([]);
   });
 
-  it("review of 4e7903e3, item 1: the Host knows the operation no more (restarted, or no longer keeping it): said so, nothing made, its current invitation left", async () => {
+  it("review of df350c15, item 1: no record of A while the code it replaces is still current: kept (it may still arrive); another asked for and made, A let go", async () => {
     const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad")], code(G2))) });
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     await access.invite();
+    expect(given.invite).toHaveBeenLastCalledWith(HOST, expect.any(String), G2, expect.anything()); // Replacing G2
+    const a = (access.snapshot().invite as { operation: string }).operation;
+    given.recover.mockResolvedValueOnce(null);
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", operation: a, missing: true });
+    expect(await given.held.list()).toHaveLength(1); // Not proof that it ended or was never made
+    await access.invite(); // Not by itself
+    expect(given.invite).toHaveBeenCalledTimes(1);
+
+    given.invite.mockResolvedValueOnce({ outcome: "done", value: issued(G1) });
+    await access.inviteAnother(); // Asked for, confirmed: B, replacing G2 as A would
+    expect(given.invite).toHaveBeenCalledTimes(2);
+    expect(given.invite.mock.calls[1]![2]).toBe(G2);
+    expect(access.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: G1 } });
+    expect(await given.held.list()).toEqual([]); // A can never be made after B: let go
+  });
+
+  it("no record of A, and the code changed since it was asked for: the Host can never make it now; said so, let go, nothing made", async () => {
+    const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad")], code(G2))) });
+    const access = await ready(given);
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.invite();
+    given.pairing.mockResolvedValue(view([request("r9", "Kitchen iPad")], code(G1))); // Another code since
     given.recover.mockResolvedValueOnce(null);
     await access.checkInvite();
     expect(access.snapshot().invite).toEqual({ step: "untold" });
     expect(given.invite).toHaveBeenCalledTimes(1); // Recovery never creates
     expect(await given.held.list()).toEqual([]);
-    await access.load();
-    expect(access.snapshot()).toMatchObject({ code: { generation: G2 }, requests: [{ id: "r9" }] });
-    await access.invite(); // A new one only when asked
-    expect(given.invite).toHaveBeenCalledTimes(2);
+    expect(access.snapshot()).toMatchObject({ code: { generation: G1 }, requests: [{ id: "r9" }] });
+  });
+
+  it("refused because another code was made since this page read it: nothing made, said so, read again", async () => {
+    const given = port({ pairing: jest.fn(async () => view([], code(G2))) });
+    const access = await ready(given);
+    given.pairing.mockResolvedValue(view([], code(G1)));
+    given.invite.mockResolvedValueOnce({ outcome: "refused", code: "pairing_code_changed" });
+    await access.invite();
+    expect(access.snapshot().invite).toEqual({ step: "refused", code: "pairing_code_changed" });
+    expect(await given.held.list()).toEqual([]);
+    await settle();
+    expect(access.snapshot().code?.generation).toBe(G1);
   });
 
   it("review of 4e7903e3, item 2: its recovery answered by another Host: the original kept, its Host's own answer settles it", async () => {
@@ -787,9 +819,9 @@ describe("a device's port (its supervisor)", () => {
   it("a change's outcome: done; the Host's refusal (its code); a server failure after sending: not known; nothing sent: refused", async () => {
     const signal = new AbortController().signal;
     const named: string[] = [];
-    const done = devicePort(entry, supervisor({ newCode: async (operation: string) => (named.push(operation), issued()) }), held);
-    expect(await done.invite(HOST, "b3BlcmF0aW9uLTAwMDAwMDE", signal)).toMatchObject({ outcome: "done" });
-    expect(named).toEqual(["b3BlcmF0aW9uLTAwMDAwMDE"]);
+    const done = devicePort(entry, supervisor({ newCode: async (operation: string, replaces: string | null) => (named.push(`${operation}:${replaces}`), issued()) }), held);
+    expect(await done.invite(HOST, "b3BlcmF0aW9uLTAwMDAwMDE", G1, signal)).toMatchObject({ outcome: "done" });
+    expect(named).toEqual([`b3BlcmF0aW9uLTAwMDAwMDE:${G1}`]); // Named, and replacing the code seen
     const refused = devicePort(entry, supervisor({ revokeDevice: async () => Promise.reject(new HostError("forbidden", "No", { status: 403, code: "forbidden" })) }), held);
     expect(await refused.revoke("d1", HOST, signal)).toEqual({ outcome: "refused", code: "forbidden" });
     const failed = devicePort(entry, supervisor({ approve: async () => Promise.reject(new HostError("server", "Failed", { status: 500 })) }), held);
@@ -797,6 +829,6 @@ describe("a device's port (its supervisor)", () => {
     const lost = devicePort(entry, supervisor({ reject: async () => Promise.reject(new HostError("unreachable", "No answer")) }), held);
     expect(await lost.decides!.reject(request("r1"), signal)).toEqual({ outcome: "unknown" });
     const unsent = devicePort(entry, supervisor({}, new HostError("unreachable", "No route")), held);
-    expect(await unsent.invite(HOST, "b3BlcmF0aW9uLTAwMDAwMDE", signal)).toEqual({ outcome: "refused", code: "unreachable" });
+    expect(await unsent.invite(HOST, "b3BlcmF0aW9uLTAwMDAwMDE", null, signal)).toEqual({ outcome: "refused", code: "unreachable" });
   });
 });

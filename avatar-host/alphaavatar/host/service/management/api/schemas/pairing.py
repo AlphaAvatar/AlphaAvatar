@@ -28,12 +28,15 @@ from .devices import DeviceView
 
 
 class NewCode(Body):
-    """The address the invitation names, when not the Host's own (a remote HTTPS entry), and the
-    operation ID its caller made (22 base64url characters): asked again with it, the Host
-    answers the code it made then, never a second one."""
+    """The address the invitation names, when not the Host's own (a remote HTTPS entry); the
+    operation ID its caller made (22 base64url characters): sent again with it while the Host keeps
+    it, the code it made then, never a second one; and the code it replaces (``replaces``: its
+    generation as the caller last saw it, null for none): given, the code is made only while that
+    is still the current one (else ``pairing_code_changed``, nothing made)."""
 
     url: str | None = Field(None, min_length=1)
     operation: str | None = None
+    replaces: str | None = None
 
 
 class PairingCode(Answer):
@@ -62,9 +65,10 @@ class IssuedCode(PairingCode):
 class CodeOperation(Answer):
     """What became of a new code asked for by its operation ID: still waiting for the decision
     lock (``pending``), ``done`` with the code it made, as it is now (``issued``: expired, replaced
-    or used since), or ``failed`` (it ended without being made). Asking never makes a code: a Host
-    that does not know the operation (restarted since, or no longer keeping it) answers
-    ``not_found``, never a new one. ``host_id``: the Host that answered."""
+    or used since), or ``failed`` (it ended without being made, as when another code was made
+    first). Asking never makes a code. ``not_found`` says only that the Host has no record of it
+    now: it may not have arrived yet, or the Host restarted or no longer keeps it; never that it
+    ended or was never made. ``host_id``: the Host that answered."""
 
     host_id: str
     operation: str

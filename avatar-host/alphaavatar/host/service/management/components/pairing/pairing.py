@@ -58,7 +58,7 @@ from ...security.access import permit
 from ...security.enums import Action, PrincipalKind, Scope
 from ..devices import digest, fingerprint
 from .enums import PairingCodeState, PairingKind, PairingRequestState
-from .schemas import LocalWindow, PairingCode, PairingOperation, PairingRequest
+from .schemas import LocalWindow, PairingCode, PairingOperation, PairingRequest, Replacing
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -264,14 +264,22 @@ class Pairing:
     """Codes and windows"""
 
     async def new_code(
-        self, principal: Principal, *, operation: str | None = None, url: str | None = None
+        self,
+        principal: Principal,
+        *,
+        operation: str | None = None,
+        url: str | None = None,
+        replacing: Replacing | None = None,
     ) -> tuple[str, PairingCode]:
         """A new one-time code, shown once as ``XXXX-XXXX``; the last is invalidated. A
         decision under way ends first: a new code and a decision never interleave. ``operation``
         names this code as its caller made it: the same creation sent again while this Host keeps
         it (a second click, the first still waiting for the decision lock) answers the code it
         made, never a second one. Recovering one whose answer was lost is ``code_operation``'s,
-        which never makes a code. ``url``: the address its invitation names, kept with it."""
+        which never makes a code. ``url``: the address its invitation names, kept with it.
+        ``replacing``: the code it is to replace, as its caller saw it; made only while that is
+        still this Host's current code, so that a creation arriving late (after another code was
+        made since) never ends that one, nor its waiting requests (``pairing_code_changed``)."""
         permit(principal, Action.PAIRING_CODE)
         made = None if operation is None else self._operation(operation, "code")
         try:
@@ -279,6 +287,12 @@ class Pairing:
                 if made is not None and made.state == "done" and made.issued is not None:
                     self._expire()
                     return made.code or "", made.issued
+                current = None if self._code is None else self._code.generation
+                if replacing is not None and replacing.generation != current:
+                    raise ManagementError(
+                        "pairing_code_changed",
+                        "Another code was made since this one was asked for: nothing was made",
+                    )
                 if self._code is not None and self._code.state == PairingCodeState.ACTIVE:
                     self._invalidate(self._code)
                 code = "".join(secrets.choice(_ALPHABET) for _ in range(8))
@@ -394,17 +408,15 @@ class Pairing:
     def code_operation(self, principal: Principal, operation: str) -> PairingOperation:
         """What became of a new code asked for as ``operation``: ``pending`` while it waits for
         the decision lock, ``done`` with the code it made (as it is now: expired, replaced or used
-        since), or ``failed``. Asking never makes a code: one this Host does not know (it
-        restarted since, or no longer keeps the operation) is ``not_found``, said so, and the
-        current code is left as it is."""
+        since), or ``failed`` (ended without being made, as when another code was made first).
+        Asking never makes a code. ``not_found`` says only that this Host has no record of it now:
+        the creation may not have arrived yet, or the Host restarted or no longer keeps it; never
+        that it ended or was never made. The current code is left as it is."""
         permit(principal, Action.PAIRING_CODE)
         self._expire()
         made = self._operations.get(operation)
         if made is None or made.kind != "code":
-            raise ManagementError(
-                "not_found",
-                "This Host keeps no such invitation (it restarted since, or it is too old)",
-            )
+            raise ManagementError("not_found", "This Host has no record of this invitation now")
         return made
 
     def _local_state(self) -> dict[str, Any]:

@@ -44,7 +44,12 @@ export default function HostRequestPage() {
       actions={window}
       host={host}
       target={target}
-      onCheckHost={() => setAsked((count) => count + 1)}
+      onCheckAgain={() => {
+        // Everything the page decides by, read again: a decision held first, then the request
+        // and the Host it is from; and the application's name for this computer's Host.
+        void window.load();
+        setAsked((count) => count + 1);
+      }}
       onOpenApp={() => navigate.replace(paths.welcome)}
       home={bridge === null ? undefined : { label: home.label, onPress: () => navigate.replace(home.path) }}
     />

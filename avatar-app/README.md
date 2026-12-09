@@ -368,14 +368,20 @@ A change is written down before it is sent and kept apart from any page
 says settles it; leaving the page, or restarting the App, keeps it, and the page shown again checks
 it. A decision whose answer was lost is read by its request (`decision`), never made again, and
 meanwhile no other request is decided (they can be seen). An invitation is sent as an operation the
-page names; one whose answer was lost is recovered by asking the Host about that operation, never by
-making it again: a Host that knows none (restarted since, or no longer keeping it) says so, and its
-current invitation, with the requests waiting for it, is left as it is (a new one only when the
-person asks). No other invitation is made until it is known. A revocation whose answer was lost is
+page names, replacing the invitation the page read: the Host makes it only while that is still its
+current one, so a creation arriving late never ends a newer invitation or its waiting requests. One
+whose answer was lost is recovered by asking the Host about that operation, never by making it
+again. No record of it proves nothing by itself (it may not have arrived yet): it stays held while
+the invitation it replaces is still current, and once another was made since, the Host can never
+make it. Another invitation is made only when the person asks for it and confirms; it ends the
+current one and its waiting requests (devices already allowed keep their access). A revocation whose answer was lost is
 settled by the device gone from the list; still listed proves nothing (it may still be applied),
 and revoking again, only when asked, is the same revocation. A recovery that could not be made
 (another Host answered, the verification ended, no Host answered), or a revocation sent again and
-refused, says nothing of the original change: it stays held, with its way back. A result the Host
+refused, says nothing of the original change: it stays held, with its way back. On the window's
+request page, Try again reads everything the page decides by again: a decision held first, then the
+request and the Host it is from, and the application's name for this computer's Host; nothing is
+decided by it. A result the Host
 made known whose record could not be let go here is said so and let go again at each reading or
 when asked, never sent again. What a page shows is as the Host last said, and said to be: after a
 read that failed, it stays marked as last confirmed, never as current. The owner's device list

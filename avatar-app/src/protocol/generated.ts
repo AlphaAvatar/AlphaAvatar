@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "a083c4c91656a7b5";
+export const PROTOCOL = "45e958deb430c6d5";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -397,6 +397,7 @@ export type LocalState = z.infer<typeof localStateSchema>;
 
 export const newCodeSchema = z.strictObject({
   operation: z.string().nullable().optional(),
+  replaces: z.string().nullable().optional(),
   url: z.string().min(1).nullable().optional(),
 });
 export type NewCode = z.infer<typeof newCodeSchema>;
@@ -1242,6 +1243,7 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "pairing_code_changed",
       "request_conflict",
       "invalid_media_type",
       "misdirected",
@@ -1944,6 +1946,7 @@ export const ERRORS = {
   operation_in_progress: 409,
   origin_refused: 403,
   other_host: 421,
+  pairing_code_changed: 409,
   pairing_decided: 409,
   pairing_mismatch: 409,
   pairing_refused: 403,

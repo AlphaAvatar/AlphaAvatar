@@ -165,12 +165,12 @@ final class RealHostTests: XCTestCase {
 
         reached("Devices & access as the owner: invite, list and revoke, verified, on the Host named")
         let owner = Recovery(api: { restarted }, session: OwnerSession(), authenticator: auth)
-        let unverified = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let unverified = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(unverified["outcome"] as? String, "not_verified")
         let protected = try await owner.devices(host: mine) as? JSONObject
         XCTAssertEqual(protected?["outcome"] as? String, "not_verified") // A protected review
         _ = await owner.verify()
-        let invited = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let invited = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(invited["outcome"] as? String, "done")
         let issued = try XCTUnwrap(invited["answer"] as? JSONObject)
         XCTAssertEqual(issued["host_id"] as? String, mine)

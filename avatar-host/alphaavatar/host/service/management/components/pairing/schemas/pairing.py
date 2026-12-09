@@ -75,6 +75,14 @@ class LocalWindow:
             self.ended = how
 
 
+@dataclass(frozen=True, slots=True)
+class Replacing:
+    """The code a new one is to replace, as its caller last saw it (``generation``; None: none):
+    the new one is made only while that is still the current one."""
+
+    generation: str | None
+
+
 @dataclass(slots=True)
 class PairingOperation:
     """An open or a close of the local window, or a new code, under the ID its caller made:

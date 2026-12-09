@@ -268,14 +268,14 @@ final class OwnerAccessTests: XCTestCase {
         let host = FakeHost()
         let clock = TestClock()
         let recovery = recovery(host, OwnerSession(lasts: 60, now: { clock.now }))
-        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         let revoked = await recovery.revoke("0123456789abcdef", host: hostA)
         XCTAssertEqual(invited["outcome"] as? String, "not_verified")
         XCTAssertEqual(revoked["outcome"] as? String, "not_verified")
         XCTAssertTrue(host.sent.isEmpty)
         _ = await recovery.verify()
         clock.now = clock.now.addingTimeInterval(61)
-        let lapsed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let lapsed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(lapsed["outcome"] as? String, "not_verified")
         XCTAssertTrue(host.sent.isEmpty)
     }
@@ -316,7 +316,7 @@ final class OwnerAccessTests: XCTestCase {
         let recovery = recovery(host)
         _ = await recovery.verify()
         host.answers["POST /api/pairing/codes"] = (201, ["code": "ABCD2345", "generation": "0123456789abcdef"])
-        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let invited = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(invited["outcome"] as? String, "done")
         XCTAssertEqual((invited["answer"] as? JSONObject)?["code"] as? String, "ABCD2345")
         host.answers["DELETE /api/devices/0123456789abcdef"] = (200, ["device": ["id": "0123456789abcdef"]])
@@ -325,6 +325,7 @@ final class OwnerAccessTests: XCTestCase {
         XCTAssertEqual(host.sent.map { "\($0.method) \($0.path)" }, ["POST /api/pairing/codes", "DELETE /api/devices/0123456789abcdef"])
         XCTAssertEqual(host.sent.map(\.host), [hostA, hostA])
         XCTAssertTrue(host.sent[0].body?.contains("Y29kZS1vcGVyYXRpb24tMQ") == true) // Named by the page's operation
+        XCTAssertTrue(host.sent[0].body?.contains("\"replaces\"") == true) // And what it replaces, always said
     }
 
     func testAnotherHostRefusesHavingDoneNothingAnAnswerLostIsUnknownARefusalItsCode() async throws {
@@ -337,13 +338,13 @@ final class OwnerAccessTests: XCTestCase {
         XCTAssertEqual(elsewhere["code"] as? String, "other_host")
         XCTAssertTrue(host.sent.isEmpty)
         host.answers["POST /api/pairing/codes"] = .some(nil)
-        let lost = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let lost = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(lost["outcome"] as? String, "unknown")
         host.answers["DELETE /api/devices/0123456789abcdef"] = (404, ["error": ["code": "not_found", "message": "", "details": NSNull()]])
         let gone = await recovery.revoke("0123456789abcdef", host: hostA)
         XCTAssertEqual(gone["code"] as? String, "not_found")
         host.answers["POST /api/pairing/codes"] = (503, ["error": ["code": "host_stopping", "message": "", "details": NSNull()]])
-        let failed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ")
+        let failed = await recovery.invite(host: hostA, operation: "Y29kZS1vcGVyYXRpb24tMQ", replaces: nil)
         XCTAssertEqual(failed["outcome"] as? String, "unknown") // A 5xx says nothing of what was done
     }
 
@@ -444,6 +445,8 @@ final class BridgeTests: XCTestCase {
             // Devices & access: each names its Host, and a device by its ID only.
             ["op": "invite", "args": [:]],
             ["op": "invite", "args": ["hostId": hostA]], // An invitation names its operation
+            ["op": "invite", "args": ["hostId": hostA, "operation": "Y29kZS1vcGVyYXRpb24tMQ"]], // ... and what it replaces
+            ["op": "invite", "args": ["hostId": hostA, "operation": "Y29kZS1vcGVyYXRpb24tMQ", "replaces": "nothex"]],
             ["op": "codeOperation", "args": ["operation": "Y29kZS1vcGVyYXRpb24tMQ"]],
             ["op": "codeOperation", "args": ["operation": "../x", "hostId": hostA]],
             ["op": "devices", "args": ["hostId": "not-a-host-id"]],

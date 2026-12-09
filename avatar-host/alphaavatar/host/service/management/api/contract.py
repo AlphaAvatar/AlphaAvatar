@@ -142,6 +142,7 @@ ERRORS: dict[str, int] = {
     "pairing_decided": 409,
     "pairing_mismatch": 409,
     "pairing_unavailable": 409,
+    "pairing_code_changed": 409,
     "bootstrap_closed": 409,
     "local_request_pending": 409,
     "invalid_media_type": 415,
@@ -353,7 +354,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         IssuedCode,
         status=201,
         body=NewCode,
-        errors=("request_conflict",),
+        errors=("request_conflict", "pairing_code_changed"),
         idempotency={"key": "operation", "compares_body": False, "survives_restart": False},
     ),
     Endpoint(

@@ -66,6 +66,11 @@ public final class BridgeRouter: @unchecked Sendable {
     static func operation(_ args: JSONObject) throws -> String { try string(args, "operation", "[A-Za-z0-9_-]{22}") }
     static func host(_ args: JSONObject) throws -> String { try string(args, "hostId", "[a-z2-7]{32}") }
     static func device(_ args: JSONObject) throws -> String { try string(args, "deviceId", "[0-9a-f]{16}") }
+    /// The code generation an invitation replaces (16 hex digits), or none (`null`): always given.
+    static func replaces(_ args: JSONObject) throws -> String? {
+        guard args.keys.contains("replaces") else { throw BridgeError.invalid("replaces") }
+        return args["replaces"] is NSNull ? nil : try string(args, "replaces", "[0-9a-f]{16}")
+    }
     /// A Host ID, or none (`null`: a decision held from before Hosts were named).
     static func optionalHost(_ args: JSONObject) throws -> String? { args["hostId"] is NSNull || args["hostId"] == nil ? nil : try host(args) }
 
@@ -137,7 +142,7 @@ public final class BridgeRouter: @unchecked Sendable {
         case "codeOperation":
             return try await recovery.codeOperation(try Self.operation(args), host: try Self.host(args))
         case "invite":
-            return await recovery.invite(host: try Self.host(args), operation: try Self.operation(args))
+            return await recovery.invite(host: try Self.host(args), operation: try Self.operation(args), replaces: try Self.replaces(args))
         case "devices":
             return try await recovery.devices(host: try Self.host(args))
         case "revoke":

@@ -50,12 +50,12 @@ describe("changes held apart from pages", () => {
     expect((await held.list()).map((change) => (change as { request: PairingRequest }).request.id)).toEqual(["r1"]);
   });
 
-  it("one invitation at a time on a Host; the same device's revocation sent again", async () => {
+  it("invitations do not stop one another (the Host makes one only while the code it replaces is current); the same device's revocation sent again", async () => {
     const held = store().scope("entry-1");
     const invite = (operation: string): HeldChange => ({ kind: "invite", hostId: A, operation, before: null });
     const revoke: HeldChange = { kind: "revoke", hostId: A, deviceId: "0123456789abcdef" };
     expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDE"), lost)).toEqual(first({ outcome: "unknown" }, false));
-    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDI"), done)).toBe("held");
+    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDI"), done)).toEqual(first({ outcome: "done", value: null }, true));
     expect(await held.send(revoke, lost)).toEqual(first({ outcome: "unknown" }, false));
     expect(await held.send(revoke, done)).toEqual({ outcome: { outcome: "done", value: null }, resent: true, settled: true });
     expect((await held.list()).map((change) => change.kind)).toEqual(["invite"]);

@@ -39,10 +39,11 @@ export interface AccessPort {
   /** The pairing as the Host that answered has it (its `host_id` with it). */
   pairing(signal: AbortSignal): Promise<PairingView | OtherHost>;
   devices(hostId: string, signal: AbortSignal): Promise<readonly DeviceView[] | OtherHost | Unverified>;
-  /** A new invitation, named `operation`. */
-  invite(hostId: string, operation: string, signal: AbortSignal): Promise<Change<IssuedCode>>;
+  /** A new invitation, named `operation`, replacing the code generation `replaces` (null: none):
+   * the Host makes it only while that is still its current code (`pairing_code_changed`). */
+  invite(hostId: string, operation: string, replaces: string | null, signal: AbortSignal): Promise<Change<IssuedCode>>;
   /** What became of the invitation named `operation`: asked, never made again. Null: the Host
-   * knows none (it restarted since, or no longer keeps it). */
+   * has no record of it now, which says neither that it ended nor that it was never made. */
   recover(hostId: string, operation: string, signal: AbortSignal): Promise<CodeOperation | null | OtherHost | Unverified>;
   /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
@@ -89,7 +90,7 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
     held,
     pairing: (signal) => supervisor.operate((client, own) => client.pairing({ signal: own }), { signal }),
     devices: (_hostId, signal) => supervisor.operate((client, own) => client.devices({ signal: own }), { signal }),
-    invite: (_hostId, operation, signal) => change((client, own) => client.newCode(operation, { signal: own }), signal),
+    invite: (_hostId, operation, replaces, signal) => change((client, own) => client.newCode(operation, replaces, { signal: own }), signal),
     recover: (_hostId, operation, signal) =>
       supervisor.operate(
         (client, own) => client.codeOperation(operation, { signal: own }).catch((error: unknown) => {
@@ -121,9 +122,9 @@ export function ownerPort(bridge: HostWindowBridge, held: ScopedChanges): Access
     held,
     pairing: () => bridge.pairing(),
     devices: (hostId) => bridge.devices(hostId),
-    invite: async (hostId, operation) => {
+    invite: async (hostId, operation, replaces) => {
       try {
-        return ownerChange(await bridge.invite(hostId, operation));
+        return ownerChange(await bridge.invite(hostId, operation, replaces));
       } catch {
         return { outcome: "unknown" }; // The bridge's answer lost: asked again by the operation
       }

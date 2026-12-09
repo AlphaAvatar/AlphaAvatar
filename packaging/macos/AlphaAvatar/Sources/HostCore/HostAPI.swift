@@ -93,9 +93,10 @@ public struct HostAPI: Sendable {
         try await call("GET", "/api/pairing/codes/operations/\(operation)")
     }
 
-    /// A new invitation (`IssuedCode`): the code before it invalidated.
-    public func newCode(operation: String) async throws -> JSONObject {
-        try await call("POST", "/api/pairing/codes", ["operation": operation])
+    /// A new invitation (`IssuedCode`): the code before it invalidated, made only while that is
+    /// still `replaces` (its generation as last seen; nil: none), else `pairing_code_changed`.
+    public func newCode(operation: String, replaces: String?) async throws -> JSONObject {
+        try await call("POST", "/api/pairing/codes", ["operation": operation, "replaces": replaces ?? NSNull()])
     }
 
     /// The paired devices (`DeviceList`).

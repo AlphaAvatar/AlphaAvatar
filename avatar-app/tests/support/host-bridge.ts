@@ -35,7 +35,7 @@ export function nativeRest(more: { readonly verification?: Verification; readonl
     openLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.opened ?? { outcome: "done", window: null }),
     closeLocal: jest.fn(async (_operation: string, _hostId: string): Promise<LocalChange> => more.closed ?? { outcome: "done", window: null }),
     localOperation: jest.fn(async (_operation: string, _hostId: string): Promise<LocalOperation | null | "other_host"> => null),
-    invite: jest.fn(async (_hostId: string, _operation: string): Promise<OwnerChange<IssuedCode>> => ({ outcome: "unknown" })),
+    invite: jest.fn(async (_hostId: string, _operation: string, _replaces: string | null): Promise<OwnerChange<IssuedCode>> => ({ outcome: "unknown" })),
     devices: jest.fn(async (_hostId: string): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => []),
     session: jest.fn(async (): Promise<OwnerSession> => ({ state: "verified", endsAt: Date.now() + 300_000 })),
     codeOperation: jest.fn(async (_operation: string, _hostId: string): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => null),

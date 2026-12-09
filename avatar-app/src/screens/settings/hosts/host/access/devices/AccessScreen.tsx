@@ -59,7 +59,17 @@ function refusal(code: string, host: string, what: string): string {
   if (code === "storage") return "It couldn't be written down on this device first: nothing was sent.";
   if (code === "clearing") return "A finished change is still being cleared on this device: nothing was sent. Try again in a moment.";
   if (code === "not_made") return `${host} didn't make it: nothing was created.`;
+  if (code === "pairing_code_changed") return `Another invitation was made on ${host} since this page read it: nothing was created, and that one is unchanged. Check it, then create one if you still need it.`;
   return `${host} did not ${what} (${code}).`;
+}
+
+/** Another invitation, asked for: what it does, confirmed first. */
+function separate(host: string, access: HostAccess, setConfirming: (shown: boolean) => void): Shown {
+  return {
+    title: "Start a separate invitation?",
+    lead: `This makes a new invitation on ${host}. It ends the current one, and any request waiting with it; devices already allowed keep their access.`,
+    actions: [{ label: "Not now", onPress: () => setConfirming(false) }, { label: "Continue", onPress: () => { setConfirming(false); void access.inviteAnother(); }, primary: true }],
+  };
 }
 
 /** Why sending this change again did not happen (the first one still not known). */
@@ -126,35 +136,47 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
         note: "Turning on the Host's network address is part of setting up the Host. Nothing was shared from this page.",
         actions: [back],
       };
-    case "unknown":
-      // P18, and what the last check could not do (no answer; another Host, or the verification ended)
+    case "unknown": {
+      // P18, and what the last check could not do (no answer; another Host, or the verification
+      // ended); no record yet (`missing`): it may still arrive, while the current code is the one
+      // it replaces.
+      if (confirming && step.missing) return separate(host, access, setConfirming);
       return {
-        title: step.unread ? "Couldn't check the invitation" : step.elsewhere ? "Can't continue checking yet" : step.pending ? "Still checking your invitation" : "Checking invitation result",
+        title: step.unread
+          ? "Couldn't check the invitation"
+          : step.elsewhere
+            ? "Can't continue checking yet"
+            : step.missing
+              ? "We can't confirm this invitation yet"
+              : step.pending
+                ? "Still checking your invitation"
+                : "Checking invitation result",
         lead: `${host} may have created the invitation, but its answer was interrupted.`,
         notice: step.unread
           ? `${host} didn't answer: the invitation is still unknown.`
           : step.elsewhere
             ? `A different Host answered instead of ${host}. This invitation is kept: check again when ${host} is back.`
-            : step.pending
-              ? `${host} is still making it. Check again in a moment.`
-              : undefined,
+            : step.missing
+              ? `${host} has no record of it now. That doesn't mean it ended or was never made: it may still arrive while ${host}'s current invitation is unchanged.`
+              : step.pending
+                ? `${host} is still making it. Check again in a moment.`
+                : undefined,
         facts: [{ caption: "Unknown", title: "Check the existing invitation", tone: "waiting", lines: ["Nothing has been shared from this page."] }],
-        note: "Checking asks the Host what became of this invitation; it never creates one. No other invitation is made until this one is known.",
-        actions: [back, { label: "Continue checking", onPress: () => void access.checkInvite(), primary: true }],
+        note: "Checking asks the Host what became of this invitation; it never creates one. Another invitation is made only when you ask for it.",
+        actions: [
+          back,
+          ...(step.missing ? [{ label: "Start another invitation…", onPress: () => setConfirming(true) }] : []),
+          { label: "Continue checking", onPress: () => void access.checkInvite(), primary: true },
+        ],
       };
+    }
     case "untold":
       // Recovering made nothing: the Host's current invitation, and its waiting requests, as they
       // were. Another one only when asked for, and confirmed.
-      if (confirming) {
-        return {
-          title: "Start a separate invitation?",
-          lead: `This makes a new invitation on ${host}. It ends the current one, and any request waiting with it.`,
-          actions: [{ label: "Not now", onPress: () => setConfirming(false) }, { label: "Continue", onPress: () => { setConfirming(false); void access.invite(); }, primary: true }],
-        };
-      }
+      if (confirming) return separate(host, access, setConfirming);
       return {
         title: "We can't confirm this invitation",
-        lead: `${host} no longer knows this invitation: it restarted since, or the invitation is too old.`,
+        lead: `${host} has no record of this invitation, and its current invitation has changed since it was asked for: ${host} won't make it now.`,
         facts: [{ caption: "Nothing changed", title: "The current invitation is as it was", lines: ["Requests waiting with it keep waiting"] }],
         note: "Checking made nothing. Start another invitation only if you need one.",
         actions: [back, { label: "Start another invitation…", onPress: () => setConfirming(true), primary: true }],
@@ -162,7 +184,7 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
     case "refused":
       // P11: the Host's refusal; not sent at all, said so.
       return {
-        title: ["held", "storage", "clearing", "not_made"].includes(step.code) ? "Could not create invitation" : `${host} declined this invitation`,
+        title: step.code === "pairing_code_changed" ? "The invitation changed meanwhile" : ["held", "storage", "clearing", "not_made"].includes(step.code) ? "Could not create invitation" : `${host} declined this invitation`,
         lead: refusal(step.code, host, "create it"),
         facts: [{ caption: "Result", title: "Not created", tone: "failed" }],
         actions: [back, create],

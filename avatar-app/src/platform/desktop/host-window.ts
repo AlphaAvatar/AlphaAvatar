@@ -160,8 +160,8 @@ export interface HostWindowBridge {
   /** The verification as it stands (no Host asked). */
   session(): Promise<OwnerSession>;
   /** What became of the invitation asked for as `operation` on Host `hostId` (verified only):
-   * asked, never made again; null when that Host knows none; `other_host` when another Host
-   * answers here now. */
+   * asked, never made again; null when that Host has no record of it now (which says neither
+   * that it ended nor that it was never made); `other_host` when another Host answers here now. */
   codeOperation(operation: string, hostId: string): Promise<CodeOperation | null | OtherHost | Unverified>;
   /** Open the local window for one request (verified only), as operation `operation` (an ID
    * the page made: what became of it is read by it, `localOperation`). */
@@ -174,7 +174,7 @@ export interface HostWindowBridge {
    * which says nothing of whether it was done; `other_host` when another Host answers now. */
   localOperation(operation: string, hostId: string): Promise<LocalOperation | null | OtherHost>;
   /** A new invitation on Host `hostId` (verified only); the code before it invalidated. */
-  invite(hostId: string, operation: string): Promise<OwnerChange<IssuedCode>>;
+  invite(hostId: string, operation: string, replaces: string | null): Promise<OwnerChange<IssuedCode>>;
   /** Host `hostId`'s devices, verified only (a protected review: nothing read otherwise);
    * `other_host` when another Host answers here now. */
   devices(hostId: string): Promise<readonly DeviceView[] | OtherHost | Unverified>;
@@ -325,7 +325,7 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
     localOperation: (operation, hostId) => ask("localOperation", z.union([otherHostSchema, localOperationSchema.nullable()]), { operation, hostId }),
     session: () => ask("session", sessionSchema, {}),
     codeOperation: (operation, hostId) => ask("codeOperation", codeOperationAnswer, { operation, hostId }),
-    invite: (hostId, operation) => ask("invite", invitedSchema, { hostId, operation }) as Promise<OwnerChange<IssuedCode>>,
+    invite: (hostId, operation, replaces) => ask("invite", invitedSchema, { hostId, operation, replaces }) as Promise<OwnerChange<IssuedCode>>,
     devices: (hostId) => ask("devices", devicesSchema, { hostId }),
     revoke: (deviceId, hostId) => ask("revoke", revokedSchema, { deviceId, hostId }) as Promise<OwnerChange<DeviceView>>,
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),

@@ -73,6 +73,24 @@ function portOf(device: { readonly client: HostClient; readonly id: string }, sc
   return devicePort(entry, supervisor, held);
 }
 
+/** `client`, its next invitation held back: answered at once as lost (no answer), and sent to
+ * the Host only when `arrive` is called, as a request delayed on its way; its answer, or what
+ * refused it. */
+function delaying(client: HostClient): { readonly client: HostClient; arrive(): Promise<unknown> } {
+  let held: (() => Promise<unknown>) | null = null;
+  const delayed = new Proxy(client, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver) as unknown;
+      if (name !== "newCode" || typeof value !== "function" || held !== null) return value;
+      return (...given: unknown[]) => {
+        held = () => (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        return Promise.reject(new HostError("unreachable", "The answer was lost"));
+      };
+    },
+  });
+  return { client: delayed, arrive: () => held!().then((made) => made, (error: unknown) => error) };
+}
+
 /** `client`, its answers to `lost` methods dropped once each after the Host did the work: the
  * call is made, its answer never arrives. */
 function losing(client: HostClient, lost: readonly ("approve" | "newCode" | "revokeDevice")[]): HostClient {
@@ -131,8 +149,9 @@ describe("Devices & access with a real Host", () => {
     expect(access.snapshot().invite).toMatchObject({ step: "unreachable" });
 
     // The invitation the Host made, as a phone on its network would open it (the test is on the
-    // same computer, so its loopback route works here).
-    const made = await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal);
+    // same computer, so its loopback route works here): replacing the code as read now.
+    await access.load();
+    const made = await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), access.snapshot().code?.generation ?? null, new AbortController().signal);
     expect(made.outcome).toBe("done");
     const issued = (made as { value: IssuedCode }).value;
     const phone = new PairingService({ registry, transport: fetchTransport(), crypto: webTestCrypto, newKey, sha256: async (text) => sha256(text) });
@@ -159,7 +178,7 @@ describe("Devices & access with a real Host", () => {
       for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) await delay(50);
       const phonePort = devicePort(saved, supervisor, heldOf());
       expect(phonePort.allowed).toBe(false);
-      await expect(supervisor.operate((client) => client.newCode(randomBytes(16).toString("base64url")))).rejects.toMatchObject({ kind: "forbidden" });
+      await expect(supervisor.operate((client) => client.newCode(randomBytes(16).toString("base64url"), null))).rejects.toMatchObject({ kind: "forbidden" });
       await expect(supervisor.operate((client) => client.revokeDevice(admin.id))).rejects.toMatchObject({ kind: "forbidden" });
       expect(await supervisor.operate((client) => client.pairing().then(() => "read", (error: HostError) => error.kind))).toBe("forbidden");
 
@@ -181,7 +200,8 @@ describe("Devices & access with a real Host", () => {
 
   it("a decision refused by the Host is said so; the request read as the Host has it, never decided twice", async () => {
     const port = portOf(admin, ["manage", "pair"]);
-    const made = await port.invite((await port.pairing(new AbortController().signal) as PairingView).host_id, randomBytes(16).toString("base64url"), new AbortController().signal);
+    const pairing = (await port.pairing(new AbortController().signal)) as PairingView;
+    const made = await port.invite(pairing.host_id, randomBytes(16).toString("base64url"), pairing.code?.generation ?? null, new AbortController().signal);
     const issued = (made as { value: IssuedCode }).value;
     const asking = credential();
     const requestId = randomBytes(16).toString("base64url");
@@ -203,8 +223,8 @@ describe("Devices & access with a real Host", () => {
     const port = portOf(admin, ["manage", "pair"]);
     const access = new HostAccess(port, { clock: still });
     await access.load();
-    const first = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal)) as { value: IssuedCode };
-    const second = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), new AbortController().signal)) as { value: IssuedCode };
+    const first = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), access.snapshot().code?.generation ?? null, new AbortController().signal)) as { value: IssuedCode };
+    const second = (await port.invite(access.snapshot().hostId!, randomBytes(16).toString("base64url"), first.value.generation, new AbortController().signal)) as { value: IssuedCode };
     expect(second.value.generation).not.toBe(first.value.generation);
     await access.load();
     expect(access.snapshot().code?.generation).toBe(second.value.generation);
@@ -231,7 +251,7 @@ describe("answers lost after the Host did the work (review of 69161a32, items 2 
 
   /** A request made with a fresh invitation, as a phone makes one. */
   async function asked(name: string): Promise<string> {
-    const issued = await admin.client.newCode(randomBytes(16).toString("base64url"));
+    const issued = await admin.client.newCode(randomBytes(16).toString("base64url"), (await admin.client.pairing()).code?.generation ?? null);
     const id = randomBytes(16).toString("base64url");
     await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(id, { code: issued.code, generation: issued.generation, deviceName: name, scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
     return id;
@@ -287,6 +307,66 @@ describe("answers lost after the Host did the work (review of 69161a32, items 2 
   }, 60_000);
 });
 
+describe("an invitation arriving late (review of df350c15, item 1)", () => {
+  let host: RunningHost;
+  let admin: { readonly client: HostClient; readonly id: string };
+
+  beforeAll(async () => {
+    host = await startHost();
+    admin = await deviceOf(host, ["manage", "pair"]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  async function phoneAsks(issued: IssuedCode): Promise<string> {
+    const id = randomBytes(16).toString("base64url");
+    await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(id, { code: issued.code, generation: issued.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+    return id;
+  }
+
+  it("A not arrived, asked about (no record), B asked for and made, a phone asking with B, A arriving then: refused by the Host, B and its request stand", async () => {
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+    const ops = [opA, opB];
+    const a = delaying(admin.client);
+    const page = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), a.client), { clock: still, newOperation: () => ops.shift()! });
+    await page.load();
+    await page.invite(); // A: its answer lost, not arrived yet
+    await page.checkInvite();
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown", operation: opA, missing: true }); // No record: kept
+    await page.inviteAnother(); // B, asked for and confirmed
+    const b = (await admin.client.codeOperation(opB)).issued!;
+    const waiting = await phoneAsks(b);
+
+    expect(await a.arrive()).toMatchObject({ kind: "conflict", detail: { code: "pairing_code_changed" } }); // A, late
+    const now = await admin.client.pairing();
+    expect(now.code).toMatchObject({ generation: b.generation, state: "active" });
+    expect(now.requests.find((request) => request.id === waiting)?.state).toBe("pending");
+    expect((await admin.client.codeOperation(opA)).state).toBe("failed"); // Ended, never made
+  }, 120_000);
+
+  it("the other order: A arriving first, B asked for as if it had not: refused, A stands and is recovered; no other invitation made", async () => {
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+    const ops = [opA, opB];
+    const a = delaying(admin.client);
+    const page = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), a.client), { clock: still, newOperation: () => ops.shift()! });
+    await page.load();
+    await page.invite();
+    const madeA = (await a.arrive()) as IssuedCode; // A arrives first
+    await page.inviteAnother(); // B, from what the page read before A arrived
+    expect(page.snapshot().invite).toEqual({ step: "refused", code: "pairing_code_changed" });
+    expect((await admin.client.pairing()).code).toMatchObject({ generation: madeA.generation, state: "active" });
+
+    await page.load(); // A, still held, taken up again
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    await page.checkInvite();
+    expect(page.snapshot().invite).toMatchObject({ step: "unreachable" }); // A, as made (this Host on loopback)
+    expect((await admin.client.pairing()).code?.generation).toBe(madeA.generation);
+    await expect(admin.client.codeOperation(opB)).resolves.toMatchObject({ state: "failed" });
+  }, 120_000);
+});
+
 describe("an invitation recovered after the Host restarted (review of 4e7903e3, item 1)", () => {
   let host: RunningHost;
 
@@ -307,7 +387,7 @@ describe("an invitation recovered after the Host restarted (review of 4e7903e3, 
 
     await host.halt(); // Restarted: the Host keeps its devices, not its operations
     await host.resume();
-    const b = await admin.client.newCode(randomBytes(16).toString("base64url"));
+    const b = await admin.client.newCode(randomBytes(16).toString("base64url"), (await admin.client.pairing()).code?.generation ?? null);
     const waitingId = randomBytes(16).toString("base64url");
     await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(waitingId, { code: b.code, generation: b.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
 

@@ -27,6 +27,7 @@ import pytest
 
 from alphaavatar.host.service.management.components.devices import Devices, digest
 from alphaavatar.host.service.management.components.pairing import Pairing, pairing as module
+from alphaavatar.host.service.management.components.pairing.schemas import Replacing
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER, VISITOR
 from alphaavatar.host.workspace import ApplicationPaths
@@ -250,3 +251,39 @@ async def test_an_operation_of_another_kind_is_not_a_code_nor_a_window(pairing):
     with pytest.raises(ManagementError) as code:
         pairing.local_operation(OWNER, CODE)
     assert code.value.code == "not_found"
+
+
+async def test_a_late_creation_never_ends_the_code_made_after_it_nor_its_waiting_request(pairing):
+    """Review of df350c15, item 1: A not yet arrived, asked about (no record), B made, a phone
+    asking with B; A arriving then is refused, and B and its request stand."""
+    with pytest.raises(ManagementError) as nothing:
+        pairing.code_operation(OWNER, CODE)  # A not arrived yet: no record, nothing made
+    assert nothing.value.code == "not_found"
+    code_b, made_b = await pairing.new_code(OWNER, operation=CODE_AGAIN, replacing=Replacing(None))
+    waiting = pairing.submit(
+        "d2FpdGluZy1yZXF1ZXN0LQ",
+        code=code_b,
+        device_name="Kitchen iPad",
+        scopes=["manage"],
+        credential_sha256=digest("synthetic-device-credential-of-the-waiting-0"),
+    )
+    with pytest.raises(ManagementError) as late:
+        await pairing.new_code(OWNER, operation=CODE, replacing=Replacing(None))  # A, late
+    assert late.value.code == "pairing_code_changed"
+    assert pairing.view(OWNER)["code"]["generation"] == made_b.generation
+    assert waiting.state.value == "pending"
+    assert pairing.code_operation(OWNER, CODE).state == "failed"  # A ended, not made
+
+
+async def test_the_other_order_a_first_then_b_made_as_if_a_had_not_arrived_is_refused(pairing):
+    _, made_a = await pairing.new_code(OWNER, operation=CODE, replacing=Replacing(None))
+    with pytest.raises(ManagementError) as refused:
+        await pairing.new_code(OWNER, operation=CODE_AGAIN, replacing=Replacing(None))
+    assert refused.value.code == "pairing_code_changed"
+    assert pairing.view(OWNER)["code"]["generation"] == made_a.generation  # A stands
+    _, made_b = await pairing.new_code(
+        OWNER, operation="c2VwYXJhdGUtb3BlcmF0aQ", replacing=Replacing(made_a.generation)
+    )
+    assert pairing.view(OWNER)["code"]["generation"] == made_b.generation  # Asked knowing A
+    again, same = await pairing.new_code(OWNER, operation=CODE, replacing=Replacing(None))
+    assert same.generation == made_a.generation  # A's own operation: the code it made, as it is

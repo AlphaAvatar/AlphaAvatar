@@ -52,7 +52,7 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
     held: new HeldChanges({ records, lock: runtimeLock(`page-${locks}`) }).scope("entry-1"),
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view([request("r1", "Studio iPhone"), request("r2", "Kitchen iPad")])),
     devices: jest.fn(async (_hostId: string, _signal: AbortSignal): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d0", "This phone"), device("d1", "Old laptop")]),
-    invite: jest.fn(async (_hostId: string, _operation: string, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
+    invite: jest.fn(async (_hostId: string, _operation: string, _replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId, "Old laptop") })),
     decides: {
@@ -332,7 +332,7 @@ describe("the owner's protected review (reviews of 69161a32 and 4e7903e3)", () =
 });
 
 describe("recovery said as it is (review of 4e7903e3)", () => {
-  it("item 1: an invitation the Host knows no more: said so, nothing made by asking; a new one only when asked", async () => {
+  it("item 1: an invitation the Host has no record of: not taken for one never made; another only when asked for and confirmed", async () => {
     const given = port();
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     given.recover.mockResolvedValueOnce(null);
@@ -340,11 +340,12 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
     await press("Create invitation");
     await press("Create invitation");
     await press("Continue checking");
-    expect(screen.getByText("We can't confirm this invitation")).toBeTruthy();
-    expect(screen.getByText("The current invitation is as it was")).toBeTruthy();
+    expect(screen.getByText("We can't confirm this invitation yet")).toBeTruthy();
+    expect(screen.getByText(/doesn't mean it ended or was never made/)).toBeTruthy();
     expect(given.invite).toHaveBeenCalledTimes(1);
     await press("Start another invitation…");
     expect(screen.getByText("Start a separate invitation?")).toBeTruthy();
+    expect(screen.getByText(/It ends the current one, and any request waiting with it/)).toBeTruthy();
     expect(given.invite).toHaveBeenCalledTimes(1); // Only once confirmed
     await press("Continue");
     expect(given.invite).toHaveBeenCalledTimes(2);
