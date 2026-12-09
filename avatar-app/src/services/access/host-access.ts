@@ -17,7 +17,8 @@
  *   code it replaces was still current when read it is kept (`missing`); when it had changed
  *   already, the Host can never make it (`untold`). Another invitation is the person's own, asked
  *   for and confirmed. One made lets go only those held invitations that replaced the same code
- *   (the Host made it in their place); each other one is asked about by itself.
+ *   (the Host made it in their place; replacing none proves nothing, a restarted Host has none
+ *   again); each other one is asked about by itself.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -286,8 +287,10 @@ export class HostAccess {
   /** `made` known made: let go the invitations held for its Host that replaced the same code.
    * The Host made `made` in that code's place, and a code is never current again, so none of
    * those can ever be made. Any other (one replacing `made`'s own code, say) is kept, to be asked
-   * about by itself. */
+   * about by itself. Replacing none proves nothing: a restarted Host has none again, and another
+   * replacing none may be made then. */
   async #settleReplaced(made: Extract<HeldChange, { kind: "invite" }>): Promise<void> {
+    if (made.before === null) return;
     let held: readonly HeldChange[];
     try {
       held = await this.#port.held.list();

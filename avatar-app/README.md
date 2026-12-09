@@ -378,7 +378,8 @@ place, the Host can never make it. Another invitation is made only when the pers
 confirms; it ends the current one and its waiting requests (devices already allowed keep their
 access). An invitation known made lets go only the held ones that replaced the same invitation (the
 Host made it in their place); any other, such as one made after it, is kept and asked about by
-itself, whatever runtime or page sent it. A revocation whose answer was lost is
+itself, whatever runtime or page sent it. One that replaced none proves nothing of the others that
+replaced none: a restarted Host has none again, and each of them may be made. A revocation whose answer was lost is
 settled by the device gone from the list; still listed proves nothing (it may still be applied),
 and revoking again, only when asked, is the same revocation. A recovery that could not be made
 (another Host answered, the verification ended, no Host answered), or a revocation sent again and
