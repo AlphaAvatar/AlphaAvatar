@@ -964,6 +964,88 @@ describe("an invitation made between the two readings is recovered (review of 82
   });
 });
 
+describe("every invitation held is asked about, the newest shown (review of 0d127e7f)", () => {
+  const OP_C1 = "aW52aXRhdGlvbi1jLTAwMDE";
+  const OP_C2 = "aW52aXRhdGlvbi1jLTAwMDI";
+  const held = (records: MemoryRecords, lock: string) => new HeldChanges({ records, lock: runtimeLock(lock) }).scope("entry-1");
+  const operationsOf = async (changes: ScopedChanges) => (await changes.list()).map((change) => (change as { operation: string }).operation);
+
+  /** A Host as it keeps its codes, the page's invitations sent through `sent`, the reopened page
+   * asking through the same Host; storage shared. */
+  function setting(sent: (host: ReturnType<typeof hostCodes>, operation: string, replaces: string | null) => Change<IssuedCode>, first: string | null = null) {
+    const records = new MemoryRecords();
+    const lock = `shared-${(locks += 1)}`;
+    const host = hostCodes(first);
+    const reads = { pairing: jest.fn(async () => host.view()), recover: jest.fn(async (_hostId: string, operation: string) => host.recover(operation)) };
+    const invite = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal) => sent(host, operation, replaces));
+    const ops = [OP_A, OP_B];
+    const page = new HostAccess(port({ ...reads, invite }, held(records, lock)), { clock: still, newOperation: () => ops.shift()! });
+    const reopen = () => new HostAccess(port(reads, held(records, lock)), { clock: still, newOperation });
+    return { host, reads, invite, page, reopen, kept: () => operationsOf(held(records, lock)) };
+  }
+
+  it("A not arrived; B asked for and confirmed, made, its answer lost; [A, B] held: reopened, B is taken up and recovered, A kept, nothing made", async () => {
+    const { host, reads, invite, page, reopen, kept } = setting((host, operation, replaces) => (operation === OP_B && host.make(operation, replaces), { outcome: "unknown" }));
+    await page.load();
+    await page.invite(); // A, replacing none: never arrives
+    await page.checkInvite();
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A, missing: true });
+    await page.inviteAnother(); // B, confirmed: made, its answer lost
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+    expect(await kept()).toEqual([OP_A, OP_B]);
+    page.leave();
+
+    const reopened = reopen();
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B }); // The one asked for last
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+    expect(reads.recover.mock.calls.map((call) => call[1])).toContain(OP_B);
+    expect(await kept()).toEqual([OP_A]); // A still not known: kept, never taken for failed
+    expect(invite).toHaveBeenCalledTimes(2); // Nothing made by checking
+  });
+
+  it("the other way round: A arrives and is made, B never does; the newest (B) shown, the check finds A made and shows it, B kept", async () => {
+    let arriveA = () => undefined as unknown;
+    const { host, invite, page, reopen, kept } = setting((host, operation, replaces) => {
+      if (operation === OP_A) arriveA = () => host.make(operation, replaces);
+      return { outcome: "unknown" };
+    });
+    await page.load();
+    await page.invite();
+    await page.checkInvite(); // A: no record yet
+    await page.inviteAnother(); // B: never arrives
+    arriveA(); // A arrives, the Host having none: made, its answer lost
+    page.leave();
+
+    const reopened = reopen();
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } }); // A, found by asking
+    expect(await kept()).toEqual([OP_B]); // B, replacing none, may still arrive: kept
+    expect(invite).toHaveBeenCalledTimes(2);
+  });
+
+  it("the shown one ended unmade while another is still not known: that one shown in its place, kept", async () => {
+    const { host, page, reopen, kept } = setting(() => ({ outcome: "unknown" })); // Neither arrives
+    await page.load();
+    await page.invite(); // A, replacing none
+    host.make(OP_C1, null); // Another client's C1
+    await page.load();
+    await page.inviteAnother(); // B, replacing C1, confirmed
+    host.make(OP_C2, host.current); // Another client's C2, replacing C1: B can never be made
+    page.leave();
+
+    const reopened = reopen();
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_B });
+    await reopened.checkInvite();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: OP_A, missing: true }); // B gone; A in its place
+    expect(await kept()).toEqual([OP_A]);
+  });
+});
+
 describe("recovery that could not be made keeps the original (review of 4e7903e3, item 2)", () => {
   it("a revocation sent again, refused by another Host: the first still not known, held; sent again later and done: revoked", async () => {
     const given = port({ devices: jest.fn(async () => [device("d1")]) });

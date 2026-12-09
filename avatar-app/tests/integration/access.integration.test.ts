@@ -536,6 +536,48 @@ describe("two runtimes on one storage (review of 82d4343a)", () => {
     expect((await admin.client.pairing()).code?.generation).toBe(madeA.generation); // Nothing made by checking
     expect(await runtime().list()).toEqual([]);
   }, 180_000);
+
+  it("A held, never arrived; B asked for and confirmed, made, its answer lost (review of 0d127e7f): reopened, B is taken up and recovered, A kept; A arriving then is refused, and its end is found", async () => {
+    await host.halt();
+    await host.resume(); // A fresh start: no code current
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`newest-${randomBytes(4).toString("hex")}`);
+    const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
+    const kept = async () => (await runtime().list()).map((change) => (change as { operation: string }).operation);
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+    const ops = [opA, opB];
+
+    const a = delaying(admin.client); // A held back on its way
+    const first = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), losing(a.client, ["newCode"])), { clock: still, newOperation: () => ops.shift()! });
+    await first.load();
+    expect(first.snapshot().code).toBeNull();
+    await first.invite(); // A, replacing none
+    await first.checkInvite();
+    expect(first.snapshot().invite).toMatchObject({ step: "unknown", operation: opA, missing: true });
+    await first.inviteAnother(); // B, confirmed: the Host makes it, its answer lost
+    expect(first.snapshot().invite).toMatchObject({ step: "unknown", operation: opB });
+    expect(await kept()).toEqual([opA, opB]);
+    first.leave();
+
+    const reopened = new HostAccess(portOf(admin, ["manage", "pair"], runtime()), { clock: still });
+    await reopened.load();
+    expect(reopened.snapshot().invite).toMatchObject({ step: "unknown", operation: opB }); // The one asked for last
+    await reopened.checkInvite();
+    const b = (await admin.client.codeOperation(opB)).issued!;
+    expect(reopened.snapshot().invite.step).toBe("unreachable"); // B, as the Host made it (on loopback)
+    expect((await admin.client.pairing()).code?.generation).toBe(b.generation); // Nothing made by checking
+    expect(await kept()).toEqual([opA]); // A not known: kept
+    await expect(admin.client.codeOperation(opA)).rejects.toMatchObject({ detail: { code: "not_found" } });
+
+    expect(await a.arrive()).toMatchObject({ kind: "conflict", detail: { code: "pairing_code_changed" } }); // A, late: B current
+    const again = new HostAccess(portOf(admin, ["manage", "pair"], runtime()), { clock: still });
+    await again.load();
+    expect(again.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
+    await again.checkInvite();
+    expect(again.snapshot().invite).toEqual({ step: "refused", code: "not_made" }); // As the Host says
+    expect(await kept()).toEqual([]);
+    expect((await admin.client.pairing()).code?.generation).toBe(b.generation);
+  }, 180_000);
 });
 
 describe("an invitation recovered after the Host restarted (review of 4e7903e3, item 1)", () => {
