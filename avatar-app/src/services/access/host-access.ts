@@ -20,10 +20,15 @@
  *   made lets go only those held invitations that replaced the same code (the Host made it in
  *   their place; replacing none proves nothing, a restarted Host has none again); each other one
  *   is asked about by itself. Several held: a page takes up the newest (the one last asked for),
- *   and a check asks about every one, each by its operation; of those made, the one the Host made
- *   last is shown (none of the others replaced it; else the latest by the Host's clock), and
- *   those not known stay held. Asking about another stopped (no Host, another Host, the
- *   verification ended) is said of the page as a failed reading is; what was found stays.
+ *   and a check reads the Host, asks about every one, each by its operation, then reads the
+ *   Host's code again: of those made, the one that code is, is current (a code is never current
+ *   again: the others ended); never by a code read before, the Host's clock or the order asked
+ *   for. Until such a reading, a made one is shown not confirmed, and all stay held. Those not
+ *   known stay held and counted (`heldInvites`); meanwhile no other is made by itself. Asking
+ *   about another stopped (no Host, another Host, the verification ended) is said of the page as
+ *   a failed reading is; what was found stays.
+ * - An invitation is said current or ended only by the Host's code as of after it was had: the
+ *   Host's answer making it, or a reading begun since; a code read before says nothing of it.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -56,8 +61,11 @@ const UNENDING = new AbortController().signal;
 export type InviteStep =
   | { readonly step: "none" }
   | { readonly step: "creating" }
-  /** P02: made here; `link` its invitation, which names a route another device can use. */
-  | { readonly step: "shown"; readonly issued: IssuedCode; readonly link: string }
+  /** P02: made here, or found made by asking (`operation`, what made it); `link` its
+   * invitation, which names a route another device can use. `confirmed`: the Host's code
+   * (`code`) is known as of after it was had (a reading begun since, or the Host's own answer
+   * making it); only then is it said current or ended, before not confirmed yet. */
+  | { readonly step: "shown"; readonly issued: IssuedCode; readonly link: string; readonly operation: string; readonly confirmed: boolean }
   /** Made, but naming no route another device can use: said so, not offered (`problem`). */
   | { readonly step: "unreachable"; readonly problem: string }
   /** P18: sent, no answer: asked about by its `operation`, replacing the code generation
@@ -80,8 +88,9 @@ export type InviteStep =
   /** P11: refused (its code), or not made (`not_made`). */
   | { readonly step: "refused"; readonly code: string };
 
-/** What became of the invitation shown, as the pairing's code says now. */
-export type InvitationState = "active" | "expired" | "replaced" | "used" | "invalidated";
+/** What became of the invitation shown, as the pairing's code says now; `unconfirmed`: no code
+ * read since it was had says yet. */
+export type InvitationState = "active" | "expired" | "replaced" | "used" | "invalidated" | "unconfirmed";
 
 export type DecisionStep =
   | { readonly step: "deciding"; readonly decision: "approve" | "reject" }
@@ -139,6 +148,10 @@ export interface AccessState {
   readonly requests: readonly PairingRequest[];
   readonly devices: readonly DeviceView[];
   readonly invite: InviteStep;
+  /** Invitations held for this Host whose result is not settled, apart from the one `invite`
+   * is: each asked about at the next check (`checkInvite`); meanwhile no other is made unless
+   * asked for and confirmed. */
+  readonly heldInvites: number;
   readonly decisions: Readonly<Record<string, DecisionStep>>;
   /** What each request decided here was, as shown when it was decided. */
   readonly decided: Readonly<Record<string, PairingRequest>>;
@@ -161,13 +174,17 @@ const INITIAL: AccessState = {
   requests: [],
   devices: [],
   invite: { step: "none" },
+  heldInvites: 0,
   decisions: {},
   decided: {},
   revocations: {},
 };
 
-/** What became of the invitation `issued`, as the pairing's `code` says at `now`. */
-export function invitationState(issued: IssuedCode, code: PairingCode | null, now: number): InvitationState {
+/** What became of the invitation `shown`, as the pairing's `code` says at `now`: said only once
+ * that code is known as of after it was had (its expiry, the Host's own time, aside). */
+export function invitationState(shown: Extract<InviteStep, { step: "shown" }>, code: PairingCode | null, now: number): InvitationState {
+  const { issued } = shown;
+  if (!shown.confirmed) return now >= Date.parse(issued.expires_at) ? "expired" : "unconfirmed";
   if (code === null || code.generation !== issued.generation) return "replaced";
   if (code.state === "consumed") return "used";
   if (code.state === "invalidated") return "invalidated";
@@ -181,13 +198,35 @@ function decisionOf(held: HeldChange): held is Extract<HeldChange, { kind: "appr
 
 type HeldInvite = Extract<HeldChange, { kind: "invite" }>;
 
+/** The Host's code as its answer making `issued` gives it. */
+function codeOf(issued: IssuedCode): PairingCode {
+  return { created_at: issued.created_at, expires_at: issued.expires_at, generation: issued.generation, state: issued.state };
+}
+
+/** How many invitations in `held` are other than the one `invite` is (`skip`: their result known
+ * here, or under way). */
+function heldBeside(held: readonly HeldChange[], invite: InviteStep, skip: (change: HeldChange) => boolean): number {
+  const own = invite.step === "unknown" || invite.step === "shown" ? invite.operation : null;
+  return held.filter((change) => change.kind === "invite" && change.operation !== own && !skip(change)).length;
+}
+
 /** What the Host says of a held invitation asked about by its operation: still not known (and
  * why), made, or ended unmade; or the Host itself could not be asked (`not`). */
 type Asked =
   | { readonly kept: { readonly pending?: true; readonly missing?: true } }
   | { readonly made: IssuedCode }
   | { readonly ended: "not_made" | "untold" }
-  | { readonly not: "unread" | "elsewhere" | "unverified" | "lapsed" };
+  | { readonly not: AskStop };
+
+/** Why the Host could not be asked: no Host answered, another did, the verification ended. */
+type AskStop = "unread" | "elsewhere" | "unverified" | "lapsed";
+
+/** An invitation known made: what made it, and its held record (none: let go already). */
+interface Made {
+  readonly issued: IssuedCode;
+  readonly operation: string;
+  readonly change: HeldInvite | null;
+}
 
 export class HostAccess {
   readonly #port: AccessPort;
@@ -244,7 +283,7 @@ export class HostAccess {
    * is shown. */
   invitation(now: number): InvitationState | null {
     const step = this.#state.invite;
-    return step.step === "shown" ? invitationState(step.issued, this.#state.code, now) : null;
+    return step.step === "shown" ? invitationState(step, this.#state.code, now) : null;
   }
 
   #show(change: Partial<AccessState>): void {
@@ -332,7 +371,7 @@ export class HostAccess {
 
   /* Changes and their outcomes */
 
-  #issued(issued: IssuedCode): InviteStep {
+  #issued(issued: IssuedCode, operation: string, confirmed: boolean): InviteStep {
     const link = issued.invitation;
     if (link === null) return { step: "unreachable", problem: issued.invitation_problem ?? "No address another device can reach is known" };
     try {
@@ -342,7 +381,7 @@ export class HostAccess {
     } catch (error) {
       return { step: "unreachable", problem: error instanceof InvitationError ? error.message : "The Host's invitation could not be read" };
     }
-    return { step: "shown", issued, link };
+    return { step: "shown", issued, link, operation, confirmed };
   }
 
   /** What `sent` of the held `change` shows. "held": it was not sent (another change stops it):
@@ -416,17 +455,22 @@ export class HostAccess {
         show((state) => ({ decisions: { ...state.decisions, [id]: step } }));
         return;
       }
-      case "invite":
-        show({
-          invite:
-            outcome.outcome === "done"
-              ? this.#issued(outcome.value as IssuedCode)
-              : outcome.outcome === "unknown"
-                ? { step: "unknown", operation: change.operation, before: change.before, pending: false, unread: false, elsewhere: false, missing: false }
-                : { step: "refused", code: outcome.code },
+      case "invite": {
+        if (outcome.outcome !== "done") {
+          show({ invite: outcome.outcome === "unknown" ? { step: "unknown", operation: change.operation, before: change.before, pending: false, unread: false, elsewhere: false, missing: false } : { step: "refused", code: outcome.code } });
+          return;
+        }
+        // The Host's answer making it: its code then, replacing `before`. The page's code read as
+        // that one (or as this): none newer known, this the Host's code; read as another: that
+        // came after (a code is never current again), this ended.
+        const issued = outcome.value as IssuedCode;
+        show((state) => {
+          const read = state.code?.generation ?? null;
+          return { invite: this.#issued(issued, change.operation, true), ...(read === change.before || read === issued.generation ? { code: codeOf(issued) } : {}) };
         });
-        if (outcome.outcome === "done") await this.#settleReplaced(change);
+        await this.#settleReplaced(change);
         return;
+      }
       case "revoke": {
         // Gone already (`not_found`): no device to revoke, which is what was asked.
         const step: RevokeStep =
@@ -484,7 +528,8 @@ export class HostAccess {
       if (running !== null) this.#await(taken, running, keyOf(taken));
       invite = running !== null ? { step: "creating" } : { step: "unknown", operation: taken.operation, before: taken.before, pending: false, unread: false, elsewhere: false, missing: false };
     }
-    return { decisions, decided, revocations, invite };
+    const heldInvites = heldBeside(held, invite, (change) => this.#known.has(keyOf(change)) || this.#clearing.has(keyOf(change)) || this.#port.held.running(change) !== null);
+    return { decisions, decided, revocations, invite, heldInvites };
   }
 
   /* The owner's verification */
@@ -575,6 +620,8 @@ export class HostAccess {
     // A reading begun before the review locked since shows nothing.
     const shownNow = (change: (state: AccessState) => Partial<AccessState>) => epoch === this.#epoch && show(change);
     await this.#clear();
+    // The invitation shown as this reading begins: had before it, its code is read now.
+    const began = this.#state.invite;
     try {
       const pairing = await this.#port.pairing(signal);
       const shown = this.#state.hostId;
@@ -593,8 +640,12 @@ export class HostAccess {
         return false;
       }
       const held = (await this.#port.held.list()).filter((change) => change.hostId === pairing.host_id);
-      return shownNow((state) => ({
-        ...this.#heldState(state, held),
+      return shownNow((state) => {
+        const taken = this.#heldState(state, held);
+        const confirmed = taken.invite === began && began.step === "shown" && !began.confirmed;
+        return {
+        ...taken,
+        ...(confirmed ? { invite: { ...began, confirmed: true } } : {}),
         load: "ready",
         lock: null,
         current: true,
@@ -604,7 +655,8 @@ export class HostAccess {
         code: pairing.code,
         requests: pairing.requests.filter((request) => request.state === "pending"),
         devices,
-      }));
+        };
+      });
     } catch (error) {
       if (signal.aborted) return false;
       const problem = error instanceof Error ? error.message : "The Host could not be read";
@@ -647,8 +699,11 @@ export class HostAccess {
   async #invite(another: boolean): Promise<void> {
     const hostId = this.#state.hostId;
     const now = this.#state.invite.step;
-    // While one is not known, another only when the person asks for it (it ends the current one).
-    if (hostId === null || now === "creating" || (now === "unknown" && !another)) return;
+    // While one is not known (shown, made but not confirmed current, or held beside it), another
+    // only when the person asks for it (it ends the current one).
+    const step = this.#state.invite;
+    const unsettled = now === "unknown" || (step.step === "shown" && !step.confirmed) || this.#state.heldInvites > 0;
+    if (hostId === null || now === "creating" || (unsettled && !another)) return;
     const show = this.#on();
     const page = this.#page;
     if (!(await this.#clear())) {
@@ -704,23 +759,42 @@ export class HostAccess {
       await this.#settle(one);
       return { ended: "untold" };
     }
-    await this.#settle(one);
-    return found.state === "failed" || found.issued === null ? { ended: "not_made" } : { made: found.issued };
+    if (found.state === "failed" || found.issued === null) {
+      await this.#settle(one);
+      return { ended: "not_made" };
+    }
+    return { made: found.issued }; // Kept until a reading says which made one is current
+  }
+
+  /** How many invitations held for `hostId` the page does not show, as stored now. */
+  async #countHeld(show: Show, hostId: string): Promise<void> {
+    let held: readonly HeldChange[];
+    try {
+      held = await this.#port.held.list();
+    } catch {
+      return; // Counted again at the next reading
+    }
+    const mine = held.filter((change) => change.hostId === hostId);
+    show((state) => ({ heldInvites: heldBeside(mine, state.invite, (change) => this.#known.has(keyOf(change)) || this.#clearing.has(keyOf(change)) || this.#port.held.running(change) !== null) }));
   }
 
   async #checkInvite(): Promise<void> {
-    const step = this.#state.invite;
     const hostId = this.#state.hostId;
-    if (step.step !== "unknown" || hostId === null) return;
+    const step = this.#state.invite;
+    if (hostId === null || step.step === "creating") return;
     const show = this.#on();
-    const change: HeldInvite = { kind: "invite", hostId, operation: step.operation, before: step.before };
-    const running = this.#port.held.running(change);
-    if (running !== null) {
-      await this.#apply(show, change, await running);
-      return;
+    const own: HeldInvite | null = step.step === "unknown" ? { kind: "invite", hostId, operation: step.operation, before: step.before } : null;
+    if (own !== null) {
+      const running = this.#port.held.running(own);
+      if (running !== null) {
+        await this.#apply(show, own, await running);
+        return;
+      }
     }
     // Asked about, never made again: what the Host says of each operation is what settles it.
-    const still = (more: Partial<Extract<InviteStep, { step: "unknown" }>>) => show({ invite: { ...step, pending: false, unread: false, elsewhere: false, missing: false, ...more } });
+    const still = (more: Partial<Extract<InviteStep, { step: "unknown" }>>) => {
+      if (step.step === "unknown") show({ invite: { ...step, pending: false, unread: false, elsewhere: false, missing: false, ...more } });
+    };
     // The current code read first, then the operations asked about: one made in between is found
     // by the asking, and no record of it after a code other than the one it replaces was read
     // means the Host could not make it any more.
@@ -731,68 +805,78 @@ export class HostAccess {
     }
     const seen = this.#state.code?.generation ?? null;
 
-    // The shown one first: what stops the asking (no Host, another Host, the verification
-    // ended) is said of it, and all stays held.
-    const asked = await this.#askInvite(change, seen);
-    if ("not" in asked) {
-      if (asked.not === "unread") still({ unread: true });
-      else if (asked.not === "elsewhere") still({ elsewhere: true });
-      else this.#lockOn(show, asked.not === "lapsed" ? "lapsed" : "needed"); // Nothing asked: kept, asked again once verified
-      return;
-    }
-
-    // Then every other invitation held for this Host, newest first, each by itself: one asked for
-    // and confirmed since, made, its answer lost, is found, never hidden behind the one shown;
-    // what is not known stays held, asked about again at the next check.
+    // Every invitation held for this Host, each by its operation: the page's own first, then the
+    // others, newest first (one asked for and confirmed since, made, its answer lost, is found,
+    // never hidden behind the one shown). The one shown is known made: not asked again.
     let held: readonly HeldChange[] = [];
     try {
       held = await this.#port.held.list();
     } catch {
-      // Only the shown one asked this time
+      // Only the page's own asked this time
     }
-    const others = held.filter((one): one is HeldInvite => one.kind === "invite" && one.hostId === hostId && one.operation !== change.operation && this.#port.held.running(one) === null && !this.#clearing.has(keyOf(one)));
-    const made = "made" in asked ? [{ change, issued: asked.made }] : [];
+    const shown = step.step === "shown" ? step : null;
+    const invites = held.filter((one): one is HeldInvite => one.kind === "invite" && one.hostId === hostId && this.#port.held.running(one) === null && !this.#clearing.has(keyOf(one)));
+    const others = invites.filter((one) => one.operation !== own?.operation && one.operation !== shown?.operation).reverse();
+    const made: Made[] = shown !== null ? [{ issued: shown.issued, operation: shown.operation, change: invites.find((one) => one.operation === shown.operation) ?? null }] : [];
     const kept: { readonly change: HeldInvite; readonly kept: Extract<Asked, { kept: unknown }>["kept"] }[] = [];
-    let stopped: Extract<Asked, { not: unknown }>["not"] | null = null;
-    for (const other of [...others].reverse()) {
-      const answer = await this.#askInvite(other, seen);
+    let ownAsked: Asked | null = null;
+    let stopped: AskStop | null = null;
+    for (const one of own !== null ? [own, ...others] : others) {
+      const answer = await this.#askInvite(one, seen);
+      if (one === own) ownAsked = answer;
       if ("not" in answer) {
-        stopped = answer.not; // Those left kept, asked about again at the next check
+        stopped = answer.not; // Those left held, asked about again at the next check
         break;
       }
-      if ("made" in answer) made.push({ change: other, issued: answer.made });
-      if ("kept" in answer) kept.push({ change: other, kept: answer.kept });
+      if ("made" in answer) made.push({ issued: answer.made, operation: one.operation, change: one });
+      if ("kept" in answer) kept.push({ change: one, kept: answer.kept });
+    }
+    if (ownAsked !== null && "not" in ownAsked) {
+      // The page's own not asked: said of it; all held (asked again once verified, when locked).
+      if (ownAsked.not === "unread") still({ unread: true });
+      else if (ownAsked.not === "elsewhere") still({ elsewhere: true });
+      else this.#lockOn(show, ownAsked.not === "lapsed" ? "lapsed" : "needed");
+      return;
     }
 
-    // Shown: the one made last, never by the code read before asking (one may be made since)
-    // nor by the order they were asked for. One made while another of them was the Host's code
-    // (its `before`) replaced that one; of those none replaced, the latest by the Host's clock.
-    const standing = made.filter((one) => !made.some((other) => other.change.before === one.issued.generation));
-    const at = (one: (typeof made)[number]) => Date.parse(one.issued.created_at) || 0;
-    const last = (standing.length > 0 ? standing : made).reduce<(typeof made)[number] | null>((best, one) => (best === null || at(one) > at(best) ? one : best), null);
-    if (last !== null) {
-      show({ invite: this.#issued(last.issued) });
-      for (const one of made) await this.#settleReplaced(one.change);
-    } else if ("kept" in asked) {
-      still(asked.kept);
-    } else if (kept[0] !== undefined) {
-      // The shown one ended unmade: another still not known is shown in its place (the one asked
+    // Made: which one is current is told only by the Host's code read after the asking (a code
+    // is never current again: the others have ended, their records let go then). Never by a code
+    // read before (one may be made since), the Host's clock or the order asked for. Without that
+    // reading (the asking stopped, or the reading failed), all stay held, the one shown said not
+    // confirmed yet.
+    if (made.length > 0) {
+      const read = stopped === null && (await this.#fresh());
+      const code = this.#state.code?.generation ?? null;
+      const chosen = (read ? made.find((one) => one.issued.generation === code) : undefined) ?? made[0]!;
+      show({ invite: this.#issued(chosen.issued, chosen.operation, read) });
+      for (const one of made) {
+        if (one.change === null) continue;
+        await this.#settleReplaced(one.change);
+        if (read) await this.#settle(one.change);
+      }
+    } else if (ownAsked !== null && "kept" in ownAsked) {
+      still(ownAsked.kept);
+    } else if (own !== null && kept[0] !== undefined) {
+      // The page's own ended unmade: another still not known is shown in its place (the one asked
       // for last).
       const following = kept[0];
       show({ invite: { step: "unknown", operation: following.change.operation, before: following.change.before, pending: false, unread: false, elsewhere: false, missing: false, ...following.kept } });
-    } else {
-      show({ invite: "ended" in asked && asked.ended === "untold" ? { step: "untold" } : { step: "refused", code: "not_made" } });
+    } else if (ownAsked !== null && "ended" in ownAsked) {
+      show({ invite: ownAsked.ended === "untold" ? { step: "untold" } : { step: "refused", code: "not_made" } });
     }
 
-    // What stopped the asking about another, said of the page as a reading's would be; what was
-    // found stays shown (kept under a lock), the rest held: no Host answered, shown as last
+    // What stopped the asking about another, said of the page as a reading's would be; the rest
+    // held, counted, asked about again at the next check: no Host answered, shown as last
     // confirmed; another Host answered; the verification ended, locked.
     if (stopped === "unread") show((state) => (state.load === "ready" ? { current: false, problem: "The Host didn't answer while another invitation was being checked" } : {}));
     else if (stopped === "elsewhere") show({ load: "elsewhere" });
     else if (stopped !== null) this.#lockOn(show, stopped === "lapsed" ? "lapsed" : "needed");
+    await this.#countHeld(show, hostId);
   }
 
-  /** P18: ask the Host what became of the invitation whose answer was lost, by its operation. */
+  /** P18: read the Host, then ask what became of every invitation held for it (each by its
+   * operation; the one shown first), then read again for which made one is current. Asks
+   * nothing to be made. */
   checkInvite(): Promise<void> {
     return this.#alone("invite", () => this.#checkInvite());
   }

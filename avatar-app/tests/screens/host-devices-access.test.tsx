@@ -384,11 +384,12 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
 });
 
 describe("several invitations held (review of 0ee72b0b, item 2)", () => {
-  it("B found made, asking about A stopped: B's invitation shown, said as last confirmed with Try again; A held", async () => {
+  it("B found made, asking about A stopped: B said not confirmed yet, as last confirmed, A held; Continue checking pressed: A asked, B confirmed and offered (review of ba93b774)", async () => {
     const [A, B] = ["aW52aXRhdGlvbi1hLTAwMDE", "aW52aXRhdGlvbi1iLTAwMDE"];
     const records = new MemoryRecords();
     records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": [A, B].map((operation) => ({ kind: "invite", hostId: HOST, operation, before: null })) } }));
     const given = port({}, records);
+    const kept = () => (JSON.parse(records.values.get("alphaavatar.access") ?? '{"held":{}}') as { held: Record<string, { operation: string }[]> }).held["entry-1"]?.map((change) => change.operation) ?? [];
     given.recover.mockImplementation(async (_hostId: string, operation: string) => {
       if (operation === A) throw new Error("offline"); // No Host answered
       return { host_id: HOST, operation, state: "done", issued: issued() };
@@ -396,10 +397,83 @@ describe("several invitations held (review of 0ee72b0b, item 2)", () => {
     await open(given);
     await press("Checking invitation result"); // B, the one asked for last
     await press("Continue checking");
+    expect(screen.getByText("Checking this invitation")).toBeTruthy(); // B, not offered before it is confirmed
     expect(screen.getByText(/Couldn't read Studio Mac just now/)).toBeTruthy();
-    expect(screen.getByLabelText("Try again")).toBeTruthy();
-    expect(screen.getByText("Share this invitation")).toBeTruthy(); // B's invitation, shown
-    const held = JSON.parse(records.values.get("alphaavatar.access")!) as { held: Record<string, { operation: string }[]> };
-    expect(held.held["entry-1"]!.map((change) => change.operation)).toEqual([A]);
+    expect(screen.getByText("Result not confirmed yet")).toBeTruthy(); // A, beside it
+    expect(screen.queryByLabelText("Create invitation")).toBeNull();
+    expect(kept()).toEqual([A, B]);
+
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => ({ host_id: HOST, operation, state: operation === A ? "failed" : "done", issued: operation === A ? null : issued() }));
+    const asked = given.recover.mock.calls.length;
+    await press("Continue checking");
+    expect(given.recover.mock.calls.slice(asked).map((call) => call[1])).toEqual([A]); // A asked; B known made, read
+    expect(screen.getByText("Share this invitation")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't read Studio Mac just now/)).toBeNull();
+    expect(kept()).toEqual([]);
+    expect(given.invite).not.toHaveBeenCalled();
+  });
+});
+
+describe("a made invitation offered only once the Host's code read after it says so; held ones checked on (review of ba93b774)", () => {
+  const [A, B] = ["aW52aXRhdGlvbi1hLTAwMDE", "aW52aXRhdGlvbi1iLTAwMDE"];
+  const heldOf = (records: MemoryRecords) => (JSON.parse(records.values.get("alphaavatar.access") ?? '{"held":{}}') as { held: Record<string, { operation: string }[]> }).held["entry-1"]?.map((change) => change.operation) ?? [];
+  const holding = (records: MemoryRecords, changes: { operation: string; before: string | null }[]) => records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": changes.map((change) => ({ kind: "invite", hostId: HOST, ...change })) } }));
+
+  it("item 1: B found made after the page read A: offered as current at once, before any later reading; nothing to create over it, nothing made", async () => {
+    const [G_A, G_B] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    const records = new MemoryRecords();
+    holding(records, [{ operation: B, before: G_A }]);
+    let current = G_A;
+    const given = port({}, records);
+    given.pairing.mockImplementation(async () => ({ ...view([]), code: { ...view([]).code!, generation: current } }));
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => {
+      current = G_B; // B made before it is asked about
+      return { host_id: HOST, operation, state: "done", issued: { ...issued(), generation: G_B } };
+    });
+    await open(given);
+    await press("Checking invitation result");
+    await press("Continue checking");
+    expect(screen.getByText("Share this invitation")).toBeTruthy();
+    expect(screen.queryByText("Invitation invalidated")).toBeNull();
+    expect(screen.queryByLabelText("Create invitation")).toBeNull();
+    await press("View requests");
+    expect(screen.getAllByLabelText("Show invitation").length).toBeGreaterThan(0);
+    expect(given.invite).not.toHaveBeenCalled();
+    expect(heldOf(records)).toEqual([]);
+  });
+
+  it("item 2: asking about A stopped: Try again on the page of devices reads the Host, asks nothing, and the earlier invitation stays offered; Continue checking there asks A", async () => {
+    const records = new MemoryRecords();
+    holding(records, [
+      { operation: A, before: null },
+      { operation: B, before: null },
+    ]);
+    const given = port({}, records);
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => {
+      if (operation === A) throw new Error("offline");
+      return { host_id: HOST, operation, state: "done", issued: issued() };
+    });
+    await open(given);
+    await press("Checking invitation result");
+    await press("Continue checking"); // B found made; A, no Host
+    await press("Back to devices");
+    expect(screen.getByText(/Couldn't read Studio Mac just now/)).toBeTruthy();
+    expect(screen.getByLabelText("Earlier invitation")).toBeTruthy();
+
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => ({ host_id: HOST, operation, state: operation === A ? "failed" : "done", issued: operation === A ? null : issued() }));
+    const asked = given.recover.mock.calls.length;
+    await press("Try again"); // The facts read again
+    expect(screen.queryByText(/Couldn't read Studio Mac just now/)).toBeNull();
+    expect(given.recover.mock.calls.length).toBe(asked); // Nothing asked by reading
+    expect(screen.getByLabelText("Earlier invitation")).toBeTruthy(); // A still not known: still offered
+    expect(screen.queryByLabelText("Create invitation")).toBeNull();
+
+    await press("Earlier invitation");
+    await press("Continue checking");
+    expect(given.recover.mock.calls.slice(asked).map((call) => call[1])).toEqual([A]);
+    expect(screen.getByText("Share this invitation")).toBeTruthy(); // B, current as read
+    expect(screen.queryByText("Result not confirmed yet")).toBeNull();
+    expect(heldOf(records)).toEqual([]);
+    expect(given.invite).not.toHaveBeenCalled();
   });
 });

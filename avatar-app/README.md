@@ -382,13 +382,20 @@ Host made it in their place); any other, such as one made after it, is kept and 
 itself, whatever runtime or page sent it. One that replaced none proves nothing of the others that
 replaced none: a restarted Host has none again, and each of them may be made. With several held, the
 page takes up the one asked for last, and each check asks the Host about every one, each by its
-operation: of those made, the one the Host made last is shown (the one none of the others replaced,
-else the latest by the Host's own clock; never by the invitation read before asking, nor by the
-order they were asked for), and those still not known stay held; none is taken for failed, and
-nothing is made by checking. When asking about another cannot be done, the page says so as it does a
-failed reading (shown as last confirmed, with Try again; another Host answering; locked when the
-verification ended), and what was found stays shown. A revocation whose answer was lost is settled
-by the device gone from the list; still listed proves nothing (it may still be applied), and
+operation: the Host's code is then read again, and of those made, the one that code is, is current;
+the others have ended (a code is never current again), and their records are let go. Which one is
+current is never taken from a code read before asking, from the Host's clock or from the order they
+were asked for: until a reading after the asking says, a made invitation is shown as not confirmed
+yet (not offered for sharing) and every record stays held. Those still not known stay held and
+counted, the page offering to continue checking them (an earlier invitation's result is not
+confirmed yet); none is taken for failed, nothing is made by checking, and no other invitation is
+made meanwhile unless the person asks for one and confirms. An invitation is said current or ended
+only by the Host's code as of after it was had: the Host's own answer making it, or a reading begun
+since. Reading the Host again (Try again) refreshes what the page shows; continuing to check asks
+about what is still held, reading the Host first. When asking about another cannot be done, the page
+says so as it does a failed reading (shown as last confirmed; another Host answering; locked when
+the verification ended), and what was found stays shown. A revocation whose answer was lost is
+settled by the device gone from the list; still listed proves nothing (it may still be applied), and
 revoking again, only when asked, is the same revocation. A recovery that could not be made (another
 Host answered, the verification ended, no Host answered), or a revocation sent again and refused,
 says nothing of the original change: it stays held, with its way back. On the window's request page,

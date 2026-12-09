@@ -110,9 +110,10 @@ function Page({ shown, frame, eyebrow }: { readonly shown: Shown; readonly frame
 
 /* Invitations */
 
-function invitePage(step: InviteStep, host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void, confirming: boolean, setConfirming: (shown: boolean) => void): Shown {
-  const create: ButtonProps = { label: "Create invitation", onPress: () => void access.invite(), primary: true };
+/** The invitation page for `step`, its way to make another being `create`. */
+function invitationPage(step: InviteStep, create: readonly ButtonProps[], host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void, confirming: boolean, setConfirming: (shown: boolean) => void): Shown {
   const back: ButtonProps = { label: "Back to devices", onPress: home };
+  const check: ButtonProps = { label: "Continue checking", onPress: () => void access.checkInvite(), primary: true };
   switch (step.step) {
     case "none":
       return {
@@ -123,7 +124,7 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
           { caption: "Invitation expiry", title: "10 minutes", lines: ["Set by the Host. New requests are blocked after it ends."] },
         ],
         note: "Creating an invitation ends the one before it, and any request waiting with it. An invitation does not give access to use outside your network.",
-        actions: [back, create],
+        actions: [back, ...create],
       };
     case "creating":
       // P01: leaving goes on with it; the list shows it once made.
@@ -187,10 +188,21 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
         title: step.code === "pairing_code_changed" ? "The invitation changed meanwhile" : ["held", "storage", "clearing", "not_made"].includes(step.code) ? "Could not create invitation" : `${host} declined this invitation`,
         lead: refusal(step.code, host, "create it"),
         facts: [{ caption: "Result", title: "Not created", tone: "failed" }],
-        actions: [back, create],
+        actions: [back, ...create],
       };
     case "shown": {
       const ended = access.invitation(now) ?? "replaced";
+      if (ended === "unconfirmed") {
+        // Found made by asking: whether it is still current is read from the Host before it is
+        // offered; nothing is made meanwhile.
+        return {
+          title: "Checking this invitation",
+          lead: `${host} made this invitation. Before it's shared, ${host} is asked whether it's still the current one.`,
+          facts: [{ caption: "Invitation", title: "Not confirmed current yet", tone: "waiting", lines: [`Expires in ${left(step.issued.expires_at, now)}`] }],
+          note: "Checking reads the Host's current invitation; it never creates one.",
+          actions: [back, check],
+        };
+      }
       if (ended !== "active") {
         const said = {
           expired: { title: "Invitation expired", lead: "No new request can use it. Create another to invite a device." },
@@ -198,7 +210,7 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
           invalidated: { title: "Invitation invalidated", lead: "Its requests can no longer be used. Devices already allowed keep their access." },
           used: { title: "Invitation used", lead: "A device was approved with it. Create another to invite one more." },
         }[ended];
-        return { ...said, actions: [back, create] };
+        return { ...said, actions: [back, ...create] };
       }
       const share: ButtonProps[] = [
         ...(out.share === null ? [] : [{ label: "Share", onPress: () => void out.share!(step.link, `Connect to ${host}`) }]),
@@ -219,6 +231,22 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
       };
     }
   }
+}
+
+/** The invitation page. `beside`: invitations held apart from the one shown, results not settled:
+ * offered to be checked; no other is made meanwhile unless asked for and confirmed. */
+function invitePage(step: InviteStep, beside: number, host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void, confirming: boolean, setConfirming: (shown: boolean) => void): Shown {
+  const page = (create: readonly ButtonProps[]) => invitationPage(step, create, host, now, access, out, copied, setCopied, home, confirming, setConfirming);
+  if (beside === 0 || step.step === "unknown") return page([{ label: "Create invitation", onPress: () => void access.invite(), primary: true }]);
+  if (confirming) return separate(host, access, setConfirming);
+  const check: ButtonProps = { label: "Continue checking", onPress: () => void access.checkInvite(), primary: true };
+  const shown = page([check, { label: "Start another invitation…", onPress: () => setConfirming(true) }]);
+  const actions = shown.actions ?? [];
+  return {
+    ...shown,
+    facts: [{ caption: "Earlier invitation", title: "Result not confirmed yet", tone: "waiting", lines: [`Continue checking asks ${host} about it; nothing is created by checking.`] }, ...(shown.facts ?? [])],
+    actions: actions.some((action) => action.label === check.label) ? actions : [...actions, { ...check, primary: false }],
+  };
 }
 
 /* Requests */
@@ -420,7 +448,12 @@ function Home({ state, access, now, open, onReview }: { readonly state: AccessSt
         </PressableCard>
       ))}
       <SectionCaption>Invitation</SectionCaption>
-      {state.invite.step === "unknown" ? (
+      {state.heldInvites > 0 ? (
+        <PressableCard label="Earlier invitation" onPress={() => open({ view: "invite" })}>
+          <FactCard fact={{ caption: "Earlier invitation", title: "Result not confirmed yet", tone: "waiting", lines: ["Check it before creating another"] }} />
+        </PressableCard>
+      ) : null}
+      {state.invite.step === "unknown" || (state.invite.step === "shown" && access.invitation(now) === "unconfirmed") ? (
         <PressableCard label="Checking invitation result" onPress={() => open({ view: "invite" })}>
           <FactCard fact={{ caption: "Invitation", title: "Result not known yet", tone: "waiting", lines: ["No other invitation is made until it is"] }} />
         </PressableCard>
@@ -531,11 +564,15 @@ export function AccessScreen({
 
   const staleNotice = stale(state, host);
   // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
-  const retry = (shown: Shown): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: "Try again", onPress: () => void access.load() }] });
+  const retry = (shown: Shown, again = () => void access.load()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: "Try again", onPress: again }] });
   if (focus.view === "invite") {
-    // As last confirmed (a reading, or asking about another invitation, that failed): said here too.
-    const shown = invitePage(state.invite, host, now, access, out, copied, setCopied, home, confirming, setConfirming);
-    return <Page shown={retry({ ...shown, notice: shown.notice ?? staleNotice })} frame={frame} eyebrow={eyebrow} />;
+    // As last confirmed (a reading, or asking about another invitation, that failed): said here
+    // too. Trying again there goes on checking the invitations held (reading the Host first),
+    // unless the page offers that already.
+    const shown = invitePage(state.invite, state.heldInvites, host, now, access, out, copied, setCopied, home, confirming, setConfirming);
+    const noticed = { ...shown, notice: shown.notice ?? staleNotice };
+    const checks = (shown.actions ?? []).some((action) => action.label === "Continue checking");
+    return <Page shown={checks ? noticed : retry(noticed, () => void access.checkInvite())} frame={frame} eyebrow={eyebrow} />;
   }
   if (focus.view === "request") {
     const request = state.requests.find((found) => found.id === focus.id) ?? state.decided[focus.id];

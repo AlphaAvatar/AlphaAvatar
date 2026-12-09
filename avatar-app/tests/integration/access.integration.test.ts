@@ -732,8 +732,9 @@ describe("a Host reachable on this computer's network", () => {
   }, 60_000);
 
   /** A made, its answer lost (one page); another page takes A up and asks for B, confirmed,
-   * replacing A, through `sendingB`; storage shared, a third page reopened over `reading`. */
-  async function aThenB(admin: { readonly client: HostClient; readonly id: string }, sendingB: HostClient) {
+   * replacing the code it reads (A's, unless `between` makes another first), through `sendingB`;
+   * storage shared, a third page reopened over `reading`. */
+  async function aThenB(admin: { readonly client: HostClient; readonly id: string }, sendingB: HostClient, between?: (a: IssuedCode) => Promise<unknown>) {
     const records = new MemoryRecords();
     const lock = runtimeLock(`made-last-${randomBytes(4).toString("hex")}`);
     const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
@@ -742,11 +743,12 @@ describe("a Host reachable on this computer's network", () => {
     await first.load();
     await first.invite(); // A: made, its answer lost
     first.leave();
+    const a = (await admin.client.codeOperation(opA)).issued!;
+    await between?.(a);
     const second = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), sendingB), { clock: still, newOperation: () => opB });
     await second.load();
     expect(second.snapshot().invite).toMatchObject({ step: "unknown", operation: opA });
-    const a = (await admin.client.codeOperation(opA)).issued!;
-    expect(second.snapshot().code?.generation).toBe(a.generation); // A read as the Host's code
+    if (between === undefined) expect(second.snapshot().code?.generation).toBe(a.generation); // A read as the Host's code
     await second.inviteAnother(); // B, replacing A
     second.leave();
     const reopen = (reading: HostClient) => new HostAccess(portOf(admin, ["manage", "pair"], runtime(), reading), { clock: still });
@@ -788,12 +790,16 @@ describe("a Host reachable on this computer's network", () => {
   (lan ? it : it.skip)("asking about another stopped (review of 0ee72b0b, item 2): B found made, the Host stopped before A is asked; said as last confirmed, B shown, A held", async () => {
     const admin = await deviceOf(host, ["manage", "pair"]);
     const { opA, opB, reopen, kept } = await aThenB(admin, losing(admin.client, ["newCode"]));
+    let halted = false;
     const stopping = new Proxy(admin.client, {
       get(target, name, receiver) {
         const value = Reflect.get(target, name, receiver) as unknown;
         if (name !== "codeOperation" || typeof value !== "function") return value;
         return async (...given: unknown[]) => {
-          if (given[0] === opA) await host.halt(); // The Host stops: A not asked
+          if (given[0] === opA && !halted) {
+            halted = true;
+            await host.halt(); // The Host stops: A not asked
+          }
           return (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
         };
       },
@@ -806,7 +812,116 @@ describe("a Host reachable on this computer's network", () => {
     await host.resume();
     expect(reopened.snapshot()).toMatchObject({ load: "ready", current: false });
     expect(reopened.snapshot().problem).toMatch(/didn't answer/);
-    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: made.generation } });
-    expect(await kept()).toEqual([opA]); // A not known: kept
+    // B made, not confirmed current (review of ba93b774): shown so, both kept
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", confirmed: false, issued: { generation: made.generation } });
+    expect(await kept()).toEqual([opA, opB]);
+
+    await reopened.checkInvite(); // Checked on, the Host back (restarted: B's code gone)
+    expect(reopened.invitation(Date.now())).toBe("replaced"); // B, read as ended
+    expect(await kept()).not.toContain(opB);
   }, 180_000);
+
+  /** `client`, its reading of the pairing followed, once armed, by `then` (before its answer is
+   * used): something happening between a check's reading and its asking. */
+  function afterReading(client: HostClient, then: () => Promise<unknown>) {
+    const arming = { armed: false };
+    const reading = new Proxy(client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (name !== "pairing" || typeof value !== "function") return value;
+        return async (...given: unknown[]) => {
+          const read = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+          if (arming.armed) {
+            arming.armed = false;
+            await then();
+          }
+          return read;
+        };
+      },
+    });
+    return { reading, arm: () => (arming.armed = true) };
+  }
+
+  (lan ? it : it.skip)("review of ba93b774, item 1: B, held back, made after the check read A: current at once with the Host's code read after asking, before any later reading; records let go", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const b = delaying(admin.client);
+    const { opB, reopen, kept } = await aThenB(admin, b.client);
+    const { reading, arm } = afterReading(admin.client, () => b.arrive());
+    const reopened = reopen(reading);
+    await reopened.load();
+    arm();
+    await reopened.checkInvite();
+    const made = (await admin.client.codeOperation(opB)).issued!;
+    expect(reopened.snapshot().code?.generation).toBe(made.generation);
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", confirmed: true, issued: { generation: made.generation } });
+    expect(reopened.invitation(Date.now())).toBe("active");
+    expect(await kept()).toEqual([]);
+  }, 120_000);
+
+  (lan ? it : it.skip)("review of ba93b774, item 2, as reported: B made; asking about A finds no Host; the Host restarts; A, replacing none, arrives and is made. Reading again asks nothing; checking on asks A: A current", async () => {
+    await host.halt();
+    await host.resume(); // A fresh start: no code current
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`reported-${randomBytes(4).toString("hex")}`);
+    const runtime = () => new HeldChanges({ records, lock }).scope("entry-1");
+    const kept = async () => (await runtime().list()).map((change) => (change as { operation: string }).operation);
+    const [opA, opB] = [randomBytes(16).toString("base64url"), randomBytes(16).toString("base64url")];
+    const ops = [opA, opB];
+    const a = delaying(admin.client); // A held back on its way
+    const first = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), losing(a.client, ["newCode"])), { clock: still, newOperation: () => ops.shift()! });
+    await first.load();
+    expect(first.snapshot().code).toBeNull();
+    await first.invite(); // A, replacing none
+    await first.checkInvite(); // No record of it yet: kept
+    await first.inviteAnother(); // B, replacing none: made, its answer lost
+    first.leave();
+
+    let offline = true;
+    const asking = new Proxy(admin.client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (name !== "codeOperation" || typeof value !== "function") return value;
+        return async (...given: unknown[]) => {
+          if (offline && given[0] === opA) throw new HostError("unreachable", "offline");
+          return (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        };
+      },
+    });
+    const reopened = new HostAccess(portOf(admin, ["manage", "pair"], runtime(), asking), { clock: still });
+    await reopened.load();
+    await reopened.checkInvite(); // B found made; A, no Host
+    expect(reopened.snapshot()).toMatchObject({ current: false, heldInvites: 1, invite: { step: "shown", confirmed: false } });
+    expect(await kept()).toEqual([opA, opB]);
+
+    await host.halt();
+    await host.resume(); // Restarted: no code current, B's operation forgotten
+    const madeA = (await a.arrive()) as IssuedCode; // A arrives: made
+    expect(madeA.generation).toBeTruthy();
+    offline = false;
+
+    await reopened.load(); // Try again: the facts
+    expect(reopened.snapshot()).toMatchObject({ current: true, heldInvites: 1 });
+    expect(reopened.invitation(Date.now())).toBe("replaced"); // B ended: the Host restarted
+    await reopened.checkInvite(); // Continue checking: A asked
+    expect(reopened.snapshot()).toMatchObject({ heldInvites: 0, invite: { step: "shown", confirmed: true, issued: { generation: madeA.generation } } });
+    expect(reopened.invitation(Date.now())).toBe("active");
+    expect((await admin.client.pairing()).code?.generation).toBe(madeA.generation); // Nothing made by checking
+    expect(await kept()).toEqual([]);
+  }, 240_000);
+
+  (lan ? it : it.skip)("review of ba93b774, item 3: A, then another client's C, then B replacing C, made after the check read C: B current, as the Host's code read after asking says", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const b = delaying(admin.client);
+    const { opB, reopen, kept } = await aThenB(admin, b.client, (a) => admin.client.newCode(randomBytes(16).toString("base64url"), a.generation));
+    const { reading, arm } = afterReading(admin.client, () => b.arrive());
+    const reopened = reopen(reading);
+    await reopened.load();
+    arm();
+    await reopened.checkInvite();
+    const made = (await admin.client.codeOperation(opB)).issued!;
+    expect(reopened.snapshot().invite).toMatchObject({ step: "shown", confirmed: true, issued: { generation: made.generation } });
+    expect(reopened.invitation(Date.now())).toBe("active");
+    expect(await kept()).toEqual([]);
+  }, 120_000);
 });
