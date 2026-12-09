@@ -68,7 +68,7 @@ function hostCard(host: HostInfo | null, target: string | null): FactModel {
   return { caption: "Host", title: "This computer's Host", tone: "waiting", lines: ["Which Host this request came from isn't known"] };
 }
 
-function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null): Page {
+function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null, onCheckHost?: () => void): Page {
   const name = host?.name ?? "this Host";
   const back: ButtonProps = { label: "Return to App", onPress: () => actions.close(), primary: true };
   switch (step.step) {
@@ -99,6 +99,17 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
           facts: [{ caption: "Information", title: "Request still pending", lines: ["Return to the Host review to approve or reject. You can also close this window and decide later."] }],
           notes: [{ title: "Not withdrawn", text: "Canceling authentication does not withdraw the request. Only Withdraw request in the requesting client does that." }],
           actions: [{ label: "Review request", onPress: () => actions.review(), primary: true }],
+          request,
+        };
+      }
+      if (target !== null && host === null) {
+        // P03, its Host not confirmed: the request's Host is not the one the application names
+        // (or none was read). Nothing is decided until it is.
+        return {
+          title: "Check this Host before deciding",
+          lead: "AlphaAvatar couldn't confirm which Host on this computer this request came from. Nothing can be approved or rejected until it can.",
+          facts: [hostCard(host, target), { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Still waiting: nothing was decided"] }],
+          actions: onCheckHost === undefined ? [] : [{ label: "Try again", onPress: onCheckHost, primary: true }],
           request,
         };
       }
@@ -294,6 +305,7 @@ export function HostRequestScreen({
   onOpenApp,
   host = null,
   target = null,
+  onCheckHost,
   home,
 }: {
   readonly step: HostWindowStep;
@@ -303,6 +315,8 @@ export function HostRequestScreen({
   readonly host?: HostInfo | null;
   /** The Host the request shown came from, as its answer says (`HostWindow.target`). */
   readonly target?: string | null;
+  /** Read the application's name for this computer's Host again (it names another, or none). */
+  readonly onCheckHost?: () => void;
   /** Back to the Host application's own page, or its devices (opened from there). */
   readonly home?: { readonly label: string; readonly onPress: () => void };
 }) {
@@ -321,7 +335,7 @@ export function HostRequestScreen({
     );
   }
 
-  const page = pageOf(step, actions, named, target);
+  const page = pageOf(step, actions, named, target, onCheckHost);
   const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? "Hide details" : "Request details", onPress: () => setShown((open) => !open) }] : [];
   const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request) : [])];
   const notes = page.notes ?? [];

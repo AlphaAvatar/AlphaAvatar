@@ -8,12 +8,13 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { HostError, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView } from "../../src/protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView } from "../../src/protocol";
+import type { OwnerSession } from "../../src/platform/desktop";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges, type ScopedChanges } from "../../src/services/access/held-changes";
 import { HostAccess, invitationState } from "../../src/services/access/host-access";
 import { devicePort, type AccessPort, type Change } from "../../src/services/access/ports";
-import { settle } from "../support/clock";
+import { FakeClock, settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
 import type { HostClient } from "../../src/services/hosts/host-client";
@@ -94,6 +95,7 @@ function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store()
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view()),
     devices: jest.fn(async (_hostId: string, _signal: AbortSignal): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d0", "This phone")]),
     invite: jest.fn(async (_hostId: string, _operation: string, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
+    recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId) })),
     decides,
     verification: null as AccessPort["verification"],
@@ -178,38 +180,48 @@ describe("reading a Host's access", () => {
   });
 });
 
-describe("the owner's protected review (review of 69161a32, item 1)", () => {
-  function owner(devices: ReturnType<typeof port>["devices"], verify = jest.fn(async (): Promise<"verified" | "canceled" | "not_verified"> => "verified")) {
-    const cancel = jest.fn();
-    const given = port({ kind: "owner", selfId: null, decides: null, devices, verification: { verify, cancel } });
-    return { given, verify, cancel };
-  }
+/** This computer's owner: its verification as the native side tells it, without any Host. */
+function owner(devices: ReturnType<typeof port>["devices"], verify = jest.fn(async (): Promise<"verified" | "canceled" | "not_verified"> => "verified"), clock: { now(): number } = Date) {
+  let session: OwnerSession = { state: "unverified", endsAt: null };
+  const cancel = jest.fn();
+  const prompt = jest.fn(async () => {
+    const verified = await verify();
+    if (verified === "verified") session = { state: "verified", endsAt: clock.now() + 300_000 };
+    return verified;
+  });
+  const state = jest.fn(async () => session);
+  const given = port({ kind: "owner", selfId: null, decides: null, devices, verification: { verify: prompt, cancel, state } });
+  return { given, verify, cancel, state, session: (next: OwnerSession) => (session = next) };
+}
 
-  it("never verified: locked, nothing of the review shown; verified: read", async () => {
-    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => "unverified");
+describe("the owner's protected review (reviews of 69161a32 and 4e7903e3)", () => {
+  it("never verified: locked, nothing of the review read or shown; verified: read", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
     const { given, verify } = owner(devices);
     given.pairing.mockResolvedValue(view([request("r1")]));
     const access = await ready(given);
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "needed", requests: [], devices: [] });
-    devices.mockResolvedValue([device("d1")]);
+    expect(given.pairing).not.toHaveBeenCalled(); // Told without asking any Host
+    expect(devices).not.toHaveBeenCalled();
     await access.verify();
     expect(verify).toHaveBeenCalledTimes(1);
     expect(access.snapshot()).toMatchObject({ load: "ready", lock: null, devices: [{ id: "d1" }], requests: [{ id: "r1" }] });
   });
 
   it("the prompt cancelled, or failed: still locked, said which; cancelling a prompt under way ends it", async () => {
-    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => "unverified");
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
     const prompt = later<"verified" | "canceled" | "not_verified">();
-    const { given, cancel } = owner(devices, jest.fn(() => prompt.promise));
+    const { given, cancel, verify } = owner(devices, jest.fn(() => prompt.promise));
     const access = await ready(given);
     const verifying = access.verify();
+    await settle();
     expect(access.snapshot().lock).toBe("verifying");
     access.cancelVerification();
     expect(cancel).toHaveBeenCalled();
     prompt.resolve("canceled");
     await verifying;
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "canceled" });
-    given.verification!.verify = jest.fn(async () => "not_verified" as const);
+    verify.mockResolvedValueOnce("not_verified");
     await access.verify();
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "failed" });
     await access.load(); // Read again meanwhile: still said as failed, not as never verified
@@ -218,15 +230,76 @@ describe("the owner's protected review (review of 69161a32, item 1)", () => {
 
   it("the verification lapsed since: locked again, said so; an invitation refused for it sends nothing and keeps nothing", async () => {
     const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
-    const { given } = owner(devices);
+    const { given, session } = owner(devices);
+    session({ state: "verified", endsAt: Date.now() + 300_000 });
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "not_verified" });
     await access.invite();
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed", invite: { step: "none" } });
     expect(await given.held.list()).toEqual([]);
-    devices.mockResolvedValue("lapsed");
+    session({ state: "lapsed", endsAt: null });
+    const asked = devices.mock.calls.length;
     await access.load();
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed", devices: [] });
+    expect(devices.mock.calls.length).toBe(asked);
+  });
+
+  it("review of 4e7903e3, item 4: no Host answering, the verification ends: hidden at its end, whatever the Host does", async () => {
+    const clock = new FakeClock();
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
+    const { given, session } = owner(devices, undefined, clock);
+    session({ state: "verified", endsAt: clock.now() + 60_000 });
+    const access = new HostAccess(given, { clock, newOperation });
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "ready", verifiedUntil: clock.now() + 60_000, devices: [{ id: "d1" }] });
+    given.pairing.mockRejectedValue(new HostError("unreachable", "No route")); // The Host stops answering
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "ready", current: false, devices: [{ id: "d1" }] }); // Last confirmed
+    session({ state: "lapsed", endsAt: null });
+    await clock.advance(60_000);
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed", devices: [], requests: [] });
+    await access.load(); // Still no Host: still locked, told by the verification alone
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed" });
+  });
+
+  it("review of 4e7903e3, item 4: a reading begun before the lock shows nothing when it arrives after", async () => {
+    const clock = new FakeClock();
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
+    const { given, session } = owner(devices, undefined, clock);
+    session({ state: "verified", endsAt: clock.now() + 60_000 });
+    const access = new HostAccess(given, { clock, newOperation });
+    const answer = later<PairingView>();
+    given.pairing.mockReturnValueOnce(answer.promise);
+    const reading = access.load();
+    await settle();
+    session({ state: "lapsed", endsAt: null });
+    await clock.advance(60_000); // Locked while the reading waits
+    answer.resolve(view([request("r1")]));
+    await reading;
+    expect(access.snapshot()).toMatchObject({ load: "locked", devices: [], requests: [] });
+  });
+
+  it("review of 4e7903e3, item 2: an invitation not known, its recovery met an ended verification: kept, and asked again once verified", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
+    const { given, session } = owner(devices);
+    session({ state: "verified", endsAt: Date.now() + 300_000 });
+    const access = await ready(given);
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.invite();
+    const operation = (access.snapshot().invite as { operation: string }).operation;
+    given.recover.mockResolvedValueOnce("lapsed");
+    session({ state: "lapsed", endsAt: null });
+    await access.checkInvite();
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed" });
+    expect(await given.held.list()).toHaveLength(1); // The original kept
+
+    await access.verify();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", operation }); // Its way back
+    await access.checkInvite();
+    expect(given.recover).toHaveBeenLastCalledWith(HOST, operation, expect.anything());
+    expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    expect(await given.held.list()).toEqual([]);
   });
 });
 
@@ -239,6 +312,7 @@ describe("inviting a device", () => {
     expect(given.invite).toHaveBeenCalledTimes(1);
     expect(given.invite).toHaveBeenCalledWith(HOST, expect.stringMatching(/^[A-Za-z0-9_-]{22}$/), expect.anything());
     expect(access.snapshot().invite).toMatchObject({ step: "shown", link: expect.stringContaining("alphaavatar://pair?") });
+    await access.load(); // Its code, as the pairing lists it
     expect(access.invitation(Date.now())).toBe("active");
     expect(await given.held.list()).toEqual([]); // Known: let go
   });
@@ -264,7 +338,7 @@ describe("inviting a device", () => {
     expect(access.snapshot().invite).toMatchObject({ step: "unreachable", problem: "No address a device reaches is known" });
   });
 
-  it("its answer lost: the code unchanged proves nothing; asked again by the same operation, never a second one, and none made meanwhile", async () => {
+  it("its answer lost: the code unchanged proves nothing; recovered by asking about its operation, never made again, none made meanwhile", async () => {
     const given = port({ pairing: jest.fn(async () => view([], code("0000000000000000"))) });
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
@@ -277,12 +351,46 @@ describe("inviting a device", () => {
     await access.invite(); // No other invitation while this one is not known
     expect(given.invite).toHaveBeenCalledTimes(1);
 
-    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    given.recover.mockRejectedValueOnce(new HostError("unreachable", "No route"));
     await access.checkInvite();
     expect(access.snapshot().invite).toMatchObject({ step: "unknown", operation, unread: true });
+    given.recover.mockResolvedValueOnce({ host_id: HOST, operation, state: "pending", issued: null });
     await access.checkInvite();
-    expect(given.invite.mock.calls.map((call) => call[1])).toEqual([operation, operation, operation]);
-    expect(access.snapshot().invite).toMatchObject({ step: "shown" }); // The Host's answer: the one it made
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", pending: true });
+    await access.checkInvite();
+    expect(given.recover.mock.calls.map((call) => call[1])).toEqual([operation, operation, operation]);
+    expect(given.invite).toHaveBeenCalledTimes(1); // Never made again
+    expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    expect(await given.held.list()).toEqual([]);
+  });
+
+  it("review of 4e7903e3, item 1: the Host knows the operation no more (restarted, or no longer keeping it): said so, nothing made, its current invitation left", async () => {
+    const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad")], code(G2))) });
+    const access = await ready(given);
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.invite();
+    given.recover.mockResolvedValueOnce(null);
+    await access.checkInvite();
+    expect(access.snapshot().invite).toEqual({ step: "untold" });
+    expect(given.invite).toHaveBeenCalledTimes(1); // Recovery never creates
+    expect(await given.held.list()).toEqual([]);
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ code: { generation: G2 }, requests: [{ id: "r9" }] });
+    await access.invite(); // A new one only when asked
+    expect(given.invite).toHaveBeenCalledTimes(2);
+  });
+
+  it("review of 4e7903e3, item 2: its recovery answered by another Host: the original kept, its Host's own answer settles it", async () => {
+    const given = port();
+    const access = await ready(given);
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.invite();
+    given.recover.mockResolvedValueOnce("other_host");
+    await access.checkInvite();
+    expect(access.snapshot().invite).toMatchObject({ step: "unknown", elsewhere: true });
+    expect(await given.held.list()).toHaveLength(1);
+    await access.checkInvite(); // Its Host back
+    expect(access.snapshot().invite).toMatchObject({ step: "shown" });
     expect(await given.held.list()).toEqual([]);
   });
 
@@ -473,9 +581,9 @@ describe("revoking a device", () => {
     given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
     const access = await ready(given);
     await access.revoke("d1");
-    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: false });
+    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: false, attempt: null });
     await access.checkRevoke("d1");
-    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: true, unread: false });
+    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: true, unread: false, attempt: null });
     expect(given.revoke).toHaveBeenCalledTimes(1); // Never sent again by the check
     expect(await given.held.list()).toHaveLength(1);
 
@@ -503,7 +611,7 @@ describe("revoking a device", () => {
     await access.revoke("d1");
     given.pairing.mockRejectedValue(new HostError("unreachable", "No route"));
     await access.checkRevoke("d1");
-    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: true });
+    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: true, attempt: null });
   });
 
   it("already gone on the Host (not found): revoked, which is what was asked", async () => {
@@ -521,7 +629,82 @@ describe("revoking a device", () => {
     await first.revoke("d1");
     first.leave();
     const again = await ready(given);
-    expect(again.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: false });
+    expect(again.snapshot().revocations.d1).toEqual({ step: "unknown", listed: false, unread: false, attempt: null });
+  });
+});
+
+describe("recovery that could not be made keeps the original (review of 4e7903e3, item 2)", () => {
+  it("a revocation sent again, refused by another Host: the first still not known, held; sent again later and done: revoked", async () => {
+    const given = port({ devices: jest.fn(async () => [device("d1")]) });
+    given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
+    const access = await ready(given);
+    await access.revoke("d1");
+    await access.checkRevoke("d1"); // Still listed
+    given.revoke.mockResolvedValueOnce({ outcome: "refused", code: "other_host" });
+    await access.revoke("d1");
+    expect(access.snapshot().revocations.d1).toEqual({ step: "unknown", listed: true, unread: false, attempt: "other_host" });
+    expect(await given.held.list()).toEqual([{ kind: "revoke", hostId: HOST, deviceId: "d1" }]);
+    await access.revoke("d1");
+    expect(access.snapshot().revocations.d1).toEqual({ step: "revoked" });
+    expect(await given.held.list()).toEqual([]);
+  });
+
+  it("the owner's revocation sent again as the verification ended: kept; after verifying, its way back is there", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
+    const { given, session } = owner(devices);
+    session({ state: "verified", endsAt: Date.now() + 300_000 });
+    given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
+    const access = await ready(given);
+    await access.revoke("d1");
+    await access.checkRevoke("d1");
+    given.revoke.mockResolvedValueOnce({ outcome: "not_verified" });
+    await access.revoke("d1");
+    expect(access.snapshot()).toMatchObject({ load: "locked", lock: "lapsed" });
+    expect(await given.held.list()).toHaveLength(1);
+    await access.verify();
+    expect(access.snapshot().revocations.d1).toMatchObject({ step: "unknown" }); // Shown again, never hidden
+    await access.checkRevoke("d1");
+    await access.revoke("d1");
+    expect(access.snapshot().revocations.d1).toEqual({ step: "revoked" });
+  });
+});
+
+describe("a result known, its record not let go (review of 4e7903e3, item 3)", () => {
+  it("A approved, letting its record go failed once: A shown approved, never sent again; let go at the next reading, B decided", async () => {
+    const a = request("r1");
+    const b = request("r2", "Kitchen iPad");
+    const records = new MemoryRecords();
+    const given = port({ pairing: jest.fn(async () => view([a, b])) }, store(records).changes.scope("entry-1"));
+    const access = await ready(given);
+    records.faults.fail("set", 2, { skip: 1 }); // Written down; letting it go fails, and at the reading after
+    await access.approve(a);
+    await settle();
+    expect(access.snapshot().decisions.r1).toMatchObject({ step: "approved", access: "current" });
+    expect(access.snapshot().clearing).toBe(true);
+    expect(await given.held.list()).toHaveLength(1);
+    await access.load(); // Storage works again: let go by itself, at the next reading
+    expect(access.snapshot().clearing).toBe(false);
+    expect(await given.held.list()).toEqual([]);
+    await access.approve(b);
+    expect(given.decides.approve.mock.calls.map((call) => call[0].id)).toEqual(["r1", "r2"]);
+  });
+
+  it("still failing when B is asked: B not sent, said so; asked again once storage works, A let go first and B sent", async () => {
+    const a = request("r1");
+    const b = request("r2", "Kitchen iPad");
+    const records = new MemoryRecords();
+    const given = port({ pairing: jest.fn(async () => view([a, b])) }, store(records).changes.scope("entry-1"));
+    const access = await ready(given);
+    records.faults.fail("set", 3, { skip: 1 }); // Letting A go fails at the reading after, and at B
+    await access.approve(a);
+    await settle();
+    await access.approve(b);
+    expect(access.snapshot().decisions.r2).toEqual({ step: "refused", code: "clearing" });
+    expect(given.decides.approve).toHaveBeenCalledTimes(1);
+    await access.clear(); // Asked: storage works again
+    expect(access.snapshot().clearing).toBe(false);
+    await access.approve(b);
+    expect(given.decides.approve.mock.calls.map((call) => call[0].id)).toEqual(["r1", "r2"]);
   });
 });
 
@@ -573,6 +756,7 @@ describe("a page left", () => {
     });
     const access = new HostAccess(given, { clock: still, newOperation });
     const loading = access.load();
+    await settle(); // The Host asked
     access.leave();
     expect(seen!.aborted).toBe(true);
     reading.resolve(view([request("r1")]));

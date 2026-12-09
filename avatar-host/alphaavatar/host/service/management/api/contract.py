@@ -56,6 +56,7 @@ from .schemas import (
     ChallengeRequest,
     ChooseDefault,
     ClosedLocal,
+    CodeOperation,
     ConfigList,
     ConfigText,
     Configuration,
@@ -354,6 +355,14 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         body=NewCode,
         errors=("request_conflict",),
         idempotency={"key": "operation", "compares_body": False, "survives_restart": False},
+    ),
+    Endpoint(
+        "pairing.code_operation",
+        "GET",
+        "/api/pairing/codes/operations/{operation}",
+        Action.PAIRING_CODE,
+        CodeOperation,
+        errors=("not_found",),
     ),
     Endpoint("pairing.get", "GET", "/api/pairing", Action.PAIRING_READ, PairingView),
     Endpoint(

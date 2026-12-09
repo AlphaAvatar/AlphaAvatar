@@ -1,7 +1,8 @@
 /**
- * Changes held apart from pages (review of 69161a32, items 2 and 3): written down before they are
- * sent, kept until known, per scope and Host; what stops another being sent; and a store that
- * cannot be read is never taken for an empty one (its recovery material would be lost).
+ * Changes held apart from pages (reviews of 69161a32 and 4e7903e3): written down before they are
+ * sent, kept until known, per scope and Host; what stops another being sent; a change sent again
+ * let go only once done (a refusal of that attempt says nothing of the first); letting one go that
+ * fails said so; and a store that cannot be read is never taken for an empty one.
  */
 import { describe, expect, it } from "@jest/globals";
 
@@ -31,6 +32,7 @@ const request = (id: string): PairingRequest => ({
 const approve = (id: string, hostId = A): HeldChange => ({ kind: "approve", hostId, request: request(id) });
 const lost = async (): Promise<Change<unknown>> => ({ outcome: "unknown" });
 const done = async (): Promise<Change<unknown>> => ({ outcome: "done", value: null });
+const first = (outcome: Change<unknown>, settled: boolean) => ({ outcome, resent: false, settled });
 
 let locks = 0;
 function store(records = new MemoryRecords()) {
@@ -41,10 +43,10 @@ function store(records = new MemoryRecords()) {
 describe("changes held apart from pages", () => {
   it("one decision at a time on a Host: another held stops a second, on that Host only", async () => {
     const held = store().scope("entry-1");
-    expect(await held.send(approve("r1"), lost)).toEqual({ outcome: "unknown" });
+    expect(await held.send(approve("r1"), lost)).toEqual(first({ outcome: "unknown" }, false));
     expect(await held.send(approve("r2"), done)).toBe("held");
     expect(await held.send(approve("r1"), done)).toBe("held"); // The same one: checked, never sent again
-    expect(await held.send(approve("r3", B), done)).toEqual({ outcome: "done", value: null });
+    expect(await held.send(approve("r3", B), done)).toEqual(first({ outcome: "done", value: null }, true));
     expect((await held.list()).map((change) => (change as { request: PairingRequest }).request.id)).toEqual(["r1"]);
   });
 
@@ -52,10 +54,10 @@ describe("changes held apart from pages", () => {
     const held = store().scope("entry-1");
     const invite = (operation: string): HeldChange => ({ kind: "invite", hostId: A, operation, before: null });
     const revoke: HeldChange = { kind: "revoke", hostId: A, deviceId: "0123456789abcdef" };
-    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDE"), lost)).toEqual({ outcome: "unknown" });
+    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDE"), lost)).toEqual(first({ outcome: "unknown" }, false));
     expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDI"), done)).toBe("held");
-    expect(await held.send(revoke, lost)).toEqual({ outcome: "unknown" });
-    expect(await held.send(revoke, done)).toEqual({ outcome: "done", value: null });
+    expect(await held.send(revoke, lost)).toEqual(first({ outcome: "unknown" }, false));
+    expect(await held.send(revoke, done)).toEqual({ outcome: { outcome: "done", value: null }, resent: true, settled: true });
     expect((await held.list()).map((change) => change.kind)).toEqual(["invite"]);
   });
 
@@ -63,7 +65,7 @@ describe("changes held apart from pages", () => {
     const changes = store();
     await changes.scope("entry-1").send(approve("r1"), lost);
     expect(await changes.scope("entry-2").list()).toEqual([]);
-    expect(await changes.scope("entry-2").send(approve("r2"), done)).toEqual({ outcome: "done", value: null });
+    expect(await changes.scope("entry-2").send(approve("r2"), done)).toEqual(first({ outcome: "done", value: null }, true));
   });
 
   it("a store that cannot be read is said so, never taken for none held; nothing is sent then", async () => {
@@ -79,5 +81,29 @@ describe("changes held apart from pages", () => {
       }),
     ).rejects.toBeTruthy();
     expect(sent).toBe(false);
+  });
+
+  it("review of 4e7903e3, item 2: sent again and refused (another Host, the verification ended, no route): the first is still held", async () => {
+    const held = store().scope("entry-1");
+    const revoke: HeldChange = { kind: "revoke", hostId: A, deviceId: "0123456789abcdef" };
+    await held.send(revoke, lost);
+    for (const refused of [{ outcome: "refused", code: "other_host" }, { outcome: "not_verified" }, { outcome: "refused", code: "unreachable" }] as Change<unknown>[]) {
+      expect(await held.send(revoke, async () => refused)).toEqual({ outcome: refused, resent: true, settled: false });
+      expect(await held.list()).toEqual([revoke]);
+    }
+    // First sent and refused, nothing was done: let go.
+    const other: HeldChange = { kind: "revoke", hostId: A, deviceId: "fedcba9876543210" };
+    expect(await held.send(other, async () => ({ outcome: "refused", code: "other_host" }))).toEqual(first({ outcome: "refused", code: "other_host" }, true));
+    expect(await held.list()).toEqual([revoke]);
+  });
+
+  it("review of 4e7903e3, item 3: the Host's result known, letting it go failed: said so, still held, and let go when asked again", async () => {
+    const records = new MemoryRecords();
+    const held = store(records).scope("entry-1");
+    records.faults.fail("set", 1, { skip: 1 }); // Written down; letting it go fails once
+    expect(await held.send(approve("r1"), done)).toEqual(first({ outcome: "done", value: null }, false));
+    expect(await held.list()).toHaveLength(1);
+    await held.settle(approve("r1"));
+    expect(await held.list()).toEqual([]);
   });
 });

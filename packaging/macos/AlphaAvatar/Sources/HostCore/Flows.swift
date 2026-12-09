@@ -156,6 +156,9 @@ public actor OwnerSession {
 
     /// Whether a verification has lapsed since (not cancelled, failed or never made).
     public func lapsed() -> Bool { until.map { now() >= $0 } ?? false }
+
+    /// When the verification ends (milliseconds since 1970), while it lasts; nil otherwise.
+    public func endsAt() -> Double? { valid() ? until.map { $0.timeIntervalSince1970 * 1000 } : nil }
 }
 
 public final class Recovery: @unchecked Sendable {
@@ -234,6 +237,31 @@ public final class Recovery: @unchecked Sendable {
             return ["outcome": "refused", "code": refusal.code]
         } catch {
             return ["outcome": "unknown"]
+        }
+    }
+
+    /// The verification as it stands, asked of no Host: verified (until `endsAt`), lapsed since,
+    /// or not verified (never, cancelled or failed). A page shows what it protects by it alone,
+    /// whether a Host answers or not.
+    public func sessionState() async -> JSONObject {
+        if let ends = await session.endsAt() { return ["state": "verified", "endsAt": ends] }
+        return ["state": await session.lapsed() ? "lapsed" : "unverified", "endsAt": NSNull()]
+    }
+
+    /// What became of the invitation asked for as `operation` on Host `host` (`CodeOperation`),
+    /// verified only (it carries the invitation): asked, never made again. Null when that Host
+    /// knows none (it restarted since, or no longer keeps it), which makes nothing either;
+    /// `{"other_host": true}` when another Host answers here now; `not_verified` (`lapsed`) when
+    /// the verification ended, nothing asked.
+    public func codeOperation(_ operation: String, host: String) async throws -> Any {
+        guard await session.valid() else { return ["outcome": "not_verified", "lapsed": await session.lapsed()] as JSONObject }
+        guard let api = await api()?.addressed(to: host) else { throw BridgeError.unavailable }
+        do {
+            return try await api.codeOperation(operation)
+        } catch let refusal as HostRefusal where refusal.code == "not_found" {
+            return NSNull()
+        } catch let refusal as HostRefusal where refusal.code == "other_host" {
+            return ["other_host": true] as JSONObject
         }
     }
 

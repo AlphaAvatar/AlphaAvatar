@@ -328,8 +328,10 @@ App is for Linux developers and demos.
   window closes or the application restarts, and a result not known is read from the Host
   (`decision`), never decided again. Verified, it can open the local window for one browser
   request for 10 minutes (and close it again), review the devices (`GET /api/devices`: read only
-  while the verification lasts), create an invitation (`POST /api/pairing/codes`, named by an
-  operation) and revoke a device (`DELETE /api/devices/{id}`), each naming its Host; a request made
+  while the verification lasts, which the window tells its page without asking the Host), create
+  an invitation (`POST /api/pairing/codes`, named by an operation; one whose answer was lost is
+  asked about, never made again) and revoke a device (`DELETE /api/devices/{id}`), each naming its
+  Host; a request made
   with that invitation is reviewed and approved the same way. A request page names the Host its
   request came from, and the application's name for it only when they are the same Host. An invitation naming only this computer's
   loopback is not offered: another device needs the Host on the network. Its bridge answers that
@@ -390,7 +392,8 @@ hash of all of it.
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
-| `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given); named by `operation` (22 base64url characters), the same operation asked again answers the code it made, never a second one; the current one and its requests |
+| `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given), named by `operation` (22 base64url characters): sent again while the Host keeps it, the code it made, never a second one; the current one and its requests |
+| `GET /api/pairing/codes/operations/{operation}` | pair | What became of the code asked for as `operation` (`pending`, `done` with the code as it is now, `failed`); never makes one: `not_found` when the Host knows none (restarted since, or no longer keeping it), the current code left as it is |
 | `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
 | `GET`, `DELETE /api/pairing/requests/{id}` | the request's credential | Its state and, once approved, the device's ID; withdraw it |
 | `GET /api/pairing/requests/{id}/decision` | pair | What became of a request, named by its credential's hash: itself while the Host has it, and the device holding that credential |

@@ -9,7 +9,8 @@ import { useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
-import type { DeviceView, IssuedCode, PairingRequest, PairingView } from "../../src/protocol";
+import type { OwnerSession } from "../../src/platform/desktop";
+import type { CodeOperation, DeviceView, IssuedCode, PairingRequest, PairingView } from "../../src/protocol";
 import { AccessScreen, type AccessFrame, type TextOut } from "../../src/screens/settings/hosts/host/access/devices/AccessScreen";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges } from "../../src/services/access/held-changes";
@@ -42,16 +43,17 @@ const device = (id: string, name: string): DeviceView => ({ id, name, fingerprin
 const view = (requests: PairingRequest[]): PairingView => ({ host_id: HOST, code: { created_at: "2026-12-08T00:00:00Z", expires_at: "2099-01-01T00:10:00Z", generation: GENERATION, state: "active" }, first_authorization: "closed", local_window: null, requests });
 
 let locks = 0;
-function port(overrides: Partial<AccessPort> = {}) {
+function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()) {
   locks += 1;
   const base = {
     kind: "device" as "device" | "owner",
     allowed: true,
     selfId: "d0",
-    held: new HeldChanges({ records: new MemoryRecords(), lock: runtimeLock(`page-${locks}`) }).scope("entry-1"),
+    held: new HeldChanges({ records, lock: runtimeLock(`page-${locks}`) }).scope("entry-1"),
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view([request("r1", "Studio iPhone"), request("r2", "Kitchen iPad")])),
     devices: jest.fn(async (_hostId: string, _signal: AbortSignal): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d0", "This phone"), device("d1", "Old laptop")]),
     invite: jest.fn(async (_hostId: string, _operation: string, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
+    recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId, "Old laptop") })),
     decides: {
       approve: jest.fn(async (_request: PairingRequest, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device("d2", "Studio iPhone") })),
@@ -74,10 +76,10 @@ const frame = ({ footer, children }: AccessFrame): ReactNode => (
   </Shell>
 );
 
-function Page({ given, out, onReview, made }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess }) {
+function Page({ given, out, onReview, made, now = NOW }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number }) {
   const access = useMemo(() => made ?? new HostAccess(given, { clock: still, newOperation }), [given, made]);
   const state = useAccess(access);
-  return <AccessScreen state={state} access={access} host="Studio Mac" now={NOW} out={out} frame={frame} onReview={onReview} onBack={onBack} />;
+  return <AccessScreen state={state} access={access} host="Studio Mac" now={now} out={out} frame={frame} onReview={onReview} onBack={onBack} />;
 }
 
 const NONE: TextOut = { copy: null, share: null };
@@ -220,14 +222,18 @@ describe("Devices & access of a Host", () => {
     await press("Revoke access");
     expect(screen.getByText("Checking access removal")).toBeTruthy();
     await press("Continue checking");
+    expect(screen.getByText("Still checking access removal")).toBeTruthy();
     expect(screen.getByText(/still lists this device: the revocation may still be on its way/)).toBeTruthy();
     expect(screen.queryByText(/was not revoked/)).toBeNull();
-    await press("Revoke again");
+    await press("Request removal again…");
+    expect(screen.getByText("Ask to remove access again?")).toBeTruthy();
+    expect(given.revoke).toHaveBeenCalledTimes(1); // Only once confirmed
+    await press("Request removal");
     expect(given.revoke.mock.calls.map((call) => call[0])).toEqual(["d1", "d1"]);
     expect(screen.getByText("Access revoked")).toBeTruthy();
   });
 
-  it("review of 69161a32, item 3: an invitation whose answer was lost is asked again by its operation; no other made meanwhile", async () => {
+  it("review of 69161a32, item 3: an invitation whose answer was lost is asked about by its operation; no other made meanwhile", async () => {
     const given = port();
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     await open(given, { copy: jest.fn(async () => true), share: null });
@@ -236,7 +242,8 @@ describe("Devices & access of a Host", () => {
     expect(screen.getByText("Checking invitation result")).toBeTruthy();
     expect(screen.queryByLabelText("Create invitation")).toBeNull();
     await press("Continue checking");
-    expect(given.invite.mock.calls[1]![1]).toBe(given.invite.mock.calls[0]![1]);
+    expect(given.recover.mock.calls[0]![1]).toBe(given.invite.mock.calls[0]![1]); // Asked about, by its operation
+    expect(given.invite).toHaveBeenCalledTimes(1); // Never made again
     expect(screen.getByText("Share this invitation")).toBeTruthy();
   });
 
@@ -268,37 +275,109 @@ describe("Devices & access of a Host", () => {
   });
 });
 
-describe("the owner's protected review (review of 69161a32, item 1)", () => {
-  function owner(devices: ReturnType<typeof port>["devices"]) {
+describe("the owner's protected review (reviews of 69161a32 and 4e7903e3)", () => {
+  /** This computer's owner: its verification as the native side tells it, without any Host. */
+  function owner(devices: ReturnType<typeof port>["devices"], first: OwnerSession = { state: "unverified", endsAt: null }) {
+    let session = first;
     const verify = jest.fn(async (): Promise<"verified" | "canceled" | "not_verified"> => "verified");
+    const prompt = jest.fn(async () => {
+      const verified = await verify();
+      if (verified === "verified") session = { state: "verified", endsAt: NOW + 300_000 };
+      return verified;
+    });
     const cancel = jest.fn();
-    return { given: port({ kind: "owner", selfId: null, decides: null, devices, verification: { verify, cancel } }), verify, cancel };
+    const given = port({ kind: "owner", selfId: null, decides: null, devices, verification: { verify: prompt, cancel, state: jest.fn(async () => session) } });
+    return { given, verify, cancel };
   }
 
-  it("O60/O61: never verified, nothing of the review shown or read; verified, the review", async () => {
-    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => "unverified");
+  it("O60/O61: never verified, nothing of the review read or shown; verified, the review", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1", "Old laptop")]);
     const { given, verify } = owner(devices);
     await open(given);
     expect(screen.getByText("Review current device access")).toBeTruthy();
     expect(screen.queryByLabelText("Review Studio iPhone")).toBeNull();
     expect(screen.queryByLabelText("Manage Old laptop")).toBeNull();
-    devices.mockResolvedValue([device("d1", "Old laptop")]);
+    expect(given.pairing).not.toHaveBeenCalled();
     await press("Verify it's you");
     expect(verify).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Manage Old laptop")).toBeTruthy();
   });
 
   it("O68/O67 and lapsed: cancelled, failed and ended said apart, each still locked", async () => {
-    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => "lapsed");
-    const { given, verify } = owner(devices);
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1", "Old laptop")]);
+    const { given, verify } = owner(devices, { state: "lapsed", endsAt: null });
     await open(given);
-    expect(screen.getByText("Verify it's you again")).toBeTruthy();
+    expect(screen.getByText("Verify again to review devices")).toBeTruthy();
     verify.mockResolvedValueOnce("canceled");
-    await press("Verify it's you");
+    await press("Verify again");
     expect(screen.getByText("You canceled the system prompt. The device list stays hidden.")).toBeTruthy();
     verify.mockResolvedValueOnce("not_verified");
     await press("Verify it's you");
     expect(screen.getByText("Could not verify it's you")).toBeTruthy();
     expect(screen.queryByLabelText("Manage Old laptop")).toBeNull();
+  });
+
+  it("review of 4e7903e3, item 4: shown again after the verification ended, no Host answering: hidden at once, before any reading", async () => {
+    const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1", "Old laptop")]);
+    const { given } = owner(devices, { state: "verified", endsAt: NOW + 60_000 });
+    const access = new HostAccess(given, { clock: still, newOperation });
+    const page = await render(<Page given={given} out={NONE} made={access} />);
+    await act(() => settle());
+    expect(screen.getByLabelText("Manage Old laptop")).toBeTruthy();
+    given.pairing.mockRejectedValue(new Error("No answer from the Host")); // Offline from now
+    await page.rerender(<Page given={given} out={NONE} made={access} now={NOW + 61_000} />); // Shown again, later
+    expect(screen.getByText("Verify again to review devices")).toBeTruthy();
+    expect(screen.queryByLabelText("Manage Old laptop")).toBeNull();
+  });
+});
+
+describe("recovery said as it is (review of 4e7903e3)", () => {
+  it("item 1: an invitation the Host knows no more: said so, nothing made by asking; a new one only when asked", async () => {
+    const given = port();
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    given.recover.mockResolvedValueOnce(null);
+    await open(given);
+    await press("Create invitation");
+    await press("Create invitation");
+    await press("Continue checking");
+    expect(screen.getByText("We can't confirm this invitation")).toBeTruthy();
+    expect(screen.getByText("The current invitation is as it was")).toBeTruthy();
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    await press("Start another invitation…");
+    expect(screen.getByText("Start a separate invitation?")).toBeTruthy();
+    expect(given.invite).toHaveBeenCalledTimes(1); // Only once confirmed
+    await press("Continue");
+    expect(given.invite).toHaveBeenCalledTimes(2);
+  });
+
+  it("item 2: its recovery answered by another Host: kept, said so, checked again", async () => {
+    const given = port();
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    given.recover.mockResolvedValueOnce("other_host");
+    await open(given);
+    await press("Create invitation");
+    await press("Create invitation");
+    await press("Continue checking");
+    expect(screen.getByText("Can't continue checking yet")).toBeTruthy();
+    expect(screen.getByText(/A different Host answered instead of Studio Mac. This invitation is kept/)).toBeTruthy();
+    await press("Continue checking");
+    expect(screen.getByText("Share this invitation")).toBeTruthy();
+  });
+
+  it("item 3: a finished change not cleared on this device: said so, tried again by itself, and when asked", async () => {
+    const records = new MemoryRecords();
+    const given = port({}, records);
+    const access = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={access} />);
+    await act(() => settle());
+    records.faults.fail("set", 2, { skip: 1 }); // Approved; letting its record go fails twice
+    await press("Review Studio iPhone");
+    await press("Codes match · Approve");
+    expect(screen.getByText("Request approved")).toBeTruthy();
+    await press("View devices");
+    expect(screen.getByText(/Couldn't finish on this device/)).toBeTruthy();
+    await press("Try again");
+    expect(screen.queryByText(/Couldn't finish on this device/)).toBeNull();
+    expect(given.decides.approve).toHaveBeenCalledTimes(1);
   });
 });

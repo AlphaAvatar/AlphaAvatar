@@ -25,6 +25,7 @@ export default function HostRequestPage() {
   // whenever that changes, and used only when it names the same Host.
   const target = window.target();
   const [host, setHost] = useState<HostInfo | null>(null);
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     void window.load();
     return () => window.leave();
@@ -35,7 +36,7 @@ export default function HostRequestPage() {
     return () => {
       shown = false;
     };
-  }, [bridge, target]);
+  }, [bridge, target, asked]);
   const home = focus === null ? { label: "Back to AlphaAvatar Host", path: paths.hostApp } : { label: "Back to devices", path: paths.hostDevices };
   return (
     <HostRequestScreen
@@ -43,6 +44,7 @@ export default function HostRequestPage() {
       actions={window}
       host={host}
       target={target}
+      onCheckHost={() => setAsked((count) => count + 1)}
       onOpenApp={() => navigate.replace(paths.welcome)}
       home={bridge === null ? undefined : { label: home.label, onPress: () => navigate.replace(home.path) }}
     />

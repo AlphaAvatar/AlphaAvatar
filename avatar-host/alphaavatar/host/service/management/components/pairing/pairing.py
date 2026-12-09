@@ -264,13 +264,14 @@ class Pairing:
     """Codes and windows"""
 
     async def new_code(
-        self, principal: Principal, *, operation: str | None = None
+        self, principal: Principal, *, operation: str | None = None, url: str | None = None
     ) -> tuple[str, PairingCode]:
         """A new one-time code, shown once as ``XXXX-XXXX``; the last is invalidated. A
         decision under way ends first: a new code and a decision never interleave. ``operation``
-        names this code as its caller made it: asked again (its answer lost, or the first still
-        waiting for the decision lock), it answers the code that operation made, as it is now
-        (expired, replaced or used since), and never makes a second one."""
+        names this code as its caller made it: the same creation sent again while this Host keeps
+        it (a second click, the first still waiting for the decision lock) answers the code it
+        made, never a second one. Recovering one whose answer was lost is ``code_operation``'s,
+        which never makes a code. ``url``: the address its invitation names, kept with it."""
         permit(principal, Action.PAIRING_CODE)
         made = None if operation is None else self._operation(operation, "code")
         try:
@@ -286,7 +287,7 @@ class Pairing:
                 self._code = generated
                 shown = f"{code[:4]}-{code[4:]}"
                 if made is not None:
-                    made.code, made.issued, made.state = shown, generated, "done"
+                    made.code, made.issued, made.url, made.state = shown, generated, url, "done"
                 return shown, generated
         finally:
             if made is not None and made.state == "pending":
@@ -374,7 +375,7 @@ class Pairing:
         self._expire()
         self._window()
         made = self._operations.get(operation)
-        if made is None:
+        if made is None or made.kind not in ("open", "close"):
             raise ManagementError(
                 "not_found", "This Host keeps no such operation (it restarted since?)"
             )
@@ -389,6 +390,22 @@ class Pairing:
             "window": None if window is None else window.to_dict(),
             "request": request,
         }
+
+    def code_operation(self, principal: Principal, operation: str) -> PairingOperation:
+        """What became of a new code asked for as ``operation``: ``pending`` while it waits for
+        the decision lock, ``done`` with the code it made (as it is now: expired, replaced or used
+        since), or ``failed``. Asking never makes a code: one this Host does not know (it
+        restarted since, or no longer keeps the operation) is ``not_found``, said so, and the
+        current code is left as it is."""
+        permit(principal, Action.PAIRING_CODE)
+        self._expire()
+        made = self._operations.get(operation)
+        if made is None or made.kind != "code":
+            raise ManagementError(
+                "not_found",
+                "This Host keeps no such invitation (it restarted since, or it is too old)",
+            )
+        return made
 
     def _local_state(self) -> dict[str, Any]:
         window = self._window()

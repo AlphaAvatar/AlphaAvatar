@@ -13,8 +13,8 @@
  * A change is sent once, written down first (`held`): done (what the Host answered), refused (the
  * Host's code, or nothing sent at all), or not known (sent, no answer: kept, and checked).
  */
-import type { HostWindowBridge, OwnerChange, Unverified, Verification } from "../../platform/desktop";
-import { HostError, type DeviceView, type IssuedCode, type PairingDecision, type PairingRequest, type PairingView } from "../../protocol";
+import type { HostWindowBridge, OwnerChange, OwnerSession, Unverified, Verification } from "../../platform/desktop";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingDecision, type PairingRequest, type PairingView } from "../../protocol";
 import type { BorrowedSupervisor } from "../connection/connection-supervisor";
 import type { HostClient } from "../hosts/host-client";
 import type { HostEntry } from "../hosts/host-registry";
@@ -39,8 +39,11 @@ export interface AccessPort {
   /** The pairing as the Host that answered has it (its `host_id` with it). */
   pairing(signal: AbortSignal): Promise<PairingView | OtherHost>;
   devices(hostId: string, signal: AbortSignal): Promise<readonly DeviceView[] | OtherHost | Unverified>;
-  /** A new invitation as `operation`: asked again by it, the same one, never a second. */
+  /** A new invitation, named `operation`. */
   invite(hostId: string, operation: string, signal: AbortSignal): Promise<Change<IssuedCode>>;
+  /** What became of the invitation named `operation`: asked, never made again. Null: the Host
+   * knows none (it restarted since, or no longer keeps it). */
+  recover(hostId: string, operation: string, signal: AbortSignal): Promise<CodeOperation | null | OtherHost | Unverified>;
   /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
   /** Deciding here (`device` only; the owner decides on the window's request page). */
@@ -49,8 +52,9 @@ export interface AccessPort {
     reject(request: PairingRequest, signal: AbortSignal): Promise<Change<PairingRequest>>;
     decision(request: PairingRequest, signal: AbortSignal): Promise<PairingDecision>;
   } | null;
-  /** Verifying whoever is at this computer (`owner` only): the system's prompt, and ending it. */
-  readonly verification: { verify(): Promise<Verification>; cancel(): void } | null;
+  /** Verifying whoever is at this computer (`owner` only): the system's prompt, ending it, and
+   * the verification as it stands (no Host asked). */
+  readonly verification: { verify(): Promise<Verification>; cancel(): void; state(): Promise<OwnerSession> } | null;
 }
 
 /** A failure as a change's outcome: before anything was sent, refused (nothing to read again);
@@ -86,6 +90,14 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
     pairing: (signal) => supervisor.operate((client, own) => client.pairing({ signal: own }), { signal }),
     devices: (_hostId, signal) => supervisor.operate((client, own) => client.devices({ signal: own }), { signal }),
     invite: (_hostId, operation, signal) => change((client, own) => client.newCode(operation, { signal: own }), signal),
+    recover: (_hostId, operation, signal) =>
+      supervisor.operate(
+        (client, own) => client.codeOperation(operation, { signal: own }).catch((error: unknown) => {
+          if (error instanceof HostError && error.detail.code === "not_found") return null;
+          throw error;
+        }),
+        { signal },
+      ),
     revoke: (deviceId, _hostId, signal) => change((client, own) => client.revokeDevice(deviceId, { signal: own }), signal),
     decides: {
       approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
@@ -123,10 +135,12 @@ export function ownerPort(bridge: HostWindowBridge, held: ScopedChanges): Access
         return { outcome: "unknown" };
       }
     },
+    recover: (hostId, operation) => bridge.codeOperation(operation, hostId),
     decides: null,
     verification: {
       verify: () => bridge.verify().catch((): Verification => "not_verified"),
       cancel: () => void bridge.cancelAuthentication().catch(() => undefined),
+      state: () => bridge.session(),
     },
   };
 }

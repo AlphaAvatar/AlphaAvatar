@@ -216,6 +216,22 @@ async def test_an_invitation_asked_again_by_its_operation_is_answered_the_same(c
     )
     assert status == 400 and refused["error"]["code"] == "invalid_request"
 
+    # Recovered by asking, never by creating again: the same invitation as it is now; one this
+    # Host does not know is said so, and makes nothing.
+    status, found = await channels.call(
+        "local", "GET", "/api/pairing/codes/operations/Y29kZS1vcGVyYXRpb24tMQ"
+    )
+    assert status == 200 and (found["state"], found["host_id"]) == ("done", first["host_id"])
+    assert (found["issued"]["code"], found["issued"]["invitation"]) == (
+        first["code"],
+        first["invitation"],
+    )
+    status, unknown = await channels.call(
+        "local", "GET", "/api/pairing/codes/operations/dW5rbm93bi1vcGVyYXRpb24"
+    )
+    assert status == 404 and unknown["error"]["code"] == "not_found"
+    assert channels.service.pairing.view(OWNER)["code"]["generation"] == first["generation"]
+
 
 async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http_off_loopback(
     channels,

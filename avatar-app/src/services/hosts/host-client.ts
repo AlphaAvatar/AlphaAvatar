@@ -14,6 +14,7 @@ import {
   normalizeHostAddress,
   refusal,
   type AvatarView,
+  type CodeOperation,
   type ConfigList,
   type DeviceView,
   type EndpointId,
@@ -407,6 +408,13 @@ export class HostClient {
    * credential now. */
   decision(requestId: string, credentialSha256: string, options: CallOptions = {}): Promise<PairingDecision> {
     return this.#call("pairing.decision", this.#timeouts.read, { ...options, auth: true, params: { id: requestId }, query: { credential_sha256: credentialSha256 } });
+  }
+
+  /** `GET /api/pairing/codes/operations/{operation}` (scope `pair`): what became of the
+   * invitation asked for as `operation`, as it is now; never makes one. `not_found` when the
+   * Host knows none (restarted since, or no longer keeping it). */
+  codeOperation(operation: string, options: CallOptions = {}): Promise<CodeOperation> {
+    return this.#call("pairing.code_operation", this.#timeouts.read, { ...options, auth: true, params: { operation } });
   }
 
   /** `DELETE /api/devices/{id}` (scope `pair`): another device's access revoked. */

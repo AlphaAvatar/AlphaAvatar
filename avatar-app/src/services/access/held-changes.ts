@@ -6,6 +6,11 @@
  * change and makes no other meanwhile. Still being sent in this runtime, a page shown again waits
  * for the same answer (`running`). Kept per scope (a saved Host's entry; this computer's Host in
  * the desktop application's own window), each naming the Host it was sent to.
+ *
+ * Sent again (a revocation, the same one), a refusal of that attempt says nothing of the first,
+ * whose outcome is still not known: only its being done lets it go. And a Host's result known is
+ * not yet the record let go: one that could not be let go is said so (`settled: false`), to be
+ * let go again (`settle`), never sent again.
  */
 import { z } from "zod";
 
@@ -53,17 +58,27 @@ function blocks(held: HeldChange, change: HeldChange): boolean {
   return held.kind === "invite" && change.kind === "invite";
 }
 
+/** A held change sent: its `outcome`; `resent`: it was held already (its first outcome not known:
+ * a refusal of this attempt says nothing of that one); `settled`: let go (false: its outcome says
+ * nothing yet, or letting it go failed and is to be done again). */
+export interface Sent<T> {
+  readonly outcome: Change<T>;
+  readonly resent: boolean;
+  readonly settled: boolean;
+}
+
 /** The changes of one scope, as a page uses them. */
 export interface ScopedChanges {
   list(): Promise<readonly HeldChange[]>;
   /** The answer still coming for `change`, sent by this runtime (an earlier page's); "held":
    * it was not sent after all. */
-  running(change: HeldChange): Promise<Change<unknown> | "held"> | null;
-  /** Write `change` down, then send it (`send`); let it go once its answer is known (done, or
-   * refused: nothing was done), keep it when not. "held": another change stops it, and nothing
-   * was sent. A write that fails sends nothing (it throws). */
-  send<T>(change: HeldChange, send: () => Promise<Change<T>>): Promise<Change<T> | "held">;
-  /** What became of `change` is known now (a reading proved it): let it go. */
+  running(change: HeldChange): Promise<Sent<unknown> | "held"> | null;
+  /** Write `change` down, then send it (`send`). First sent, it is let go once its answer is
+   * known (done, or refused: nothing was done); sent again, only once done. "held": another
+   * change stops it, and nothing was sent. A write that fails sends nothing (it throws). */
+  send<T>(change: HeldChange, send: () => Promise<Change<T>>): Promise<Sent<T> | "held">;
+  /** What became of `change` is known now (a reading proved it): let it go. Rejects when it
+   * could not be (it stays held, to be let go again). */
   settle(change: HeldChange): Promise<void>;
 }
 
@@ -71,7 +86,7 @@ export class HeldChanges {
   readonly #records: KeyValueStore;
   readonly #lock: StorageLock;
   /** Answers still coming, by scope and change. */
-  readonly #running = new Map<string, Promise<Change<unknown> | "held">>();
+  readonly #running = new Map<string, Promise<Sent<unknown> | "held">>();
 
   constructor({ records, lock }: { readonly records: KeyValueStore; readonly lock: StorageLock }) {
     this.#records = records;
@@ -118,20 +133,23 @@ export class HeldChanges {
       list: async () => (await this.#read()).held[scope] ?? [],
       running: (change) => this.#running.get(running(change)) ?? null,
       settle,
-      send: <T>(change: HeldChange, send: () => Promise<Change<T>>): Promise<Change<T> | "held"> => {
+      send: <T>(change: HeldChange, send: () => Promise<Change<T>>): Promise<Sent<T> | "held"> => {
         const key = running(change);
         if (this.#running.has(key)) return Promise.resolve("held");
-        const sent = (async (): Promise<Change<T> | "held"> => {
+        const sent = (async (): Promise<Sent<T> | "held"> => {
           const admitted = await this.#write(scope, (held) => {
-            if (held.some((one) => blocks(one, change) && keyOf(one) !== keyOf(change))) return { result: false };
-            if (held.some((one) => keyOf(one) === keyOf(change))) return change.kind === "revoke" ? { result: true } : { result: false };
-            return { held: [...held, change], result: true };
+            if (held.some((one) => blocks(one, change) && keyOf(one) !== keyOf(change))) return { result: "held" as const };
+            if (held.some((one) => keyOf(one) === keyOf(change))) return { result: change.kind === "revoke" ? ("again" as const) : ("held" as const) };
+            return { held: [...held, change], result: "first" as const };
           });
-          if (!admitted) return "held";
+          if (admitted === "held") return "held";
+          const resent = admitted === "again";
           const outcome = await send().catch((): Change<T> => ({ outcome: "unknown" }));
-          // Known (done, refused, nothing sent): let go. Not known: kept, to be checked.
-          if (outcome.outcome !== "unknown") await settle(change).catch(() => undefined);
-          return outcome;
+          // First sent and known (done, refused, nothing sent): let go. Sent again: only done
+          // says what the first did. Not known: kept, to be checked.
+          const known = resent ? outcome.outcome === "done" : outcome.outcome !== "unknown";
+          const settled = known && (await settle(change).then(() => true, () => false));
+          return { outcome, resent, settled };
         })();
         this.#running.set(key, sent);
         void sent.then(

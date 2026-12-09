@@ -128,7 +128,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 - **这台电脑的 Host，无需配对：** 打开时，应用使用为当前用户应用主目录运行的管理服务（`host locate`），没有则自行启动（`host start`），并经 Host 的本地 socket（Host 所有者的通道）把 App 窗口连到它。经这条连接只放行管理 App 的读取（`/hello`、身份文档、状态、Avatar、配置、操作），任何决定访问的请求都不能通过。不需要地址、端口、配对码、批准或系统提示，也不生成凭据。App 像对待任何 Host 一样核实它的签名身份，保存为这台电脑的 Host，重启或升级后自动重新找到。不属于当前用户的 socket 不会使用；这台电脑上运行的 Host 与保存的不同时不连接，并说明原因。其他 Host 同时保持连接，用户选择管理的 Host 不会被改变。
 - **管理服务：** 退出应用只停止它自己启动的服务；菜单中的"Stop management service"会停止 Host，不论由谁启动。关闭窗口不停止任何东西。管理服务不是 Avatar：启动它不会启动 Avatar。端口被占用时启动失败并说明原因，不会改用其他端口。
-- **设备与访问（Devices & access），独立窗口：** 从 App、菜单打开，或在这台电脑上的浏览器申请访问时打开。审查请求时显示比较码、客户端名称（客户端自己提供，不是 Host 核实过的身份）和申请的权限；批准时，应用自己读取请求，由 macOS 验证使用这台 Mac 的人，再次读取，只按显示的内容批准（`comparison_code`、`credential_sha256`、`scopes`）。认证被取消或失败时不做任何决定。决定在提交前先写下来，窗口关闭或应用重启后仍能找回；结果未知时从 Host 读取（`decision`），绝不再次决定。验证本人后，可以为这台电脑上的一个浏览器请求开放本机窗口 10 分钟（也可以提前关闭），查看设备（`GET /api/devices`：只在验证有效期内读取）、创建邀请（`POST /api/pairing/codes`，以操作命名）和吊销设备（`DELETE /api/devices/{id}`），每次都指明目标 Host；用该邀请发起的请求按同样方式审查和批准。申请页显示请求来自的 Host；只有当两者是同一个 Host 时，才使用应用读到的名称。只指向这台电脑回环地址的邀请不会提供：其他设备需要 Host 在网络上可达。它的消息桥只应答这个窗口；App 窗口没有这些能力。被授予 `pair` 的设备可在自己的 App 中、该 Host 的设置里做同样的事；只有 `manage` 的设备会被 Host 拒绝。
+- **设备与访问（Devices & access），独立窗口：** 从 App、菜单打开，或在这台电脑上的浏览器申请访问时打开。审查请求时显示比较码、客户端名称（客户端自己提供，不是 Host 核实过的身份）和申请的权限；批准时，应用自己读取请求，由 macOS 验证使用这台 Mac 的人，再次读取，只按显示的内容批准（`comparison_code`、`credential_sha256`、`scopes`）。认证被取消或失败时不做任何决定。决定在提交前先写下来，窗口关闭或应用重启后仍能找回；结果未知时从 Host 读取（`decision`），绝不再次决定。验证本人后，可以为这台电脑上的一个浏览器请求开放本机窗口 10 分钟（也可以提前关闭），查看设备（`GET /api/devices`：只在验证有效期内读取；验证状态由窗口直接告诉页面，不需要询问 Host）、创建邀请（`POST /api/pairing/codes`，以操作命名；应答丢失时查询结果，不会再次创建）和吊销设备（`DELETE /api/devices/{id}`），每次都指明目标 Host；用该邀请发起的请求按同样方式审查和批准。申请页显示请求来自的 Host；只有当两者是同一个 Host 时，才使用应用读到的名称。只指向这台电脑回环地址的邀请不会提供：其他设备需要 Host 在网络上可达。它的消息桥只应答这个窗口；App 窗口没有这些能力。被授予 `pair` 的设备可在自己的 App 中、该 Host 的设置里做同样的事；只有 `manage` 的设备会被 Host 拒绝。
 - **数据：** App 的记录在 `~/Library/Application Support/AlphaAvatar`，秘密在钥匙串（仅限本机），从不使用浏览器的存储。Host 的主目录与命令行使用的应用主目录相同，位于应用包之外：替换应用（升级）会保留 Host 的身份、设备、密钥和数据。
 
 只有经 Developer ID 签名并公证（`build.sh --identity`、`notarize.sh`）的构建，才能交给普通用户安装；没有这些凭据时，CI 只产出 ad hoc 签名的开发构建。
@@ -159,7 +159,8 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
-| `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它）；用 `operation`（22 个 base64url 字符）命名时，同一操作再次请求会得到它当时创建的配对码，不会再建第二个；当前配对码及其请求 |
+| `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时使用它），以 `operation`（22 个 base64url 字符）命名：Host 仍保留该操作时再次发送，得到的是它当时创建的配对码，不会再建第二个；当前配对码及其请求 |
+| `GET /api/pairing/codes/operations/{operation}` | pair | 以 `operation` 请求的配对码的结果（`pending`、`done` 及配对码现在的状态、`failed`）；从不创建配对码：Host 不知道这个操作时（已重启，或不再保留）返回 `not_found`，当前配对码保持不变 |
 | `PUT /api/pairing/requests/{id}` | 任何人 | 设备用自己的 ID 提交的配对请求：配对码、名称、权限范围和凭据的哈希；再次发送相同内容得到同一个请求 |
 | `GET`、`DELETE /api/pairing/requests/{id}` | 请求自己的凭据 | 它的状态，批准后还有设备 ID；撤回它 |
 | `GET /api/pairing/requests/{id}/decision` | pair | 请求的结果，以凭据哈希指明：Host 仍保存时返回请求本身，并返回持有该凭据的设备 |

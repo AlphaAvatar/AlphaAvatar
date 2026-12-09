@@ -24,6 +24,8 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
   const { changes } = useServices();
   const access = useMemo(() => new HostAccess(ownerPort(bridge, changes.scope("owner"))), [bridge, changes]);
   const state = useAccess(access);
+  // The window shown again: the verification is told again first (it may have ended while hidden).
+  useEffect(() => bridge.shown(() => void access.load()), [bridge, access]);
   // The application's name for the Host, read again whenever the page shows another Host.
   const [read, setRead] = useState<{ readonly name: string; readonly hostId: string | null } | null>(null);
   const shownHost = state.hostId;

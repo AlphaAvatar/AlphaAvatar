@@ -347,6 +347,46 @@ final class OwnerAccessTests: XCTestCase {
         XCTAssertEqual(failed["outcome"] as? String, "unknown") // A 5xx says nothing of what was done
     }
 
+    /// Review of 4e7903e3, item 4: the verification as it stands is told without asking any Host,
+    /// so a page can lock what it protects while no Host answers.
+    func testTheSessionIsToldWithoutAnyHostAndEndsWhenItLapses() async {
+        let host = FakeHost()
+        let clock = TestClock()
+        let api = HostAPI(transport: host)
+        let recovery = Recovery(api: { api }, session: OwnerSession(lasts: 60, now: { clock.now }), authenticator: FakeAuthenticator(.verified))
+        let never = await recovery.sessionState()
+        XCTAssertEqual(never["state"] as? String, "unverified")
+        _ = await recovery.verify()
+        let verified = await recovery.sessionState()
+        XCTAssertEqual(verified["state"] as? String, "verified")
+        XCTAssertEqual(verified["endsAt"] as? Double, (clock.now.timeIntervalSince1970 + 60) * 1000)
+        clock.now = clock.now.addingTimeInterval(61)
+        let lapsed = await recovery.sessionState()
+        XCTAssertEqual(lapsed["state"] as? String, "lapsed")
+        XCTAssertTrue(lapsed["endsAt"] is NSNull)
+        XCTAssertTrue(host.sent.isEmpty) // No Host was asked
+    }
+
+    /// Review of 4e7903e3, item 1: an invitation is recovered by asking, never by making it
+    /// again: one the Host does not know is said so (null), nothing made.
+    func testAnInvitationIsRecoveredByAskingNeverMadeAgain() async throws {
+        let host = FakeHost()
+        let recovery = recovery(host)
+        let locked = try await recovery.codeOperation("Y29kZS1vcGVyYXRpb24tMQ", host: hostA) as? JSONObject
+        XCTAssertEqual(locked?["outcome"] as? String, "not_verified")
+        XCTAssertTrue(host.sent.isEmpty)
+        _ = await recovery.verify()
+        host.answers["GET /api/pairing/codes/operations/Y29kZS1vcGVyYXRpb24tMQ"] = (200, ["state": "done", "operation": "Y29kZS1vcGVyYXRpb24tMQ"])
+        let found = try await recovery.codeOperation("Y29kZS1vcGVyYXRpb24tMQ", host: hostA) as? JSONObject
+        XCTAssertEqual(found?["state"] as? String, "done")
+        host.answers["GET /api/pairing/codes/operations/Y29kZS1vcGVyYXRpb24tMQ"] = (404, ["error": ["code": "not_found", "message": "", "details": NSNull()]])
+        let unknown = try await recovery.codeOperation("Y29kZS1vcGVyYXRpb24tMQ", host: hostA)
+        XCTAssertTrue(unknown is NSNull)
+        let elsewhere = try await recovery.codeOperation("Y29kZS1vcGVyYXRpb24tMQ", host: hostB) as? JSONObject
+        XCTAssertEqual(elsewhere?["other_host"] as? Bool, true)
+        XCTAssertFalse(host.sent.contains { $0.method == "POST" }) // Never made again
+    }
+
     func testDevicesAreReadFromTheHostTheyAreAskedOfAnotherSaysSo() async throws {
         let host = FakeHost()
         let recovery = recovery(host)
@@ -404,6 +444,8 @@ final class BridgeTests: XCTestCase {
             // Devices & access: each names its Host, and a device by its ID only.
             ["op": "invite", "args": [:]],
             ["op": "invite", "args": ["hostId": hostA]], // An invitation names its operation
+            ["op": "codeOperation", "args": ["operation": "Y29kZS1vcGVyYXRpb24tMQ"]],
+            ["op": "codeOperation", "args": ["operation": "../x", "hostId": hostA]],
             ["op": "devices", "args": ["hostId": "not-a-host-id"]],
             ["op": "revoke", "args": ["deviceId": "0123456789abcdef"]],
             ["op": "revoke", "args": ["deviceId": "../self", "hostId": hostA]],

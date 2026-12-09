@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75 是它的 review 修复。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75、§76 是它的两轮 review 修复。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -2269,3 +2269,127 @@ macOS 运行 `48150670825`（job `147776622331`）的逐项结果：
 - 文档检查：101 个文档，0 个问题。文档站从工作树克隆构建成功，74 项通过，克隆已删除。
 - 清理：`__pycache__`、`dist`、测试用的临时 Host 目录都已清理。
 - 停在 review，不提交、不推送、不部署。下一段（App 内扫码、本地网络权限、TestFlight）要等推送后的对应提交 CI 通过再开始。
+
+## 76. 阶段 2 第一段第二轮 review 修复（2026-12-09）
+
+### 76.0 起点与 CI
+
+**起点：** `4e7903e3`，工作区干净。它的 Quality（`48233833552`）、Linux package（`48233833492`）、macOS package（`48233833515`）和 Docs site（`48233834049`）都已成功。
+
+**macOS：** 按 review 的确认记录，真实编译、安装后的真实 Host 测试，以及"打开即连 → 退出 → 再次打开"都通过了。这仍是 ad hoc 构建：签名、公证和真机验收没有完成。
+
+**§75 中被更正的部分：**
+- §75.3 把"用同一 operation 再次 POST"当作恢复手段，这一轮改为只查询、从不创建（见 §76.1）。
+- §75.2 中"结果确定后立即删除记录"的假设，这一轮改为"结果确定"与"本地记录删除"分开处理（见 §76.3）。
+
+§75 保留原样。
+
+### 76.1 P2-1：恢复旧邀请不能创建新邀请
+
+**复现：** 邀请 A 的应答丢失 → Host 重启 → 另一个操作创建 B，已有设备在等待审批 → 原 App 点 "Continue checking" → 用同一 operation 再次 POST，等于新建了 A，B 和它的待审批请求被作废。
+
+**根因：** 恢复和创建共用一个接口。操作记录只在内存中，Host 重启或记录被淘汰后，同一 operation 被当成首次创建。
+
+**修复：创建与恢复分开。**
+- **Host：**
+  - 新增 `GET /api/pairing/codes/operations/{operation}`（`pairing.code_operation`，需要 `pair` 权限，返回 `CodeOperation`）：`pending`；`done`，附带配对码现在的状态；`failed`。
+  - Host 不知道这个操作（已重启或记录已淘汰）时返回 `not_found`，从不创建配对码，当前配对码保持不变。
+  - `PairingOperation` 增加 `url`，恢复出的邀请与原邀请指明同样的地址。
+  - `local_operation` 只回答 open/close 两类操作。
+  - POST 仍然按 operation 去重，但只用于创建（例如连点两次）。
+  - 协议修订 `a083c4c91656a7b5`。
+- **原生端：** `HostAPI.codeOperation`；`Recovery.codeOperation(_:host:)` 只在验证有效期内发送，指明目标 Host，other_host 和 not_found 分开返回；Bridge 增加 `codeOperation` 操作。
+- **App：** `HostClient.codeOperation`；所有者桥的 `codeOperation`；`AccessPort.recover`。
+- **页面：**
+  - Host 不知道这个操作时，页面进入 `untold`："We can't confirm this invitation"，并说明当前邀请保持不变。
+  - 只有用户点 "Start another invitation…"，并在 "Start a separate invitation?" 中确认后，才会新建邀请。
+- **同步：** `generated.ts`、录制的契约应答、`docs/cli/host(-zh).md`。
+- **仍有的窄窗口：** 第一次 POST 还在网络中、尚未到达 Host 时去查询，会得到 `not_found`。如果它之后才到达，仍会创建。Host 一收到请求就会把操作记为 `pending`，所以这个窗口只存在于请求被 Host 收到之前。查询本身不会再创建任何东西。
+
+### 76.2 P2-2：恢复尝试被拒绝，不能当作原操作的最终结果
+
+`HeldChanges.send` 现在返回 `{outcome, resent, settled}`：
+- **首次发送：** 收到明确回答（完成，或被拒绝而未执行）就删除记录。
+- **再次发送**（同一设备的吊销）：只有"完成"才删除记录；被拒绝（other_host、not_verified、无法连接）只说明这次没有执行，第一次仍然未知，记录保留。
+
+页面按同样的原则处理：
+- **邀请恢复：** 遇到 other_host 时保留原 operation 和目标 Host，显示 "Can't continue checking yet"；遇到 not_verified 或 lapsed 时进入锁定，记录保留。
+- **重新验证之后：** 未知的邀请或吊销会重新显示。`#known` 只记录真正已删除的变更，不会再把它们藏起来。
+- **吊销再次发送被拒：** 保持未知，`attempt` 记下这次被拒绝的原因，`listed` 保留。只有 Host 回答"已执行"、"设备不存在"，或读取到设备已从列表消失，才算确定。
+
+### 76.3 P2-3：本地清理恢复记录失败后，必须能够继续恢复
+
+- **复现：** A 批准成功，但删除 A 记录的写入失败一次，之后存储正常。页面显示 A 成功，B 却一直被残留记录挡住；没有 Earlier result 入口，也不再尝试清理。
+- **修复：** "Host 结果已确认"和"本地记录已删除"分开：
+  - 删除失败的变更进入 `#clearing`，`state.clearing` 为 true，页面显示 "Couldn't finish on this device" 和 "Try again"（`clear()`）。
+  - 每次读取（包括每 4 秒一次的轮询）开始时自动重试。
+  - 新的审批、邀请或吊销在发送前先重试；仍失败时不发送，标记为 `clearing`。
+  - 不会重新执行 A。
+- **离开页面之后：** 新页面读到残留的记录，会显示为未知，按请求核对后删除，同样不会重新执行。
+
+### 76.4 P2-4：认证失效要独立于 Host 是否在线被感知
+
+- **原生端：**
+  - `OwnerSession.endsAt()`。
+  - Bridge 增加 `session` 操作（`Recovery.sessionState()`）：不询问任何 Host，直接返回 verified（附 `endsAt`）、lapsed 或 unverified。
+- **App：**
+  - 所有者 port 的 `verification.state()`。
+  - `HostAccess.#read` 先检查验证状态，未通过就锁定，不读取 Host。
+  - 验证有效时按 `endsAt` 设定锁定计时，到期就遮住受保护的内容（Host 离线也一样）。
+  - 每次锁定递增 epoch，锁定前开始的读取结果到达后不再显示。
+  - 页面渲染时再判断一次 `now >= verifiedUntil`：窗口隐藏期间计时器可能被延迟，重新显示时内容立即被遮住。所有者路由在窗口重新显示时重新读取。
+  - 锁定期间保留恢复记录；重新验证后，在本机所有者通道可用的前提下才重新读取。
+- **范围：** 只针对受保护的设备审查。远程设备的路径和桌面 App 自动连接本机 Host 不受影响。
+- **不混淆三种状态：** 验证过期、暂时读不到、真正的历史丢失（Host 不认识这个操作或请求）在代码里是三种不同的状态，对应不同的页面，不会把前两者错显示成 O73（设计侧正在修正这条连线）。
+
+### 76.5 Figma（只读）
+
+设计 agent 新增了不少画面，代码已对齐：
+- **O60 Verification expired：** "Verify again to review devices"，按钮 "Verify again"。
+- **O67 Protected device list unavailable：** "Couldn't load devices"。
+- **P12、P19、P20 的 "Last seen" 画面：** 增加 "Try again"。
+- **P16：**
+  - "Still checking access removal"（设备仍在列表中）；
+  - "Couldn't check access removal"（读不到）；
+  - "<Host> declined this removal"（再次发送被 Host 拒绝）；
+  - "Request removal again…"，确认页 "Ask to remove access again?"。
+- **P18：**
+  - "Still checking your invitation"（`pending`）；
+  - "Couldn't check the invitation"（无应答）；
+  - "Can't continue checking yet"（另一个 Host 应答，或验证已过期）；
+  - "We can't confirm this invitation"，经 "Start a separate invitation?" 确认后才新建。
+- **本机清理失败：** "Couldn't finish on this device"，带 "Try again"。
+- **P03 Host identity unconfirmed：** 申请页在请求所属 Host 的身份未确认时显示 "Check this Host before deciding"，不提供批准或拒绝，只有 "Try again"。
+
+未实现、需要说明的：
+- **P09 的作废邀请流程**（确认、未知、被拒）已经画好，但仍属于工程缺口，没有实现，最小方案见 §74.6。
+- **P18 "Ready to continue → Choose permissions"：** 对应"由邀请方选择权限"这一产品问题，待决定。
+- **"Access details"、"Saved request details" 入口：** 本实现在当前页内展开，没有单独入口。
+
+### 76.6 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过（`dist` 已删除） |
+| App 测试 | 43 个文件，839 项通过 |
+| App 集成（真实 Host，契约应答已重新录制） | 8 个文件，58 项通过。新增：邀请 A 的应答丢失 → Host 真实重启 → B 创建并有设备在等待 → 恢复 A 得到 `untold`，B 仍然有效、请求仍在等待 |
+| 回归覆盖 | 重启或记录淘汰后恢复 A 不影响 B（Host、App、真实 Host 三层）；恢复遇到另一个 Host 或验证过期后，原操作仍可继续；记录清理只失败一次时自动重试，用户也可手动重试，不需要重新进入页面；Host 离线期间验证到期、窗口重新显示时的锁定、锁定后才到达的读取；原有的 Host 隔离、重复点击、关闭再返回和应用重启恢复测试全部保持通过 |
+| 变异检查 | 10 处全部被测试发现：恢复时又创建、另一个 Host 的拒绝删除了原记录、再次发送被拒时删除了第一次的记录、被拒的变更被页面隐藏、清理失败当作已完成、不再重试清理、只通过 Host 判断验证状态、锁定后仍显示迟到的读取、验证到期不锁定、窗口重新显示时不遮住内容 |
+| Python | 全量 1626 项通过（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`），其中新增 Host 测试：重启或记录淘汰后查询不会创建、等待锁期间为 `pending`、其他类型的操作互不混入、HTTP 查询。`ruff check`、`ruff format --check`、`export.py --check`、`git diff --check` 通过 |
+| Swift（Linux） | 单元测试 58 项；真实 Host 测试 2 项通过（`codeOperation` 返回同一个邀请、未知操作返回 null、会话状态不询问 Host） |
+| macOS 应用层替身类型检查 | 0 错误；真实编译以 macOS CI 为准 |
+
+### 76.7 未验收与剩余
+
+- 真实 Mac：系统认证、窗口隔离；签名和公证。
+- iOS 真机：复制和分享。
+- 下一段：App 内扫码、本地网络权限、TestFlight。
+- 工程缺口：作废邀请（P09）；PCOPY 的连接与验证详情。
+- 产品问题：邀请方能否选择权限。
+- §76.1 末尾提到的"请求到达 Host 之前"的窄窗口。
+
+### 76.8 收尾检查与下一步
+
+- 文档检查：101 个文档，0 个问题。文档站从工作树克隆构建成功，74 项通过，克隆已删除。
+- 清理：`__pycache__`、`dist`、测试用的临时 Host 目录都已清理。
+- 停在 review，不提交、不推送、不部署。修复提交推送后，要核对它自己的 CI，不沿用 `4e7903e3` 的结果。

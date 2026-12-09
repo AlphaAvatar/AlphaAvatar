@@ -88,6 +88,11 @@ public struct HostAPI: Sendable {
         try await call("GET", "/api/pairing/local/operations/\(operation)")
     }
 
+    /// What became of the invitation asked for as `operation` (`CodeOperation`): never makes one.
+    public func codeOperation(_ operation: String) async throws -> JSONObject {
+        try await call("GET", "/api/pairing/codes/operations/\(operation)")
+    }
+
     /// A new invitation (`IssuedCode`): the code before it invalidated.
     public func newCode(operation: String) async throws -> JSONObject {
         try await call("POST", "/api/pairing/codes", ["operation": operation])

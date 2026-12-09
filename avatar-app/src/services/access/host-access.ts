@@ -1,5 +1,5 @@
 /**
- * Devices & access of one Host (Figma Settings — Host — Access, P00–P20; log §74, §75): its
+ * Devices & access of one Host (Figma Settings — Host — Access, P00–P20; log §74–§76): its
  * pending requests, its devices, and an invitation made here, as the Host has them; inviting,
  * deciding (a device holding `pair`) and revoking, over the port the page was opened with
  * (`ports.ts`). The page's state is the page's; a change it sends is not: it is written down
@@ -9,17 +9,23 @@
  *
  * - What is shown is what the Host last said, and said to be: after a read that failed it stays,
  *   marked as last confirmed then (`current`, `confirmedAt`), never as the Host now.
- * - An invitation is sent as an operation the page names: one whose answer was lost is asked
- *   again by it, and the Host answers the invitation it made then, never a second one. One
- *   naming no route another device can use (this computer's loopback only, or none) is said so,
- *   not offered. A held invitation stops another until it is settled.
+ * - An invitation whose answer was lost is recovered by asking the Host about its operation,
+ *   never by making it again: a Host that knows none (restarted since, or no longer keeping it)
+ *   says so (`untold`), and its current invitation is left as it is. A held invitation stops
+ *   another until it is settled; a new one after `untold` is the person's own.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
- *   says nothing (it may still be applied): it is sent again only when asked, the same
- *   revocation, which the Host applies once however often it comes.
- * - The owner's device list is a protected review: read only while the system's verification of
- *   whoever is at this computer lasts (`locked` otherwise, nothing read).
+ *   says nothing: it is sent again only when asked, the same revocation. That attempt refused
+ *   (another Host, the verification ended) says nothing of the first, which stays held.
+ * - A recovery that could not be made (another Host answered, the verification ended, no Host)
+ *   keeps the original change, its Host and its way back; the Host's own answer settles it.
+ * - A result the Host made known, its record not yet let go here (storage failed), is said so
+ *   (`clearing`) and let go again at each reading or when asked; never sent again, and nothing
+ *   else is sent until it is let go.
+ * - The owner's device list is a protected review: shown only while the system's verification
+ *   of whoever is at this computer lasts, as told without asking any Host; hidden when it ends,
+ *   whatever a Host answers, and a reading that arrives after that shows nothing.
  * - The page is the Host it first read: another answering this computer later (the owner's
  *   socket) is said, nothing of its shown or done, until the person asks to see that one
  *   (`follow`), which drops what this page showed of the first.
@@ -28,8 +34,8 @@ import { randomKey } from "../../platform/crypto";
 import type { Clock } from "../../platform/environment";
 import { systemClock } from "../../platform/environment";
 import { HostError, InvitationError, parseInvitation, reachesOtherDevices, type DeviceView, type IssuedCode, type PairingCode, type PairingRequest } from "../../protocol";
-import { keyOf, type HeldChange } from "./held-changes";
-import type { AccessPort, Change } from "./ports";
+import { keyOf, type HeldChange, type Sent } from "./held-changes";
+import type { AccessPort } from "./ports";
 
 /** How often the page reads the Host again while it is shown. */
 const POLL_MS = 4_000;
@@ -43,10 +49,14 @@ export type InviteStep =
   | { readonly step: "shown"; readonly issued: IssuedCode; readonly link: string }
   /** Made, but naming no route another device can use: said so, not offered (`problem`). */
   | { readonly step: "unreachable"; readonly problem: string }
-  /** P18: sent, no answer: asked again by its `operation`. `unread`: the last asking found no
-   * Host either. */
-  | { readonly step: "unknown"; readonly operation: string; readonly unread: boolean }
-  /** P11: refused (its code). */
+  /** P18: sent, no answer: asked about by its `operation`. `pending`: the Host still makes it;
+   * `unread`: the last asking found no Host; `elsewhere`: another Host answered it (the
+   * operation is the first one's, kept). */
+  | { readonly step: "unknown"; readonly operation: string; readonly pending: boolean; readonly unread: boolean; readonly elsewhere: boolean }
+  /** The Host knows no such invitation (restarted since, or no longer keeping it): nothing made
+   * by asking; its current invitation as it was. */
+  | { readonly step: "untold" }
+  /** P11: refused (its code), or not made (`not_made`). */
   | { readonly step: "refused"; readonly code: string };
 
 /** What became of the invitation shown, as the pairing's code says now. */
@@ -59,7 +69,8 @@ export type DecisionStep =
   | { readonly step: "approved"; readonly device: DeviceView | null; readonly access: "current" | "gone" | "unchecked" }
   | { readonly step: "rejected" }
   /** Refused by the Host (its code: decided, changed, gone), or not sent (`held`: another
-   * decision is held; `storage`: it could not be written down first). */
+   * decision is held; `storage`: it could not be written down first; `clearing`: a finished
+   * change's record is still to be let go). */
   | { readonly step: "refused"; readonly code: string }
   /** P13: sent, no answer: read by `check`, never decided again. `pending`: still waiting, which
    * says nothing; `unread`: the last check found no Host either. */
@@ -74,8 +85,9 @@ export type RevokeStep =
   /** P17: the Host said so, or no longer lists the device. */
   | { readonly step: "revoked" }
   /** P16: sent, no answer. `listed`: a reading since still lists the device, which says nothing
-   * (it may still be revoked); `unread`: the last check found no Host either. */
-  | { readonly step: "unknown"; readonly listed: boolean; readonly unread: boolean }
+   * (it may still be revoked); `unread`: the last check found no Host either; `attempt`: sending
+   * it again was refused (its code), which says nothing of the first either. */
+  | { readonly step: "unknown"; readonly listed: boolean; readonly unread: boolean; readonly attempt: string | null }
   | { readonly step: "refused"; readonly code: string };
 
 /** The owner's verification, for the protected review: never made (or cancelled or failed
@@ -84,15 +96,21 @@ export type LockStep = "needed" | "lapsed" | "verifying" | "canceled" | "failed"
 
 export interface AccessState {
   /** `forbidden`: this device may not manage access (P08); `unreadable`: the Host could not be
-   * read, and nothing was read before (`problem`); `elsewhere`: another Host answers this
-   * computer now; `locked`: the owner's verification is needed (`lock`). */
+   * read, and nothing is shown of it (`problem`); `elsewhere`: another Host answers this computer
+   * now; `locked`: the owner's verification is needed (`lock`). */
   readonly load: "reading" | "ready" | "unreadable" | "forbidden" | "elsewhere" | "locked";
   readonly lock: LockStep | null;
+  /** When the owner's verification ends (ms), while it lasts: the protected review is shown
+   * until then only. */
+  readonly verifiedUntil: number | null;
   /** Whether what is shown is what the Host said at the last read; false after one that failed
    * (`problem`), what is shown being as confirmed at `confirmedAt`. */
   readonly current: boolean;
   readonly confirmedAt: number | null;
   readonly problem: string | null;
+  /** A change's result the Host made known is not yet let go here (its record): let go again at
+   * each reading, or when asked (`clear`); nothing else is sent meanwhile. */
+  readonly clearing: boolean;
   /** The Host the page shows, as its own answer says. */
   readonly hostId: string | null;
   readonly code: PairingCode | null;
@@ -112,9 +130,11 @@ type Show = (change: Partial<AccessState> | ((state: AccessState) => Partial<Acc
 const INITIAL: AccessState = {
   load: "reading",
   lock: null,
+  verifiedUntil: null,
   current: false,
   confirmedAt: null,
   problem: null,
+  clearing: false,
   hostId: null,
   code: null,
   requests: [],
@@ -146,15 +166,21 @@ export class HostAccess {
   readonly #listeners = new Set<() => void>();
   /** Advanced by each page leaving: what an earlier page began shows nothing. */
   #page = 0;
+  /** Advanced by each lock of the protected review: a reading begun before shows nothing. */
+  #epoch = 0;
   #controller = new AbortController();
   #timer: unknown = null;
+  /** The protected review's lock, at the verification's end. */
+  #lockTimer: unknown = null;
   #reading: Promise<boolean> | null = null;
   /** Actions under way, by key: a second tap is the first one. */
   readonly #running = new Map<string, Promise<void>>();
   /** Held changes this page waits on, sent by an earlier page still (by key). */
   readonly #awaited = new Set<string>();
-  /** Held changes this page saw settled (by key): a reading listed before that is not shown. */
+  /** Held changes let go (by key): a reading listed before that is not shown. */
   readonly #known = new Set<string>();
+  /** Held changes whose result the Host made known, their record not let go yet (by key). */
+  readonly #clearing = new Map<string, HeldChange>();
 
   constructor(port: AccessPort, { clock = systemClock, newOperation = () => randomKey(16) }: { readonly clock?: Clock; readonly newOperation?: () => string } = {}) {
     this.#port = port;
@@ -225,6 +251,35 @@ export class HostAccess {
     if (page === this.#page && this.#state.load !== "forbidden") void this.load();
   }
 
+  /* Held changes let go */
+
+  /** Let `change` go here, its result known: said `clearing` when that fails, to be done again. */
+  async #settle(change: HeldChange): Promise<boolean> {
+    const key = keyOf(change);
+    try {
+      await this.#port.held.settle(change);
+    } catch {
+      this.#clearing.set(key, change);
+      this.#show({ clearing: true });
+      return false;
+    }
+    this.#clearing.delete(key);
+    this.#known.add(key);
+    if (this.#state.clearing && this.#clearing.size === 0) this.#show({ clearing: false });
+    return true;
+  }
+
+  /** Let go again what could not be: true once nothing is left to. */
+  async #clear(): Promise<boolean> {
+    for (const change of [...this.#clearing.values()]) await this.#settle(change);
+    return this.#clearing.size === 0;
+  }
+
+  /** Let go the records of results already known, again (after storage failed). */
+  clear(): Promise<void> {
+    return this.#alone("clear", async () => void (await this.#clear()));
+  }
+
   /* Changes and their outcomes */
 
   #issued(issued: IssuedCode): InviteStep {
@@ -240,10 +295,11 @@ export class HostAccess {
     return { step: "shown", issued, link };
   }
 
-  /** What `outcome` of the held `change` shows. "held": it was not sent (another change stops
-   * it): read again, which shows that one. */
-  #apply(show: Show, change: HeldChange, outcome: Change<unknown> | "held"): void {
-    if (outcome === "held") {
+  /** What `sent` of the held `change` shows. "held": it was not sent (another change stops it):
+   * read again, which shows that one. `listed`: a revocation sent again after a reading still
+   * listed its device. */
+  async #apply(show: Show, change: HeldChange, sent: Sent<unknown> | "held", listed = false): Promise<void> {
+    if (sent === "held") {
       if (decisionOf(change)) show((state) => ({ decisions: { ...state.decisions, [change.request.id]: { step: "refused", code: "held" } } }));
       if (change.kind === "invite") show({ invite: { step: "none" } });
       if (change.kind === "revoke") {
@@ -256,18 +312,43 @@ export class HostAccess {
       void this.load();
       return;
     }
-    if (outcome.outcome !== "unknown") this.#known.add(keyOf(change));
+    const { outcome, resent } = sent;
+    // Known for the change (first sent and answered; sent again and done), and let go or not.
+    const known = resent ? outcome.outcome === "done" : outcome.outcome !== "unknown";
+    if (sent.settled) this.#known.add(keyOf(change));
+    else if (known) {
+      this.#clearing.set(keyOf(change), change);
+      show({ clearing: true });
+    }
+
+    if (resent && outcome.outcome !== "done") {
+      // This attempt of a revocation held already: the first one's outcome still not known,
+      // unless the device is gone (`not_found`), which says what was asked.
+      if (change.kind !== "revoke") return;
+      if (outcome.outcome === "refused" && outcome.code === "not_found") {
+        await this.#settle(change);
+        show((state) => ({ revocations: { ...state.revocations, [change.deviceId]: { step: "revoked" } } }));
+        return;
+      }
+      const attempt = outcome.outcome === "refused" ? outcome.code : outcome.outcome === "not_verified" ? "not_verified" : null;
+      show((state) => ({ revocations: { ...state.revocations, [change.deviceId]: { step: "unknown", listed, unread: false, attempt } } }));
+      if (outcome.outcome === "not_verified") this.#lockOn(show, "lapsed");
+      else if (attempt === "forbidden") show({ load: "forbidden" });
+      return;
+    }
+
     if (outcome.outcome === "refused" && outcome.code === "forbidden") {
       show({ load: "forbidden" });
       return;
     }
     if (outcome.outcome === "not_verified") {
-      // The owner's verification ended: nothing was sent.
+      // First sent, the owner's verification ended: nothing was sent, nothing held.
       show((state) => {
         const revocations = { ...state.revocations };
         if (change.kind === "revoke") delete revocations[change.deviceId];
-        return { load: "locked", lock: "lapsed", revocations, ...(change.kind === "invite" ? { invite: { step: "none" } as const } : {}) };
+        return { revocations, ...(change.kind === "invite" ? { invite: { step: "none" } as const } : {}) };
       });
+      this.#lockOn(show, "lapsed");
       return;
     }
     switch (change.kind) {
@@ -291,7 +372,7 @@ export class HostAccess {
             outcome.outcome === "done"
               ? this.#issued(outcome.value as IssuedCode)
               : outcome.outcome === "unknown"
-                ? { step: "unknown", operation: change.operation, unread: false }
+                ? { step: "unknown", operation: change.operation, pending: false, unread: false, elsewhere: false }
                 : { step: "refused", code: outcome.code },
         });
         return;
@@ -301,7 +382,7 @@ export class HostAccess {
           outcome.outcome === "done" || (outcome.outcome === "refused" && outcome.code === "not_found")
             ? { step: "revoked" }
             : outcome.outcome === "unknown"
-              ? { step: "unknown", listed: false, unread: false }
+              ? { step: "unknown", listed: false, unread: false, attempt: null }
               : { step: "refused", code: outcome.code };
         show((state) => ({ revocations: { ...state.revocations, [change.deviceId]: step } }));
       }
@@ -309,78 +390,153 @@ export class HostAccess {
   }
 
   /** Wait on a held change an earlier page sent and still awaits, once per page. */
-  #await(change: HeldChange, running: Promise<Change<unknown> | "held">, key: string): void {
+  #await(change: HeldChange, running: Promise<Sent<unknown> | "held">, key: string): void {
     if (this.#awaited.has(key)) return;
     this.#awaited.add(key);
     const show = this.#on();
-    void running.then((outcome) => this.#apply(show, change, outcome));
+    void running.then((sent) => this.#apply(show, change, sent));
   }
 
-  /** What is held for the Host read (`hostId`), as this page shows it: still being sent (an
-   * earlier page's: waited on), or not known; a step this page already shows is kept. */
+  /** What is held for the Host read, as this page shows it: still being sent (an earlier
+   * page's: waited on), or not known; a step this page already shows is kept, and one let go
+   * (or whose result is known, its record to be let go) is not shown again. */
   #heldState(state: AccessState, held: readonly HeldChange[]): Partial<AccessState> {
     const decisions = { ...state.decisions };
     const decided = { ...state.decided };
     const revocations = { ...state.revocations };
     let invite = state.invite;
     for (const change of held) {
-      if (this.#known.has(keyOf(change))) continue;
+      const key = keyOf(change);
+      if (this.#known.has(key) || this.#clearing.has(key)) continue;
       const running = this.#port.held.running(change);
       if (decisionOf(change)) {
         const id = change.request.id;
         decided[id] = change.request;
         const now = decisions[id];
         if (now?.step === "deciding" || now?.step === "unknown") continue;
-        if (running !== null) this.#await(change, running, `decision:${id}`);
+        if (running !== null) this.#await(change, running, key);
         decisions[id] = running !== null ? { step: "deciding", decision: change.kind } : { step: "unknown", decision: change.kind, pending: false, unread: false };
       } else if (change.kind === "invite") {
         if (invite.step === "creating" || (invite.step === "unknown" && invite.operation === change.operation)) continue;
-        if (running !== null) this.#await(change, running, `invite:${change.operation}`);
-        invite = running !== null ? { step: "creating" } : { step: "unknown", operation: change.operation, unread: false };
+        if (running !== null) this.#await(change, running, key);
+        invite = running !== null ? { step: "creating" } : { step: "unknown", operation: change.operation, pending: false, unread: false, elsewhere: false };
       } else {
         const now = revocations[change.deviceId];
         if (now?.step === "revoking" || now?.step === "unknown") continue;
-        if (running !== null) this.#await(change, running, `revoke:${change.deviceId}`);
-        revocations[change.deviceId] = running !== null ? { step: "revoking" } : { step: "unknown", listed: false, unread: false };
+        if (running !== null) this.#await(change, running, key);
+        revocations[change.deviceId] = running !== null ? { step: "revoking" } : { step: "unknown", listed: false, unread: false, attempt: null };
       }
     }
     return { decisions, decided, revocations, invite };
   }
 
+  /* The owner's verification */
+
+  /** Lock the protected review (`lock`): hidden now, and nothing a reading begun before brings
+   * shows it again. What is held stays held. */
+  #lock(lock: LockStep): void {
+    this.#epoch += 1;
+    this.#controller.abort();
+    this.#controller = new AbortController();
+    this.#reading = null;
+    if (this.#lockTimer !== null) this.#clock.clearTimeout(this.#lockTimer);
+    this.#lockTimer = null;
+    this.#show({ load: "locked", lock, verifiedUntil: null, requests: [], devices: [], current: false, confirmedAt: null });
+  }
+
+  /** Lock it from work begun on a page, while that page is shown. */
+  #lockOn(show: Show, lock: LockStep): void {
+    if (show({})) this.#lock(lock);
+  }
+
+  /** The verification lasts until `endsAt`: locked then, whether any Host answers or not. */
+  #lockAt(endsAt: number): void {
+    if (this.#lockTimer !== null) this.#clock.clearTimeout(this.#lockTimer);
+    const page = this.#page;
+    this.#lockTimer = this.#clock.setTimeout(() => {
+      this.#lockTimer = null;
+      if (page === this.#page) this.#lock("lapsed");
+    }, Math.max(0, endsAt - this.#clock.now()));
+  }
+
+  /** The verification as it stands (no Host asked), for the owner: false when locked by it (on
+   * the page `show` is of, while it is shown). */
+  async #verified(show: Show): Promise<boolean> {
+    const verification = this.#port.verification;
+    if (verification === null) return true;
+    let session;
+    try {
+      session = await verification.state();
+    } catch {
+      session = { state: "unverified" as const, endsAt: null };
+    }
+    if (session.state === "verified") {
+      if (!show({ verifiedUntil: session.endsAt })) return false;
+      this.#lockAt(session.endsAt);
+      return true;
+    }
+    const kept = this.#state.lock;
+    this.#lockOn(show, kept === "canceled" || kept === "failed" ? kept : session.state === "lapsed" ? "lapsed" : "needed");
+    return false;
+  }
+
+  async #verify(): Promise<void> {
+    const verification = this.#port.verification;
+    if (verification === null || this.#state.load !== "locked") return;
+    const show = this.#on();
+    show({ lock: "verifying" });
+    const verified = await verification.verify();
+    if (verified !== "verified") {
+      show({ lock: verified === "canceled" ? "canceled" : "failed" });
+      return;
+    }
+    show({ lock: null });
+    await this.load();
+  }
+
+  /** O61: have the system verify whoever is at this computer, for the protected review. */
+  verify(): Promise<void> {
+    return this.#alone("verify", () => this.#verify());
+  }
+
+  /** End the system's prompt under way: nothing is read. */
+  cancelVerification(): void {
+    if (this.#state.lock === "verifying") this.#port.verification?.cancel();
+  }
+
   /* Reading */
 
   /** Read the Host: its pairing (with its own ID) and its devices, from the same Host, and what is
-   * held for it here. True when this read is what is shown now. */
+   * held for it here; the owner's verification first, asked of no Host. True when this read is
+   * what is shown now. */
   async #read(): Promise<boolean> {
-    if (!this.#port.allowed || this.#state.load === "forbidden") return false;
+    if (!this.#port.allowed || this.#state.load === "forbidden" || this.#state.lock === "verifying") return false;
     const show = this.#on();
+    if (!(await this.#verified(show))) return false;
+    const epoch = this.#epoch;
     const { signal } = this.#controller;
+    // A reading begun before the review locked since shows nothing.
+    const shownNow = (change: (state: AccessState) => Partial<AccessState>) => epoch === this.#epoch && show(change);
+    await this.#clear();
     try {
       const pairing = await this.#port.pairing(signal);
       const shown = this.#state.hostId;
       if (pairing === "other_host" || (shown !== null && pairing.host_id !== shown)) {
-        show({ load: "elsewhere" });
+        shownNow(() => ({ load: "elsewhere" }));
         return false;
       }
       const devices = await this.#port.devices(pairing.host_id, signal);
       if (devices === "other_host") {
-        show({ load: "elsewhere" });
+        shownNow(() => ({ load: "elsewhere" }));
         return false;
       }
       if (devices === "unverified" || devices === "lapsed") {
-        // A protected review: nothing of it shown until the owner is verified again.
-        show((state) => ({
-          load: "locked",
-          lock: state.lock === "canceled" || state.lock === "failed" || state.lock === "verifying" ? state.lock : devices === "lapsed" ? "lapsed" : "needed",
-          hostId: pairing.host_id,
-          requests: [],
-          devices: [],
-          current: false,
-        }));
+        // Ended between the two: nothing of it shown until verified again.
+        if (shownNow(() => ({ hostId: pairing.host_id }))) this.#lock(devices === "lapsed" ? "lapsed" : "needed");
         return false;
       }
       const held = (await this.#port.held.list()).filter((change) => change.hostId === pairing.host_id);
-      return show((state) => ({
+      return shownNow((state) => ({
         ...this.#heldState(state, held),
         load: "ready",
         lock: null,
@@ -396,7 +552,7 @@ export class HostAccess {
       if (signal.aborted) return false;
       const problem = error instanceof Error ? error.message : "The Host could not be read";
       // Read before: kept, said to be as last confirmed, not as the Host now.
-      show(this.#forbidden(error) ? { load: "forbidden" } : this.#state.load === "ready" ? { current: false, problem } : { load: "unreadable", problem });
+      shownNow((state) => (this.#forbidden(error) ? { load: "forbidden" } : state.load === "ready" ? { current: false, problem } : { load: "unreadable", problem }));
       return false;
     }
   }
@@ -425,34 +581,8 @@ export class HostAccess {
     this.#awaited.clear();
     this.#known.clear();
     this.#reading = null;
-    this.#show({ ...INITIAL });
+    this.#show({ ...INITIAL, clearing: this.#clearing.size > 0 });
     return this.load();
-  }
-
-  /* The owner's verification */
-
-  async #verify(): Promise<void> {
-    const verification = this.#port.verification;
-    if (verification === null || this.#state.load !== "locked") return;
-    const show = this.#on();
-    show({ lock: "verifying" });
-    const verified = await verification.verify();
-    if (verified !== "verified") {
-      show({ lock: verified === "canceled" ? "canceled" : "failed" });
-      return;
-    }
-    show({ lock: null });
-    await this.load();
-  }
-
-  /** O61: have the system verify whoever is at this computer, for the protected review. */
-  verify(): Promise<void> {
-    return this.#alone("verify", () => this.#verify());
-  }
-
-  /** End the system's prompt under way: nothing is read. */
-  cancelVerification(): void {
-    if (this.#state.lock === "verifying") this.#port.verification?.cancel();
   }
 
   /* Invitations */
@@ -463,17 +593,21 @@ export class HostAccess {
     if (hostId === null || now === "creating" || now === "unknown") return;
     const show = this.#on();
     const page = this.#page;
+    if (!(await this.#clear())) {
+      show({ invite: { step: "refused", code: "clearing" } });
+      return;
+    }
     const change: HeldChange = { kind: "invite", hostId, operation: this.#newOperation(), before: this.#state.code?.generation ?? null };
     show({ invite: { step: "creating" } });
-    let outcome;
+    let sent;
     try {
-      outcome = await this.#port.held.send(change, () => this.#port.invite(hostId, change.operation, UNENDING));
+      sent = await this.#port.held.send(change, () => this.#port.invite(hostId, change.operation, UNENDING));
     } catch {
       show({ invite: { step: "refused", code: "storage" } }); // Not written down: not sent
       return;
     }
-    this.#apply(show, change, outcome);
-    if (outcome !== "held" && outcome.outcome === "done") this.#after(page); // Its code, as the pairing lists it
+    await this.#apply(show, change, sent);
+    if (sent !== "held" && sent.outcome.outcome === "done") this.#after(page); // Its code, as the pairing lists it
   }
 
   /** P00/P01: make a new invitation (the Host invalidates the one before it). Not while one is
@@ -490,26 +624,42 @@ export class HostAccess {
     const change: HeldChange = { kind: "invite", hostId, operation: step.operation, before: null };
     const running = this.#port.held.running(change);
     if (running !== null) {
-      this.#apply(show, change, await running);
+      await this.#apply(show, change, await running);
       return;
     }
-    // The same operation asked again: the Host answers the invitation it made then, never a
-    // second one; one it never received is made now, once.
-    const outcome = await this.#port.invite(hostId, step.operation, UNENDING);
-    if (outcome.outcome === "unknown") {
-      show({ invite: { step: "unknown", operation: step.operation, unread: true } });
+    // Asked about, never made again: what the Host says of the operation is what settles it.
+    const still = (more: Partial<Extract<InviteStep, { step: "unknown" }>>) => show({ invite: { ...step, pending: false, unread: false, elsewhere: false, ...more } });
+    let found;
+    try {
+      found = await this.#port.recover(hostId, step.operation, this.#controller.signal);
+    } catch {
+      still({ unread: true });
       return;
     }
-    if (outcome.outcome !== "not_verified") await this.#port.held.settle(change).catch(() => undefined);
-    this.#apply(show, change, outcome);
+    if (found === "other_host" || (found !== null && typeof found === "object" && found.host_id !== hostId)) {
+      still({ elsewhere: true }); // Its own Host's to say: kept
+      return;
+    }
+    if (found === "unverified" || found === "lapsed") {
+      this.#lockOn(show, found === "lapsed" ? "lapsed" : "needed"); // Nothing asked: kept, asked again once verified
+      return;
+    }
+    if (found !== null && found.state === "pending") {
+      still({ pending: true });
+      return;
+    }
+    await this.#settle(change);
+    if (found === null) show({ invite: { step: "untold" } });
+    else if (found.state === "failed" || found.issued === null) show({ invite: { step: "refused", code: "not_made" } });
+    else show({ invite: this.#issued(found.issued) });
   }
 
-  /** P18: ask again for the invitation whose answer was lost, by its operation. */
+  /** P18: ask the Host what became of the invitation whose answer was lost, by its operation. */
   checkInvite(): Promise<void> {
     return this.#alone("invite", () => this.#checkInvite());
   }
 
-  /** Back to making one (after it ended, or was refused). */
+  /** Back to making one (after it ended, was refused, or the Host knew none). */
   resetInvite(): void {
     const step = this.#state.invite.step;
     if (step !== "creating" && step !== "unknown") this.#show({ invite: { step: "none" } });
@@ -530,16 +680,21 @@ export class HostAccess {
     if (decides === null || hostId === null || !this.decidable(request.id) || (now !== undefined && now.step !== "refused")) return;
     const show = this.#on();
     const page = this.#page;
-    const change: HeldChange = { kind: decision, hostId, request };
-    show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "deciding", decision } }, decided: { ...state.decided, [request.id]: request } }));
-    let outcome;
-    try {
-      outcome = await this.#port.held.send<unknown>(change, () => (decision === "approve" ? decides.approve(request, UNENDING) : decides.reject(request, UNENDING)));
-    } catch {
-      show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "refused", code: "storage" } } }));
+    const refused = (code: string) => show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "refused", code } } }));
+    if (!(await this.#clear())) {
+      refused("clearing");
       return;
     }
-    this.#apply(show, change, outcome);
+    const change: HeldChange = { kind: decision, hostId, request };
+    show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "deciding", decision } }, decided: { ...state.decided, [request.id]: request } }));
+    let sent;
+    try {
+      sent = await this.#port.held.send<unknown>(change, () => (decision === "approve" ? decides.approve(request, UNENDING) : decides.reject(request, UNENDING)));
+    } catch {
+      refused("storage");
+      return;
+    }
+    await this.#apply(show, change, sent);
     this.#after(page);
   }
 
@@ -578,11 +733,7 @@ export class HostAccess {
       show(decision({ ...step, pending: true, unread: false }));
       return;
     } else next = { step: "ended", state: record.state };
-    if (step.step === "unknown") {
-      const change: HeldChange = { kind: step.decision, hostId, request };
-      this.#known.add(keyOf(change));
-      await this.#port.held.settle(change).catch(() => undefined);
-    }
+    if (step.step === "unknown") await this.#settle({ kind: step.decision, hostId, request });
     show(decision(next));
   }
 
@@ -602,15 +753,20 @@ export class HostAccess {
     const show = this.#on();
     const page = this.#page;
     const change: HeldChange = { kind: "revoke", hostId, deviceId };
-    show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "revoking" } } }));
-    let outcome;
-    try {
-      outcome = await this.#port.held.send(change, () => this.#port.revoke(deviceId, hostId, UNENDING));
-    } catch {
-      show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "refused", code: "storage" } } }));
+    if (now?.step !== "unknown" && !(await this.#clear())) {
+      show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "refused", code: "clearing" } } }));
       return;
     }
-    this.#apply(show, change, outcome);
+    show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "revoking" } } }));
+    let sent;
+    try {
+      sent = await this.#port.held.send(change, () => this.#port.revoke(deviceId, hostId, UNENDING));
+    } catch {
+      // Not written down: not sent. One held already stays as it was (not known).
+      show((state) => ({ revocations: { ...state.revocations, [deviceId]: now?.step === "unknown" ? now : { step: "refused", code: "storage" } } }));
+      return;
+    }
+    await this.#apply(show, change, sent, now?.step === "unknown" && now.listed);
     this.#after(page);
   }
 
@@ -627,16 +783,14 @@ export class HostAccess {
     const show = this.#on();
     const reading = (next: RevokeStep) => (state: AccessState): Partial<AccessState> => ({ revocations: { ...state.revocations, [deviceId]: next } });
     if (!(await this.#fresh())) {
-      show(reading({ ...step, unread: true }));
+      if (this.#state.load !== "locked") show(reading({ ...step, unread: true }));
       return;
     }
     if (this.#state.devices.some((device) => device.id === deviceId)) {
-      show(reading({ step: "unknown", listed: true, unread: false })); // Proves nothing either way
+      show(reading({ step: "unknown", listed: true, unread: false, attempt: null })); // Proves nothing either way
       return;
     }
-    const change: HeldChange = { kind: "revoke", hostId, deviceId };
-    this.#known.add(keyOf(change));
-    await this.#port.held.settle(change).catch(() => undefined);
+    await this.#settle({ kind: "revoke", hostId, deviceId });
     show(reading({ step: "revoked" }));
   }
 
@@ -672,9 +826,12 @@ export class HostAccess {
     this.#controller = new AbortController();
     if (this.#timer !== null) this.#clock.clearTimeout(this.#timer);
     this.#timer = null;
+    if (this.#lockTimer !== null) this.#clock.clearTimeout(this.#lockTimer);
+    this.#lockTimer = null;
     this.#running.clear();
     this.#awaited.clear();
     this.#known.clear();
+    this.#clearing.clear();
     this.#reading = null;
     this.#state = this.#port.allowed ? INITIAL : { ...INITIAL, load: "forbidden" };
   }

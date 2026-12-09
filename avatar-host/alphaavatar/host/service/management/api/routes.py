@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from aiohttp.typedefs import Middleware
 
     from ..components.operations.schemas import Operation
+    from ..components.pairing.schemas import PairingCode
     from ..service import HostService
     from .schemas import Endpoint
 
@@ -200,16 +201,8 @@ class ManagementAPI:
 
     """Pairing"""
 
-    async def _new_code(self, call: Call) -> Any:
-        # The address the invitation names, when not the Host's own (a remote HTTPS entry):
-        # checked before the code is made, so a refusal leaves the current code as it is.
-        url = call.body.url
-        if url is not None:
-            url = invitation.checked_url(url)
-
-        code, generated = await self._service.pairing.new_code(
-            call.principal, operation=call.body.operation
-        )
+    def _issued(self, code: str, generated: PairingCode, url: str | None) -> dict[str, Any]:
+        """A code as it is now, with who the Host is and the invitation that carries it."""
         made = generated.to_dict()
         return {
             "code": code,
@@ -219,6 +212,30 @@ class ManagementAPI:
             "host_fingerprint": self._service.fingerprint,
             "tls_spki": self._service.tls_spki,
             **self._service.invite(code, made["generation"], made["expires_at"], url),
+        }
+
+    async def _new_code(self, call: Call) -> Any:
+        # The address the invitation names, when not the Host's own (a remote HTTPS entry):
+        # checked before the code is made, so a refusal leaves the current code as it is.
+        url = call.body.url
+        if url is not None:
+            url = invitation.checked_url(url)
+
+        code, generated = await self._service.pairing.new_code(
+            call.principal, operation=call.body.operation, url=url
+        )
+        return self._issued(code, generated, url)
+
+    async def _code_operation(self, call: Call) -> Any:
+        made = self._service.pairing.code_operation(call.principal, call.params["operation"])
+        issued = None
+        if made.issued is not None and made.code is not None:
+            issued = self._issued(made.code, made.issued, made.url)
+        return {
+            "host_id": self._service.host_id,
+            "operation": made.operation,
+            "state": made.state,
+            "issued": issued,
         }
 
     async def _pairing(self, call: Call) -> Any:
@@ -360,6 +377,7 @@ class ManagementAPI:
             "pairing.open_local": self._open_local,
             "pairing.close_local": self._close_local,
             "pairing.local_operation": self._local_operation,
+            "pairing.code_operation": self._code_operation,
             "pairing.window_shown": self._window_shown,
             "devices.confirm_self": self._confirm_self,
             "devices.revoke_self": self._revoke_self,

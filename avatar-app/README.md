@@ -368,12 +368,20 @@ A change is written down before it is sent and kept apart from any page
 says settles it; leaving the page, or restarting the App, keeps it, and the page shown again checks
 it. A decision whose answer was lost is read by its request (`decision`), never made again, and
 meanwhile no other request is decided (they can be seen). An invitation is sent as an operation the
-page names: asked again by it, the Host answers the invitation it made then, never a second one,
-and no other invitation is made until it is known. A revocation whose answer was lost is settled by
-the device gone from the list; still listed proves nothing (it may still be applied), and revoking
-again, only when asked, is the same revocation. What a page shows is as the Host last said, and
-said to be: after a read that failed, it stays marked as last confirmed, never as current. Scanning
-a code in the App, local network permission and TestFlight come with the next segment.
+page names; one whose answer was lost is recovered by asking the Host about that operation, never by
+making it again: a Host that knows none (restarted since, or no longer keeping it) says so, and its
+current invitation, with the requests waiting for it, is left as it is (a new one only when the
+person asks). No other invitation is made until it is known. A revocation whose answer was lost is
+settled by the device gone from the list; still listed proves nothing (it may still be applied),
+and revoking again, only when asked, is the same revocation. A recovery that could not be made
+(another Host answered, the verification ended, no Host answered), or a revocation sent again and
+refused, says nothing of the original change: it stays held, with its way back. A result the Host
+made known whose record could not be let go here is said so and let go again at each reading or
+when asked, never sent again. What a page shows is as the Host last said, and said to be: after a
+read that failed, it stays marked as last confirmed, never as current. The owner's device list
+follows the verification itself, told by the window without asking the Host: hidden when it ends,
+even while no Host answers, and a reading that arrives after that shows nothing. Scanning a code in
+the App, local network permission and TestFlight come with the next segment.
 
 ### The Web App: developers and demos
 

@@ -88,6 +88,7 @@ class PairingOperation:
     window: LocalWindow | None = None
     code: str | None = field(default=None, repr=False)
     issued: PairingCode | None = None
+    url: str | None = None  # The address the code's invitation names, when not the Host's own
 
 
 @dataclass(slots=True)

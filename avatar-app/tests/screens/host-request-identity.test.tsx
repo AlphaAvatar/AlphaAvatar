@@ -6,7 +6,7 @@
  * follows that request.
  */
 import { describe, expect, it, jest } from "@jest/globals";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import HostRequestPage from "../../src/app/host-window/request";
 import type { HostWindowBridge } from "../../src/platform/desktop";
@@ -57,14 +57,24 @@ async function shown(given: HostWindowBridge) {
 }
 
 describe("the Host a request page names", () => {
-  it("B's request, the application naming A: B's ID shown, its name not confirmed, never 'Verified channel' or A's name", async () => {
+  it("B's request, the application naming A: B's ID shown, its name not confirmed, nothing to decide until it is (Figma P03)", async () => {
     const given = bridge([viewOn(B, REQUEST)]);
     await shown(given);
+    expect(screen.getByText("Check this Host before deciding")).toBeTruthy();
     expect(screen.getByText("Host bbbbbbbb")).toBeTruthy();
     expect(screen.getByText(/Its name isn't confirmed/)).toBeTruthy();
     expect(screen.queryByText(/Verified channel/)).toBeNull();
     expect(screen.queryByText(/Studio Mac/)).toBeNull();
-    expect(screen.getByText("Allow this client to access this Host?")).toBeTruthy();
+    for (const label of ["Approve access", "Reject"]) expect(screen.queryByRole("button", { name: label })).toBeNull();
+
+    // The application names B now: asked again, the request is reviewed with B's own name.
+    given.host.mockResolvedValue({ ...HOST_INFO, name: "Office Mac", hostId: B });
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+      await settle();
+    });
+    expect(screen.getByText(`Office Mac · ${B.slice(0, 8)}`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve access" })).toBeTruthy();
   });
 
   it("the application naming the request's own Host: its name, said verified", async () => {
@@ -84,6 +94,7 @@ describe("the Host a request page names", () => {
     });
     expect(screen.getByText("Host bbbbbbbb")).toBeTruthy();
     expect(screen.queryByText(/Verified channel/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
     expect(given.host.mock.calls.length).toBeGreaterThan(1); // Read again for the new request's Host
   });
 });

@@ -12,7 +12,7 @@ import { networkInterfaces } from "node:os";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport, type HttpTransport } from "../../src/platform/http";
-import { DeviceCredential, HostError, parseInvitation, type DeviceView, type IssuedCode, type PairingView } from "../../src/protocol";
+import { DeviceCredential, HostError, parseInvitation, type CodeOperation, type DeviceView, type IssuedCode, type PairingView } from "../../src/protocol";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges, type ScopedChanges } from "../../src/services/access/held-changes";
 import { HostAccess } from "../../src/services/access/host-access";
@@ -287,6 +287,38 @@ describe("answers lost after the Host did the work (review of 69161a32, items 2 
   }, 60_000);
 });
 
+describe("an invitation recovered after the Host restarted (review of 4e7903e3, item 1)", () => {
+  let host: RunningHost;
+
+  beforeAll(async () => {
+    host = await startHost();
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  it("A's answer lost, the Host restarted, B made since with a request waiting: recovering A makes nothing, B and its request stand", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const page = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), losing(admin.client, ["newCode"])), { clock: still });
+    await page.load();
+    await page.invite();
+    expect(page.snapshot().invite).toMatchObject({ step: "unknown" });
+
+    await host.halt(); // Restarted: the Host keeps its devices, not its operations
+    await host.resume();
+    const b = await admin.client.newCode(randomBytes(16).toString("base64url"));
+    const waitingId = randomBytes(16).toString("base64url");
+    await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(waitingId, { code: b.code, generation: b.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+
+    await page.checkInvite(); // Continue checking A
+    expect(page.snapshot().invite).toEqual({ step: "untold" });
+    const pairing = await admin.client.pairing();
+    expect(pairing.code).toMatchObject({ generation: b.generation, state: "active" });
+    expect(pairing.requests.find((request) => request.id === waitingId)?.state).toBe("pending");
+  }, 120_000);
+});
+
 describe("two Hosts, each its own devices", () => {
   let one: RunningHost;
   let two: RunningHost;
@@ -340,6 +372,13 @@ describe("two Hosts, each its own devices", () => {
       invite: async (hostId, operation) => {
         const answer = await current.local("POST", "/api/pairing/codes", { operation }, hostId);
         return answer.status === 201 ? { outcome: "done", answer: json<IssuedCode>(answer) } : { outcome: "refused", code: refused(answer) };
+      },
+      session: async () => (verified ? { state: "verified", endsAt: Date.now() + 300_000 } : { state: "lapsed", endsAt: null }),
+      codeOperation: async (operation, hostId) => {
+        if (!verified) return "lapsed";
+        const answer = await current.local("GET", `/api/pairing/codes/operations/${operation}`, undefined, hostId);
+        if (answer.status === 404) return null;
+        return answer.status === 421 ? "other_host" : json<CodeOperation>(answer);
       },
       revoke: async (deviceId, hostId) => {
         const answer = await current.local("DELETE", `/api/devices/${deviceId}`, undefined, hostId);

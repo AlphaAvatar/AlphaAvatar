@@ -59,6 +59,19 @@ class IssuedCode(PairingCode):
     invitation_problem: str | None
 
 
+class CodeOperation(Answer):
+    """What became of a new code asked for by its operation ID: still waiting for the decision
+    lock (``pending``), ``done`` with the code it made, as it is now (``issued``: expired, replaced
+    or used since), or ``failed`` (it ended without being made). Asking never makes a code: a Host
+    that does not know the operation (restarted since, or no longer keeping it) answers
+    ``not_found``, never a new one. ``host_id``: the Host that answered."""
+
+    host_id: str
+    operation: str
+    state: Literal["pending", "done", "failed"]
+    issued: IssuedCode | None
+
+
 class LocalWindow(Answer):
     """When a first device may ask without a code: the first authorization's (no end of its
     own) or one the Host's own user reopened, for one request."""

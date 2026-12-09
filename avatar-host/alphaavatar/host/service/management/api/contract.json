@@ -853,6 +853,45 @@
         "scope": "pair"
       },
       "answer": {
+        "$ref": "#/schemas/CodeOperation"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "internal"
+      ],
+      "headers": [],
+      "id": "pairing.code_operation",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/pairing/codes/operations/{operation}",
+      "path_params": [
+        {
+          "name": "operation",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
         "$ref": "#/schemas/PairingView"
       },
       "body": null,
@@ -1662,7 +1701,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "d1850883d72c4a2d",
+  "protocol": "a083c4c91656a7b5",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2065,6 +2104,42 @@
       },
       "required": [
         "window"
+      ],
+      "type": "object"
+    },
+    "CodeOperation": {
+      "additionalProperties": false,
+      "properties": {
+        "host_id": {
+          "type": "string"
+        },
+        "issued": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/IssuedCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "host_id",
+        "operation",
+        "state",
+        "issued"
       ],
       "type": "object"
     },

@@ -176,9 +176,15 @@ final class RealHostTests: XCTestCase {
         XCTAssertEqual(issued["host_id"] as? String, mine)
         let generation = try XCTUnwrap(issued["generation"] as? String)
         // Its answer lost: asked again by the same operation, the same invitation, not a second.
-        let askedAgain = await owner.invite(host: mine, operation: "Y29kZS1vcGVyYXRpb24tMQ")
-        XCTAssertEqual((askedAgain["answer"] as? JSONObject)?["generation"] as? String, generation)
-        XCTAssertEqual((askedAgain["answer"] as? JSONObject)?["code"] as? String, issued["code"] as? String)
+        // Its answer lost: recovered by asking, the same invitation, never made again.
+        let recovered = try await owner.codeOperation("Y29kZS1vcGVyYXRpb24tMQ", host: mine) as? JSONObject
+        XCTAssertEqual(recovered?["state"] as? String, "done")
+        XCTAssertEqual((recovered?["issued"] as? JSONObject)?["generation"] as? String, generation)
+        XCTAssertEqual((recovered?["issued"] as? JSONObject)?["code"] as? String, issued["code"] as? String)
+        let unknown = try await owner.codeOperation("dW5rbm93bi1vcGVyYXRpb2", host: mine)
+        XCTAssertTrue(unknown is NSNull) // A Host knowing none makes none
+        let session = await owner.sessionState()
+        XCTAssertEqual(session["state"] as? String, "verified")
         let held = try await owner.devices(host: mine) as? JSONObject
         XCTAssertTrue(((held?["devices"] as? [JSONObject]) ?? []).contains { $0["id"] as? String == deviceId })
         let misaddressedRevoke = await owner.revoke(deviceId, host: hostB)

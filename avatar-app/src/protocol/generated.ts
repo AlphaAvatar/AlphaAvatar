@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "d1850883d72c4a2d";
+export const PROTOCOL = "a083c4c91656a7b5";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -126,6 +126,33 @@ export const closedLocalSchema = z.strictObject({
   window: localWindowSchema.nullable(),
 });
 export type ClosedLocal = z.infer<typeof closedLocalSchema>;
+
+export const pairingCodeStateSchema = z.enum(["active", "consumed", "invalidated", "expired"]);
+export type PairingCodeState = z.infer<typeof pairingCodeStateSchema>;
+
+export const issuedCodeSchema = z.strictObject({
+  code: z.string(),
+  created_at: z.string(),
+  expires_at: z.string(),
+  generation: z.string(),
+  host_fingerprint: z.string(),
+  host_id: z.string(),
+  invitation: z.string().nullable(),
+  invitation_problem: z.string().nullable(),
+  invitation_url: z.string().nullable(),
+  state: pairingCodeStateSchema,
+  tls_spki: z.string().nullable(),
+  url: z.string().nullable(),
+});
+export type IssuedCode = z.infer<typeof issuedCodeSchema>;
+
+export const codeOperationSchema = z.strictObject({
+  host_id: z.string(),
+  issued: issuedCodeSchema.nullable(),
+  operation: z.string(),
+  state: z.enum(["pending", "done", "failed"]),
+});
+export type CodeOperation = z.infer<typeof codeOperationSchema>;
 
 export const configFileSchema = z.strictObject({
   name: z.string(),
@@ -321,25 +348,6 @@ export const hostStatusSchema = z.strictObject({
   version: z.string(),
 });
 export type HostStatus = z.infer<typeof hostStatusSchema>;
-
-export const pairingCodeStateSchema = z.enum(["active", "consumed", "invalidated", "expired"]);
-export type PairingCodeState = z.infer<typeof pairingCodeStateSchema>;
-
-export const issuedCodeSchema = z.strictObject({
-  code: z.string(),
-  created_at: z.string(),
-  expires_at: z.string(),
-  generation: z.string(),
-  host_fingerprint: z.string(),
-  host_id: z.string(),
-  invitation: z.string().nullable(),
-  invitation_problem: z.string().nullable(),
-  invitation_url: z.string().nullable(),
-  state: pairingCodeStateSchema,
-  tls_spki: z.string().nullable(),
-  url: z.string().nullable(),
-});
-export type IssuedCode = z.infer<typeof issuedCodeSchema>;
 
 export const pairingKindSchema = z.enum(["invitation", "local"]);
 export type PairingKind = z.infer<typeof pairingKindSchema>;
@@ -1248,6 +1256,39 @@ export const ENDPOINTS = {
     },
     "cancellation": null
   },
+  "pairing.code_operation": {
+    "method": "GET",
+    "path": "/api/pairing/codes/operations/{operation}",
+    "pathParams": [
+      {
+        "name": "operation",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "pair"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "not_found",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
   "pairing.get": {
     "method": "GET",
     "path": "/api/pairing",
@@ -1813,6 +1854,7 @@ export const ANSWERS = {
   "doctor.checks": doctorChecksSchema,
   "doctor.run": operationAnswerSchema,
   "pairing.new_code": issuedCodeSchema,
+  "pairing.code_operation": codeOperationSchema,
   "pairing.get": pairingViewSchema,
   "pairing.submit": pairingRequestSchema,
   "pairing.poll": pairingPollSchema,
@@ -1856,6 +1898,7 @@ export const BODIES = {
   "doctor.checks": null,
   "doctor.run": runDoctorSchema,
   "pairing.new_code": newCodeSchema,
+  "pairing.code_operation": null,
   "pairing.get": null,
   "pairing.submit": submitPairingSchema,
   "pairing.poll": null,

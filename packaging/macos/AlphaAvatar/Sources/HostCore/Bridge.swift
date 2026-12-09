@@ -37,7 +37,7 @@ public struct BridgeContext: Sendable {
 public final class BridgeRouter: @unchecked Sendable {
     static let operations: Set<String> = [
         "pairing", "decision", "held", "approve", "reject", "outcome", "cancelAuthentication", "settled", "close",
-        "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation", "invite", "devices", "revoke",
+        "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation", "session", "codeOperation", "invite", "devices", "revoke",
     ]
 
     let context: BridgeContext
@@ -132,6 +132,10 @@ public final class BridgeRouter: @unchecked Sendable {
             return await recovery.change(open: false, operation: try Self.operation(args), host: try Self.host(args))
         case "localOperation":
             return try await recovery.operation(try Self.operation(args), host: try Self.host(args))
+        case "session":
+            return await recovery.sessionState()
+        case "codeOperation":
+            return try await recovery.codeOperation(try Self.operation(args), host: try Self.host(args))
         case "invite":
             return await recovery.invite(host: try Self.host(args), operation: try Self.operation(args))
         case "devices":

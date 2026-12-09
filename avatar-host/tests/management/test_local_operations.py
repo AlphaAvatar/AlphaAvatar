@@ -195,3 +195,58 @@ async def test_a_code_its_operation_made_is_answered_as_it_is_now_replaced_or_us
         await pairing.open_local(OWNER, operation="b3RoZXItY29kZS1vcGVyYQ")
     assert refused.value.code == "request_conflict"  # One ID, one kind of operation
     assert other.state.value == "active"
+
+
+async def test_recovering_a_code_never_makes_one_after_a_restart_or_once_it_is_no_longer_kept(
+    pairing, devices, monkeypatch
+):
+    """Review of 4e7903e3, item 1: invitation A's answer lost, the Host restarted, B made since
+    with a request waiting for it: recovering A says the Host knows none, and B and its request
+    are left as they are. The same once A's operation is no longer kept."""
+    await pairing.new_code(OWNER, operation=CODE)
+    restarted = Pairing(devices)
+    code, made = await restarted.new_code(OWNER, operation=CODE_AGAIN)
+    waiting = restarted.submit(
+        "d2FpdGluZy1yZXF1ZXN0LQ",
+        code=code,
+        device_name="Kitchen iPad",
+        scopes=["manage"],
+        credential_sha256=digest("synthetic-device-credential-of-the-waiting-0"),
+    )
+    with pytest.raises(ManagementError) as unknown:
+        restarted.code_operation(OWNER, CODE)
+    assert unknown.value.code == "not_found"
+    assert restarted.view(OWNER)["code"] == made.to_dict() | {"state": "active"}
+    assert waiting.state.value == "pending"
+
+    monkeypatch.setattr(module, "OPERATIONS_KEPT", 2)
+    for kept in ("a2VwdC1vcGVyYXRpb24tMQ", "a2VwdC1vcGVyYXRpb24tMg"):
+        await restarted.open_local(OWNER, operation=kept)  # Two later operations: B's not kept
+    with pytest.raises(ManagementError) as evicted:
+        restarted.code_operation(OWNER, CODE_AGAIN)
+    assert evicted.value.code == "not_found"
+    assert restarted.view(OWNER)["code"]["generation"] == made.generation  # Still B
+
+
+async def test_a_code_is_recovered_as_its_operation_made_it_pending_meanwhile(pairing):
+    async with pairing._deciding:  # A decision under way: the code waits for it
+        making = asyncio.create_task(pairing.new_code(OWNER, operation=CODE))
+        await asyncio.sleep(0)
+        assert pairing.code_operation(OWNER, CODE).state == "pending"
+    code, made = await making
+    found = pairing.code_operation(OWNER, CODE)
+    assert (found.state, found.code, found.issued.generation) == ("done", code, made.generation)
+    await pairing.new_code(OWNER, operation=CODE_AGAIN)
+    replaced = pairing.code_operation(OWNER, CODE)
+    assert replaced.issued.state.value == "invalidated"  # As it is now
+
+
+async def test_an_operation_of_another_kind_is_not_a_code_nor_a_window(pairing):
+    await pairing.open_local(OWNER, operation=OPEN)
+    with pytest.raises(ManagementError) as window:
+        pairing.code_operation(OWNER, OPEN)
+    assert window.value.code == "not_found"
+    await pairing.new_code(OWNER, operation=CODE)
+    with pytest.raises(ManagementError) as code:
+        pairing.local_operation(OWNER, CODE)
+    assert code.value.code == "not_found"

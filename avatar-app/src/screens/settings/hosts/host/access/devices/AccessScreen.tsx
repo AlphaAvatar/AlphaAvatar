@@ -57,7 +57,16 @@ function stale(state: AccessState, host: string): string | undefined {
 function refusal(code: string, host: string, what: string): string {
   if (code === "held") return `Another change on ${host} is still being checked: nothing was sent.`;
   if (code === "storage") return "It couldn't be written down on this device first: nothing was sent.";
+  if (code === "clearing") return "A finished change is still being cleared on this device: nothing was sent. Try again in a moment.";
+  if (code === "not_made") return `${host} didn't make it: nothing was created.`;
   return `${host} did not ${what} (${code}).`;
+}
+
+/** Why sending this change again did not happen (the first one still not known). */
+function attemptSaid(code: string, host: string): string {
+  if (code === "not_verified") return "Your verification ended, so nothing was sent again.";
+  if (code === "other_host") return `A different Host answered instead of ${host}: nothing was sent to it.`;
+  return `This attempt wasn't made (${code}).`;
 }
 
 interface Shown {
@@ -91,7 +100,7 @@ function Page({ shown, frame, eyebrow }: { readonly shown: Shown; readonly frame
 
 /* Invitations */
 
-function invitePage(step: InviteStep, host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void): Shown {
+function invitePage(step: InviteStep, host: string, now: number, access: HostAccess, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, home: () => void, confirming: boolean, setConfirming: (shown: boolean) => void): Shown {
   const create: ButtonProps = { label: "Create invitation", onPress: () => void access.invite(), primary: true };
   const back: ButtonProps = { label: "Back to devices", onPress: home };
   switch (step.step) {
@@ -118,19 +127,42 @@ function invitePage(step: InviteStep, host: string, now: number, access: HostAcc
         actions: [back],
       };
     case "unknown":
-      // P18
+      // P18, and what the last check could not do (no answer; another Host, or the verification ended)
       return {
-        title: "Checking invitation result",
+        title: step.unread ? "Couldn't check the invitation" : step.elsewhere ? "Can't continue checking yet" : step.pending ? "Still checking your invitation" : "Checking invitation result",
         lead: `${host} may have created the invitation, but its answer was interrupted.`,
-        notice: step.unread ? `${host} didn't answer again: the invitation is still unknown.` : undefined,
+        notice: step.unread
+          ? `${host} didn't answer: the invitation is still unknown.`
+          : step.elsewhere
+            ? `A different Host answered instead of ${host}. This invitation is kept: check again when ${host} is back.`
+            : step.pending
+              ? `${host} is still making it. Check again in a moment.`
+              : undefined,
         facts: [{ caption: "Unknown", title: "Check the existing invitation", tone: "waiting", lines: ["Nothing has been shared from this page."] }],
-        note: "Checking asks the Host for this same invitation again: it answers the one it made, or makes it once if it never got the request. No other invitation is made until this one is known.",
+        note: "Checking asks the Host what became of this invitation; it never creates one. No other invitation is made until this one is known.",
         actions: [back, { label: "Continue checking", onPress: () => void access.checkInvite(), primary: true }],
+      };
+    case "untold":
+      // Recovering made nothing: the Host's current invitation, and its waiting requests, as they
+      // were. Another one only when asked for, and confirmed.
+      if (confirming) {
+        return {
+          title: "Start a separate invitation?",
+          lead: `This makes a new invitation on ${host}. It ends the current one, and any request waiting with it.`,
+          actions: [{ label: "Not now", onPress: () => setConfirming(false) }, { label: "Continue", onPress: () => { setConfirming(false); void access.invite(); }, primary: true }],
+        };
+      }
+      return {
+        title: "We can't confirm this invitation",
+        lead: `${host} no longer knows this invitation: it restarted since, or the invitation is too old.`,
+        facts: [{ caption: "Nothing changed", title: "The current invitation is as it was", lines: ["Requests waiting with it keep waiting"] }],
+        note: "Checking made nothing. Start another invitation only if you need one.",
+        actions: [back, { label: "Start another invitation…", onPress: () => setConfirming(true), primary: true }],
       };
     case "refused":
       // P11: the Host's refusal; not sent at all, said so.
       return {
-        title: step.code === "held" || step.code === "storage" ? "Could not create invitation" : `${host} declined this invitation`,
+        title: ["held", "storage", "clearing", "not_made"].includes(step.code) ? "Could not create invitation" : `${host} declined this invitation`,
         lead: refusal(step.code, host, "create it"),
         facts: [{ caption: "Result", title: "Not created", tone: "failed" }],
         actions: [back, create],
@@ -246,22 +278,33 @@ function devicePage(device: DeviceView, step: RevokeStep | undefined, self: bool
       return { title: "Revoking access", lead: `${host} is revoking ${device.name}'s access.`, status: "Working…" };
     case "revoked":
       return { title: "Access revoked", lead: `${host} confirmed that ${device.name}'s access is revoked.`, facts: [{ caption: "Authorization", title: "Revoked", tone: "inactive", lines: [`Confirmed by ${host}`] }], note: "The device needs a new invitation and approval to get access again.", actions: [{ ...back, primary: true }] };
-    case "unknown":
+    case "unknown": {
       // P16: the device gone settles it; still listed proves nothing (it may still be revoked).
+      if (confirming) {
+        return {
+          title: "Ask to remove access again?",
+          lead: `The removal sent before may still be applied. Asking again is the same removal: ${host} removes the access once.`,
+          actions: [{ label: "Keep checking", onPress: () => setConfirming(false) }, { label: "Request removal", onPress: () => { setConfirming(false); void access.revoke(device.id); }, primary: true }],
+        };
+      }
+      const declined = step.attempt !== null && !["not_verified", "other_host", "unreachable"].includes(step.attempt);
       return {
-        title: "Checking access removal",
+        title: declined ? `${host} declined this removal` : step.unread ? "Couldn't check access removal" : step.listed ? "Still checking access removal" : "Checking access removal",
         lead: "Access may already have been revoked. The answer was interrupted.",
-        notice: step.unread
-          ? "The Host could not be read either: still unknown."
-          : step.listed
+        notice: step.attempt !== null
+          ? `${attemptSaid(step.attempt, host)} The revocation sent before is still being checked.`
+          : step.unread
+            ? "The Host could not be read either: still unknown."
+            : step.listed
             ? `${host} still lists this device: the revocation may still be on its way. Revoking again is safe: the Host revokes it once, however often it is asked.`
             : undefined,
         actions: [
           back,
           { label: "Continue checking", onPress: () => void access.checkRevoke(device.id), primary: !step.listed },
-          ...(step.listed ? [{ label: "Revoke again", onPress: () => void access.revoke(device.id), primary: true }] : []),
+          ...(step.listed ? [{ label: "Request removal again…", onPress: () => setConfirming(true), primary: true }] : []),
         ],
       };
+    }
     default:
       break;
   }
@@ -300,11 +343,12 @@ function lockPage(lock: LockStep, host: string, access: HostAccess, onBack: () =
         actions: [back, verify],
       };
     case "lapsed":
+      // O60, verification expired
       return {
-        title: "Verify it's you again",
+        title: "Verify again to review devices",
         lead: "Your verification on this computer ended. The device list is hidden until you verify again.",
-        facts: [{ caption: "Verification ended", title: "Nothing was changed", lines: ["Devices keep their access"] }],
-        actions: [back, verify],
+        facts: [{ caption: "Verification ended", title: "Nothing was changed", lines: ["Devices keep their access; checks under way are kept"] }],
+        actions: [back, { ...verify, label: "Verify again" }],
       };
     case "verifying":
       return {
@@ -444,13 +488,15 @@ export function AccessScreen({
     };
     return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
   }
-  if (state.load === "locked") return <Page shown={lockPage(state.lock ?? "needed", host, access, onBack)} frame={frame} eyebrow={eyebrow} />;
-  if (state.load === "reading" || (state.load === "unreadable" && state.hostId === null)) {
+  // The protected review ends with the verification, whatever the last reading said.
+  const ended = state.verifiedUntil !== null && now >= state.verifiedUntil;
+  if (state.load === "locked" || ended) return <Page shown={lockPage(ended ? "lapsed" : (state.lock ?? "needed"), host, access, onBack)} frame={frame} eyebrow={eyebrow} />;
+  if (state.load === "reading" || state.load === "unreadable") {
     const unreadable = state.load === "unreadable";
     return (
       <Page
         shown={{
-          title: unreadable ? "Devices & access" : `Checking ${host}`,
+          title: unreadable ? "Couldn't load devices" : `Checking ${host}`,
           lead: unreadable ? `${host} couldn't be read: ${state.problem ?? "no answer"}` : `Reading ${host}'s requests and devices…`,
           status: unreadable ? undefined : "Reading…",
           actions: unreadable ? [{ label: "Back", onPress: onBack }, { label: "Try again", onPress: () => void access.load(), primary: true }] : [],
@@ -462,17 +508,19 @@ export function AccessScreen({
   }
 
   const staleNotice = stale(state, host);
-  if (focus.view === "invite") return <Page shown={invitePage(state.invite, host, now, access, out, copied, setCopied, home)} frame={frame} eyebrow={eyebrow} />;
+  // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
+  const retry = (shown: Shown): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: "Try again", onPress: () => void access.load() }] });
+  if (focus.view === "invite") return <Page shown={invitePage(state.invite, host, now, access, out, copied, setCopied, home, confirming, setConfirming)} frame={frame} eyebrow={eyebrow} />;
   if (focus.view === "request") {
     const request = state.requests.find((found) => found.id === focus.id) ?? state.decided[focus.id];
-    if (request !== undefined) return <Page shown={requestPage(request, state.decisions[focus.id], host, now, access, details, setDetails, home, staleNotice)} frame={frame} eyebrow={eyebrow} />;
+    if (request !== undefined) return <Page shown={retry(requestPage(request, state.decisions[focus.id], host, now, access, details, setDetails, home, staleNotice))} frame={frame} eyebrow={eyebrow} />;
   }
   if (focus.view === "device") {
     const device = state.devices.find((found) => found.id === focus.id);
     const step = state.revocations[focus.id];
     if (device !== undefined || step?.step === "revoked") {
       const shown = device ?? { id: focus.id, name: "This device", fingerprint: "", scopes: [], created_at: "", confirmed_at: null, last_seen_at: null };
-      return <Page shown={devicePage(shown, step, focus.id === access.selfId, host, access, confirming, setConfirming, home, staleNotice)} frame={frame} eyebrow={eyebrow} />;
+      return <Page shown={retry(devicePage(shown, step, focus.id === access.selfId, host, access, confirming, setConfirming, home, staleNotice))} frame={frame} eyebrow={eyebrow} />;
     }
   }
   if (focus.view === "this_computer") {
@@ -490,15 +538,19 @@ export function AccessScreen({
       note: "This App uses no paired-device credential. To remove another device's access, review that device.",
       actions: [{ label: "Back to devices", onPress: home, primary: onRecover === undefined }, ...(onRecover === undefined ? [] : [{ label: "Recover other devices", onPress: onRecover, primary: true }])],
     };
-    return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
+    return <Page shown={retry(shown)} frame={frame} eyebrow={eyebrow} />;
   }
 
   const shown: Shown = {
     title: "Devices & access",
     lead: `Access applies to ${host}. Review requests before granting access.`,
-    notice: staleNotice,
+    notice: state.clearing ? "Couldn't finish on this device: a finished change's record isn't cleared yet. It is tried again by itself; nothing is sent meanwhile." : staleNotice,
     body: <Home state={state} access={access} now={now} open={(next) => setFocus(next)} onReview={onReview} />,
-    actions: [{ label: "Back", onPress: onBack }, { label: state.invite.step === "shown" ? "Show invitation" : "Create invitation", onPress: () => setFocus({ view: "invite" }), primary: true }],
+    actions: [
+      { label: "Back", onPress: onBack },
+      ...(state.clearing ? [{ label: "Try again", onPress: () => void access.clear() }] : !state.current && staleNotice !== undefined ? [{ label: "Try again", onPress: () => void access.load() }] : []),
+      { label: state.invite.step === "shown" ? "Show invitation" : "Create invitation", onPress: () => setFocus({ view: "invite" }), primary: true },
+    ],
   };
   return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
 }
