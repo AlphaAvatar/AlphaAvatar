@@ -523,3 +523,86 @@ describe("a reading begun before an invitation's answer (review of a49ef52e)", (
     expect(made.snapshot().code?.generation).toBe(G_B);
   });
 });
+
+describe("what an invitation's answer ended stays ended on the page (review of 36e1a1cb)", () => {
+  const [G_A, G_B] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+
+  it("item 2: a request waiting with A, read before B, that reading ending after B's answer, the one after it failing: not offered for review; this computer's own still offered", async () => {
+    let current = G_A;
+    let release = () => undefined as void;
+    let holding = false;
+    let readings = 0;
+    const local: PairingRequest = { ...request("rl", "This computer's browser"), kind: "local", generation: "local-window" };
+    const given = port();
+    given.pairing.mockImplementation(async () => {
+      readings += 1;
+      if (readings === 3) throw new Error("offline"); // The reading after B's answer
+      return { ...view([local, ...(current === G_A ? [{ ...request("ra", "Kitchen iPad"), generation: G_A }] : [])]), code: { ...view([]).code!, generation: current } };
+    });
+    given.devices.mockImplementation(async () => {
+      if (holding) {
+        holding = false;
+        await new Promise<void>((done) => (release = done));
+      }
+      return [device("d0", "This phone")];
+    });
+    given.invite.mockImplementation(async () => {
+      current = G_B; // A's request ended with it
+      return { outcome: "done", value: { ...issued(), generation: G_B } };
+    });
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    expect(screen.getByLabelText("Review Kitchen iPad")).toBeTruthy();
+
+    holding = true;
+    let background: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      background = made.load(); // Reads A's request; its devices held back
+      await settle();
+    });
+    await press("Create invitation");
+    await press("Create invitation");
+    await act(async () => {
+      release();
+      await background;
+      await settle();
+    });
+    await press("View requests");
+    expect(screen.getByText(/Couldn't read Studio Mac just now/)).toBeTruthy();
+    expect(screen.queryByLabelText("Review Kitchen iPad")).toBeNull();
+    expect(screen.getByLabelText("Review This computer's browser")).toBeTruthy();
+  });
+
+  it("item 1: B read as used before its late answer, the reading after it held: said used, never offered for sharing", async () => {
+    let current = G_A;
+    let state: "active" | "consumed" = "active";
+    let answer = () => undefined as void;
+    const answered = new Promise<void>((done) => (answer = done));
+    let readings = 0;
+    const given = port();
+    given.pairing.mockImplementation(async () => {
+      readings += 1;
+      if (readings === 3) await new Promise<void>(() => undefined); // The reading after B's answer, held
+      return { ...view([]), code: { ...view([]).code!, generation: current, state } };
+    });
+    given.invite.mockImplementation(async () => {
+      current = G_B; // Made now; its answer late
+      await answered;
+      return { outcome: "done", value: { ...issued(), generation: G_B } };
+    });
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    await press("Create invitation");
+    await press("Create invitation");
+    state = "consumed"; // A device approved with B
+    await act(async () => {
+      await made.load(); // Begun after B was asked for, before its answer
+      answer();
+      await settle();
+    });
+    expect(screen.getByText("Invitation used")).toBeTruthy();
+    expect(screen.queryByText("Share this invitation")).toBeNull();
+  });
+});

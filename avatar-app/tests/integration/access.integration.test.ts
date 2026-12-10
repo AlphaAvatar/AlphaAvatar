@@ -977,4 +977,120 @@ describe("a Host reachable on this computer's network", () => {
     await again.load();
     expect(again.snapshot()).toMatchObject({ heldInvites: 0, invite: { step: "none" } });
   }, 120_000);
+
+  /** `client`, one answer at a time held back or failed when asked: its next devices' answer
+   * (`holdDevices`, `asked` once called, `releaseDevices`), its next pairing's (`holdPairing`,
+   * `releasePairing`; `failPairing`: failed, as no Host). */
+  function gated(client: HostClient) {
+    const gates = { devices: false, pairing: false, failing: false, releaseDevices: () => undefined as void, releasePairing: () => undefined as void, asked: () => undefined as void };
+    const proxy = new Proxy(client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (typeof value !== "function" || (name !== "devices" && name !== "pairing")) return value;
+        return async (...given: unknown[]) => {
+          if (name === "pairing" && gates.failing) {
+            gates.failing = false;
+            throw new HostError("unreachable", "offline");
+          }
+          if (name === "pairing" && gates.pairing) {
+            gates.pairing = false;
+            await new Promise<void>((done) => (gates.releasePairing = done));
+          }
+          if (name === "devices" && gates.devices) {
+            gates.devices = false;
+            gates.asked();
+            await new Promise<void>((done) => (gates.releaseDevices = done));
+          }
+          return (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        };
+      },
+    });
+    return { client: proxy, gates, devicesAsked: () => new Promise<void>((done) => (gates.asked = done)) };
+  }
+
+  (lan ? it : it.skip)("review of 36e1a1cb, item 2: a phone's request waiting with A read before B, that reading ending after B's answer and the one after it failing: not waiting; this computer's own still waiting", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const making = new HostAccess(portOf(admin, ["manage", "pair"]), { clock: still });
+    await making.load();
+    await making.invite(); // A
+    const a = (making.snapshot().invite as { issued: IssuedCode }).issued;
+    making.leave();
+    const phoneId = randomBytes(16).toString("base64url");
+    await browser(host).submitPairing(phoneId, { code: a.code, generation: a.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) }); // Its network entry speaks TLS: asked at the local entry, as the Host answers there alike
+    expect((await host.local("POST", "/api/pairing/local/open", { operation: randomBytes(16).toString("base64url") })).status).toBe(200);
+    const localId = randomBytes(16).toString("base64url");
+    await browser(host).submitLocal(localId, { deviceName: "This computer's browser", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+
+    const { client, gates, devicesAsked } = gated(admin.client);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), client), { clock: still });
+    await access.load();
+    expect(access.snapshot().requests.map((request) => request.id).sort()).toEqual([phoneId, localId].sort());
+    gates.devices = true;
+    const asked = devicesAsked();
+    const background = access.load(); // Reads the phone's request; its devices' answer held back
+    await asked;
+    gates.failing = true; // The reading after B's answer: no Host
+    await access.invite(); // B: the Host ends A and the phone's request
+    gates.releaseDevices();
+    await background;
+    for (let waited = 0; waited < 5_000 && access.snapshot().current; waited += 50) await delay(50);
+    expect(access.snapshot().current).toBe(false);
+    expect(access.snapshot().requests.map((request) => request.id)).toEqual([localId]);
+    expect((await admin.client.pairing()).requests.find((request) => request.id === phoneId)?.state ?? "gone").not.toBe("pending"); // As the Host has it
+
+    // This computer's own, untouched: waiting, as the Host has it; its own user decides it there
+    expect((await admin.client.pairing()).requests.find((request) => request.id === localId)?.state).toBe("pending");
+    expect((await host.approve(localId)).status).toBe(200);
+  }, 120_000);
+
+  (lan ? it : it.skip)("review of 36e1a1cb, item 1: B's answer late; a device approved with B meanwhile and the page read B used; the reading after the answer held: said used, never active", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const opB = randomBytes(16).toString("base64url");
+    const late = answeringLate(admin.client);
+    const { client, gates } = gated(late.client);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), client), { clock: still, newOperation: () => opB });
+    await access.load();
+    const creating = access.invite(); // B: made by the Host, its answer held
+    for (let waited = 0; waited < 5_000 && (await admin.client.codeOperation(opB).catch(() => null))?.state !== "done"; waited += 50) await delay(50);
+    const b = (await admin.client.codeOperation(opB)).issued!;
+    const phoneId = randomBytes(16).toString("base64url");
+    await browser(host).submitPairing(phoneId, { code: b.code, generation: b.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+    await admin.client.approve((await admin.client.pairing()).requests.find((request) => request.id === phoneId)!); // B used
+    await access.load(); // Begun after B was asked for, before its answer: B used
+    gates.pairing = true; // The reading after B's answer, held
+    late.answer();
+    await creating;
+    await settle();
+    expect(access.invitation(Date.now())).toBe("used");
+    gates.releasePairing();
+  }, 120_000);
+
+  (lan ? it : it.skip)("review of 36e1a1cb, item 1: B made replacing none, its answer late; the Host restarted and the page read none: not confirmed, its record kept; the reading after the answer says it ended, let go", async () => {
+    await host.halt();
+    await host.resume(); // None current
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const opB = randomBytes(16).toString("base64url");
+    const records = new MemoryRecords();
+    const held = heldOf(records);
+    const late = answeringLate(admin.client);
+    const { client, gates } = gated(late.client);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], held, client), { clock: still, newOperation: () => opB });
+    await access.load();
+    expect(access.snapshot().code).toBeNull();
+    const creating = access.invite(); // B, replacing none: made, its answer held
+    for (let waited = 0; waited < 5_000 && (await admin.client.codeOperation(opB).catch(() => null))?.state !== "done"; waited += 50) await delay(50);
+    await host.halt();
+    await host.resume(); // Restarted: none again
+    await access.load(); // None read: nothing tells whether before B or after
+    gates.pairing = true; // The reading after B's answer, held
+    late.answer();
+    await creating;
+    await settle();
+    expect(access.invitation(Date.now())).toBe("unconfirmed");
+    expect((await held.list()).map((change) => (change as { operation: string }).operation)).toEqual([opB]);
+    gates.releasePairing();
+    for (let waited = 0; waited < 5_000 && access.invitation(Date.now()) === "unconfirmed"; waited += 50) await delay(50);
+    expect(access.invitation(Date.now())).toBe("replaced");
+    expect(await held.list()).toEqual([]);
+  }, 180_000);
 });

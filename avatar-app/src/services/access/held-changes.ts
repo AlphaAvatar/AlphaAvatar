@@ -23,9 +23,9 @@ const KEY = "alphaavatar.access";
 
 export type HeldChange =
   | { readonly kind: "approve" | "reject"; readonly hostId: string; readonly request: PairingRequest }
-  /** `before`: the code generation the Host had before it (none read: null). */
   /** `before`: the code generation it replaces, as the page saw it (null: none): the Host makes it
-   * only while that is still its current code. */
+   * only while that is still its current code. Made, it is kept until its page has read what
+   * became of it (`settle`). */
   | { readonly kind: "invite"; readonly hostId: string; readonly operation: string; readonly before: string | null }
   | { readonly kind: "revoke"; readonly hostId: string; readonly deviceId: string };
 
@@ -148,8 +148,9 @@ export class HeldChanges {
           const resent = admitted === "again";
           const outcome = await send().catch((): Change<T> => ({ outcome: "unknown" }));
           // First sent and known (done, refused, nothing sent): let go. Sent again: only done
-          // says what the first did. Not known: kept, to be checked.
-          const known = resent ? outcome.outcome === "done" : outcome.outcome !== "unknown";
+          // says what the first did. Not known: kept, to be checked. An invitation made: kept,
+          // its page letting it go once a reading after its answer says what became of it.
+          const known = (resent ? outcome.outcome === "done" : outcome.outcome !== "unknown") && !(change.kind === "invite" && outcome.outcome === "done");
           const settled = known && (await settle(change).then(() => true, () => false));
           return { outcome, resent, settled };
         })();

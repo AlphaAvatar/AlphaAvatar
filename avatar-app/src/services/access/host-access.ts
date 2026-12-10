@@ -29,11 +29,14 @@
  *   a failed reading is; what was found stays.
  * - An invitation is said current or ended only by the Host's code as of after it was had: the
  *   Host's answer making it, or a reading begun since; a code read before says nothing of it.
- *   The code shown is replaced only by a fact no older (`notOlder`): each reading's and each
+ *   The code shown is replaced only by a newer fact (`compare`): each reading's and each
  *   answer's placed in the page's own order of events, from its asking to its answer; one wholly
  *   before another is older, and overlapping ones are told apart by the codes (a code is never
- *   current again). After a change, the Host is read again by a reading begun after its answer,
- *   never by one already under way.
+ *   current again; none can be again, after a restart: then nothing tells, and the invitation is
+ *   said not confirmed). A made invitation's record is kept until a reading begun after its
+ *   answer says what became of it; after a change, the Host is read by such a reading, never by
+ *   one already under way. Requests made with an invitation since replaced are never shown as
+ *   waiting (`standing`).
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -218,16 +221,30 @@ interface CodeFact {
   readonly before?: string | null;
 }
 
-/** Whether `fact` is no older than `known` (none known: it is). Wholly after or before it in the
- * page's own order of events: said by that. Overlapping, by the codes (a code is never current
- * again): a reading of the code a made one replaced is older than its answer; any other reading
- * is that one or later. Never by the Host's clock or the order things were asked for. */
-function notOlder(fact: CodeFact, known: CodeFact | null): boolean {
-  if (known === null || fact.asked > known.told) return true;
-  if (fact.told < known.asked) return false;
-  if (known.before !== undefined) return fact.generation !== known.before;
-  if (fact.before !== undefined) return known.generation === fact.before || known.generation === fact.generation;
-  return true;
+/** How `fact` stands to `known` (none known: newer). Wholly after or before it in the page's own
+ * order of events: said by that. Overlapping (an invitation's answer and a reading), by the codes,
+ * a code never being current again: reading the made one, in any state, is from after it was
+ * made; reading the one it replaced is from before, unless that is none, which a restarted Host
+ * has again (`unknown`: nothing tells); reading another, or none when it replaced one, is from
+ * after. Two answers: one made while the other was current came after it. Never by the Host's
+ * clock or the order things were asked for. */
+function compare(fact: CodeFact, known: CodeFact | null): "newer" | "older" | "unknown" {
+  if (known === null || fact.asked > known.told) return "newer";
+  if (fact.told < known.asked) return "older";
+  const answer = fact.before !== undefined ? fact : known;
+  const other = answer === fact ? known : fact;
+  if (answer.before === undefined) return "newer"; // Two readings: one at a time, never overlapping
+  if (other.before !== undefined) return fact.before === known.generation ? "newer" : known.before === fact.generation ? "older" : "unknown";
+  const after = other.generation === answer.generation ? true : other.generation !== answer.before ? true : answer.before === null ? null : false;
+  if (after === null) return "unknown";
+  return (fact === other) === after ? "newer" : "older";
+}
+
+/** Whether a waiting `request` can still be decided as far as the Host's `code` tells: one made
+ * with an invitation only while that invitation is the Host's code (another made, or none, ended
+ * it and its requests); this computer's own, whatever the code. */
+function standing(request: PairingRequest, code: PairingCode | null): boolean {
+  return request.kind !== "invitation" || request.generation === code?.generation;
 }
 
 /** How many invitations in `held` are other than the one `invite` is (`skip`: their result known
@@ -438,8 +455,9 @@ export class HostAccess {
     const { outcome, resent } = sent;
     // Known for the change (first sent and answered; sent again and done), and let go or not.
     const known = resent ? outcome.outcome === "done" : outcome.outcome !== "unknown";
+    const kept = change.kind === "invite" && outcome.outcome === "done"; // Let go once read (`#read`)
     if (sent.settled) this.#known.add(keyOf(change));
-    else if (known) {
+    else if (known && !kept) {
       this.#clearing.set(keyOf(change), change);
       show({ clearing: true });
     }
@@ -494,14 +512,22 @@ export class HostAccess {
           show({ invite: outcome.outcome === "unknown" ? { step: "unknown", operation: change.operation, before: change.before, pending: false, unread: false, elsewhere: false, missing: false } : { step: "refused", code: outcome.code } });
           return;
         }
-        // The Host's answer making it: its code then, replacing `before`; the page's code becomes
-        // it unless a fact no older says otherwise (another code read since: this ended).
+        // The Host's answer making it: its code then, replacing `before`. Kept until a reading
+        // after it says what became of it (`#read`), unless one read already says so.
         // Sent by an earlier page: before anything read here.
         const issued = outcome.value as IssuedCode;
         const fact: CodeFact = { asked: this.#asked.get(keyOf(change)) ?? 0, told: (this.#events += 1), generation: issued.generation, before: change.before };
         this.#asked.delete(keyOf(change));
-        const newer = notOlder(fact, this.#codeFact);
-        if (show({ invite: this.#issued(issued, change.operation, true), ...(newer ? { code: codeOf(issued) } : {}) }) && newer) this.#codeFact = fact;
+        const order = compare(fact, this.#codeFact);
+        // Newer: the Host's code, the requests made with any other code ended by it. Older: what
+        // was read since says what became of it. Unknown: not confirmed, its record kept, until a
+        // reading begun after this answer (`#after`).
+        const shown = show((state) => ({
+          invite: this.#issued(issued, change.operation, order !== "unknown"),
+          ...(order === "newer" ? { code: codeOf(issued), requests: state.requests.filter((request) => standing(request, codeOf(issued))) } : {}),
+        }));
+        if (shown && order === "newer") this.#codeFact = fact;
+        if (shown && order === "older") await this.#settle(change);
         await this.#settleReplaced(change);
         return;
       }
@@ -679,25 +705,33 @@ export class HostAccess {
       // Its code shown unless a fact no older is (an invitation's answer since, say): an older
       // reading never takes the place of what was learned after it.
       const fact: CodeFact = { asked, told, generation: pairing.code?.generation ?? null };
-      const newer = notOlder(fact, this.#codeFact);
+      const known = this.#codeFact;
+      const order = compare(fact, known);
       const applied = shownNow((state) => {
         const taken = this.#heldState(state, held);
-        const confirmed = taken.invite === began && began.step === "shown" && !began.confirmed;
+        const code = order === "newer" ? pairing.code : state.code;
+        let invite: InviteStep = taken.invite ?? state.invite;
+        if (invite === began && began.step === "shown" && !began.confirmed) invite = { ...began, confirmed: true };
+        // Overlapping the answer making the one shown, nothing tells whether it is still current.
+        if (order === "unknown" && invite.step === "shown" && invite.issued.generation === known?.generation) invite = { ...invite, confirmed: false };
         return {
         ...taken,
-        ...(confirmed ? { invite: { ...began, confirmed: true } } : {}),
+        invite,
         load: "ready",
         lock: null,
         current: true,
         confirmedAt: this.#clock.now(),
         problem: null,
         hostId: pairing.host_id,
-        ...(newer ? { code: pairing.code } : {}),
-        requests: pairing.requests.filter((request) => request.state === "pending"),
+        ...(order === "newer" ? { code: pairing.code } : {}),
+        // Those an invitation made since ended never shown as waiting again.
+        requests: pairing.requests.filter((request) => request.state === "pending" && standing(request, code)),
         devices,
         };
       });
-      if (applied && newer) this.#codeFact = fact;
+      if (applied && order === "newer") this.#codeFact = fact;
+      // The invitation shown as it began: what became of it is read now, its record let go.
+      if (applied && began.step === "shown") await this.#letGo(began.operation, pairing.host_id);
       return applied;
     } catch (error) {
       if (signal.aborted) return false;
@@ -811,6 +845,18 @@ export class HostAccess {
       return { ended: "not_made" };
     }
     return { made: found.issued }; // Kept until a reading says which made one is current
+  }
+
+  /** Let go the invitation held for `hostId` as `operation`, if any: what became of it is read. */
+  async #letGo(operation: string, hostId: string): Promise<void> {
+    let held: readonly HeldChange[];
+    try {
+      held = await this.#port.held.list();
+    } catch {
+      return; // Let go at a reading after
+    }
+    const change = held.find((one) => one.kind === "invite" && one.hostId === hostId && one.operation === operation);
+    if (change !== undefined) await this.#settle(change);
   }
 
   /** How many invitations held for `hostId` the page does not show, as stored now. */

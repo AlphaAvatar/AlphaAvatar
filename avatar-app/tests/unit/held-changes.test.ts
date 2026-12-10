@@ -55,10 +55,11 @@ describe("changes held apart from pages", () => {
     const invite = (operation: string): HeldChange => ({ kind: "invite", hostId: A, operation, before: null });
     const revoke: HeldChange = { kind: "revoke", hostId: A, deviceId: "0123456789abcdef" };
     expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDE"), lost)).toEqual(first({ outcome: "unknown" }, false));
-    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDI"), done)).toEqual(first({ outcome: "done", value: null }, true));
+    // Made: kept, its page letting it go once a reading after its answer says what became of it
+    expect(await held.send(invite("b3BlcmF0aW9uLTAwMDAwMDI"), done)).toEqual(first({ outcome: "done", value: null }, false));
     expect(await held.send(revoke, lost)).toEqual(first({ outcome: "unknown" }, false));
     expect(await held.send(revoke, done)).toEqual({ outcome: { outcome: "done", value: null }, resent: true, settled: true });
-    expect((await held.list()).map((change) => change.kind)).toEqual(["invite"]);
+    expect((await held.list()).map((change) => change.kind)).toEqual(["invite", "invite"]);
   });
 
   it("scopes apart: one saved Host's changes are never another's", async () => {

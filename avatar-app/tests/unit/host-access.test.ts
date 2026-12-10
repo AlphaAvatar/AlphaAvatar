@@ -45,15 +45,17 @@ function issued(generation = "0123456789abcdef", routes: readonly string[] | nul
   };
 }
 
+const G0 = "0123456789abcdef";
 const G1 = "1".repeat(16);
 const G2 = "2".repeat(16);
 const code = (generation: string, state: PairingCode["state"] = "active"): PairingCode => ({ created_at: "2026-12-08T00:00:00Z", expires_at: "2099-01-01T00:10:00Z", generation, state });
 
-function request(id: string, name = "Studio iPhone"): PairingRequest {
+/** A request waiting, made with the invitation `generation` (the Host's code then). */
+function request(id: string, name = "Studio iPhone", generation = G0): PairingRequest {
   return {
     id,
     kind: "invitation",
-    generation: "0123456789abcdef",
+    generation,
     device_name: name,
     fingerprint: "AAAA-BBBB",
     comparison_code: "714206",
@@ -124,7 +126,7 @@ function later<T>() {
 
 describe("reading a Host's access", () => {
   it("its pending requests and devices, from the Host that answered (its own ID with them)", async () => {
-    const given = port({ pairing: jest.fn(async () => view([request("r1"), { ...request("r2"), state: "approved" }], code(G1))) });
+    const given = port({ pairing: jest.fn(async () => view([request("r1", undefined, G1), { ...request("r2", undefined, G1), state: "approved" }], code(G1))) });
     const access = await ready(given);
     expect(access.snapshot()).toMatchObject({ load: "ready", current: true, hostId: HOST, code: { generation: G1 } });
     expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["r1"]); // History is not a request waiting
@@ -156,7 +158,7 @@ describe("reading a Host's access", () => {
     const OTHER = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const given = port({ devices: jest.fn(async () => [device("d1")]) });
     const access = await ready(given);
-    given.pairing.mockResolvedValue(view([request("r9")], null, OTHER));
+    given.pairing.mockResolvedValue(view([request("r9")], code(G0), OTHER));
     await access.load();
     expect(access.snapshot()).toMatchObject({ load: "elsewhere", hostId: HOST, requests: [] });
     expect(given.devices).not.toHaveBeenLastCalledWith(OTHER, expect.anything());
@@ -198,7 +200,7 @@ describe("the owner's protected review (reviews of 69161a32 and 4e7903e3)", () =
   it("never verified: locked, nothing of the review read or shown; verified: read", async () => {
     const devices = jest.fn(async (): Promise<readonly DeviceView[] | "other_host" | "unverified" | "lapsed"> => [device("d1")]);
     const { given, verify } = owner(devices);
-    given.pairing.mockResolvedValue(view([request("r1")]));
+    given.pairing.mockResolvedValue(view([request("r1")], code(G0)));
     const access = await ready(given);
     expect(access.snapshot()).toMatchObject({ load: "locked", lock: "needed", requests: [], devices: [] });
     expect(given.pairing).not.toHaveBeenCalled(); // Told without asking any Host
@@ -388,6 +390,7 @@ describe("inviting a device", () => {
     expect(given.invite).toHaveBeenCalledTimes(2);
     expect(given.invite.mock.calls[1]![2]).toBe(G2);
     expect(access.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: G1 } });
+    await settle(); // The reading after B's answer: B's record let go
     expect(await given.held.list()).toEqual([]); // A can never be made after B: let go
   });
 
@@ -407,6 +410,7 @@ describe("inviting a device", () => {
     await access.inviteAnother(); // B, asked for and confirmed, replacing none as A did
     expect(sent).toHaveBeenLastCalledWith(HOST, OP_B, null, expect.anything());
     expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    await settle(); // The reading after B's answer: B's record let go
     expect((await runtime().list()).map((change) => (change as { operation: string }).operation)).toEqual([OP_A]); // A kept
 
     host.restart();
@@ -421,11 +425,11 @@ describe("inviting a device", () => {
   });
 
   it("no record of A, and the code changed since it was asked for: the Host can never make it now; said so, let go, nothing made", async () => {
-    const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad")], code(G2))) });
+    const given = port({ pairing: jest.fn(async () => view([request("r9", "Kitchen iPad", G2)], code(G2))) });
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     await access.invite();
-    given.pairing.mockResolvedValue(view([request("r9", "Kitchen iPad")], code(G1))); // Another code since
+    given.pairing.mockResolvedValue(view([request("r9", "Kitchen iPad", G1)], code(G1))); // Another code since, and a request with it
     given.recover.mockResolvedValueOnce(null);
     await access.checkInvite();
     expect(access.snapshot().invite).toEqual({ step: "untold" });
@@ -788,6 +792,7 @@ describe("an invitation's late success lets go only what it proves (review of 82
     expect(access.snapshot().invite).toMatchObject({ step: "unknown", missing: true });
     await access.inviteAnother(); // B, replacing the code A would have
     expect(access.snapshot().invite).toMatchObject({ step: "shown" });
+    await settle(); // The reading after B's answer: B's record let go
     expect(await given.held.list()).toEqual([]); // A can never be made: let go
     expect(host.make(OP_A, "00000000000000ff")).toEqual({ outcome: "refused", code: "pairing_code_changed" }); // As the Host says
   });
@@ -1380,6 +1385,145 @@ describe("a reading begun before an invitation's answer never takes the place of
     answer();
     await creating;
     expect(access.invitation(Date.now())).toBe(said);
+  });
+});
+
+describe("a late answer never undoes what was read after it; requests an invitation ended never decided (review of 36e1a1cb)", () => {
+  const OP = "aW52aXRhdGlvbi1iLTAwMDE";
+  const G_A = "00000000000000aa";
+
+  /** A Host keeping its codes (`first` current), each code's state as `states` says; B's answer
+   * held until `answer`; the reading after B's answer (the third), when `holding`, held until
+   * `release`, or failing when `failing`. */
+  function lateAnswer(first: string | null) {
+    const host = hostCodes(first);
+    const states = new Map<string, PairingCode["state"]>();
+    const gates = { answer: () => undefined as void, release: () => undefined as void, holding: false, failing: false };
+    const answered = new Promise<void>((done) => (gates.answer = done));
+    let readings = 0;
+    const pairing = jest.fn(async () => {
+      readings += 1;
+      if (readings >= 3 && gates.failing) throw new HostError("unreachable", "offline");
+      if (readings >= 3 && gates.holding) {
+        gates.holding = false;
+        await new Promise<void>((done) => (gates.release = done));
+      }
+      return view([], host.current === null ? null : code(host.current, states.get(host.current) ?? "active"));
+    });
+    const invite = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal) => {
+      const made = host.make(operation, replaces);
+      await answered;
+      return made;
+    });
+    const records = new MemoryRecords();
+    const held = new HeldChanges({ records, lock: runtimeLock(`late-${(locks += 1)}`) }).scope("entry-1");
+    const access = new HostAccess(port({ pairing, invite }, held), { clock: still, newOperation: () => OP });
+    return { host, states, gates, pairing, access, held };
+  }
+
+  it.each([["consumed", "used"], ["invalidated", "invalidated"]] as const)("item 1: B read %s before its late answer: said %s, never active again, its record let go; the reading after it held, still so", async (state, said) => {
+    const { host, states, gates, access, held } = lateAnswer(G_A);
+    await access.load();
+    const creating = access.invite(); // B made; its answer held
+    await settle();
+    states.set(host.current!, state); // A device approved with B, or B invalidated
+    await access.load(); // Begun after B was asked for, before its answer
+    gates.holding = true;
+    gates.answer();
+    await creating;
+    expect(access.invitation(Date.now())).toBe(said);
+    expect(await held.list()).toEqual([]);
+    gates.release();
+    await settle();
+    expect(access.invitation(Date.now())).toBe(said);
+  });
+
+  it("item 1: B made replacing none; the Host restarted and none was read; B's answer late: not confirmed, never active, its record kept; a reading after it then says it ended", async () => {
+    const { host, gates, access, held } = lateAnswer(null);
+    await access.load();
+    const creating = access.invite(); // B, replacing none: made; its answer held
+    await settle();
+    host.restart();
+    await access.load(); // None read: before B, or after a restart? Nothing tells
+    gates.holding = true;
+    gates.answer();
+    await creating;
+    expect(access.invitation(Date.now())).toBe("unconfirmed");
+    expect(access.snapshot().invite).toMatchObject({ step: "shown", confirmed: false });
+    expect(await held.list()).toHaveLength(1); // Its way back kept
+    await access.invite();
+    expect(access.snapshot().invite).toMatchObject({ step: "shown", confirmed: false }); // Nothing made by itself
+    gates.release(); // The reading begun after B's answer: none, after it
+    await settle();
+    expect(access.invitation(Date.now())).toBe("replaced");
+    expect(await held.list()).toEqual([]);
+  });
+
+  it("item 1: a reading begun after B's answer says none: B ended (none after a restart); its record let go", async () => {
+    const { host, gates, access, held } = lateAnswer(G_A);
+    await access.load();
+    const creating = access.invite();
+    await settle();
+    gates.answer();
+    await creating;
+    await settle();
+    expect(access.invitation(Date.now())).toBe("active");
+    host.restart();
+    await access.load();
+    expect(access.invitation(Date.now())).toBe("replaced");
+    expect(access.snapshot().code).toBeNull();
+    expect(await held.list()).toEqual([]);
+  });
+
+  /** A Host whose code is A, a request waiting with A and one of this computer's own; B made at
+   * once when asked (A's request ended by it, a request then waiting with B). The page's own
+   * reading reads, its devices held back, while B is made; the reading after B's answer `after`. */
+  async function aRequestAndB(after: "held" | "failed" | "read") {
+    let current = G_A;
+    const local: PairingRequest = { ...request("rl", "This computer"), kind: "local", generation: "local-window" };
+    const waiting = () => [local, ...(current === G_A ? [request("ra", "Kitchen iPad", G_A)] : [request("rb", "Office iPad", current)])];
+    let readings = 0;
+    const gates = { holdDevices: false, releaseDevices: () => undefined as void, releaseAfter: () => undefined as void };
+    const pairing = jest.fn(async () => {
+      readings += 1;
+      if (readings === 3 && after === "failed") throw new HostError("unreachable", "offline");
+      if (readings === 3 && after === "held") await new Promise<void>((done) => (gates.releaseAfter = done));
+      return view(waiting(), code(current));
+    });
+    const devices = jest.fn(async (): Promise<readonly DeviceView[]> => {
+      if (gates.holdDevices) {
+        gates.holdDevices = false;
+        await new Promise<void>((done) => (gates.releaseDevices = done));
+      }
+      return [];
+    });
+    const invite = jest.fn(async (_hostId: string, _operation: string, replaces: string | null): Promise<Change<IssuedCode>> => {
+      if (replaces !== current) return { outcome: "refused", code: "pairing_code_changed" };
+      current = G1;
+      return { outcome: "done", value: issued(G1) };
+    });
+    const given = port({ pairing, devices, invite });
+    const access = await ready(given);
+    expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["rl", "ra"]);
+    gates.holdDevices = true;
+    const background = access.load(); // Reads A's request; its devices held back
+    await settle();
+    await access.invite(); // B: the Host ends A's request
+    expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["rl"]);
+    gates.releaseDevices();
+    await background;
+    await settle();
+    return { access, given, gates };
+  }
+
+  it.each(["held", "failed"] as const)("item 2: A's request read before B, that reading ending after B's answer, the one after it %s: A's request never waiting again; this computer's own still waiting", async (after) => {
+    const { access } = await aRequestAndB(after);
+    expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["rl"]);
+  });
+
+  it("item 2: the reading after B's answer read: B's own request waiting, A's never", async () => {
+    const { access } = await aRequestAndB("read");
+    expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["rl", "rb"]);
   });
 });
 

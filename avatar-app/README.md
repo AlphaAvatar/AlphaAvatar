@@ -391,27 +391,32 @@ counted, the page offering to continue checking them (an earlier invitation's re
 confirmed yet); none is taken for failed, nothing is made by checking, and no other invitation is
 made meanwhile unless the person asks for one and confirms. An invitation is said current or ended
 only by the Host's code as of after it was had: the Host's own answer making it, or a reading begun
-since. The code a page shows gives way only to a fact no older: each reading and each answer is
-placed in the page's own order of events, from when it was asked to when it was answered; one that
-ended before another was asked is older, and two that overlap are told apart by the codes (a code is
-never current again). A reading begun before an invitation was made never takes the place of what
-its answer told, and after a change the Host is read by a new reading, never by one already under
-way. Reading the Host again (Try again) refreshes what the page shows; continuing to check asks
-about what is still held, reading the Host first. When asking about another cannot be done, the page
-says so as it does a failed reading (shown as last confirmed; another Host answering; locked when
-the verification ended), and what was found stays shown. A revocation whose answer was lost is
-settled by the device gone from the list; still listed proves nothing (it may still be applied), and
-revoking again, only when asked, is the same revocation. A recovery that could not be made (another
-Host answered, the verification ended, no Host answered), or a revocation sent again and refused,
-says nothing of the original change: it stays held, with its way back. On the window's request page,
-Try again reads everything the page decides by again: a decision held first, then the request and
-the Host it is from, and the application's name for this computer's Host; nothing is decided by it.
-A result the Host made known whose record could not be let go here is said so and let go again at
-each reading or when asked, never sent again. What a page shows is as the Host last said, and said
-to be: after a read that failed, it stays marked as last confirmed, never as current. The owner's
-device list follows the verification itself, told by the window without asking the Host: hidden when
-it ends, even while no Host answers, and a reading that arrives after that shows nothing. Scanning a
-code in the App, local network permission and TestFlight come with the next segment.
+since. The code a page shows gives way only to a newer fact: each reading and each answer is placed
+in the page's own order of events, from when it was asked to when it was answered; one that ended
+before another was asked is older, and two that overlap are told apart by the codes (a code is never
+current again): reading the made invitation, in any state, is from after it was made, so its late
+answer never makes it active again; reading the one it replaced is from before it, unless that is
+none, which a restarted Host has again, so nothing tells and the invitation is shown not confirmed.
+A made invitation's record is kept until a reading begun after its answer says what became of it,
+and after a change the Host is read by such a reading, never by one already under way. Requests made
+with an invitation since replaced are never shown as waiting (the Host ended them), whatever reading
+listed them; this computer's own requests stay. Reading the Host again (Try again) refreshes what
+the page shows; continuing to check asks about what is still held, reading the Host first. When
+asking about another cannot be done, the page says so as it does a failed reading (shown as last
+confirmed; another Host answering; locked when the verification ended), and what was found stays
+shown. A revocation whose answer was lost is settled by the device gone from the list; still listed
+proves nothing (it may still be applied), and revoking again, only when asked, is the same
+revocation. A recovery that could not be made (another Host answered, the verification ended, no
+Host answered), or a revocation sent again and refused, says nothing of the original change: it
+stays held, with its way back. On the window's request page, Try again reads everything the page
+decides by again: a decision held first, then the request and the Host it is from, and the
+application's name for this computer's Host; nothing is decided by it. A result the Host made known
+whose record could not be let go here is said so and let go again at each reading or when asked,
+never sent again. What a page shows is as the Host last said, and said to be: after a read that
+failed, it stays marked as last confirmed, never as current. The owner's device list follows the
+verification itself, told by the window without asking the Host: hidden when it ends, even while no
+Host answers, and a reading that arrives after that shows nothing. Scanning a code in the App, local
+network permission and TestFlight come with the next segment.
 
 ### The Web App: developers and demos
 
