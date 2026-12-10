@@ -3766,6 +3766,43 @@ Host、原生的 macOS 端、协议都没有改动，所以没有重跑 pytest�
 | App 全量 | `typecheck`、`lint`、`build:web`（`dist` 已删除） | 通过 |
 | App 测试 | 47 个文件 | 948 项全部通过 |
 | 真实 Host 集成 | 8 个文件 | 76 项通过 |
-| Python | `test_release_version.py`；`version.py check`；全量 pytest | 44 项通过；一致；全量见下 |
+| Python | `test_release_version.py`；`version.py check`；全量 pytest（离线） | 44 项通过；一致；1632 项全部通过 |
 | Swift（Linux） | iOS 模块类型检查（Swift 5、6）；`LocalNetwork.swift` 对照记录替身的驱动程序 | 通过；不算 iOS 编译 |
 | 文档 | `check_docs.py` | 0 个问题 |
+
+### 90.6 CI
+
+- **f34a8c1b（§89）：**
+  - Docs、Linux、macOS 通过；Quality 失败，原因和修复见 §90.4。
+  - iOS App（run 48587549693）：
+    - Xcode 26.6 选定并核对，prebuild、CocoaPods 通过；
+    - Release 模拟器编译成功（`** BUILD SUCCEEDED **`），`apple/` 的四个文件和 `ios/` 的两个文件都参与了编译，说明移到模块根目录的 podspec 在真实构建中可用；
+    - 源码 Host 启动成功；
+    - 模拟器冒烟在开始约两分钟、还没有截图时，被 f01bcb80 的推送按并发规则取消：没有结果，不是失败。
+- **f01bcb80（本轮内容，由用户提交）：**
+  - macOS package 通过：HostCore 测试；经 `Shared/` 目录链接编译共用的传输代码；构建应用包；安装后自检，并由其运行时启动 Host；打开后自动连接本机 Host，退出后服务停止，再次打开仍是同一个 Host。
+  - Docs 通过。
+  - Quality、Linux package 通过（Quality 的 install 任务包括 §90.4 修复后的版本检查）。
+  - iOS App（run 48593214975）：
+    - Xcode 26.6、prebuild、CocoaPods 通过；
+    - Release 模拟器编译成功，本轮改为同步启动加事件回传的 Swift 代码在真实编译中通过；
+    - 源码 Host 启动成功。
+    - 模拟器冒烟失败：App 启动后显示欢迎页，打开第一个链接后，iOS 26 弹出系统自己的询问 "Open in "AlphaAvatar"?"（Cancel / Open），没有人点"打开"，链接没有到达 App；等了 120 秒仍未出现 "Cannot reach"，按预期失败，没有误判为通过。
+
+### 90.7 冒烟测试的修复：事先写入链接方案的许可
+
+- 用其他 App 的链接方案打开 App 时，iOS 会先询问；用户点过一次"打开"后，它把回答记为该方案的许可（LaunchServices 的 `com.apple.launchservices.schemeapproval`，键为打开链接的进程加 `-->` 加方案，值为 Bundle ID）。`simctl openurl` 是由 CoreSimulatorBridge 打开链接的。
+- 工作流在安装 App 之后，用 `simctl spawn … defaults write` 只为 `alphaavatar` 这一个方案写入这项许可。社区多个项目使用同样的做法（如 blinkbitcoin/shared-workflows #78、expo/skills #239），Apple 没有公开说明这项设置。
+- 这只代替了用户在系统询问中点"打开"这一下；App 自己的核对没有任何改动。真机上由用户自己回答。
+- 文字识别读到这个询问时立即失败并说明原因，不再等满 120 秒。识别"Open in"时匹配整行，所以欢迎页的 "Open invitation" 不会被误认。
+- 本地只核对了 YAML、每一步的 `bash -n`，以及用示例文字测试匹配规则。真实效果要看推送后的 iOS App 运行。
+
+### 90.8 范围与剩余
+
+- 停留在阶段 2 第二段；§83–§89 的回归测试都保留并通过。
+- 未执行：
+  - 冒烟测试在写入许可之后的完整运行，包括 ATS 下经 `http://127.0.0.1` 的核对和文字识别的读取效果，要看推送后的 iOS App；
+  - 真机：相机扫码，本地网络的提示、允许和拒绝，原生等待在 Network 框架下的实际表现；
+  - 签名、TestFlight。
+- macOS 测试挂起的根因仍未知，本轮没有涉及。
+- 停在 review：不暂存、不提交、不推送、不部署。

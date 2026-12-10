@@ -255,7 +255,11 @@ Simulator unsigned; the prebuild, CocoaPods and `xcodebuild` logs are kept whole
 result bundle (`build.xcresult`), uploaded as the `ios-ci` artifact whether the build passes or
 fails, and a failure lists its errors. It then starts a Host from this source on the runner's
 loopback, installs the App in a simulator of the SDK's own runtime, and opens invitation links
-the Host made, with the App running and from a cold start. What the App shows is read off the
+the Host made, with the App running and from a cold start. iOS asks before a link of another
+app's scheme opens ("Open in AlphaAvatar?"), and keeps a person's Open as its scheme approval:
+the workflow writes that approval for `alphaavatar` beforehand (`simctl spawn … defaults write
+com.apple.launchservices.schemeapproval`, a preference Apple does not document), and fails at once
+if the prompt still shows. What the App shows is read off the
 screen (macOS's text recognition) and checked: routes that answer nowhere say the Host cannot be
 reached; a link whose second route is the Host's reaches the review before any request (so no
 route was dropped), and the Host holds no request afterwards. Screenshots, their text and the

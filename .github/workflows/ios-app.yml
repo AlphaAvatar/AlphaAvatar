@@ -10,7 +10,8 @@ name: iOS App
 #   the build's result bundle, and uploaded whether the build passes or fails.
 # - Smoke: a real Host from this source runs on the runner (its network entry on loopback, which
 #   the simulator shares); the App, installed in a simulator of the SDK's own runtime, is given
-#   invitation links the system opens, with the App running and from a cold start, and what it
+#   invitation links the system opens (its "Open in AlphaAvatar?" answered beforehand, as iOS
+#   keeps a person's Open), with the App running and from a cold start, and what it
 #   shows is read off the screen (macOS's own text recognition) and checked: an invitation whose
 #   routes answer nowhere says it cannot reach the Host; one whose second route is the Host's is
 #   checked over that route, up to the review asking before any request; the Host then holds no
@@ -176,6 +177,13 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
+          # iOS asks before a link of another app's scheme opens it ("Open in AlphaAvatar?"); a
+          # person taps Open once and iOS keeps the answer, as LaunchServices' scheme approval for
+          # the process that opened it. Here that is simctl's (CoreSimulatorBridge): the same
+          # answer, written for the one scheme the links below use. The App's own checks are
+          # untouched; on an iPhone the person answers.
+          xcrun simctl spawn "$udid" defaults write com.apple.launchservices.schemeapproval \
+            "com.apple.CoreSimulator.CoreSimulatorBridge-->alphaavatar" -string "$BUNDLE_ID"
 
           # The Host's invitation, its routes put as each case needs: TEST-NET addresses answer
           # nowhere; http://127.0.0.1:8092 is the Host's network entry, the simulator sharing
@@ -206,6 +214,11 @@ jobs:
               xcrun simctl io "$udid" screenshot "$out/$name.png" > /dev/null
               "$RUNNER_TEMP/screen-text" "$out/$name.png" > "$out/$name.txt"
               if [[ -n "$text" ]] && grep -qF "$text" "$out/$name.txt"; then return 0; fi
+              if grep -qE '^Open in .{0,3}AlphaAvatar' "$out/$name.txt"; then
+                echo "The system's own prompt to open the link is up: the link never reached the App" >&2
+                cat "$out/$name.txt" >&2
+                return 1
+              fi
               if [[ -z "$text" ]] && [[ $(wc -l < "$out/$name.txt") -ge 3 ]]; then return 0; fi
               if (( waited >= seconds )); then
                 echo "Not on the screen after ${seconds}s: ${text:-(any page)}" >&2
