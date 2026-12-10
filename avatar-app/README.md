@@ -391,7 +391,12 @@ counted, the page offering to continue checking them (an earlier invitation's re
 confirmed yet); none is taken for failed, nothing is made by checking, and no other invitation is
 made meanwhile unless the person asks for one and confirms. An invitation is said current or ended
 only by the Host's code as of after it was had: the Host's own answer making it, or a reading begun
-since. Reading the Host again (Try again) refreshes what the page shows; continuing to check asks
+since. The code a page shows gives way only to a fact no older: each reading and each answer is
+placed in the page's own order of events, from when it was asked to when it was answered; one that
+ended before another was asked is older, and two that overlap are told apart by the codes (a code is
+never current again). A reading begun before an invitation was made never takes the place of what
+its answer told, and after a change the Host is read by a new reading, never by one already under
+way. Reading the Host again (Try again) refreshes what the page shows; continuing to check asks
 about what is still held, reading the Host first. When asking about another cannot be done, the page
 says so as it does a failed reading (shown as last confirmed; another Host answering; locked when
 the verification ended), and what was found stays shown. A revocation whose answer was lost is

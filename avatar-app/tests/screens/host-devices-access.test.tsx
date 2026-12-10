@@ -477,3 +477,49 @@ describe("a made invitation offered only once the Host's code read after it says
     expect(given.invite).not.toHaveBeenCalled();
   });
 });
+
+describe("a reading begun before an invitation's answer (review of a49ef52e)", () => {
+  it("as reported: a background reading reads A, its devices held back; Create invitation pressed, B made; the reading ends: B still offered, no Create invitation, nothing refused", async () => {
+    const [G_A, G_B] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    let current = G_A;
+    let release = () => undefined as void;
+    let holding = false;
+    const given = port();
+    given.pairing.mockImplementation(async () => ({ ...view([]), code: { ...view([]).code!, generation: current } }));
+    given.devices.mockImplementation(async () => {
+      if (holding) {
+        holding = false;
+        await new Promise<void>((done) => (release = done));
+      }
+      return [device("d0", "This phone")];
+    });
+    given.invite.mockImplementation(async (_hostId: string, _operation: string, replaces: string | null) => {
+      if (replaces !== current) return { outcome: "refused", code: "pairing_code_changed" };
+      current = G_B;
+      return { outcome: "done", value: { ...issued(), generation: G_B } };
+    });
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+
+    holding = true;
+    let background: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      background = made.load(); // The page's own reading again, as every few seconds
+      await settle();
+    });
+    await press("Create invitation");
+    await press("Create invitation");
+    expect(screen.getByText("Share this invitation")).toBeTruthy();
+    await act(async () => {
+      release();
+      await background;
+      await settle();
+    });
+    expect(screen.getByText("Share this invitation")).toBeTruthy();
+    expect(screen.queryByText("Invitation invalidated")).toBeNull();
+    expect(screen.queryByLabelText("Create invitation")).toBeNull();
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    expect(made.snapshot().code?.generation).toBe(G_B);
+  });
+});

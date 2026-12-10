@@ -1263,6 +1263,126 @@ async function operationsOfHeld(changes: ScopedChanges): Promise<string[]> {
   return (await changes.list()).map((change) => (change as { operation: string }).operation);
 }
 
+describe("a reading begun before an invitation's answer never takes the place of what it told (review of a49ef52e)", () => {
+  const G_A = "00000000000000aa";
+
+  /** A Host keeping its codes (`first` current); its device list, when `holding`, held back until
+   * `release`, and its next pairing, when `holdingPairing`, until `releasePairing`; invitations
+   * made at once and answered. */
+  function interleaving(first: string | null) {
+    const host = hostCodes(first);
+    const held = { holding: false, release: () => undefined as void, holdingPairing: false, releasePairing: () => undefined as void };
+    const pairing = jest.fn(async () => {
+      if (held.holdingPairing) {
+        held.holdingPairing = false;
+        await new Promise<void>((done) => (held.releasePairing = done));
+      }
+      return host.view();
+    });
+    const devices = jest.fn(async (): Promise<readonly DeviceView[]> => {
+      if (held.holding) {
+        held.holding = false;
+        await new Promise<void>((done) => (held.release = done));
+      }
+      return [];
+    });
+    const invite = jest.fn(async (_hostId: string, operation: string, replaces: string | null, _signal: AbortSignal) => host.make(operation, replaces));
+    const records = new MemoryRecords();
+    const lock = `shared-${(locks += 1)}`;
+    const changes = () => new HeldChanges({ records, lock: runtimeLock(lock) }).scope("entry-1");
+    const given = port({ pairing, devices, invite }, changes());
+    return { host, held, pairing, devices, invite, given, changes, page: () => new HostAccess(port({ pairing, devices, invite }, changes()), { clock: still, newOperation }) };
+  }
+
+  /** A background reading reads the code (its devices held back); B made and answered meanwhile;
+   * the reading then ends, the one begun after B's answer held back (`between`: what the page
+   * shows then) and then let go. */
+  async function bDuringAReading(first: string | null) {
+    const setting = interleaving(first);
+    const access = setting.page();
+    await access.load();
+    setting.held.holding = true;
+    const background = access.load(); // Reads the code; its devices held back
+    await settle();
+    expect(setting.devices).toHaveBeenCalledTimes(2);
+    await access.invite(); // B: made, answered
+    expect(access.invitation(Date.now())).toBe("active");
+    setting.held.holdingPairing = true; // The next reading, begun after B's answer
+    setting.held.release();
+    await background;
+    await settle();
+    const between = { code: access.snapshot().code?.generation ?? null, said: access.invitation(Date.now()), readings: setting.pairing.mock.calls.length };
+    setting.held.releasePairing();
+    await settle();
+    return { ...setting, access, between };
+  }
+
+  it.each([
+    ["A current", G_A],
+    ["none current", null],
+  ])("as reported (%s): the earlier reading ends after B's answer: B stays current, nothing to create over it; then a reading begun after B's answer", async (_what, first) => {
+    const { access, host, pairing, invite, between } = await bDuringAReading(first);
+    expect(between).toEqual({ code: host.current, said: "active", readings: 3 }); // The earlier one ended: B as told
+    expect(access.snapshot().code?.generation).toBe(host.current);
+    expect(access.invitation(Date.now())).toBe("active");
+    expect(access.snapshot().invite).toMatchObject({ step: "shown", confirmed: true, issued: { generation: host.current } });
+    expect(pairing).toHaveBeenCalledTimes(3); // The first, the earlier one, and one begun after B's answer
+    expect(pairing.mock.invocationCallOrder[2]!).toBeGreaterThan(invite.mock.invocationCallOrder[0]!);
+  });
+
+  it.each([
+    ["another client's C made", (host: ReturnType<typeof hostCodes>, _pairing: jest.Mock) => void host.make("aW52aXRhdGlvbi1jLTAwMDM", host.current), "replaced"],
+    ["B used", (host: ReturnType<typeof hostCodes>, pairing: jest.Mock) => void pairing.mockImplementationOnce(async () => view([], code(host.current!, "consumed"))), "used"],
+    ["B invalidated", (host: ReturnType<typeof hostCodes>, pairing: jest.Mock) => void pairing.mockImplementationOnce(async () => view([], code(host.current!, "invalidated"))), "invalidated"],
+    ["the Host restarted", (host: ReturnType<typeof hostCodes>) => host.restart(), "replaced"],
+  ])("after it, a reading begun later still says what became of B (%s)", async (_what, change, said) => {
+    const { access, host, pairing } = await bDuringAReading(G_A);
+    change(host, pairing);
+    await access.load();
+    expect(access.invitation(Date.now())).toBe(said);
+  });
+
+  it("left and come back after it: nothing held, B the Host's code; creating another replaces B, not refused", async () => {
+    const { access, host, changes, page, invite } = await bDuringAReading(G_A);
+    const b = host.current;
+    access.leave();
+    const again = page();
+    await again.load();
+    expect(again.snapshot()).toMatchObject({ heldInvites: 0, invite: { step: "none" }, code: { generation: b } });
+    expect(await changes().list()).toEqual([]);
+    await again.invite();
+    expect(invite).toHaveBeenLastCalledWith(HOST, expect.any(String), b, expect.anything());
+    expect(again.snapshot().invite).toMatchObject({ step: "shown", issued: { generation: host.current } });
+  });
+
+  it.each([
+    ["C made after B, read before B's answer", "C", "replaced"],
+    ["A read before B was made, B answered after", "A", "active"],
+  ])("the other order: a reading ends before B's late answer (%s)", async (_what, seen, said) => {
+    const setting = interleaving(G_A);
+    let answer = () => undefined as void;
+    const gate = new Promise<void>((done) => (answer = done));
+    setting.invite.mockImplementation(async (_hostId: string, operation: string, replaces: string | null) => {
+      if (seen === "C") {
+        const made = setting.host.make(operation, replaces); // B made now
+        setting.host.make("aW52aXRhdGlvbi1jLTAwMDM", setting.host.current); // And another client's C
+        await gate;
+        return made;
+      }
+      await gate; // Read before B is made
+      return setting.host.make(operation, replaces);
+    });
+    const access = setting.page();
+    await access.load();
+    const creating = access.invite();
+    await settle();
+    await access.load(); // Begun after B was asked for, ended before its answer
+    answer();
+    await creating;
+    expect(access.invitation(Date.now())).toBe(said);
+  });
+});
+
 describe("recovery that could not be made keeps the original (review of 4e7903e3, item 2)", () => {
   it("a revocation sent again, refused by another Host: the first still not known, held; sent again later and done: revoked", async () => {
     const given = port({ devices: jest.fn(async () => [device("d1")]) });

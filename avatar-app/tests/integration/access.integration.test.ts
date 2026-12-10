@@ -924,4 +924,57 @@ describe("a Host reachable on this computer's network", () => {
     expect(reopened.invitation(Date.now())).toBe("active");
     expect(await kept()).toEqual([]);
   }, 120_000);
+
+  (lan ? it : it.skip)("review of a49ef52e: a reading reads A, its devices' answer held back; B created meanwhile; the reading ends: B current, a reading begun after it reads B; one later reads B replaced; left and back, nothing held", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const records = new MemoryRecords();
+    const held = { holding: false, release: () => undefined as void, called: () => undefined as void };
+    const readings: number[] = [];
+    let events = 0;
+    const holdingDevices = new Proxy(admin.client, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown;
+        if (typeof value !== "function" || (name !== "devices" && name !== "pairing" && name !== "newCode")) return value;
+        return async (...given: unknown[]) => {
+          events += 1;
+          if (name === "pairing") readings.push(events);
+          if (name === "newCode") readings.push(-events);
+          if (name === "devices" && held.holding) {
+            held.holding = false;
+            held.called();
+            await new Promise<void>((done) => (held.release = done)); // Its answer held back
+          }
+          return (value as (...args: unknown[]) => Promise<unknown>).apply(target, given);
+        };
+      },
+    });
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(records), holdingDevices), { clock: still });
+    await access.load();
+    const a = access.snapshot().code?.generation ?? null;
+    held.holding = true;
+    const asked = new Promise<void>((done) => (held.called = done));
+    const background = access.load();
+    await asked; // The code read (A); the devices' answer held back
+    await access.invite(); // B, made by the Host
+    const b = (access.snapshot().invite as { issued: IssuedCode }).issued.generation;
+    expect(b).not.toBe(a);
+    held.release();
+    await background;
+    for (let waited = 0; waited < 5_000 && readings.filter((at) => at > 0).length < 3; waited += 50) await delay(50);
+    await settle();
+    expect(access.snapshot().code?.generation).toBe(b);
+    expect(access.invitation(Date.now())).toBe("active");
+    const created = -readings.find((at) => at < 0)!;
+    expect(readings.filter((at) => at > created).length).toBeGreaterThan(0); // A reading begun after B was asked for
+    expect((await admin.client.pairing()).code?.generation).toBe(b);
+
+    await admin.client.newCode(randomBytes(16).toString("base64url"), b); // Another client's C
+    await access.load();
+    expect(access.invitation(Date.now())).toBe("replaced"); // A later reading still says so
+
+    access.leave();
+    const again = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(records)), { clock: still });
+    await again.load();
+    expect(again.snapshot()).toMatchObject({ heldInvites: 0, invite: { step: "none" } });
+  }, 120_000);
 });

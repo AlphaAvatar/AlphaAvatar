@@ -29,6 +29,11 @@
  *   a failed reading is; what was found stays.
  * - An invitation is said current or ended only by the Host's code as of after it was had: the
  *   Host's answer making it, or a reading begun since; a code read before says nothing of it.
+ *   The code shown is replaced only by a fact no older (`notOlder`): each reading's and each
+ *   answer's placed in the page's own order of events, from its asking to its answer; one wholly
+ *   before another is older, and overlapping ones are told apart by the codes (a code is never
+ *   current again). After a change, the Host is read again by a reading begun after its answer,
+ *   never by one already under way.
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
@@ -203,6 +208,28 @@ function codeOf(issued: IssuedCode): PairingCode {
   return { created_at: issued.created_at, expires_at: issued.expires_at, generation: issued.generation, state: issued.state };
 }
 
+/** A fact of the Host's code, placed in a page's own order of events: `asked` when its request
+ * went, `told` when its answer came; `before`: for the answer making an invitation, the code it
+ * replaced. */
+interface CodeFact {
+  readonly asked: number;
+  readonly told: number;
+  readonly generation: string | null;
+  readonly before?: string | null;
+}
+
+/** Whether `fact` is no older than `known` (none known: it is). Wholly after or before it in the
+ * page's own order of events: said by that. Overlapping, by the codes (a code is never current
+ * again): a reading of the code a made one replaced is older than its answer; any other reading
+ * is that one or later. Never by the Host's clock or the order things were asked for. */
+function notOlder(fact: CodeFact, known: CodeFact | null): boolean {
+  if (known === null || fact.asked > known.told) return true;
+  if (fact.told < known.asked) return false;
+  if (known.before !== undefined) return fact.generation !== known.before;
+  if (fact.before !== undefined) return known.generation === fact.before || known.generation === fact.generation;
+  return true;
+}
+
 /** How many invitations in `held` are other than the one `invite` is (`skip`: their result known
  * here, or under way). */
 function heldBeside(held: readonly HeldChange[], invite: InviteStep, skip: (change: HeldChange) => boolean): number {
@@ -251,6 +278,12 @@ export class HostAccess {
   readonly #known = new Set<string>();
   /** Held changes whose result the Host made known, their record not let go yet (by key). */
   readonly #clearing = new Map<string, HeldChange>();
+  /** This page's own order of events, for its facts of the Host's code. */
+  #events = 0;
+  /** The fact the code shown (`code`) is: replaced by one no older only (`notOlder`). */
+  #codeFact: CodeFact | null = null;
+  /** When each invitation sent here went (by key), for the fact its answer is. */
+  readonly #asked = new Map<string, number>();
 
   constructor(port: AccessPort, { clock = systemClock, newOperation = () => randomKey(16) }: { readonly clock?: Clock; readonly newOperation?: () => string } = {}) {
     this.#port = port;
@@ -316,9 +349,10 @@ export class HostAccess {
   }
 
   /** Read again after a change, while the page it was made on is shown (and not refused: this
-   * device's access refused stays said until the page is left). */
+   * device's access refused stays said until the page is left): a reading begun after its
+   * answer, never one under way, begun before. */
   #after(page: number): void {
-    if (page === this.#page && this.#state.load !== "forbidden") void this.load();
+    if (page === this.#page && this.#state.load !== "forbidden") void this.#fresh();
   }
 
   /* Held changes let go */
@@ -460,14 +494,14 @@ export class HostAccess {
           show({ invite: outcome.outcome === "unknown" ? { step: "unknown", operation: change.operation, before: change.before, pending: false, unread: false, elsewhere: false, missing: false } : { step: "refused", code: outcome.code } });
           return;
         }
-        // The Host's answer making it: its code then, replacing `before`. The page's code read as
-        // that one (or as this): none newer known, this the Host's code; read as another: that
-        // came after (a code is never current again), this ended.
+        // The Host's answer making it: its code then, replacing `before`; the page's code becomes
+        // it unless a fact no older says otherwise (another code read since: this ended).
+        // Sent by an earlier page: before anything read here.
         const issued = outcome.value as IssuedCode;
-        show((state) => {
-          const read = state.code?.generation ?? null;
-          return { invite: this.#issued(issued, change.operation, true), ...(read === change.before || read === issued.generation ? { code: codeOf(issued) } : {}) };
-        });
+        const fact: CodeFact = { asked: this.#asked.get(keyOf(change)) ?? 0, told: (this.#events += 1), generation: issued.generation, before: change.before };
+        this.#asked.delete(keyOf(change));
+        const newer = notOlder(fact, this.#codeFact);
+        if (show({ invite: this.#issued(issued, change.operation, true), ...(newer ? { code: codeOf(issued) } : {}) }) && newer) this.#codeFact = fact;
         await this.#settleReplaced(change);
         return;
       }
@@ -623,7 +657,9 @@ export class HostAccess {
     // The invitation shown as this reading begins: had before it, its code is read now.
     const began = this.#state.invite;
     try {
+      const asked = (this.#events += 1);
       const pairing = await this.#port.pairing(signal);
+      const told = (this.#events += 1);
       const shown = this.#state.hostId;
       if (pairing === "other_host" || (shown !== null && pairing.host_id !== shown)) {
         shownNow(() => ({ load: "elsewhere" }));
@@ -640,7 +676,11 @@ export class HostAccess {
         return false;
       }
       const held = (await this.#port.held.list()).filter((change) => change.hostId === pairing.host_id);
-      return shownNow((state) => {
+      // Its code shown unless a fact no older is (an invitation's answer since, say): an older
+      // reading never takes the place of what was learned after it.
+      const fact: CodeFact = { asked, told, generation: pairing.code?.generation ?? null };
+      const newer = notOlder(fact, this.#codeFact);
+      const applied = shownNow((state) => {
         const taken = this.#heldState(state, held);
         const confirmed = taken.invite === began && began.step === "shown" && !began.confirmed;
         return {
@@ -652,11 +692,13 @@ export class HostAccess {
         confirmedAt: this.#clock.now(),
         problem: null,
         hostId: pairing.host_id,
-        code: pairing.code,
+        ...(newer ? { code: pairing.code } : {}),
         requests: pairing.requests.filter((request) => request.state === "pending"),
         devices,
         };
       });
+      if (applied && newer) this.#codeFact = fact;
+      return applied;
     } catch (error) {
       if (signal.aborted) return false;
       const problem = error instanceof Error ? error.message : "The Host could not be read";
@@ -690,6 +732,8 @@ export class HostAccess {
     this.#awaited.clear();
     this.#known.clear();
     this.#reading = null;
+    this.#codeFact = null;
+    this.#asked.clear();
     this.#show({ ...INITIAL, clearing: this.#clearing.size > 0 });
     return this.load();
   }
@@ -715,7 +759,10 @@ export class HostAccess {
     show({ invite: { step: "creating" } });
     let sent;
     try {
-      sent = await this.#port.held.send(change, () => this.#port.invite(hostId, change.operation, change.before, UNENDING));
+      sent = await this.#port.held.send(change, () => {
+        this.#asked.set(keyOf(change), (this.#events += 1));
+        return this.#port.invite(hostId, change.operation, change.before, UNENDING);
+      });
     } catch {
       show({ invite: { step: "refused", code: "storage" } }); // Not written down: not sent
       return;
