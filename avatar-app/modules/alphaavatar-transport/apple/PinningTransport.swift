@@ -2,9 +2,10 @@ import Foundation
 import Security
 import os
 
-// Shared by the iOS App (this module) and the macOS desktop application (its Shared/ links here).
-// Each platform supplies `TransportRequest`, `ObserveRequest` and `TransportOutcome` (iOS: this
-// module's Expo records; macOS: packaging/macos/AlphaAvatar/Sources/AlphaAvatar/Native.swift):
+// Shared by the iOS App and the macOS desktop application, as all of apple/ is (iOS: this
+// module's pod; macOS: its Sources/AlphaAvatar/Shared links here). Each platform supplies
+// `TransportRequest`, `ObserveRequest` and `TransportOutcome` (iOS: the Expo records in
+// ios/AlphaAvatarTransportModule.swift; macOS: packaging/macos/AlphaAvatar/Sources/AlphaAvatar/Native.swift):
 // read here, never changed in place, an outcome made only by `.answer` or `.failed`.
 
 /// How a certificate was trusted: by the system, by the pin, or only observed; and its own pin.

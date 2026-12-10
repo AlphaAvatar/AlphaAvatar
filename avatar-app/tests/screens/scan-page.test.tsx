@@ -43,7 +43,7 @@ const mockActivity = new FakeActivity();
 jest.mock("../../src/platform/camera", () => ({ codeScanner: () => mockScanner }));
 jest.mock("../../src/platform/environment", () => ({
   ...jest.requireActual<object>("../../src/platform/environment"),
-  appActivity: () => mockActivity,
+  appFocus: () => mockActivity,
   systemSettings: () => ({
     open: async () => void (mockSettings.opened += 1),
     returned: (listener: () => void) => (mockSettings.listeners.add(listener), () => void mockSettings.listeners.delete(listener)),
@@ -103,8 +103,8 @@ const read = (text: string) => act(() => mockCamera.onCode?.(text));
 const asked = () => network.received.length;
 const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge").length;
 
-async function app(initialUrl = "/pair"): Promise<void> {
-  await renderRouter(
+async function app(initialUrl = "/pair") {
+  const shown = await renderRouter(
     {
       _layout: () => (
         <AppServicesProvider runtime={runtime}>
@@ -126,6 +126,7 @@ async function app(initialUrl = "/pair"): Promise<void> {
   );
   jest.useRealTimers();
   await settled();
+  return shown;
 }
 
 describe("scanning the computer's code", () => {
@@ -158,6 +159,61 @@ describe("scanning the computer's code", () => {
     expect(screen).toHavePathname("/scan");
     expect(mockCamera.active).toBe(true);
     expect(asked()).toBe(0);
+  });
+
+  it("review of 151bfd27: a callback taken while scanning; the App left (not active): delivered then, never taken; back, a new session: the old one still never taken, the new one is", async () => {
+    await app("/scan");
+    const old = mockCamera.onCode!;
+    await act(() => mockActivity.set(false));
+    await act(() => old(invitation()));
+    await settled();
+    expect(screen).toHavePathname("/scan");
+    expect(asked()).toBe(0);
+
+    await act(() => mockActivity.set(true));
+    await settled();
+    await act(() => old(invitation())); // The last session's, late
+    await settled();
+    expect(screen).toHavePathname("/scan");
+    expect(asked()).toBe(0);
+    await read(invitation()); // This session's
+    await settled();
+    expect(screen).toHavePathname("/pair");
+    expect(changes()).toBe(0);
+  });
+
+  it("review of 151bfd27: a callback delivered as the App stops being active, before the page shows it: never taken", async () => {
+    await app("/scan");
+    const old = mockCamera.onCode!;
+    await act(() => {
+      mockActivity.set(false); // Told at once; the page shows it at its next render
+      old(invitation());
+    });
+    await settled();
+    expect(screen).toHavePathname("/scan");
+    expect(asked()).toBe(0);
+  });
+
+  it.each([
+    ["the system's Back", () => router.back()],
+    ["another page opened over it", () => router.push("/settings/hosts")],
+    ["the page replaced (gone)", () => router.replace("/workbench")],
+  ])("review of 151bfd27: a callback taken while scanning, then %s: delivered late, never taken; the Host never asked", async (_what, away) => {
+    const shown = await app("/workbench");
+    await act(() => router.push("/scan"));
+    await settled();
+    expect(mockCamera.active).toBe(true);
+    const old = mockCamera.onCode!;
+    await act(() => away());
+    await settled();
+    const at = shown.getPathname();
+    expect(at).not.toBe("/scan");
+    await act(() => old(invitation()));
+    await settled();
+    expect(asked()).toBe(0);
+    expect(changes()).toBe(0);
+    expect(screen).toHavePathname(at);
+    expect(runtime.services.pairing.snapshot().step).toBe("idle");
   });
 
   it("the App in the background: the camera off, nothing read; back in use, on again", async () => {

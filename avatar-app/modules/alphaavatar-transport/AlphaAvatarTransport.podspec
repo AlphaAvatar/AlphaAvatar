@@ -1,6 +1,10 @@
+# The App's own native module on iOS. Its Swift is in two places: apple/, what the iOS App and
+# the macOS desktop application share (packaging/macos links it), and ios/, this module's alone
+# (its Expo registration, the Local Network check). Expo finds this podspec by
+# expo-module.config.json's podspecPath.
 # Its version is the App's: package.json, which scripts/maintenance/version.py writes from VERSION.
 require 'json'
-package = JSON.parse(File.read(File.join(__dir__, '..', '..', '..', 'package.json')))
+package = JSON.parse(File.read(File.join(__dir__, '..', '..', 'package.json')))
 
 Pod::Spec.new do |s|
   s.name           = 'AlphaAvatarTransport'
@@ -17,7 +21,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
 
-  s.source_files = "**/*.{h,m,swift}"
+  s.source_files = ['apple/**/*.swift', 'ios/**/*.swift']
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule'

@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
+import type { LocalNetwork, LocalNetworkAccess } from "../../src/platform/network";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { APP_VERSIONS, DeviceCredential, PROTOCOL, parseInvitation } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
@@ -1851,39 +1852,95 @@ describe("a pairing the Host confirmed, its Host not chosen here", () => {
   });
 });
 
-describe("a Host not reached on this device's local network: the platform's Local Network setting said as it says", () => {
+describe("a Host not reached on this device's local network: the platform's Local Network setting said as it says, and watched", () => {
   const LAN = "https://192.168.1.99:8091";
   const REMOTE = "https://host.example:8092";
 
-  it.each([
-    ["denied", "denied"],
-    ["unknown", "unknown"],
-  ] as const)("the platform saying %s: the step says so (%s); nothing sent", async (said, shown) => {
+  /** The platform's setting: what `check` says, and each watch (its address, whether stopped,
+   * and its `allowed`, kept however late it comes). */
+  function setting(said: LocalNetworkAccess | (() => Promise<LocalNetworkAccess>)) {
     const asked: string[] = [];
-    const service = pairing({ localNetwork: async (address) => (asked.push(address), said) });
+    const watches: { address: string; stopped: boolean; allowed: () => void }[] = [];
+    const local: LocalNetwork = {
+      check: async (address) => (asked.push(address), typeof said === "function" ? said() : said),
+      watch: (address, allowed) => {
+        const watch = { address, stopped: false, allowed };
+        watches.push(watch);
+        return () => void (watch.stopped = true);
+      },
+    };
+    return { local, asked, watches };
+  }
+
+  it.each(["blocked", "unknown"] as const)("the platform saying %s: the step says so; nothing sent; the platform watched for that route", async (said) => {
+    const { local, asked, watches } = setting(said);
+    const service = pairing({ localNetwork: local });
     await service.begin(invited(LAN));
-    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network", localNetwork: shown, target: { address: LAN } });
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network", localNetwork: said, target: { address: LAN } });
     expect(asked).toEqual([LAN]);
+    expect(watches).toMatchObject([{ address: LAN, stopped: false }]);
     expect(network.received.filter((request) => request.method !== "GET")).toEqual([]);
   });
 
-  it("the platform letting it through: not reached, and nothing said of the setting (the Host itself not answering)", async () => {
-    const service = pairing({ localNetwork: async () => "allowed" });
+  it("first use (TN3179): iOS blocks the check while its alert is still unanswered; the person allows it; the same check goes on by itself, nothing requested", async () => {
+    const { local, watches } = setting("blocked");
+    const service = pairing({ localNetwork: local });
+    const target = invited(LAN);
+    await service.begin(target); // The alert up: the connection denied before it is answered
+    expect(step(service)).toMatchObject({ step: "unreachable", localNetwork: "blocked" });
+
+    network.hosts.set(LAN, host); // Allow tapped: the Host there is reached
+    watches[0]!.allowed();
+    await settle();
+    expect(step(service).step).toBe("confirm");
+    expect(step(service)).toMatchObject({ target: { address: LAN } });
+    expect(watches).toHaveLength(1); // Its watch ended by itself (allowed); none other begun
+    expect(credentialed()).toEqual([]); // Nothing but the read-only check
+  });
+
+  it("another invitation, a cancel, or the service closing ends the watch; its allowed, coming late, does nothing", async () => {
+    const { local, watches } = setting("blocked");
+    const service = pairing({ localNetwork: local });
+    await service.begin(invited(LAN));
+    await service.begin(invited()); // Another invitation: checked, reached
+    expect(watches[0]!.stopped).toBe(true);
+    const shown = step(service);
+    watches[0]!.allowed();
+    await settle();
+    expect(step(service)).toBe(shown);
+
+    await service.begin(invited(LAN));
+    service.cancel();
+    expect(watches[1]!.stopped).toBe(true);
+    watches[1]!.allowed();
+    await settle();
+    expect(step(service).step).toBe("idle");
+
+    await service.begin(invited(LAN));
+    await service.close();
+    expect(watches[2]!.stopped).toBe(true);
+  });
+
+  it("the platform letting it through: not reached, nothing said of the setting, nothing watched", async () => {
+    const { local, watches } = setting("allowed");
+    const service = pairing({ localNetwork: local });
     await service.begin(invited(LAN));
     const shown = step(service);
     expect(shown).toMatchObject({ step: "unreachable", reason: "network" });
     expect("localNetwork" in shown).toBe(false);
+    expect(watches).toEqual([]);
   });
 
-  it("the platform failing to say: unknown, never denied", async () => {
-    const service = pairing({ localNetwork: async () => Promise.reject(new Error("no module")) });
+  it("the platform failing to say: unknown, never blocked", async () => {
+    const { local } = setting(() => Promise.reject(new Error("no module")));
+    const service = pairing({ localNetwork: local });
     await service.begin(invited(LAN));
     expect(step(service)).toMatchObject({ step: "unreachable", localNetwork: "unknown" });
   });
 
   it("no route on this network, an answer with an error, or no such setting (a browser): the setting never asked about", async () => {
-    const asked: string[] = [];
-    const service = pairing({ localNetwork: async (address) => (asked.push(address), "denied") });
+    const { local, asked, watches } = setting("blocked");
+    const service = pairing({ localNetwork: local });
     await service.begin(invited(REMOTE));
     expect(step(service)).toMatchObject({ step: "unreachable", reason: "network" });
     expect("localNetwork" in step(service)).toBe(false);
@@ -1892,20 +1949,23 @@ describe("a Host not reached on this device's local network: the platform's Loca
     await service.begin(invited());
     expect(step(service)).toMatchObject({ step: "unreachable", reason: "server" });
     expect(asked).toEqual([]);
+    expect(watches).toEqual([]);
 
     const none = pairing({ localNetwork: null });
     await none.begin(invited(LAN));
     expect("localNetwork" in step(none)).toBe(false);
   });
 
-  it("another check begun while the setting was being asked about: what it says of the first is never shown", async () => {
-    let answer: (said: "denied") => void = () => undefined;
-    const service = pairing({ localNetwork: () => new Promise((done) => (answer = done)) });
+  it("another check begun while the setting was being asked about: what it says of the first is never shown, nothing watched for it", async () => {
+    let answer: (said: LocalNetworkAccess) => void = () => undefined;
+    const { local, watches } = setting(() => new Promise((done) => (answer = done)));
+    const service = pairing({ localNetwork: local });
     const first = service.begin(invited(LAN));
     await settle();
     await service.begin(invited());
-    answer("denied");
+    answer("blocked");
     await first;
     expect(step(service).step).not.toBe("unreachable");
+    expect(watches).toEqual([]);
   });
 });

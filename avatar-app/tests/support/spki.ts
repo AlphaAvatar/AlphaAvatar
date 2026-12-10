@@ -1,6 +1,6 @@
 /**
- * The SPKI pin as the iOS transport computes it (modules/alphaavatar-transport/ios/
- * SubjectPublicKeyInfo.swift), step for step, so that its algorithm can be checked here against
+ * The SPKI pin as the native transport computes it (modules/alphaavatar-transport/apple/
+ * SubjectPublicKeyInfo.swift, shared by iOS and macOS), step for step, so that its algorithm can be checked here against
  * Node's X.509 parser and the Host's own pins. It checks the algorithm, not the Swift code: that
  * runs on a Mac only.
  */

@@ -23,7 +23,7 @@ on:
       - "avatar-agents/**"
       - "avatar-host/**"
       - "avatar-app/src/**"
-      - "avatar-app/modules/alphaavatar-transport/ios/**"
+      - "avatar-app/modules/alphaavatar-transport/apple/**"
       - "avatar-app/assets/**"
       - "avatar-app/app.config.ts"
       - "avatar-app/package.json"

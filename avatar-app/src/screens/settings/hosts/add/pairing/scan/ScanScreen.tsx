@@ -6,10 +6,12 @@
  * from here. A code that is no invitation, or one this App cannot read, is said so, and scanning
  * goes on. The camera runs only while the page is in use (`active`); its access is asked once,
  * refused it is changed in Settings, and the other ways in stay: the invitation opened or pasted,
- * the address and code entered. Once one invitation is handed on, or the page is left, nothing
- * read later is.
+ * the address and code entered. Scanning is one session at a time: a code is taken only from the
+ * session it was read in, while that lasts, so nothing read before the page was hidden, the App
+ * left, the camera's access lost or the page gone is, even once scanning starts again. Once one
+ * invitation is handed on, or the page is left by its own buttons, nothing read later is.
  */
-import { useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { Body, FactCard, Notice, PageHeading, Panel } from "../../../../../../components/content/blocks";
@@ -64,16 +66,33 @@ export function ScanScreen({
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   // Handed on, or the page left: nothing read since is. The same code read again and again (the
-  // camera reads it many times a second) is read once.
+  // camera reads it many times a second) is read once in a session.
   const done = useRef(false);
   const last = useRef<string | null>(null);
+  // The session scanning now (null: none), and the one the camera's view is given.
+  const scanning = access === "granted" && active;
+  const sessions = useRef(0);
+  const live = useRef<number | null>(null);
+  const [session, setSession] = useState(0);
+  useEffect(() => {
+    if (!scanning) return undefined;
+    sessions.current += 1;
+    const own = sessions.current;
+    live.current = own;
+    last.current = null;
+    setSession(own);
+    // Not scanning any more (hidden, left, access lost, gone): what this session reads is not.
+    return () => {
+      if (live.current === own) live.current = null;
+    };
+  }, [scanning]);
   const leave = (go: () => void) => () => {
     done.current = true;
     go();
   };
 
-  const read = (text: string) => {
-    if (done.current || text === last.current) return;
+  const read = (own: number, text: string) => {
+    if (done.current || live.current !== own || text === last.current) return;
     last.current = text;
     try {
       parseInvitation(text);
@@ -131,7 +150,7 @@ export function ScanScreen({
           {problem === null ? null : <Notice>{problem}</Notice>}
           <Panel>
             <View testID="scan-area" style={{ height: 320, borderRadius: radius.md, borderWidth: 1, borderColor: colors.accent, overflow: "hidden", justifyContent: "flex-end" }}>
-              {Preview === null ? null : <Preview active={active} onCode={read} />}
+              {Preview === null ? null : <Preview active={scanning} onCode={(text) => read(session, text)} />}
               <View style={{ padding: space.md, backgroundColor: "#000000a0" }}>
                 <Body>Place the QR code inside this area</Body>
                 <Body>Only scan a code from a computer you trust.</Body>

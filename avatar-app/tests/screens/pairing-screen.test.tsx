@@ -490,12 +490,13 @@ describe("a Host not reached on this device's local network (Figma C18)", () => 
     };
   }
 
-  it("the platform saying it is not allowed: C18, Settings, and trying again; coming back from Settings checks again, by itself, once", async () => {
+  it("the platform saying it may not reach it now: C18, never claiming the person decided; Allow in its alert goes on by itself; Settings, and trying again; coming back from Settings checks again, by itself, once", async () => {
     const given = actions();
     const system = settings();
-    await show({ step: "unreachable", reason: "network", target: TARGET, localNetwork: "denied" }, given, { client: MOBILE, settings: system });
+    await show({ step: "unreachable", reason: "network", target: TARGET, localNetwork: "blocked" }, given, { client: MOBILE, settings: system });
     expect(screen.getByText("Allow local network access")).toBeTruthy();
-    expect(screen.getByText("Not allowed")).toBeTruthy();
+    expect(screen.getByText("Not allowed now")).toBeTruthy();
+    expect(screen.getByText(/If iPhone is asking, choose Allow: checking goes on by itself/)).toBeTruthy();
     expect(screen.getByText(/Settings → AlphaAvatar → Local Network/)).toBeTruthy();
     await press("Open Settings");
     expect(system.open).toHaveBeenCalledTimes(1);
@@ -511,7 +512,7 @@ describe("a Host not reached on this device's local network (Figma C18)", () => 
     await show({ step: "unreachable", reason: "timeout", target: TARGET, localNetwork: "unknown" }, actions(), { client: MOBILE, settings: system });
     expect(screen.getByText(/^Cannot reach/)).toBeTruthy();
     expect(screen.getByText(/iOS could not say which/)).toBeTruthy();
-    expect(screen.queryByText("Not allowed")).toBeNull();
+    expect(screen.queryByText(/^Not allowed/)).toBeNull();
     expect(screen.getByLabelText("Open Settings")).toBeTruthy();
   });
 

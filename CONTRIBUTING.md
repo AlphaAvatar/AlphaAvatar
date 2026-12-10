@@ -226,23 +226,42 @@ Both outputs are committed; the Quality workflow runs each with `--check` and fa
 is stale. A change of behavior the contract's structure does not show increments
 `SEMANTIC_REVISION` in `api/contract.py`.
 
-iOS builds need a Mac with the Xcode version the App's Expo SDK supports, CocoaPods, Node and
-pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed),
+iOS builds need a Mac with the Xcode version the App's Expo SDK supports (SDK 58: Xcode 26.4 or
+later), CocoaPods, Node and pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed),
 with the App's own module (`modules/alphaavatar-transport`, its Host transport), and runs a
 development build; Expo Go cannot load it. Sign with a Personal Team or a paid Apple Developer
 account. On a device, turn on Developer Mode; the development build loads its code from the
 Mac's Metro, so keep the iPhone on the Mac's network, and let it reach the Host there or by a
 secure remote address (`alphaavatar host pair --url`). Scanning a code needs the camera of a
 real device: a simulator has none, and the App offers the invitation link and the address and
-code there instead.
+code there instead. A simulator has no Local Network privacy either (TN3179): the first-use
+alert, Allow and Don't Allow are tried on an iPhone.
 
-The iOS App workflow (`.github/workflows/ios-app.yml`) generates the native project
-(`expo prebuild`), checks what it declares (the camera's and Local Network's usage
-descriptions, no microphone, the `alphaavatar` link scheme), compiles it for the iOS
-Simulator unsigned, and opens an invitation link in a booted simulator with the App running and
-from a cold start, keeping screenshots and the App's log. It signs nothing and uploads nothing:
-TestFlight needs the Apple team, a registered bundle ID, its signing and an App Store Connect
-record, and acceptance needs a real iPhone.
+The native module's Swift (`modules/alphaavatar-transport`) is in two places, by who uses it.
+`apple/` is what the iOS App and the macOS desktop application share: the pinning transport,
+SPKI pins, identity signatures and the network path. `ios/` is the iOS module's alone: its Expo
+registration (with the records the shared transport takes) and the Local Network check. On iOS,
+the podspec at the module's root (`AlphaAvatarTransport.podspec`, which `expo-module.config.json`
+names by `podspecPath`) compiles both. On macOS, `packaging/macos/AlphaAvatar` (SwiftPM) compiles
+`apple/` through `Sources/AlphaAvatar/Shared`, a link to that directory: one copy, nothing copied.
+A file goes in `apple/` only when both use it, and then both compile it. The macOS workflow runs
+when `apple/` changes; the iOS workflow runs on any change of the App.
+
+The iOS App workflow (`.github/workflows/ios-app.yml`) runs on `macos-26` with Xcode 26.6
+selected by its path and its version checked, never the image's default. It generates the native
+project (`expo prebuild`), checks what it declares (the camera's and Local Network's usage
+descriptions, no microphone, the `alphaavatar` link scheme), and compiles it for the iOS
+Simulator unsigned; the prebuild, CocoaPods and `xcodebuild` logs are kept whole with the build's
+result bundle (`build.xcresult`), uploaded as the `ios-ci` artifact whether the build passes or
+fails, and a failure lists its errors. It then starts a Host from this source on the runner's
+loopback, installs the App in a simulator of the SDK's own runtime, and opens invitation links
+the Host made, with the App running and from a cold start. What the App shows is read off the
+screen (macOS's text recognition) and checked: routes that answer nowhere say the Host cannot be
+reached; a link whose second route is the Host's reaches the review before any request (so no
+route was dropped), and the Host holds no request afterwards. Screenshots, their text and the
+App's log are kept as evidence only. It signs nothing and uploads nothing: TestFlight needs the
+Apple team, a registered bundle ID, its signing and an App Store Connect record, and acceptance
+needs a real iPhone (its camera and its Local Network privacy).
 
 ## Code conventions
 

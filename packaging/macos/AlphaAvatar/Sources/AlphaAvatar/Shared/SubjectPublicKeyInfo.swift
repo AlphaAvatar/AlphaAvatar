@@ -1,1 +1,0 @@
-../../../../../../avatar-app/modules/alphaavatar-transport/ios/SubjectPublicKeyInfo.swift

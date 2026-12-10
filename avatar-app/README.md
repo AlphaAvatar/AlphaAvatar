@@ -23,7 +23,9 @@ avatar-app/
 │   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
 │   └── icons/           # The design's App icons, drawn from their vectors (source/)
 ├── modules/
-│   └── alphaavatar-transport/  # iOS: the Host transport over URLSession (Swift; macOS shares it)
+│   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession); see CONTRIBUTING
+│       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures
+│       └── ios/         # iOS only: its Expo registration, the Local Network check
 ├── scripts/
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
@@ -516,13 +518,17 @@ The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitat
 phone's camera opens in the App (or which is pasted; an address and code can also be entered by
 hand). On iPhone the App scans the code itself (`screens/settings/hosts/add/pairing/scan`, route
 `/scan`, Figma C16–C17, O20): Scan code from the pairing page. The camera runs only while that page
-is shown and the App is in use, reading QR codes; its access is asked once, refused it is turned on
-in Settings (coming back, scanning goes on by itself), and with no camera (a simulator) the page
-offers the link and the address and code. A code read that is no invitation, or one of a version
-this App cannot read, is said so and scanning goes on; an invitation read is opened as the system
-opens a link (`/pair?…`), so its check, review, request, saving, dedup and queue are that flow's
-(its expiry included): nothing is sent by scanning, and once one is handed on, or the page is left,
-nothing read later is. A link the system opens starts the App on it or, the App running, opens over
+is shown and the App is active (`active`; not `inactive`, as under Control Center or a call
+coming in), reading QR codes; its access is asked once, refused it is turned on in Settings
+(coming back, scanning goes on by itself), and with no camera (a simulator) the page offers the
+link and the address and code. Scanning is one session at a time: a code is taken only from the
+session it was read in while that lasts, so nothing read before the page was hidden, the App left,
+the camera's access lost or the page gone is taken, even once scanning starts again; and an
+invitation is handed on only while the page is shown and the App active. A code read that is no
+invitation, or one of a version this App cannot read, is said so and scanning goes on; an
+invitation read is opened as the system opens a link (`/pair?…`), so its check, review, request,
+saving, dedup and queue are that flow's (its expiry included): nothing is sent by scanning, and
+once one is handed on, or the page is left, nothing read later is. A link the system opens starts the App on it or, the App running, opens over
 the page shown; each of an invitation's routes (`r`, given more than once) is kept as it rebuilds
 the link. An invitation holds the Host's identity key, the pairing code and when it ends, the routes
 to reach the Host (the one asked for first, then the others it knows), and the key of the
@@ -538,10 +544,16 @@ answering with an error; the Host's version not this App's (nothing but `/hello`
 no credential); its identity not shown (a document not signed by the invitation's identity key,
 expired, or older than one seen); its transport not trusted; or another Host than the
 invitation's. On iPhone, a route on this network not reached is said with what iOS tells of its
-Local Network setting (`platform/network/local-network`, a TCP connection there that sends nothing):
-not allowed (C18) only when iOS says so; when it cannot say, the setting is one possible cause among
-others; when it let the connection through, nothing of it. Settings is offered for it, and coming
-back from there the check is made again (nothing was sent before). For an address entered by hand,
+Local Network setting (`platform/network/local-network`, a TCP connection there that sends nothing;
+Apple's TN3179). iOS has no API that reads the setting, and the first time, while its alert is up,
+it may refuse the connection before the person answers: so the App never says the person refused.
+Not allowed now (C18) when iOS refuses it for that setting (its alert may be up: choose Allow; or
+it was turned off: Settings); when iOS cannot say, the setting is one possible cause among others;
+when it let the connection through, nothing of it. Either way a connection there is left waiting
+(no deadline, nothing polled, nothing sent): once iOS lets it through (Allow in the alert, or the
+switch turned on in Settings) the same check is made again by itself, once, while that page is
+still the one shown; another invitation, a cancel or the page's service closing ends it first.
+Settings is offered too, and coming back from there the check is made again. For an address entered by hand,
 the user compares the identity fingerprint the App found with the computer's screen. Then the App
 makes a request ID and a credential and keeps them (with the code, name and scopes) before anything
 carries them, has the identity sign a fresh challenge, and asks for `manage` under its own request

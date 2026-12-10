@@ -22,3 +22,9 @@ export function appActivity(): AppActivity {
     },
   };
 }
+
+/** Whether the App is in front and active, as the camera needs it: the Web, as `appActivity`
+ * (it has no in-App scanning). */
+export function appFocus(): AppActivity {
+  return appActivity();
+}

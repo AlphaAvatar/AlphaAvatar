@@ -1,7 +1,10 @@
 /**
- * The native side of the App's Host transport on iOS (ios/): URLSession, redirects never
- * followed, certificates trusted by the system or by the SPKI pin the user confirmed. The App
- * reaches it through `nativeTransport` (src/platform/http/native-transport.ts), never directly.
+ * The native side of the App's Host transport on iOS: URLSession, redirects never followed,
+ * certificates trusted by the system or by the SPKI pin the user confirmed. Its Swift is in
+ * apple/ (shared with the macOS desktop application: the transport, SPKI pins, identity
+ * signatures, the network path) and ios/ (this module's alone: its Expo registration, the Local
+ * Network check). The App reaches it through `nativeTransport`
+ * (src/platform/http/native-transport.ts), never directly.
  *
  * Ownership: each JS transport instance is an owner, with an ID of its own, within the JS
  * runtime that opened it (a code made once per runtime; a reload makes another). An owner's
@@ -12,7 +15,8 @@
  * It also watches the device's network path (`NWPathMonitor`) for as long as it lives: its kind,
  * and each change of it, which route probing follows
  * (src/platform/network/device-network.native.ts); and tells whether the Local Network privacy
- * setting lets the App reach an address there (src/platform/network/local-network.native.ts).
+ * setting lets the App reach an address there now, or waits until it does
+ * (src/platform/network/local-network.native.ts).
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 
@@ -65,12 +69,18 @@ export interface NativeTransportModule {
   /** The network path's kind as last reported: `wifi`, `wired`, `cellular`, `none` (not
    * satisfied), or `unknown` (another kind, or none reported yet). */
   networkKind(): string;
-  /** Whether iOS's Local Network privacy setting lets this App reach `host`:`port`, as a TCP
-   * connection there finds it within `timeoutMs`: `denied` only when the system says so (the
-   * connection's path unsatisfied for `localNetworkDenied`); `allowed` once it got through (ready,
-   * or refused by the host itself); `unknown` otherwise. Sends nothing over it. Absent where the
-   * platform has no such setting (the desktop application's bridge). */
+  /** Whether iOS's Local Network privacy setting lets this App reach `host`:`port` now, as a TCP
+   * connection there finds it within `timeoutMs` (TN3179: no API reads the setting, and while its
+   * alert is up the system may deny before the person answers): `blocked` when its path waits
+   * unsatisfied for `localNetworkDenied`; `allowed` once it got through (ready, or refused by the
+   * host itself); `unknown` otherwise. Sends nothing over it. Absent where the platform has no
+   * such setting (the desktop application's bridge). */
   localNetwork?(host: string, port: number, timeoutMs: number): Promise<string>;
+  /** Watch `id`: a connection to `host`:`port` let wait, no deadline (the system retries it once
+   * access is granted, in its alert or in Settings): `allowed` once it gets through; `ended` when
+   * it fails or `endLocalNetwork` ends it. Sends nothing over it. */
+  watchLocalNetwork?(id: string, host: string, port: number): Promise<string>;
+  endLocalNetwork?(id: string): void;
   /** `onNetworkChange`: each change of the path (its kind or its interfaces) after the first
    * report, which is what it was when the module began. */
   addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };

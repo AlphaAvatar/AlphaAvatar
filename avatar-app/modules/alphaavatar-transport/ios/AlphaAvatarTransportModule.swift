@@ -17,8 +17,8 @@ import Foundation
 /// For as long as it lives it watches the device's network path (`NetworkPath`): `networkKind`
 /// reads it, and `onNetworkChange` reports each change, sent from the path monitor's queue (so
 /// the module is Sendable: `served` is under its lock, the rest never changes). `localNetwork`
-/// tells whether the Local Network privacy setting lets the App reach an address
-/// (`LocalNetwork`).
+/// tells whether the Local Network privacy setting lets the App reach an address now, and
+/// `watchLocalNetwork` answers once it does (`LocalNetwork`; `endLocalNetwork` ends a watch).
 public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   private let lock = NSLock()
   private var served: Set<String> = []
@@ -68,8 +68,17 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
       await LocalNetwork.check(host: host, port: port, timeoutMs: timeoutMs)
     }
 
+    AsyncFunction("watchLocalNetwork") { (id: String, host: String, port: Int) async -> String in
+      await LocalNetwork.watch(id: id, host: host, port: port)
+    }
+
+    Function("endLocalNetwork") { (id: String) in
+      LocalNetwork.end(id: id)
+    }
+
     OnDestroy {
       self.network.stop()
+      LocalNetwork.endAll()
       let runtimes = self.lock.withLock { self.served }
       PinningTransport.shared.reclaim(runtimes: runtimes)
     }

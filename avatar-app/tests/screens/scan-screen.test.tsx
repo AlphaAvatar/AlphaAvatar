@@ -13,12 +13,14 @@ const INVITATION =
   `alphaavatar://pair?v=2&ik=${KEY}&code=ABCD-EFGH&g=0123456789abcdef` +
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent("https://192.168.1.20:8091")}&r=${encodeURIComponent("https://studio.local:8091")}`;
 
-/** The camera's view: its last props, and a code read through it (as the camera would). */
+/** The camera's view: its last props, every callback it was ever given (kept, never dropped: a
+ * real camera may still call one it had), and a code read through the last. */
 function camera() {
-  const seen: { active: boolean | null; onCode: ((text: string) => void) | null; shown: number } = { active: null, onCode: null, shown: 0 };
+  const seen: { active: boolean | null; onCode: ((text: string) => void) | null; given: ((text: string) => void)[]; shown: number } = { active: null, onCode: null, given: [], shown: 0 };
   const Preview = ({ active, onCode }: ScanPreviewProps) => {
     seen.active = active;
-    seen.onCode = active ? onCode : null;
+    seen.onCode = onCode;
+    seen.given.push(onCode);
     seen.shown += 1;
     return null;
   };
@@ -64,10 +66,39 @@ describe("scanning the computer's code", () => {
     expect(given.onInvitation).toHaveBeenCalledWith(INVITATION);
   });
 
-  it("not in use (another page shown, the App in the background): the camera off, nothing read", async () => {
+  it("not in use (another page shown, the App not active): the camera off, and what it reads anyway is not taken", async () => {
     const { given, view } = await show("granted", handlers(), camera(), false);
     expect(view.seen.active).toBe(false);
     await view.read(INVITATION);
+    expect(given.onInvitation).not.toHaveBeenCalled();
+  });
+
+  it("review of 151bfd27: a callback taken while scanning, the page then not in use: never taken; scanning again, still not (it was the last session's); the new session's is", async () => {
+    const given = handlers();
+    const view = camera();
+    const { page } = await show("granted", given, view);
+    const old = view.seen.onCode!;
+    await page.rerender(<ScanScreen access="granted" Preview={view.Preview} active={false} {...given} />);
+    await act(() => old(INVITATION));
+    expect(given.onInvitation).not.toHaveBeenCalled();
+
+    await page.rerender(<ScanScreen access="granted" Preview={view.Preview} active {...given} />);
+    expect(view.seen.active).toBe(true);
+    await act(() => old(INVITATION)); // The last session's, late
+    expect(given.onInvitation).not.toHaveBeenCalled();
+    await view.read(INVITATION); // This session's
+    expect(given.onInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 151bfd27: access lost, or the page gone: a callback taken before is never taken", async () => {
+    const given = handlers();
+    const view = camera();
+    const { page } = await show("granted", given, view);
+    const old = view.seen.onCode!;
+    await page.rerender(<ScanScreen access="denied" Preview={view.Preview} active {...given} />);
+    await act(() => old(INVITATION));
+    await page.unmount();
+    await act(() => old(INVITATION));
     expect(given.onInvitation).not.toHaveBeenCalled();
   });
 

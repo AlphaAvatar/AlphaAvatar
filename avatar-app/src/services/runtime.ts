@@ -2,7 +2,7 @@ import type { PlatformCrypto } from "../platform/crypto";
 import type { LocalHostLink } from "../platform/desktop";
 import { systemClock, type AppActivity, type ClientKind, type Clock } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
-import type { DeviceNetwork, LocalNetworkAccess } from "../platform/network";
+import type { DeviceNetwork, LocalNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { HeldChanges } from "./access/held-changes";
 import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
@@ -36,9 +36,8 @@ export interface AppPlatform {
   readonly localHost?: LocalHostLink | null;
   /** What this App runs as (a browser when not said). */
   readonly client?: ClientKind;
-  /** Whether the platform's Local Network setting lets this App reach an address (iOS); none
-   * elsewhere. */
-  readonly localNetwork?: ((address: string) => Promise<LocalNetworkAccess>) | null;
+  /** The platform's Local Network setting (iOS); none elsewhere. */
+  readonly localNetwork?: LocalNetwork | null;
 }
 
 /**

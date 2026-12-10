@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75–§87 是它的十三轮 review 修复；§88 是阶段 2 第二段（移动端扫码、邀请入口、本地网络权限与 iOS 构建准备）。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75–§87 是它的十三轮 review 修复；§88 是阶段 2 第二段（移动端扫码、邀请入口、本地网络权限与 iOS 构建准备）。§89 是它的第一轮 review 修复，连同传输层 Swift 源码的目录整理。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -3552,3 +3552,145 @@ Host、原生的 macOS 端、协议都没有改动，所以没有重跑 pytest�
 **清理：** `__pycache__`、`dist`、测试用的临时 Host 目录都已清理；本机没有生成 `ios/`。
 
 停在 review，不暂存、不提交、不推送、不部署。本段提交推送后，要核对它自己的五项 CI，其中新增的 iOS App 是第一次运行。
+
+## 89. 阶段 2 第二段第一轮 review 修复与传输源码目录整理（2026-12-10）
+
+### 89.0 起点
+
+- review 针对 151bfd27。开始时 HEAD 就是它，工作树干净。
+- 它自己的五项 CI：macOS、Docs、Linux、Quality 通过；iOS App 失败（run 48565908147）。失败发生在 Xcode 16.4 的 "[CP-User] Build ExpoModulesJSI xcframework" 阶段，具体错误被 `tail -n 60` 截掉了。
+- Expo SDK 58 要求 Xcode 26.4 或更新（Expo 的版本表）。`macos-26` 镜像装有 Xcode 26.6、26.5、26.4.1，默认是 26.6。
+- 本地网络部分以 Apple TN3179 为依据：
+  - 没有读取这项设置的 API；
+  - 提示还在显示时，系统可能在用户作答之前就拒绝操作；
+  - 拒绝表现为连接等待，路径不满足的原因是 `localNetworkDenied`；
+  - 应使用会等待连通的 API，用户允许后由系统重试；
+  - 模拟器不支持本地网络隐私。
+- 用户随后补充了一项目录整理，与本轮一起完成（§89.5）。
+
+### 89.1 iOS 构建环境与诊断（`.github/workflows/ios-app.yml`）
+
+- 运行在 `macos-26` 上。按路径选定 `/Applications/Xcode_26.6.app`（`xcode-select` 与 `DEVELOPER_DIR`），核对 `xcodebuild -version` 正好是 26.6 且不低于 26.4。同时记录系统、模拟器 SDK 和运行时，作为证据。
+- prebuild、`pod install`、`xcodebuild` 的输出都经 `tee` 完整写入日志，并开启 `pipefail`：失败不会被管道吞掉。
+- `xcodebuild` 带 `-resultBundlePath` 生成 `build.xcresult`。失败时另有一步列出日志中的错误行，并导出 `xcresulttool get build-results`。
+- 日志、结果包、Info.plist、截图、识别出的文字和 App 日志，都在 `if: always()` 下作为 `ios-ci` 产物上传。
+- 没有跳过或吞掉任何失败。
+- 151bfd27 的失败如果在 Xcode 26.6 下仍然存在，要等这次运行的完整日志再修，本地无法复现。
+
+### 89.2 扫码结果绑定当前扫描会话
+
+- **`ScanScreen`：**
+  - 相机实际运行（已授权且 `active`）的每一段算一个会话，各有编号。
+  - 交给相机的回调带着创建它时的会话编号；只有该会话仍在进行时，读到的结果才会被接受。
+  - 页面不再使用、权限变化、页面卸载，都会结束会话。重新开始扫描是新会话，上一轮迟到的结果不会进入。
+  - 去重只在一个会话内生效；"交出一次"跨会话保留。
+- **`scan.tsx`：**
+  - 用 `appFocus()` 判断相机是否可用：只在 AppState 恰好是 `active` 时为真。`inactive`（控制中心、来电、多任务切换）、`background` 和未知状态都不算。
+  - `appActivity` 仍是"除了后台都算在用"，供轮询等用途，没有改。
+  - 交出邀请前，再用同步更新的引用核对页面仍在显示、App 仍处于 active。这覆盖了 React 重新渲染之前就已到达的回调。
+- **回归测试：**
+  - 相机替身保留它拿到过的每一个回调，从不自行丢弃。
+  - 测试先取得已注册的回调，再切到后台，或真正离开路由（Back、在上面打开别的页面、页面被替换），然后投递旧回调。
+  - 断言：没有导航，没有询问 Host，配对服务仍是 idle，没有请求。
+  - 回到前台后的新会话，仍然拒绝旧回调，接受新回调。
+  - 另有一项在 App 变为 inactive 的同一时刻投递回调，只有路由层的核对能挡住它。
+- **变异检查：**
+  - 151bfd27 的代码上，新增的 6 项全部失败。
+  - 只去掉 `ScanScreen` 的会话核对：3 项失败（路由离开的 3 项由路由层挡住）。
+  - 只去掉路由层的核对：同一时刻那项失败。
+
+### 89.3 首次使用本地网络权限的恢复（TN3179）
+
+- **取值：**
+  - 原来的 `denied` 改为 `blocked`，意思是"iOS 现在不放行"：提示可能还在显示，也可能之前被拒绝，iOS 无法区分，App 也就不说用户拒绝了。
+  - `unknown` 照旧。
+  - "尚未决定"和"已拒绝"无法从系统读出，页面同时给出两种情况各自的做法。
+- **原生（`ios/LocalNetwork.swift`）：**
+  - `check`：带时限。`localNetworkDenied` 时为 `blocked`；连通（就绪，或被对方主机拒绝连接）时为 `allowed`；其他情况为 `unknown`。
+  - 新增 `watch`：没有时限，让 TCP 连接保持等待，系统放行后它会自动重试。连通即答 `allowed`；失败或被 `endLocalNetwork` 结束时答 `ended`。
+  - 进行中的等待按调用方给的 ID 登记；模块销毁时全部结束。
+  - 不发送任何内容。
+- **JS 平台层（`platform/network/local-network`）：**
+  - `LocalNetwork { check, watch }`。
+  - `watch` 返回停止函数：停止只结束原生等待一次，停止之后迟到的 `allowed` 不会再回调。
+- **配对服务：**
+  - 显示 `blocked` 或 `unknown` 的不可达页时，开始等待那条本网络路线。
+  - 被放行后，只要显示的仍是同一个不可达页，就自动重新核对一次。核对本身只读，不发送配对请求。
+  - 新的核对、换了邀请、取消、服务关闭，都经 `#end()` 先停止等待：陈旧的恢复不会覆盖新流程。
+  - 不用固定延迟，也不轮询；用户允许后不必再去设置。
+- **C18 页面：**
+  - 标题照旧，事实卡改为 "Not allowed now"。
+  - 说明两条路："If iPhone is asking, choose Allow: checking goes on by itself"；之前关闭过的，去 Settings → AlphaAvatar → Local Network 打开后回来。
+  - "打开设置"和从设置返回后自动核对都保留。
+  - 页面结构和按钮没有改动，交给设计方的缺口照旧（§88.6）。
+- **回归测试：**
+  - 受控端口模拟"首次提示还没作答、网络操作先失败、随后用户允许"：页面先显示 `blocked`，允许后自动进入确认页，没有带凭据的请求。
+  - 换邀请、取消、关闭之后，迟到的 `allowed` 都不起作用。
+  - 原生读取层（替身原生模块）：主机、端口和默认端口；不认识的回答记为 `unknown`；停止后迟到的回答不起作用；等待结束时不会说 `allowed`。
+  - 变异检查：去掉等待，4 项失败；去掉"仍是同一页"的条件，1 项失败。
+- **受控测试不能代替真机：** 模拟器不支持本地网络隐私，提示、允许、不允许都要在 iPhone 上验证，本轮没有执行。
+
+### 89.4 iOS 冒烟测试改为核对实际行为
+
+- 在运行器上从本源码启动一个真实 Host：`--bind 127.0.0.1 --port 8092 --local-port 8091`，使用临时的应用主目录。
+- 用 `HostClient` 经本地套接字 `POST /api/pairing/codes` 生成邀请，再按两种情况重建 `r` 路线：
+  - 两条都是 TEST-NET 地址，都无应答：页面应显示 "Cannot reach"，并且不能出现"不是邀请"。
+  - 第一条是 TEST-NET 地址，第二条是 Host 的 `http://127.0.0.1:8092`（模拟器与运行器共用回环地址）：页面应显示 "Connect to 127.0.0.1:8092"，即发送任何请求之前的确认页。
+- 第二种情况分别在 App 运行时和冷启动时打开。只有第二条路线被保留，页面才可能出现这个标题，所以丢失路线或忽略链接都会失败。
+- 屏幕内容用 macOS 的 Vision 文字识别读取：小工具用 `xcrun swiftc` 编译，等待某段文字出现，有上限，不用固定的等待时间。截图和识别出的文字只作为证据保留。
+- 最后从 Host 读取 `GET /api/pairing`，`requests` 必须为空：没有发送过未经确认的配对请求。
+- **本地核对：**
+  - YAML 能解析，每一步的 shell 都通过 `bash -n`，内嵌的 Python 能编译。
+  - 在这台机器上从源码启动 Host，跑了生成邀请、重建两种路线、确认没有请求这几步，都通过。
+  - App 一侧（ATS 下经 `http://127.0.0.1` 访问、OCR 能否读出标题）只能看 CI。
+
+### 89.5 传输源码的目录整理
+
+- **按实际依赖划分：**
+  - `PinningTransport`、`IdentitySignature`、`NetworkPath` 由 macOS 的 `Native.swift`、`AppDelegate.swift` 直接使用；`SubjectPublicKeyInfo` 经 `PinningTransport` 使用。这四个是两端共用的。
+  - `AlphaAvatarTransportModule.swift`（Expo 注册，以及共用传输层所需的记录类型）和 `LocalNetwork.swift` 只属于 iOS。
+- **旧路径 → 新路径（文件内容只改了注释）：**
+  - `avatar-app/modules/alphaavatar-transport/ios/{IdentitySignature,NetworkPath,PinningTransport,SubjectPublicKeyInfo}.swift` → `avatar-app/modules/alphaavatar-transport/apple/` 下的同名文件；
+  - `avatar-app/modules/alphaavatar-transport/ios/AlphaAvatarTransport.podspec` → `avatar-app/modules/alphaavatar-transport/AlphaAvatarTransport.podspec`；
+  - `packaging/macos/AlphaAvatar/Sources/AlphaAvatar/Shared/` 原来是四个分别指向 `ios/` 的文件链接，现在整个 `Shared` 是一个指向 `apple/` 的目录链接。
+- **构建关系：**
+  - CocoaPods 不收 podspec 所在目录之外的文件，所以 podspec 移到模块根目录，`source_files` 同时包含 `apple/` 和 `ios/`。Expo 默认只在下一级目录里找 podspec，所以在 `expo-module.config.json` 中用 `apple.podspecPath` 指定它。
+  - 本地用 `expo-modules-autolinking resolve --platform apple` 核对：pod 名称、所在目录、Swift 模块名和模块类都正确。
+  - SwiftPM 侧：`Package.swift` 照旧，非 macOS 时排除 `Shared`。
+  - 用 Linux 上的 Swift 6.2.1 核对了 SwiftPM 会编译符号链接目录中的源码，`exclude` 对目录链接同样生效；这个包在 Linux 上的替身构建通过。
+  - macOS 工作流的触发路径从 `…/ios/**` 改为 `…/apple/**`；iOS 工作流本来就覆盖 `avatar-app/**`。
+- 没有复制代码，没有兼容层，运行行为、安全边界和协议都没有改。
+- **文档：**
+  - App README（中英）的目录树写明 `apple/` 和 `ios/` 的归属；
+  - CONTRIBUTING（中英）的 App 开发一节写明两端如何编译和放置规则；
+  - AGENTS（中英）只改了三处简介和引用。
+
+### 89.6 验证
+
+| 层次 | 内容 | 结果 |
+| --- | --- | --- |
+| App 全量 | `typecheck`、`lint`、`build:web`（`dist` 已删除） | 通过 |
+| App 测试 | 47 个文件（新增 `app-focus`、`local-network`） | 942 项全部通过；扫码、配对服务、C18 的新增项见 §89.2、§89.3 |
+| 真实 Host 集成 | 8 个文件 | 76 项通过 |
+| Swift（Linux，替身） | iOS 模块从 `apple/` 和 `ios/` 一起做类型检查（Swift 5、6）；macOS 包在 Linux 上的替身构建 | 通过；只是对照替身的检查，不算 iOS 或 macOS 编译 |
+| 文档 | `check_docs.py`；文档站从工作树克隆构建 | 101 个文档 0 个问题；74 项通过，克隆已删除 |
+| 其他 | `ruff check`、`ruff format --check`、`git diff --check` | 通过 |
+| iOS | 真实原生编译、模拟器冒烟 | **未执行**：需要推送后在 `macos-26` 上运行，用户选择本轮不推送 |
+| macOS | 编译、`swift test`、安装与启动检查 | **未执行**：同上，看推送后 macOS 工作流 |
+| 真机、签名、TestFlight | 相机扫码、本地网络提示与允许、签名归档上传 | 未执行 |
+
+### 89.7 范围与剩余
+
+- 停留在阶段 2 第二段，没有进入后续阶段。§83–§87 的回归测试都保留并通过。
+- 没有引入新的状态机：扫描会话只是一个编号，本地网络等待挂在已有的 `#end()` 上。
+- 按钮和布局仍由设计方负责；C18 只改了文案，没有推广未经审查的 Settings 样式。
+- macOS 测试挂起的根因仍未知，本轮没有涉及。
+- 推送后要核对该 SHA 自己的 iOS App 和 macOS CI，按完整日志修复。还没有运行过的有：
+  - 新的 podspec 位置下的 `pod install`；
+  - Xcode 26.6 的编译；
+  - ATS 下经回环地址的检查；
+  - OCR 的读取效果。
+
+### 89.8 收尾
+
+清理了 `dist`、`__pycache__`、本机临时的 Host 目录、Swift 构建目录和文档站克隆。本机没有生成 `ios/`。停在 review：不暂存、不提交、不推送、不部署。

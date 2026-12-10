@@ -4,9 +4,9 @@
 // request shown, the decision held across windows and restarts, the management service's
 // ownership, both bridges' operations, the App window's records), Foundation only, built and
 // tested on any platform. AlphaAvatar is the application around it (AppKit, WebKit,
-// LocalAuthentication, Security, Network, CryptoKit); its native transport is the iOS App's own
-// Swift code (Shared/, linked from avatar-app/modules/alphaavatar-transport/ios). Elsewhere it
-// builds as a stub, without Shared/.
+// LocalAuthentication, Security, Network, CryptoKit); its native transport is the Swift it shares
+// with the iOS App (Sources/AlphaAvatar/Shared, a link to avatar-app/modules/alphaavatar-transport/
+// apple: one copy for both). Elsewhere it builds as a stub, without Shared/.
 import PackageDescription
 
 #if os(macOS)

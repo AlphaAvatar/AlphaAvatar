@@ -1,13 +1,22 @@
 name: iOS App
 
-# The App for iPhone, built from its source as an iOS application: Expo's prebuild (its native
-# project from app.config.ts: the camera's and Local Network's usage descriptions, no
-# microphone, the `alphaavatar` link scheme, the transport module), compiled with Xcode for the
-# iOS Simulator without signing, installed into a booted simulator and given an invitation link
-# both ways the system gives one: the App running, and the App started by it. Screenshots and
-# the App's log of each are kept. A compile and a simulator run only: a simulator has no camera
-# and no Host on its network; signing, archiving and TestFlight need the Apple team's identity
-# and a real iPhone, none of which this runs.
+# The App for iPhone, built from its source as an iOS application and checked in a simulator.
+#
+# - Toolchain: the App's Expo SDK (58) needs Xcode 26.4 or later (docs.expo.dev/versions); the
+#   macos-26 image's Xcode 26.6 is selected by path and checked, never the image's default.
+# - Build: Expo's prebuild (its native project from app.config.ts: the camera's and Local
+#   Network's usage descriptions, no microphone, the `alphaavatar` link scheme, the transport
+#   module), then an unsigned Release build for the iOS Simulator. Every log is kept whole, with
+#   the build's result bundle, and uploaded whether the build passes or fails.
+# - Smoke: a real Host from this source runs on the runner (its network entry on loopback, which
+#   the simulator shares); the App, installed in a simulator of the SDK's own runtime, is given
+#   invitation links the system opens, with the App running and from a cold start, and what it
+#   shows is read off the screen (macOS's own text recognition) and checked: an invitation whose
+#   routes answer nowhere says it cannot reach the Host; one whose second route is the Host's is
+#   checked over that route, up to the review asking before any request; the Host then holds no
+#   request. Losing a route, or the link, fails it. Screenshots are kept as evidence.
+# - Not run: a simulator has no camera and no Local Network privacy (TN3179); signing, archiving
+#   and TestFlight need the Apple team's identity; acceptance needs a real iPhone.
 on:
   push:
     branches: ["main", "dev/**"]
@@ -15,6 +24,10 @@ on:
       - ".github/workflows/ios-app.yml"
       - "VERSION"
       - "avatar-app/**"
+      - "avatar-host/**"
+      - "avatar-agents/**"
+      - "avatar-core/**"
+      - "uv.lock"
   workflow_dispatch:
 
 permissions:
@@ -26,20 +39,33 @@ concurrency:
 
 jobs:
   simulator:
-    runs-on: macos-15
-    timeout-minutes: 75
+    runs-on: macos-26
+    timeout-minutes: 90
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       BUNDLE_ID: io.alphaavatar.app.dev
+      XCODE_APP: /Applications/Xcode_26.6.app
+      XCODE_VERSION: "26.6"
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      PYTHONDONTWRITEBYTECODE: "1"
+      ALPHAAVATAR_MODEL_OFFLINE: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: The machine
+      - name: Xcode, selected and checked
         run: |
-          sw_vers
+          set -euo pipefail
+          sudo xcode-select -s "$XCODE_APP"
           xcodebuild -version
-          xcrun simctl list runtimes | grep -i ios
+          found=$(xcodebuild -version | head -1 | awk '{print $2}')
+          [[ "$found" == "$XCODE_VERSION" ]] || { echo "Xcode $found selected, not $XCODE_VERSION" >&2; exit 1; }
+          # Expo SDK 58: Xcode 26.4 or later.
+          python3 -c 'import sys; v = tuple(int(p) for p in sys.argv[1].split(".")); sys.exit(0 if v >= (26, 4) else 1)' "$found"
+          sw_vers
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+          mkdir -p "$GITHUB_WORKSPACE/avatar-app/ios-ci"
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -51,8 +77,10 @@ jobs:
       - name: Its native iOS project, and what it declares
         working-directory: avatar-app
         run: |
-          pnpm exec expo prebuild --platform ios --clean --no-install
+          set -euo pipefail
+          pnpm exec expo prebuild --platform ios --clean --no-install 2>&1 | tee ios-ci/prebuild.log
           plist=ios/AlphaAvatar/Info.plist
+          cp "$plist" ios-ci/Info.plist
           plutil -extract NSCameraUsageDescription raw "$plist"
           plutil -extract NSLocalNetworkUsageDescription raw "$plist"
           if plutil -extract NSMicrophoneUsageDescription raw "$plist" >/dev/null 2>&1; then
@@ -62,55 +90,177 @@ jobs:
           plutil -p "$plist" | grep -q '"alphaavatar"'
       - name: CocoaPods
         working-directory: avatar-app/ios
-        run: pod install
+        run: |
+          set -euo pipefail
+          pod install 2>&1 | tee ../ios-ci/pod-install.log
       - name: Compiled for the iOS Simulator (Release, unsigned)
         working-directory: avatar-app/ios
         run: |
-          set -o pipefail
+          set -euo pipefail
           xcodebuild -workspace AlphaAvatar.xcworkspace -scheme AlphaAvatar -configuration Release \
             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 60
+            -derivedDataPath build -resultBundlePath ../ios-ci/build.xcresult \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ../ios-ci/xcodebuild.log
           app=build/Build/Products/Release-iphonesimulator/AlphaAvatar.app
           [[ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" == "$BUNDLE_ID" ]]
-      - name: In a simulator, an invitation link opened with the App running and from a cold start
+      - name: What failed in the build
+        if: failure()
+        working-directory: avatar-app/ios-ci
+        run: |
+          grep -n -E "error:|fatal error|\*\* BUILD FAILED|Command PhaseScriptExecution failed" xcodebuild.log | head -n 200 || true
+          if [[ -d build.xcresult ]]; then
+            xcrun xcresulttool get build-results --path build.xcresult > build-results.json || true
+            head -c 20000 build-results.json || true
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: A real Host, from this source
+        run: |
+          set -euo pipefail
+          python -m pip install uv==0.10.0
+          uv sync --locked --package alpha-avatar-host
+          export ALPHAAVATAR_HOME="$RUNNER_TEMP/host-home"
+          echo "ALPHAAVATAR_HOME=$ALPHAAVATAR_HOME" >> "$GITHUB_ENV"
+          nohup uv run --no-sync alphaavatar host start --bind 127.0.0.1 --port 8092 --local-port 8091 \
+            > avatar-app/ios-ci/host.log 2>&1 &
+          for _ in $(seq 60); do
+            if uv run --no-sync python -c '
+          import sys
+          from alphaavatar.host.configs import application_paths
+          from alphaavatar.host.service.management.client import HostClient
+          sys.exit(0 if HostClient.for_home(application_paths()) is not None else 1)'; then exit 0; fi
+            sleep 2
+          done
+          echo "The Host did not start" >&2
+          cat avatar-app/ios-ci/host.log >&2
+          exit 1
+      - name: In a simulator, invitation links opened with the App running and from a cold start
         working-directory: avatar-app
         run: |
           set -euo pipefail
-          out=ios-simulator
-          mkdir -p "$out"
+          out=ios-ci
           app=ios/build/Build/Products/Release-iphonesimulator/AlphaAvatar.app
+
+          # What a screenshot shows, as text: macOS's own recognition (Vision).
+          cat > "$RUNNER_TEMP/screen-text.swift" <<'SWIFT'
+          import Foundation
+          import ImageIO
+          import Vision
+
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+          else { exit(2) }
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          request.usesLanguageCorrection = false
+          try VNImageRequestHandler(cgImage: image).perform([request])
+          for observation in request.results ?? [] {
+            if let line = observation.topCandidates(1).first?.string { print(line) }
+          }
+          SWIFT
+          xcrun swiftc -O -o "$RUNNER_TEMP/screen-text" "$RUNNER_TEMP/screen-text.swift"
+
+          # A simulator of the SDK's own runtime.
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = [d["udid"] for runtime, list_ in devices.items() if "iOS" in runtime for d in list_ if d["name"].startswith("iPhone")]
-          print(found[-1])')
+          wanted = "iOS-" + sys.argv[1].replace(".", "-")
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if runtime.endswith(wanted):
+                  for device in devices:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"]); sys.exit(0)
+          sys.exit("No iPhone simulator of iOS " + sys.argv[1])' "$sdk")
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
-          # An invitation as a Host makes one, its two routes (the first a documentation address
-          # nothing answers): the App checks it, and says it cannot reach the Host.
-          key=$(python3 -c 'print("A" * 87)')
-          link="alphaavatar://pair?v=2&ik=${key}&code=ABCD-EFGH&g=0123456789abcdef&expires=2099-01-01T00%3A10%3A00Z&r=https%3A%2F%2F192.0.2.10%3A8092&r=https%3A%2F%2Fstudio.local%3A8092"
-          alive() { xcrun simctl spawn "$udid" launchctl list | grep -q "UIKitApplication:${BUNDLE_ID}"; }
+
+          # The Host's invitation, its routes put as each case needs: TEST-NET addresses answer
+          # nowhere; http://127.0.0.1:8092 is the Host's network entry, the simulator sharing
+          # this machine's loopback.
+          uv run --no-sync python - > "$RUNNER_TEMP/links" <<'PY'
+          from urllib.parse import parse_qsl, urlencode
+
+          from alphaavatar.host.configs import application_paths
+          from alphaavatar.host.service.management.client import HostClient
+
+          client = HostClient.for_home(application_paths())
+          status, code = client.call("POST", "/api/pairing/codes", {"url": "https://192.0.2.10:8092"})
+          assert status == 201 and code.get("invitation"), (status, code)
+          fields = [(k, v) for k, v in parse_qsl(code["invitation"].split("?", 1)[1]) if k != "r"]
+          for routes in (["https://192.0.2.10:8092", "https://192.0.2.11:8092"], ["https://192.0.2.10:8092", "http://127.0.0.1:8092"]):
+              print("alphaavatar://pair?" + urlencode(fields + [("r", route) for route in routes]))
+          PY
+          unreachable=$(sed -n 1p "$RUNNER_TEMP/links")
+          reached=$(sed -n 2p "$RUNNER_TEMP/links")
+
+          shot=0
+          # Wait for `text` on the screen (up to `seconds`): the screenshot and its text kept as
+          # `name`; never there, the last kept and the job fails.
+          screen() {
+            local name=$1 text=$2 seconds=$3 waited=0
+            while true; do
+              shot=$((shot + 1))
+              xcrun simctl io "$udid" screenshot "$out/$name.png" > /dev/null
+              "$RUNNER_TEMP/screen-text" "$out/$name.png" > "$out/$name.txt"
+              if [[ -n "$text" ]] && grep -qF "$text" "$out/$name.txt"; then return 0; fi
+              if [[ -z "$text" ]] && [[ $(wc -l < "$out/$name.txt") -ge 3 ]]; then return 0; fi
+              if (( waited >= seconds )); then
+                echo "Not on the screen after ${seconds}s: ${text:-(any page)}" >&2
+                cat "$out/$name.txt" >&2
+                return 1
+              fi
+              sleep 3
+              waited=$((waited + 3))
+            done
+          }
+          never() {
+            if grep -qF "$2" "$out/$1.txt"; then echo "On the screen, and should not be: $2" >&2; exit 1; fi
+          }
 
           xcrun simctl launch "$udid" "$BUNDLE_ID"
-          sleep 25
-          xcrun simctl io "$udid" screenshot "$out/1-started.png"
-          xcrun simctl openurl "$udid" "$link"
-          sleep 20
-          xcrun simctl io "$udid" screenshot "$out/2-link-while-running.png"
-          alive
+          screen 1-started "" 120
 
+          # Running: routes that answer nowhere, both kept: the check says so.
+          xcrun simctl openurl "$udid" "$unreachable"
+          screen 2-running-unreachable "Cannot reach" 120
+          never 2-running-unreachable "not a connection invitation"
+
+          # Running: its second route the Host's: checked over it, the review before any request.
+          xcrun simctl openurl "$udid" "$reached"
+          screen 3-running-reached "Connect to 127.0.0.1:8092" 120
+          never 3-running-reached "Cannot reach"
+
+          # Cold start: the App started by the link.
           xcrun simctl terminate "$udid" "$BUNDLE_ID"
-          sleep 3
-          xcrun simctl openurl "$udid" "$link"
-          sleep 30
-          xcrun simctl io "$udid" screenshot "$out/3-link-cold-start.png"
-          alive
-          xcrun simctl spawn "$udid" log show --last 5m --style compact --predicate 'process == "AlphaAvatar"' > "$out/app.log" || true
+          sleep 2
+          xcrun simctl openurl "$udid" "$reached"
+          screen 4-cold-reached "Connect to 127.0.0.1:8092" 150
+          never 4-cold-reached "Cannot reach"
+
+          # Nothing requested: the review was never answered, so the Host holds no request.
+          uv run --no-sync python - <<'PY'
+          from alphaavatar.host.configs import application_paths
+          from alphaavatar.host.service.management.client import HostClient
+
+          status, pairing = HostClient.for_home(application_paths()).call("GET", "/api/pairing")
+          assert status == 200, status
+          assert pairing["requests"] == [], pairing["requests"]
+          print("The Host holds no request")
+          PY
+      - name: The App's log
+        if: always()
+        working-directory: avatar-app
+        run: |
+          udid=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=[x["udid"] for v in json.load(sys.stdin)["devices"].values() for x in v]; print(d[0] if d else "")')
+          if [[ -n "$udid" ]]; then
+            xcrun simctl spawn "$udid" log show --last 15m --style compact --predicate 'process == "AlphaAvatar"' > ios-ci/app.log || true
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-simulator
-          path: avatar-app/ios-simulator
+          name: ios-ci
+          path: avatar-app/ios-ci
           if-no-files-found: warn

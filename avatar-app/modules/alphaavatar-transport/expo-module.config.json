@@ -1,6 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["AlphaAvatarTransportModule"]
+    "modules": ["AlphaAvatarTransportModule"],
+    "podspecPath": "AlphaAvatarTransport.podspec"
   }
 }

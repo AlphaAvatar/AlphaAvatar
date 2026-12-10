@@ -202,14 +202,21 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       }
       // Where the platform has a Local Network setting (iOS) and a route is on this network.
       const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: "Open Settings", onPress: () => void context.settings?.open() }];
-      if (step.localNetwork === "denied") {
-        // C18: as the platform says; nothing was sent, and coming back from Settings checks again.
+      if (step.localNetwork === "blocked") {
+        // C18: iOS says the App may not reach it now; whether the person decided it cannot say
+        // (its alert may still be up). Nothing was sent; allowed, the check goes on by itself.
         return {
           stage: 1,
           eyebrow: "Connection",
           title: "Allow local network access",
           lead: `AlphaAvatar needs permission to reach ${host} on your Wi-Fi. Nothing was sent.`,
-          facts: [{ caption: "iPhone local network permission", title: "Not allowed", lines: ["Open Settings → AlphaAvatar → Local Network. Turn it on, then try again."] }],
+          facts: [
+            {
+              caption: "iPhone local network permission",
+              title: "Not allowed now",
+              lines: ["If iPhone is asking, choose Allow: checking goes on by itself.", "Turned off before? Settings → AlphaAvatar → Local Network: turn it on, and come back."],
+            },
+          ],
           notes: [{ title: "A permission of its own", text: "This is separate from camera access and from the Host approving this device." }],
           actions: [back, ...openSettings, retry],
         };
@@ -244,7 +251,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
                 : client.kind === "desktop"
                   ? "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in System Settings."
                   : step.localNetwork === "unknown"
-                    ? "The network, the Host being stopped, or Local Network access for AlphaAvatar: iOS could not say which. Settings → AlphaAvatar → Local Network."
+                    ? "The network, the Host being stopped, or Local Network access for AlphaAvatar: iOS could not say which. If iPhone asks, choose Allow: checking goes on by itself; or Settings → AlphaAvatar → Local Network."
                     : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
             ],
           },
@@ -777,7 +784,8 @@ export function PairingScreen(props: PairingScreenProps) {
   }, [actions, client.sessionSecrets, deviceName, given, invitation, onTaken, taken]);
 
   // Sent to Settings for the Local Network switch: back, the check is made again (it sends
-  // nothing; a request is only ever made after it).
+  // nothing; a request is only ever made after it). The service also makes it again by itself
+  // once iOS lets the App through (the alert answered): whichever comes first, once.
   const { settings = null } = props;
   useEffect(() => {
     if (settings === null || step.step !== "unreachable" || step.localNetwork === undefined) return undefined;

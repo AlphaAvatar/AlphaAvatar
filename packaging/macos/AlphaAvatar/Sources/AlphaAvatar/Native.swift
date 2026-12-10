@@ -4,8 +4,9 @@ import Foundation
 import HostCore
 import Security
 
-// The App window's native parts on macOS: the iOS App's transport (Shared/PinningTransport.swift,
-// the same code) behind the App window's bridge, CryptoKit, and the Keychain.
+// The App window's native parts on macOS: the transport shared with the iOS App
+// (Shared/PinningTransport.swift: avatar-app/modules/alphaavatar-transport/apple) behind the App
+// window's bridge, CryptoKit, and the Keychain.
 
 /// A request as the shared transport takes it (on iOS, the Expo module's record of the same).
 struct TransportRequest {

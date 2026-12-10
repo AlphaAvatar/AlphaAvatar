@@ -1,6 +1,6 @@
 /**
- * A stand-in of the App's native transport module (modules/alphaavatar-transport/ios), modelled
- * on its ownership rules (PinningTransport.swift): owners within JS runtimes; the first open
+ * A stand-in of the App's native transport module (modules/alphaavatar-transport), modelled
+ * on its ownership rules (apple/PinningTransport.swift): owners within JS runtimes; the first open
  * from a new runtime reclaims every other runtime's owners; an owner's close ends its exchanges
  * and invalidates its sessions; cancel touches only the owner's own exchange; an exchange that
  * ended resolves once, `aborted`, whatever comes for it later; an observing exchange is a GET of

@@ -2,7 +2,7 @@ import { platformCrypto, randomId, randomKey, sha256Hex } from "../platform/cryp
 import { platformLocalHost } from "../platform/desktop";
 import { appActivity, clientKind, pageOrigin } from "../platform/environment";
 import { platformTransport } from "../platform/http";
-import { deviceNetwork, localNetworkCheck } from "../platform/network";
+import { deviceNetwork, localNetworkOf } from "../platform/network";
 import { asyncStorageStore, createSecretStore, storageLock } from "../platform/storage";
 import { AppRuntime, type AppPlatform } from "./runtime";
 
@@ -22,7 +22,7 @@ function platformResources(): AppPlatform {
     pageOrigin: pageOrigin(),
     localHost: platformLocalHost(),
     client: clientKind(),
-    localNetwork: localNetworkCheck(),
+    localNetwork: localNetworkOf(),
   };
 }
 

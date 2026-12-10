@@ -18,3 +18,16 @@ export function appActivity(): AppActivity {
     },
   };
 }
+
+/** iOS: whether the App is in front and active (AppState `active`), as the camera needs it.
+ * `inactive` (Control Center, a call coming in, the app switcher), `background`, and a state not
+ * known yet are not: unlike `appActivity`, which counts all but the background as in use. */
+export function appFocus(): AppActivity {
+  return {
+    active: () => AppState.currentState === "active",
+    subscribe(listener) {
+      const subscription = AppState.addEventListener("change", (state) => listener(state === "active"));
+      return () => subscription.remove();
+    },
+  };
+}
