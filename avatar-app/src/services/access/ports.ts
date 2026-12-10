@@ -14,7 +14,7 @@
  * Host's code, or nothing sent at all), or not known (sent, no answer: kept, and checked).
  */
 import type { HostWindowBridge, OwnerChange, OwnerSession, Unverified, Verification } from "../../platform/desktop";
-import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingDecision, type PairingRequest, type PairingView } from "../../protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingDecision, type PairingKind, type PairingRequest, type PairingView } from "../../protocol";
 import type { BorrowedSupervisor } from "../connection/connection-supervisor";
 import type { HostClient } from "../hosts/host-client";
 import type { HostEntry } from "../hosts/host-registry";
@@ -47,8 +47,11 @@ export interface AccessPort {
   recover(hostId: string, operation: string, signal: AbortSignal): Promise<CodeOperation | null | OtherHost | Unverified>;
   /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
-  /** Deciding here (`device` only; the owner decides on the window's request page). */
+  /** Deciding here (`device` only; the owner decides on the window's request page), the requests
+   * of `kinds` only: a device, those made with an invitation (one made at the Host's own computer
+   * is its own user's to decide, there). */
   readonly decides: {
+    readonly kinds: readonly PairingKind[];
     approve(request: PairingRequest, signal: AbortSignal): Promise<Change<DeviceView>>;
     reject(request: PairingRequest, signal: AbortSignal): Promise<Change<PairingRequest>>;
     decision(request: PairingRequest, signal: AbortSignal): Promise<PairingDecision>;
@@ -101,6 +104,7 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
       ),
     revoke: (deviceId, _hostId, signal) => change((client, own) => client.revokeDevice(deviceId, { signal: own }), signal),
     decides: {
+      kinds: ["invitation"],
       approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
       reject: (request, signal) => change((client, own) => client.reject(request.id, { signal: own }), signal),
       decision: (request, signal) => supervisor.operate((client, own) => client.decision(request.id, request.credential_sha256, { signal: own }), { signal }),

@@ -39,6 +39,10 @@
  *   waiting (`standing`).
  * - A decision whose result is not known is read by its request (`decision`), never made again;
  *   still pending says nothing. Meanwhile other requests can be seen, not decided (Figma O71).
+ * - A request is decided here only as this way may (`mayDecide`: a device, those made with an
+ *   invitation; one made at the Host's own computer is its own user's): any other is shown, and
+ *   nothing is sent for it. A change refused as not this device's (`forbidden`) ends that change
+ *   as refused; whether this device still may manage access is the reading after it's to say.
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
  *   says nothing: it is sent again only when asked, the same revocation. That attempt refused
  *   (another Host, the verification ended) says nothing of the first, which stays held.
@@ -329,6 +333,12 @@ export class HostAccess {
     return this.#port.decides !== null;
   }
 
+  /** Whether `request` may be decided on this page at all, by its kind as this way may (a device:
+   * those made with an invitation; one made at the Host's own computer is decided there). */
+  mayDecide(request: PairingRequest): boolean {
+    return this.#port.decides?.kinds.includes(request.kind) ?? false;
+  }
+
   /** What became of the invitation made here, as the pairing's code says at `now`; null: none
    * is shown. */
   invitation(now: number): InvitationState | null {
@@ -474,14 +484,12 @@ export class HostAccess {
       const attempt = outcome.outcome === "refused" ? outcome.code : outcome.outcome === "not_verified" ? "not_verified" : null;
       show((state) => ({ revocations: { ...state.revocations, [change.deviceId]: { step: "unknown", listed, unread: false, attempt } } }));
       if (outcome.outcome === "not_verified") this.#lockOn(show, "lapsed");
-      else if (attempt === "forbidden") show({ load: "forbidden" });
       return;
     }
 
-    if (outcome.outcome === "refused" && outcome.code === "forbidden") {
-      show({ load: "forbidden" });
-      return;
-    }
+    // Refused as not this device's to do (`forbidden`): that change was not done, said of it like
+    // any refusal; whether this device may still manage access is the Host's to say at the reading
+    // after it (P08 then), never taken from one refusal.
     if (outcome.outcome === "not_verified") {
       // First sent, the owner's verification ended: nothing was sent, nothing held.
       show((state) => {
@@ -803,7 +811,7 @@ export class HostAccess {
     }
     await this.#apply(show, change, sent);
     // Its code as the pairing lists it; or the code made since, which it was not to replace.
-    if (sent !== "held" && (sent.outcome.outcome === "done" || (sent.outcome.outcome === "refused" && sent.outcome.code === "pairing_code_changed"))) this.#after(page);
+    if (sent !== "held" && (sent.outcome.outcome === "done" || (sent.outcome.outcome === "refused" && ["pairing_code_changed", "forbidden"].includes(sent.outcome.code)))) this.#after(page);
   }
 
   /** P00/P01: make a new invitation (the Host invalidates the one before it). Not while one is
@@ -992,7 +1000,7 @@ export class HostAccess {
     const decides = this.#port.decides;
     const hostId = this.#state.hostId;
     const now = this.#state.decisions[request.id];
-    if (decides === null || hostId === null || !this.decidable(request.id) || (now !== undefined && now.step !== "refused")) return;
+    if (decides === null || hostId === null || !this.mayDecide(request) || !this.decidable(request.id) || (now !== undefined && now.step !== "refused")) return;
     const show = this.#on();
     const page = this.#page;
     const refused = (code: string) => show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "refused", code } } }));

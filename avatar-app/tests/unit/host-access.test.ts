@@ -85,6 +85,7 @@ function store(records = new MemoryRecords()) {
 /** A port whose answers each test sets; every call counted. `held`: where its changes are kept. */
 function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store().changes.scope("entry-1")) {
   const decides = {
+    kinds: ["invitation"] as readonly ("invitation" | "local")[],
     approve: jest.fn(async (_request: PairingRequest, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device("d1") })),
     reject: jest.fn(async (given: PairingRequest, _signal: AbortSignal): Promise<Change<PairingRequest>> => ({ outcome: "done", value: { ...given, state: "rejected" } })),
     decision: jest.fn(async (given: PairingRequest, _signal: AbortSignal): Promise<PairingDecision> => ({ host_id: HOST, request: given, device: null })),
@@ -464,11 +465,18 @@ describe("inviting a device", () => {
     expect(await given.held.list()).toEqual([]);
   });
 
-  it("a refusal of this device's access: P08", async () => {
+  it("an invitation refused as not this device's (`forbidden`, review of fc60d141): said of it, the page kept; P08 only once a reading after it is refused too", async () => {
     const given = port();
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
     await access.invite();
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", invite: { step: "refused", code: "forbidden" } });
+
+    given.invite.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    given.pairing.mockRejectedValue(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" })); // `pair` gone indeed
+    await access.invite();
+    await settle();
     expect(access.snapshot().load).toBe("forbidden");
   });
 });
@@ -556,16 +564,82 @@ describe("deciding a request (a device holding `pair`)", () => {
     expect(given.decides.approve).toHaveBeenLastCalledWith(newer, expect.anything());
   });
 
-  it("refused by the Host (decided meanwhile): said so, and may be read again; this device's access refused: P08", async () => {
+  it("refused by the Host (decided meanwhile): said so, and may be read again; refused as not this device's (`forbidden`, review of fc60d141): no longer deciding, the page kept, another decided; P08 only once a reading is refused too", async () => {
     const shown = request("r1");
-    const given = port({ pairing: jest.fn(async () => view([shown])) });
+    const other = request("r2", "Kitchen iPad");
+    const given = port({ pairing: jest.fn(async () => view([shown, other], code(G0))) });
     given.decides.approve.mockResolvedValueOnce({ outcome: "refused", code: "pairing_decided" });
     const access = await ready(given);
     await access.approve(shown);
     expect(access.snapshot().decisions.r1).toEqual({ step: "refused", code: "pairing_decided" });
     given.decides.approve.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
     await access.approve(shown);
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", decisions: { r1: { step: "refused", code: "forbidden" } } });
+    expect(access.decidable("r2")).toBe(true);
+    await access.approve(other); // Another, still this device's to decide
+    expect(access.snapshot().decisions.r2).toMatchObject({ step: "approved" });
+
+    given.decides.reject.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    given.pairing.mockRejectedValue(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" })); // `pair` gone indeed
+    await access.reject(shown);
+    await settle();
     expect(access.snapshot().load).toBe("forbidden");
+  });
+});
+
+describe("what this device may decide, and a refusal of one change (review of fc60d141)", () => {
+  const local = (id: string): PairingRequest => ({ ...request(id, "This computer's browser"), kind: "local", generation: "local-window" });
+
+  it("a request made at the Host's own computer: never decided from a device, nothing sent, never left deciding; one made with an invitation still is", async () => {
+    const own = local("rl");
+    const invited = request("r1");
+    const given = port({ pairing: jest.fn(async () => view([own, invited], code(G0))) });
+    const access = await ready(given);
+    expect(access.snapshot().requests.map((shown) => shown.id)).toEqual(["rl", "r1"]); // Shown
+    expect(access.mayDecide(own)).toBe(false);
+    expect(access.mayDecide(invited)).toBe(true);
+    await access.approve(own);
+    await access.reject(own);
+    expect(given.decides.approve).not.toHaveBeenCalled();
+    expect(given.decides.reject).not.toHaveBeenCalled();
+    expect(access.snapshot().decisions.rl).toBeUndefined();
+    expect(await given.held.list()).toEqual([]);
+    await access.approve(invited);
+    expect(access.snapshot().decisions.r1).toMatchObject({ step: "approved" });
+  });
+
+  it("one change refused as not this device's: what else is held stays, each as it was (an invitation and a revocation not known); the page read again, not P08", async () => {
+    const shown = request("r1");
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))), devices: jest.fn(async () => [device("d1"), device("d2")]) });
+    const access = await ready(given);
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.invite(); // Its answer lost
+    given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.revoke("d2"); // Its answer lost
+    await settle();
+    expect(await given.held.list()).toHaveLength(2);
+
+    given.decides.approve.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    await access.approve(shown);
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", decisions: { r1: { step: "refused", code: "forbidden" } }, invite: { step: "unknown" }, revocations: { d2: { step: "unknown" } } });
+    expect((await given.held.list()).map((change) => change.kind).sort()).toEqual(["invite", "revoke"]);
+  });
+
+  it("a revocation sent again and refused as not this device's: the first still not known, kept; the page read again, not P08", async () => {
+    const given = port({ devices: jest.fn(async () => [device("d1"), device("d2")]) });
+    const access = await ready(given);
+    given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
+    await access.revoke("d2");
+    await access.checkRevoke("d2"); // Still listed: says nothing
+    expect(access.snapshot().revocations.d2).toMatchObject({ step: "unknown", listed: true });
+    given.revoke.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    await access.revoke("d2"); // Sent again
+    expect(given.revoke).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", revocations: { d2: { step: "unknown", attempt: "forbidden" } } });
+    expect(await given.held.list()).toHaveLength(1);
   });
 });
 

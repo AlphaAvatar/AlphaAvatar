@@ -258,6 +258,76 @@ describe("Devices & access with a real Host", () => {
   }, 60_000);
 });
 
+describe("what a paired device may decide, and one change refused (review of fc60d141)", () => {
+  let host: RunningHost;
+
+  beforeAll(async () => {
+    host = await startHost();
+  }, 120_000);
+
+  afterAll(async () => {
+    await host?.stop();
+  });
+
+  /** A phone asking with a new invitation; and a request at the Host's own computer. */
+  async function requests(admin: { readonly client: HostClient }): Promise<{ readonly phoneId: string; readonly localId: string }> {
+    const issued = await admin.client.newCode(randomBytes(16).toString("base64url"), (await admin.client.pairing()).code?.generation ?? null);
+    const phoneId = randomBytes(16).toString("base64url");
+    await new HostClient({ baseUrl: host.url, transport: fetchTransport() }).submitPairing(phoneId, { code: issued.code, generation: issued.generation, deviceName: "Kitchen iPad", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+    expect((await host.local("POST", "/api/pairing/local/open", { operation: randomBytes(16).toString("base64url") })).status).toBe(200);
+    const localId = randomBytes(16).toString("base64url");
+    await browser(host).submitLocal(localId, { deviceName: "This computer's browser", scopes: ["manage"], credentialSha256: sha256(credential().reveal()) });
+    return { phoneId, localId };
+  }
+
+  it("the local request shown, nothing sent for it from the device, the Host keeping it waiting; the phone's approved here; the local one approved by the Host's own user", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const { phoneId, localId } = await requests(admin);
+    const access = new HostAccess(portOf(admin, ["manage", "pair"]), { clock: still });
+    await access.load();
+    const local = access.snapshot().requests.find((request) => request.id === localId)!;
+    const phone = access.snapshot().requests.find((request) => request.id === phoneId)!;
+    expect(access.mayDecide(local)).toBe(false);
+    expect(access.mayDecide(phone)).toBe(true);
+    await access.approve(local);
+    await access.reject(local);
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", decisions: {} });
+    expect((await admin.client.pairing()).requests.find((request) => request.id === localId)?.state).toBe("pending");
+
+    expect((await host.approve(localId)).status).toBe(200); // Its own user, on its computer
+    await access.approve(phone);
+    expect(access.snapshot().decisions[phoneId]).toMatchObject({ step: "approved" });
+  }, 120_000);
+
+  it("one decision refused by the Host as not this device's: said of it, the page read again and kept; once the Host refuses the reading too, P08", async () => {
+    const admin = await deviceOf(host, ["manage", "pair"]);
+    const managing = await deviceOf(host, ["manage"]); // Holds no `pair`
+    const { phoneId, localId } = await requests(admin);
+    expect((await host.approve(localId)).status).toBe(200);
+    let reading = admin.client;
+    const mixed = new Proxy(admin.client, {
+      get(_target, name) {
+        const by = name === "approve" || name === "reject" ? managing.client : reading; // Decided with a credential the Host refuses for it
+        const value = Reflect.get(by, name, by) as unknown;
+        return typeof value === "function" ? (...given: unknown[]) => (value as (...args: unknown[]) => unknown).apply(by, given) : value;
+      },
+    });
+    const access = new HostAccess(portOf(admin, ["manage", "pair"], heldOf(), mixed), { clock: still });
+    await access.load();
+    const phone = access.snapshot().requests.find((request) => request.id === phoneId)!;
+    await access.approve(phone);
+    for (let waited = 0; waited < 5_000 && access.snapshot().decisions[phoneId]?.step === "deciding"; waited += 50) await delay(50);
+    await settle();
+    expect(access.snapshot()).toMatchObject({ load: "ready", decisions: { [phoneId]: { step: "refused", code: "forbidden" } } });
+    expect((await admin.client.pairing()).requests.find((request) => request.id === phoneId)?.state).toBe("pending"); // Not decided
+
+    reading = managing.client; // Now this device holds no `pair` for anything
+    await access.load();
+    expect(access.snapshot().load).toBe("forbidden");
+  }, 120_000);
+});
+
 describe("answers lost after the Host did the work (review of 69161a32, items 2 and 3)", () => {
   let host: RunningHost;
   let admin: { readonly client: HostClient; readonly id: string };

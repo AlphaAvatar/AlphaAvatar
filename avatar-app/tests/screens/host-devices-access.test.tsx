@@ -10,7 +10,7 @@ import { View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
 import type { OwnerSession } from "../../src/platform/desktop";
-import type { CodeOperation, DeviceView, IssuedCode, PairingRequest, PairingView } from "../../src/protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView } from "../../src/protocol";
 import { AccessScreen, type AccessFrame, type TextOut } from "../../src/screens/settings/hosts/host/access/devices/AccessScreen";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges } from "../../src/services/access/held-changes";
@@ -56,6 +56,7 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId, "Old laptop") })),
     decides: {
+      kinds: ["invitation"] as readonly ("invitation" | "local")[],
       approve: jest.fn(async (_request: PairingRequest, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device("d2", "Studio iPhone") })),
       reject: jest.fn(async (given: PairingRequest): Promise<Change<PairingRequest>> => ({ outcome: "done", value: { ...given, state: "rejected" } })),
       decision: jest.fn(async (given: PairingRequest) => ({ host_id: HOST, request: given, device: null as DeviceView | null })),
@@ -604,5 +605,48 @@ describe("what an invitation's answer ended stays ended on the page (review of 3
     });
     expect(screen.getByText("Invitation used")).toBeTruthy();
     expect(screen.queryByText("Share this invitation")).toBeNull();
+  });
+});
+
+describe("what this device may decide, and a refusal of one change (review of fc60d141)", () => {
+  const local: PairingRequest = { ...request("rl", "This computer's browser"), kind: "local", generation: "local-window" };
+
+  it("a request made at the Host's own computer: shown, decided there; no Approve or Reject here; one made with an invitation still approved", async () => {
+    const given = port();
+    given.pairing.mockResolvedValue(view([local, request("r1", "Studio iPhone")]));
+    await open(given);
+    await press("Review This computer's browser");
+    expect(screen.getByText("Decided on the Host's computer")).toBeTruthy();
+    expect(screen.getByText(/Approve or reject it there, in AlphaAvatar/)).toBeTruthy();
+    expect(screen.queryByLabelText("Codes match · Approve")).toBeNull();
+    expect(screen.queryByLabelText("Reject")).toBeNull();
+    await press("Back to devices");
+    await press("Review Studio iPhone");
+    await press("Codes match · Approve");
+    expect(given.decides.approve).toHaveBeenCalledTimes(1);
+    expect(given.decides.approve).toHaveBeenCalledWith(expect.objectContaining({ id: "r1" }), expect.anything());
+    expect(screen.getByText("Request approved")).toBeTruthy();
+  });
+
+  it("an approval refused as not this device's: said on that request, never the whole page; another still approved; once a reading is refused too, P08", async () => {
+    const given = port();
+    given.decides.approve.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    await open(given);
+    await press("Review Studio iPhone");
+    await press("Codes match · Approve");
+    expect(screen.getByText(/did not take that decision \(forbidden\)/)).toBeTruthy();
+    expect(screen.queryByText("Device management requires permission")).toBeNull();
+    expect(screen.queryByText("Recording your decision")).toBeNull();
+    await press("Back to devices");
+    await press("Review Kitchen iPad");
+    await press("Codes match · Approve");
+    expect(screen.getByText("Request approved")).toBeTruthy();
+
+    await press("View devices");
+    given.decides.reject.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    given.pairing.mockRejectedValue(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" })); // `pair` gone indeed
+    await press("Review Studio iPhone");
+    await press("Reject");
+    expect(screen.getByText("Device management requires permission")).toBeTruthy();
   });
 });

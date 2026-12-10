@@ -357,6 +357,20 @@ Host. Only a device granted `pair` invites, approves and revokes; one with `mana
 it lacks the permission, and the Host refuses it too, whatever a page shows. A device never
 revokes itself from there.
 
+Who decides a request depends on the Host and on the way the decision goes. This computer's App
+connects to its own Host by itself: no request is made and nothing is approved, and the system's
+verification is for protected management only, never for that connection. On the Host's computer,
+the owner's window (after the system's verification) decides both kinds of request: one made at the
+Host's local entry (a browser on that computer, the developers' and demo path) and one made with an
+invitation. A paired client holding `pair` decides requests made with an invitation only: one made
+at the Host's local entry is shown there, never decided (the Host keeps it for its own user, on its
+computer, and refuses it from anywhere else), and the service sends nothing for it either
+(`HostAccess.mayDecide`, from the way's `decides.kinds`). A request's kind and the name its device
+gives are what the request says, not a proven user or application. A change the Host refuses as not
+this device's (`forbidden`) is said of that change and ends it, as any refusal; the page then reads
+the Host again, and only a reading it refuses too says this device lacks the permission. What else
+is held (a decision, an invitation or a revocation not known) stays as it was.
+
 An invitation is offered only when it names a route another device can use: one on this
 computer's loopback only (`127.0.0.1`, `localhost`, `::1`), or none, is said to need the Host on
 the network, never shown as a link or a QR code. Its link is copied or shared only where the
