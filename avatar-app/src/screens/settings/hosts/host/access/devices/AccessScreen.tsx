@@ -263,10 +263,12 @@ function requestPage(request: PairingRequest, step: DecisionStep | undefined, ho
   const back: ButtonProps = { label: "Back to devices", onPress: home };
   const detail: FactModel = { caption: "Request details", title: "Request ID", code: request.id, lines: [`Fingerprint of its credential ${request.fingerprint}`, "You don't need to remember or type the request ID."] };
   if (!access.mayDecide(request) && (step === undefined || step.step === "refused")) {
-    // Made at the Host's own computer: its own user decides it there; shown, never decided here.
+    // Made at the Host's own computer: its own user decides it there; shown (as last confirmed,
+    // after a reading that failed), never decided here.
     return {
-      title: "Decided on the Host's computer",
+      title: "To be decided on the Host's computer",
       lead: `This request was made on the computer ${host} runs on. Approve or reject it there, in AlphaAvatar.`,
+      notice: staleNotice,
       facts: [
         { caption: "Requesting device", title: request.device_name, lines: ["Name given by the device: not proof of who it is."] },
         { caption: "Requested access", title: scopes(request.scopes), lines: [`On ${host} · Expires in ${left(request.expires_at, now)}`] },
@@ -458,7 +460,7 @@ function Home({ state, access, now, open, onReview }: { readonly state: AccessSt
       {state.requests.length === 0 ? <Body>No request is waiting.</Body> : null}
       {state.requests.map((request) => (
         <PressableCard key={request.id} label={`Review ${request.device_name}`} onPress={() => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id }))}>
-          <FactCard fact={{ caption: onReview !== undefined || access.mayDecide(request) ? "Waiting for your decision" : "Decided on the Host's computer", title: request.device_name, tone: "waiting", lines: [`${scopes(request.scopes)} · Expires in ${left(request.expires_at, now)}`] }} />
+          <FactCard fact={{ caption: onReview !== undefined || access.mayDecide(request) ? "Waiting for your decision" : "To be decided on the Host's computer", title: request.device_name, tone: "waiting", lines: [`${scopes(request.scopes)} · Expires in ${left(request.expires_at, now)}`] }} />
         </PressableCard>
       ))}
       <SectionCaption>Invitation</SectionCaption>

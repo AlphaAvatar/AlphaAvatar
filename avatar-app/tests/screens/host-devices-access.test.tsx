@@ -616,7 +616,7 @@ describe("what this device may decide, and a refusal of one change (review of fc
     given.pairing.mockResolvedValue(view([local, request("r1", "Studio iPhone")]));
     await open(given);
     await press("Review This computer's browser");
-    expect(screen.getByText("Decided on the Host's computer")).toBeTruthy();
+    expect(screen.getByText("To be decided on the Host's computer")).toBeTruthy();
     expect(screen.getByText(/Approve or reject it there, in AlphaAvatar/)).toBeTruthy();
     expect(screen.queryByLabelText("Codes match · Approve")).toBeNull();
     expect(screen.queryByLabelText("Reject")).toBeNull();
@@ -648,5 +648,30 @@ describe("what this device may decide, and a refusal of one change (review of fc
     await press("Review Studio iPhone");
     await press("Reject");
     expect(screen.getByText("Device management requires permission")).toBeTruthy();
+  });
+});
+
+describe("a request decided on the Host's computer, as last confirmed (review of 1d5ba116, item 2)", () => {
+  it("a reading failed since: its page says so (shown as last confirmed, not now), with Try again; still nothing to decide", async () => {
+    const local: PairingRequest = { ...request("rl", "This computer's browser"), kind: "local", generation: "local-window" };
+    const given = port();
+    given.pairing.mockResolvedValue(view([local]));
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    await press("Review This computer's browser");
+    expect(screen.getByText("To be decided on the Host's computer")).toBeTruthy();
+    expect(screen.queryByText(/Shown as last confirmed/)).toBeNull();
+
+    given.pairing.mockRejectedValue(new HostError("unreachable", "offline"));
+    await act(async () => {
+      await made.load(); // The page's own reading again, as every few seconds: no Host
+      await settle();
+    });
+    expect(screen.getByText(/Couldn't read Studio Mac just now/)).toBeTruthy();
+    expect(screen.getByText(/Shown as last confirmed/)).toBeTruthy();
+    expect(screen.getByLabelText("Try again")).toBeTruthy();
+    expect(screen.queryByLabelText("Codes match · Approve")).toBeNull();
+    expect(screen.queryByLabelText("Reject")).toBeNull();
   });
 });

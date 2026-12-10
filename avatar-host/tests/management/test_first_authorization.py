@@ -324,6 +324,45 @@ async def test_reopening_again_answers_the_window_open_never_one_replacing_a_req
     assert local(pairing, THIRD_ID, THIRD).state == PairingRequestState.PENDING
 
 
+async def _reopened_with_an_invitation_waiting(pairing, phone_scopes):
+    """The first authorization closed by its own approval; a phone asking with an invitation;
+    then the owner reopens a window, and a browser here asks in it."""
+    local(pairing)
+    await approve(pairing)
+    code, _ = await pairing.new_code(OWNER)
+    pairing.submit(
+        SECOND, code=code, device_name="Phone", scopes=phone_scopes, credential_sha256=digest(OTHER)
+    )
+    window = await pairing.open_local(OWNER, operation=operation())
+    local(pairing, THIRD_ID, THIRD, name="A browser here")
+    return window
+
+
+@pytest.mark.parametrize("phone_scopes", [["manage"], BOTH])
+async def test_an_invitation_approved_leaves_a_reopened_window_and_its_request(
+    pairing, devices, phone_scopes
+):
+    window = await _reopened_with_an_invitation_waiting(pairing, phone_scopes)
+    await approve(pairing, SECOND)  # Nothing of the window's: the first authorization long closed
+    assert pairing.poll(THIRD_ID, THIRD).state == PairingRequestState.PENDING
+    assert pairing._window() is window  # Still its own, its one request taken
+    await approve(pairing, THIRD_ID)  # Its own user decides the window's one request
+    assert pairing.poll(THIRD_ID, THIRD).state == PairingRequestState.APPROVED
+    assert pairing.local_state(VISITOR)["open"] is False and not devices.first_open
+
+
+@pytest.mark.parametrize("phone_scopes", [["manage"], BOTH])
+async def test_a_reopened_window_s_request_approved_first_leaves_the_invitation_s_request(
+    pairing, devices, phone_scopes
+):
+    await _reopened_with_an_invitation_waiting(pairing, phone_scopes)
+    await approve(pairing, THIRD_ID)
+    assert pairing.poll(SECOND, OTHER).state == PairingRequestState.PENDING
+    await approve(pairing, SECOND)
+    assert pairing.poll(SECOND, OTHER).state == PairingRequestState.APPROVED
+    assert pairing.poll(THIRD_ID, THIRD).state == PairingRequestState.APPROVED
+
+
 async def test_a_reopened_window_ends_with_the_host(pairing, devices, paths):
     local(pairing)
     await approve(pairing)

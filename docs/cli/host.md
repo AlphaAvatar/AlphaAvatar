@@ -258,7 +258,8 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
 
 - **Open until a device holds `pair`.** The approval granting `pair` closes the first authorization
   in the same write as its device, and only then are other local requests still waiting
-  invalidated. Revoking devices, even the last, never opens it again.
+  invalidated: that approval, and no later one. Revoking devices, even the last, never opens it
+  again.
 - **Closed refuses new requests only.** A request made before is still found, repeated under its ID
   and confirmed: after a Host restart its device confirms by its credential alone, as any approved
   device does.
@@ -268,7 +269,8 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
   window for one request, for 10 minutes, after which it ends; a Host restart ends it too. Opening
   again (a second click, a retry after an answer lost, two at once) answers the window open as it
   is while it has no request or its request still waits; a new one opens only once that request
-  was decided or ended, so no request is left waiting where nothing can approve it.
+  was decided or ended, so no request is left waiting where nothing can approve it. Approving any
+  other request (an invitation's, granting `pair` or not) leaves it and its request as they are.
 - **Closed again before its time:** `POST /api/pairing/local/close` (the local socket only) closes a
   window the Host's own user reopened, while no request waits in it: no request comes in it any
   more. A request already received stays to be decided, and the first authorization's window is

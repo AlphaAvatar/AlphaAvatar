@@ -280,7 +280,7 @@ describe("what a paired device may decide, and one change refused (review of fc6
     return { phoneId, localId };
   }
 
-  it("the local request shown, nothing sent for it from the device, the Host keeping it waiting; the phone's approved here; the local one approved by the Host's own user", async () => {
+  it.each(["the phone's first", "the local one first"])("the local request shown, nothing sent for it from the device, the Host keeping it waiting; the phone's approved here and the local one by the Host's own user, %s (review of 1d5ba116: neither ends the other)", async (order) => {
     const admin = await deviceOf(host, ["manage", "pair"]);
     const { phoneId, localId } = await requests(admin);
     const access = new HostAccess(portOf(admin, ["manage", "pair"]), { clock: still });
@@ -295,9 +295,12 @@ describe("what a paired device may decide, and one change refused (review of fc6
     expect(access.snapshot()).toMatchObject({ load: "ready", decisions: {} });
     expect((await admin.client.pairing()).requests.find((request) => request.id === localId)?.state).toBe("pending");
 
-    expect((await host.approve(localId)).status).toBe(200); // Its own user, on its computer
+    if (order === "the local one first") expect((await host.approve(localId)).status).toBe(200); // Its own user, on its computer
     await access.approve(phone);
     expect(access.snapshot().decisions[phoneId]).toMatchObject({ step: "approved" });
+    if (order === "the phone's first") expect((await host.approve(localId)).status).toBe(200); // Still waiting in its window
+    const after = (await admin.client.pairing()).requests;
+    expect([phoneId, localId].map((id) => after.find((request) => request.id === id)?.state ?? "listed no more")).not.toContain("invalidated");
   }, 120_000);
 
   it("one decision refused by the Host as not this device's: said of it, the page read again and kept; once the Host refuses the reading too, P08", async () => {

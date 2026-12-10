@@ -193,8 +193,10 @@ class Pairing:
         return None
 
     def _closed(self) -> None:
-        """The first authorization closed (a device was granted ``pair``, stored): the local
-        requests waiting are invalidated, and its window ends."""
+        """The first authorization closed just now (a device granted ``pair`` was stored, the
+        first while it was open): the local requests waiting are invalidated, and its window
+        ends. Only then: a window the Host's own user reopens later is its own, ended only as
+        it ends."""
         for request in self._requests.values():
             local = request.kind == PairingKind.LOCAL and request.id != self._approving
             if local and request.state == PairingRequestState.PENDING:
@@ -669,6 +671,7 @@ class Pairing:
         authorization in the same write when it is granted ``pair``), then the request approved
         and its code or window consumed. Storing is the commit: what fails before it changes
         nothing, and nothing else is invalidated until it succeeded."""
+        first_open = self._devices.first_open
         device = await self._devices.admit(
             name=request.device_name,
             fingerprint=request.fingerprint,
@@ -686,8 +689,8 @@ class Pairing:
         elif self._local is not None and self._local.reopened:
             self._local.end("taken")
             self._local = None  # Its one request taken.
-        if not self._devices.first_open:
-            self._closed()
+        if first_open and not self._devices.first_open:
+            self._closed()  # This approval closed it; never again for later ones
         return device
 
     async def approve(
