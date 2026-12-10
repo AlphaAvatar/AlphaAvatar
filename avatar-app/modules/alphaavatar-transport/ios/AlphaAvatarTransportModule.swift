@@ -18,7 +18,8 @@ import Foundation
 /// reads it, and `onNetworkChange` reports each change, sent from the path monitor's queue (so
 /// the module is Sendable: `served` is under its lock, the rest never changes). `localNetwork`
 /// tells whether the Local Network privacy setting lets the App reach an address now, and
-/// `watchLocalNetwork` answers once it does (`LocalNetwork`; `endLocalNetwork` ends a watch).
+/// `watchLocalNetwork` waits until it does (`LocalNetwork`): registered and started before it
+/// returns, its end sent as `onLocalNetwork` (`{id, said}`); `endLocalNetwork` ends it.
 public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   private let lock = NSLock()
   private var served: Set<String> = []
@@ -27,7 +28,7 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   public func definition() -> ModuleDefinition {
     Name("AlphaAvatarTransport")
 
-    Events("onNetworkChange")
+    Events("onNetworkChange", "onLocalNetwork")
 
     OnCreate {
       self.network.start { [weak self] kind in
@@ -68,8 +69,11 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
       await LocalNetwork.check(host: host, port: port, timeoutMs: timeoutMs)
     }
 
-    AsyncFunction("watchLocalNetwork") { (id: String, host: String, port: Int) async -> String in
-      await LocalNetwork.watch(id: id, host: host, port: port)
+    // Synchronous, as `endLocalNetwork` is: both on the JavaScript thread, in the order called.
+    Function("watchLocalNetwork") { (id: String, host: String, port: Int) in
+      LocalNetwork.watch(id: id, host: host, port: port) { [weak self] said in
+        self?.sendEvent("onLocalNetwork", ["id": id, "said": said])
+      }
     }
 
     Function("endLocalNetwork") { (id: String) in

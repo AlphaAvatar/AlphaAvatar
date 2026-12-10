@@ -77,13 +77,17 @@ export interface NativeTransportModule {
    * such setting (the desktop application's bridge). */
   localNetwork?(host: string, port: number, timeoutMs: number): Promise<string>;
   /** Watch `id`: a connection to `host`:`port` let wait, no deadline (the system retries it once
-   * access is granted, in its alert or in Settings): `allowed` once it gets through; `ended` when
-   * it fails or `endLocalNetwork` ends it. Sends nothing over it. */
-  watchLocalNetwork?(id: string, host: string, port: number): Promise<string>;
+   * access is granted, in its alert or in Settings), registered and started before this returns.
+   * Its end comes once as `onLocalNetwork`: `allowed` once it gets through; `ended` when it fails
+   * or `endLocalNetwork` ends it. Sends nothing over it. Synchronous, as `endLocalNetwork` is: an
+   * end called after it always reaches it. */
+  watchLocalNetwork?(id: string, host: string, port: number): void;
   endLocalNetwork?(id: string): void;
   /** `onNetworkChange`: each change of the path (its kind or its interfaces) after the first
    * report, which is what it was when the module began. */
   addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };
+  /** `onLocalNetwork`: a watch's end (`watchLocalNetwork`), once. */
+  addListener(event: "onLocalNetwork", listener: (end: { readonly id: string; readonly said: string }) => void): { remove(): void };
 }
 
 /** An observing exchange's request: nothing in it can carry a secret. */

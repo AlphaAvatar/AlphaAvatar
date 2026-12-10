@@ -29,7 +29,7 @@ function camera() {
 }
 
 function handlers() {
-  return { onAsk: jest.fn(), onSettings: jest.fn(), onInvitation: jest.fn(), onOpenInvitation: jest.fn(), onManual: jest.fn(), onClose: jest.fn() };
+  return { onAsk: jest.fn(), onSettings: jest.fn(), onInvitation: jest.fn((_text: string) => true), onOpenInvitation: jest.fn(), onManual: jest.fn(), onClose: jest.fn() };
 }
 
 async function show(access: ScanAccess, given = handlers(), view = camera(), active = true) {
@@ -50,6 +50,17 @@ describe("scanning the computer's code", () => {
     await view.read(`${INVITATION}&x=1`); // Another code read after: nothing more is
     expect(given.onInvitation).toHaveBeenCalledTimes(1);
     expect(given.onInvitation).toHaveBeenCalledWith(INVITATION);
+  });
+
+  it("review of f34a8c1b: an invitation refused (the page no longer taking it): scanning goes on; read again, it is handed on, then once only", async () => {
+    const given = handlers();
+    given.onInvitation.mockReturnValueOnce(false);
+    const { view } = await show("granted", given);
+    await view.read(INVITATION);
+    expect(given.onInvitation).toHaveBeenCalledTimes(1);
+    await view.read(INVITATION);
+    await view.read(INVITATION);
+    expect(given.onInvitation).toHaveBeenCalledTimes(2);
   });
 
   it.each([

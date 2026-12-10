@@ -50,10 +50,11 @@ ASSIGNMENT = re.compile(r'^__version__ = "[^"\n]*"$', re.MULTILINE)
 HATCH = re.compile(r'(?i)^(__version__|VERSION) *= *([\'"])v?(?P<version>.+?)\2', re.MULTILINE)
 # The App's copy: the top-level "version" of its package.json.
 APP = Path("avatar-app") / "package.json"
-# Its native modules' podspecs, which read the App's package.json rather than hold a version.
-PODSPECS = "avatar-app/modules/*/ios/*.podspec"
+# Its native modules' podspecs, at each module's root (its expo-module.config.json names it), which
+# read the App's package.json rather than hold a version.
+PODSPECS = "avatar-app/modules/*/*.podspec"
 PODSPEC_READS = re.compile(
-    r"^package = JSON\.parse\(File\.read\(File\.join\(__dir__, '\.\.', '\.\.', '\.\.', "
+    r"^package = JSON\.parse\(File\.read\(File\.join\(__dir__, '\.\.', '\.\.', "
     r"'package\.json'\)\)\)$",
     re.MULTILINE,
 )

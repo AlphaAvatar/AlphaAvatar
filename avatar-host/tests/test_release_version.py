@@ -294,7 +294,7 @@ def test_a_nested_version_equal_to_the_release_does_not_stand_for_the_top_level_
 
 
 PODSPEC = """require 'json'
-package = JSON.parse(File.read(File.join(__dir__, '..', '..', '..', 'package.json')))
+package = JSON.parse(File.read(File.join(__dir__, '..', '..', 'package.json')))
 
 Pod::Spec.new do |s|
   s.name           = 'Transport'
@@ -313,14 +313,14 @@ end
 )
 def test_a_native_module_s_podspec_reads_the_app_s_version_never_holds_one(tmp_path, held, said):
     root = workspace(tmp_path, app=APP.format("0.6.9"))
-    module = root / "avatar-app" / "modules" / "transport" / "ios"
+    module = root / "avatar-app" / "modules" / "transport"
     module.mkdir(parents=True)
     (module / "Transport.podspec").write_text(PODSPEC.format(version=held))
     found = version.problems(root)
     assert found == (
         []
         if said is None
-        else [f"avatar-app/modules/transport/ios/Transport.podspec: {said}, the App's package.json"]
+        else [f"avatar-app/modules/transport/Transport.podspec: {said}, the App's package.json"]
     )
 
     # Reading another file's version is not the App's either.

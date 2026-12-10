@@ -156,8 +156,8 @@ export type PairingStep =
        * the platform has a Local Network setting (iOS): `blocked`, the platform saying the App
        * may not reach it now (C18; whether the person decided it cannot say: its alert may still
        * be up); `unknown`, when it cannot say (it may be the setting, or not). Absent otherwise.
-       * Either way the platform is watched: once it lets the App through (the alert answered,
-       * Settings changed), the same check is made again, by itself. */
+       * Either way the platform is watched while a pairing page shows it: once it lets the App
+       * through (the alert answered, Settings changed), the same check is made again, by itself. */
       readonly localNetwork?: "blocked" | "unknown";
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
@@ -358,8 +358,9 @@ export class PairingService {
   readonly #timeouts: Partial<Timeouts> | undefined;
   readonly #pageOrigin: string | null;
   readonly #localNetwork: LocalNetwork | null;
-  /** The platform watched for the unreachable step shown (its Local Network setting): stopped
-   * with what began it (`#end`). */
+  /** The platform watched for the unreachable step shown (its Local Network setting), while a
+   * pairing page is attached: stopped with what began it (`#end`), and when the last page leaves
+   * (`detach`), begun again for the same step when one comes back (`attach`). */
   #watching: (() => void) | null = null;
   readonly #unsubscribe: () => void;
 
@@ -455,8 +456,7 @@ export class PairingService {
 
   /** End the current pairing's requests and timer; what they still receive is dropped. */
   #end(): void {
-    this.#watching?.();
-    this.#watching = null;
+    this.#unwatch();
     this.#unchosen = null;
     this.#generation += 1;
     this.#controller?.abort();
@@ -572,20 +572,42 @@ export class PairingService {
     return said === "allowed" ? step : { ...step, localNetwork: said };
   }
 
-  /** Show `step`, its check's end; one that says something of the Local Network setting has the
-   * platform watched: let through (the person allowing it, in its alert or in Settings), the
-   * same check is made again, once, while that step is still the one shown (a new check, another
-   * invitation, a cancel or the page's service closing ends the watch first). */
-  #showFailed(step: PairingStep): void {
-    this.#show(step);
-    if (step.step !== "unreachable" || step.localNetwork === undefined || this.#localNetwork === null) return;
+  /** Watch the platform for the step shown, when it says something of the Local Network
+   * setting and a pairing page shows it: let through (the person allowing it, in its alert or in
+   * Settings), the same check is made again, once, while that step is still the one shown. */
+  #watch(): void {
+    const step = this.#step;
+    if (this.#watching !== null || this.#pages === 0 || this.#closed || this.#localNetwork === null) return;
+    if (step.step !== "unreachable" || step.localNetwork === undefined) return;
     const local = step.target.routes.find((route) => routeKind(route) === "lan");
     if (local === undefined) return;
     const { target } = step;
-    this.#watching = this.#localNetwork.watch(local, () => {
+    // This watch's, until it is stopped or tells: what it tells after is not acted on.
+    let own = true;
+    const stop = this.#localNetwork.watch(local, () => {
+      if (!own) return;
+      own = false;
       this.#watching = null;
       if (this.#step === step && !this.#closed) void this.begin(target);
     });
+    if (!own) return;
+    this.#watching = () => {
+      own = false;
+      stop();
+    };
+  }
+
+  #unwatch(): void {
+    this.#watching?.();
+    this.#watching = null;
+  }
+
+  /** Show `step`, its check's end: watched, when it says something of the Local Network setting
+   * (a new check, another invitation, a cancel, the last page leaving or the service closing
+   * ends the watch first). */
+  #showFailed(step: PairingStep): void {
+    this.#show(step);
+    this.#watch();
   }
 
   /** The step an error says the check ended at, when it is not one to continue past. */
@@ -1447,6 +1469,7 @@ export class PairingService {
    * Host again). One its page left that has not ended yet goes on as it ends (`#choose`). */
   attach(): void {
     this.#pages += 1;
+    this.#watch();
     const waiting = this.#unchosen;
     if (this.#closed || waiting === null) return;
     this.#unchosen = null;
@@ -1454,10 +1477,14 @@ export class PairingService {
   }
 
   /** A pairing page left: a choosing not written yet is not written (one already written stays
-   * so). Nothing else ends: waiting, confirming and what is kept go on. */
+   * so), and the platform is no longer watched for the step shown (watched again when a page
+   * comes back to it). Nothing else ends: the step shown, waiting, confirming and what is kept
+   * (requests sent, their credentials) go on. */
   detach(): void {
     this.#pages = Math.max(0, this.#pages - 1);
-    if (this.#pages === 0) this.#choosing?.abort();
+    if (this.#pages > 0) return;
+    this.#choosing?.abort();
+    this.#unwatch();
   }
 
   /** Leave the flow on this device: a check abandoned; a pairing kept stays kept (to resume or

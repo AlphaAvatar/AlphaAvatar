@@ -524,7 +524,8 @@ coming in), reading QR codes; its access is asked once, refused it is turned on 
 link and the address and code. Scanning is one session at a time: a code is taken only from the
 session it was read in while that lasts, so nothing read before the page was hidden, the App left,
 the camera's access lost or the page gone is taken, even once scanning starts again; and an
-invitation is handed on only while the page is shown and the App active. A code read that is no
+invitation is handed on only while the page is shown and the App active (one refused then leaves
+scanning going on, as if it had not been read). A code read that is no
 invitation, or one of a version this App cannot read, is said so and scanning goes on; an
 invitation read is opened as the system opens a link (`/pair?…`), so its check, review, request,
 saving, dedup and queue are that flow's (its expiry included): nothing is sent by scanning, and
@@ -549,10 +550,13 @@ Apple's TN3179). iOS has no API that reads the setting, and the first time, whil
 it may refuse the connection before the person answers: so the App never says the person refused.
 Not allowed now (C18) when iOS refuses it for that setting (its alert may be up: choose Allow; or
 it was turned off: Settings); when iOS cannot say, the setting is one possible cause among others;
-when it let the connection through, nothing of it. Either way a connection there is left waiting
-(no deadline, nothing polled, nothing sent): once iOS lets it through (Allow in the alert, or the
-switch turned on in Settings) the same check is made again by itself, once, while that page is
-still the one shown; another invitation, a cancel or the page's service closing ends it first.
+when it let the connection through, nothing of it. Either way, while a pairing page shows that
+step, a connection there is left waiting (no deadline, nothing polled, nothing sent): once iOS
+lets it through (Allow in the alert, or the switch turned on in Settings) the same check is made
+again by itself, once, while that step is still the one shown. Another invitation, a cancel, the
+page's service closing or the last pairing page leaving (Close, another page) ends it first,
+natively too; leaving keeps the step and whatever was sent or kept, and a page back on that step
+waits again.
 Settings is offered too, and coming back from there the check is made again. For an address entered by hand,
 the user compares the identity fingerprint the App found with the computer's screen. Then the App
 makes a request ID and a credential and keeps them (with the code, name and scopes) before anything

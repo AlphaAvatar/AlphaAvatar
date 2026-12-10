@@ -19,6 +19,7 @@ import Welcome from "../../src/app/welcome";
 import Workbench from "../../src/app/workbench";
 import { NavigationFlows } from "../../src/components/shell/navigation";
 import type { CameraAccess, CodePreviewProps, CodeScanner } from "../../src/platform/camera";
+import type { LocalNetwork, LocalNetworkAccess } from "../../src/platform/network";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { AppServicesProvider } from "../../src/services/react";
 import { AppRuntime } from "../../src/services/runtime";
@@ -51,6 +52,18 @@ jest.mock("../../src/platform/environment", () => ({
 }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
+/** The platform's Local Network setting: what it says now, and each watch (kept, however late
+ * its `allowed` comes). */
+const mockLocal: { said: LocalNetworkAccess; watches: { address: string; stopped: boolean; allowed: () => void }[] } = { said: "allowed", watches: [] };
+const localNetwork: LocalNetwork = {
+  check: async () => mockLocal.said,
+  watch: (address, allowed) => {
+    const watch = { address, stopped: false, allowed };
+    mockLocal.watches.push(watch);
+    return () => void (watch.stopped = true);
+  },
+};
+
 const LAN = "https://192.168.1.20:8091";
 const OTHER = "https://studio.local:8091"; // Its second route, not answering here
 const OWN_KEY = "k".repeat(43);
@@ -73,6 +86,7 @@ beforeEach(() => {
   mockSettings.opened = 0;
   mockSettings.listeners.clear();
   mockActivity.set(true);
+  Object.assign(mockLocal, { said: "allowed", watches: [] });
   locks += 1;
   let ids = 0;
   runtime = new AppRuntime({
@@ -88,6 +102,7 @@ beforeEach(() => {
     crypto: testCrypto,
     clock,
     client: "mobile",
+    localNetwork,
   });
 });
 
@@ -182,7 +197,7 @@ describe("scanning the computer's code", () => {
     expect(changes()).toBe(0);
   });
 
-  it("review of 151bfd27: a callback delivered as the App stops being active, before the page shows it: never taken", async () => {
+  it("review of 151bfd27 and f34a8c1b: a callback delivered as the App stops being active, before the page shows it: never taken; back in front, scanning goes on and the next read is taken", async () => {
     await app("/scan");
     const old = mockCamera.onCode!;
     await act(() => {
@@ -192,6 +207,15 @@ describe("scanning the computer's code", () => {
     await settled();
     expect(screen).toHavePathname("/scan");
     expect(asked()).toBe(0);
+
+    await act(() => mockActivity.set(true));
+    await settled();
+    expect(mockCamera.active).toBe(true);
+    await read(invitation()); // The same code, still in view
+    await settled();
+    expect(screen).toHavePathname("/pair");
+    expect(asked()).toBeGreaterThan(0);
+    expect(changes()).toBe(0);
   });
 
   it.each([
@@ -282,5 +306,35 @@ describe("an invitation opened as a link (the system opening it)", () => {
     await settled();
     expect(screen).toHavePathname("/pair");
     expect(screen.getByLabelText("Request access")).toBeTruthy();
+  });
+});
+
+describe("Local Network access, as the pairing page shows it (C18)", () => {
+  it("review of f34a8c1b: shown, iOS watched; the page left: the watch stopped, its late allowed checks nothing and ends nothing; back on the page: watched again, and allowed, checked by itself", async () => {
+    mockLocal.said = "blocked";
+    network.hosts.delete(LAN);
+    await app(`/pair?${invitation().slice("alphaavatar://pair?".length)}`);
+    await settled();
+    expect(screen.getByText("Allow local network access")).toBeTruthy();
+    expect(mockLocal.watches).toMatchObject([{ address: LAN, stopped: false }]);
+
+    await act(() => router.push("/settings/hosts")); // Another page
+    await settled();
+    expect(mockLocal.watches[0]!.stopped).toBe(true);
+    const before = asked();
+    network.hosts.set(LAN, host);
+    await act(() => mockLocal.watches[0]!.allowed());
+    await settled();
+    expect(asked()).toBe(before);
+    expect(runtime.services.pairing.snapshot()).toMatchObject({ step: "unreachable", localNetwork: "blocked" });
+
+    await act(() => router.back());
+    await settled();
+    expect(screen).toHavePathname("/pair");
+    expect(mockLocal.watches).toHaveLength(2);
+    await act(() => mockLocal.watches[1]!.allowed());
+    await settled();
+    expect(screen.getByLabelText("Request access")).toBeTruthy();
+    expect(changes()).toBe(0);
   });
 });

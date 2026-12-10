@@ -66,7 +66,9 @@ export default function Scan() {
       }}
       onSettings={settings === null ? null : () => void settings.open()}
       onInvitation={(text) => {
-        if (now.current.shown && now.current.inUse) navigate.replace(`/pair?${text.slice(text.indexOf("?") + 1)}`);
+        if (!now.current.shown || !now.current.inUse) return false;
+        navigate.replace(`/pair?${text.slice(text.indexOf("?") + 1)}`);
+        return true;
       }}
       onOpenInvitation={() => navigate.replace(paths.pair())}
       onManual={() => navigate.replace(paths.pair({}))}

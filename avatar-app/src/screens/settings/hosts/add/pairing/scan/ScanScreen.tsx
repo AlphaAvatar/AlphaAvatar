@@ -9,7 +9,8 @@
  * the address and code entered. Scanning is one session at a time: a code is taken only from the
  * session it was read in, while that lasts, so nothing read before the page was hidden, the App
  * left, the camera's access lost or the page gone is, even once scanning starts again. Once one
- * invitation is handed on, or the page is left by its own buttons, nothing read later is.
+ * invitation is taken (`onInvitation` says so), or the page is left by its own buttons, nothing
+ * read later is; one refused leaves scanning as it was.
  */
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
@@ -56,8 +57,10 @@ export function ScanScreen({
   readonly onAsk: () => void;
   /** This App's page in the system's Settings; none where there is no such page. */
   readonly onSettings: (() => void) | null;
-  /** An invitation read: opened as a link is (`text`, as read). */
-  readonly onInvitation: (text: string) => void;
+  /** An invitation read: opened as a link is (`text`, as read). Says whether it was taken:
+   * refused (the page no longer shown, the App not active by then), scanning goes on as if it
+   * had not been read. */
+  readonly onInvitation: (text: string) => boolean;
   /** The invitation opened or pasted instead (C19). */
   readonly onOpenInvitation: () => void;
   /** The address and code entered instead. */
@@ -101,8 +104,11 @@ export function ScanScreen({
       setProblem(unusable(error));
       return;
     }
+    // Done once it is taken; refused, the next session reads it again.
     done.current = true;
-    onInvitation(text.trim());
+    if (onInvitation(text.trim())) return;
+    done.current = false;
+    last.current = null;
   };
 
   const manual: ButtonProps = { label: "Enter address & code", onPress: leave(onManual) };

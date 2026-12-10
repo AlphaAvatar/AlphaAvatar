@@ -4,25 +4,46 @@ import { afterEach, describe, expect, it, jest } from "@jest/globals";
 
 import type { LocalNetwork } from "../../src/platform/network";
 
+type End = { readonly id: string; readonly said: string };
+
 interface Native {
   readonly checked: [string, number, number][];
-  readonly watched: { id: string; host: string; port: number; answer: (said: string) => void }[];
+  /** Each watch started: its ID, host and port, and how many listened for ends as it started. */
+  readonly watched: { id: string; host: string; port: number; listening: number }[];
   readonly ended: string[];
+  readonly listeners: Set<(end: End) => void>;
+  /** Tell every listener a watch's end, as the module's `onLocalNetwork` event does. */
+  tell(id: string, said: string): void;
 }
 
-/** The App's reader over a native module whose check says `said`; watches answer when told. */
-function reader(said: (host: string) => Promise<string>, module: "full" | "none" = "full"): { local: LocalNetwork | null; native: Native } {
-  const native: Native = { checked: [], watched: [], ended: [] };
+/** The App's reader over a native module whose check says `said`; a watch starts synchronously
+ * and its end is told as an event (`endLocalNetwork` tells `ended`, as the module does). */
+function reader(said: (host: string) => Promise<string>, module: "full" | "none" | "refusing" = "full"): { local: LocalNetwork | null; native: Native } {
+  const listeners = new Set<(end: End) => void>();
+  const native: Native = {
+    checked: [],
+    watched: [],
+    ended: [],
+    listeners,
+    tell: (id, told) => [...listeners].forEach((listener) => listener({ id, said: told })),
+  };
   jest.doMock("../../modules/alphaavatar-transport", () => ({
     nativeTransportModule: () =>
       module === "none"
         ? null
         : {
             localNetwork: (host: string, port: number, timeoutMs: number) => (native.checked.push([host, port, timeoutMs]), said(host)),
-            watchLocalNetwork: (id: string, host: string, port: number) => new Promise<string>((answer) => native.watched.push({ id, host, port, answer })),
+            watchLocalNetwork: (id: string, host: string, port: number) => {
+              if (module === "refusing") throw new Error("no such function");
+              native.watched.push({ id, host, port, listening: listeners.size });
+            },
             endLocalNetwork: (id: string) => {
               native.ended.push(id);
-              native.watched.find((watch) => watch.id === id)?.answer("ended");
+              native.tell(id, "ended");
+            },
+            addListener: (_event: string, listener: (end: End) => void) => {
+              listeners.add(listener);
+              return { remove: () => listeners.delete(listener) };
             },
           },
   }));
@@ -33,8 +54,6 @@ function reader(said: (host: string) => Promise<string>, module: "full" | "none"
   });
   return { local, native };
 }
-
-const settle = () => new Promise((done) => setTimeout(done, 0));
 
 afterEach(() => {
   jest.dontMock("../../modules/alphaavatar-transport");
@@ -60,34 +79,57 @@ describe("iOS's Local Network setting, as its connections find it", () => {
     expect(await local!.check("https://192.168.1.20:8091")).toBe("unknown");
   });
 
-  it("a watch answers allowed once iOS lets the connection through; never after it was stopped; stopping ends the native watch once", async () => {
+  it("a watch listens before it starts; let through: allowed, once; ended by itself, it is never ended again", () => {
     const { local, native } = reader(async () => "blocked");
     const allowed = jest.fn();
-    local!.watch("https://192.168.1.20:8091", allowed);
-    expect(native.watched).toMatchObject([{ host: "192.168.1.20", port: 8091 }]);
-    native.watched[0]!.answer("allowed");
-    await settle();
+    const stop = local!.watch("https://192.168.1.20:8091", allowed);
+    expect(native.watched).toMatchObject([{ host: "192.168.1.20", port: 8091, listening: 1 }]);
+    const { id } = native.watched[0]!;
+    native.tell("another", "allowed"); // Another watch's end
+    expect(allowed).not.toHaveBeenCalled();
+    native.tell(id, "allowed");
+    native.tell(id, "allowed");
     expect(allowed).toHaveBeenCalledTimes(1);
+    expect(native.listeners.size).toBe(0);
+    stop();
+    expect(native.ended).toEqual([]);
+  });
 
+  it("review of f34a8c1b: stopped, the native watch is ended once and no longer listened to; what it tells late does nothing", () => {
+    const { local, native } = reader(async () => "blocked");
     const late = jest.fn();
     const stop = local!.watch("https://192.168.1.20:8091", late);
-    const { id } = native.watched[1]!;
-    expect(id).not.toBe(native.watched[0]!.id); // Each watch its own
+    const { id } = native.watched[0]!;
     stop();
     stop();
     expect(native.ended).toEqual([id]);
-    native.watched[1]!.answer("allowed"); // Late, after the stop
-    await settle();
+    expect(native.listeners.size).toBe(0);
+    native.tell(id, "allowed");
     expect(late).not.toHaveBeenCalled();
+
+    // Each watch its own ID.
+    local!.watch("https://192.168.1.20:8091", late);
+    expect(native.watched[1]!.id).not.toBe(id);
   });
 
-  it("a watch that ends (failed, or ended by the module) never says allowed", async () => {
+  it("a watch that ends (failed, or ended by the module) never says allowed, and is not ended again", () => {
     const { local, native } = reader(async () => "blocked");
     const allowed = jest.fn();
-    local!.watch("https://192.168.1.20:8091", allowed);
-    native.watched[0]!.answer("ended");
-    await settle();
+    const stop = local!.watch("https://192.168.1.20:8091", allowed);
+    native.tell(native.watched[0]!.id, "ended");
+    stop();
     expect(allowed).not.toHaveBeenCalled();
+    expect(native.ended).toEqual([]);
+  });
+
+  it("a watch the module cannot start: nothing left listening, nothing to end; an address that is no URL: none started", () => {
+    const { local, native } = reader(async () => "blocked", "refusing");
+    const stop = local!.watch("https://192.168.1.20:8091", jest.fn());
+    expect(native.listeners.size).toBe(0);
+    stop();
+    expect(native.ended).toEqual([]);
+    local!.watch("not a URL", jest.fn())();
+    expect(native.watched).toEqual([]);
   });
 
   it("without the native module (Expo Go): none", () => {

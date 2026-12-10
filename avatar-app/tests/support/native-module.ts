@@ -122,9 +122,14 @@ export class FakeNativeModule implements NativeTransportModule {
     return this.kind;
   }
 
-  addListener(_event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void } {
-    this.#networkListeners.add(listener);
-    return { remove: () => this.#networkListeners.delete(listener) };
+  // The network path only: this stand-in has no Local Network setting (local-network.test.ts).
+  addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };
+  addListener(event: "onLocalNetwork", listener: (end: { readonly id: string; readonly said: string }) => void): { remove(): void };
+  addListener(event: string, listener: (body: never) => void): { remove(): void } {
+    if (event !== "onNetworkChange") return { remove: () => undefined };
+    const told = listener as (change: { readonly kind: string }) => void;
+    this.#networkListeners.add(told);
+    return { remove: () => this.#networkListeners.delete(told) };
   }
 
   /** The path changes to `kind`, as `NWPathMonitor` reports it. */

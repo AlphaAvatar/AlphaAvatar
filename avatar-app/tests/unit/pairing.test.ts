@@ -1921,6 +1921,49 @@ describe("a Host not reached on this device's local network: the platform's Loca
     expect(watches[2]!.stopped).toBe(true);
   });
 
+  it("review of f34a8c1b: the last pairing page leaving stops the watch; its allowed, coming late, checks nothing; the step stays as shown; a page back to it watches again", async () => {
+    const { local, watches } = setting("blocked");
+    const service = pairing({ localNetwork: local });
+    await service.begin(invited(LAN));
+    const shown = step(service);
+    const asked = network.received.length;
+
+    service.detach(); // Close, or another page
+    expect(watches[0]!.stopped).toBe(true);
+    network.hosts.set(LAN, host);
+    watches[0]!.allowed(); // Late, from the platform
+    await settle();
+    expect(step(service)).toBe(shown); // Nothing withdrawn, nothing checked
+    expect(network.received).toHaveLength(asked);
+
+    service.attach(); // The page back
+    expect(watches).toHaveLength(2);
+    expect(watches[1]).toMatchObject({ address: LAN, stopped: false });
+    watches[1]!.allowed();
+    await settle();
+    expect(step(service).step).toBe("confirm");
+    expect(credentialed()).toEqual([]);
+  });
+
+  it("review of f34a8c1b: two pages shown, one leaving: still watched; never shown: never watched, until a page shows it", async () => {
+    const { local, watches } = setting("blocked");
+    const service = pairing({ localNetwork: local });
+    service.attach();
+    await service.begin(invited(LAN));
+    service.detach();
+    expect(watches[0]!.stopped).toBe(false);
+    service.detach();
+    expect(watches[0]!.stopped).toBe(true);
+
+    const hidden = setting("blocked");
+    const unseen = pairing({ localNetwork: hidden.local }, false);
+    await unseen.begin(invited(LAN));
+    expect(step(unseen)).toMatchObject({ step: "unreachable", localNetwork: "blocked" });
+    expect(hidden.watches).toEqual([]);
+    unseen.attach();
+    expect(hidden.watches).toMatchObject([{ address: LAN, stopped: false }]);
+  });
+
   it("the platform letting it through: not reached, nothing said of the setting, nothing watched", async () => {
     const { local, watches } = setting("allowed");
     const service = pairing({ localNetwork: local });

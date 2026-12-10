@@ -34,20 +34,28 @@ export function localNetworkOf(): LocalNetwork | null {
         return "unknown";
       }
     },
+    // Listened to before it starts; ended (natively) only while it has not ended itself.
     watch(address, allowed) {
       const endpoint = endpointOf(address);
       if (endpoint === null) return () => undefined;
       const id = randomKey(16);
-      let stopped = false;
-      void module.watchLocalNetwork!(id, endpoint.host, endpoint.port).then(
-        (said) => {
-          if (!stopped && said === "allowed") allowed();
-        },
-        () => undefined,
-      );
+      let open = true;
+      const subscription = module.addListener("onLocalNetwork", (end) => {
+        if (end.id !== id || !open) return;
+        open = false;
+        subscription.remove();
+        if (end.said === "allowed") allowed();
+      });
+      try {
+        module.watchLocalNetwork!(id, endpoint.host, endpoint.port);
+      } catch {
+        open = false;
+        subscription.remove();
+      }
       return () => {
-        if (stopped) return;
-        stopped = true;
+        if (!open) return;
+        open = false;
+        subscription.remove();
         module.endLocalNetwork!(id);
       };
     },

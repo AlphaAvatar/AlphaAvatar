@@ -157,7 +157,11 @@ export function desktopOver(handler: ReplyingHandler, events: EventTarget, compu
     observe: (owner: string, id: string, request: NativeObserve) => ask("transport.observe", outcomeSchema, { owner, id, request: { ...request } }).catch(() => UNANSWERED),
     verifyP256: (spki, signature, data) => ask("crypto.verifyP256", z.boolean(), { spki, signature, data }),
     networkKind: () => kind,
-    addListener: (_event, listener) => ({ remove: on((event) => event.type === "network" && listener({ kind: event.kind })) }),
+    // Only the network path is told here (no Local Network setting on the desktop): the listener
+    // is called for `onNetworkChange` alone, so it is one of that event's.
+    addListener: ((name: string, listener: (change: { readonly kind: string }) => void) => ({
+      remove: name === "onNetworkChange" ? on((event) => event.type === "network" && listener({ kind: event.kind })) : () => undefined,
+    })) as NativeTransportModule["addListener"],
   };
 
   const records: AsyncStorageLike = {
