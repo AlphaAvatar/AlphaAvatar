@@ -258,9 +258,11 @@ loopback, installs the App in a simulator of the SDK's own runtime, and opens in
 the Host made, with the App running and from a cold start. iOS asks before a link of another
 app's scheme opens ("Open in AlphaAvatar?"), and keeps a person's Open as its scheme approval:
 the workflow writes that approval for `alphaavatar` beforehand (`simctl spawn … defaults write
-com.apple.launchservices.schemeapproval`, a preference Apple does not document), and fails at once
-if the prompt still shows. What the App shows is read off the
-screen (macOS's text recognition) and checked: routes that answer nowhere say the Host cannot be
+com.apple.launchservices.schemeapproval`, a preference Apple does not document). What the App
+shows is read off the screen (macOS's text recognition) and checked by
+`avatar-app/scripts/ios-smoke-screen.sh`, the prompt first: still up, the check fails whatever
+else shows, its screenshot and text kept (`tests/ci` runs the workflow's own check over recorded
+and written screens). Then: routes that answer nowhere say the Host cannot be
 reached; a link whose second route is the Host's reaches the review before any request (so no
 route was dropped), and the Host holds no request afterwards. Screenshots, their text and the
 App's log are kept as evidence only. It signs nothing and uploads nothing: TestFlight needs the

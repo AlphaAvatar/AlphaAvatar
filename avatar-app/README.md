@@ -27,6 +27,7 @@ avatar-app/
 │       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures
 │       └── ios/         # iOS only: its Expo registration, the Local Network check
 ├── scripts/
+│   ├── ios-smoke-screen.sh  # The iOS smoke test's screen check (.github/workflows/ios-app.yml)
 │   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
 ├── src/
 │   ├── app/             # Routes (Expo Router), composing screens; the root layout gets the runtime
@@ -531,7 +532,9 @@ invitation read is opened as the system opens a link (`/pair?…`), so its check
 saving, dedup and queue are that flow's (its expiry included): nothing is sent by scanning, and
 once one is handed on, or the page is left, nothing read later is. A link the system opens starts the App on it or, the App running, opens over
 the page shown; each of an invitation's routes (`r`, given more than once) is kept as it rebuilds
-the link. An invitation holds the Host's identity key, the pairing code and when it ends, the routes
+the link. On iOS the link's query is routed as written (`app/+native-intent.ts`): Expo Router's
+own reading of a deep link decodes it twice, which turned the Host's expiry (`+00:00`) into a
+space and the invitation unreadable. An invitation holds the Host's identity key, the pairing code and when it ends, the routes
 to reach the Host (the one asked for first, then the others it knows), and the key of the
 certificate the Host serves itself; never a credential. It is no network path: the device must reach
 one of those routes, on the same network or through a secure remote address the Host's owner

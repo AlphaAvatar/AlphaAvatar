@@ -1,0 +1,23 @@
+5:12
+This device
+Install, connect and pair
+WELCOME TO ALPHAAVATAR
+Connect to your computer
+Use your computer's Host from this App. Start
+with both devices on the same Wi-Fi.
+Step 1
+Show the code on your computer
+alphaavatar host pair
+Run this on the computer where the Host runs:
+Step 2
+Scan and approve
+Scan its code with the Camera app: it opens
+this App's pairing page. Or open the invitation
+link it shows.
+Then compare the codes, and approve this
+device on the computer.
+No Host yet?
+The Host runs on the computer: this App cannot
+install it.
+Open invitation
+Enter address & code

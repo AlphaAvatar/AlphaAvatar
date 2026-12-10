@@ -204,22 +204,22 @@ jobs:
           unreachable=$(sed -n 1p "$RUNNER_TEMP/links")
           reached=$(sed -n 2p "$RUNNER_TEMP/links")
 
-          shot=0
-          # Wait for `text` on the screen (up to `seconds`): the screenshot and its text kept as
-          # `name`; never there, the last kept and the job fails.
+          # Wait for `text` on the screen (up to `seconds`), as scripts/ios-smoke-screen.sh reads
+          # it (the system's prompt to open a link first: up, it fails whatever else shows): the
+          # screenshot and its text kept as `name`; never there, the last kept and the job fails.
           screen() {
-            local name=$1 text=$2 seconds=$3 waited=0
+            local name=$1 text=$2 seconds=$3 waited=0 shows
             while true; do
-              shot=$((shot + 1))
               xcrun simctl io "$udid" screenshot "$out/$name.png" > /dev/null
               "$RUNNER_TEMP/screen-text" "$out/$name.png" > "$out/$name.txt"
-              if [[ -n "$text" ]] && grep -qF "$text" "$out/$name.txt"; then return 0; fi
-              if grep -qE '^Open in .{0,3}AlphaAvatar' "$out/$name.txt"; then
+              shows=0
+              bash scripts/ios-smoke-screen.sh "$out/$name.txt" "$text" || shows=$?
+              if (( shows == 0 )); then return 0; fi
+              if (( shows == 3 )); then
                 echo "The system's own prompt to open the link is up: the link never reached the App" >&2
                 cat "$out/$name.txt" >&2
                 return 1
               fi
-              if [[ -z "$text" ]] && [[ $(wc -l < "$out/$name.txt") -ge 3 ]]; then return 0; fi
               if (( waited >= seconds )); then
                 echo "Not on the screen after ${seconds}s: ${text:-(any page)}" >&2
                 cat "$out/$name.txt" >&2
