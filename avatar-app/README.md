@@ -429,8 +429,9 @@ whose record could not be let go here is said so and let go again at each readin
 never sent again. What a page shows is as the Host last said, and said to be: after a read that
 failed, it stays marked as last confirmed, never as current. The owner's device list follows the
 verification itself, told by the window without asking the Host: hidden when it ends, even while no
-Host answers, and a reading that arrives after that shows nothing. Scanning a code in the App, local
-network permission and TestFlight come with the next segment.
+Host answers, and a reading that arrives after that shows nothing. Scanning a code in the App and
+the Local Network setting are under [Invitations](#invitations) and
+[Checking, then asking](#checking-then-asking).
 
 ### The Web App: developers and demos
 
@@ -511,14 +512,24 @@ version check.
 
 ### Invitations
 
-The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which
-the phone's camera opens in the App (or which is pasted; an address and code can also be entered
-by hand). An invitation holds the Host's identity key, the pairing code and when it ends, the
-routes to reach the Host (the one asked for first, then the others it knows), and the key of the
-certificate the Host serves itself; never a credential. It is no network path: the device must
-reach one of those routes, on the same network or through a secure remote address the Host's
-owner provides. The App probes them all, as supervision does, and pairs over the first that
-proves the identity.
+The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which the
+phone's camera opens in the App (or which is pasted; an address and code can also be entered by
+hand). On iPhone the App scans the code itself (`screens/settings/hosts/add/pairing/scan`, route
+`/scan`, Figma C16–C17, O20): Scan code from the pairing page. The camera runs only while that page
+is shown and the App is in use, reading QR codes; its access is asked once, refused it is turned on
+in Settings (coming back, scanning goes on by itself), and with no camera (a simulator) the page
+offers the link and the address and code. A code read that is no invitation, or one of a version
+this App cannot read, is said so and scanning goes on; an invitation read is opened as the system
+opens a link (`/pair?…`), so its check, review, request, saving, dedup and queue are that flow's
+(its expiry included): nothing is sent by scanning, and once one is handed on, or the page is left,
+nothing read later is. A link the system opens starts the App on it or, the App running, opens over
+the page shown; each of an invitation's routes (`r`, given more than once) is kept as it rebuilds
+the link. An invitation holds the Host's identity key, the pairing code and when it ends, the routes
+to reach the Host (the one asked for first, then the others it knows), and the key of the
+certificate the Host serves itself; never a credential. It is no network path: the device must reach
+one of those routes, on the same network or through a secure remote address the Host's owner
+provides. The App probes them all, as supervision does, and pairs over the first that proves the
+identity.
 
 ### Checking, then asking
 
@@ -526,26 +537,30 @@ The App checks before it asks, and says which check failed: the address not reac
 answering with an error; the Host's version not this App's (nothing but `/hello` is sent: no code,
 no credential); its identity not shown (a document not signed by the invitation's identity key,
 expired, or older than one seen); its transport not trusted; or another Host than the
-invitation's. For an address entered by hand, the user compares the identity fingerprint the App
-found with the computer's screen. Then the App makes a request ID and a credential and keeps them
-(with the code, name and scopes) before anything carries them, has the identity sign a fresh
-challenge, and asks for `manage` under its own request ID with the credential's hash. An answer
-lost leaves the request kept. Going on, its credential is confirmed first (it may have been
-approved, and the Host restarted since): confirmed, it is saved, never asked for again; refused by
-the Host as unknown, the request is sent again as it was, and the Host finds the same request; no
-answer keeps everything. A credential a device holds already is refused as a new request
-(`already_paired`) and confirmed instead. An invitation names its code's generation (`g`): a
-request sent again once that code ended (a new code made, the Host restarted) is told so, never
-counted as a wrong code against the current one. Only
-the Host's refusal of the request itself drops it (a wrong code, no code, a conflicting ID, an
-invalid request); a refusal of the identity or challenge request before it does not, nor a
-version not this App's, which is said and waited out. The App shows the request code to compare
-on both screens (six digits the Host chose for the request; its ID stays a detail) and waits
-while it is open, a challenge before every poll; whether the request
-expired is the Host's answer, never this device's clock. Approved, the device confirms with its credential, and the Host is chosen and
-supervised. A Host restarted meanwhile knows no request: an approved device confirms by its
-credential alone; one the Host knows no device for is told so, which says nothing of whether it
-was approved before (it may have been, and revoked since).
+invitation's. On iPhone, a route on this network not reached is said with what iOS tells of its
+Local Network setting (`platform/network/local-network`, a TCP connection there that sends nothing):
+not allowed (C18) only when iOS says so; when it cannot say, the setting is one possible cause among
+others; when it let the connection through, nothing of it. Settings is offered for it, and coming
+back from there the check is made again (nothing was sent before). For an address entered by hand,
+the user compares the identity fingerprint the App found with the computer's screen. Then the App
+makes a request ID and a credential and keeps them (with the code, name and scopes) before anything
+carries them, has the identity sign a fresh challenge, and asks for `manage` under its own request
+ID with the credential's hash. An answer lost leaves the request kept. Going on, its credential is
+confirmed first (it may have been approved, and the Host restarted since): confirmed, it is saved,
+never asked for again; refused by the Host as unknown, the request is sent again as it was, and the
+Host finds the same request; no answer keeps everything. A credential a device holds already is
+refused as a new request (`already_paired`) and confirmed instead. An invitation names its code's
+generation (`g`): a request sent again once that code ended (a new code made, the Host restarted) is
+told so, never counted as a wrong code against the current one. Only the Host's refusal of the
+request itself drops it (a wrong code, no code, a conflicting ID, an invalid request); a refusal of
+the identity or challenge request before it does not, nor a version not this App's, which is said
+and waited out. The App shows the request code to compare on both screens (six digits the Host chose
+for the request; its ID stays a detail) and waits while it is open, a challenge before every poll;
+whether the request expired is the Host's answer, never this device's clock. Approved, the device
+confirms with its credential, and the Host is chosen and supervised. A Host restarted meanwhile
+knows no request: an approved device confirms by its credential alone; one the Host knows no device
+for is told so, which says nothing of whether it was approved before (it may have been, and revoked
+since).
 
 ### Leaving and resuming
 
@@ -615,7 +630,7 @@ are unchanged (`/welcome`, `/install`, `/pair`).
 | First use (the desktop application) | This computer's Host's connection page: the application connects it by itself, with no welcome page. |
 | First use (the Web App in a browser) | The welcome page: a Host's address or the installation guide; served by this computer's Host, see the last row. |
 | Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
-| An invitation link | Pairing with the Host it names. Scanning a QR code inside the App is not available yet; a link the system opens (from a code the camera read) is. |
+| An invitation link | Pairing with the Host it names: scanned in the App (iPhone), opened by the system (a code the Camera app read, a link shared), pasted, or its address and code entered. |
 | A page served by this computer's Host | "Authorize this browser" for this client, on this Host's review page. When the Host takes no local request now, the page says why: another local request is waiting, or local approval is closed (the first authorization has closed, and its owner has not reopened a window for one request, or that window ended). |
 
 - Opened from the Hosts, Close returns to the Hosts; any other entry returns as the flow

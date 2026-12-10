@@ -11,7 +11,8 @@
  *
  * It also watches the device's network path (`NWPathMonitor`) for as long as it lives: its kind,
  * and each change of it, which route probing follows
- * (src/platform/network/device-network.native.ts).
+ * (src/platform/network/device-network.native.ts); and tells whether the Local Network privacy
+ * setting lets the App reach an address there (src/platform/network/local-network.native.ts).
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 
@@ -64,6 +65,12 @@ export interface NativeTransportModule {
   /** The network path's kind as last reported: `wifi`, `wired`, `cellular`, `none` (not
    * satisfied), or `unknown` (another kind, or none reported yet). */
   networkKind(): string;
+  /** Whether iOS's Local Network privacy setting lets this App reach `host`:`port`, as a TCP
+   * connection there finds it within `timeoutMs`: `denied` only when the system says so (the
+   * connection's path unsatisfied for `localNetworkDenied`); `allowed` once it got through (ready,
+   * or refused by the host itself); `unknown` otherwise. Sends nothing over it. Absent where the
+   * platform has no such setting (the desktop application's bridge). */
+  localNetwork?(host: string, port: number, timeoutMs: number): Promise<string>;
   /** `onNetworkChange`: each change of the path (its kind or its interfaces) after the first
    * report, which is what it was when the module began. */
   addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };

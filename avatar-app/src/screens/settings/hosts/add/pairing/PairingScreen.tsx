@@ -24,6 +24,13 @@ import type { ClientProfile } from "../../../../../services/runtime";
 import { AddHostShell } from "../AddHostShell";
 import { PairingEntry } from "./components/PairingEntry";
 
+/** This App's page in the system's Settings, as the route gives it (iOS). */
+export interface PairingSettings {
+  open(): Promise<void>;
+  /** `listener` once the App is in use again after `open` sent the person there. */
+  returned(listener: () => void): () => void;
+}
+
 export interface PairingActions {
   begin(target: Omit<PairingTarget, "kind"> & { readonly kind?: PairingKind }): Promise<void>;
   request(): Promise<void>;
@@ -56,6 +63,11 @@ export interface PairingScreenProps {
   readonly connection: ConnectionState;
   /** The stage a saved pairing reached, by its saved Host: what an unknown outcome was of. */
   readonly stageOf: (entryId: string) => CredentialStage | null;
+  /** This App's page in the system's Settings (iOS: its Local Network switch); none elsewhere.
+   * Coming back from it, a check it was opened for is made again (nothing was sent before). */
+  readonly settings?: PairingSettings | null;
+  /** Scanning the computer's code with the camera (iOS); none where the App cannot. */
+  readonly onScan?: () => void;
   readonly onClose: () => void;
   readonly onOpenHost: (entryId: string) => void;
   readonly onDone: () => void;
@@ -119,6 +131,7 @@ interface Page {
 interface Context {
   readonly actions: PairingActions;
   readonly client: ClientProfile;
+  readonly settings: PairingSettings | null;
   readonly now: number;
   readonly connection: ConnectionState;
   readonly stageOf: (entryId: string) => CredentialStage | null;
@@ -187,6 +200,20 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions: [back],
         };
       }
+      // Where the platform has a Local Network setting (iOS) and a route is on this network.
+      const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: "Open Settings", onPress: () => void context.settings?.open() }];
+      if (step.localNetwork === "denied") {
+        // C18: as the platform says; nothing was sent, and coming back from Settings checks again.
+        return {
+          stage: 1,
+          eyebrow: "Connection",
+          title: "Allow local network access",
+          lead: `AlphaAvatar needs permission to reach ${host} on your Wi-Fi. Nothing was sent.`,
+          facts: [{ caption: "iPhone local network permission", title: "Not allowed", lines: ["Open Settings → AlphaAvatar → Local Network. Turn it on, then try again."] }],
+          notes: [{ title: "A permission of its own", text: "This is separate from camera access and from the Host approving this device." }],
+          actions: [back, ...openSettings, retry],
+        };
+      }
       if (step.reason === "server") {
         return {
           stage: 1,
@@ -216,12 +243,14 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
                 ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content). There is no bypass."
                 : client.kind === "desktop"
                   ? "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in System Settings."
-                  : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
+                  : step.localNetwork === "unknown"
+                    ? "The network, the Host being stopped, or Local Network access for AlphaAvatar: iOS could not say which. Settings → AlphaAvatar → Local Network."
+                    : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
             ],
           },
         ],
         notes: [{ title: "Remote Hosts", text: "A Host outside this network needs a secure address its owner provides: an invitation is not a network path." }],
-        actions: [back, retry],
+        actions: [back, ...openSettings, retry],
       };
     }
 
@@ -747,6 +776,15 @@ export function PairingScreen(props: PairingScreenProps) {
     void actions.begin({ kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
   }, [actions, client.sessionSecrets, deviceName, given, invitation, onTaken, taken]);
 
+  // Sent to Settings for the Local Network switch: back, the check is made again (it sends
+  // nothing; a request is only ever made after it).
+  const { settings = null } = props;
+  useEffect(() => {
+    if (settings === null || step.step !== "unreachable" || step.localNetwork === undefined) return undefined;
+    const { target } = step;
+    return settings.returned(() => void actions.begin(target));
+  }, [actions, settings, step]);
+
   // The countdown while waiting.
   useEffect(() => {
     if (step.step !== "waiting") return undefined;
@@ -776,6 +814,7 @@ export function PairingScreen(props: PairingScreenProps) {
         address={props.manual?.address}
         onClose={props.onClose}
         banner={banner}
+        onScan={props.onScan}
       />
     );
   }
@@ -783,6 +822,7 @@ export function PairingScreen(props: PairingScreenProps) {
   const page = pageOf(step, {
     actions,
     client,
+    settings,
     now: now(),
     connection: props.connection,
     stageOf: props.stageOf,

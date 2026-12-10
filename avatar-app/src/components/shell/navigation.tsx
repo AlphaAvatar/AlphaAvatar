@@ -27,6 +27,8 @@ export const paths = {
   hosts: "/settings/hosts",
   welcome: "/welcome",
   install: "/install",
+  /** Scanning the computer's code (iOS): what it reads opens as a link does. */
+  scan: "/scan",
   pair: (manual?: { readonly address?: string }) =>
     manual === undefined ? "/pair" : `/pair?mode=manual${manual.address ? `&address=${encodeURIComponent(manual.address)}` : ""}`,
   host: (id: string) => `/settings/host/${encodeURIComponent(id)}`,
@@ -49,7 +51,7 @@ export type Flow = "settings" | "onboarding";
 export function flowOf(path: string): Flow | null {
   const page = path.split("?")[0]!;
   if (page === "/settings" || page.startsWith("/settings/")) return "settings";
-  if (page === "/welcome" || page === "/install" || page === "/pair") return "onboarding";
+  if (page === "/welcome" || page === "/install" || page === "/pair" || page === "/scan") return "onboarding";
   return null;
 }
 

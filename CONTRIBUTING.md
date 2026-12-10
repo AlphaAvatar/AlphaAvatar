@@ -232,8 +232,17 @@ with the App's own module (`modules/alphaavatar-transport`, its Host transport),
 development build; Expo Go cannot load it. Sign with a Personal Team or a paid Apple Developer
 account. On a device, turn on Developer Mode; the development build loads its code from the
 Mac's Metro, so keep the iPhone on the Mac's network, and let it reach the Host there or by a
-secure remote address (`alphaavatar host pair --url`). TestFlight, App Store distribution and iOS CI
-are not set up yet.
+secure remote address (`alphaavatar host pair --url`). Scanning a code needs the camera of a
+real device: a simulator has none, and the App offers the invitation link and the address and
+code there instead.
+
+The iOS App workflow (`.github/workflows/ios-app.yml`) generates the native project
+(`expo prebuild`), checks what it declares (the camera's and Local Network's usage
+descriptions, no microphone, the `alphaavatar` link scheme), compiles it for the iOS
+Simulator unsigned, and opens an invitation link in a booted simulator with the App running and
+from a cold start, keeping screenshots and the App's log. It signs nothing and uploads nothing:
+TestFlight needs the Apple team, a registered bundle ID, its signing and an App Store Connect
+record, and acceptance needs a real iPhone.
 
 ## Code conventions
 

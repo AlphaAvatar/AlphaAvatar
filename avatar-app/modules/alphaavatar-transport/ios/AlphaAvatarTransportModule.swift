@@ -16,7 +16,9 @@ import Foundation
 ///
 /// For as long as it lives it watches the device's network path (`NetworkPath`): `networkKind`
 /// reads it, and `onNetworkChange` reports each change, sent from the path monitor's queue (so
-/// the module is Sendable: `served` is under its lock, the rest never changes).
+/// the module is Sendable: `served` is under its lock, the rest never changes). `localNetwork`
+/// tells whether the Local Network privacy setting lets the App reach an address
+/// (`LocalNetwork`).
 public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   private let lock = NSLock()
   private var served: Set<String> = []
@@ -60,6 +62,10 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
 
     AsyncFunction("verifyP256") { (spki: String, signature: String, data: String) -> Bool in
       IdentitySignature.verify(spki: spki, signature: signature, data: data)
+    }
+
+    AsyncFunction("localNetwork") { (host: String, port: Int, timeoutMs: Double) async -> String in
+      await LocalNetwork.check(host: host, port: port, timeoutMs: timeoutMs)
     }
 
     OnDestroy {

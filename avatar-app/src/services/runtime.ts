@@ -2,7 +2,7 @@ import type { PlatformCrypto } from "../platform/crypto";
 import type { LocalHostLink } from "../platform/desktop";
 import { systemClock, type AppActivity, type ClientKind, type Clock } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
-import type { DeviceNetwork } from "../platform/network";
+import type { DeviceNetwork, LocalNetworkAccess } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { HeldChanges } from "./access/held-changes";
 import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
@@ -36,6 +36,9 @@ export interface AppPlatform {
   readonly localHost?: LocalHostLink | null;
   /** What this App runs as (a browser when not said). */
   readonly client?: ClientKind;
+  /** Whether the platform's Local Network setting lets this App reach an address (iOS); none
+   * elsewhere. */
+  readonly localNetwork?: ((address: string) => Promise<LocalNetworkAccess>) | null;
 }
 
 /**
@@ -116,7 +119,7 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null, client = "browser" } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null, client = "browser", localNetwork = null } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
@@ -125,7 +128,7 @@ export class AppRuntime {
     const routes = new RouteProber({ network, clock: clock ?? systemClock });
     this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null });
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
-    this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin });
+    this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });
     this.services = {
       registry: this.#registry,
       supervisor: this.#connections.chosen,

@@ -4,7 +4,7 @@
 - **面向的用户：** 包括老人和孩子在内的普通用户。正常流程是安装、扫码、确认、使用，不要求理解或配置网络地址、端口、证书和路由器。高级的服务器配置单独保留，不是普通用户的必经步骤。
 - **起点：** 远端 `dev/v0.7.0` 的 `ca3ada26`（第一批第 7 步 §60 的提交），工作区干净。日期为 CST，2026-12-06 起。
 - **编号：** 接续[第一批](../../2026-11/2026-11-30/claude-code-avatar-app-batch1-zh.md)（§0–§29、§51–§60）和 [App／Host 联合重构](../2026-12-01/claude-code-app-host-refactor-zh.md)（§30–§50），本日志从 §61 开始。
-- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75–§87 是它的十三轮 review 修复。
+- **现行入口：** §61 是阶段 0：核对结果与阶段 1.1 的实施方案（已按 review 修订，见 §61.0）；§62 是阶段 1.1 的实现记录；§68 是阶段 1.2，§69–§73 是它的五轮 review 修复（§69 含页面归属，§71 含第一次完整的 macOS CI）；§74 是阶段 2 第一段（邀请、审批与设备管理），§75–§87 是它的十三轮 review 修复；§88 是阶段 2 第二段（移动端扫码、邀请入口、本地网络权限与 iOS 构建准备）。
 
 ## 61. 阶段 0：核对与实施准备（2026-12-06）
 
@@ -3398,3 +3398,157 @@ macOS job `148174935592` 的 15 个步骤全部成功：
 **清理：** `__pycache__`、`dist`、测试用的临时 Host 目录都已清理。
 
 停在 review，不暂存、不提交、不推送、不部署。
+
+## 88. 阶段 2 第二段：移动端扫码、邀请入口、本地网络权限与 iOS 构建准备（2026-12-10）
+
+### 88.0 起点与依据
+
+**起点：** `bb0515bc`（§87；HEAD 与远端一致，工作区干净）。
+
+**它自己的 CI（全部成功）：** Quality `48509074061`、Linux package `48509074131`、Docs site `48509074443`、macOS package `48509074062`。
+
+**依据：**
+- 仓库与日志：`AGENTS.md`、`CONTRIBUTING`，本日志 §61（阶段计划）与 §83–§87。
+- App 现有的配对流程：`/pair` 路由、`PairingScreen`、`PairingEntry` 和配对服务（去重、排队、到期判断）。
+- iOS 传输模块和 `app.config.ts`。
+- Figma（只读，没有修改）：`WuFvjjtdGfjuVLSPXl6Rfr` 的 "Settings — Hosts — Add Host" 页，包括：
+  - C16 "Scan the computer's code"；
+  - C17 "Allow camera access to scan"，以及 "Enable camera access in Settings"；
+  - C18 "Allow local network access"，以及 "Allow access to your Wi-Fi devices"；
+  - C19、O20；
+  - "C02 · Invitation and permission protocol"。
+
+**保留的既有规则：** 邀请的时序与恢复；Host 身份和操作目标的隔离；认证过期、未知结果、离页和重启后的恢复；本机请求只能由所有者通道决定；初始授权和所有者重新开放的窗口各自独立的生命周期。本段没有改动这些代码。
+
+### 88.1 扫码（iOS）
+
+**依赖：** `expo-camera` 使用 Expo 58 指定的 `~58.0.14`。配置插件写入相机用途说明，不加麦克风权限。
+
+**平台层 `platform/camera`：**
+- Web 上没有 App 内扫码（`codeScanner()` 返回 null）。
+- iOS 上包装 expo-camera：
+  - `access`：只读取当前权限，不询问；
+  - `ask`：显示系统提示，只在第一次；
+  - `Preview`：使用后置相机，只读取二维码，`active` 为 false 时停止且不读取。
+- 没有相机（例如模拟器）时，权限为 `unavailable`。
+
+**页面 `screens/settings/hosts/add/pairing/scan/ScanScreen`（地址 `/scan`，归入 onboarding 流程）：**
+- **各状态：**
+  - 读取中；
+  - 尚未询问："Allow camera"；
+  - 已允许：C16；
+  - 被拒绝：C17，提供 "Open Settings" 和其他入口；
+  - 没有相机："No camera to scan with"，提供链接、粘贴和手动输入。
+- **读到的内容：** 不是邀请、版本读不懂或无法解析时，页面说明并继续扫描，什么都不发送。读到邀请时，交给 `/pair?…`，与系统打开链接走同一条路：核对、审查、申请、保存、去重、排队、到期判断（E03），都沿用原有的配对服务和页面，没有另写状态机。
+- **只交出一次：** 同一个码被连续读到，只处理一次。交出一个邀请之后，或者按了 Cancel scan、Enter address & code、Close 之后，相机迟到的回调都不再交出。
+- **路由 `app/scan.tsx`：**
+  - 只有页面获得焦点、并且 App 在使用中，才设置 `active`；切到后台时相机停止，回到前台重新开启。
+  - 显示时、回到使用中时、从系统设置返回时，都会重新读取权限：在设置里打开后，自动继续扫描。
+
+**配对页：** iOS 上增加 "Scan code"。没有粘贴内容时它是主按钮，有粘贴内容时 "Check invitation" 是主按钮；Web 和桌面没有这个按钮。
+
+### 88.2 系统打开的邀请链接（并修复一个缺陷）
+
+- **冷启动与运行中：** 都由 expo-router 路由到 `/pair`（`scheme: alphaavatar`）。冷启动时以这个链接启动 App；App 已在运行时，在当前页面之上打开。
+- **发现并修复的缺陷：** 邀请可以带多条路线（Host 生成时每条路线一个 `r`）。expo-router 把重复的查询参数变成数组，而 `/pair` 的 `invitationOf` 只保留字符串值，所以多路线的邀请经链接打开时会丢掉所有 `r`，解析失败（"The invitation names no address"）。扫码走同一条路，同样会失败。现在按顺序保留数组中的每一项。
+- 修复前，四项多路线测试会失败：扫码、排队、冷启动、运行中。
+
+### 88.3 本地网络权限
+
+- **原生端 `LocalNetwork.swift`：** 对地址建立一个 TCP 连接，不发送任何内容，最长 3 秒。
+  - 只有连接路径因 `localNetworkDenied` 无法满足时，才回答 `denied`；iOS 首次弹出提示期间也是这样。
+  - 连接就绪，或者被对方拒绝（说明已到达那台主机，只是没有服务在监听），回答 `allowed`。
+  - 其余情况（超时、其他原因）回答 `unknown`。
+- **JS：**
+  - 模块新增可选的 `localNetwork`：桌面应用的桥接没有它。
+  - `platform/network/local-network`：Web 上为 null。
+  - 经 `AppPlatform.localNetwork` 传给配对服务。
+- **配对服务：** 核对阶段，因 `network` 或 `timeout` 无法到达，且邀请中有本网络的路线（`routeKind` 为 `lan`）时，才询问一次，结果记在 unreachable 步骤的 `localNetwork` 上：
+  - `denied`：显示 C18 "Allow local network access"，标明 "Not allowed"，提供 "Open Settings" 和 "Try again"；
+  - 无法判断：显示原来的 "Cannot reach" 页面，把这项设置列为可能原因之一（"iOS could not say which"），并提供 "Open Settings"；
+  - `allowed`：不提这项设置；
+  - 远程路线、服务器错误、没有这项设置的平台：不询问。
+  - 询问期间如果开始了新的核对，旧的结果不显示。
+- **从设置返回后：**
+  - `platform/environment/settings`：`open()` 打开本 App 在系统设置中的页面；`returned()` 只在 App 真正进入过后台、再回到使用中时通知（去设置途中的 `inactive` 不算），并且只在有人监听时才监视。
+  - 页面收到通知后自动重新核对。这一步发生在发出请求之前，所以不会创建新请求。
+
+**明确区分的几类情况：** 权限问题（C18）、Host 不可达（"Cannot reach"）、身份不符（`not_this_host`、`unverified`）、协议不兼容（`incompatible`），沿用各自原有的步骤。没有放宽任何身份核验或连接安全限制，也没有改动开发机的网络入口。
+
+### 88.4 iOS 构建配置与 CI
+
+**配置（`expo config` 实际读取的 iOS Info.plist）：**
+- 有 `NSCameraUsageDescription`、`NSLocalNetworkUsageDescription`；
+- 没有 `NSMicrophoneUsageDescription`；
+- `CFBundleURLSchemes` 含 `alphaavatar`；
+- Bundle ID 仍是开发用的 `io.alphaavatar.app.dev`，可通过 `ALPHAAVATAR_IOS_BUNDLE_ID` 设置。
+
+**新增工作流 `.github/workflows/ios-app.yml`（macos-15）：**
+- `expo prebuild` 生成原生工程，并核对上述 plist 键（有麦克风说明时失败）；
+- `pod install`；
+- 不签名地为 iOS 模拟器做 Release 编译，并核对编译产物的 Bundle ID；
+- 在启动的模拟器中安装并启动 App，分别在运行时和冷启动时用 `simctl openurl` 打开一个双路线的邀请链接，确认 App 进程仍在；保留三张截图和 App 日志，作为 artifact。
+- 不签名、不归档、不上传。
+
+**本地能做的检查：**
+- YAML 能解析，内嵌的 Python 能编译。
+- 在 Linux 上用桩模块对 iOS 模块的 Swift 做类型检查：`swiftc -typecheck`，Swift 5 和 6 两种模式都通过。为此补充了 Network 桩的 `NWConnection`、`NWEndpoint`、`NWError`、`NWPath.unsatisfiedReason`。这只是对照桩的类型检查，不算 iOS 编译。
+- 这个工作流还没有运行过，结果要看本段提交推送后的 CI。
+
+### 88.5 验证
+
+| 层次 | 内容 | 结果 |
+| --- | --- | --- |
+| 单元（受控端口） | 配对服务的本地网络判断：`denied`、`unknown`、`allowed`、判断时出错、远程路线、服务器错误、没有这项设置、询问期间开始新的核对 | 6 项通过；去掉这项判断后 3 项失败 |
+| 页面测试 | `ScanScreen`：只交出一次、无效码、离开后迟到的回调、不在使用中、尚未询问、被拒绝、没有相机 | 10 项通过；去掉"只交出一次"的保护后 3 项失败 |
+| 页面测试 | `PairingScreen`：C18、无法判断时的说明、从设置返回后自动核对一次、不提设置的情况 | 3 项通过 |
+| 路由测试（真实 runtime 和配对服务，替身 Host、相机、设置、前后台） | 从 Add Host 扫码，到核对（保留两条路线，什么都不发送，迟到的回调不再核对）；无效码；后台关闭相机、前台重新开启；拒绝后从设置返回自动继续；尚未询问时询问一次；等待审批时扫到新邀请会排队；冷启动和运行中打开链接 | 8 项通过；恢复旧的 `invitationOf` 后 4 项失败；"相机始终开启"时后台那项失败 |
+| 全量 | App `typecheck`、`lint`、`protocol --check`、`build:web` | 通过（`dist` 已删除）；App 测试 45 个文件、922 项通过 |
+| 真实 Host 集成 | 8 个文件，76 项通过（契约应答不变） | 本段没有新增真实 Host 测试：扫码和链接最终交给的是原有配对流程，它与真实 Host 的配对由既有集成测试覆盖。多路线链接的修复由路由测试证明 |
+| iOS | 编译、模拟器 | 尚未执行，依赖 §88.4 的 CI |
+| 真机、TestFlight | 相机扫码、本地网络提示、局域网联调 | 没有执行 |
+
+Host、原生的 macOS 端、协议都没有改动，所以没有重跑 pytest、HostCore 和 Swift 运行测试。
+
+### 88.6 交给设计方的缺口（本轮不改设计，沿用已确认的功能布局）
+
+1. **"尚未询问相机"：** 系统提示之前的说明页（标题沿用 C16，主按钮 "Allow camera"），没有对应设计。
+2. **"No camera to scan with"：** 没有相机（模拟器、无相机设备）时的页面，没有对应设计。
+3. **扫到无效码：** 扫到的不是邀请或版本不支持时，页面在取景区上方用 Notice 提示，并继续扫描，没有对应设计。
+4. **本地网络"无法判断"：** 设计中的 C18 和 "Allow access to your Wi-Fi devices" 都写"不允许"。iOS 无法判断时，代码沿用 "Cannot reach" 页面，把这项设置列为可能原因之一，并提供 "Open Settings"。需要设计方给出这个变体。
+5. **按钮位置的差异：**
+   - C16 的 "Enter address & code" 在面板侧边，代码放在底部操作栏；
+   - C17 的设置是图标按钮，代码是文字按钮 "Open Settings"；
+   - C19（Open a connection invitation）新增 "Scan code"，没有粘贴内容时它是主按钮。
+6. **眉标：** 设计中的眉标 "Connection · My Mac"，扫码时还不知道 Host 名称，代码只写 "Connection"。
+
+新增的文案都集中在各页面的同一处，便于以后接入中英文。App 目前没有国际化机制，没有另建一套。
+
+### 88.7 TestFlight 与真机：已完成与缺项
+
+- **已完成：** 原生模块和权限说明（相机、本地网络、无麦克风）、链接方案、构建配置，以及 iOS 模拟器编译与链接冒烟测试的 CI（待首次运行）。
+- **缺项（需要你提供或决定）：**
+  1. Apple Developer 团队（Team ID）及其成员权限；
+  2. 正式 Bundle ID（目前是 `io.alphaavatar.app.dev`）及其在 Apple 开发者后台的注册；
+  3. App Store Connect 上的 App 记录；
+  4. 签名方式：Apple Distribution 证书和描述文件，或用于自动签名的 App Store Connect API 密钥；放进仓库 secrets 后，才能在 CI 中归档和上传；
+  5. 出口合规的答复（`ITSAppUsesNonExemptEncryption`）：App 只使用系统的 TLS 和 CryptoKit，看起来属于豁免，但需要你确认后再写入配置；
+  6. TestFlight 测试信息（测试说明、联系方式）和测试人员；
+  7. 一部真实的 iPhone，与 Host 在同一 Wi‑Fi 下，用来验收扫码、相机权限、本地网络提示及拒绝后再允许、切后台。
+- 签名、归档、上传、TestFlight 都没有执行。
+
+### 88.8 范围与未验收
+
+- 不进入后续阶段。P09 作废邀请、权限选择、Host 运行实例绑定、原型连接缺口，保持原来的登记状态：本段没有遇到依赖它们的阻塞。
+- 本机桌面 App 自动连接本机 Host 的路径不变；桌面和 Web 上没有扫码按钮。
+- 未验收：iOS 编译、模拟器运行（待 CI）、真机、签名、TestFlight；真实 Mac 上的系统认证、窗口隔离；公证。
+
+### 88.9 收尾
+
+**其他检查：**
+- 文档检查：101 个文档，0 个问题。文档站从工作树克隆构建成功，74 项通过，克隆已删除。
+- `ruff check`、`ruff format --check`、`git diff --check` 都通过。
+
+**清理：** `__pycache__`、`dist`、测试用的临时 Host 目录都已清理；本机没有生成 `ios/`。
+
+停在 review，不暂存、不提交、不推送、不部署。本段提交推送后，要核对它自己的五项 CI，其中新增的 iOS App 是第一次运行。

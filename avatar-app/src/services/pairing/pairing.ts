@@ -47,7 +47,7 @@
 import type { PlatformCrypto } from "../../platform/crypto";
 import { systemClock, type AppActivity, type Clock } from "../../platform/environment";
 import type { HttpTransport } from "../../platform/http";
-import { unchangingNetwork, type DeviceNetwork, type NetworkKind } from "../../platform/network";
+import { unchangingNetwork, type DeviceNetwork, type LocalNetworkAccess, type NetworkKind } from "../../platform/network";
 import type { SecretPersistence, StorageFailure, StorageOutcome } from "../../platform/storage/types";
 import { DeviceCredential, HostError, fingerprintOf, hostIdOf, normalizeHostAddress } from "../../protocol";
 import type { Scope } from "../../protocol";
@@ -70,7 +70,7 @@ import {
   type PairingKind,
 } from "../hosts/host-registry";
 import { reachRoute, recordReached, type RouteReached } from "../hosts/reach";
-import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
+import { RouteProber, RoutesFailed, mostTelling, routeFailed, routeKind, type Taken } from "../hosts/routes";
 import { IdentityError, prove, type Expected, type IdentityProblem } from "../hosts/verify";
 
 /** What the first management connection asks for: the plan's (§13.10), never `pair`. */
@@ -152,6 +152,10 @@ export type PairingStep =
        * cryptography to check a Host by (a page that is not a secure context). */
       readonly reason: "network" | "timeout" | "server" | "offline" | "unsupported" | "blocked";
       readonly target: PairingTarget;
+      /** No answer (`network`, `timeout`) where a route is on this device's local network, and
+       * the platform has a Local Network setting (iOS): `denied`, as the platform says (C18);
+       * `unknown`, when it cannot say (it may be the setting, or not). Absent otherwise. */
+      readonly localNetwork?: "denied" | "unknown";
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
   /** A certificate nothing vouches for, and no signed document listing its key (or a platform
@@ -266,6 +270,9 @@ export interface PairingServiceOptions {
   readonly timeouts?: Partial<Timeouts>;
   /** The origin this page was served from (Web), where a Host's local entry may serve it. */
   readonly pageOrigin?: string | null;
+  /** Whether the platform's Local Network setting lets this App reach an address (iOS); none
+   * where it has no such setting. */
+  readonly localNetwork?: ((address: string) => Promise<LocalNetworkAccess>) | null;
 }
 
 /** A Host's local entry, as it names itself: plain HTTP on this computer's loopback address, its
@@ -348,6 +355,7 @@ export class PairingService {
   readonly #routes: RouteProber;
   readonly #timeouts: Partial<Timeouts> | undefined;
   readonly #pageOrigin: string | null;
+  readonly #localNetwork: ((address: string) => Promise<LocalNetworkAccess>) | null;
   readonly #unsubscribe: () => void;
 
   // The step shown, and who listens to it.
@@ -387,6 +395,7 @@ export class PairingService {
     this.#routes = options.routes ?? new RouteProber({ network, clock: this.#clock });
     this.#timeouts = options.timeouts;
     this.#pageOrigin = options.pageOrigin ?? null;
+    this.#localNetwork = options.localNetwork ?? null;
     this.#unsubscribe = network.subscribe(this.#networkChanged);
   }
 
@@ -544,6 +553,18 @@ export class PairingService {
     return null;
   }
 
+  /** `step`, an unreachable Host whose routes include one on this device's local network, with
+   * what the platform says of its Local Network setting there: `denied` only as it says so;
+   * `unknown` when it cannot say; let through (`allowed`), nothing of it (the Host is just not
+   * reached). Asks nothing of the Host. */
+  async #localNetworkOf(step: PairingStep): Promise<PairingStep> {
+    if (step.step !== "unreachable" || (step.reason !== "network" && step.reason !== "timeout") || this.#localNetwork === null) return step;
+    const local = step.target.routes.find((route) => routeKind(route) === "lan");
+    if (local === undefined) return step;
+    const said = await this.#localNetwork(local).catch((): LocalNetworkAccess => "unknown");
+    return said === "allowed" ? step : { ...step, localNetwork: said };
+  }
+
   /** The step an error says the check ended at, when it is not one to continue past. */
   #checkFailed(error: unknown, target: PairingTarget): PairingStep {
     if (error instanceof RoutesFailed) {
@@ -637,7 +658,8 @@ export class PairingService {
     try {
       taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal });
     } catch (error) {
-      if (fresh()) this.#show(this.#checkFailed(error, target));
+      const failed = await this.#localNetworkOf(this.#checkFailed(error, target));
+      if (fresh()) this.#show(failed);
       return;
     }
     if (!fresh()) return;
@@ -665,7 +687,8 @@ export class PairingService {
       try {
         open = await reached.sending.localState({ signal });
       } catch (error) {
-        if (fresh()) this.#show(this.#checkFailed(error, shown));
+        const failed = await this.#localNetworkOf(this.#checkFailed(error, shown));
+        if (fresh()) this.#show(failed);
         return;
       }
       if (!fresh()) return;

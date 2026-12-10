@@ -2,16 +2,19 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo } from "react";
 
 import { paths, useNavigate, useEntryNote } from "../components/shell/navigation";
+import { codeScanner } from "../platform/camera";
+import { systemSettings } from "../platform/environment";
 import { PairingScreen } from "../screens/settings/hosts/add/pairing/PairingScreen";
 import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
 
-/** The invitation the App was opened with (alphaavatar://pair?…), rebuilt from the route's
- * query; none when the route was opened by hand. */
-function invitationOf(params: Record<string, string | string[] | undefined>): string | undefined {
+/** The invitation the App was opened with (alphaavatar://pair?…, the system opening it, or a
+ * code scanned), rebuilt from the route's query; none when the route was opened by hand. A
+ * name given more than once (an invitation's routes, `r`) keeps each, in order. */
+export function invitationOf(params: Record<string, string | string[] | undefined>): string | undefined {
   if (params.v === undefined) return undefined;
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
-    if (typeof value === "string") query.set(name, value);
+    for (const one of typeof value === "string" ? [value] : (value ?? [])) query.append(name, one);
   }
   return `alphaavatar://pair?${query.toString()}`;
 }
@@ -43,6 +46,9 @@ export default function Pair() {
   }, [pairing]);
 
   const manual = params.mode === "manual" ? { address: typeof params.address === "string" ? params.address : "" } : undefined;
+  // iOS: Settings (its Local Network switch), and scanning the computer's code.
+  const settings = useMemo(() => systemSettings(), []);
+  const scans = useMemo(() => codeScanner() !== null, []);
 
   return (
     <PairingScreen
@@ -58,6 +64,8 @@ export default function Pair() {
       now={Date.now}
       connection={connection}
       stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}
+      settings={settings}
+      onScan={scans ? () => navigate.replace(paths.scan) : undefined}
       onClose={() => navigate.close("onboarding", paths.interaction)}
       onOpenHost={(entryId) => navigate.finish("onboarding", paths.host(entryId))}
       onDone={() => navigate.close("onboarding", paths.interaction)}

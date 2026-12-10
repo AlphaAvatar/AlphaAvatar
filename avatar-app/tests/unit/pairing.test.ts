@@ -1850,3 +1850,62 @@ describe("a pairing the Host confirmed, its Host not chosen here", () => {
     expect(step(service).step).toBe("idle");
   });
 });
+
+describe("a Host not reached on this device's local network: the platform's Local Network setting said as it says", () => {
+  const LAN = "https://192.168.1.99:8091";
+  const REMOTE = "https://host.example:8092";
+
+  it.each([
+    ["denied", "denied"],
+    ["unknown", "unknown"],
+  ] as const)("the platform saying %s: the step says so (%s); nothing sent", async (said, shown) => {
+    const asked: string[] = [];
+    const service = pairing({ localNetwork: async (address) => (asked.push(address), said) });
+    await service.begin(invited(LAN));
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network", localNetwork: shown, target: { address: LAN } });
+    expect(asked).toEqual([LAN]);
+    expect(network.received.filter((request) => request.method !== "GET")).toEqual([]);
+  });
+
+  it("the platform letting it through: not reached, and nothing said of the setting (the Host itself not answering)", async () => {
+    const service = pairing({ localNetwork: async () => "allowed" });
+    await service.begin(invited(LAN));
+    const shown = step(service);
+    expect(shown).toMatchObject({ step: "unreachable", reason: "network" });
+    expect("localNetwork" in shown).toBe(false);
+  });
+
+  it("the platform failing to say: unknown, never denied", async () => {
+    const service = pairing({ localNetwork: async () => Promise.reject(new Error("no module")) });
+    await service.begin(invited(LAN));
+    expect(step(service)).toMatchObject({ step: "unreachable", localNetwork: "unknown" });
+  });
+
+  it("no route on this network, an answer with an error, or no such setting (a browser): the setting never asked about", async () => {
+    const asked: string[] = [];
+    const service = pairing({ localNetwork: async (address) => (asked.push(address), "denied") });
+    await service.begin(invited(REMOTE));
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network" });
+    expect("localNetwork" in step(service)).toBe(false);
+
+    network.fail("/hello", { status: 502, body: "<html>Bad Gateway</html>" });
+    await service.begin(invited());
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "server" });
+    expect(asked).toEqual([]);
+
+    const none = pairing({ localNetwork: null });
+    await none.begin(invited(LAN));
+    expect("localNetwork" in step(none)).toBe(false);
+  });
+
+  it("another check begun while the setting was being asked about: what it says of the first is never shown", async () => {
+    let answer: (said: "denied") => void = () => undefined;
+    const service = pairing({ localNetwork: () => new Promise((done) => (answer = done)) });
+    const first = service.begin(invited(LAN));
+    await settle();
+    await service.begin(invited());
+    answer("denied");
+    await first;
+    expect(step(service).step).not.toBe("unreachable");
+  });
+});

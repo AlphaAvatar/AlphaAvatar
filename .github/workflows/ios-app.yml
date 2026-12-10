@@ -1,0 +1,116 @@
+name: iOS App
+
+# The App for iPhone, built from its source as an iOS application: Expo's prebuild (its native
+# project from app.config.ts: the camera's and Local Network's usage descriptions, no
+# microphone, the `alphaavatar` link scheme, the transport module), compiled with Xcode for the
+# iOS Simulator without signing, installed into a booted simulator and given an invitation link
+# both ways the system gives one: the App running, and the App started by it. Screenshots and
+# the App's log of each are kept. A compile and a simulator run only: a simulator has no camera
+# and no Host on its network; signing, archiving and TestFlight need the Apple team's identity
+# and a real iPhone, none of which this runs.
+on:
+  push:
+    branches: ["main", "dev/**"]
+    paths:
+      - ".github/workflows/ios-app.yml"
+      - "VERSION"
+      - "avatar-app/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-app-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      BUNDLE_ID: io.alphaavatar.app.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The machine
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -i ios
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The App's dependencies
+        working-directory: avatar-app
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Its native iOS project, and what it declares
+        working-directory: avatar-app
+        run: |
+          pnpm exec expo prebuild --platform ios --clean --no-install
+          plist=ios/AlphaAvatar/Info.plist
+          plutil -extract NSCameraUsageDescription raw "$plist"
+          plutil -extract NSLocalNetworkUsageDescription raw "$plist"
+          if plutil -extract NSMicrophoneUsageDescription raw "$plist" >/dev/null 2>&1; then
+            echo "A microphone usage description: scanning never records" >&2
+            exit 1
+          fi
+          plutil -p "$plist" | grep -q '"alphaavatar"'
+      - name: CocoaPods
+        working-directory: avatar-app/ios
+        run: pod install
+      - name: Compiled for the iOS Simulator (Release, unsigned)
+        working-directory: avatar-app/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace AlphaAvatar.xcworkspace -scheme AlphaAvatar -configuration Release \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 60
+          app=build/Build/Products/Release-iphonesimulator/AlphaAvatar.app
+          [[ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" == "$BUNDLE_ID" ]]
+      - name: In a simulator, an invitation link opened with the App running and from a cold start
+        working-directory: avatar-app
+        run: |
+          set -euo pipefail
+          out=ios-simulator
+          mkdir -p "$out"
+          app=ios/build/Build/Products/Release-iphonesimulator/AlphaAvatar.app
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = [d["udid"] for runtime, list_ in devices.items() if "iOS" in runtime for d in list_ if d["name"].startswith("iPhone")]
+          print(found[-1])')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          # An invitation as a Host makes one, its two routes (the first a documentation address
+          # nothing answers): the App checks it, and says it cannot reach the Host.
+          key=$(python3 -c 'print("A" * 87)')
+          link="alphaavatar://pair?v=2&ik=${key}&code=ABCD-EFGH&g=0123456789abcdef&expires=2099-01-01T00%3A10%3A00Z&r=https%3A%2F%2F192.0.2.10%3A8092&r=https%3A%2F%2Fstudio.local%3A8092"
+          alive() { xcrun simctl spawn "$udid" launchctl list | grep -q "UIKitApplication:${BUNDLE_ID}"; }
+
+          xcrun simctl launch "$udid" "$BUNDLE_ID"
+          sleep 25
+          xcrun simctl io "$udid" screenshot "$out/1-started.png"
+          xcrun simctl openurl "$udid" "$link"
+          sleep 20
+          xcrun simctl io "$udid" screenshot "$out/2-link-while-running.png"
+          alive
+
+          xcrun simctl terminate "$udid" "$BUNDLE_ID"
+          sleep 3
+          xcrun simctl openurl "$udid" "$link"
+          sleep 30
+          xcrun simctl io "$udid" screenshot "$out/3-link-cold-start.png"
+          alive
+          xcrun simctl spawn "$udid" log show --last 5m --style compact --predicate 'process == "AlphaAvatar"' > "$out/app.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: avatar-app/ios-simulator
+          if-no-files-found: warn

@@ -206,7 +206,9 @@ cd avatar-app && pnpm protocol                        # src/protocol/generated.t
 
 两份产物都提交到仓库；Quality 工作流分别以 `--check` 运行它们，任何一份过期都会失败。行为发生变化、而契约结构上看不出来时，递增 `api/contract.py` 中的 `SEMANTIC_REVISION`。
 
-构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。TestFlight、App Store 分发和 iOS CI 尚未建立。
+构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。扫码需要真机的相机：模拟器没有相机，App 在那里改为提供邀请链接、地址和配对码。
+
+iOS App 工作流（`.github/workflows/ios-app.yml`）生成原生工程（`expo prebuild`），核对它声明的内容（相机和本地网络的用途说明、没有麦克风、`alphaavatar` 链接方案），不签名地为 iOS 模拟器编译，并在启动的模拟器中分别在 App 运行时和冷启动时打开一个邀请链接，保留截图和 App 的日志。它不签名，也不上传：TestFlight 需要 Apple 团队、已注册的 Bundle ID 及其签名和 App Store Connect 记录，验收需要真实的 iPhone。
 
 ## 代码约定
 

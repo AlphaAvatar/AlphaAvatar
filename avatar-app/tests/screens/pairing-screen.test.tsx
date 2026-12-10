@@ -1,6 +1,6 @@
 /** The pairing screens: what each step says and offers, with stand-in actions. */
 import { describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
 import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/settings/hosts/add/pairing/PairingScreen";
 import type { CredentialStage } from "../../src/services/hosts/host-registry";
@@ -473,5 +473,52 @@ describe("the pairing screens", () => {
       await show({ step: "not_requested", reason: "busy", target: HERE, entryId: null });
       expect(screen.getByText("Another request waits on this computer")).toBeTruthy();
     });
+  });
+});
+
+describe("a Host not reached on this device's local network (Figma C18)", () => {
+  const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+
+  /** Settings as the route gives it: opened, and come back from (`back`). */
+  function settings() {
+    const listeners = new Set<() => void>();
+    return {
+      open: jest.fn(async () => undefined),
+      returned: (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener)),
+      back: () => act(() => listeners.forEach((listener) => listener())),
+      listening: () => listeners.size,
+    };
+  }
+
+  it("the platform saying it is not allowed: C18, Settings, and trying again; coming back from Settings checks again, by itself, once", async () => {
+    const given = actions();
+    const system = settings();
+    await show({ step: "unreachable", reason: "network", target: TARGET, localNetwork: "denied" }, given, { client: MOBILE, settings: system });
+    expect(screen.getByText("Allow local network access")).toBeTruthy();
+    expect(screen.getByText("Not allowed")).toBeTruthy();
+    expect(screen.getByText(/Settings → AlphaAvatar → Local Network/)).toBeTruthy();
+    await press("Open Settings");
+    expect(system.open).toHaveBeenCalledTimes(1);
+    await system.back();
+    expect(given.begin).toHaveBeenCalledTimes(1);
+    expect(given.begin).toHaveBeenCalledWith(TARGET);
+    await press("Try again");
+    expect(given.begin).toHaveBeenCalledTimes(2);
+  });
+
+  it("the platform unable to say: not reached, the setting one possible cause among others, never said not allowed", async () => {
+    const system = settings();
+    await show({ step: "unreachable", reason: "timeout", target: TARGET, localNetwork: "unknown" }, actions(), { client: MOBILE, settings: system });
+    expect(screen.getByText(/^Cannot reach/)).toBeTruthy();
+    expect(screen.getByText(/iOS could not say which/)).toBeTruthy();
+    expect(screen.queryByText("Not allowed")).toBeNull();
+    expect(screen.getByLabelText("Open Settings")).toBeTruthy();
+  });
+
+  it("nothing said of the setting (a Host elsewhere, a browser): no Settings, nothing checked on coming back", async () => {
+    const system = settings();
+    await show({ step: "unreachable", reason: "network", target: TARGET }, actions(), { client: MOBILE, settings: system });
+    expect(screen.queryByLabelText("Open Settings")).toBeNull();
+    expect(system.listening()).toBe(0);
   });
 });

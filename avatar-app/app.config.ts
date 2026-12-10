@@ -33,7 +33,18 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundler: "metro",
     output: "single",
   },
-  plugins: ["expo-router"],
+  plugins: [
+    "expo-router",
+    // Scanning the computer's code only: no microphone, no recording.
+    [
+      "expo-camera",
+      {
+        cameraPermission: "AlphaAvatar uses the camera only to scan the connection code your computer shows.",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
+  ],
   extra: {
     // Which build this is (a git description and CI run), for diagnosis; null when not set.
     buildId: process.env.ALPHAAVATAR_BUILD_ID ?? null,

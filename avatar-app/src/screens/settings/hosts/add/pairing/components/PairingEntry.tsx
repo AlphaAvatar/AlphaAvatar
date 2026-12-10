@@ -17,6 +17,7 @@ export function PairingEntry({
   address: given = "",
   onClose,
   banner,
+  onScan,
 }: {
   /** What this App is: whether a secret can be kept for the tab's session only (a browser),
    * the one place where remembering it is a choice. */
@@ -29,6 +30,8 @@ export function PairingEntry({
   readonly address?: string;
   readonly onClose: () => void;
   readonly banner?: ReactNode;
+  /** Scanning the computer's code with the camera (iOS); none where the App cannot. */
+  readonly onScan?: () => void;
 }) {
   const [mode, setMode] = useState<"invite" | "manual">(manual ? "manual" : "invite");
   const [invitation, setInvitation] = useState("");
@@ -88,11 +91,16 @@ export function PairingEntry({
         footer={{
           actions: [
             { label: "Enter address & code", onPress: () => setMode("manual") },
-            { label: "Check invitation", onPress: openInvitation, primary: true, disabled: invitation.trim() === "" },
+            ...(onScan === undefined ? [] : [{ label: "Scan code", onPress: onScan, primary: invitation.trim() === "" }]),
+            { label: "Check invitation", onPress: openInvitation, primary: onScan === undefined || invitation.trim() !== "", disabled: invitation.trim() === "" },
           ],
         }}
       >
-        <PageHeading eyebrow="Connection" title="Open a connection invitation" lead="Paste the invitation link the computer shows. Scanning its code with the Camera app opens this page with it." />
+        <PageHeading
+          eyebrow="Connection"
+          title="Open a connection invitation"
+          lead={onScan === undefined ? "Paste the invitation link the computer shows. Scanning its code with the Camera app opens this page with it." : "Scan the code the computer shows, or paste its invitation link."}
+        />
         <Panel side={<Note title="Check before connecting">An invitation supplies connection details. It does not make the address reachable or trusted: both are checked next, and nothing secret is sent before.</Note>}>
           <Field label="Invitation" value={invitation} onChange={setInvitation} placeholder="alphaavatar://pair?…" multiline note="Treat it as temporary private information." />
           <Field label="This device name" value={name} onChange={setName} note="Shown to the person approving the request." />
