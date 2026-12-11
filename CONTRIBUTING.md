@@ -266,7 +266,10 @@ and written screens). Then: routes that answer nowhere say the Host cannot be
 reached; a link whose second route is the Host's reaches the review before any request (so no
 route was dropped), and the Host holds no request afterwards. A check that fails is recorded and
 the rest still run, so the cold start and the Host's requests are checked whatever came before;
-the job fails at the end. Screenshots, their text and the App's log are kept as evidence only,
+the job fails at the end. A screenshot or its recognition failing fails its check, whatever it
+printed (its error kept). A command of the App's life failing (launch, open a link, terminate) is
+recorded with the check it serves, and that check is blocked, never passed: a cold start whose
+terminate failed is not taken for one. Screenshots, their text and the App's log are kept as evidence only,
 with what diagnoses a failure: the build is made with `ALPHAAVATAR_DIAGNOSTICS=1` (its Info.plist's
 `AlphaAvatarDiagnostics`), so the App notes each route attempt (its kind, route, budget, start and
 end) and each native exchange (its URLSession session and task, `resume`, `cancel`, completion

@@ -121,6 +121,12 @@ describe("the iOS smoke test's screen check, as the workflow runs it", () => {
     expect(screen(readFileSync(join(RECORDED, "welcome-open-prompt.txt"), "utf8"), "").passed).toBe(false);
   });
 
+  it("review of d5b93308: text that cannot be read (no file) is no page: exit 2, which the workflow's check takes for a failure", () => {
+    const result = spawnSync("bash", ["scripts/ios-smoke-screen.sh", join(scratch, "absent.txt"), "Cannot reach"], { cwd: APP, encoding: "utf8" });
+    expect(result.status).toBe(2);
+    expect(readFileSync(WORKFLOW, "utf8")).toContain("if (( shows != 1 )); then");
+  });
+
   it("the workflow has the one check: the prompt is told nowhere else in it", () => {
     const workflow = readFileSync(WORKFLOW, "utf8");
     expect(workflow).toContain('bash scripts/ios-smoke-screen.sh "$out/$name.txt" "$text"');
