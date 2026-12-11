@@ -275,7 +275,14 @@ jobs:
               fi
               shows=0
               bash scripts/ios-smoke-screen.sh "$out/$name.txt" "$text" || shows=$?
-              if (( shows == 0 )); then return 0; fi
+              if (( shows == 0 )); then
+                # Shown, but only once the time was up (a limit is whole seconds): not in time.
+                if (( $(monotonic) > end )); then
+                  echo "On the screen only after ${seconds}s (screenshots and recognition included): ${text:-(any page)}" >&2
+                  return 1
+                fi
+                return 0
+              fi
               if (( shows == 3 )); then
                 echo "The system's own prompt to open the link is up: the link never reached the App" >&2
                 cat "$out/$name.txt" >&2

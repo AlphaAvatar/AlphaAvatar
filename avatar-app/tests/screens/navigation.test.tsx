@@ -20,17 +20,20 @@ import HostConfiguration from "../../src/app/settings/host/[id]/configuration";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Settings from "../../src/app/settings/index";
-import Preferences from "../../src/app/settings/preferences";
+import Preferences from "../../src/app/settings/preferences/index";
+import Language from "../../src/app/settings/preferences/language";
 import Welcome from "../../src/app/welcome";
 import Workbench from "../../src/app/workbench";
 import { NavigationFlows, OpenFlows } from "../../src/components/shell/navigation";
 import type { ConnectionView } from "../../src/services/connection/connection-view";
 import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PairingStep } from "../../src/services/pairing/pairing";
+import { AppPreferences } from "../../src/services/preferences/app-preferences";
 import { AppServicesProvider } from "../../src/services/react";
 import type { AppRuntime } from "../../src/services/runtime";
 import type { LocalHostStep } from "../../src/services/hosts/local-host";
 import { connected, savedHost, NO_LOCAL_HOST, connectionsOf, DESKTOP, MOBILE } from "../support/screens";
+import { MemoryRecords } from "../support/stores";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 
@@ -82,6 +85,7 @@ function services({ desktop = false, step }: { readonly desktop?: boolean; reado
       connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
       localHost,
       client: desktop ? DESKTOP : MOBILE, // The App on a device (the tests run as iOS)
+      preferences: new AppPreferences({ records: new MemoryRecords() }),
       pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
     },
   } as unknown as AppRuntime;
@@ -119,7 +123,8 @@ async function app(initialUrl: string, options: { readonly desktop?: boolean; re
       install: Install,
       pair: Pair,
       "settings/index": Settings,
-      "settings/preferences": Preferences,
+      "settings/preferences/index": Preferences,
+      "settings/preferences/language": Language,
       "settings/hosts": Hosts,
       "settings/host/[id]/index": HostOverview,
       "settings/host/[id]/configuration": HostConfiguration,

@@ -1,25 +1,37 @@
 /**
- * App preferences (Figma S01), as this App has them: one dark appearance, English, and the
- * system's motion and text size. There is nothing yet to choose.
+ * App preferences (Figma S01): this App's own, on this device, apart from any Host's. Appearance
+ * (one, dark) and the interface language, which opens its own page. Audio, the App's own motion
+ * and transparency, platform permissions and reset come with the work that implements them; until
+ * then motion and text size follow the system.
  */
-import { useWindowDimensions } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
-import { FactCard, PageHeading, Panel } from "../../../components/content/blocks";
-import { useReducedMotion } from "../../../components/shell/layout";
+import { PageHeading } from "../../../components/content/blocks";
+import { SettingRow, SettingsGroup } from "../../../components/controls/settings-rows";
+import { LANGUAGE_NAMES, useLanguage, useText } from "../../../i18n";
+import type { PreferencesSnapshot } from "../../../services/preferences/app-preferences";
+import { colors, space, type } from "../../../theme";
 import { AppSettingsShell } from "../shells";
+import { choiceName } from "./language-names";
 
-export function PreferencesScreen() {
-  const reduced = useReducedMotion();
-  const { fontScale } = useWindowDimensions();
+export function PreferencesScreen({ preferences, onLanguage }: { readonly preferences: PreferencesSnapshot; readonly onLanguage: () => void }) {
+  const t = useText();
+  const p = t.preferences;
+  const shown = LANGUAGE_NAMES[useLanguage().language];
   return (
-    <AppSettingsShell page="preferences" title="App preferences">
-      <PageHeading title="App preferences" lead="How this App appears on this device." />
-      <Panel>
-        <FactCard fact={{ caption: "Appearance", title: "Dark", lines: ["This App has one appearance."] }} />
-        <FactCard fact={{ caption: "Language", title: "English", lines: ["The interface language of this App."] }} />
-        <FactCard fact={{ caption: "Motion", title: "Follows the system", lines: [reduced ? "Reduced motion is on: nothing moves." : "Reduced motion is off."] }} />
-        <FactCard fact={{ caption: "Text size", title: "Follows the system", lines: [`Text at ${Math.round(fontScale * 100)}%: pages reflow to fit it.`] }} />
-      </Panel>
+    <AppSettingsShell page="preferences">
+      <PageHeading title={p.title} lead={p.lead} />
+      <SettingsGroup title={p.group}>
+        <SettingRow label={p.appearance} value={p.dark} />
+        <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
+      </SettingsGroup>
+      <Text style={styles.note} accessibilityLiveRegion="polite">
+        {p.note[preferences.save](shown)}
+      </Text>
     </AppSettingsShell>
   );
 }
+
+const styles = StyleSheet.create({
+  note: { ...type.caption, color: colors.textSecondary, marginTop: space.lg },
+});

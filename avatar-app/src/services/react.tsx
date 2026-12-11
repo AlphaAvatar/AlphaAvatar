@@ -7,6 +7,7 @@ import { connectionState, type ConnectionState, type ConnectionView } from "./co
 import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
 import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
+import type { BorrowedPreferences, PreferencesSnapshot } from "./preferences/app-preferences";
 import type { AppRuntime, AppServices } from "./runtime";
 
 const ServicesContext = createContext<AppServices | null>(null);
@@ -87,4 +88,9 @@ export function useAccess(access: HostAccess): AccessState {
     return () => access.leave();
   }, [access]);
   return useSyncExternalStore(access.subscribe, access.snapshot, access.snapshot);
+}
+
+/** This App's preferences (its language, chosen and saved); rendered again when they change. */
+export function usePreferences(preferences: BorrowedPreferences): PreferencesSnapshot {
+  return useSyncExternalStore(preferences.subscribe, preferences.snapshot, preferences.snapshot);
 }

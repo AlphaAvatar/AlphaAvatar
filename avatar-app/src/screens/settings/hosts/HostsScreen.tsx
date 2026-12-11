@@ -59,7 +59,7 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
   }
 
   return (
-    <AppSettingsShell page="hosts" title="Settings / Hosts" footer={{ actions: [add] }}>
+    <AppSettingsShell page="hosts" footer={{ actions: [add] }}>
       <PageHeading eyebrow="Hosts" title="Your saved Hosts" lead="Manage saved connections and devices." />
       {body}
     </AppSettingsShell>

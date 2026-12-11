@@ -138,7 +138,7 @@ describe("starting", () => {
   });
 
   it("that fails ends what it began, once: no supervision, the transport and the secret store closed", async () => {
-    records.faults.fail("get");
+    records.faults.fail("get", 1, { skip: 1 }); // The saved Hosts' load (the App's preferences are read first).
     const runtime = new AppRuntime(platform());
 
     await expect(runtime.start()).rejects.toThrow();
@@ -154,7 +154,7 @@ describe("starting", () => {
   it("closed while it runs stops at its next step, and nothing begun after the close runs", async () => {
     await paired();
     const runtime = new AppRuntime(platform());
-    const release = records.faults.hold("get"); // The saved Hosts' load, held.
+    const release = records.faults.hold("get", 1); // The saved Hosts' load, held (after the App's preferences).
     const starting = runtime.start();
     await settle();
     const closing = runtime.close();

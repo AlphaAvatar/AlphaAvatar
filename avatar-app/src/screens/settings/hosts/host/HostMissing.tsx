@@ -20,7 +20,7 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
   const back = { actions: [{ label: "Back to Hosts", onPress: () => navigate.replace(paths.hosts), primary: true }] };
   if (list.state === "idle" || list.state === "loading") {
     return (
-      <AppSettingsShell page="hosts" title="Settings / Hosts">
+      <AppSettingsShell page="hosts">
         <PageHeading eyebrow="Hosts" title="Loading saved Hosts" />
         <Panel>
           <FactCard fact={{ caption: "Saved Hosts", title: "Loading", tone: "waiting" }} />
@@ -30,7 +30,7 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
   }
   if (list.state === "failed") {
     return (
-      <AppSettingsShell page="hosts" title="Settings / Hosts" footer={back}>
+      <AppSettingsShell page="hosts" footer={back}>
         <PageHeading eyebrow="Hosts" title="Couldn't read the saved Hosts" />
         <Panel>
           <FactCard
@@ -45,7 +45,7 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
     );
   }
   return (
-    <AppSettingsShell page="hosts" title="Settings / Hosts" footer={back}>
+    <AppSettingsShell page="hosts" footer={back}>
       <PageHeading eyebrow="Hosts" title="This Host is not saved here" />
       <Panel>
         <FactCard fact={{ caption: "Saved Hosts", title: "Not found", lines: ["It was forgotten on this device, or it was never saved here."] }} />

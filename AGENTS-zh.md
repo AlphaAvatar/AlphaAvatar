@@ -599,7 +599,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
 | 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
 | 管理 API、配对或 Avatar 生命周期 | Host `service/management/`（`api/` 协议模型与 `contract.py` → 路由 → `components/` 业务规则；权限策略和 Host 的身份在 `security/`）→ `scripts/protocol/export.py` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
-| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol`，其中 `generated.ts` 由 `pnpm protocol` 从 Host 的契约生成 → `services` → `screens`／`components`，由 `app` 组合；分层规则在 `eslint.config.js`；原生传输层在 `avatar-app/modules`）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
+| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol`，其中 `generated.ts` 由 `pnpm protocol` 从 Host 的契约生成 → `services` → `screens`／`components`（界面文字来自 `i18n`），由 `app` 组合；分层规则在 `eslint.config.js`；原生传输层在 `avatar-app/modules`）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。

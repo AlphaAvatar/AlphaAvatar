@@ -142,6 +142,17 @@ describe("the iOS smoke test's screen check, as the workflow runs it", () => {
     expect(ms).toBeLessThan(4_500);
   });
 
+  it("review of bade7998: shown, but recognized only after the check's time (1.2 s + 0.9 s for 2 s): failed, its screenshot and text kept; well within it, passed", () => {
+    const late = screen(`${UNREACHABLE}\n`, "Cannot reach", 2, { screenshot: 1.2, recognition: 0.9 });
+    expect(late.passed).toBe(false);
+    expect(late.said).toContain("On the screen only after 2s (screenshots and recognition included): Cannot reach");
+    expect(late.kept).toBe(`${UNREACHABLE}\n`);
+
+    const timely = screen(`${UNREACHABLE}\n`, "Cannot reach", 3, { screenshot: 0.2, recognition: 0.2 });
+    expect(timely.passed).toBe(true);
+    expect(timely.ms).toBeLessThan(3_000);
+  });
+
   it.each([
     ["screenshot", "The screenshot failed (exit 142): not done within the check's time"],
     ["recognition", "The text recognition failed (exit 142): not done within the check's time: what it printed is not read"],

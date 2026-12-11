@@ -10,6 +10,7 @@ import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
 import { RouteProber } from "./hosts/routes";
+import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
 
 /** What the App's runtime runs on. It owns these: the services only borrow them. */
@@ -72,6 +73,8 @@ export interface AppServices {
   /** Changes sent to Hosts from Devices & access whose outcome is not known yet, kept apart
    * from any page. */
   readonly changes: HeldChanges;
+  /** This App's own preferences on this device (its interface language). */
+  readonly preferences: BorrowedPreferences;
 }
 
 /** Closing ended with parts that failed to close; the others were closed all the same. */
@@ -113,6 +116,7 @@ export class AppRuntime {
   readonly #connections: ConnectionPool;
   readonly #pairing: PairingService;
   readonly #localHost: LocalHostService;
+  readonly #preferences: AppPreferences;
 
   #starting: Promise<void> | null = null;
   #closing: Promise<void> | null = null;
@@ -130,6 +134,7 @@ export class AppRuntime {
     this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null });
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });
+    this.#preferences = new AppPreferences({ records });
     this.services = {
       registry: this.#registry,
       supervisor: this.#connections.chosen,
@@ -137,6 +142,7 @@ export class AppRuntime {
       localHost: this.#localHost,
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
+      preferences: this.#preferences,
       client: {
         kind: client,
         sessionSecrets: secrets.persistences.includes("session"),
@@ -159,6 +165,8 @@ export class AppRuntime {
         () => undefined,
       );
       this.#stopIfClosing();
+      // The App's own preferences first (its language: pages wait for it), whatever else fails.
+      const preferences = this.#preferences.load();
       this.#platform.transport?.open();
       await this.#registry.load();
       this.#stopIfClosing();
@@ -166,6 +174,7 @@ export class AppRuntime {
       this.#localHost.start();
       const kept = this.#registry.snapshot().hosts.find((host) => host.credential.state === "pairing");
       if (kept !== undefined) await this.#pairing.resume(kept.id);
+      await preferences;
     } catch (error) {
       // Partly started: what began ends, as closing ends it (the error is the start's).
       await this.close().catch(() => undefined);

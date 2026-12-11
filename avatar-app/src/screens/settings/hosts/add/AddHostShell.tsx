@@ -27,7 +27,7 @@ export function AddHostShell({
     <Shell
       section="onboarding"
       location={{ title: "This device", subtitle: "Install, connect and pair" }}
-      leave={{ label: "Close Onboarding", icon: "close", onPress: onClose }}
+      leave={{ label: "Close Onboarding", context: "Onboarding", icon: "close", onPress: onClose }}
       nav={{ caption: "Get started", items, note: "Connect this App to a Host." }}
       footer={footer}
       banner={banner}

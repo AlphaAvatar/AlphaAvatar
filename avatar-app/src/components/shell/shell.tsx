@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useText } from "../../i18n";
 import { colors, radius, size, space, type } from "../../theme";
 import { Button, IconButton, PressableCard, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "./layout";
@@ -31,8 +32,9 @@ export interface ShellProps {
   readonly section: Section;
   /** The page, and what it is about (the Host it manages, or this device). */
   readonly location: { readonly title: string; readonly subtitle?: string };
-  /** Back or close: where leaving this page goes. */
-  readonly leave?: { readonly label: string; readonly icon: "back" | "close"; readonly onPress: () => void };
+  /** Back or close: where leaving this page goes (`label`, spoken), and what the navigation
+   * column names beside it (`context`, the section left: else the label). */
+  readonly leave?: { readonly label: string; readonly context?: string; readonly icon: "back" | "close"; readonly onPress: () => void };
   readonly nav?: { readonly caption: string; readonly items: readonly NavItem[]; readonly note?: string };
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   /** The Host window's own Close, at the header's end (`host_window` only). */
@@ -48,13 +50,14 @@ function number(index: number): string {
 
 function Sidebar({ width, leave, nav }: { readonly width: number } & Pick<ShellProps, "leave" | "nav">) {
   const insets = useSafeAreaInsets();
+  const t = useText();
   return (
     <View style={[styles.sidebar, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
       {leave !== undefined ? (
         <View style={styles.contextRow}>
           <IconButton icon={leave.icon} label={leave.label} onPress={leave.onPress} />
           <Text style={styles.contextLabel} numberOfLines={1}>
-            {leave.label.replace(/^(Back to|Close) /, "")}
+            {leave.context ?? leave.label}
           </Text>
         </View>
       ) : null}
@@ -75,7 +78,7 @@ function Sidebar({ width, leave, nav }: { readonly width: number } & Pick<ShellP
                 key={item.key}
                 style={[styles.navRow, item.current && styles.navCurrent]}
                 accessible
-                accessibilityLabel={`${item.label}${item.current ? ", current step" : ""}`}
+                accessibilityLabel={item.current ? t.shell.currentStep(item.label) : item.label}
               >
                 {content}
               </View>
@@ -83,7 +86,7 @@ function Sidebar({ width, leave, nav }: { readonly width: number } & Pick<ShellP
               <PressableCard
                 key={item.key}
                 label={item.label}
-                hint={item.current ? "The page shown" : undefined}
+                hint={item.current ? t.shell.shownPage : undefined}
                 onPress={item.onPress}
                 style={[styles.navRow, item.current && styles.navCurrent]}
               >
@@ -100,11 +103,12 @@ function Sidebar({ width, leave, nav }: { readonly width: number } & Pick<ShellP
 
 /** The section's pages as a row (tablet, phone). */
 function SectionRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
+  const t = useText();
   return (
     <View style={styles.sectionRow} accessibilityLabel={nav.caption}>
       {nav.items.map((item, index) =>
         item.onPress === null ? (
-          <View key={item.key} style={[styles.chip, item.current && styles.navCurrent]} accessible accessibilityLabel={`${item.label}${item.current ? ", current step" : ""}`}>
+          <View key={item.key} style={[styles.chip, item.current && styles.navCurrent]} accessible accessibilityLabel={item.current ? t.shell.currentStep(item.label) : item.label}>
             <Text style={[styles.chipText, !item.current && styles.navDim]}>{`${number(index)} ${item.label}`}</Text>
           </View>
         ) : (
@@ -121,6 +125,7 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
   const { compact } = useLayout();
   const navigate = useNavigate();
   const insets = useSafeAreaInsets();
+  const t = useText();
   const window = section === "host_window";
   const primary = window ? [] : (["interaction", "workbench"] as const).filter((target) => !compact || (section !== target && section !== "settings" && section !== "onboarding"));
   return (
@@ -140,7 +145,7 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
         {primary.map((target) => (
           <Button
             key={target}
-            label={target === "interaction" ? "Interaction" : "Workbench"}
+            label={target === "interaction" ? t.shell.interaction : t.shell.workbench}
             current={section === target}
             onPress={() => navigate.replace(paths[target])}
           />
@@ -148,7 +153,7 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
         {window ? (
           close !== undefined ? <Button label={close.label} onPress={close.onPress} /> : null
         ) : (
-          <IconButton icon="settings" label="Settings" round current={section === "settings"} onPress={() => section !== "settings" && navigate.go(paths.settings)} />
+          <IconButton icon="settings" label={t.shell.settings} round current={section === "settings"} onPress={() => section !== "settings" && navigate.go(paths.settings)} />
         )}
       </View>
     </View>

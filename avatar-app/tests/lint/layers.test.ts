@@ -52,6 +52,15 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ["src/protocol", 'import { fetchTransport as probe } from "../platform/http";', true],
   ["src/protocol", 'import { useServices as probe } from "../services/react";', true],
   ["src/theme", 'import { HostError as probe } from "../protocol";', true],
+  // The interface text: the views use it; nothing below them does, and it uses nothing else.
+  ["src/screens/settings", 'import { useText as probe } from "../../i18n";', false],
+  ["src/components/shell", 'import { useText as probe } from "../../i18n";', false],
+  ["src/services", 'import { languageOf as probe } from "../i18n";', true],
+  ["src/platform", 'import { useText as probe } from "../i18n";', true],
+  ["src/protocol", 'import { useText as probe } from "../i18n";', true],
+  ["src/i18n", 'import { useServices as probe } from "../services/react";', true],
+  ["src/i18n", 'import { appVersion as probe } from "../platform/app-info";', true],
+  ["src/i18n", 'import { colors as probe } from "../theme";', true],
   // Routes compose: unrestricted.
   ["src/app", 'import { appVersion as probe } from "../platform/app-info";', false],
 ];

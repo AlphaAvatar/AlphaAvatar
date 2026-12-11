@@ -10,36 +10,40 @@ import { ButtonRow, FactCard, Panel } from "../../components/content/blocks";
 import { Button } from "../../components/controls/inputs";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { Shell, type ShellProps } from "../../components/shell/shell";
+import { useText } from "../../i18n";
 import type { HostEntry } from "../../services/hosts/host-registry";
 
 type Footer = ShellProps["footer"];
 
+/** This App's Settings: its pages; leaving closes Settings, or, from a page inside one of them
+ * (`back`), returns to it. */
 export function AppSettingsShell({
   page,
-  title,
+  back,
   footer,
   children,
 }: {
   readonly page: "overview" | "preferences" | "hosts";
-  readonly title: string;
+  readonly back?: { readonly label: string; readonly context: string; readonly onPress: () => void };
   readonly footer?: Footer;
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const t = useText().settings;
   const items = [
-    { key: "overview", label: "Overview", path: paths.settings },
-    { key: "preferences", label: "App preferences", path: paths.preferences },
-    { key: "hosts", label: "Hosts", path: paths.hosts },
+    { key: "overview", path: paths.settings },
+    { key: "preferences", path: paths.preferences },
+    { key: "hosts", path: paths.hosts },
   ] as const;
   return (
     <Shell
       section="settings"
-      location={{ title, subtitle: page === "hosts" ? "Settings · Saved connections" : "This device · AlphaAvatar App" }}
-      leave={{ label: "Close Settings", icon: "back", onPress: () => navigate.close("settings", paths.interaction) }}
+      location={{ title: t.paths[page], subtitle: page === "hosts" ? t.savedConnections : t.thisDevice }}
+      leave={back !== undefined ? { ...back, icon: "back" } : { label: t.close, context: t.title, icon: "back", onPress: () => navigate.close("settings", paths.interaction) }}
       nav={{
-        caption: "This App",
-        items: items.map((item) => ({ key: item.key, label: item.label, current: item.key === page, onPress: () => navigate.replace(item.path) })),
-        note: "App settings apply to this device.",
+        caption: t.thisApp,
+        items: items.map((item) => ({ key: item.key, label: t.pages[item.key], current: item.key === page, onPress: () => navigate.replace(item.path) })),
+        note: t.navNote,
       }}
       footer={footer}
     >
@@ -72,6 +76,7 @@ export function HostShell({
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const t = useText().settings.host;
   const { id, name } = entry;
   // Devices & access: this computer's Host in the application's own window (the system verifies
   // whoever is at it there); a remote one this device holds access to on its own page (which says
@@ -82,28 +87,28 @@ export function HostShell({
       ? () => navigate.replace(paths.hostAccess(id))
       : null;
   const items = [
-    { key: "overview", label: "Overview", onPress: () => navigate.replace(paths.host(id)) },
-    { key: "configuration", label: "Configuration", onPress: () => navigate.replace(paths.hostConfiguration(id)) },
-    { key: "connection", label: "Connection", onPress: () => navigate.replace(paths.hostConnection(id)) },
-    ...(access === null ? [] : [{ key: "access", label: "Devices & access", onPress: access }]),
+    { key: "overview", label: t.pages.overview, onPress: () => navigate.replace(paths.host(id)) },
+    { key: "configuration", label: t.pages.configuration, onPress: () => navigate.replace(paths.hostConfiguration(id)) },
+    { key: "connection", label: t.pages.connection, onPress: () => navigate.replace(paths.hostConnection(id)) },
+    ...(access === null ? [] : [{ key: "access", label: t.pages.access, onPress: access }]),
   ];
   return (
     <Shell
       section="settings"
-      location={{ title: `Settings / Hosts / ${name}${page === "overview" ? "" : ` / ${items.find((item) => item.key === page)?.label ?? "Devices & access"}`}`, subtitle: `${name} · Host management` }}
-      leave={{ label: "Back to Hosts", icon: "back", onPress: () => navigate.replace(paths.hosts) }}
+      location={{ title: t.path(name, page === "overview" ? null : t.pages[page]), subtitle: t.subtitle(name) }}
+      leave={{ label: t.back, context: t.context, icon: "back", onPress: () => navigate.replace(paths.hosts) }}
       nav={{
-        caption: "Selected Host",
+        caption: t.caption,
         items: items.map((item) => ({ ...item, current: item.key === page })),
-        note: "These pages manage this Host only.",
+        note: t.note,
       }}
       footer={footer}
       banner={
         problem === null ? undefined : (
           <Panel>
-            <FactCard fact={{ caption: "Management target", title: `Couldn't manage ${name} from Settings`, lines: [problem, "Nothing below is read from it until it is chosen."], tone: "failed" }} />
+            <FactCard fact={{ caption: t.problemCaption, title: t.problemTitle(name), lines: [problem, t.problemNothing], tone: "failed" }} />
             <ButtonRow>
-              <Button label="Try again" onPress={onRetry} primary />
+              <Button label={t.tryAgain} onPress={onRetry} primary />
             </ButtonRow>
           </Panel>
         )

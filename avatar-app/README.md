@@ -38,25 +38,27 @@ avatar-app/
 │   │                    # Devices & access window; devices/: invitations, requests, devices));
 │   │                    # a page's own components beside it
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/
-│   │                    # (inputs, icons, dialog), content/ (panels, cards, a QR code), host/ (a
-│   │                    # Host's facts and versions in words)
+│   │                    # (inputs, icons, dialog, Settings rows), content/ (panels, cards, a QR
+│   │                    # code), host/ (a Host's facts and versions in words)
+│   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
 │   ├── theme/           # The design's variables: colors, state colors, type, spacing
 │   ├── services/        # The App's runtime (runtime.ts, app-runtime.ts); saved Hosts, the
 │   │                    # management client and this computer's Host (hosts/), every Host's
 │   │                    # supervision (connection/), pairing/, a Host's devices and access
-│   │                    # (access/); react.tsx lends them to screens
+│   │                    # (access/), this App's own preferences (preferences/); react.tsx lends
+│   │                    # them to screens
 │   ├── protocol/        # The Host's management protocol (generated.ts) and versions, invitations,
 │   │                    # addresses, secret values: types, checks
 │   └── platform/        # Platform boundaries, by function: http/, storage/, crypto/ (identity
 │                        # checks, randomness), network/, environment/ (activity, clock, page,
-│                        # App information), desktop/ (the desktop application's bridges:
-│                        # app-window, local-host, host-window), share/ (copying, the share
-│                        # sheet); each lent through its index
+│                        # App information, the system's languages), desktop/ (the desktop
+│                        # application's bridges: app-window, local-host, host-window), share/
+│                        # (copying, the share sheet); each lent through its index
 └── tests/
     ├── unit/, screens/  # No network and no Host
     ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
     ├── storage/         # The Web secret store over IndexedDB and WebCrypto
-    ├── platform/        # The desktop application's bridges, as their pages see them
+    ├── platform/        # The Web build's own: the desktop application's bridges, the system's languages
     ├── lint/            # The import rules between the layers, as ESLint applies them
     ├── protocol/        # The generator: current, stable, and failing on what it does not read
     ├── contract/        # Answers recorded from a real Host
@@ -69,8 +71,9 @@ Who may import whom is checked by ESLint (`eslint.config.js`, one complete rule 
 and `tests/lint`): routes compose freely; screens and shared components reach services only
 through `services/react` (other service modules for their types only) and never the platform;
 services, the platform and the protocol never reach a screen, a component, a route or the theme;
-the platform never reaches the services; the protocol and the theme depend on nothing else of the
-App.
+the platform never reaches the services; the protocol, the theme and the interface text (`i18n`)
+depend on nothing else of the App, and only screens and components use the text: services, the
+platform and the protocol stay language-neutral.
 
 ## Development
 

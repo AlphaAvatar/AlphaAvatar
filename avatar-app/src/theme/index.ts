@@ -30,6 +30,11 @@ export const colors = {
   accent: "#60a5fa",
   focus: "#60a5fa",
   scrim: "#000000b3",
+  /** A single choice's options (App / Settings / Single choice row): their surface, the chosen
+   * one's, and the hairlines between them. */
+  choice: "#121620",
+  choiceSelected: "#172945",
+  choiceEdge: "#292e38",
 } as const;
 
 /**

@@ -24,6 +24,7 @@ export const paths = {
   workbench: "/workbench",
   settings: "/settings",
   preferences: "/settings/preferences",
+  language: "/settings/preferences/language",
   hosts: "/settings/hosts",
   welcome: "/welcome",
   install: "/install",
