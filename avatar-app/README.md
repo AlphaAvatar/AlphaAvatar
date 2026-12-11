@@ -106,6 +106,9 @@ The App never follows a redirect from a Host's address, so nothing meant for tha
 another one. React Native's own `fetch` follows redirects before the App can refuse them, so on
 iOS Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession),
 which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
+An iOS build made with `ALPHAAVATAR_DIAGNOSTICS=1` (the iOS App workflow's) also notes each route
+attempt and native exchange in the system log (`platform/environment/diagnostics`; CONTRIBUTING,
+App development); other builds note nothing.
 
 ### Integration tests
 

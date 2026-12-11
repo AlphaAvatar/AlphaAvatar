@@ -264,8 +264,17 @@ shows is read off the screen (macOS's text recognition) and checked by
 else shows, its screenshot and text kept (`tests/ci` runs the workflow's own check over recorded
 and written screens). Then: routes that answer nowhere say the Host cannot be
 reached; a link whose second route is the Host's reaches the review before any request (so no
-route was dropped), and the Host holds no request afterwards. Screenshots, their text and the
-App's log are kept as evidence only. It signs nothing and uploads nothing: TestFlight needs the
+route was dropped), and the Host holds no request afterwards. A check that fails is recorded and
+the rest still run, so the cold start and the Host's requests are checked whatever came before;
+the job fails at the end. Screenshots, their text and the App's log are kept as evidence only,
+with what diagnoses a failure: the build is made with `ALPHAAVATAR_DIAGNOSTICS=1` (its Info.plist's
+`AlphaAvatarDiagnostics`), so the App notes each route attempt (its kind, route, budget, start and
+end) and each native exchange (its URLSession session and task, `resume`, `cancel`, completion
+and `URLSessionTaskMetrics`) in the system log, by IDs that tie them together; the Host runs with
+`ALPHAAVATAR_HOST_ACCESS_LOG=1`; the connections to its network entry are captured (no payload);
+and a timeline of each check, the runner's load and the simulator's network logs are kept. All
+are timed by the wall clock (ms since the epoch), as the processes' monotonic clocks cannot be
+compared, and none holds a link's query, a code or a credential. It signs nothing and uploads nothing: TestFlight needs the
 Apple team, a registered bundle ID, its signing and an App Store Connect record, and acceptance
 needs a real iPhone (its camera and its Local Network privacy).
 

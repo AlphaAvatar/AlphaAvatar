@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import shutil
 import ssl
+import time
 from typing import TYPE_CHECKING
 
 from aiohttp import web
+from aiohttp.abc import AbstractAccessLogger
 
 from alphaavatar.core.ipc import private_socket_path
 
@@ -39,6 +42,30 @@ if TYPE_CHECKING:
     from ..security.tls import ServedCertificate
 
 logger = logging.getLogger(__name__)
+
+# Diagnosis on demand: the network entry's requests, one line each (``_Accessed``).
+ACCESS_LOG_ENV = "ALPHAAVATAR_HOST_ACCESS_LOG"
+
+
+class _Accessed(AbstractAccessLogger):
+    """One line per request the network entry answered, with ``ALPHAAVATAR_HOST_ACCESS_LOG=1``:
+    when it began (``at``, the wall clock in ms since the epoch, as the App's and the CI's
+    diagnostics are timed), its method and path (never its query), its status, how long it took
+    and who asked."""
+
+    def log(
+        self, request: web.BaseRequest, response: web.StreamResponse, time_taken: float
+    ) -> None:
+        began = round((time.time() - time_taken) * 1000)
+        self.logger.info(
+            "access at=%d %s %s %d ms=%.1f from=%s",
+            began,
+            request.method,
+            request.path,
+            response.status,
+            time_taken * 1000,
+            request.remote,
+        )
 
 
 def _url(bind: str, port: int, tls: bool) -> str:
@@ -109,7 +136,17 @@ class Listeners:
         if served is not None:
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
             context.load_cert_chain(served.certificate, served.key)
-        network = web.AppRunner(application(Channel.NETWORK), access_log=None, shutdown_timeout=5.0)
+        accessed = (
+            logging.getLogger(f"{__name__}.access")
+            if os.environ.get(ACCESS_LOG_ENV) == "1"
+            else None
+        )
+        network = web.AppRunner(
+            application(Channel.NETWORK),
+            access_log=accessed,
+            access_log_class=_Accessed,
+            shutdown_timeout=5.0,
+        )
         self._runners.append(network)
         await network.setup()
         site = web.TCPSite(network, config.bind, config.port, ssl_context=context)

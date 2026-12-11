@@ -1,5 +1,6 @@
 import { nativeTransportModule } from "../../../modules/alphaavatar-transport";
 import { randomId } from "../crypto/random";
+import { diagnostics } from "../environment/diagnostics";
 import { nativeTransport } from "./native-transport";
 import type { OwnedTransport } from "./types";
 
@@ -23,5 +24,5 @@ function jsRuntime(): string {
  */
 export function platformTransport(): OwnedTransport | null {
   const module = nativeTransportModule();
-  return module === null ? null : nativeTransport(module, jsRuntime(), randomId());
+  return module === null ? null : nativeTransport(module, jsRuntime(), randomId(), diagnostics());
 }

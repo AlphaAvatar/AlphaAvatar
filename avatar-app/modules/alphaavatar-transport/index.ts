@@ -69,6 +69,11 @@ export interface NativeTransportModule {
   /** The network path's kind as last reported: `wifi`, `wired`, `cellular`, `none` (not
    * satisfied), or `unknown` (another kind, or none reported yet). */
   networkKind(): string;
+  /** Whether this build has diagnostics (made with `ALPHAAVATAR_DIAGNOSTICS=1`), and a line for
+   * them, as given (src/platform/environment/diagnostics.native.ts). Absent where the platform
+   * has none (the desktop application's bridge). */
+  diagnosing?(): boolean;
+  diagnose?(line: string): void;
   /** Whether iOS's Local Network privacy setting lets this App reach `host`:`port` now, as a TCP
    * connection there finds it within `timeoutMs` (TN3179: no API reads the setting, and while its
    * alert is up the system may deny before the person answers): `blocked` when its path waits

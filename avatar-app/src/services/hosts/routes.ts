@@ -30,7 +30,7 @@
  * It only reads. A change is its caller's to send, once, over the route taken: never again over
  * another route, whatever became of it.
  */
-import type { Clock } from "../../platform/environment";
+import type { Clock, Diagnostics } from "../../platform/environment";
 import type { DeviceNetwork, NetworkKind } from "../../platform/network";
 import { HostError } from "../../protocol";
 import { IdentityError } from "./verify";
@@ -161,6 +161,10 @@ export interface RouteProberOptions {
   readonly network: DeviceNetwork;
   readonly clock: Clock;
   readonly timing?: Partial<RouteTiming>;
+  /** Diagnostics on demand: each attempt's start (its kind, route and budget), its wait or
+   * queue, and how it ended (proved, failed, its budget spent, ended by another or the caller);
+   * its requests named by it (`p<probe>.<round>.<route>`). */
+  readonly diagnostics?: Diagnostics | null;
 }
 
 /** Probes routes, and remembers which of a local network failed on the current network, for
@@ -169,6 +173,8 @@ export class RouteProber {
   readonly #network: DeviceNetwork;
   readonly #clock: Clock;
   readonly #timing: RouteTiming;
+  readonly #diagnostics: Diagnostics | null;
+  #probes = 0;
   // A local network's routes that failed, and the routes that proved the identity and then
   // failed their caller, by the network (`epoch`) they failed on.
   readonly #failed = new Map<string, number>();
@@ -179,6 +185,7 @@ export class RouteProber {
     this.#network = options.network;
     this.#clock = options.clock;
     this.#timing = { ...ROUTE_TIMING, ...options.timing };
+    this.#diagnostics = options.diagnostics ?? null;
   }
 
   /** The network as the platform tells it now. */
@@ -226,10 +233,13 @@ export class RouteProber {
     network: NetworkKind,
     epoch: number,
     signal: AbortSignal | undefined,
+    trace: string,
   ): Promise<Taken<T>> {
     // Ended before this round began (between two): nothing of it starts.
     if (signal?.aborted) return Promise.reject(new HostError("aborted", "The probe was ended"));
     const clock = this.#clock;
+    const diagnostics = this.#diagnostics;
+    const note = (index: number, what: string) => diagnostics?.note(`probe ${trace}.${index} ${what}`);
     const { parallel } = this.#timing;
     // One place kept for the others, so that a local network's routes never fill them all.
     const others = planned.some(({ kind }) => kind === "remote");
@@ -246,7 +256,8 @@ export class RouteProber {
       let ended = 0;
       let done = false;
 
-      const finish = (settle: () => void) => {
+      const finish = (settle: () => void, how: string) => {
+        diagnostics?.note(`probe ${trace} ${how} running=${controllers.size} network=${network}`);
         done = true;
         signal?.removeEventListener("abort", stopped);
         waiting.forEach((timer) => clock.clearTimeout(timer));
@@ -255,7 +266,7 @@ export class RouteProber {
         controllers.forEach((controller) => controller.abort());
         settle();
       };
-      const stopped = () => finish(() => reject(new HostError("aborted", "The probe was ended")));
+      const stopped = () => finish(() => reject(new HostError("aborted", "The probe was ended")), "stopped");
       signal?.addEventListener("abort", stopped, { once: true });
 
       // A local network's route failed: the routes waiting for it start now.
@@ -275,6 +286,7 @@ export class RouteProber {
       const run = (index: number) => {
         if (done) return;
         if (!fits(index)) {
+          note(index, "queued");
           queued.push(index);
           return;
         }
@@ -284,6 +296,8 @@ export class RouteProber {
         if (near) runningNear += 1;
         const controller = new AbortController();
         controllers.add(controller);
+        diagnostics?.name(controller.signal, `${trace}.${index}`);
+        note(index, `start kind=${route.kind} route=${route.address} budget=${route.budget}`);
         // Settled once: by its answer, its failure, or its time, whichever comes first.
         let over = false;
         const release = () => {
@@ -298,6 +312,7 @@ export class RouteProber {
           if (over) return;
           release();
           if (done) return;
+          note(index, `failed ${error instanceof HostError ? error.kind : "error"}`);
           failures[index] = { address: route.address, kind: route.kind, error };
           if (route.kind === "lan") {
             this.#failed.set(route.address, epoch);
@@ -306,13 +321,14 @@ export class RouteProber {
           ended += 1;
           if (ended === planned.length) {
             const all = failures.filter((failure): failure is RouteFailure => failure !== undefined);
-            finish(() => reject(new RoutesFailed(all, network)));
+            finish(() => reject(new RoutesFailed(all, network)), "failed");
           } else {
             next();
           }
         };
         // Its time up, it has failed now: what it still gets is dropped.
         const budget = clock.setTimeout(() => {
+          note(index, `budget spent ms=${route.budget}`);
           controller.abort();
           failed(new HostError("timeout", `No proof of the identity within ${route.budget} ms`));
         }, route.budget);
@@ -321,13 +337,19 @@ export class RouteProber {
         attempt(route.address, controller.signal).then((value) => {
           if (over) return;
           release();
-          if (!done) finish(() => resolve({ address: route.address, kind: route.kind, value, network, epoch }));
+          if (done) return;
+          note(index, "proved");
+          finish(() => resolve({ address: route.address, kind: route.kind, value, network, epoch }), "taken");
         }, failed);
       };
 
       planned.forEach((route, index) => {
-        if (route.at === 0) run(index);
-        else waiting.set(index, clock.setTimeout(() => {
+        if (route.at === 0) {
+          run(index);
+          return;
+        }
+        note(index, `waits ms=${route.at} kind=${route.kind}`);
+        waiting.set(index, clock.setTimeout(() => {
           waiting.delete(index);
           run(index);
         }, route.at));
@@ -361,10 +383,12 @@ export class RouteProber {
     const later = planned.map(({ address }) => address).filter((address) => demoted(address) > 0).sort((a, b) => demoted(a) - demoted(b));
     const failures: RouteFailure[] = [];
     const rounds = [...(first.length > 0 ? [first] : []), ...later.map((address) => [address])];
+    this.#probes += 1;
+    const probe = this.#probes;
     for (const [index, round] of rounds.entries()) {
       const timed = this.#plan(round, network, epoch, preferred);
       try {
-        return await this.#round(index === 0 ? timed : timed.map((route) => ({ ...route, at: 0 })), attempt, network, epoch, signal);
+        return await this.#round(index === 0 ? timed : timed.map((route) => ({ ...route, at: 0 })), attempt, network, epoch, signal, `p${probe}.${index}`);
       } catch (error) {
         if (!(error instanceof RoutesFailed)) throw error;
         failures.push(...error.failures);

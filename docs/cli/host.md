@@ -121,6 +121,11 @@ unknown when the Host listens on every address (`0.0.0.0`, `::`), which no clien
 network entry (the port in use) runs without it, the local socket still there; `host start` stops
 instead.
 
+For diagnosis, `ALPHAAVATAR_HOST_ACCESS_LOG=1` in the Host's environment has its network entry log
+one line per request: when it began (`at=`, ms since the epoch), its method and path (never the
+query), status, duration and the caller's address. Off by default; the iOS App workflow turns it
+on.
+
 ## `host status`, `host stop` and `stop`
 
 - `host status` shows the running Host: its version, protocol revision, build, home, network URL,

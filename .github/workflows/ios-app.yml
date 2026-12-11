@@ -15,7 +15,10 @@ name: iOS App
 #   shows is read off the screen (macOS's own text recognition) and checked: an invitation whose
 #   routes answer nowhere says it cannot reach the Host; one whose second route is the Host's is
 #   checked over that route, up to the review asking before any request; the Host then holds no
-#   request. Losing a route, or the link, fails it. Screenshots are kept as evidence.
+#   request. Losing a route, or the link, fails it. Screenshots are kept as evidence, with what
+#   diagnoses a failure: the build's own diagnostics (route attempts, exchanges, URLSession tasks
+#   and their metrics), the Host's access lines, the connections to its network entry, the
+#   simulator's network logs, the runner's load and a timeline, all timed by the wall clock.
 # - Not run: a simulator has no camera and no Local Network privacy (TN3179); signing, archiving
 #   and TestFlight need the Apple team's identity; acceptance needs a real iPhone.
 on:
@@ -50,6 +53,9 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       PYTHONDONTWRITEBYTECODE: "1"
       ALPHAAVATAR_MODEL_OFFLINE: "1"
+      # Diagnostics in this build (app.config.ts): route attempts and native exchanges noted in
+      # the system log, kept with the run's evidence.
+      ALPHAAVATAR_DIAGNOSTICS: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +90,7 @@ jobs:
           cp "$plist" ios-ci/Info.plist
           plutil -extract NSCameraUsageDescription raw "$plist"
           plutil -extract NSLocalNetworkUsageDescription raw "$plist"
+          [[ "$(plutil -extract AlphaAvatarDiagnostics raw "$plist")" == "true" ]]
           if plutil -extract NSMicrophoneUsageDescription raw "$plist" >/dev/null 2>&1; then
             echo "A microphone usage description: scanning never records" >&2
             exit 1
@@ -123,8 +130,9 @@ jobs:
           uv sync --locked --package alpha-avatar-host
           export ALPHAAVATAR_HOME="$RUNNER_TEMP/host-home"
           echo "ALPHAAVATAR_HOME=$ALPHAAVATAR_HOME" >> "$GITHUB_ENV"
-          nohup uv run --no-sync alphaavatar host start --bind 127.0.0.1 --port 8092 --local-port 8091 \
-            > avatar-app/ios-ci/host.log 2>&1 &
+          # Its network entry's requests noted (method, path, status, time: never a query).
+          ALPHAAVATAR_HOST_ACCESS_LOG=1 nohup uv run --no-sync alphaavatar host start \
+            --bind 127.0.0.1 --port 8092 --local-port 8091 > avatar-app/ios-ci/host.log 2>&1 &
           for _ in $(seq 60); do
             if uv run --no-sync python -c '
           import sys
@@ -229,32 +237,63 @@ jobs:
               waited=$((waited + 3))
             done
           }
+          # A check failing is kept, and the next ones still run (their evidence with them); the
+          # job fails at the end. Never the URL of a link: it holds the pairing code.
+          failed=""
+          check() {
+            mark "check $1 start"
+            if screen "$@"; then mark "check $1 passed"; else mark "check $1 failed"; failed="$failed $1"; fi
+            snapshot "after $1"
+          }
           never() {
-            if grep -qF "$2" "$out/$1.txt"; then echo "On the screen, and should not be: $2" >&2; exit 1; fi
+            if grep -qF "$2" "$out/$1.txt"; then
+              echo "On the screen, and should not be: $2" >&2
+              failed="$failed $1(${2// /-})"
+            fi
           }
 
+          # Diagnosis, kept with the screenshots: the timeline (each event at the wall clock, ms
+          # since the epoch: the App's diagnostics, the Host's access lines and the capture are
+          # timed by it too), the runner's load, and the connections to the Host's network entry
+          # (no payload).
+          mark() { echo "$(python3 -c 'import time; print(round(time.time() * 1000))') $*" >> "$out/timeline.txt"; }
+          # Never a check's outcome: a snapshot that fails is only missing from the evidence.
+          snapshot() {
+            { echo "== $(python3 -c 'import time; print(round(time.time() * 1000))') $*"; uptime; ps -A -o pid=,%cpu=,%mem=,comm= -r | head -n 8; } >> "$out/load.txt" 2>&1 || true
+          }
+          sudo tcpdump -i lo0 -n -tt -q -l 'tcp port 8092' > "$out/tcp-8092.txt" 2> "$out/tcp-8092.err" &
+          capture=$!
+          trap 'sudo kill "$capture" 2> /dev/null || true' EXIT
+          snapshot "before launch"
+
+          mark "launch"
           xcrun simctl launch "$udid" "$BUNDLE_ID"
-          screen 1-started "" 120
+          check 1-started "" 120
 
           # Running: routes that answer nowhere, both kept: the check says so.
+          mark "open unreachable (running)"
           xcrun simctl openurl "$udid" "$unreachable"
-          screen 2-running-unreachable "Cannot reach" 120
+          check 2-running-unreachable "Cannot reach" 120
           never 2-running-unreachable "not a connection invitation"
 
           # Running: its second route the Host's: checked over it, the review before any request.
+          mark "open reached (running)"
           xcrun simctl openurl "$udid" "$reached"
-          screen 3-running-reached "Connect to 127.0.0.1:8092" 120
+          check 3-running-reached "Connect to 127.0.0.1:8092" 120
           never 3-running-reached "Cannot reach"
 
           # Cold start: the App started by the link.
+          mark "terminate"
           xcrun simctl terminate "$udid" "$BUNDLE_ID"
           sleep 2
+          mark "open reached (cold start)"
           xcrun simctl openurl "$udid" "$reached"
-          screen 4-cold-reached "Connect to 127.0.0.1:8092" 150
+          check 4-cold-reached "Connect to 127.0.0.1:8092" 150
           never 4-cold-reached "Cannot reach"
 
           # Nothing requested: the review was never answered, so the Host holds no request.
-          uv run --no-sync python - <<'PY'
+          mark "check host-no-request start"
+          if uv run --no-sync python - <<'PY'
           from alphaavatar.host.configs import application_paths
           from alphaavatar.host.service.management.client import HostClient
 
@@ -263,13 +302,24 @@ jobs:
           assert pairing["requests"] == [], pairing["requests"]
           print("The Host holds no request")
           PY
-      - name: The App's log
+          then mark "check host-no-request passed"; else mark "check host-no-request failed"; failed="$failed host-no-request"; fi
+
+          if [[ -n "$failed" ]]; then
+            echo "Failed:$failed" >&2
+            exit 1
+          fi
+      - name: The App's and the simulator's network logs
         if: always()
         working-directory: avatar-app
         run: |
           udid=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=[x["udid"] for v in json.load(sys.stdin)["devices"].values() for x in v]; print(d[0] if d else "")')
           if [[ -n "$udid" ]]; then
-            xcrun simctl spawn "$udid" log show --last 15m --style compact --predicate 'process == "AlphaAvatar"' > ios-ci/app.log || true
+            logs() { xcrun simctl spawn "$udid" log show --last 30m --info --style compact --predicate "$1" > "ios-ci/$2" || true; }
+            logs 'process == "AlphaAvatar"' app.log
+            # The App's diagnostics (route attempts, exchanges, URLSession tasks and metrics).
+            logs 'subsystem == "io.alphaavatar.app"' diagnostics.log
+            # The simulator's network services, and the App's own networking.
+            logs 'process == "nsurlsessiond" OR process == "networkd" OR (process == "AlphaAvatar" AND (subsystem == "com.apple.CFNetwork" OR subsystem == "com.apple.network"))' network.log
           fi
       - uses: actions/upload-artifact@v4
         if: always()

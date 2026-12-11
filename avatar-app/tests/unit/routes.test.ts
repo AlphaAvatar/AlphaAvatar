@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
+import type { Diagnostics } from "../../src/platform/environment";
 import type { DeviceNetwork } from "../../src/platform/network";
 import { HostError } from "../../src/protocol";
 import { RouteProber, RoutesFailed, mostTelling, plainLoopback, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
@@ -361,6 +362,61 @@ describe("a probe", () => {
     expect(mostTelling([another, version])).toBe(version);
     expect(mostTelling([version, replayed])).toBe(replayed);
     expect(mostTelling([])).toBeNull();
+  });
+});
+
+describe("diagnostics on demand: each attempt noted, its requests named (review of 5735bf2d)", () => {
+  /** A recording stand-in of the platform's diagnostics, its traces as the platform's. */
+  function recording() {
+    const lines: string[] = [];
+    const traces = new WeakMap<AbortSignal, string>();
+    const diagnostics: Diagnostics = {
+      note: (line) => void lines.push(line),
+      name: (signal, trace) => void traces.set(signal, trace),
+      traceOf: (signal) => (signal === undefined ? undefined : traces.get(signal)),
+    };
+    return { lines, diagnostics };
+  }
+
+  it("this device's route started at once with its whole budget (1.5 s), another 250 ms later with its own (10 s): each start, wait, spent budget and proof noted; each attempt's requests named", async () => {
+    const { lines, diagnostics } = recording();
+    const named = new Map<string, string | undefined>();
+    const probe = new RouteProber({ network, clock, diagnostics });
+    const taken = probe.probe([REMOTE, LOCAL], (address, signal) => {
+      named.set(address, diagnostics.traceOf(signal));
+      // This device's never answers in time; the other proves the identity at 2 s.
+      return address === LOCAL ? new Promise<never>(() => undefined) : new Promise<string>((done) => clock.setTimeout(() => done("proved"), 1_750));
+    });
+    await settle();
+    await clock.advance(2_000);
+    expect(await taken).toMatchObject({ address: REMOTE, value: "proved" });
+    expect(lines).toEqual([
+      `probe p1.0.0 start kind=local route=${LOCAL} budget=1500`,
+      "probe p1.0.1 waits ms=250 kind=remote",
+      `probe p1.0.1 start kind=remote route=${REMOTE} budget=10000`,
+      "probe p1.0.0 budget spent ms=1500",
+      "probe p1.0.0 failed timeout",
+      "probe p1.0.1 proved",
+      "probe p1.0 taken running=0 network=wifi",
+    ]);
+    expect(Object.fromEntries(named)).toEqual({ [LOCAL]: "p1.0.0", [REMOTE]: "p1.0.1" });
+  });
+
+  it("every route failed, or the caller ending it: the probe's end noted with what still ran; without diagnostics, nothing", async () => {
+    const { lines, diagnostics } = recording();
+    const probe = new RouteProber({ network, clock, diagnostics });
+    const failed = probe.probe([LAN], () => Promise.reject(new HostError("unreachable", "no")));
+    await expect(failed).rejects.toBeInstanceOf(RoutesFailed);
+    expect(lines).toEqual([`probe p1.0.0 start kind=lan route=${LAN} budget=1500`, "probe p1.0.0 failed unreachable", "probe p1.0 failed running=0 network=wifi"]);
+
+    const caller = new AbortController();
+    const ended = probe.probe([REMOTE], () => new Promise<never>(() => undefined), { signal: caller.signal });
+    await settle();
+    caller.abort();
+    await expect(ended).rejects.toMatchObject({ kind: "aborted" });
+    expect(lines.slice(3)).toEqual([`probe p2.0.0 start kind=remote route=${REMOTE} budget=10000`, "probe p2.0 stopped running=1 network=wifi"]);
+
+    await expect(prober().probe([LAN], async () => "proved")).resolves.toMatchObject({ address: LAN });
   });
 });
 

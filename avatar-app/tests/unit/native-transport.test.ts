@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, jest } from "@jest/globals";
 
 import type { NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
 import type { PlatformCrypto } from "../../src/platform/crypto";
+import type { Diagnostics } from "../../src/platform/environment";
 import { nativeTransport } from "../../src/platform/http/native-transport";
 import { TransportError, type HttpRequest } from "../../src/platform/http/types";
 import { settle } from "../support/clock";
@@ -152,6 +153,48 @@ describe("the native transport", () => {
     expect(sent.every((exchange) => exchange.owner === "owner-a" && exchange.id.startsWith("owner-a/"))).toBe(true);
     expect(error.failure).toBe("network");
     expect(error.message).not.toContain("synthetic-device-key");
+  });
+});
+
+describe("diagnostics on demand (review of 5735bf2d)", () => {
+  /** A recording stand-in of the platform's diagnostics. */
+  function recording() {
+    const lines: string[] = [];
+    const traces = new WeakMap<AbortSignal, string>();
+    const diagnostics: Diagnostics = {
+      note: (line) => void lines.push(line),
+      name: (signal, trace) => void traces.set(signal, trace),
+      traceOf: (signal) => (signal === undefined ? undefined : traces.get(signal)),
+    };
+    return { lines, diagnostics };
+  }
+
+  it("each exchange's start (its ID, the attempt it is for, method, origin and path: never the query or the body), its abort and its outcome noted", async () => {
+    let finish: (outcome: NativeOutcome) => void = () => undefined;
+    const { module, sent } = standIn(() => new Promise((resolve) => (finish = resolve)));
+    const { lines, diagnostics } = recording();
+    const transport = nativeTransport(module, RUNTIME, "owner-a", diagnostics);
+
+    const attempt = new AbortController();
+    diagnostics.name(attempt.signal, "p3.0.1");
+    const answering = transport.send({ ...REQUEST, url: `${REQUEST.url}?credential_sha256=${"c".repeat(64)}`, signal: attempt.signal });
+    finish(ok());
+    await answering;
+    const first = sent[0]!.id;
+    expect(lines).toEqual([`exchange ${first} start trace=p3.0.1 POST https://192.168.1.20:8091/api/pairing/requests ms=10000`, `exchange ${first} answer status=201`]);
+
+    const aborted = new AbortController();
+    const sending = transport.send({ ...REQUEST, signal: aborted.signal });
+    aborted.abort();
+    await failure(sending);
+    const second = sent[1]!.id;
+    expect(lines.slice(2)).toEqual([`exchange ${second} start trace=- POST https://192.168.1.20:8091/api/pairing/requests ms=10000`, `exchange ${second} abort`]);
+    expect(lines.join("\n")).not.toMatch(/credential_sha256|ABCD-EFGH|k{43}/);
+  });
+
+  it("without diagnostics: nothing noted, the exchange as ever", async () => {
+    const { module } = standIn(async () => ok());
+    await expect(nativeTransport(module, RUNTIME, "owner-a").send(REQUEST)).resolves.toMatchObject({ status: 201 });
   });
 });
 

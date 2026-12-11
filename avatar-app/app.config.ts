@@ -27,6 +27,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       // A Host on the local network serves its own certificate, trusted by the key the user
       // confirmed (modules/alphaavatar-transport); elsewhere a certificate the system trusts.
       NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+      // Diagnostics, in a build made with ALPHAAVATAR_DIAGNOSTICS=1 only (the iOS App workflow):
+      // route attempts and native exchanges noted in the system log (modules/alphaavatar-transport).
+      ...(process.env.ALPHAAVATAR_DIAGNOSTICS === "1" ? { AlphaAvatarDiagnostics: true } : {}),
     },
   },
   web: {

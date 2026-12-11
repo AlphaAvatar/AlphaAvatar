@@ -71,6 +71,8 @@ private func leafPin(_ trust: SecTrust) -> String? {
 /// mutable state is read and written under its lock only, hence `@unchecked Sendable`.
 private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let policy: Policy
+  /// Its number in diagnostics' lines.
+  let serial = Diagnostics.serial()
 
   private let lock = NSLock()
   private var exchanges: [Int: Exchange] = [:]
@@ -142,6 +144,21 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     lock.withLock { latest = trusted }
     exchange?.trusted(trusted)
     completionHandler(.useCredential, URLCredential(trust: trust))
+  }
+
+  // Diagnostics: how each task's request went, as URLSession measured it (wall clock, ms).
+  func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+    guard Diagnostics.enabled else { return }
+    let at = { (date: Date?) in date.map { String(Diagnostics.ms($0)) } ?? "-" }
+    var line = "metrics session=\(serial) task=\(task.taskIdentifier) start=\(at(metrics.taskInterval.start))"
+    line += " ms=\(Int((metrics.taskInterval.duration * 1000).rounded())) transactions=\(metrics.transactionMetrics.count)"
+    for (index, step) in metrics.transactionMetrics.enumerated() {
+      line += " [\(index) fetch=\(at(step.fetchStartDate)) connect=\(at(step.connectStartDate))-\(at(step.connectEndDate))"
+      line += " tls=\(at(step.secureConnectionStartDate))-\(at(step.secureConnectionEndDate)) request=\(at(step.requestStartDate))"
+      line += " response=\(at(step.responseStartDate))-\(at(step.responseEndDate)) reused=\(step.isReusedConnection)"
+      line += " protocol=\(step.networkProtocolName ?? "-") remote=\(step.remoteAddress ?? "-"):\(step.remotePort.map { "\($0)" } ?? "-")]"
+    }
+    Diagnostics.note(line)
   }
 
   // Never followed: the redirect is the answer, and is refused as such, so the request's
@@ -259,6 +276,13 @@ final class PinningTransport: @unchecked Sendable {
     return .answer(status: http.statusCode, text: text, tls: trust?.kind, spki: trust?.spki)
   }
 
+  /// Diagnostics: exchange `id`'s task `task` completed, with its status or its error's code.
+  private static func finished(_ id: String, _ task: Int, _ response: URLResponse?, _ error: Error?) {
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    let code = (error as? URLError)?.code.rawValue ?? 0
+    Diagnostics.note("done id=\(id) task=\(task) status=\(status) error=\(code)")
+  }
+
   /// The owners `removed` ended: each exchange resolves `aborted`, each URLSession is invalidated
   /// (which also releases its delegate). Called without the lock held.
   private func end(_ removed: [(id: String, owner: Owner)], _ why: String) {
@@ -330,13 +354,16 @@ final class PinningTransport: @unchecked Sendable {
         let trusting: TrustingSession
         if let kept = owner.sessions[origin], kept.policy == policy {
           trusting = kept
+          Diagnostics.note("send id=\(id) session=\(trusting.serial) kept")
         } else {
           // Connections the old session made were judged by its pin: it ends with its tasks.
           owner.sessions[origin]?.session.finishTasksAndInvalidate()
           trusting = TrustingSession(policy: policy)
           owner.sessions[origin] = trusting
+          Diagnostics.note("send id=\(id) session=\(trusting.serial) new")
         }
         let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
+          Self.finished(id, reference.identifier, response, error)
           exchange.finished()
           trusting.forget(reference.identifier)
           self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
@@ -348,6 +375,7 @@ final class PinningTransport: @unchecked Sendable {
         reference.identifier = task.taskIdentifier
         trusting.register(task.taskIdentifier, exchange)
         owner.running[id] = (task, exchange)
+        Diagnostics.note("task id=\(id) session=\(trusting.serial) task=\(task.taskIdentifier)")
         return .running(task)
       }
       switch admission {
@@ -356,8 +384,13 @@ final class PinningTransport: @unchecked Sendable {
       case .cancelledEarly:
         continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
       case .running(let task):
-        exchange.start(deadline: request.timeoutMs) { task.cancel() }
+        exchange.start(deadline: request.timeoutMs) {
+          Diagnostics.note("deadline id=\(id)")
+          task.cancel()
+        }
+        Diagnostics.note("resume id=\(id)")
         task.resume()
+        Diagnostics.note("resumed id=\(id)")
       }
     }
   }
@@ -390,7 +423,9 @@ final class PinningTransport: @unchecked Sendable {
       let admission = lock.withLock { () -> Admission in
         guard let owner = owners[ownerId] else { return .unknownOwner }
         if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
+        Diagnostics.note("observe id=\(id) session=\(trusting.serial) new")
         let task = trusting.session.dataTask(with: made) { [weak self] data, response, error in
+          Self.finished(id, reference.identifier, response, error)
           exchange.finished()
           trusting.forget(reference.identifier)
           // Its one exchange is over: the session, and every connection it made, end.
@@ -409,6 +444,7 @@ final class PinningTransport: @unchecked Sendable {
         reference.identifier = task.taskIdentifier
         trusting.register(task.taskIdentifier, exchange)
         owner.running[id] = (task, exchange)
+        Diagnostics.note("task id=\(id) session=\(trusting.serial) task=\(task.taskIdentifier)")
         return .running(task)
       }
       switch admission {
@@ -419,22 +455,32 @@ final class PinningTransport: @unchecked Sendable {
         trusting.session.invalidateAndCancel()
         continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
       case .running(let task):
-        exchange.start(deadline: request.timeoutMs) { task.cancel() }
+        exchange.start(deadline: request.timeoutMs) {
+          Diagnostics.note("deadline id=\(id)")
+          task.cancel()
+        }
+        Diagnostics.note("resume id=\(id)")
         task.resume()
+        Diagnostics.note("resumed id=\(id)")
       }
     }
   }
 
   /// End `owner`'s exchange `id`; another owner's is never touched.
   func cancel(owner ownerId: String, id: String) {
+    Diagnostics.note("cancel id=\(id)")
     let found = lock.withLock { () -> (task: URLSessionTask, exchange: Exchange)? in
       guard let owner = owners[ownerId] else { return nil }
       if let found = owner.running[id] { return found }
       owner.cancelledEarly.insert(id)
       return nil
     }
-    guard let found else { return }
+    guard let found else {
+      Diagnostics.note("cancelled id=\(id) running=false")
+      return
+    }
     found.exchange.end(.aborted)
     found.task.cancel()
+    Diagnostics.note("cancelled id=\(id) task=\(found.task.taskIdentifier)")
   }
 }

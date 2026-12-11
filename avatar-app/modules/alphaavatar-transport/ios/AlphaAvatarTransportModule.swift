@@ -40,6 +40,16 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
       self.network.current
     }
 
+    // Diagnostics on demand (`Diagnostics`): whether this build has them, and a line of the
+    // App's JavaScript, timed there.
+    Function("diagnosing") {
+      Diagnostics.enabled
+    }
+
+    Function("diagnose") { (line: String) in
+      Diagnostics.record(line)
+    }
+
     Function("open") { (runtime: String, owner: String) in
       self.lock.withLock { _ = self.served.insert(runtime) }
       PinningTransport.shared.open(runtime: runtime, owner: owner)

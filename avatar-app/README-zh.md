@@ -79,7 +79,7 @@ pnpm protocol            # 从 Host 的契约生成 src/protocol/generated.ts；
 
 ### 重定向与 iOS 传输层
 
-App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用经由 App 自己的传输层（`modules/alphaavatar-transport`，基于 URLSession），它在跟随之前拒绝重定向；`fetchTransport()` 在那里拒绝创建。
+App 从不跟随 Host 地址返回的重定向，所以发给这个 Host 的内容不会到达别的地址。React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，因此在 iOS 上，Host 调用经由 App 自己的传输层（`modules/alphaavatar-transport`，基于 URLSession），它在跟随之前拒绝重定向；`fetchTransport()` 在那里拒绝创建。设置 `ALPHAAVATAR_DIAGNOSTICS=1` 构建的 iOS App（iOS App 工作流用的就是这种构建）还会把每次路线尝试和每个原生请求记入系统日志（`platform/environment/diagnostics`；见 CONTRIBUTING 的 App 开发一节）；其他构建什么都不记。
 
 ### 集成测试
 

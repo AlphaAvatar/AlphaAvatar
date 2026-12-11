@@ -1,6 +1,6 @@
 import type { PlatformCrypto } from "../platform/crypto";
 import type { LocalHostLink } from "../platform/desktop";
-import { systemClock, type AppActivity, type ClientKind, type Clock } from "../platform/environment";
+import { systemClock, type AppActivity, type ClientKind, type Clock, type Diagnostics } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork, LocalNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
@@ -38,6 +38,8 @@ export interface AppPlatform {
   readonly client?: ClientKind;
   /** The platform's Local Network setting (iOS); none elsewhere. */
   readonly localNetwork?: LocalNetwork | null;
+  /** Diagnostics on demand (an iOS build made for them); none elsewhere. */
+  readonly diagnostics?: Diagnostics | null;
 }
 
 /**
@@ -124,7 +126,7 @@ export class AppRuntime {
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
     const registry = this.#registry;
     // One prober: what a route failed of on this network, supervision and pairing both know.
-    const routes = new RouteProber({ network, clock: clock ?? systemClock });
+    const routes = new RouteProber({ network, clock: clock ?? systemClock, diagnostics: platform.diagnostics ?? null });
     this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null });
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });

@@ -22,9 +22,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
+import os
+import re
 import socket
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
+from unittest import mock
 
 import aiohttp
 import pytest
@@ -260,6 +265,33 @@ async def test_a_forwarding_header_never_makes_a_caller_local(paths, owned_addre
         status, _, answer = await send(f"{service.listen}/api/pairing/local", headers=forged)
         assert status == 403
         assert (await owner(service, "GET", "/api/pairing"))[1]["requests"] == []
+
+
+async def test_the_network_entry_notes_each_request_only_when_asked_and_never_its_query(
+    paths, owned_addresses, socket_root, caplog
+):
+    # Diagnosis on demand (ALPHAAVATAR_HOST_ACCESS_LOG=1, as the iOS App workflow runs it): one
+    # line per request, timed as the App's diagnostics are, its path without the query.
+    accessed = "alphaavatar.host.service.management.access.listeners.access"
+    caplog.set_level(logging.INFO, logger=accessed)
+    lines = lambda: [r.getMessage() for r in caplog.records if r.name == accessed]  # noqa: E731
+
+    async with serving(host(paths, bind="127.0.0.1", port=0), owned_addresses) as service:
+        assert (await send(f"{service.listen}/hello?code=ABCD-EFGH"))[0] == 200
+    assert lines() == []
+
+    with mock.patch.dict(os.environ, {"ALPHAAVATAR_HOST_ACCESS_LOG": "1"}):
+        async with serving(host(paths, bind="127.0.0.1", port=0), owned_addresses) as service:
+            before = time.time() * 1000
+            assert (await send(f"{service.listen}/hello?code=ABCD-EFGH"))[0] == 200
+            after = time.time() * 1000
+            # The local entry is not the network entry: never noted.
+            assert (await send(f"{service.local}/hello"))[0] == 200
+    [line] = lines()
+    found = re.fullmatch(r"access at=(\d+) GET /hello 200 ms=[\d.]+ from=127\.0\.0\.1", line)
+    assert found is not None, line
+    assert before - 1 <= int(found[1]) <= after + 1
+    assert "ABCD" not in line
 
 
 async def test_the_local_entry_keeps_its_origin_whatever_the_network_entry_is(

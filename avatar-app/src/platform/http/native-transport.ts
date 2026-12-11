@@ -1,4 +1,5 @@
 import type { NativeOutcome, NativeRequest, NativeTransportModule } from "../../../modules/alphaavatar-transport";
+import type { Diagnostics } from "../environment/diagnostics";
 import {
   Exchanges,
   TransportError,
@@ -23,8 +24,10 @@ const GRACE_MS = 2_000;
  * no other instance's (in this runtime or a later one) can be cancelled or answered as its own.
  * A request aborted by its caller is cancelled natively too; closing cancels them all natively
  * and invalidates its URLSessions. Whatever the native side still answers afterwards is dropped.
+ * With `diagnostics`, each exchange's start (its ID, the route attempt it is for, its method,
+ * origin and path: never a query), its abort, deadline and outcome are noted.
  */
-export function nativeTransport(module: NativeTransportModule, runtime: string, owner: string): OwnedTransport {
+export function nativeTransport(module: NativeTransportModule, runtime: string, owner: string, diagnostics: Diagnostics | null = null): OwnedTransport {
   const exchanges = new Exchanges();
   let opened = false;
   let closing: Promise<void> | null = null;
@@ -34,6 +37,19 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
     if (opened || exchanges.closed) return;
     opened = true;
     module.open(runtime, owner);
+  };
+
+  // An exchange's start, for diagnostics: its origin and path, never its query.
+  const noted = (id: string, signal: AbortSignal | undefined, method: string, url: string, timeoutMs: number) => {
+    if (diagnostics === null) return;
+    let where = "-";
+    try {
+      const parsed = new URL(url);
+      where = `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      // An address that is no URL: the native side refuses it.
+    }
+    diagnostics.note(`exchange ${id} start trace=${diagnostics.traceOf(signal) ?? "-"} ${method} ${where} ms=${timeoutMs}`);
   };
 
   /** One native exchange named `id`, bounded by `timeoutMs` (a little more natively) and the
@@ -47,10 +63,12 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
     let stop: () => void = () => undefined;
     const ended = new Promise<never>((_, reject) => {
       const cancel = () => {
+        diagnostics?.note(`exchange ${id} abort`);
         module.cancel(owner, id);
         reject(new TransportError("aborted", "Canceled"));
       };
       const timer = setTimeout(() => {
+        diagnostics?.note(`exchange ${id} deadline ms=${timeoutMs + GRACE_MS}`);
         module.cancel(owner, id);
         reject(new TransportError("timeout", `No answer within ${timeoutMs} ms`));
       }, timeoutMs + GRACE_MS);
@@ -66,6 +84,7 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
     ended.catch(() => undefined);
     try {
       const outcome = await Promise.race([started, ended]);
+      diagnostics?.note(`exchange ${id} ${outcome.ok ? `answer status=${outcome.status}` : `failure ${outcome.failure ?? "network"}`}`);
       if (!outcome.ok) {
         throw new TransportError(outcome.failure ?? "network", outcome.message ?? "No answer", outcome.spki);
       }
@@ -109,6 +128,7 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
         pin: request.pin ?? null,
       };
 
+      noted(id, request.signal, request.method, request.url, request.timeoutMs);
       const outcome = await exchange(id, module.send(owner, id, given), request.timeoutMs, request.signal);
       // The pin is enforced natively, in the handshake, before anything is sent. An answer to a
       // pinned request that says otherwise is dropped all the same.
@@ -132,6 +152,7 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
         protocol: request.protocol,
         timeoutMs: request.timeoutMs,
       };
+      noted(id, request.signal, "OBSERVE", given.url, request.timeoutMs);
       const outcome = await exchange(id, module.observe(owner, id, given), request.timeoutMs, request.signal);
       // Observed: whatever certificate answered, by its key, trusted by nothing yet.
       return { status: outcome.status, text: outcome.text, tls: null, spki: outcome.spki };
