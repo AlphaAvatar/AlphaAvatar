@@ -73,6 +73,29 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list runtimes
           mkdir -p "$GITHUB_WORKSPACE/avatar-app/ios-ci"
+      - name: A simulator of the SDK's runtime, booting while the App builds
+        run: |
+          set -euo pipefail
+          # The iPhone simulator of the selected Xcode's SDK runtime, booted now: its first-boot
+          # work (data migration, its services) runs while the App builds rather than while it is
+          # checked. Only the simulator: nothing of the App is installed or run before the build;
+          # the smoke test uses this one (SIMULATOR_UDID), never another.
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          wanted = "iOS-" + sys.argv[1].replace(".", "-")
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if runtime.endswith(wanted):
+                  for device in devices:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"]); sys.exit(0)
+          sys.exit("No iPhone simulator of iOS " + sys.argv[1])' "$sdk")
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          now() { python3 -c 'import time; print(round(time.time() * 1000))'; }
+          echo "$(now) simulator boot $udid" >> avatar-app/ios-ci/timeline.txt
+          xcrun simctl boot "$udid"
+          echo "$(now) simulator boot returned" >> avatar-app/ios-ci/timeline.txt
+          { echo "== $(now) simulator boot returned"; uptime; } >> avatar-app/ios-ci/load.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -151,6 +174,14 @@ jobs:
           out=ios-ci
           app=ios/build/Build/Products/Release-iphonesimulator/AlphaAvatar.app
 
+          # Two clocks: the wall clock (ms since the epoch) times the evidence, as the App's
+          # diagnostics, the Host's access lines and the capture are timed; a monotonic one (ms)
+          # measures how long a check took. `limit SECONDS COMMAND…`: the command, ended (exit
+          # 142) once it has run that long.
+          mark() { echo "$(python3 -c 'import time; print(round(time.time() * 1000))') $*" >> "$out/timeline.txt"; }
+          monotonic() { python3 -c 'import time; print(int(time.monotonic() * 1000))'; }
+          limit() { perl -e 'alarm shift @ARGV; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' "$@"; }
+
           # What a screenshot shows, as text: macOS's own recognition (Vision).
           cat > "$RUNNER_TEMP/screen-text.swift" <<'SWIFT'
           import Foundation
@@ -171,19 +202,11 @@ jobs:
           SWIFT
           xcrun swiftc -O -o "$RUNNER_TEMP/screen-text" "$RUNNER_TEMP/screen-text.swift"
 
-          # A simulator of the SDK's own runtime.
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          wanted = "iOS-" + sys.argv[1].replace(".", "-")
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              if runtime.endswith(wanted):
-                  for device in devices:
-                      if device["name"].startswith("iPhone"):
-                          print(device["udid"]); sys.exit(0)
-          sys.exit("No iPhone simulator of iOS " + sys.argv[1])' "$sdk")
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
+          # The simulator booted before the build (SIMULATOR_UDID), done booting: never another.
+          udid=$SIMULATOR_UDID
+          mark "simulator bootstatus $udid"
+          limit 900 xcrun simctl bootstatus "$udid" -b
+          mark "simulator booted; install"
           xcrun simctl install "$udid" "$app"
           # iOS asks before a link of another app's scheme opens it ("Open in AlphaAvatar?"); a
           # person taps Open once and iOS keeps the answer, as LaunchServices' scheme approval for
@@ -212,27 +235,41 @@ jobs:
           unreachable=$(sed -n 1p "$RUNNER_TEMP/links")
           reached=$(sed -n 2p "$RUNNER_TEMP/links")
 
-          # Wait for `text` on the screen (up to `seconds`), as scripts/ios-smoke-screen.sh reads
-          # it (the system's prompt to open a link first: up, it fails whatever else shows): the
-          # screenshot and its text kept as `name`; never there, the last kept and the job fails.
-          # Each screenshot and its recognition is checked: either failing fails the check, its
-          # error kept (`name.err`); nothing of a failed or earlier one is read as the screen.
+          # Wait for `text` on the screen within `seconds` of the monotonic clock (screenshots,
+          # recognition and waiting all count), as scripts/ios-smoke-screen.sh reads it (the
+          # system's prompt to open a link first: up, it fails whatever else shows): the
+          # screenshot and its text kept as `name`; never there in time, the last kept and the job
+          # fails. Each screenshot and its recognition runs only within the time left, and is
+          # checked: either failing (or not done in time, exit 142) fails the check, its error kept
+          # (`name.err`); nothing of a failed or earlier one is read as the screen.
           # (Called as a condition, `set -e` stops nothing in here: every failure is explicit.)
           screen() {
-            local name=$1 text=$2 seconds=$3 waited=0 shows rc
+            local name=$1 text=$2 seconds=$3 shows rc left late=": not done within the check's time"
+            local end=$(( $(monotonic) + seconds * 1000 ))
             while true; do
+              left=$(( end - $(monotonic) ))
+              if (( left <= 0 )); then
+                echo "Not on the screen within ${seconds}s (screenshots and recognition included): ${text:-(any page)}" >&2
+                if [[ -f "$out/$name.txt" ]]; then cat "$out/$name.txt" >&2; fi
+                return 1
+              fi
               rm -f "$out/$name.png" "$out/$name.txt" "$out/$name.err"
               rc=0
-              xcrun simctl io "$udid" screenshot "$out/$name.png" > /dev/null 2> "$out/$name.err" || rc=$?
+              limit $(( (left + 999) / 1000 )) xcrun simctl io "$udid" screenshot "$out/$name.png" > /dev/null 2> "$out/$name.err" || rc=$?
               if (( rc != 0 )); then
-                echo "The screenshot failed (exit $rc)" >&2
+                echo "The screenshot failed (exit $rc)$( (( rc == 142 )) && echo "$late")" >&2
                 cat "$out/$name.err" >&2
                 return 1
               fi
+              left=$(( end - $(monotonic) ))
+              if (( left <= 0 )); then
+                echo "Not on the screen within ${seconds}s: its last screenshot was not read in time" >&2
+                return 1
+              fi
               rc=0
-              "$RUNNER_TEMP/screen-text" "$out/$name.png" > "$out/$name.txt" 2> "$out/$name.err" || rc=$?
+              limit $(( (left + 999) / 1000 )) "$RUNNER_TEMP/screen-text" "$out/$name.png" > "$out/$name.txt" 2> "$out/$name.err" || rc=$?
               if (( rc != 0 )); then
-                echo "The text recognition failed (exit $rc): what it printed is not read" >&2
+                echo "The text recognition failed (exit $rc)$( (( rc == 142 )) && echo "$late"): what it printed is not read" >&2
                 cat "$out/$name.err" >&2
                 return 1
               fi
@@ -248,26 +285,26 @@ jobs:
                 echo "The screen could not be read (exit $shows)" >&2
                 return 1
               fi
-              if (( waited >= seconds )); then
-                echo "Not on the screen after ${seconds}s: ${text:-(any page)}" >&2
-                cat "$out/$name.txt" >&2
-                return 1
+              # Not yet: another look in 3 s, or once the time left is up.
+              left=$(( end - $(monotonic) ))
+              if (( left > 0 )); then
+                left=$(( left < 3000 ? left : 3000 ))
+                sleep "$(( left / 1000 )).$(printf '%03d' $(( left % 1000 )))"
               fi
-              sleep 3
-              waited=$((waited + 3))
             done
           }
           # A check failing is kept, and the next ones still run (their evidence with them); the
           # job fails at the end. Never the URL of a link: it holds the pairing code.
           failed=""
           # A command of the App's life (launch, open a link, terminate), named `command:check`
-          # for the check it serves: its output kept, a link's URL replaced; failing, it is kept
-          # with its exit code, and false: the checks it is for are then blocked (`blocked`).
+          # for the check it serves, ended after a minute: its output kept, a link's URL replaced;
+          # failing, it is kept with its exit code, and false: the checks it is for are then
+          # blocked (`blocked`).
           act() {
             local what=$1 rc=0
             shift
             mark "$what"
-            "$@" > "$RUNNER_TEMP/act.out" 2>&1 || rc=$?
+            limit 60 "$@" > "$RUNNER_TEMP/act.out" 2>&1 || rc=$?
             sed -E 's#alphaavatar://[^[:space:]"]*#alphaavatar://(link)#g' "$RUNNER_TEMP/act.out" | sed "s#^#$what: #" >> "$out/commands.log"
             if (( rc != 0 )); then
               echo "$what failed (exit $rc)" >&2
@@ -283,8 +320,15 @@ jobs:
             failed="$failed $1(blocked)"
           }
           check() {
+            local began
+            began=$(monotonic)
             mark "check $1 start"
-            if screen "$@"; then mark "check $1 passed"; else mark "check $1 failed"; failed="$failed $1"; fi
+            if screen "$@"; then
+              mark "check $1 passed ms=$(( $(monotonic) - began ))"
+            else
+              mark "check $1 failed ms=$(( $(monotonic) - began ))"
+              failed="$failed $1"
+            fi
             snapshot "after $1"
           }
           never() {
@@ -298,7 +342,6 @@ jobs:
           # since the epoch: the App's diagnostics, the Host's access lines and the capture are
           # timed by it too), the runner's load, and the connections to the Host's network entry
           # (no payload).
-          mark() { echo "$(python3 -c 'import time; print(round(time.time() * 1000))') $*" >> "$out/timeline.txt"; }
           # Never a check's outcome: a snapshot that fails is only missing from the evidence.
           snapshot() {
             { echo "== $(python3 -c 'import time; print(round(time.time() * 1000))') $*"; uptime; ps -A -o pid=,%cpu=,%mem=,comm= -r 2> /dev/null | head -n 8; } >> "$out/load.txt" 2>&1 || true
@@ -362,7 +405,7 @@ jobs:
         if: always()
         working-directory: avatar-app
         run: |
-          udid=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=[x["udid"] for v in json.load(sys.stdin)["devices"].values() for x in v]; print(d[0] if d else "")')
+          udid=${SIMULATOR_UDID:-}
           if [[ -n "$udid" ]]; then
             logs() { xcrun simctl spawn "$udid" log show --last 30m --info --style compact --predicate "$1" > "ios-ci/$2" || true; }
             logs 'process == "AlphaAvatar"' app.log

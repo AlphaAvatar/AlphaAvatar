@@ -255,7 +255,12 @@ Simulator unsigned; the prebuild, CocoaPods and `xcodebuild` logs are kept whole
 result bundle (`build.xcresult`), uploaded as the `ios-ci` artifact whether the build passes or
 fails, and a failure lists its errors. It then starts a Host from this source on the runner's
 loopback, installs the App in a simulator of the SDK's own runtime, and opens invitation links
-the Host made, with the App running and from a cold start. iOS asks before a link of another
+the Host made, with the App running and from a cold start. That simulator is booted right after
+Xcode is selected, so its first-boot work runs while the App builds; the smoke test uses the
+same one (`SIMULATOR_UDID`), and the App is installed and first launched only after the build.
+Each screen check's time is measured on a monotonic clock, screenshots and their recognition
+included, each of them limited to the time left; a command of the App's life is limited to a
+minute. iOS asks before a link of another
 app's scheme opens ("Open in AlphaAvatar?"), and keeps a person's Open as its scheme approval:
 the workflow writes that approval for `alphaavatar` beforehand (`simctl spawn … defaults write
 com.apple.launchservices.schemeapproval`, a preference Apple does not document). What the App

@@ -7,7 +7,10 @@
  * A screenshot or its recognition failing fails its check, whatever it printed; a command of the
  * App's life failing (launch, open, terminate) is kept and blocks the checks it is for, the
  * others and the Host's still run; a cold start not known to follow a stop never passes
- * (review of d5b93308).
+ * (review of d5b93308). The simulator is the one booted before the build (`SIMULATOR_UDID`),
+ * never booted again, and nothing of the App runs before it is installed; each check's time is
+ * measured on the monotonic clock, screenshots included (review of 773ce1b1): here a fake one,
+ * Python's `time.monotonic` set by `sitecustomize`, moved by `sleep` and by each screenshot (1 s).
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,10 +23,13 @@ const APP = join(__dirname, "..", "..");
 const WORKFLOW = join(APP, "..", ".github", "workflows", "ios-app.yml");
 const LINK = "alphaavatar://pair?v=2&code=ABCD-EFGH&r=x";
 
-/** The smoke step's script, as its `run:` block holds it. */
-function stepScript(): string {
+const SMOKE = "In a simulator, invitation links opened";
+const BOOT = "A simulator of the SDK's runtime, booting while the App builds";
+
+/** A step's script, as its `run:` block holds it. */
+function stepScript(name = SMOKE): string {
   const lines = readFileSync(WORKFLOW, "utf8").split("\n");
-  const named = lines.findIndex((line) => line.trim().startsWith("- name: In a simulator, invitation links opened"));
+  const named = lines.findIndex((line) => line.trim().startsWith(`- name: ${name}`));
   const run = lines.findIndex((line, at) => at > named && line.trim() === "run: |");
   expect(named).toBeGreaterThan(0);
   const body: string[] = [];
@@ -75,6 +81,11 @@ function step(screens: Record<string, string>, { hostHolds = false, failing = {}
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
+  // The fake monotonic clock (seconds), moved by `advance SECONDS`.
+  const python = join(work, "py");
+  mkdirSync(python, { recursive: true });
+  writeFileSync(join(python, "sitecustomize.py"), FAKE_MONOTONIC);
+  tool("advance", `python3 -c 'import os, sys; p = os.environ["FAKE_MONOTONIC"]; t = float(open(p).read() or 0) if os.path.exists(p) else 0.0; open(p, "w").write(str(t + float(sys.argv[1])))' "$1"`);
   // The simulator: an iPhone of the SDK's runtime; a screenshot is an empty file; the text
   // recognition, compiled by `xcrun swiftc`, reads the screen given for the check. Each fails
   // as `failing` says; a link that fails to open says its URL, as simctl does.
@@ -86,11 +97,13 @@ if [ "$(basename "$1" .png)" = "${recognizing}" ]; then echo "Vision failed" >&2
   );
   tool(
     "xcrun",
-    `case "$1 $2" in
+    `echo "$*" >> "${work}/xcrun.log"
+case "$1 $2" in
   "swiftc -O") printf '#!/usr/bin/env bash\\nexec recognize "$@"\\n' > "$4"; chmod +x "$4" ;;
   "--sdk iphonesimulator") echo 26.5 ;;
   "simctl list") echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[{"name":"iPhone 17 Pro","udid":"SIM"}]}}' ;;
   "simctl io")
+    advance 1
     if [ "$(basename "$5" .png)" = "${failing.screenshot ?? ""}" ]; then echo "Screenshot failed" >&2; exit 1; fi
     : > "$5" ;;
   "simctl openurl")
@@ -102,20 +115,84 @@ if [ "$(basename "$1" .png)" = "${recognizing}" ]; then echo "Vision failed" >&2
 esac`,
   );
   tool("sudo", "exec sleep 30");
-  tool("sleep", ":");
+  tool("sleep", 'advance "$1"');
   // The Host: the links its invitation gives (a pairing code in them), and its requests.
   tool("uv", `if grep -q parse_qsl; then echo "${LINK}"; echo "${LINK}&r=y"; else ${hostHolds ? "exit 1" : "exit 0"}; fi`);
 
   const result = spawnSync("bash", ["-c", stepScript()], {
     cwd: app,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, BUNDLE_ID: "io.alphaavatar.app.dev" },
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      RUNNER_TEMP: temp,
+      BUNDLE_ID: "io.alphaavatar.app.dev",
+      SIMULATOR_UDID: "SIM",
+      PYTHONPATH: python,
+      FAKE_MONOTONIC: join(work, "monotonic"),
+    },
   });
   const read = (name: string) => (existsSync(join(app, "ios-ci", name)) ? readFileSync(join(app, "ios-ci", name), "utf8") : "");
-  return { passed: result.status === 0, said: result.stderr + result.stdout, timeline: read("timeline.txt"), load: read("load.txt"), commands: read("commands.log"), read };
+  const calls = existsSync(join(work, "xcrun.log")) ? readFileSync(join(work, "xcrun.log"), "utf8").trim().split("\n") : [];
+  return { passed: result.status === 0, said: result.stderr + result.stdout, timeline: read("timeline.txt"), load: read("load.txt"), commands: read("commands.log"), read, calls };
 }
 
-const checks = (timeline: string) => timeline.split("\n").filter((line) => line.includes(" check ")).map((line) => line.replace(/^\d+ check /, ""));
+/** Python's monotonic clock, read from a file the stand-ins move (a test's own clock). */
+const FAKE_MONOTONIC = `import os, time
+_path = os.environ.get("FAKE_MONOTONIC")
+if _path:
+    def _monotonic():
+        try:
+            with open(_path) as f:
+                return float(f.read() or 0)
+        except FileNotFoundError:
+            return 0.0
+    time.monotonic = _monotonic
+`;
+
+const checks = (timeline: string) =>
+  timeline
+    .split("\n")
+    .filter((line) => line.includes(" check "))
+    .map((line) => line.replace(/^\d+ check /, "").replace(/ ms=\d+$/, ""));
+
+describe("the simulator, booted before the build (review of 773ce1b1)", () => {
+  it("its own step, after Xcode is selected and before the build: the iPhone of the SDK's runtime booted, its UDID passed on; nothing of the App installed, run or opened", () => {
+    const bin = join(work, "bin");
+    const root = join(work, "root");
+    for (const dir of [bin, join(root, "avatar-app", "ios-ci")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(bin, "xcrun"),
+      `#!/usr/bin/env bash
+echo "$*" >> "${work}/xcrun.log"
+case "$1 $2" in
+  "--sdk iphonesimulator") echo 26.5 ;;
+  "simctl list") echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-4":[{"name":"iPhone 17","udid":"OLD"}],"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[{"name":"iPad Air","udid":"PAD"},{"name":"iPhone 17 Pro","udid":"SIM"}]}}' ;;
+  *) : ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const env = join(work, "github.env");
+    const result = spawnSync("bash", ["-c", stepScript(BOOT)], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_ENV: env } });
+    expect(result.status).toBe(0);
+    expect(readFileSync(env, "utf8")).toBe("SIMULATOR_UDID=SIM\n");
+    const calls = readFileSync(join(work, "xcrun.log"), "utf8").trim().split("\n");
+    expect(calls.filter((call) => call.startsWith("simctl ") && !call.startsWith("simctl list"))).toEqual(["simctl boot SIM"]);
+    expect(readFileSync(join(root, "avatar-app", "ios-ci", "timeline.txt"), "utf8")).toMatch(/^\d+ simulator boot SIM\n\d+ simulator boot returned\n$/);
+
+    const steps = readFileSync(WORKFLOW, "utf8")
+      .split("\n")
+      .filter((line) => /^ {6}- (name|uses):/.test(line))
+      .map((line) => line.replace(/^ {6}- (name|uses): /, ""));
+    const index = (name: string) => steps.findIndex((step) => step.startsWith(name));
+    expect(index(BOOT)).toBe(index("Xcode, selected and checked") + 1);
+    expect(index(BOOT)).toBeLessThan(index("Compiled for the iOS Simulator"));
+    // Between the boot and the smoke test, no step runs the App.
+    const between = readFileSync(WORKFLOW, "utf8").split(`- name: ${BOOT}`)[1]!.split(`- name: ${SMOKE}`)[0]!;
+    expect(between.split("- name: ").slice(1).join("")).not.toMatch(/simctl (install|launch|openurl)/);
+  });
+});
 
 describe("the iOS smoke step, as the workflow runs it", () => {
   it("every check met: passes; the timeline has each event at the wall clock (ms), the load a snapshot after each check", () => {
@@ -162,6 +239,30 @@ describe("the iOS smoke step, as the workflow runs it", () => {
     const { said, timeline, load, commands } = step({ ...RECOGNIZED, "3-running-reached": "Cannot reach 127.0.0.1:8092\n" }, { failing: { open: 1 } });
     expect(said).toContain("alphaavatar://(link)");
     for (const kept of [said, timeline, load, commands]) expect(kept).not.toMatch(/alphaavatar:\/\/pair|ABCD-EFGH/);
+  });
+
+  it("review of 773ce1b1: the simulator booted before the build, reused: never booted or made again, every command on it; the App installed before it is first launched, no link opened before", () => {
+    const { passed, calls, timeline } = step(RECOGNIZED);
+    expect(passed).toBe(true);
+    const simctl = calls.filter((call) => call.startsWith("simctl ") && !call.startsWith("simctl list"));
+    expect(simctl.filter((call) => /^simctl (boot|create|erase|clone) /.test(call))).toEqual([]);
+    for (const call of simctl) expect(call.split(" ")[2]).toBe("SIM");
+    const at = (pattern: RegExp) => simctl.findIndex((call) => pattern.test(call));
+    expect(at(/^simctl bootstatus SIM -b$/)).toBe(0);
+    expect(at(/^simctl install SIM /)).toBeGreaterThan(at(/^simctl bootstatus/));
+    expect(at(/^simctl launch SIM /)).toBeGreaterThan(at(/^simctl install SIM /));
+    expect(at(/^simctl openurl /)).toBeGreaterThan(at(/^simctl launch SIM /));
+    expect(timeline).toMatch(/^\d+ simulator bootstatus SIM$/m);
+  });
+
+  it("review of 773ce1b1: a check never met ends at its measured time, each screenshot (1 s here) counted with the waits: fewer looks than the waits alone allow", () => {
+    const { passed, said, calls } = step({ ...RECOGNIZED, "3-running-reached": "Cannot reach 127.0.0.1:8092\n" });
+    expect(passed).toBe(false);
+    expect(said).toContain("Not on the screen within 120s (screenshots and recognition included)");
+    const looks = calls.filter((call) => call.endsWith("/3-running-reached.png")).length;
+    // 120 s: each look 1 s and a wait of up to 3 s, so at most 30; counting the waits alone, 41.
+    expect(looks).toBeGreaterThanOrEqual(29);
+    expect(looks).toBeLessThanOrEqual(31);
   });
 
   it("review of d5b93308: a screenshot failing fails its check, its error kept; the later checks and the Host's still run", () => {

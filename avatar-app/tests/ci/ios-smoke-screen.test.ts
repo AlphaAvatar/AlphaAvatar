@@ -8,7 +8,7 @@
  * run 48593214975 (f01bcb80): the welcome page, and the same with the prompt over it.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,12 +18,14 @@ const APP = join(__dirname, "..", "..");
 const WORKFLOW = join(APP, "..", ".github", "workflows", "ios-app.yml");
 const RECORDED = join(APP, "tests", "fixtures", "ios-smoke");
 
-/** The workflow's `screen()` function, as its step runs it (its YAML indentation taken off). */
-function screenFunction(): string {
+/** The workflow's shell function `name`, as its step runs it (its YAML indentation taken off):
+ * one line (`name() { …; }`), or a block up to its closing brace. */
+function workflowFunction(name: string): string {
   const lines = readFileSync(WORKFLOW, "utf8").split("\n");
-  const start = lines.findIndex((line) => line.trim() === "screen() {");
+  const start = lines.findIndex((line) => line.trim().startsWith(`${name}() {`));
   expect(start).toBeGreaterThan(0);
   const indent = lines[start]!.length - lines[start]!.trimStart().length;
+  if (lines[start]!.trim().endsWith("}")) return lines[start]!.slice(indent);
   const end = lines.findIndex((line, at) => at > start && line === `${" ".repeat(indent)}}`);
   expect(end).toBeGreaterThan(start);
   return lines
@@ -51,27 +53,33 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-/** Run the workflow's `screen NAME EXPECTED SECONDS` over a screen showing `shown`. */
-function screen(shown: string, expected: string, seconds = 3) {
+/** Run the workflow's `screen NAME EXPECTED SECONDS` (with its own clocks and `limit`) over a
+ * screen showing `shown`, each screenshot and recognition taking `slow` seconds. */
+function screen(shown: string, expected: string, seconds = 3, slow: { readonly screenshot?: number; readonly recognition?: number } = {}) {
   const showing = join(scratch, "showing.txt");
   writeFileSync(showing, shown);
-  const recognize = join(scratch, "screen-text");
-  writeFileSync(recognize, `#!/usr/bin/env bash\ncat "${showing}"\n`, { mode: 0o755 });
+  const bin = join(scratch, "bin");
+  mkdirSync(bin, { recursive: true });
+  const taking = (secs = 0) => (secs > 0 ? `perl -e 'select(undef, undef, undef, ${secs})'` : ":");
+  // The simulator's screenshot (an empty file), and the text recognition, stood in for.
+  writeFileSync(join(bin, "xcrun"), `#!/usr/bin/env bash\n${taking(slow.screenshot)}\n: > "\${@: -1}"\n`, { mode: 0o755 });
+  writeFileSync(join(scratch, "screen-text"), `#!/usr/bin/env bash\n${taking(slow.recognition)}\ncat "${showing}"\n`, { mode: 0o755 });
   const out = join(scratch, "out");
   const run = [
     "set -euo pipefail",
     `mkdir -p "${out}"`,
     `out="${out}" udid=test RUNNER_TEMP="${scratch}"`,
-    // The simulator's screenshot, and waiting, stood in for.
-    'xcrun() { : > "${@: -1}"; }',
-    "sleep() { :; }",
-    screenFunction(),
+    workflowFunction("monotonic"),
+    workflowFunction("limit"),
+    workflowFunction("screen"),
     `screen check "${expected}" ${seconds}`,
   ].join("\n");
-  const result = spawnSync("bash", ["-c", run], { cwd: APP, encoding: "utf8" });
+  const began = Date.now();
+  const result = spawnSync("bash", ["-c", run], { cwd: APP, encoding: "utf8", timeout: 30_000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   return {
     passed: result.status === 0,
     said: result.stderr,
+    ms: Date.now() - began,
     kept: existsSync(join(out, "check.png")) && existsSync(join(out, "check.txt")) ? readFileSync(join(out, "check.txt"), "utf8") : null,
   };
 }
@@ -90,7 +98,7 @@ describe("the iOS smoke test's screen check, as the workflow runs it", () => {
     const { passed, said, kept } = screen(shown, "Cannot reach", 120);
     expect(passed).toBe(false);
     expect(said).toContain("The system's own prompt to open the link is up");
-    expect(said).not.toContain("Not on the screen after");
+    expect(said).not.toContain("Not on the screen within");
     expect(kept).toBe(shown);
   });
 
@@ -109,7 +117,7 @@ describe("the iOS smoke test's screen check, as the workflow runs it", () => {
     expect(shown).toContain("Open invitation");
     const { passed, said, kept } = screen(shown, "Cannot reach");
     expect(passed).toBe(false);
-    expect(said).toContain("Not on the screen after 3s: Cannot reach");
+    expect(said).toContain("Not on the screen within 3s (screenshots and recognition included): Cannot reach");
     expect(said).not.toContain("prompt");
     expect(kept).toBe(shown);
 
@@ -125,6 +133,23 @@ describe("the iOS smoke test's screen check, as the workflow runs it", () => {
     const result = spawnSync("bash", ["scripts/ios-smoke-screen.sh", join(scratch, "absent.txt"), "Cannot reach"], { cwd: APP, encoding: "utf8" });
     expect(result.status).toBe(2);
     expect(readFileSync(WORKFLOW, "utf8")).toContain("if (( shows != 1 )); then");
+  });
+
+  it("review of 773ce1b1: the check's time is measured (monotonic), slow screenshots and recognition counted: done at its time, not long after", () => {
+    const { passed, said, ms } = screen(`${UNREACHABLE}\n`, "Connect to 127.0.0.1:8092", 3, { screenshot: 1, recognition: 0.5 });
+    expect(passed).toBe(false);
+    expect(said).toContain("Not on the screen within 3s");
+    expect(ms).toBeLessThan(4_500);
+  });
+
+  it.each([
+    ["screenshot", "The screenshot failed (exit 142): not done within the check's time"],
+    ["recognition", "The text recognition failed (exit 142): not done within the check's time: what it printed is not read"],
+  ] as const)("review of 773ce1b1: a %s that never returns is ended within the check's time: failed, never waited on", (which, said) => {
+    const result = screen(`${UNREACHABLE}\n`, "Cannot reach", 2, { [which]: 60 });
+    expect(result.passed).toBe(false);
+    expect(result.said).toContain(said);
+    expect(result.ms).toBeLessThan(5_000);
   });
 
   it("the workflow has the one check: the prompt is told nowhere else in it", () => {
