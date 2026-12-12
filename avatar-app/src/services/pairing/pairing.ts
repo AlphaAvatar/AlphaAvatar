@@ -548,6 +548,8 @@ export class PairingService {
     }
     const { reached, versions } = taken.value;
     await recordReached(this.#registry, entry, taken.address, reached, taken.network);
+    // Disconnected while it was probed: nothing more goes to it, not even a challenge.
+    this.#stillConnected(entryId);
     const via = { address: taken.address, epoch: taken.epoch };
     return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null, via };
   }
@@ -1386,6 +1388,9 @@ export class PairingService {
       const { sending } = reached;
       via = reached.via;
       const authorized = sending.withCredential(held.credential);
+      // Before each challenge, and again before the change it is for: nothing is sent to a Host
+      // disconnected meanwhile (leaving is kept as it is, and goes on with the same intent later).
+      this.#stillConnected(entryId);
       await this.#prove(sending, held, signal);
       this.#stillConnected(entryId);
       try {
@@ -1397,9 +1402,10 @@ export class PairingService {
         if (code !== "already_approved" && !(error instanceof HostError && error.kind === "not_found")) throw error;
       }
       if (!withdrawn) {
+        // Disconnected since the withdrawal was answered: neither its challenge nor the revocation
+        // is sent; leaving is kept as it is (its stage, its credential).
+        this.#stillConnected(entryId);
         await this.#prove(sending, held, signal);
-        // Disconnected since the withdrawal was answered: the revocation is not sent; leaving is
-        // kept as it is (its stage, its credential) and goes on with the same intent later.
         this.#stillConnected(entryId);
         try {
           await authorized.revokeSelf({ signal });

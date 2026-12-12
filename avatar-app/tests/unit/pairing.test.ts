@@ -916,6 +916,30 @@ describe("withdrawing", () => {
     expect(registry.snapshot().hosts[0]?.credential.state).toBe("none");
   });
 
+  it.each([
+    ["its identity read", "/api/host/identity", "hold"],
+    ["the withdrawal's answer (approved)", "withdraw", "delay"],
+  ] as const)("disconnected while leaving waits on %s: nothing more is sent, not even a challenge; leaving kept (review of 33cd792d)", async (_what, at, how) => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest);
+    const entry = registry.snapshot().hosts[0]!.id;
+    const release = at === "withdraw" ? network.delay(pollPath()) : how === "hold" ? network.hold(at) : network.delay(at);
+    const leaving = service.withdraw();
+    await settle();
+    await registry.setConnected(entry, false);
+    const sent = network.received.length;
+    release();
+    await leaving;
+    await clock.advance(60_000);
+    await settle();
+
+    expect(network.received.slice(sent).map((request) => `${request.method} ${request.path}`)).toEqual([]);
+    expect(step(service)).toMatchObject({ step: "leaving", interrupted: true });
+    expect((await kept())?.stage).toBe("leaving");
+    expect(host.devices.size).toBe(1);
+  });
+
   it("without an answer, keeps what it needs as leaving, and finishes on the next run", async () => {
     const service = pairing();
     await waitingFor(service);

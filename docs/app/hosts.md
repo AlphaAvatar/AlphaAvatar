@@ -116,7 +116,7 @@ An answer still on its way when disconnecting is dropped.
 An Access change not sent yet is never sent: the Host is checked again after each wait, the last check right before the change goes, and the change ends as refused (`disconnected`); one already sent keeps its own outcome, checked as any not known.
 A change held for Access (a decision, an invitation, a revocation) stays held while disconnected and is checked once connected, never sent again by itself.
 A pairing waiting for approval pauses (no poll, no confirmation, its page closed or not) and goes on with the same request once connected: never withdrawn or asked again by this.
-A pairing being left whose withdrawal comes back approved does not revoke itself while disconnected: leaving stays kept, with its credential, and goes on with the same intent once connected.
+A pairing being left sends nothing more once disconnected, not even the challenge before a withdrawal or a revocation (one whose withdrawal comes back approved does not revoke itself): leaving stays kept, with its credential, and goes on with the same intent once connected. Every pairing step checks the Host is still connected after reaching it and before each challenge and change.
 This computer's Host disconnected here is not probed on its own (at start, when its service changes) until it is connected again, and a finding under way ends: nothing more is asked, and its late answer saves nothing.
 Pairing the Host again connects it again.
 Each Host's connection is its own: disconnecting, forgetting or a refusal of one leaves the others as they are.
