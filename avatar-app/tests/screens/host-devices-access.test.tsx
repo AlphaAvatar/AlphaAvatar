@@ -4,11 +4,12 @@
  * offers, what pressing sends, and what a page closed and shown again finds (review of 69161a32).
  */
 import { describe, expect, it, jest } from "@jest/globals";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { useMemo, type ReactNode } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
+import { stateColors } from "../../src/theme";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView } from "../../src/protocol";
 import { AccessScreen, type AccessFrame, type TextOut } from "../../src/screens/settings/hosts/host/access/devices/AccessScreen";
@@ -104,22 +105,56 @@ describe("Devices & access of a Host", () => {
     expect(screen.getByLabelText("This device")).toBeTruthy();
     expect(screen.getByLabelText("Manage Old laptop")).toBeTruthy();
     expect(screen.queryByLabelText("Manage This phone")).toBeNull();
-    expect(screen.getByLabelText("Create invitation")).toBeTruthy();
+    expect(screen.getByLabelText("Invite a device")).toBeTruthy(); // It opens the form; nothing is created yet
+    expect(screen.queryByLabelText("Create invitation")).toBeNull();
   });
 
   it("in Settings (no Back given: its path goes up): no Back of its own; its own views keep Back to devices", async () => {
     const given = port();
     await render(<Page given={given} out={NONE} back={null} />);
     await act(() => settle());
-    expect(screen.getByLabelText("Create invitation")).toBeTruthy();
+    expect(screen.getByLabelText("Invite a device")).toBeTruthy();
     expect(screen.queryByLabelText("Back")).toBeNull();
-    await press("Create invitation");
+    await press("Invite a device");
     expect(screen.getByLabelText("Back to devices")).toBeTruthy();
 
     await render(<Page given={port({ allowed: false })} out={NONE} back={null} />);
     await act(() => settle());
     expect(screen.getByText("Device management requires permission")).toBeTruthy();
     expect(screen.queryByLabelText("Back to Overview")).toBeNull();
+  });
+
+  it("aligned with the design (Access P00, P02, P03, P15): Invite a device only opens the form; sharing beside the code; what approving grants said; details an entry; revoking not the main action", async () => {
+    const copy = jest.fn(async (_text: string) => true);
+    const share = jest.fn(async (_text: string, _title: string) => true);
+    const given = port();
+    await open(given, { copy, share });
+    await press("Invite a device");
+    expect(given.invite).not.toHaveBeenCalled(); // Opening the form creates nothing
+    expect(screen.getByText("Invite a device")).toBeTruthy();
+    await press("Create invitation");
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    // Copy and Share beside the code, not among the page's actions.
+    const qr = screen.getByLabelText("Invitation to Studio Mac");
+    expect(screen.getByLabelText("Copy invitation")).toBeTruthy();
+    const footer = screen.getByLabelText("View requests").parent!;
+    expect(within(footer).queryByLabelText("Copy invitation")).toBeNull();
+    expect(qr).toBeTruthy();
+
+    await press("View requests");
+    await press("Review Studio iPhone");
+    expect(screen.getByText("Access if approved")).toBeTruthy();
+    expect(screen.getByText("Managing other devices is excluded.")).toBeTruthy();
+    expect(screen.getByLabelText(/^Request details/)).toBeTruthy();
+    const decide = screen.getByLabelText("Codes match · Approve").parent!;
+    expect(within(decide).queryByLabelText(/^Request details/)).toBeNull();
+    await press("Back to devices");
+
+    await press("Manage Old laptop");
+    const revoke = screen.getByLabelText("Revoke access");
+    const label = within(revoke).getByText("Revoke access");
+    expect((StyleSheet.flatten(label.props.style) as { color?: string }).color).toBe(stateColors.failed);
+    expect((StyleSheet.flatten(revoke.props.style) as { backgroundColor?: string }).backgroundColor).not.toBe("#2563eb"); // Not the primary fill
   });
 
   it("P08: a device without device-access permission is told so, and offered nothing it cannot do", async () => {
@@ -134,7 +169,7 @@ describe("Devices & access of a Host", () => {
     const copy = jest.fn(async (_text: string) => true);
     const given = port();
     await open(given, { copy, share: null });
-    await press("Create invitation");
+    await press("Invite a device");
     expect(screen.getByText("Invite a device")).toBeTruthy();
     await press("Create invitation");
     expect(given.invite).toHaveBeenCalledTimes(1);
@@ -149,7 +184,7 @@ describe("Devices & access of a Host", () => {
 
   it("an invitation naming this computer's loopback only: no QR code, no link, the reason said", async () => {
     await open(port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) }), { copy: jest.fn(async () => true), share: null });
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Other devices can't reach this Host yet")).toBeTruthy();
     expect(screen.queryByTestId("qr-code")).toBeNull();
@@ -253,7 +288,7 @@ describe("Devices & access of a Host", () => {
     const given = port();
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     await open(given, { copy: jest.fn(async () => true), share: null });
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Checking invitation result")).toBeTruthy();
     expect(screen.queryByLabelText("Create invitation")).toBeNull();
@@ -353,7 +388,7 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     given.recover.mockResolvedValueOnce(null);
     await open(given);
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     await press("Continue checking");
     expect(screen.getByText("We can't confirm this invitation yet")).toBeTruthy();
@@ -372,7 +407,7 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     given.recover.mockResolvedValueOnce("other_host");
     await open(given);
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     await press("Continue checking");
     expect(screen.getByText("Can't continue checking yet")).toBeTruthy();
@@ -524,7 +559,7 @@ describe("a reading begun before an invitation's answer (review of a49ef52e)", (
       background = made.load(); // The page's own reading again, as every few seconds
       await settle();
     });
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Share this invitation")).toBeTruthy();
     await act(async () => {
@@ -577,7 +612,7 @@ describe("what an invitation's answer ended stays ended on the page (review of 3
       background = made.load(); // Reads A's request; its devices held back
       await settle();
     });
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     await act(async () => {
       release();
@@ -610,7 +645,7 @@ describe("what an invitation's answer ended stays ended on the page (review of 3
     const made = new HostAccess(given, { clock: still, newOperation });
     await render(<Page given={given} out={NONE} made={made} />);
     await act(() => settle());
-    await press("Create invitation");
+    await press("Invite a device");
     await press("Create invitation");
     state = "consumed"; // A device approved with B
     await act(async () => {

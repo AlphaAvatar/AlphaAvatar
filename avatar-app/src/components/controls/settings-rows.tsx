@@ -2,8 +2,9 @@
  * A Settings list (Figma App / Settings / Group heading, Navigation row, Single choice row): a
  * group under its heading; a setting, whole-row navigation to its page (an arrow at its end) or a
  * fact shown as it is; and one choice among options, the chosen one checked, the whole row the
- * target. Values keep one column at the row's end whatever the language, so arrows and checks
- * never move with the text; text wraps rather than shrinks.
+ * target. A value takes the width its text needs, beside the setting's name while both fit and
+ * under it when they do not (a narrow window, a large text, a long word); the arrow or check stays
+ * at the row's end. Text wraps between words rather than shrinks.
  */
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -40,11 +41,13 @@ export function SettingRow({
   const { compact } = useLayout();
   const content = (
     <View style={styles.rowContent}>
-      <View style={styles.rowText}>
-        <Text style={styles.rowLabel}>{label}</Text>
-        {detail !== undefined ? <Text style={styles.rowDetail}>{detail}</Text> : null}
+      <View style={styles.rowMain}>
+        <View style={[styles.rowText, compact && styles.rowTextCompact]}>
+          <Text style={styles.rowLabel}>{label}</Text>
+          {detail !== undefined ? <Text style={styles.rowDetail}>{detail}</Text> : null}
+        </View>
+        {value !== undefined ? <Text style={styles.rowValue}>{value}</Text> : null}
       </View>
-      {value !== undefined ? <Text style={[styles.rowValue, compact && styles.rowValueCompact]}>{value}</Text> : null}
       {onPress !== undefined ? <Icon name="back" style={styles.forward} /> : <View style={styles.forward} />}
     </View>
   );
@@ -93,12 +96,14 @@ const styles = StyleSheet.create({
   groupTitle: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text },
   row: { minHeight: 56, padding: space.md, borderBottomWidth: 1, borderBottomColor: colors.border, justifyContent: "center" },
   rowContent: { flexDirection: "row", alignItems: "center", gap: space.md },
-  rowText: { flex: 1, minWidth: 0, gap: space.xxs },
+  // A basis, so that a value wider than what is left goes under the name rather than squeezing it.
+  rowText: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, gap: space.xxs },
   rowLabel: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text },
   rowDetail: { ...type.body, color: colors.textSecondary },
-  // One column for values, the same in every language: arrows stay where they are.
-  rowValue: { ...type.body, color: colors.text, width: 160 },
-  rowValueCompact: { width: 104 },
+  // The name and its value side by side while both fit, else the value under it.
+  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.md, rowGap: space.xxs },
+  rowTextCompact: { flexBasis: 160 },
+  rowValue: { ...type.body, color: colors.text, flexShrink: 1 },
   forward: { width: size.icon, height: size.icon, transform: [{ rotate: "180deg" }] },
   choices: { backgroundColor: colors.choiceEdge, borderRadius: radius.md, overflow: "hidden", gap: 1 },
   choice: {

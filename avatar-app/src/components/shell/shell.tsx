@@ -12,12 +12,13 @@
  * to it (on a phone, only the one just above). Leaving Settings, going up to a page above, closing
  * a flow and cancelling are four things: no page has a back or close of its own besides.
  */
-import { Fragment, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
 import { colors, radius, size, space, type } from "../../theme";
+import { Icon } from "../controls/icons";
 import { Button, IconButton, PressableCard, TextLink, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "./layout";
 import { paths, useNavigate } from "./navigation";
@@ -47,7 +48,9 @@ export interface ShellProps {
   /** Back or close: where leaving this page goes (`label`, spoken), and what the navigation
    * column names beside it (`context`, the section left: else the label). */
   readonly leave?: { readonly label: string; readonly context?: string; readonly icon: "back" | "close"; readonly onPress: () => void };
-  readonly nav?: { readonly caption: string; readonly items: readonly NavItem[]; readonly note?: string };
+  /** The section's pages (functions: each opens; steps: shown only, `onPress` null). `scope`: what
+   * they are of, as the section menu names it (a Host's name; else `caption`). */
+  readonly nav?: { readonly caption: string; readonly scope?: string; readonly items: readonly NavItem[]; readonly note?: string };
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   /** Settings only: the pages above this one, outermost first (none for Settings itself). */
   readonly trail?: readonly Crumb[];
@@ -85,9 +88,10 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
         <View style={styles.navGroup} accessibilityRole="menu" accessibilityLabel={nav.caption}>
           <Text style={styles.navCaption}>{nav.caption.toUpperCase()}</Text>
           {nav.items.map((item, index) => {
+            // Steps are numbered (their order is the point); a section's functions are not.
             const content = (
               <>
-                <Text style={styles.navNumber}>{number(index)}</Text>
+                {item.onPress === null ? <Text style={styles.navNumber}>{number(index)}</Text> : null}
                 <Text style={[styles.navLabel, !item.current && item.onPress === null && styles.navDim]} numberOfLines={2}>
                   {item.label}
                 </Text>
@@ -121,22 +125,85 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   );
 }
 
-/** The section's pages as a row (tablet, phone). */
-function SectionRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
+/** A flow's steps as a row (a tablet; a phone leaves them out): shown, not opened. */
+function StepRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
   const t = useText();
   return (
     <View style={styles.sectionRow} accessibilityLabel={nav.caption}>
-      {nav.items.map((item, index) =>
-        item.onPress === null ? (
-          <View key={item.key} style={[styles.chip, item.current && styles.navCurrent]} accessible accessibilityLabel={item.current ? t.shell.currentStep(item.label) : item.label}>
-            <Text style={[styles.chipText, !item.current && styles.navDim]}>{`${number(index)} ${item.label}`}</Text>
-          </View>
-        ) : (
-          <PressableCard key={item.key} label={item.label} hint={item.current ? t.shell.shownPage : undefined} onPress={item.onPress} style={[styles.chip, item.current && styles.navCurrent]}>
-            <Text style={styles.chipText}>{`${number(index)} ${item.label}`}</Text>
-          </PressableCard>
-        ),
-      )}
+      {nav.items.map((item, index) => (
+        <View key={item.key} style={[styles.chip, item.current && styles.navCurrent]} accessible accessibilityLabel={item.current ? t.shell.currentStep(item.label) : item.label}>
+          <Text style={[styles.chipText, !item.current && styles.navDim]}>{`${number(index)} ${item.label}`}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A section's functions without the column (Figma App / Settings / Section menu): the one shown,
+ * as a button opening them all, the current one said; on a tablet a drawer at the window's edge,
+ * on a phone a menu under the button. Choosing one goes there in this one's place (nothing
+ * stacks, no flow is left); the current one, the scrim or Escape only closes it.
+ */
+function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
+  const { compact } = useLayout();
+  const insets = useSafeAreaInsets();
+  const t = useText();
+  const [open, setOpen] = useState(false);
+  const [below, setBelow] = useState<number | null>(null);
+  // A host view, as far as measuring it goes.
+  const button = useRef<{ measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null>(null);
+  const current = nav.items.find((item) => item.current) ?? nav.items[0];
+  if (current === undefined) return null;
+  const show = (): void => {
+    // A phone's menu opens under the button, wherever the page has scrolled it.
+    button.current?.measureInWindow?.((_x, y, _width, height) => setBelow(y + height + space.xxs));
+    setOpen(true);
+  };
+  const scope = nav.scope ?? nav.caption;
+  return (
+    <View style={styles.menuAnchor}>
+      <Pressable
+        ref={button as never}
+        accessibilityRole="button"
+        accessibilityLabel={current.label}
+        accessibilityHint={t.shell.sectionMenu(scope)}
+        accessibilityState={{ expanded: open }}
+        onPress={show}
+        style={({ pressed }) => [styles.menuButton, pressed && styles.menuPressed]}
+      >
+        <Text style={styles.menuButtonText}>{current.label}</Text>
+        <Icon name="back" style={styles.chevronDown} />
+      </Pressable>
+      <Modal visible={open} transparent animationType="none" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.scrim} accessibilityRole="button" accessibilityLabel={t.shell.closeMenu} onPress={() => setOpen(false)} />
+        <View
+          style={compact ? [styles.popover, { top: below ?? insets.top + 112 }] : [styles.drawer, { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}
+          accessibilityRole="menu"
+          accessibilityLabel={scope}
+        >
+          <Text style={styles.menuCaption} numberOfLines={2}>
+            {scope}
+          </Text>
+          {nav.items.map((item) => (
+            <Pressable
+              key={item.key}
+              accessibilityRole="menuitem"
+              accessibilityLabel={item.label}
+              accessibilityHint={item.current ? t.shell.shownPage : undefined}
+              accessibilityState={{ selected: item.current }}
+              onPress={() => {
+                setOpen(false);
+                if (!item.current) item.onPress?.();
+              }}
+              style={({ pressed }) => [styles.menuItem, item.current && styles.navCurrent, pressed && styles.menuPressed]}
+            >
+              <Text style={styles.navLabel}>{item.label}</Text>
+              {item.current ? <Text style={styles.menuCurrent}>{t.shell.current}</Text> : null}
+            </Pressable>
+          ))}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -155,7 +222,7 @@ function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "l
         <View style={styles.location}>
           {parent !== undefined ? (
             <View style={styles.crumbs}>
-              <TextLink label={parent.label} icon="back" strong flush hint={t.shell.up} onPress={parent.onPress} />
+              <TextLink label={parent.label} icon="back" strong pill hint={t.shell.up} onPress={parent.onPress} />
             </View>
           ) : (
             <Text accessibilityRole="header" style={styles.locationTitle} numberOfLines={2}>
@@ -187,7 +254,7 @@ function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "l
           ) : null}
         </View>
       )}
-      {showExit && exit !== undefined ? <TextLink label={exit.label} strong onPress={exit.onPress} /> : null}
+      {showExit && exit !== undefined ? <TextLink label={exit.label} strong pill={compact} onPress={exit.onPress} /> : null}
     </View>
   );
 }
@@ -246,7 +313,9 @@ function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]>
       )}
       <View style={[styles.footerActions, compact && styles.footerActionsCompact]}>
         {footer.actions.map((action) => (
-          <Button key={action.label} {...action} wide={compact} />
+          // A phone's actions one under another, each the column's width: never squeezed
+          // side by side until their labels break inside words.
+          <Button key={action.label} {...action} />
         ))}
       </View>
     </View>
@@ -270,7 +339,13 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             {/* A phone shows a section's pages as a row; steps only shown (pairing's) it leaves out. */}
-            {sidebar === null && nav !== undefined && !(layout.compact && nav.items.every((item) => item.onPress === null)) ? <SectionRow nav={nav} /> : null}
+            {sidebar === null && nav !== undefined ? (
+              nav.items.every((item) => item.onPress === null) ? (
+                layout.compact ? null : <StepRow nav={nav} />
+              ) : (
+                <SectionMenu nav={nav} />
+              )
+            ) : null}
             {banner}
             {children}
           </View>
@@ -329,6 +404,27 @@ const styles = StyleSheet.create({
   scrollContent: { alignItems: "center", flexGrow: 1 },
   content: { width: "100%", maxWidth: size.content },
   sectionRow: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.lg },
+  menuAnchor: { alignItems: "flex-start", marginBottom: space.lg },
+  menuButton: {
+    minHeight: size.control,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    paddingHorizontal: space.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.action,
+  },
+  menuButtonText: { ...type.labelMedium, color: colors.text },
+  menuPressed: { opacity: 0.8 },
+  chevronDown: { transform: [{ rotate: "-90deg" }] },
+  scrim: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.scrim },
+  drawer: { position: "absolute", left: 0, top: 0, bottom: 0, width: 288, maxWidth: "85%", backgroundColor: colors.canvas, borderRightWidth: 1, borderRightColor: colors.navigationEdge, paddingHorizontal: space.md, gap: space.xxs },
+  popover: { position: "absolute", left: space.md, width: 288, maxWidth: "90%", padding: space.xs, borderRadius: radius.md, borderWidth: 1, borderColor: colors.glassEdge, backgroundColor: colors.canvas, gap: space.xxs },
+  menuCaption: { ...type.caption, color: colors.textSecondary, paddingHorizontal: space.sm, paddingVertical: space.xs },
+  menuItem: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm, borderRadius: radius.sm },
+  menuCurrent: { ...type.caption, color: colors.textSecondary },
   chip: {
     minHeight: size.control,
     paddingHorizontal: space.sm,
@@ -353,5 +449,6 @@ const styles = StyleSheet.create({
   footerStatusCompact: { flex: 0 },
   spacer: { flex: 1 },
   footerActions: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, justifyContent: "flex-end" },
-  footerActionsCompact: { justifyContent: "flex-start" },
+  // One column, each action its width (wrapping would size them all to the widest).
+  footerActionsCompact: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
 });

@@ -226,6 +226,7 @@ This computer's connection to its own Host needs no verification.
 
 A remote Host's Access (`/settings/host/<id>/access`) works over this device's own connection to it (`services/access`: the pool's supervisor for that Host, its identity proved right before the credential goes); choosing it to manage disconnects no other Host.
 It is offered only once this device is paired and confirmed with that Host, and the Host checks the device's access again on every call.
+On the page, Invite a device only opens the form, and only its Create invitation makes one; Share and Copy sit beside the invitation's code; deciding a request shows the access it asks for and the access approving grants (the same scopes, said with whether managing other devices is included), its details an entry of the page apart from Reject and Approve; revoking is shown as a removal, never as the page's main action.
 Only a device granted `pair` invites, approves and revokes; one with `manage` alone is told it lacks the permission, and the Host refuses it too, whatever a page shows.
 A device never revokes itself from there.
 

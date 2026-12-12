@@ -235,7 +235,8 @@ describe("the desktop application, opened for the first time", () => {
     await settled();
     expect(screen).toHavePathname(`/settings/host/${mine.id}`);
     expect(screen.queryByLabelText("Pair this Host")).toBeNull();
-    await press("Access");
+    await press("Overview"); // The section menu (a phone): the function shown
+    await act(() => fireEvent.press(screen.getByRole("menuitem", { name: "Access" })));
     expect(link.opened).toBe(1);
     // Both still connected, each its own.
     expect(runtime.services.connections.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });

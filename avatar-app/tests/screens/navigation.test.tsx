@@ -292,7 +292,7 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/settings/host/host-a");
     await press("Connection details");
     expect(screen).toHavePathname("/settings/host/host-a/connection");
-    expect(screen.getByLabelText("Overview").props.accessibilityHint).toBe("The page shown");
+    expect(screen.getByRole("button", { name: "Overview" }).props.accessibilityHint).toBe("Shows the pages of My Mac"); // Overview chosen
     await press("My Mac");
     expect(screen).toHavePathname("/settings/host/host-a");
     await press("Hosts");

@@ -71,20 +71,27 @@ describe("the shell", () => {
     expect(mockRouter.push).toHaveBeenCalledWith("/settings");
   });
 
-  it("on a laptop lists a section's pages in its column; on a phone, as a row, and drops pairing's steps", async () => {
-    const nav = { caption: "This App", items: [{ key: "a", label: "Overview", current: true, onPress: jest.fn() }, { key: "b", label: "Hosts", current: false, onPress: jest.fn() }] };
+  it("on a laptop lists a section's functions in its column, unnumbered; on a phone, behind the current one's menu; a flow's steps numbered, a phone leaving them out", async () => {
+    const hosts = jest.fn();
+    const nav = { caption: "This App", items: [{ key: "a", label: "Overview", current: true, onPress: jest.fn() }, { key: "b", label: "Hosts", current: false, onPress: hosts }] };
     const shown = await render(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
     expect(screen.getByText("THIS APP")).toBeTruthy();
-    expect(screen.getByText("01")).toBeTruthy();
+    expect(screen.queryByText("01")).toBeNull();
 
     mockWidth.value = 390;
     await shown.rerender(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
     expect(screen.queryByText("THIS APP")).toBeNull();
-    expect(screen.getByText("02 Hosts")).toBeTruthy();
+    expect(screen.queryByLabelText("Hosts")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Overview" }));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Hosts" }));
+    expect(hosts).toHaveBeenCalledTimes(1);
 
     const steps = { caption: "Get started", items: [{ key: "c", label: "Connect", current: true, onPress: null }] };
     await shown.rerender(<Shell section="onboarding" location={{ title: "This device" }} nav={steps}><Text>Page</Text></Shell>);
     expect(screen.queryByText("01 Connect")).toBeNull();
+    mockWidth.value = 1440;
+    await shown.rerender(<Shell section="onboarding" location={{ title: "This device" }} nav={steps}><Text>Page</Text></Shell>);
+    expect(screen.getByText("01")).toBeTruthy(); // Steps keep their numbers
   });
 
   it("keeps the footer's actions outside the scrolling page", async () => {
@@ -259,12 +266,22 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(flat(root.parent!).marginLeft ?? 0).toBe(0);
   });
 
-  it("at 1024: no column; the path, then Back to app at the header's end; the section's pages as a row", async () => {
+  it("at 1024: no column; the path, then Back to app at the header's end; the section's pages behind its menu (a drawer), unnumbered", async () => {
     mockWidth.value = 1024;
     await render(language());
     expect(links()).toEqual(["Settings", "App preferences", "Back to app"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
-    expect(screen.getByText("02 App preferences")).toBeTruthy();
+    const menu = screen.getByRole("button", { name: "App preferences" });
+    expect(menu.props.accessibilityHint).toBe("Shows the pages of This App");
+    expect(screen.queryByText(/^0\d /)).toBeNull();
+    await fireEvent.press(menu);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "App preferences", "Hosts"]);
+    expect(items[1]!.props.accessibilityHint).toBe("The page shown");
+    expect(screen.getByText("Current")).toBeTruthy();
+    await fireEvent.press(items[2]!);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
+    expect(screen.queryByRole("menuitem")).toBeNull(); // Closed by choosing
     expect(others()).toEqual([]);
   });
 

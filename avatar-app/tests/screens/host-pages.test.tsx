@@ -139,14 +139,15 @@ describe("a Host's pages", () => {
   it("go up to the page above (Figma 3914:14408); Connection is Overview's: Overview stays chosen and Connection goes up to it", async () => {
     const entry = savedHost();
     const shown = await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...handlers()} />);
-    expect(screen.getByLabelText("Overview").props.accessibilityHint).toBe("The page shown");
-    expect(screen.getByLabelText("Setup").props.accessibilityHint).toBeUndefined();
+    // The section menu names the function chosen: Overview, on its Connection page.
+    expect(screen.getByRole("button", { name: "Overview" }).props.accessibilityHint).toBe("Shows the pages of My Mac");
+    expect(screen.queryByLabelText("Setup")).toBeNull();
     expect(screen.getByLabelText("Back to app")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("My Mac"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a");
 
     await shown.rerender(<HostSetupScreen {...pageProps(entry, connected(entry))} />);
-    expect(screen.getByLabelText("Setup").props.accessibilityHint).toBe("The page shown");
+    expect(screen.getByRole("button", { name: "Setup" }).props.accessibilityHint).toBe("Shows the pages of My Mac");
     expect(screen.getByLabelText("My Mac").props.accessibilityRole).toBe("link");
 
     await shown.rerender(<HostOverviewScreen {...pageProps(entry, connected(entry))} onContinuePairing={jest.fn()} />);

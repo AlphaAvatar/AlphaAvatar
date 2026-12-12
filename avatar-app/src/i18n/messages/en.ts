@@ -9,6 +9,10 @@ export const en = {
     shownPage: "The page shown",
     /** Said of a crumb of Settings' path. */
     up: "Goes up to this page",
+    /** The section menu (a tablet, a phone): its button's hint, its current page, closing it. */
+    sectionMenu: (scope: string) => `Shows the pages of ${scope}`,
+    current: "Current",
+    closeMenu: "Close the menu",
   },
   settings: {
     /** Settings itself: its overview's title, the first crumb of every path. */
@@ -75,6 +79,16 @@ export const en = {
     changeSaveMode: "Change save mode",
     /** A pairing whose Host was disconnected here while it waited. */
     pairingPaused: "Disconnected on this device: waiting is paused and nothing is sent. The request stays on the Host as it is; connect the Host to go on with it.",
+  },
+  /** A Host's Access (the rest of its page moves to i18n later). */
+  access: {
+    inviteDevice: "Invite a device",
+    accessIfApproved: "Access if approved",
+    pairExcluded: "Managing other devices is excluded.",
+    pairIncluded: "Includes managing other devices.",
+    details: "Request details",
+    detailsLine: "View the request ID and device information",
+    shareNear: "Share or copy it",
   },
   /** Moving a Host's credential to another save mode in this browser (Figma O42–O47). */
   saveMode: {

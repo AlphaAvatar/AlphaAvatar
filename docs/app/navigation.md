@@ -118,9 +118,12 @@ The layouts follow the design's four frames, chosen by the width the text has (t
 | --- | --- | --- |
 | Large | 1680 and more | A column of 272: Back to app, then the section's pages; the path in the header. |
 | Laptop | 1180 and more | The same, in a column of 232. |
-| Tablet | 720 and more | No column: the path, and Back to app at the header's end; the section's pages as a row. |
-| Mobile | below 720 | The page just above, and Back to app; the section's pages as a row. |
+| Tablet | 720 and more | No column: the path, and Back to app at the header's end; the section's functions behind the current one's menu, opening as a drawer. |
+| Mobile | below 720 | The page just above and Back to app, as outlined buttons (a long name in two lines at most, said whole); the functions behind the current one's menu, opening under it. |
 
 Every layout keeps the same order of focus as it reads: navigation, header, page, footer.
+A section's functions are not numbered; a flow's steps are, and a tablet shows them as a row (a phone leaves them out).
+The section menu says which function is current; choosing another takes this page's place, and the current one, the scrim or Escape only closes it.
+A phone's page actions stand one under another, each the column's width, and a setting's value goes under its name when both do not fit: labels wrap between words, never inside one, and are never shrunk.
 Each page of the path is a link with its hint, the page shown is a header, and the page chosen in a list is said to be the page shown.
 Controls are at least 44 points, the one with keyboard focus has a 2-point blue ring, dialogs keep focus while open, close on Escape and return focus, and a state's color always stands beside its name.

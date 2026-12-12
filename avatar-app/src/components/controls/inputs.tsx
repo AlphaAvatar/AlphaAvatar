@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, radius, size, space, type } from "../../theme";
+import { colors, radius, size, space, stateColors, type } from "../../theme";
 import { Icon, type IconName } from "./icons";
 
 /** The ring around what has focus: drawn outside it, never by color alone (it is a shape). */
@@ -44,10 +44,13 @@ export interface ButtonProps {
   readonly hint?: string;
   /** The section it opens is the one shown: outlined in the accent color, and said so. */
   readonly current?: boolean;
+  /** It removes something (a device's access): in the failed state's color, never the primary
+   * one, so it is never taken for the page's main action. */
+  readonly danger?: boolean;
   readonly testID?: string;
 }
 
-export function Button({ label, onPress, primary = false, disabled = false, icon, wide = false, hint, current = false, testID }: ButtonProps) {
+export function Button({ label, onPress, primary = false, disabled = false, icon, wide = false, hint, current = false, danger = false, testID }: ButtonProps) {
   const { focused, hovered, handlers } = useInteraction();
   const fill = primary ? (hovered && !disabled ? colors.primaryHover : colors.primary) : hovered && !disabled ? colors.actionHover : colors.action;
   return (
@@ -62,7 +65,7 @@ export function Button({ label, onPress, primary = false, disabled = false, icon
       accessibilityState={{ disabled, selected: current }}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: fill, borderColor: primary ? colors.primary : current ? colors.accent : colors.border },
+        { backgroundColor: fill, borderColor: primary ? colors.primary : danger ? stateColors.failed : current ? colors.accent : colors.border },
         wide && styles.wide,
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
@@ -70,7 +73,7 @@ export function Button({ label, onPress, primary = false, disabled = false, icon
       ]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
-      <Text style={[styles.buttonText, { color: primary ? colors.onPrimary : colors.actionText }]} numberOfLines={2}>
+      <Text style={[styles.buttonText, { color: primary ? colors.onPrimary : danger ? stateColors.failed : colors.actionText }]} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
@@ -123,6 +126,7 @@ export function TextLink({
   hint,
   strong = false,
   flush = false,
+  pill = false,
 }: {
   readonly label: string;
   readonly onPress: () => void;
@@ -130,6 +134,8 @@ export function TextLink({
   readonly hint?: string;
   readonly strong?: boolean;
   readonly flush?: boolean;
+  /** Outlined and rounded (a phone's header): its label at most two lines, said whole. */
+  readonly pill?: boolean;
 }) {
   const { focused, hovered, handlers } = useInteraction();
   return (
@@ -139,10 +145,12 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, flush && styles.linkFlush, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
+      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
-      <Text style={[styles.linkText, strong && styles.linkStrong]}>{label}</Text>
+      <Text style={[styles.linkText, strong && styles.linkStrong]} numberOfLines={pill ? 2 : undefined}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -296,6 +304,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.8 },
   link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
   linkFlush: { paddingHorizontal: 0 },
+  linkPill: { paddingHorizontal: space.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.full, backgroundColor: colors.action },
   linkText: { ...type.labelMedium, color: colors.textSecondary, flexShrink: 1 },
   linkStrong: { color: colors.text },
   disabled: { opacity: 0.45 },

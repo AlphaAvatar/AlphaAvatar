@@ -58,6 +58,7 @@ export function AppSettingsShell({
       exit={exitOf(navigate, t)}
       nav={{
         caption: t.settings.thisApp,
+        scope: t.settings.thisApp,
         items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], current: item.key === page, onPress: () => navigate.replace(item.path) })),
         note: t.settings.navNote,
       }}
@@ -129,6 +130,7 @@ export function HostShell({
       exit={exitOf(navigate, t)}
       nav={{
         caption: h.caption,
+        scope: name,
         items: items.map((item) => ({ ...item, current: item.key === chosen })),
         note: h.note,
       }}

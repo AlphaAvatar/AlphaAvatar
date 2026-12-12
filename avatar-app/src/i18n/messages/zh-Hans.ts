@@ -10,6 +10,9 @@ export const zhHans: Messages = {
     currentStep: (label) => `${label}，当前步骤`,
     shownPage: "当前页面",
     up: "返回到这一页",
+    sectionMenu: (scope) => `显示${scope}的各个页面`,
+    current: "当前",
+    closeMenu: "关闭菜单",
   },
   settings: {
     title: "设置",
@@ -68,6 +71,15 @@ export const zhHans: Messages = {
     saveModeLine: "这个浏览器为此 Host 保存本设备凭据的位置。",
     changeSaveMode: "更改保存方式",
     pairingPaused: "已在此设备上断开：等待已暂停，不发送任何东西。请求在 Host 上保持原样；重新连接这台 Host 后继续。",
+  },
+  access: {
+    inviteDevice: "邀请设备",
+    accessIfApproved: "批准后授予的权限",
+    pairExcluded: "不包括管理其他设备。",
+    pairIncluded: "包括管理其他设备。",
+    details: "请求详情",
+    detailsLine: "查看请求 ID 和设备信息",
+    shareNear: "分享或复制",
   },
   saveMode: {
     title: "保存方式",
