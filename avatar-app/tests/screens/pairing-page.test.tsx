@@ -135,6 +135,57 @@ describe("O24: confirmed by the Host, not saved here", () => {
   });
 });
 
+describe("a request waiting while its Host is disconnected here (review of 79730374, P2)", () => {
+  it("says the wait is paused and nothing is sent; connected again, it goes on", async () => {
+    await app();
+    await press("Settings");
+    await press("Open Hosts");
+    await press("Add Host");
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
+    await press("Check invitation");
+    await settled();
+    await press("Request access");
+    await settled();
+    const id = runtime.services.registry.snapshot().hosts[0]!.id;
+    await act(() => runtime.services.registry.setConnected(id, false));
+    await settled();
+    expect(screen.getByText(/waiting is paused and nothing is sent/)).toBeTruthy();
+    expect(screen.queryByLabelText("Request access")).toBeNull(); // Never asked again
+
+    await act(() => runtime.services.registry.setConnected(id, true));
+    await settled();
+    expect(screen.queryByText(/waiting is paused/)).toBeNull();
+  });
+});
+
+describe("O24: the Host confirmed this device, saving that here failed, the record still approved (review of 79730374, P5)", () => {
+  it("shows O24 with saving again and changing the save mode, asking the Host nothing again", async () => {
+    await app();
+    await press("Settings");
+    await press("Open Hosts");
+    await press("Add Host");
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
+    await press("Check invitation");
+    await settled();
+    await press("Request access");
+    await settled();
+    records.faults.fail("set", 1, { skip: 1 }); // Approved written; confirmed not
+    host.approve(host.lastRequest);
+    await act(async () => {
+      await clock.advance(2_000);
+      await settle();
+    });
+    expect(runtime.services.registry.snapshot().hosts[0]?.credential.stage).toBe("approved");
+    expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+    expect(screen.getByLabelText("Change save mode")).toBeTruthy();
+    const asked = changes();
+    await press("Try saving again");
+    await settled();
+    expect(runtime.services.registry.snapshot().hosts[0]?.credential.stage).toBe("confirmed");
+    expect(changes()).toBe(asked + 1); // Confirmed again by its credential: no new request
+  });
+});
+
 describe("the pairing page, left while its Host is being chosen", () => {
   it("Close before the choice is written: it is never written; back on the page, it is, nothing asked again", async () => {
     const entryId = await confirmedNotChosen();

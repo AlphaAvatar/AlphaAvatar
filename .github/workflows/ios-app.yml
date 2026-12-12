@@ -63,16 +63,20 @@ jobs:
       - name: Xcode, selected and checked
         run: |
           set -euo pipefail
+          # Where every later step, and the one that says what failed, keeps its evidence.
+          mkdir -p "$GITHUB_WORKSPACE/avatar-app/ios-ci"
           sudo xcode-select -s "$XCODE_APP"
-          xcodebuild -version
-          found=$(xcodebuild -version | head -1 | awk '{print $2}')
+          # Read whole, then its first line: never `| head`, which closes the pipe while xcodebuild
+          # still writes (its Broken pipe ended run 48964392104, exit 134, under pipefail).
+          version=$(xcodebuild -version)
+          echo "$version"
+          found=$(awk 'NR == 1 {print $2}' <<< "$version")
           [[ "$found" == "$XCODE_VERSION" ]] || { echo "Xcode $found selected, not $XCODE_VERSION" >&2; exit 1; }
           # Expo SDK 58: Xcode 26.4 or later.
           python3 -c 'import sys; v = tuple(int(p) for p in sys.argv[1].split(".")); sys.exit(0 if v >= (26, 4) else 1)' "$found"
           sw_vers
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list runtimes
-          mkdir -p "$GITHUB_WORKSPACE/avatar-app/ios-ci"
       - name: A simulator of the SDK's runtime, booting while the App builds
         run: |
           set -euo pipefail

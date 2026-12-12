@@ -28,6 +28,7 @@ A move stays in this website's own store: nothing goes through a URL, the clipbo
 
 Until the commit the earlier copy is the one used: a write or read-back that fails changes nothing, and the new copy is taken back (O44).
 A commit whose outcome cannot be told keeps both copies; Check local save reads the record and keeps the copy it names, removing the other, without moving again (O45).
+Only a record read whose named copy is confirmed there decides: storage that cannot say whether that copy is there keeps the move not known, to check again.
 An earlier copy that could not be removed leaves the move standing (O47): checking again removes it, and so does the next start, which removes every copy no record names.
 So whatever fails or restarts, the record always names a copy that is there, and the only usable credential is never lost.
 Every move runs under the saved Hosts' lock, ordered against every other change of any tab; the move's state is the service's (`services/hosts/save-mode.ts`), so leaving the page keeps it.
@@ -112,7 +113,10 @@ Three actions end something of a Host, each its own, none of them the others':
 A Host disconnected stays so across the foreground coming back, a change of network and a restart: the record keeps it (`disconnected`), and supervision connects it only once the person connects it again, the Host's identity and this device's access checked first.
 What was read before stays shown as last seen; disconnecting sends no stop and says nothing of the Avatar, whose state is read again only once connected.
 An answer still on its way when disconnecting is dropped.
+An Access change not sent yet is never sent: the Host is checked again after each wait, the last check right before the change goes, and the change ends as refused (`disconnected`); one already sent keeps its own outcome, checked as any not known.
 A change held for Access (a decision, an invitation, a revocation) stays held while disconnected and is checked once connected, never sent again by itself.
+A pairing waiting for approval pauses (no poll, no confirmation, its page closed or not) and goes on with the same request once connected: never withdrawn or asked again by this.
+This computer's Host disconnected here is not probed on its own (at start, when its service changes) until it is connected again.
 Pairing the Host again connects it again.
 Each Host's connection is its own: disconnecting, forgetting or a refusal of one leaves the others as they are.
 
@@ -178,7 +182,8 @@ Leaving or closing the pairing page withdraws nothing: coming back resumes the s
 Stopping the wait stops it on this device only; withdrawing asks the Host: a pending request is withdrawn, and one approved first stays approved while the device revokes itself.
 Without an answer, what leaving needs is kept, and it goes on later.
 
-A pairing the Host approved or confirmed whose saving here fails is interrupted, never requested again: going on confirms it by its credential and saves it (O24, which also offers changing the save mode).
+A pairing the Host approved or confirmed whose saving here fails is interrupted, never requested again: going on confirms it by its credential and saves it.
+Once the Host has confirmed this device, the page is O24 (saving again, or changing the save mode), whether the record says `confirmed` or still `approved` because writing the confirmation failed.
 Before a request, a credential that cannot be kept sends nothing (O41).
 
 Each step is kept before it is taken, so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for the identity the credential was made for.

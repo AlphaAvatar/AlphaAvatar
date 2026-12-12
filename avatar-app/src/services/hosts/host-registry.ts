@@ -295,6 +295,9 @@ export type BorrowedRegistry = Omit<HostRegistry, "load" | "close">;
 export interface MovedCredential {
   readonly entry: HostEntry;
   readonly cleanup: "done" | "incomplete";
+  /** How the copy the record names is kept (its commit mark); null with none. Whether that copy
+   * is there is `entry.credential.state` (`unknown`: the store could not say). */
+  readonly named: SecretPersistence | null;
 }
 
 export class HostRegistryError extends Error {
@@ -1465,7 +1468,7 @@ export class HostRegistry {
       const kept = record.credential;
       if (kept === null || this.#heldOf(id).credential === null) throw new HostRegistryError("not_found", "This Host's credential is not kept on this device");
       if (!this.#secrets.persistences.includes(persistence)) throw new HostRegistryError("invalid", "This platform keeps secrets one way only");
-      if (kept.persistence === persistence && this.#heldOf(id).credential === persistence) return { entry: this.#entry(record), cleanup: await this.#settled(data, id) };
+      if (kept.persistence === persistence && this.#heldOf(id).credential === persistence) return { entry: this.#entry(record), cleanup: await this.#settled(data, id), named: persistence };
 
       const earlier = credentialName(id, kept.secret);
       let text: string | null;
@@ -1510,7 +1513,7 @@ export class HostRegistry {
       this.#hold(id, { credential: persistence });
       this.#publish();
       const cleanup = (await this.#discard(earlier)) ? await this.#settled(replace(data, next), id) : "incomplete";
-      return { entry: this.#entry(next), cleanup };
+      return { entry: this.#entry(next), cleanup, named: persistence };
     });
   }
 
@@ -1522,7 +1525,7 @@ export class HostRegistry {
   settleMove(id: string): Promise<MovedCredential> {
     return this.#run(async (data) => {
       const record = this.#find(data, id);
-      return { entry: this.#entry(record), cleanup: await this.#settled(data, id) };
+      return { entry: this.#entry(record), cleanup: await this.#settled(data, id), named: record.credential?.persistence ?? null };
     });
   }
 

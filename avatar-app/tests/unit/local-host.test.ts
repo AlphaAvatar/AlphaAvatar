@@ -479,3 +479,32 @@ describe("confirming another Host: one choice, one write, its outcome said as it
     await pool.stop();
   });
 });
+
+describe("this computer's Host disconnected here (review of 79730374, P3)", () => {
+  it("is not probed on its own after a restart or a service change; connected again, it is found at once", async () => {
+    const first = open();
+    await run();
+    const entry = localEntry()!;
+    await registry.setConnected(entry.id, false);
+    first.local.stop();
+    await first.pool.stop();
+
+    const asked = () => network.received.filter((request) => request.origin === SOCKET).length;
+    const before = asked();
+    const next = await openRegistry(); // The App started again
+    const again = open(next);
+    await run();
+    link.change(link.state); // The application says the service changed
+    await run(60_000);
+    expect(asked()).toBe(before);
+    expect(again.local.snapshot()).toEqual({ step: "saved", entryId: entry.id });
+    expect(again.pool.of(entry.id).snapshot().supervision).toBe("disconnected");
+
+    await next.setConnected(entry.id, true);
+    await run();
+    expect(asked()).toBeGreaterThan(before);
+    expect(again.pool.of(entry.id).snapshot().supervision).toBe("active");
+    again.local.stop();
+    await again.pool.stop();
+  });
+});

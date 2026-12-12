@@ -115,6 +115,12 @@ export class LocalHostService {
     // Its document checked by its own key here; whether it is the Host saved, the registry says
     // (`identity_changed`), under its lock.
     const saved = this.#registry.snapshot().hosts.find((host) => host.local) ?? null;
+    // Disconnected here by the person: not probed on its own (at start, a service change), until
+    // they connect it again. The service's own state above is the application's, not the Host's.
+    if (saved?.disconnected === true) {
+      this.#show({ step: "saved", entryId: saved.id });
+      return;
+    }
     let identity: LocalIdentity | null = null;
     try {
       identity = await this.#read(link, crypto, signal);
@@ -264,8 +270,23 @@ export class LocalHostService {
   start(): void {
     if (this.#started || this.#link === null) return;
     this.#started = true;
-    this.#unsubscribe = this.#link.subscribe(() => void this.find());
+    const offLink = this.#link.subscribe(() => void this.find());
+    // Connected again after being disconnected here: found again at once.
+    let disconnected = this.#localDisconnected();
+    const offRegistry = this.#registry.subscribe(() => {
+      const now = this.#localDisconnected();
+      if (disconnected && !now) void this.find();
+      disconnected = now;
+    });
+    this.#unsubscribe = () => {
+      offLink();
+      offRegistry();
+    };
     void this.find();
+  }
+
+  #localDisconnected(): boolean {
+    return this.#registry.snapshot().hosts.find((host) => host.local)?.disconnected === true;
   }
 
   stop(): void {

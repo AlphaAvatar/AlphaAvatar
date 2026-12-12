@@ -220,6 +220,10 @@ export type PairingStep =
       readonly step: "waiting";
       readonly request: PendingRequest;
       readonly interrupted: boolean;
+      /** Its Host disconnected on this device: nothing goes to it (no poll, no confirmation)
+       * until it is connected again, and then the same request is waited for. Never withdrawn
+       * or asked for again by this. */
+      readonly disconnected?: boolean;
       /** The Host's version found not this App's while waiting: nothing is sent until it is. */
       readonly compatibility: CompatibilityValue | null;
       /** A local request's: whether the Host application's window is shown, as that
@@ -242,6 +246,9 @@ export type PairingStep =
       readonly entryId: string;
       readonly storage: StorageFailure | null;
       readonly outcome: StorageOutcome | null;
+      /** The Host confirmed this device (its answer came); only saving that here did not
+       * finish, the record still `approved` (O24). */
+      readonly confirmed?: boolean;
     }
   | {
       readonly step: "saved";
@@ -329,6 +336,8 @@ interface Waiting {
   timer: unknown;
   /** The poll under way's own: a change of network ends it, and it is asked again at once. */
   poll: AbortController | null;
+  /** Its Host disconnected here: nothing sent until it is connected again. */
+  paused: boolean;
   unsubscribe: () => void;
 }
 
@@ -501,6 +510,17 @@ export class PairingService {
    * the step's requests go over (held to the key, where keys are seen). No route proving the
    * identity: the most telling failure, thrown.
    */
+  /** Whether the person disconnected the saved Host `entryId` on this device. */
+  #disconnected(entryId: string): boolean {
+    return this.#registry.snapshot().hosts.find((host) => host.id === entryId)?.disconnected === true;
+  }
+
+  /** Nothing goes to a Host disconnected here: a step about to send ends as one with no answer
+   * (what it needs is kept), and goes on once the Host is connected again. */
+  #stillConnected(entryId: string): void {
+    if (this.#disconnected(entryId)) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
+  }
+
   async #reach(
     entryId: string,
     held: HeldCredential,
@@ -509,6 +529,7 @@ export class PairingService {
   ): Promise<{ readonly sending: HostClient; readonly compatibility: CompatibilityValue | null; readonly via: Via }> {
     const entry = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
     if (entry === undefined) throw new HostRegistryError("not_found", "The saved Host is gone");
+    this.#stillConnected(entryId);
     const pinOf = (address: string) => {
       const trust = entry.routes.find((route) => route.address === address)?.trust;
       return trust?.kind === "pinned" ? (trust.pins[0] ?? null) : null;
@@ -840,6 +861,7 @@ export class PairingService {
       await this.#prove(sending, held, signal);
       if (!fresh()) return;
       const credentialSha256 = await this.#sha256(held.credential.reveal());
+      this.#stillConnected(entryId);
       asked = true;
       made =
         held.kind === "local"
@@ -1025,9 +1047,24 @@ export class PairingService {
     this.#next();
   }
 
+  /** Its Host disconnected here: no poll under way, none due; said so, the request kept as it is.
+   * Connected again, it is polled at once (`#waiting`'s subscription). */
+  #pause(waiting: Waiting): void {
+    if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
+    waiting.timer = null;
+    waiting.poll?.abort();
+    waiting.paused = true;
+    if (this.#pending === waiting && !waiting.stopped) this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null, disconnected: true });
+  }
+
   /** One poll at a time, a challenge before it, the version confirmed once in the wait. */
   async #poll(waiting: Waiting): Promise<void> {
     if (waiting.polling || waiting.stopped || this.#pending !== waiting) return;
+    if (this.#disconnected(waiting.request.entryId)) {
+      this.#pause(waiting);
+      return;
+    }
+    waiting.paused = false;
     // Its expiry is the Host's to say, as it answers: approved before it, a request is
     // approved, whatever this device's clock says now.
     const { request, held } = waiting;
@@ -1076,6 +1113,7 @@ export class PairingService {
       else if (compatibility !== null) differs = compatibility;
       if (differs === null) {
         await this.#prove(sending, held, signal);
+        this.#stillConnected(request.entryId);
         asked = true;
         const polled = await sending.withCredential(held.credential).pollPairing(request.requestId, { signal });
         state = polled.state;
@@ -1126,6 +1164,12 @@ export class PairingService {
     // The Host no longer has it (restarted, or it long ended): approved before, the device
     // confirms by its credential alone; not, it is refused.
     if (gone || state === "approved" || state === "completed") {
+      // Disconnected since it was asked: confirming waits until it is connected again (the Host
+      // keeps the approval), asked again then.
+      if (this.#disconnected(request.entryId)) {
+        this.#pause(waiting);
+        return;
+      }
       this.#forget(waiting);
       await this.#confirmDevice(request.entryId, held, deviceId);
       return;
@@ -1153,14 +1197,30 @@ export class PairingService {
       confirmed: false,
       timer: null,
       poll: null,
+      paused: false,
       unsubscribe: () => undefined,
     };
-    waiting.unsubscribe = this.#activity.subscribe((active) => {
-      if (!active || this.#pending !== waiting || waiting.stopped) return;
+    const offActivity = this.#activity.subscribe((active) => {
+      if (!active || this.#pending !== waiting || waiting.stopped || waiting.paused) return;
       if (waiting.timer !== null) this.#clock.clearTimeout(waiting.timer);
       waiting.timer = null;
       this.#settle(this.#poll(waiting));
     });
+    // Disconnected here: paused at once (a poll under way ended); connected again: polled at once.
+    const offRegistry = this.#registry.subscribe(() => {
+      if (this.#pending !== waiting || waiting.stopped) return;
+      const disconnected = this.#disconnected(waiting.request.entryId);
+      if (disconnected && !waiting.paused) this.#pause(waiting);
+      else if (!disconnected && waiting.paused) {
+        waiting.paused = false;
+        this.#show({ step: "waiting", request: waiting.request, interrupted: false, compatibility: null });
+        if (this.#activity.active()) this.#settle(this.#poll(waiting));
+      }
+    });
+    waiting.unsubscribe = () => {
+      offActivity();
+      offRegistry();
+    };
     return waiting;
   }
 
@@ -1258,6 +1318,7 @@ export class PairingService {
       const { sending } = reached;
       via = reached.via;
       await this.#prove(sending, held, signal);
+      this.#stillConnected(entryId);
       asked = true;
       device = await sending.withCredential(held.credential).confirmSelf({ signal });
       this.#after(via, null);
@@ -1289,17 +1350,17 @@ export class PairingService {
     try {
       entry = await this.#registry.advance(entryId, held.requestId, { stage: "confirmed", deviceId: device.id, scopes: device.scopes });
     } catch (error) {
-      if (fresh()) this.#interrupted(entryId, error);
+      if (fresh()) this.#interrupted(entryId, error, true);
       return;
     }
     if (!fresh()) return;
     await this.#choose(entry, signal, fresh);
   }
 
-  #interrupted(entryId: string, error: unknown): void {
+  #interrupted(entryId: string, error: unknown, confirmed = false): void {
     const storage = error instanceof HostRegistryError ? error.storage : null;
     const outcome = error instanceof HostRegistryError ? error.outcome : null;
-    this.#show({ step: "interrupted", entryId, storage, outcome });
+    this.#show({ step: "interrupted", entryId, storage, outcome, ...(confirmed ? { confirmed } : {}) });
     this.#next();
   }
 
@@ -1326,6 +1387,7 @@ export class PairingService {
       via = reached.via;
       const authorized = sending.withCredential(held.credential);
       await this.#prove(sending, held, signal);
+      this.#stillConnected(entryId);
       try {
         const answer = await authorized.withdrawPairing(held.requestId, { signal });
         withdrawn = answer.state !== "approved" && answer.state !== "completed";

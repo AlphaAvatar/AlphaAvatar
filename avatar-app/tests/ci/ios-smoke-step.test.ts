@@ -194,6 +194,39 @@ esac
   });
 });
 
+describe("Xcode, selected and checked (review of 79730374)", () => {
+  /** Run the step with an xcodebuild that writes its two lines apart, as a real one may: a reader
+   * that stops after the first (`| head -1`) leaves its second write a Broken pipe. */
+  function checked(version: string) {
+    const bin = join(work, "bin");
+    const root = join(work, "root");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(bin, "sudo"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "xcodebuild"), `#!/usr/bin/env bash\necho "Xcode ${version}"\nsleep 0.3\necho "Build version 17F42"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "sw_vers"), "#!/usr/bin/env bash\necho ProductVersion: 26.0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "xcrun"), "#!/usr/bin/env bash\necho 26.5\n", { mode: 0o755 });
+    const result = spawnSync("bash", ["-c", stepScript("Xcode, selected and checked")], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_WORKSPACE: root, XCODE_APP: "/Applications/Xcode_26.6.app", XCODE_VERSION: "26.6" },
+    });
+    return { status: result.status, said: `${result.stdout}${result.stderr}`, evidence: existsSync(join(root, "avatar-app", "ios-ci")) };
+  }
+
+  it("reads the version whole: the version wanted passes, its evidence directory made first; another fails, saying which", () => {
+    const passed = checked("26.6");
+    expect(passed.status).toBe(0);
+    expect(passed.said).toContain("Xcode 26.6");
+    expect(passed.evidence).toBe(true);
+
+    const other = checked("26.5");
+    expect(other.status).toBe(1);
+    expect(other.said).toContain("Xcode 26.5 selected, not 26.6");
+    expect(other.evidence).toBe(true); // What failed is kept where the next step looks
+  });
+});
+
 describe("the iOS smoke step, as the workflow runs it", () => {
   it("every check met: passes; the timeline has each event at the wall clock (ms), the load a snapshot after each check", () => {
     const before = Date.now();

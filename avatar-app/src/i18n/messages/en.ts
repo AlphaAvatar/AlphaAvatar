@@ -73,6 +73,8 @@ export const en = {
     saveMode: "Save mode",
     saveModeLine: "Where this browser keeps this device's credential for this Host.",
     changeSaveMode: "Change save mode",
+    /** A pairing whose Host was disconnected here while it waited. */
+    pairingPaused: "Disconnected on this device: waiting is paused and nothing is sent. The request stays on the Host as it is; connect the Host to go on with it.",
   },
   /** Moving a Host's credential to another save mode in this browser (Figma O42–O47). */
   saveMode: {

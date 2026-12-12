@@ -231,6 +231,24 @@ describe("a save-mode move as the pages follow it", () => {
     expect(moves.of(id)).toEqual({ step: "moved", move: "move-000", to: "remembered", cleanup: "done" });
   });
 
+  it("written but not known, the check unable to say the copy is there: still not known, checked again (review of 79730374, P4)", async () => {
+    const hosts = await tab();
+    const { id } = await paired(hosts);
+    const moves = new SaveModes({ registry: hosts, newId: () => "move-0004" });
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    await moves.move(id, "remembered");
+    expect(moves.of(id).step).toBe("unknown");
+
+    secrets.faults.fail("persistenceOf"); // The check reads the record; whether its copy is there, it cannot say
+    await moves.check(id);
+    expect(moves.of(id)).toMatchObject({ step: "unknown", to: "remembered" });
+    expect(Object.values(copies(id))).toEqual(["remembered"]); // Only the new copy left: nothing lost
+
+    await moves.check(id);
+    expect(moves.of(id)).toEqual({ step: "moved", move: "move-000", to: "remembered", cleanup: "done" });
+  });
+
   it("failed: the earlier mode kept and said so; moving again is a new attempt", async () => {
     const hosts = await tab();
     const { id } = await paired(hosts);

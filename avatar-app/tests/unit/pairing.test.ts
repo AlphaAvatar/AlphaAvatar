@@ -417,6 +417,8 @@ describe("waiting", () => {
     await clock.advance(2_000);
     await settle();
     expect(step(service)).toMatchObject({ step: "interrupted", storage: "write_failed" });
+    // Its confirmation answered, only saving it failed: said so whatever stage the record holds (P5).
+    expect((step(service) as { confirmed?: boolean }).confirmed === true).toBe(skip === 1);
     expect(registry.snapshot().hosts[0]?.credential.state).not.toBe("none"); // Its credential kept
 
     await service.resume(registry.snapshot().hosts[0]!.id);
@@ -425,6 +427,38 @@ describe("waiting", () => {
     expect(requests()).toBe(asked); // Never a second request
     expect(host.requests.get(host.lastRequest)?.state).toBe("completed");
     expect(host.devices.size).toBe(1);
+  });
+
+  it("its Host disconnected while it waits (the page closed): nothing sent, no confirmation; connected again, the same request goes on (review of 79730374, P2)", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const entryId = registry.snapshot().hosts[0]!.id;
+    service.detach(); // The page closed: waiting goes on, as it should
+    const requests = () => network.received.filter((request) => request.method === "POST" && request.path === "/api/pairing/requests").length;
+    const asked = requests();
+
+    await registry.setConnected(entryId, false);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting", disconnected: true });
+    const sent = network.received.length;
+    host.approve(host.lastRequest);
+    await clock.advance(60_000);
+    await settle();
+    expect(network.received.length).toBe(sent); // No poll, no confirmation
+    expect(host.requests.get(host.lastRequest)?.state).toBe("approved");
+
+    await registry.setConnected(entryId, true);
+    await clock.advance(0);
+    await settle();
+    // Confirmed; choosing it here is the page's, done once a page shows it again.
+    expect(step(service)).toMatchObject({ step: "confirming" });
+    expect(registry.snapshot().hosts[0]?.credential).toMatchObject({ state: "held", stage: "confirmed" });
+    service.attach();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved" });
+    expect(requests()).toBe(asked); // The same request: never withdrawn, never asked again
+    expect(network.received.some((request) => request.path.endsWith("/withdraw"))).toBe(false);
+    expect(host.requests.get(host.lastRequest)?.state).toBe("completed");
   });
 
   it("proves the Host's identity before every poll, with a fresh nonce each time", async () => {

@@ -144,6 +144,32 @@ describe("Disconnect", () => {
     await connections.stop();
   });
 
+  it.each([
+    ["its identity read", "/api/host/identity"],
+    ["its challenge", "/api/host/challenge"],
+  ])("disconnected while an operation waits on %s: the change is never sent; it says why (review of 79730374, P1)", async (_what, path) => {
+    const connections = pool();
+    connections.start();
+    await run(0);
+    const release = network.hold(`${AWAY}${path}`);
+    let sentChange = false;
+    const operating = connections
+      .of(second.id)
+      .operate(async () => {
+        sentChange = true; // Where an invitation or a revocation would go
+        return "sent";
+      })
+      .catch((error: unknown) => error);
+    await settle();
+    await registry.setConnected(second.id, false);
+    release();
+    const outcome = await operating;
+    expect(sentChange).toBe(false);
+    expect(outcome).toBeInstanceOf(HostError);
+    expect((outcome as HostError).detail.code).toBe("disconnected");
+    await connections.stop();
+  });
+
   it("pairing it again (its credential gone) connects it again", async () => {
     await registry.clearCredential(second.id);
     await registry.setConnected(second.id, false);

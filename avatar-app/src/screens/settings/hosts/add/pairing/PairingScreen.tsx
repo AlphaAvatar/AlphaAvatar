@@ -143,8 +143,11 @@ interface Context {
   readonly close: () => void;
   readonly onOpenHost: (entryId: string) => void;
   readonly onSaveMode?: (entryId: string) => void;
-  /** Its label, in the language shown (this page's other text moves to i18n later). */
+  /** Its label, and the paused wait's note, in the language shown (this page's other text moves
+   * to i18n later). */
   readonly changeSaveMode: string;
+  readonly pairingPaused: string;
+  readonly connectionCaption: string;
   readonly onDone: () => void;
 }
 
@@ -469,6 +472,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
     case "waiting": {
       const { request, compatibility, interrupted } = step;
       const facts: FactModel[] = [];
+      if (step.disconnected === true) facts.push({ caption: context.connectionCaption, title: context.pairingPaused, tone: "inactive" });
       if (request.deviceName !== "") facts.push({ caption: "This device", title: request.deviceName, lines: [`Saved request ${request.requestId.slice(0, 8)}…`] });
       const here = request.kind === "local";
       facts.push(
@@ -668,8 +672,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 
     case "interrupted": {
       const stage = context.stageOf(step.entryId);
-      if (stage === "confirmed") {
-        // O24: the Host confirmed this device; only choosing it here is left to finish.
+      if (stage === "confirmed" || step.confirmed === true) {
+        // O24: the Host confirmed this device; only saving it here (its record still `approved`)
+        // or choosing it is left to finish.
         return {
           stage: 1,
           eyebrow: "Saving access",
@@ -848,6 +853,8 @@ export function PairingScreen(props: PairingScreenProps) {
     onOpenHost: props.onOpenHost,
     onSaveMode: props.onSaveMode,
     changeSaveMode: text.connection.changeSaveMode,
+    pairingPaused: text.connection.pairingPaused,
+    connectionCaption: text.settings.host.pages.connection,
     onDone: props.onDone,
   });
   const notes = page.notes ?? [];

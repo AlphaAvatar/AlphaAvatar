@@ -67,6 +67,7 @@ export const zhHans: Messages = {
     saveMode: "保存方式",
     saveModeLine: "这个浏览器为此 Host 保存本设备凭据的位置。",
     changeSaveMode: "更改保存方式",
+    pairingPaused: "已在此设备上断开：等待已暂停，不发送任何东西。请求在 Host 上保持原样；重新连接这台 Host 后继续。",
   },
   saveMode: {
     title: "保存方式",

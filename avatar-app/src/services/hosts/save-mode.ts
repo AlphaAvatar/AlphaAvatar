@@ -54,8 +54,11 @@ export class SaveModes {
     this.#listeners.forEach((listener) => listener());
   }
 
+  /** What the record names decides, once the copy it names is there: storage that cannot say
+   * whether it is keeps the move not known (checked again), never taken for either. */
   #settledAs(id: string, move: string, to: SecretPersistence, moved: MovedCredential): void {
-    if (moved.entry.credential.persistence === to) this.#set(id, { step: "moved", move, to, cleanup: moved.cleanup });
+    if (moved.entry.credential.state === "unknown" || moved.named === null) this.#set(id, { step: "unknown", move, to });
+    else if (moved.named === to) this.#set(id, { step: "moved", move, to, cleanup: moved.cleanup });
     else this.#set(id, { step: "failed", move, to, problem: "The Host's record still names the earlier copy: the save mode was kept." });
   }
 

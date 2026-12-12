@@ -984,16 +984,26 @@ export class ConnectionSupervisor {
     if (entry.identity.identityKey === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
     const own = signal ?? new AbortController().signal;
     const expected = { identityKey: entry.identity.identityKey, sequence: entry.identity.sequence };
+    // Disconnected (or forgotten) while it went on: what is not sent yet never is. Checked after
+    // each wait, the last right before the change goes; one already sent keeps its own outcome.
+    const stillConnected = (): void => {
+      const now = this.#registry.snapshot().hosts.find((host) => host.id === entry.id);
+      if (now === undefined) throw new HostError("not_found", "This Host is no longer saved here");
+      if (now.disconnected) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
+    };
     let taken: Taken<RouteReached>;
     try {
       taken = await this.#probe(entry, expected, own);
     } catch (error) {
       throw error instanceof RoutesFailed ? (mostTelling(error.failures)?.error ?? error) : error;
     }
+    stillConnected();
     const held = await this.#registry.credential(entry.id);
     if (held === null || held.stage !== "confirmed") throw new HostError("unauthorized", "This device holds no access to this Host", { code: "not_paired" });
+    stillConnected();
     const { sending } = taken.value.reached;
     await prove(sending, held, this.#crypto, this.#newKey(32), { signal: own });
+    stillConnected();
     return work(sending.withCredential(held.credential), own);
   }
 

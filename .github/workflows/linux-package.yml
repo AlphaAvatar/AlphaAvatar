@@ -198,7 +198,9 @@ jobs:
             sleep 0.2
           done
           # Any Python reads the page: the base's, as the machine has none of its own.
-          py="$(ls -d "$HOME"/.local/lib/alphaavatar/versions/*/python/bin/python3 | head -n 1)"
+          # The first by name, read without a pipe into head (pipefail: a writer cut off fails it).
+          pythons=("$HOME"/.local/lib/alphaavatar/versions/*/python/bin/python3)
+          py="${pythons[0]}"
           status="$(alphaavatar host status --json)"
           "$py" -I -c '
           import json, sys, urllib.request
