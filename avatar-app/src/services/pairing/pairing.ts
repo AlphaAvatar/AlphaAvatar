@@ -1398,6 +1398,9 @@ export class PairingService {
       }
       if (!withdrawn) {
         await this.#prove(sending, held, signal);
+        // Disconnected since the withdrawal was answered: the revocation is not sent; leaving is
+        // kept as it is (its stage, its credential) and goes on with the same intent later.
+        this.#stillConnected(entryId);
         try {
           await authorized.revokeSelf({ signal });
         } catch (error) {

@@ -889,6 +889,33 @@ describe("withdrawing", () => {
     expect(registry.snapshot().hosts[0]?.credential.state).toBe("none");
   });
 
+  it("approved first, disconnected while the withdrawal is answered: the revocation is not sent, leaving kept; connected again, the same leaving goes on (review of fec75feb, P1)", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    host.approve(host.lastRequest);
+    const entry = registry.snapshot().hosts[0]!.id;
+    const answered = network.delay(pollPath()); // The Host answers the withdrawal; it reaches the App later
+    const leaving = service.withdraw();
+    await settle();
+    await registry.setConnected(entry, false);
+    answered();
+    await leaving;
+    await settle();
+
+    expect(network.received.some((request) => request.method === "DELETE" && request.path === "/api/devices/self")).toBe(false);
+    expect(host.devices.size).toBe(1); // Still authorized there
+    expect(step(service)).toMatchObject({ step: "leaving", interrupted: true });
+    expect((await kept())?.stage).toBe("leaving");
+    expect(registry.snapshot().hosts[0]?.credential.state).not.toBe("none"); // Its credential kept
+
+    await registry.setConnected(entry, true);
+    await service.resume(entry);
+    await settle();
+    expect(step(service).step).toBe("left");
+    expect(host.devices.size).toBe(0);
+    expect(registry.snapshot().hosts[0]?.credential.state).toBe("none");
+  });
+
   it("without an answer, keeps what it needs as leaving, and finishes on the next run", async () => {
     const service = pairing();
     await waitingFor(service);

@@ -124,7 +124,8 @@ export class LocalHostService {
     let identity: LocalIdentity | null = null;
     try {
       identity = await this.#read(link, crypto, signal);
-      if (!fresh()) return;
+      // Disconnected while it was read: nothing more is asked, and what came is not saved.
+      if (!fresh() || this.#localDisconnected()) return;
       const entry = await this.#registry.saveLocal({ name: link.computerName, identity });
       if (fresh()) this.#show({ step: "saved", entryId: entry.id });
     } catch (error) {
@@ -275,6 +276,7 @@ export class LocalHostService {
     let disconnected = this.#localDisconnected();
     const offRegistry = this.#registry.subscribe(() => {
       const now = this.#localDisconnected();
+      if (!disconnected && now) this.#disconnectedHere();
       if (disconnected && !now) void this.find();
       disconnected = now;
     });
@@ -283,6 +285,15 @@ export class LocalHostService {
       offRegistry();
     };
     void this.find();
+  }
+
+  /** Disconnected here: a finding under way (automatic) ends, its requests aborted and its
+   * answers dropped. A choice the person made (`useRunning`) runs its own course. */
+  #disconnectedHere(): void {
+    this.#finding?.abort();
+    this.#finding = null;
+    const saved = this.#registry.snapshot().hosts.find((host) => host.local);
+    if (saved !== undefined) this.#show({ step: "saved", entryId: saved.id });
   }
 
   #localDisconnected(): boolean {

@@ -249,6 +249,24 @@ describe("a save-mode move as the pages follow it", () => {
     expect(moves.of(id)).toEqual({ step: "moved", move: "move-000", to: "remembered", cleanup: "done" });
   });
 
+  it("not known, then the credential removed (the Host refused it) and its record not cleared: missing, never moved (review of fec75feb, P3)", async () => {
+    const hosts = await tab();
+    const { id } = await paired(hosts);
+    const moves = new SaveModes({ registry: hosts, newId: () => "move-0005" });
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    await moves.move(id, "remembered");
+    expect(moves.of(id).step).toBe("unknown");
+
+    records.faults.fail("set"); // Its credential removed; clearing the record fails
+    await failure(hosts.clearCredential(id));
+    await moves.check(id);
+    expect(copies(id)).toEqual({}); // No copy left at all
+    expect(moves.of(id)).toMatchObject({ step: "missing", to: "remembered" });
+    moves.dismiss(id);
+    expect(moves.of(id)).toEqual({ step: "idle" });
+  });
+
   it("failed: the earlier mode kept and said so; moving again is a new attempt", async () => {
     const hosts = await tab();
     const { id } = await paired(hosts);

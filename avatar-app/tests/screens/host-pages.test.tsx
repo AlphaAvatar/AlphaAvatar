@@ -633,6 +633,20 @@ describe("a Host's save mode page (O42–O47)", () => {
     expect(screen.queryByLabelText("Move saved access")).toBeNull();
   });
 
+  it("O45 claims no copy it has not read; missing says so, and only closes (review of fec75feb, P3)", async () => {
+    const given = actions();
+    const shown = await render(page({ step: "unknown", move: "m-5", to: "remembered" }, given));
+    expect(screen.getByText("Which copy is in use: not known yet")).toBeTruthy();
+    expect(screen.queryByText(/Both local copies kept/)).toBeNull();
+
+    await shown.rerender(page({ step: "missing", move: "m-5", to: "remembered" }, given));
+    expect(screen.getAllByText("No saved access on this device").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Saved in/)).toBeNull();
+    expect(screen.queryByLabelText("Retry local move")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Close"));
+    expect(given.dismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("where secrets are kept one way only (iOS, the desktop application): nothing to change", async () => {
     await render(page({ step: "idle" }, actions(), false));
     expect(screen.getByText("This platform keeps credentials one way only: there is no save mode to change.")).toBeTruthy();

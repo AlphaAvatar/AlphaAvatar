@@ -9,13 +9,15 @@ export type { SecretPersistence };
  * - `failed`: not moved, the earlier copy still the one used (O44; `retry` moves again);
  * - `unknown`: whether the record names the new copy cannot be told yet (O45; `check` reads it);
  * - `checking`: reading which copy the record names, and removing the other (O45, O47);
- * - `moved`: the new copy is the one used; `cleanup` says whether the earlier one was removed
- *   (O46, or O47 with `check` to remove it again).
+ * - `moved`: the new copy is the one used, read there; `cleanup` says whether the earlier one was
+ *   removed (O46, or O47 with `check` to remove it again);
+ * - `missing`: no copy of the credential is on this device now (the Host refused it and it was
+ *   removed, say): nothing was moved, and there is nothing to use.
  * `move` is this attempt's ID, said on the page; `to`, the way asked for.
  */
 export type SaveModeStep =
   | { readonly step: "idle" }
-  | { readonly step: "moving" | "unknown" | "checking"; readonly move: string; readonly to: SecretPersistence }
+  | { readonly step: "moving" | "unknown" | "checking" | "missing"; readonly move: string; readonly to: SecretPersistence }
   | { readonly step: "failed"; readonly move: string; readonly to: SecretPersistence; readonly problem: string }
   | { readonly step: "moved"; readonly move: string; readonly to: SecretPersistence; readonly cleanup: "done" | "incomplete" };
 
@@ -57,7 +59,9 @@ export class SaveModes {
   /** What the record names decides, once the copy it names is there: storage that cannot say
    * whether it is keeps the move not known (checked again), never taken for either. */
   #settledAs(id: string, move: string, to: SecretPersistence, moved: MovedCredential): void {
-    if (moved.entry.credential.state === "unknown" || moved.named === null) this.#set(id, { step: "unknown", move, to });
+    const { state } = moved.entry.credential;
+    if (state === "unknown") this.#set(id, { step: "unknown", move, to });
+    else if (state === "none" || moved.named === null) this.#set(id, { step: "missing", move, to });
     else if (moved.named === to) this.#set(id, { step: "moved", move, to, cleanup: moved.cleanup });
     else this.#set(id, { step: "failed", move, to, problem: "The Host's record still names the earlier copy: the save mode was kept." });
   }
@@ -94,6 +98,6 @@ export class SaveModes {
    * something is still under way or not known. */
   dismiss = (id: string): void => {
     const current = this.of(id);
-    if (current.step === "failed" || current.step === "moved") this.#set(id, IDLE);
+    if (current.step === "failed" || current.step === "moved" || current.step === "missing") this.#set(id, IDLE);
   };
 }

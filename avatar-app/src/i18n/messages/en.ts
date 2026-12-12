@@ -113,8 +113,8 @@ export const en = {
     unknown: {
       title: "Save-mode result unknown",
       lead: (id: string) => `The browser could not confirm whether move ${id} finished.`,
-      both: "Both local copies kept",
-      bothLine: "Checking reads the saved record to see which copy is in use, and removes the other. It starts no other move or pairing request.",
+      both: "Which copy is in use: not known yet",
+      bothLine: "No copy is removed until the saved record says which one is in use. Checking reads it, keeps that copy and removes any other. It starts no other move or pairing request.",
       check: "Check local save",
       checking: "Checking…",
     },
@@ -126,6 +126,12 @@ export const en = {
       removed: "Removed from this tab",
       removedLine: "Copies in other tabs are outside this cleanup.",
       done: "Continue",
+    },
+    missing: {
+      title: "No saved access on this device",
+      lead: "No copy of this device's credential for this Host is on this device now, so there was nothing to move. The Host may have refused it.",
+      line: "Pair this Host again to connect it. Nothing was sent to the Host by this check.",
+      done: "Close",
     },
     incomplete: {
       title: "Saved; local cleanup incomplete",

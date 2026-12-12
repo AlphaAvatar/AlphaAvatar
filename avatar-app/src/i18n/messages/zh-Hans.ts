@@ -105,8 +105,8 @@ export const zhHans: Messages = {
     unknown: {
       title: "保存方式的结果未知",
       lead: (id) => `浏览器无法确认迁移 ${id} 是否完成。`,
-      both: "两个本机副本都保留",
-      bothLine: "检查会读取已保存的记录，确认正在使用哪一个副本，并删除另一个。不会开始新的迁移或配对请求。",
+      both: "正在使用哪一个副本：尚未确定",
+      bothLine: "在已保存的记录说明正在使用哪一个副本之前，不会删除任何副本。检查会读取记录，保留那个副本，并删除其他副本。不会开始新的迁移或配对请求。",
       check: "检查本机保存",
       checking: "正在检查…",
     },
@@ -118,6 +118,12 @@ export const zhHans: Messages = {
       removed: "已从此标签页删除",
       removedLine: "其他标签页中的副本不在这次清理范围内。",
       done: "继续",
+    },
+    missing: {
+      title: "本设备上没有保存的访问凭据",
+      lead: "本设备上已没有此 Host 的凭据副本，因此没有可以迁移的内容。Host 可能已经拒绝了它。",
+      line: "重新配对这台 Host 才能连接它。这次检查没有向 Host 发送任何东西。",
+      done: "关闭",
     },
     incomplete: {
       title: "已保存；本机清理未完成",

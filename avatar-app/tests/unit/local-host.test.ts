@@ -507,4 +507,24 @@ describe("this computer's Host disconnected here (review of 79730374, P3)", () =
     again.local.stop();
     await again.pool.stop();
   });
+
+  it("a finding under way when it is disconnected: nothing more is asked, the late answer saves nothing (review of fec75feb, P2)", async () => {
+    const first = open();
+    await run();
+    const entry = localEntry()!;
+    const release = network.hold(`${SOCKET}/hello`);
+    link.change(link.state); // The application says the service changed: finding again
+    await settle();
+    const asked = () => network.received.filter((request) => request.origin === SOCKET).length;
+    await registry.setConnected(entry.id, false);
+    const before = asked();
+    const updated = localEntry()!.updatedAt;
+    release();
+    await run(60_000);
+    expect(asked()).toBe(before); // No identity read after the hello
+    expect(localEntry()!.updatedAt).toBe(updated); // Nothing saved by the late answer
+    expect(first.local.snapshot()).toEqual({ step: "saved", entryId: entry.id });
+    first.local.stop();
+    await first.pool.stop();
+  });
 });
