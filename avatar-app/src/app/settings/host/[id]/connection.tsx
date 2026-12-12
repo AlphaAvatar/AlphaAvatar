@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from "expo-router";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
-import { HostConnectionScreen } from "../../../../screens/settings/hosts/host/connection/HostConnectionScreen";
+import { HostConnectionScreen } from "../../../../screens/settings/hosts/host/overview/connection/HostConnectionScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost, useStillShowing } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";

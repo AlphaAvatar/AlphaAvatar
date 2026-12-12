@@ -23,7 +23,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import Start from "../../src/app/index";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
-import HostConfiguration from "../../src/app/settings/host/[id]/configuration";
+import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Welcome from "../../src/app/welcome";
@@ -248,7 +248,7 @@ describe("the App's pages against real Hosts", () => {
     await registry().rename(id, "Host A");
   });
 
-  it("show the Host's overview, configuration and connection from what it answers: no bundle is not \"unconfigured\"", async () => {
+  it("show the Host's overview, Setup and connection from what it answers: no bundle is not \"unconfigured\"", async () => {
     const a = entryAt(first);
     await open(<HostOverview />, { id: a.id });
     await find("Connected");
@@ -257,8 +257,8 @@ describe("the App's pages against real Hosts", () => {
     for (const fact of ["Compatible", "Management access allowed", "Stopped", "Not running", "No bundles found", "Not applicable"]) await find(fact);
     expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
 
-    await open(<HostConfiguration />, { id: a.id });
-    await find("Configuration facts");
+    await open(<HostSetup />, { id: a.id });
+    await find("Read-only Setup facts");
     await find("No bundles found");
     expect(screen.getByText(/does not establish that the Host is unconfigured/)).toBeTruthy();
 
@@ -318,8 +318,8 @@ describe("the App's pages against real Hosts", () => {
     await started(file);
     await find(`Last run: Explicit file · lab.yaml. Source: ${file}`);
 
-    // The configuration page: the default bundle marked, the other not; the run's failure as reported.
-    await open(<HostConfiguration />, { id: a.id });
+    // The Setup page: the default bundle marked, the other not; the run's failure as reported.
+    await open(<HostSetup />, { id: a.id });
     await find("lab — default bundle");
     expect(screen.getByText("home")).toBeTruthy();
     expect(screen.queryByText("home — default bundle")).toBeNull();

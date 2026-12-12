@@ -1,0 +1,225 @@
+# Hosts in the App
+
+How the App keeps the Hosts saved on a device, connects to all of them, trusts them, pairs with them, holds access to them and recovers what it did not see finish.
+The Host's side (its commands, identity, pairing and management API) is in [host](../cli/host.md); the pages that show all of this are in [App navigation](navigation.md).
+
+## Saved Hosts and their secrets
+
+### Records and secrets
+
+A saved Host is a Host identity (its identity key, `host_id`, fingerprint and the highest document sequence seen) reached by one or more routes that can change.
+Each route keeps the transport trust its latest connection was checked by (for a pinned connection, the TLS key it is held to, which the signed document lists), and the route last taken on each kind of network is kept.
+These are ordinary records (AsyncStorage on iOS, the application's Application Support in the desktop application, the browser's storage on the Web).
+
+The device's credential, made by the device when it pairs, is a secret.
+It is bound to the Host identity it was made for (never to a route) and kept, with what its pairing request is made of, only in the platform's secret store:
+
+- **iOS and the desktop application:** the Keychain, readable after first unlock and on this device only, never synchronized through iCloud.
+- **Web:** sealed with AES-GCM under one non-extractable WebCrypto key kept in IndexedDB. By default a credential is kept for the session of the tab that paired (sessionStorage: a reload keeps it, a new tab usually starts without it, and a page that tab opens may be given a copy); the person can choose to have this browser remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
+
+### Changes under one lock
+
+Every change to the saved Hosts runs under one exclusive lock (Web Locks across a browser's tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot bring it back.
+A browser without Web Locks keeps no saved Hosts, rather than ones another tab could overwrite.
+A credential is written under a new name each time, and the record names the one in use with how far its pairing went (`unsent`, `sent`, `approved`, `confirmed`, `leaving`), so the two change together.
+A failed change says whether it changed nothing, part of it, or an unknown amount until the next load.
+Saved Hosts that cannot be read leave whether a Host is saved unknown, never "not saved".
+
+### Routes
+
+A Host's routes are its management URLs.
+Those given on this device (entered, or the invitation route a pairing went over) are kept until changed here.
+Those its latest signed document lists follow the Host: one a newer document no longer lists is dropped at once (its last one too: the Host is then reached again once a route is given here, or it is paired again), and a TLS key it no longer lists is held to on no route any more.
+
+A new route or an address that changed keeps the Host's identity and credential: the credential goes over a route once the same identity proves itself there, on that very connection.
+Another identity key at an address is another Host, and never gets it; a route only a document lists never names a Host by itself.
+
+Forgetting a Host removes its record and secrets from this device only.
+The device stays paired on the Host until it is revoked there (or until it leaves, withdrawing or revoking itself), and the Avatar keeps running: forgetting here and revoking on the Host are different actions.
+
+## Connections
+
+### Every Host at once
+
+Every saved Host is connected at once (`services/connection/connection-pool.ts`): one supervisor per Host, with its own identity, credential, routes, checks, retries and cancellation, so one Host refused, restarted or unreachable leaves the others as they are.
+Choosing a Host in Settings only chooses the one Settings shows (`services.supervisor` is the chosen Host's connection, `services.connections.of(id)` each Host's own): choosing another disconnects nothing, and a late answer of the Host left stays that Host's.
+The routes of one Host are that Host's: no Host is another's route.
+A connection never starts or stops an Avatar.
+
+### A check
+
+Each Host's supervisor checks its own Host.
+A check asks the Host's version and identity with nothing secret, then proves the identity over the connection and reads the Host's status and configurations with the credential:
+
+1. Is the route reachable, and are the Host's release version and protocol revision this App's (`GET /hello`).
+2. Is it the recorded Host: a document its identity key signed (`GET /api/host/identity`), valid, and no older than one seen. Its transport must be trusted: HTTPS the system or browser trusts, a key the identity lists, or plain HTTP on this machine only. On iOS, which sees each connection's TLS key, the document must list that key, whoever vouches for the certificate, and the connection is then held to it (pinned). A newer document's sequence and keys are recorded.
+3. Only then is the credential read, and only a confirmed one sent: right after a fresh challenge the identity signed, bound to this connection (on iOS, the TLS key it is held to; in a browser, which sees no key, the origin reached, which the Host signs only as one of its routes), every request with it held to the same key.
+
+### Probing the routes
+
+A check goes over the route taken.
+With none taken (at start, back in the foreground, after the network changed, or once the route taken failed), every route is probed, each over its own connection, steps 1 and 2 checked on each:
+
+- A route of a local network goes at once, given 1.5 s; the others 250 ms later, or at once when a local network's route already failed on this network, or for the route taken last time on this kind of network. At most four go at once, one place always kept for routes of no local network. The first to prove the identity is taken and the others ended; one whose time is up has failed there and then, whatever it still gets.
+- A route that proved the identity and then failed (its challenge or a read, not the Host's own refusal) is tried after every other on this network, and with others to try the next check comes at the backoff, so it never keeps another route from being tried. When every route has failed so, each is tried alone in turn, the one that failed longest ago first. Reads a route answered as no Host of this protocol does are withheld over that route only.
+- On iOS the network's kind is known (`NWPathMonitor`): on cellular no local network's route is tried, and offline only a route of this device. A browser cannot tell Wi‑Fi from cellular, so there every route is tried, a local network's first.
+- A change of network ends the generation's probes and reads (their late answers dropped) and probes again; it changes nothing on the Host, and the Avatar runs on.
+
+### Versions
+
+A Host of another release says which to upgrade (the Host, or the App).
+The same release of another protocol revision is a mismatch of development builds, to rebuild with the matching version and protocol.
+A Host whose version cannot be read (no `/hello`, or one the App cannot read) cannot be confirmed compatible, and nothing older is tried.
+In each case the credential is kept, never sent, and not taken as refused; only `/hello` is asked again, so an upgraded Host is found by itself.
+A server error answering `/hello` (the Host failing or restarting, a proxy before it) says nothing of its version: it is a failure like any other, retried with backoff, and nothing secret is sent until the Host answers.
+
+### What is shown, and refusals
+
+The App shows each of these apart, with the Avatar's state and the configuration as facts (a running configuration's source, the bundles, the default bundle, the last failure, a needed restart).
+What was never read is unknown; what was read before the connection was lost is marked as last seen.
+
+A 401 stops authenticated reads and removes the refused credential; a 403 means the credential lacks a scope, and it is kept.
+Another identity at the address, a document expired or replayed, a challenge not bound to the connection, or plain HTTP to another machine holds the credential back (plain HTTP is trusted only to `localhost` or a loopback IP address, never to a name that merely begins like one).
+Checks slow down while nothing changes, back off when the Host does not answer, and pause while the App is in the background.
+The App only reads (and asks the identity to sign its challenges): reconnecting, over the same route or another, never repeats a start, stop or save, and disconnecting stops nothing on the Host.
+
+## This computer's Host
+
+Opened, the desktop application connects the Host on the same Mac by itself: no browser, no command and no pairing, no address, code, approval or prompt.
+It runs the Host's management service (or uses the one running for this user) and links its App window to it through the Host's local socket, as the Host's own user: only the reads a managing App makes pass, with no credential.
+
+`services/hosts/local-host.ts` finds that Host, checks its signed identity as any Host's, and saves it as this computer's (`HostEntry.local`: its connection uses no network route and no credential).
+A record converted from an earlier pairing may still keep that pairing's routes and credential, unused here; its Connection page says so, and forgetting removes them.
+It finds the Host again whenever its service changes, another Host in the same place included, and never takes another Host found on this computer for the one saved: the person reviews it (its identity shown) and chooses to use it, and only the identity reviewed is used.
+Confirming reads the Host running again, and another identity goes back to review; the replacement is one write, the record saved kept until then and whenever nothing was written, and a write whose outcome is not known is read back, never made again.
+It never changes the Host Settings shows: remote Hosts stay connected at the same time, each its own connection.
+
+Until it is connected, first use shows how far it went (connecting, the management service stopped and started from there, a start that failed with its reason, an update needed, another Host found), with no Host saved needed.
+What it starts there is the management service, never the Avatar.
+
+## Pairing
+
+Another Host (a remote one, or one on another computer) is added by pairing (`screens/settings/hosts/add/pairing`, at `/pair`): from first use, from an invitation link the system opens, from a code scanned in the App, or from Add Host in Settings → Hosts, the same flow each way.
+
+### Invitations
+
+The Host's user runs `alphaavatar host pair`: it shows a QR code and its invitation link, which a phone's camera opens in the App (or which is pasted; an address and code can also be entered by hand).
+An invitation holds the Host's identity key, the pairing code and when it ends, the routes to reach the Host (the one asked for first, then the others it knows) and the key of the certificate the Host serves itself; never a credential.
+It is no network path: the device must reach one of those routes, on the same network or through a secure remote address the Host's owner provides.
+The App probes them all, as supervision does, and pairs over the first that proves the identity.
+
+On iPhone the App scans the code itself (`pairing/scan`, route `/scan`).
+The camera runs only while that page is shown and the App is active; its access is asked once, refused it is turned on in iOS Settings (coming back, scanning goes on by itself), and with no camera (a simulator) the page offers the link and the address and code.
+Scanning is one session at a time: a code is taken only from the session it was read in while that lasts, and an invitation is handed on only while the page is shown and the App active.
+A code that is no invitation, or one of a version this App cannot read, is said so and scanning goes on; an invitation read is opened as the system opens a link (`/pair?…`), so nothing is sent by scanning.
+
+A link the system opens starts the App on it or, the App running, opens over the page shown; each of an invitation's routes (`r`, given more than once) is kept.
+On iOS the link's query is routed as written (`app/+native-intent.ts`): Expo Router's own reading of a deep link decodes it twice, which would turn the Host's expiry (`+00:00`) into a space.
+
+### Checking, then asking
+
+The App checks before it asks, and says which check failed: the address not reachable or answering with an error; the Host's version not this App's (nothing but `/hello` is sent); its identity not shown (a document not signed by the invitation's identity key, expired, or older than one seen); its transport not trusted; or another Host than the invitation's.
+For an address entered by hand, the person compares the identity fingerprint the App found with the computer's screen.
+
+On iPhone, a route on this network not reached is said with what iOS tells of its Local Network setting (`platform/network/local-network`, a TCP connection there that sends nothing; Apple's TN3179).
+iOS has no API that reads the setting, and the first time, while its alert is up, it may refuse the connection before the person answers, so the App never says the person refused.
+While a pairing page shows that step, a connection there is left waiting (no deadline, nothing polled, nothing sent): once iOS lets it through, the same check is made again by itself, once.
+Another invitation, a cancel, the page's service closing or the last pairing page leaving ends it first, natively too; leaving keeps the step and whatever was sent or kept.
+
+Then the App makes a request ID and a credential and keeps them (with the code, name and scopes) before anything carries them, has the identity sign a fresh challenge, and asks for `manage` under its own request ID with the credential's hash.
+An answer lost leaves the request kept.
+Going on, its credential is confirmed first (it may have been approved, and the Host restarted since): confirmed, it is saved, never asked for again; refused by the Host as unknown, the request is sent again as it was, and the Host finds the same request; no answer keeps everything.
+A credential a device holds already is refused as a new request (`already_paired`) and confirmed instead.
+An invitation names its code's generation (`g`): a request sent again once that code ended is told so, never counted as a wrong code against the current one.
+Only the Host's refusal of the request itself drops it (a wrong code, no code, a conflicting ID, an invalid request).
+
+The App shows the request code to compare on both screens (six digits the Host chose; the request's ID stays a detail) and waits while it is open, a challenge before every poll; whether the request expired is the Host's answer, never this device's clock.
+Approved, the device confirms with its credential and saves the Host by itself; approved by the Host, confirmed by this device and saved here are three facts, each said as it is.
+A Host restarted meanwhile knows no request: an approved device confirms by its credential alone, and one the Host knows no device for is told so, which says nothing of whether it was approved before.
+
+### Leaving and resuming
+
+Leaving or closing the pairing page withdraws nothing: coming back resumes the same request, never a second one.
+Stopping the wait stops it on this device only; withdrawing asks the Host: a pending request is withdrawn, and one approved first stays approved while the device revokes itself.
+Without an answer, what leaving needs is kept, and it goes on later.
+
+Each step is kept before it is taken, so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for the identity the credential was made for.
+Each step first reaches the Host as it is now, as supervision does (`services/hosts/reach.ts`, over its routes, probed again), following a TLS key it changed meanwhile once its identity lists it.
+A change (the request, confirming, leaving) goes once, over the route taken: it is never sent again over another route by itself, and going on sends the same request ID, which the Host finds as the same request.
+A new invitation that comes while a request is being sent or waited for waits until that ends; the App says so.
+
+### Transport trust on iOS and in a browser
+
+On iOS, a Host is trusted by a TLS public key (SPKI) its identity signs, whoever vouches for its certificate: at first contact by the key the connection presented, once the document lists it, then pinned.
+That covers a certificate an authority issued, the Host's own, or (an advanced setting, off by default) a TLS proxy's the Host's user trusts and names in `management.proxy_certificate`.
+Renewed with the same key, it keeps connecting; another key is refused in the handshake, before anything is sent, even in a certificate the system trusts.
+The App then observes the Host's identity over an ephemeral connection that accepts any certificate only to read its key (`GET /hello` or `/api/host/identity` only, no credential, no cookie, no redirect): a key the signed document lists is pinned instead, without pairing again; a key it does not list gets nothing.
+
+A browser sees no certificate key and cannot observe: there a connection is bound only to the origin reached, as far as a certificate the browser trusts goes (a weaker binding than a key's).
+A Host's own certificate is unreachable there, a remote Host needs a certificate the browser trusts, and a page that is not a secure context cannot check a Host's identity, so it pairs with nothing.
+A browser page reaches a Host over HTTPS, or on this computer at `http://127.0.0.1` or `http://localhost` only; another loopback address is said to be out of the page's reach, nothing sent.
+
+## Access
+
+Access is who may use a Host: inviting devices, deciding their requests, reviewing and revoking them.
+In Settings it is a Host's Access page; in the desktop application, this computer's Host has it in its own window, which calls it Devices & access.
+Both show the same Access view (`screens/settings/hosts/host/access/devices`); the window adds its own pages (`access/window`: its home, a request's page and recovery).
+
+### This computer's Host: the owner's window
+
+On macOS the Host's own user decides who else gets access, in the AlphaAvatar application's Host window, opened from this computer's Host's pages in Settings, from the menu, or when a browser on this computer asks.
+The application's native side verifies whoever is at the Mac (the system's authentication) and carries out each decision: it reads the request itself, has the system authenticate, reads it again, and approves it only as shown (its comparison code, credential hash and scopes); cancelled or failed, nothing is decided.
+
+Recovery is the owner's on this computer and depends on no browser authorized before: verified, the owner opens a window for one request, which a browser on this computer can ask in.
+While the first authorization is still open (no device has been granted `pair` yet), the first device's window is open already and cannot be closed there (the Host's rule); it closes once a device is granted `pair`, and revoking the last device holding `pair` later never opens it again.
+
+The device list is a protected review: the native side reads it only while the system's verification lasts and sends nothing otherwise, and the page shows it locked until verified there.
+An invitation or a revocation goes only while the verification lasts too.
+Every call names the Host the page shows; another Host answering this computer is said, nothing of it shown, until the owner asks to see it.
+This computer's connection to its own Host needs no verification.
+
+### A remote Host
+
+A remote Host's Access (`/settings/host/<id>/access`) works over this device's own connection to it (`services/access`: the pool's supervisor for that Host, its identity proved right before the credential goes); choosing it to manage disconnects no other Host.
+It is offered only once this device is paired and confirmed with that Host, and the Host checks the device's access again on every call.
+Only a device granted `pair` invites, approves and revokes; one with `manage` alone is told it lacks the permission, and the Host refuses it too, whatever a page shows.
+A device never revokes itself from there.
+
+### Who decides a request
+
+This computer's App connects to its own Host by itself: no request is made and nothing is approved, and the system's verification is for protected management only.
+On the Host's computer, the owner's window decides both kinds of request: one made at the Host's local entry (a browser on that computer) and one made with an invitation.
+A paired client holding `pair` decides requests made with an invitation only: one made at the Host's local entry is shown there, never decided, and the service sends nothing for it (`HostAccess.mayDecide`).
+A request's kind and the name its device gives are what the request says, not a proven person or application.
+An approval is history: whether its device still has access now is read from the Host apart.
+
+### Changes held until settled
+
+A change is written down before it is sent and kept apart from any page (`services/access/held-changes.ts`, per saved Host, or the owner's window), until what the Host says settles it.
+Leaving the page or restarting the App keeps it, and the page shown again checks it.
+
+- **A decision** whose answer was lost is read by its request (`GET /api/pairing/requests/{id}/decision`), never made again; meanwhile no other request is decided. After a Host restart only the device holding its credential is known, which is said as unknown, never as rejected.
+- **An invitation** is sent as an operation the page names, replacing the invitation the page read: the Host makes it only while that is still its current one, so a creation arriving late never ends a newer invitation. One whose answer was lost is asked about by that operation, never made again, and is shown not confirmed (not offered for sharing) until a reading begun after the asking says it is current. Another invitation is made only when the person asks for it and confirms; it ends the current one and its waiting requests, and devices already allowed keep their access.
+- **A revocation** whose answer was lost is settled by the device gone from the list; still listed proves nothing, and revoking again, only when asked, is the same revocation.
+
+An invitation is offered only when it names a route another device can use: one on this computer's loopback only, or none, is said to need the Host on the network, never shown as a link or a QR code.
+A recovery that could not be made (another Host answered, the verification ended, no Host answered), or a revocation sent again and refused, says nothing of the original change: it stays held, with its way back.
+What a page shows is as the Host last said, and said to be: after a reading that failed it stays marked as last confirmed, never as current.
+
+### The Host window's own rules
+
+- **Each request names its Host.** The native side reaches whichever Host answers this computer's socket at each call, so decisions, the local window's opens and closes and the readings of them carry the Host they are meant for (`AlphaAvatar-Host`); another Host refuses before doing anything (`other_host`), and its "no record" is never taken as the first Host's.
+- **A request is decided on the Host it was read from.** The pairing list names its Host in the same answer as its requests (`host_id`), and a decision held keeps its Host's ID (`HeldDecision.hostId`) across the window opened again and the application restarted.
+- **The local window, by operation.** Opening or closing it is an operation of an ID the page made (`POST /api/pairing/local/open` or `close`); what became of it is read by that ID (`GET /api/pairing/local/operations/{operation}`), and a Host restarted keeps no operation, which is said as unknown.
+- **A window kept while hidden** keeps its page, so it follows a request by its ID: a new request shows itself once the one shown has ended, a result not known first.
+
+## The Web App: developers and demos
+
+On Linux, and for demos, the App runs in a browser, a client authorized of its own.
+On the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this App's Web export), getting started offers "Authorize this browser" (`services/pairing`, `beginLocal`): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's computer.
+On macOS that is the desktop application's Host window; on Linux, in a terminal on that computer, `alphaavatar host pair` shows the requests waiting with their comparison codes and approves one once checked ([pairing devices](../cli/host.md#pairing-devices)).
+Once the first authorization has closed, Linux has no command to open the local window again yet; other devices pair by the invitation `alphaavatar host pair` shows.
+
+The browser's credential is its own, kept for the tab's session unless remembered, and its device on the Host is its own; nothing it holds is the desktop application's, nor the other way round.
+When the Host takes no first device, the page says why and sends nothing.
+The Web export checks the Host's version and identity as anywhere: a page left open across an upgrade meets the version check.

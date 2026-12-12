@@ -3,7 +3,8 @@
  * and the same layout of open flows as the root's), over stand-in services: Close returns to the
  * page a flow was entered from, however many of its pages were visited; Settings opened from
  * getting started closes back to it, and getting started hands over to Settings only when it
- * finishes; "Back to Hosts" goes to the Hosts; pressing Settings while it is open adds nothing
+ * finishes; a page's path goes up to the pages above it (here, on a phone, the one just above);
+ * Settings has no Settings button of its own
  * (Figma Navigation ownership 3401:4237).
  */
 import { describe, expect, it, jest } from "@jest/globals";
@@ -16,7 +17,7 @@ import Install from "../../src/app/install";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import Hosts from "../../src/app/settings/hosts";
-import HostConfiguration from "../../src/app/settings/host/[id]/configuration";
+import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Settings from "../../src/app/settings/index";
@@ -127,7 +128,7 @@ async function app(initialUrl: string, options: { readonly desktop?: boolean; re
       "settings/preferences/language": Language,
       "settings/hosts": Hosts,
       "settings/host/[id]/index": HostOverview,
-      "settings/host/[id]/configuration": HostConfiguration,
+      "settings/host/[id]/setup": HostSetup,
       "settings/host/[id]/connection": HostConnection,
     },
     { initialUrl },
@@ -148,9 +149,9 @@ describe("this computer's page in the desktop application, with the real router"
     expect(screen.getByText("Connected to My Mac")).toBeTruthy();
     await press("Manage this Host");
     expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Back to Hosts");
+    await press("Hosts");
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -160,12 +161,12 @@ describe("this computer's page in the desktop application, with the real router"
     await press("Set up a device");
     await press("Other Hosts");
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/welcome");
     expect(screen.getByText("Management service is stopped")).toBeTruthy();
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -173,14 +174,14 @@ describe("this computer's page in the desktop application, with the real router"
     await app("/welcome", { desktop: true });
     await press("Manage this Host");
     expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Back to Hosts");
-    await press("Close Settings");
+    await press("Hosts");
+    await press("Back to app");
     expect(screen).toHavePathname("/interaction");
 
     await app("/welcome", { desktop: true, step: STOPPED });
     await press("Other Hosts");
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/welcome");
   });
 });
@@ -199,7 +200,7 @@ describe("leaving pages with the real router", () => {
     await press("Installation guide");
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/interaction");
   });
 
@@ -211,7 +212,7 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/pair");
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -283,7 +284,7 @@ describe("leaving pages with the real router", () => {
     });
   });
 
-  it("goes back to the Hosts from a Host's connection page, reached from its overview or its column alike", async () => {
+  it("goes up from a Host's connection page to its overview (Overview chosen there), and from the overview to the Hosts", async () => {
     await app("/workbench");
     await press("Settings");
     await press("Open Hosts");
@@ -291,25 +292,21 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/settings/host/host-a");
     await press("Connection details");
     expect(screen).toHavePathname("/settings/host/host-a/connection");
-    await press("Back to Hosts");
+    expect(screen.getByLabelText("Overview").props.accessibilityHint).toBe("The page shown");
+    await press("My Mac");
+    expect(screen).toHavePathname("/settings/host/host-a");
+    await press("Hosts");
     expect(screen).toHavePathname("/settings/hosts");
-
-    await press("My Mac, manage");
-    await press("Connection"); // The column's page.
-    expect(screen).toHavePathname("/settings/host/host-a/connection");
-    await press("Back to Hosts");
-    expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
-  it("adds nothing when Settings is pressed while open: one Close leaves", async () => {
+  it("has no Settings button of its own once open: one Back to app leaves", async () => {
     await app("/interaction");
     await press("Settings");
-    await press("Settings");
-    await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    await press("Back to app");
     expect(screen).toHavePathname("/interaction");
     expect(testRouter.canGoBack()).toBe(false); // Closed by going back: no copy of Interaction left behind.
   });
@@ -323,15 +320,15 @@ describe("leaving pages with the real router", () => {
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
     await press("Open Host overview");
     expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Back to Hosts");
-    await press("Close Settings");
+    await press("Hosts");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
   it.each(["/welcome", "/install", "/pair", "/settings/hosts", "/settings/host/host-a/connection"])("closes %s opened directly (a link, the first page) to where it belongs", async (path) => {
     await app(path);
-    await press(path.startsWith("/settings") ? (path === "/settings/hosts" ? "Close Settings" : "Back to Hosts") : "Close Onboarding");
-    expect(screen).toHavePathname(path === "/settings/host/host-a/connection" ? "/settings/hosts" : "/interaction");
+    await press(path.startsWith("/settings") ? "Back to app" : "Close Onboarding");
+    expect(screen).toHavePathname("/interaction"); // Where the App opens, a Host being saved
   });
 
   it("follows the history's Back, and a page reached from outside: a flow left that way is not returned to", async () => {
@@ -340,13 +337,13 @@ describe("leaving pages with the real router", () => {
     await press("Set up a device");
     expect(screen).toHavePathname("/welcome");
     await testRouter.back("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/interaction");
 
     await press("Settings");
     await press("Set up a device");
     await testRouter.navigate("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/interaction");
   });
 });
@@ -356,7 +353,7 @@ describe("Settings opened from getting started", () => {
     await app("/pair?mode=manual&address=https%3A%2F%2Fmy-mac.local%3A8091");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen).toHaveSearchParams({ mode: "manual", address: "https://my-mac.local:8091" });
     expect(screen.getByLabelText("Host address").props.value).toBe("https://my-mac.local:8091");
@@ -368,11 +365,11 @@ describe("Settings opened from getting started", () => {
     await press("Set up a device");
     await press("Saved Hosts");
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/welcome");
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -384,11 +381,11 @@ describe("Settings opened from getting started", () => {
     expect(screen).toHavePathname("/install");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/install");
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -399,7 +396,7 @@ describe("Settings opened from getting started", () => {
     await testRouter.push("/pair");
     expect(screen.getByText("Approve on the computer")).toBeTruthy();
     await press("Settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen.getByText("Approve on the computer")).toBeTruthy();
     const services = runtime.services.pairing as unknown as { cancel: jest.Mock; stopWaiting: jest.Mock; withdraw: jest.Mock };
@@ -427,7 +424,7 @@ describe("an invitation, once per history entry", () => {
 
     // Settings over it, closed: back to the same entry.
     await press("Settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen.getByText("Approve on the computer")).toBeTruthy();
     expect(begin).toHaveBeenCalledTimes(1);
@@ -451,7 +448,7 @@ describe("closing a flow whose page was reached by a link (not the history's nex
     await app("/pair?mode=manual&address=https%3A%2F%2Fmy-mac.local%3A8091");
     await press("Settings");
     await testRouter.push("/settings/hosts"); // A link to another of its pages: a later entry.
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen).toHaveSearchParams({ mode: "manual", address: "https://my-mac.local:8091" });
 
@@ -460,7 +457,7 @@ describe("closing a flow whose page was reached by a link (not the history's nex
     expect(begin).toHaveBeenCalledTimes(1);
     await press("Settings");
     await testRouter.push("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen).toHaveSearchParams({ mode: "manual" }); // Its invitation is its pairing's, held by the service.
     expect(begin).toHaveBeenCalledTimes(1);
@@ -509,7 +506,7 @@ describe("links the system opens after going back", () => {
       await act(async () => jest.runOnlyPendingTimers());
     }
     expect(screen).toHavePathname("/settings/preferences");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 });
@@ -532,8 +529,8 @@ describe("the history's Forward to a Host just paired", () => {
     expect(screen).toHavePathname("/workbench");
     await act(() => container.current!.reset(saved)); // Forward two: the very entries again.
     expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Back to Hosts");
-    await press("Close Settings");
+    await press("Hosts");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 });
@@ -550,7 +547,7 @@ describe("going back past flows", () => {
       router.back();
     });
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -565,7 +562,7 @@ describe("going back past flows", () => {
       router.back();
     });
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
@@ -577,7 +574,7 @@ describe("going back past flows", () => {
     await testRouter.back("/welcome");
     await press("Close Onboarding");
     expect(screen).toHavePathname("/settings");
-    await press("Close Settings");
+    await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 });

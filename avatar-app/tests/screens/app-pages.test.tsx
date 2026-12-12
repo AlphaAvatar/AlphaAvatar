@@ -15,6 +15,7 @@ import { WelcomeScreen } from "../../src/screens/settings/hosts/add/welcome/Welc
 import { InteractionScreen } from "../../src/screens/interaction/InteractionScreen";
 import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
+import { AppSettingsShell } from "../../src/screens/settings/shells";
 import { colors } from "../../src/theme";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -57,15 +58,17 @@ describe("the four layouts", () => {
 describe("the shell", () => {
   it("names the page, keeps Interaction, Workbench and Settings, and marks the section shown", async () => {
     await render(
-      <Shell section="settings" location={{ title: "Settings / Hosts", subtitle: "Settings · Saved connections" }}>
+      <Shell section="workbench" location={{ title: "Workbench", subtitle: "Tasks and runs" }}>
         <Text>Page</Text>
       </Shell>,
     );
-    expect(screen.getByText("Settings / Hosts")).toBeTruthy();
-    expect(screen.getByLabelText("Settings").props.accessibilityState.selected).toBe(true);
-    expect(screen.getByLabelText("Interaction").props.accessibilityState.selected).toBe(false);
-    await fireEvent.press(screen.getByLabelText("Workbench"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/workbench");
+    expect(screen.getByRole("header", { name: "Workbench" })).toBeTruthy();
+    expect(screen.getByLabelText("Workbench").props.accessibilityState.selected).toBe(true);
+    expect(screen.getByLabelText("Settings").props.accessibilityState.selected).toBe(false);
+    await fireEvent.press(screen.getByLabelText("Interaction"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/interaction");
+    await fireEvent.press(screen.getByLabelText("Settings"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/settings");
   });
 
   it("on a laptop lists a section's pages in its column; on a phone, as a row, and drops pairing's steps", async () => {
@@ -199,19 +202,63 @@ describe("Interaction and Workbench", () => {
 describe("leaving a page shown alone", () => {
   it("goes to where it belongs when no page opened it (history is the router's: tests/screens/navigation.test.tsx)", async () => {
     const shown = await render(<SettingsScreen version="0.6.9" hostCount={0} />);
-    await fireEvent.press(screen.getByLabelText("Close Settings"));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
+    await fireEvent.press(screen.getByLabelText("Back to app"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/"); // Where the App opens decides
     await shown.rerender(<WelcomeScreen browser={false} hasHosts={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     expect(mockRouter.back).not.toHaveBeenCalled();
   });
 
-  it("does nothing when Settings is pressed while Settings is open", async () => {
-    await render(<SettingsScreen version="0.6.9" hostCount={0} />);
-    await fireEvent.press(screen.getByLabelText("Settings"));
-    expect(mockRouter.push).not.toHaveBeenCalled();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+});
+
+describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)", () => {
+  const language = () => (
+    <AppSettingsShell page="preferences" inner="Language">
+      <Text>Page</Text>
+    </AppSettingsShell>
+  );
+  const links = () => screen.getAllByRole("link").map((link) => link.props.accessibilityLabel as string);
+  /** Anything else that would leave the page: a back or close of its own, or a section's button. */
+  const others = () => buttons().filter((label) => /^(Back|Close|Interaction|Workbench|Settings)\b/.test(label));
+
+  it.each([1920, 1440])("at %i: Back to app the column's first row; the path in the header, each page above a link", async (width) => {
+    mockWidth.value = width;
+    await render(language());
+    expect(links()).toEqual(["Back to app", "Settings", "App preferences"]);
+    expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
+    expect(screen.getByText("THIS APP")).toBeTruthy();
+    expect(others()).toEqual([]);
+
+    await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
+    await fireEvent.press(screen.getByRole("link", { name: "Settings" }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings");
+    await fireEvent.press(screen.getByRole("link", { name: "Back to app" }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/");
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it("at 1024: no column; the path, then Back to app at the header's end; the section's pages as a row", async () => {
+    mockWidth.value = 1024;
+    await render(language());
+    expect(links()).toEqual(["Settings", "App preferences", "Back to app"]);
+    expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
+    expect(screen.getByText("02 App preferences")).toBeTruthy();
+    expect(others()).toEqual([]);
+  });
+
+  it("at 390: only the page just above, and Back to app; Settings itself names its page", async () => {
+    mockWidth.value = 390;
+    const shown = await render(language());
+    expect(links()).toEqual(["App preferences", "Back to app"]);
+    expect(others()).toEqual([]);
+    await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
+
+    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
+    expect(links()).toEqual(["Back to app"]);
+    expect(screen.getAllByRole("header", { name: "Settings" }).length).toBeGreaterThan(0);
   });
 });
 

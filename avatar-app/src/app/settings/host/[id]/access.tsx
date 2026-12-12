@@ -13,12 +13,11 @@ import { devicePort } from "../../../../services/access/ports";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import { useAccess, useServices } from "../../../../services/react";
 
-/** A remote Host's Devices & access, over this device's own connection to it (its supervisor in
+/** A remote Host's Access, over this device's own connection to it (its supervisor in
  * the pool: choosing it to manage disconnects no other Host). Its access to this Host decides
  * what can be done, and the Host checks it again on every call. Changes sent from here are kept
  * under its saved entry, whatever page comes and goes. */
 function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; readonly problem: string | null; readonly onRetry: () => void }) {
-  const navigate = useNavigate();
   const { connections, changes } = useServices();
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
@@ -33,7 +32,8 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       {children}
     </HostShell>
   );
-  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} onBack={() => navigate.replace(paths.host(id))} />;
+  // No Back of its own: the page's path goes up to the Host's Overview.
+  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} />;
 }
 
 export default function HostAccessPage() {

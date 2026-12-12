@@ -1,0 +1,159 @@
+# App architecture
+
+How the App's code is laid out, which layer may use which, what its runtime owns, how it reaches each platform, and where its interface text and preferences live.
+The package overview is the [App README](../../avatar-app/README.md); building and checking it is in [CONTRIBUTING](../../CONTRIBUTING.md#app-development).
+
+## Layout
+
+```text
+avatar-app/
+├── app.config.ts        # Expo configuration; its version is package.json's
+├── package.json         # Dependencies and scripts; "version" is written from VERSION
+├── assets/
+│   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
+│   └── icons/           # The design's App icons, drawn from their vectors (source/)
+├── modules/
+│   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession)
+│       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures
+│       └── ios/         # iOS only: its Expo registration, the Local Network check
+├── scripts/
+│   ├── ios-smoke-screen.sh  # The iOS smoke test's screen check
+│   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
+├── src/
+│   ├── app/             # Routes (Expo Router): each composes a screen with its services
+│   │   ├── settings/    # This App's Settings, and host/[id]/ for the Host Settings manages
+│   │   └── host-window/ # The desktop application's own window for this computer's Host
+│   ├── screens/         # Pages, nested by function
+│   │   ├── interaction/, workbench/
+│   │   └── settings/
+│   │       ├── overview/, preferences/ (App preferences, Language)
+│   │       └── hosts/
+│   │           ├── add/ # Adding a Host: welcome/, install/, this-computer/, pairing/ (scan/)
+│   │           └── host/
+│   │               ├── overview/  # The Host's overview, and connection/ beneath it
+│   │               ├── access/    # devices/ (shared by Settings and the window), window/
+│   │               │              # (the window's home/, request/, recovery/)
+│   │               └── setup/     # The Host's Setup
+│   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/,
+│   │                    # content/, host/ (a Host's facts and versions in words)
+│   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
+│   ├── theme/           # The design's variables: colors, state colors, type, spacing
+│   ├── services/        # The runtime and its services: hosts/, connection/, pairing/, access/,
+│   │                    # preferences/; react.tsx lends them to screens
+│   ├── protocol/        # The Host's management protocol (generated.ts), invitations, addresses
+│   └── platform/        # Platform boundaries: http/, storage/, crypto/, network/, environment/,
+│                        # desktop/, share/; each lent through its index
+└── tests/
+    ├── unit/, screens/  # No network and no Host
+    ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
+    ├── storage/         # The Web secret store over IndexedDB and WebCrypto
+    ├── platform/        # The Web build's own platform modules
+    ├── lint/            # The import rules between the layers
+    ├── protocol/        # The generator
+    ├── ci/              # The iOS smoke test's screen check, run as the workflow runs it
+    ├── contract/        # Answers recorded from a real Host
+    └── integration/     # Against a real Host started from this repository
+```
+
+A page's own components sit beside it.
+The pages are nested by what they do for a person, not by where they are opened from: [App navigation](navigation.md#page-hierarchy) lists each page and its place.
+Shared abilities keep their own boundary whatever page uses them: the connection to a Host is `services/connection/`, not a page's.
+
+## Layers
+
+ESLint checks who may import whom (`eslint.config.js`, one complete rule per directory), and `tests/lint` tests those rules.
+
+| Layer | May use |
+| --- | --- |
+| `app/` (routes) | Anything: routes compose. |
+| `screens/`, `components/` | Services only through `services/react` (other service modules for their types only); never the platform. Screens may use components; components never use screens. |
+| `services/` | The platform and the protocol; never a screen, a component, a route, the theme or the interface text. |
+| `platform/` | The protocol; never the services. |
+| `protocol/`, `theme/`, `i18n/` | Nothing else of the App. |
+
+Services, the platform and the protocol stay language-neutral: a state or a refusal is a value, and the page says it in the person's language.
+
+## The runtime
+
+### Ownership and order
+
+One runtime per JS runtime (`services/runtime.ts`, made by the root layout through `services/app-runtime.ts`) owns the services and the platform resources they run on.
+Its services are the saved Hosts, every saved Host's supervision, this computer's Host in the desktop application, pairing, Access changes held for each Host, and this App's preferences.
+Its resources are the Host transport and the secret store.
+Services borrow what is shared and cannot close it; screens borrow the services through `services/react.tsx`, so moving between pages creates and stops nothing.
+
+Starting, the runtime first begins reading the App's preferences, then, while that read goes on, opens the transport, loads the saved Hosts, starts supervision and this computer's Host, and goes on with a pairing kept from an earlier run.
+The start is done when all of them are, the preferences read included; a preferences read that fails does not fail the start.
+The pages wait only for the preferences: the root layout shows nothing until they are read, so the App never opens in one language and turns to another.
+
+Closing goes in reverse: pairing (what it runs is abandoned: everything a later run needs was kept before it was sent), this computer's Host, supervision, the saved Hosts (operations admitted are let end), the transport (its exchanges end) and the secret store.
+A start that fails ends what began; a close while starting stops it at its next step; closing twice is one close; a part that fails to close does not keep the others open.
+When Fast Refresh replaces the runtime in development, the next one starts only once the replaced ones have closed, so a pairing is never waited for twice.
+Nothing the runtime does changes a Host: it never stops a Host or its Avatar.
+
+### The iOS transport's owners
+
+On iOS each transport instance is a native owner with an ID of its own, within its JS runtime: its exchange IDs are unique in the module, and only it cancels or closes its exchanges and URLSessions.
+The first transport a reloaded JS runtime opens reclaims everything the previous runtime left natively, and the module reclaims its runtimes when it is destroyed; a second transport of the same runtime leaves the first alone.
+
+## Platforms
+
+### Redirects and the native transport
+
+The App never follows a redirect from a Host's address, so nothing meant for that Host reaches another one.
+React Native's own `fetch` follows redirects before the App can refuse them, so on iOS and in the desktop application Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession), which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
+An iOS build made with `ALPHAAVATAR_DIAGNOSTICS=1` also notes each route attempt and native exchange in the system log (`platform/environment/diagnostics`); other builds note nothing.
+
+### The desktop application's bridges
+
+AlphaAvatar for macOS (`packaging/macos`) is this App in a desktop application of its own, with two windows and a bridge each:
+
+- The App window (`alphaavatar-app://`, `platform/desktop/app-window.ts`) has the native transport, records in the application's Application Support and secrets in the Keychain (never a browser's storage), and the link to this computer's Host (`platform/desktop/local-host.ts`).
+- The Host window (`alphaavatar-host://`, `platform/desktop/host-window.ts`) alone has Access decisions, the local pairing window and the system's authentication of whoever is at the Mac.
+
+Each window registers only its own handler and answers only its own scheme's main frame, so a Host window page decides nothing anywhere else (a browser, the App window).
+What the App is (`services.client`: a browser, the desktop application, a device) comes from what its platform does, never from what it renders with: whether remembering a secret is a choice, the name it pairs under and what is said of a connection's transport follow it.
+
+The desktop application is built by CI; it is not yet accepted on a real Mac, nor signed and notarized for installing.
+
+### The management protocol
+
+The Host's protocol models are the protocol's one source: the Host exports their contract, and `pnpm protocol` generates the App's zod validation, types and endpoint table from it ([CONTRIBUTING](../../CONTRIBUTING.md#app-development)).
+Every request under `/api/` carries this App's release version (`package.json`, from `VERSION`) and protocol revision; an iOS build's number and a build's own identity are set where it is built, for diagnosis only.
+The Host's side of the API is in [host](../cli/host.md#the-management-api).
+
+## Interface text and preferences
+
+### Interface text
+
+`src/i18n/` holds the App's interface text and the rules for choosing its language; every page and shared component uses it, so it is not under Settings or the services.
+Each language's text has the shape of the English text (`messages/en.ts`), so a key missing in Simplified Chinese (`messages/zh-Hans.ts`) does not compile.
+The root layout's `TextProvider` gives the language shown; pages ask for the text (`useText`) and never decide between languages themselves.
+A page rendered without a provider (a test of one page) is in English.
+
+Host names, addresses, IDs and what a person typed are shown as they are.
+This round's text covers Settings' frames, the Settings overview, App preferences and Language; the other pages are still in English until their text moves here.
+
+### The language chosen
+
+The choices are System, English and 简体中文; System is the default.
+Following the system, the system's first preferred language decides: Chinese, in any script or region, gives Simplified Chinese, and any other language gives English.
+The platform reads the system's preferred languages (`platform/environment/languages`) when the App starts, then again on iOS each time the App becomes active and on the Web on the browser's `languagechange`; nothing polls.
+A language chosen in the App stands whatever the system's.
+
+The interface language belongs to this App on this device only: it is not the Host's configuration, the Avatar's conversation language or a model setting, and it changes nothing on any Host or other device.
+
+### Saving it
+
+`services/preferences/app-preferences.ts` keeps the choice in the App's records (key `alphaavatar.preferences`).
+A choice is shown at once and saved apart; saves are written in order, so the last choice is the one that stands, and only its outcome is shown.
+A save that fails is read back: the earlier choice still there is "not saved" (Save again), the new one there is saved, and a read that fails too is "not known" (Keep checking reads it again, choosing nothing again).
+A record the App cannot read, or storage it cannot read at start, means following the system, its saving said to be unknown.
+
+A change of language renders the pages again in place: no runtime, service or connection is made again, no page is mounted anew, and text typed, a pairing under way and Access changes held stay as they were.
+
+## Boundary
+
+The Host, its configuration, lifecycle and management API belong to [Avatar Host](../../avatar-host/README.md); the App reaches a Host only through that API and never starts a second backend.
+A Host runs without an App.
+How the App connects, pairs and holds access is in [Hosts in the App](hosts.md); its pages and their navigation are in [App navigation](navigation.md).

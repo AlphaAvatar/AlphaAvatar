@@ -4,10 +4,10 @@
  * on: opening the App it serves, Devices & access, a request waiting. The management service is
  * not the Avatar: starting it starts no Avatar, and this page never says one runs.
  */
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../../../components/controls/inputs";
-import { Shell } from "../../../../../../components/shell/shell";
-import type { HostHomeStep, HostInfo, HostService } from "../../../../../../services/pairing/host-home";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../../../components/controls/inputs";
+import { Shell } from "../../../../../../../components/shell/shell";
+import type { HostHomeStep, HostInfo, HostService } from "../../../../../../../services/pairing/host-home";
 
 export interface HostHomeActions {
   load(): Promise<void>;

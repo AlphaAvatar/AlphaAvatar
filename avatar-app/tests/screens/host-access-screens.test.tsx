@@ -5,8 +5,8 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
-import { HostHomeScreen } from "../../src/screens/settings/hosts/host/access/home/HostHomeScreen";
-import { HostRecoveryScreen } from "../../src/screens/settings/hosts/host/access/recovery/HostRecoveryScreen";
+import { HostHomeScreen } from "../../src/screens/settings/hosts/host/access/window/home/HostHomeScreen";
+import { HostRecoveryScreen } from "../../src/screens/settings/hosts/host/access/window/recovery/HostRecoveryScreen";
 import type { HostHomeStep } from "../../src/services/pairing/host-home";
 import type { RecoveryStep } from "../../src/services/pairing/host-recovery";
 import { HOST_INFO } from "../support/host-bridge";

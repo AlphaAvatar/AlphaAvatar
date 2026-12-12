@@ -4341,3 +4341,71 @@ iOS 这次的冒烟（同一个 SHA，第一次运行就拿到了 runner）：
 - 偏好页中音频、辅助功能、平台权限和重置的实现。
 - iOS CI 和真机、签名、TestFlight 仍未验收。
 - 停在 review：不暂存、不提交、不推送、不部署。
+
+## 97. 目录、Settings 导航与 App 文档整理（2026-12-12）
+
+### 97.0 起点
+
+- review 基于 `dev/v0.7.0` 的 76bf19cc；开始时工作区干净，与远端一致。
+- 参照的设计稿：Settings / Host overview 的四种尺寸（3914:13841 Large、3914:14030 Laptop、3914:14219 Tablet、3914:14408 Mobile）。
+
+### 97.1 目录
+
+- `src/i18n` 保持原位；语言页仍在 `screens/settings/preferences/`，偏好持久化仍在 `services/preferences/`，分层限制不变。
+- Host 页面按功能整理：
+  - `host/connection/` → `host/overview/connection/`；
+  - 页面层的 `configuration` 统一为 `setup`：`host/setup/HostSetupScreen.tsx`，路由 `/settings/host/[id]/setup`（`paths.hostSetup`），导航和文案同步；协议和配置模型中的 config/configuration 不变；
+  - 连接页的路由仍是 `/settings/host/[id]/connection`，它本来就是 Host 总览 `/settings/host/[id]` 的下级。
+- `access/home`、`request`、`recovery` 核对了实际调用：只有 `src/app/host-window/` 的路由使用它们，所以移到 `access/window/`；`access/devices/AccessScreen` 由远程 Settings 和原生窗口共用，保持原位。窗口的路由、入口、权限和返回规则都不变。
+- `services/connection/` 不随页面移动。
+- 没有为 Avatar、Doctor 添加目录或入口。
+
+### 97.2 导航
+
+- Shell 为 Settings 新增一套外框（`trail` 路径、`exit` 返回 App）：
+  - Large、Laptop：侧栏第一行是"Back to app"，页头显示可点击的父级路径；
+  - Tablet：页头显示路径，右端是"Back to app"；
+  - Mobile：页头只显示上一级页面和"Back to app"；
+  - Tablet 和 Mobile 上，同一部分的页面仍排成一行；
+  - Settings 中不再显示 Interaction、Workbench 和设置按钮，也没有独立的返回或关闭按钮。
+- Back to app 沿用打开流程的记录（`navigate.close("settings", …)`）：回到打开设置之前的页面。直接打开时，回到 App 的起始位置 `/`：还没有保存 Host 时是首次使用，否则是 Interaction。不再固定跳到 Interaction。
+- HostShell 的功能列表是总览、访问、Setup：
+  - 连接不再与它们并列；在连接页上，列表中选中的是总览，路径返回上级到总览；
+  - 连接页没有访问页的权限门槛，未配对、不可达的 Host 也能进入（截图中已确认）。
+- 设置中的访问页不再显示自己的"Back"（路径已经承担返回上级）；原生窗口仍保留回到窗口首页的"Back"；访问页内部视图的"Back to devices"保留。
+- 找不到 Host 时，页面作为"主机"下的一页显示，去掉了重复的"Back to Hosts"。
+- 无侧栏时，页头和页脚的左右边距与页面内容一致（Tablet 32、Mobile 16）。
+- 配对、远程访问、结果未知和原生窗口的关闭、取消规则都没有改动。
+
+### 97.3 文档
+
+- 新增 `docs/app/architecture`、`hosts`、`navigation`，各有中英文版本。内容按当前实现核对过，例如：
+  - 偏好读取最先发起，与其他初始化并行，页面只等待偏好；
+  - 关闭时包括这台电脑的 Host；
+  - Settings 的新导航。
+- `docs/manifest.yaml`：在 architecture 下新增子分组 `app-guide`，登记 6 个条目，路由为 `/architecture/app/{architecture,hosts,navigation}`；`/architecture/app` 仍是包的概览。
+- 中英文 README 精简为：用途与当前范围、简短目录、功能概览、页面与导航、最少命令、App 与 Host 的边界、详细文档链接。按用户要求保留了让读者有大概了解的概览，中文版补上了 i18n。
+- AGENTS(-zh) 只更新导航：App 一行、App 页面路线和文档索引。
+
+### 97.4 验证
+
+- typecheck、lint 通过；jest 55 个套件、1033 项通过。新增和改写的测试覆盖：
+  - 四种尺寸的 Settings 外框；
+  - 连接归属总览、未配对 Host 能进入连接页但不显示访问；
+  - 设置中的访问页没有自己的"Back"。
+- 集成测试 76 项通过。一次在负载约 15 时有 6 项配对用例失败；该文件本轮没有改动，单独重跑 9 项通过，完整重跑 76 项通过。
+- 文档检查 107 篇、0 问题，`git diff --check` 通过。
+- 文档网站在本地克隆快照上构建通过（check-export 822 个地址），新页面中英文都已生成；这只是本地构建，网站本身没有更新。
+- Web 导出的无头截图：
+  - 中英文 × 四种尺寸 × 7 个页面，预置了一台未配对、路线不可达的 Host；
+  - 确认了导航归属、路径和"Back to app"的位置；
+  - 调整之后，Tablet 和 Mobile 上的页头与内容已对齐。
+
+### 97.5 未验证与未实现
+
+- iOS、macOS 真机和模拟器都未执行，等推送后的 CI 和 0.7.0 之后的人工验收。
+- iOS 动态字体只用单元测试中 200% 文字下的布局选择覆盖。
+- Avatar、Doctor 和 App 更新页面没有实现。
+- 设计稿 Mobile 帧上没有同一部分页面的行；App 保留了这一行，作为无侧栏时到达同级页面的方式。
+- 直接打开未配对 Host 的访问页地址时，页面会说明没有权限；此时功能列表中没有选中项。这是原有行为，没有改动。
+- 停在 review：不暂存、不提交、不推送、不发布。

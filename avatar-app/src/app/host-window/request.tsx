@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { hostWindowBridge, type HostInfo } from "../../platform/desktop";
-import { HostRequestScreen } from "../../screens/settings/hosts/host/access/request/HostRequestScreen";
+import { HostRequestScreen } from "../../screens/settings/hosts/host/access/window/request/HostRequestScreen";
 import { HostWindow } from "../../services/pairing/host-window";
 
 /**

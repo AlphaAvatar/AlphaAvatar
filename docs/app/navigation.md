@@ -1,0 +1,124 @@
+# App navigation
+
+The App's pages by function, how a person moves between them, and what leaving, going up, closing and cancelling each do.
+The code's layout is in [App architecture](architecture.md); what the Host pages show is in [Hosts in the App](hosts.md).
+
+## Sections
+
+The App has three sections: Interaction, Workbench and Settings.
+Interaction and Workbench keep their places for later batches; their header has Interaction, Workbench and the Settings button.
+Settings holds this App's pages (its preferences, the Hosts saved here) apart from the Host it manages.
+Getting started (first use, installing help, pairing) is a flow opened over a section, not a section of its own.
+The desktop application's Host window is outside all of them: it has none of the App's sections or navigation.
+
+## Page hierarchy
+
+Pages are nested by function.
+A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has the ones implemented so far, and Avatar and Doctor get a page and an entry only with the batches that implement them.
+
+| Page | Route | Goes up to | Listed under |
+| --- | --- | --- | --- |
+| Settings | `/settings` | (none) | This App: Overview |
+| App preferences | `/settings/preferences` | Settings | This App: App preferences |
+| Language | `/settings/preferences/language` | App preferences | This App: App preferences |
+| Hosts | `/settings/hosts` | Settings | This App: Hosts |
+| A Host's Overview | `/settings/host/<id>` | Hosts | This Host: Overview |
+| Its Connection | `/settings/host/<id>/connection` | the Host's Overview | This Host: Overview |
+| Its Access | `/settings/host/<id>/access` | the Host's Overview | This Host: Access |
+| Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
+
+- Connection is a page of Overview's: the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
+- Access is listed for a remote Host once this device is paired and confirmed with it; for this computer's Host, Access opens the desktop application's Host window.
+- Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
+- Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
+- Getting started's pages keep their own addresses: `/welcome`, `/install`, `/pair` and `/scan`.
+- The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/request` and `/host-window/recovery`.
+
+## Leaving, going up, closing and cancelling
+
+Four things move a person away from what they see, and each does only its own:
+
+| Action | Where | What it does |
+| --- | --- | --- |
+| Back to app | Every Settings page | Leaves Settings for the page it was opened from. |
+| A page of the path | Every Settings page below Settings | Goes up to that page, within Settings. |
+| Close | Getting started; the Host window | Closes that flow or window. |
+| Cancel, Withdraw, Revoke | The page whose action it is | Ends an action on this device or on the Host, asked first where it changes the Host. |
+
+None does another's work: leaving or closing a page never withdraws a pairing, revokes access or cancels what runs in the background.
+
+### Back to app
+
+Back to app leaves Settings from any of its pages, however many were visited.
+It uses the record of the flows open (`components/shell/navigation.tsx`): opened over a page, Settings returns to that page as it was, by the history's Back when it was the entry just before, else in Settings' place.
+Opened from nowhere (a link, the first page), it goes where the App opens: getting started while no Host is saved, else Interaction.
+Each open flow is tied to its place in the history, so going back past it, by any number of entries, leaves it, and going forward to its very entries again returns to it.
+
+Settings pages have no back or close of their own, and Settings shows none of the sections' buttons: Back to app is its one way out.
+
+### Going up the path
+
+Each Settings page shows its path, Settings first; each page above the one shown is a link to it, and the page shown is not.
+Going up takes the page's place (nothing stacks), and it leaves no flow.
+A Host's Access, Setup and Connection go up to the Host's Overview, and the Overview to the Hosts.
+
+A page action that returns is the page's own: the Language page's Done returns to App preferences, and the views inside the Access page (an invitation, a request, a device) return to its list by Back to devices.
+In the Host window, which has no path, the Access view keeps its Back to the window's home.
+
+### Closing a flow
+
+Close Onboarding returns to the page getting started was opened from (opened directly, to where it belongs).
+Settings opened from getting started closes back to it; getting started hands over to Settings only when it finishes on the Host just paired (Open Host overview), and Settings then returns where getting started was opened from.
+The pairing page remembers which invitation each history entry took: coming back to the entry does not begin it again, while another invitation, even one the system opens on the page shown, is taken.
+
+### Cancelling, and results not known
+
+- **Pairing.** Leaving or closing the pairing page withdraws nothing: coming back resumes the same request. Only Cancel request (or Withdraw request) withdraws it; if the Host approved it first, this device's access is removed instead (it revokes itself; other devices keep theirs). Choosing the paired Host as the one this App manages belongs to the pairing page: left before that choice is written, it is not written, and it finishes when the page is shown again, asking the Host nothing again.
+- **Access.** A change sent (a decision, an invitation, a revocation) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
+- **Forgetting a Host** (on its Connection page) removes it from this device only; revoking a device is the Host's, from Access. The two are asked and said apart.
+- **App preferences.** Keep checking reads back the same save; choosing again is never needed.
+
+### The Host window
+
+The Host window is the desktop application's own window for this computer's Host, with its own Close and its pages' own Back; it never shows Settings' frame.
+Closing it decides nothing: no request is approved, rejected or cancelled by closing.
+Its pages decide only inside that window; in a browser or the App window they decide nothing and say so.
+
+## Adding a Host: its entries
+
+Adding a Host (`screens/settings/hosts/add`) has several entries, and each shows only the steps its entry, the platform and the current state need.
+
+| Entry | What it opens |
+| --- | --- |
+| First use (the App on a phone) | The welcome page: the installation guide, or connecting by invitation or by address and code. |
+| First use (the desktop application) | This computer's Host's connection page: the application connects it by itself, with no welcome page. |
+| First use (the Web App in a browser) | The welcome page: a Host's address or the installation guide. |
+| Settings → Hosts → Add Host | Connecting and pairing directly, without the welcome page or the installation guide. |
+| An invitation link | Pairing with the Host it names: scanned in the App (iPhone), opened by the system, pasted, or its address and code entered. |
+| A page served by this computer's Host | "Authorize this browser" for this client; when the Host takes no local request now, the page says why. |
+
+In the desktop application, Other Hosts opens the saved Hosts over the first-use page (closing back to it), where Add Host pairs others; once connected, Manage this Host hands getting started over to this Host's page in Settings.
+Adding a Host connects and authorizes this App; configuring a Host (its capabilities, `alphaavatar setup`, the Host's Setup page) is separate.
+
+## A Host's facts
+
+A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is unknown, what was read before the connection was lost is "last seen" with its time, and only a state about the Host a page names reaches it.
+A page offers only what this App can do: checking again, pairing where the device is not paired or its refused credential was removed (never for a 403), routes entered here, and forgetting a Host on this device.
+There is no install, update or diagnosis button, and no button starting or stopping the Avatar.
+Starting and stopping the management service is only in the desktop application, for this computer's management service, never the Avatar.
+Outcomes not known are said to be unknown, never failed.
+
+## Layouts and accessibility
+
+The layouts follow the design's four frames, chosen by the width the text has (the window's width divided by the text scale), so text at 200% reflows a laptop's page into fewer columns:
+
+| Layout | Width the text has | Settings' frame |
+| --- | --- | --- |
+| Large | 1680 and more | A column of 272: Back to app, then the section's pages; the path in the header. |
+| Laptop | 1180 and more | The same, in a column of 232. |
+| Tablet | 720 and more | No column: the path, and Back to app at the header's end; the section's pages as a row. |
+| Mobile | below 720 | The page just above, and Back to app; the section's pages as a row. |
+
+Every layout keeps the same order of focus as it reads: navigation, header, page, footer.
+Each page of the path is a link with its hint, the page shown is a header, and the page chosen in a list is said to be the page shown.
+Controls are at least 44 points, the one with keyboard focus has a 2-point blue ring, dialogs keep focus while open, close on Escape and return focus, and a state's color always stands beside its name.

@@ -217,7 +217,7 @@ describe("the desktop application, opened for the first time", () => {
     expect(link.starts).toBe(0); // Its service runs: not started again
   });
 
-  it("beside a remote Host the user chose: listed on this computer, the choice kept; its Devices & access opens the application's window", async () => {
+  it("beside a remote Host the user chose: listed on this computer, the choice kept; its Access opens the application's window", async () => {
     const away = new FakeHost(new FakeIdentity());
     network.hosts.set("http://127.0.0.1:8092", away);
     await runtime.start();
@@ -235,7 +235,7 @@ describe("the desktop application, opened for the first time", () => {
     await settled();
     expect(screen).toHavePathname(`/settings/host/${mine.id}`);
     expect(screen.queryByLabelText("Pair this Host")).toBeNull();
-    await press("Devices & access");
+    await press("Access");
     expect(link.opened).toBe(1);
     // Both still connected, each its own.
     expect(runtime.services.connections.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });

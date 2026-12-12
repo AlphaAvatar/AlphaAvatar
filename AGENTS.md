@@ -67,7 +67,7 @@ Each distribution owns its runtime dependency metadata and resources.
 | `avatar-plugins/foundation/` | Context, Loop, Provider and Voice implementations. | [Plugin boundaries](avatar-plugins/README.md). |
 | `avatar-plugins/perception/` | Router, Memory, Persona, Character and Status. | [Plugin catalog](README.md#alphaavatar-plugins). |
 | `avatar-plugins/tools/` | DeepResearch, MCP and RAG. | [Plugin boundaries](avatar-plugins/README.md). |
-| `avatar-app/` | Web and iOS client (TypeScript, React Native/Expo): its framework, Host management client, saved Hosts with secure storage, connection supervision, pairing by invitation (opened, pasted or scanned with the iPhone's camera), a Host's devices and access (invitations, approvals, revocation) and its native transport module (`modules/`: `apple/` shared with macOS, `ios/` iOS only) so far; no installable App yet. | [App README](avatar-app/README.md). |
+| `avatar-app/` | Web and iOS client (TypeScript, React Native/Expo): its framework, Host management client, saved Hosts with secure storage, connection supervision, pairing by invitation (opened, pasted or scanned with the iPhone's camera), a Host's devices and access (invitations, approvals, revocation) and its native transport module (`modules/`: `apple/` shared with macOS, `ios/` iOS only) so far; no installable App yet. | [App README](avatar-app/README.md), then [docs/app/](docs/app/architecture.md). |
 | `examples/` | Complete configuration examples and supporting examples. | [Examples README](examples/README.md). |
 | `tests/fixtures/` | Shared small samples and opt-in large-sample manifest. | `conftest.py` and the sample manifest. |
 | `packaging/linux/` | Linux package construction, installation and capability wheels. | [Setup guide](docs/cli/setup.md), [upgrade guide](docs/cli/upgrade.md), [cleanup guide](docs/cli/cleanup.md). |
@@ -599,7 +599,7 @@ Use this table to avoid starting in a convenient but non-owning module.
 | Documentation or Roadmap | Owning document and its other-language file → `docs/manifest.yaml` entry → `scripts/docs/check_docs.py`. |
 | Version, build identity or release | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` manifest → CONTRIBUTING Versions and Release Process → Quality and Release workflows. |
 | Management API, pairing or Avatar lifecycle | Host `service/management/` (`api/` protocol models and `contract.py` → routes → `components/` rules; access policy and the Host's identity in `security/`) → `scripts/protocol/export.py` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`. |
-| App screens or its Host connection | `avatar-app/src` (`protocol`, its `generated.ts` from the Host's contract by `pnpm protocol` → `services` → `screens`/`components` (their text from `i18n`), composed by `app`; layers in `eslint.config.js`; native transport in `avatar-app/modules`) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
+| App screens or its Host connection | `avatar-app/src` (`protocol`, its `generated.ts` from the Host's contract by `pnpm protocol` → `services` → `screens`/`components` (their text from `i18n`), composed by `app`; layers in `eslint.config.js`; native transport in `avatar-app/modules`) → `docs/app/` (architecture, Hosts, navigation) → the Host API in `docs/cli/host.md` → `avatar-app/tests` (contract answers recorded from a real Host). |
 | Deployment, install, upgrade or cleanup | Host `tools/setup`, `tools/upgrade`, `tools/cleanup` or packaging → `docs/DEPLOY.md` / setup, upgrade or cleanup guide → installation validation. |
 
 Search with `rg` for a contract's constructors, serializers and consumers before renaming it.
@@ -625,6 +625,9 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [layouts/application-home.md](docs/layouts/application-home.md) | The three roots (application home, application cache, Avatar workspace): how each is chosen, what the home holds, what is created on demand or reserved. |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | An Avatar workspace's layout, personal data, logs and backup boundaries. |
 | [layouts/models-cache.md](docs/layouts/models-cache.md) | Model cache ownership, resolution, downloads, offline behavior and cleanup. |
+| [app/architecture.md](docs/app/architecture.md) | The App's layout, layer rules, runtime, platform bridges, interface text and preferences. |
+| [app/hosts.md](docs/app/hosts.md) | How the App saves, connects to, trusts, pairs with and holds Access to Hosts, and recovers results not known. |
+| [app/navigation.md](docs/app/navigation.md) | The App's pages by function, Back to app, the path, closing and cancelling, entries and the four layouts. |
 | [bugs-zh.md](docs/bugs-zh.md) | Known defects, fixes and deferred observations; verify status against the current revision. |
 | [cli/README.md](docs/cli/README.md) | CLI navigation, available/planned commands, configuration and exit behavior. |
 | [cli/config.md](docs/cli/config.md) | Bundle/profile creation and effective configuration inspection/validation. |

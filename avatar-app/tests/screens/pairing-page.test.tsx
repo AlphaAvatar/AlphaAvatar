@@ -200,7 +200,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await press("Try saving again");
     await settled();
     await press("Close Onboarding");
-    await press("Close Settings"); // Further away
+    await press("Back to app"); // Further away
     const writes = records.writes;
     release();
     await settled();

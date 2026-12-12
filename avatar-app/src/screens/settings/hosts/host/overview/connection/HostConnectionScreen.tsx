@@ -1,7 +1,8 @@
 /**
- * A Host's connection and its verification (Figma C33, C40): the transport, the identity, the
- * access this device holds, the Host behind it, and its routes, each checked apart. Routes are
- * this device's: one entered here can be added or removed (the Host lists its own). Forgetting
+ * A Host's connection and its verification (Figma C33, C40), a page of its overview's: reached
+ * whatever this device's access, so a Host not paired, unreachable or of another identity is seen
+ * and repaired here. The transport, the identity, the access this device holds, the Host behind
+ * it, and its routes, each checked apart. Routes are this device's: one entered here can be added or removed (the Host lists its own). Forgetting
  * the Host is this device's too, asked first: it does not stop the Avatar, and does not revoke
  * this device on the Host. Where to go once it is forgotten is the route's to decide (`onForget`):
  * only while it still shows this Host.
@@ -14,13 +15,13 @@
  */
 import { useState } from "react";
 
-import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../../components/content/blocks";
-import { Button, Field } from "../../../../../components/controls/inputs";
-import { Dialog } from "../../../../../components/controls/dialog";
-import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../../components/host/facts";
-import type { HostEntry } from "../../../../../services/hosts/host-registry";
-import { HostShell } from "../../../shells";
-import { refreshAction, type HostPageProps } from "../page";
+import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../../../components/content/blocks";
+import { Button, Field } from "../../../../../../components/controls/inputs";
+import { Dialog } from "../../../../../../components/controls/dialog";
+import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../../../components/host/facts";
+import type { HostEntry } from "../../../../../../services/hosts/host-registry";
+import { HostShell } from "../../../../shells";
+import { refreshAction, type HostPageProps } from "../../page";
 
 const TRUST = { system: "a certificate this device trusts", pinned: "a TLS key the Host's identity lists", loopback: "plain HTTP on this device" } as const;
 

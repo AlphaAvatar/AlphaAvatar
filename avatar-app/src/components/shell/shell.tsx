@@ -5,6 +5,12 @@
  * a footer of actions that stays outside the scroll. On a tablet or a phone the column's pages
  * become a row under the header. Safe areas are kept clear, and the order of focus is the order
  * read: navigation, header, page, footer.
+ *
+ * Settings has a frame of its own (Figma Settings / Host overview, 3914:13841 and its sizes):
+ * Back to app leaves Settings for the page it was opened from (the column's first row; at the
+ * header's end without the column), and the header is the page's path, each page above it a link
+ * to it (on a phone, only the one just above). Leaving Settings, going up to a page above, closing
+ * a flow and cancelling are four things: no page has a back or close of its own besides.
  */
 import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -12,7 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
 import { colors, radius, size, space, type } from "../../theme";
-import { Button, IconButton, PressableCard, type ButtonProps } from "../controls/inputs";
+import { Button, IconButton, PressableCard, TextLink, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
@@ -28,6 +34,12 @@ export interface NavItem {
   readonly current: boolean;
 }
 
+/** A page above the one shown, in Settings' path: going up returns to it. */
+export interface Crumb {
+  readonly label: string;
+  readonly onPress: () => void;
+}
+
 export interface ShellProps {
   readonly section: Section;
   /** The page, and what it is about (the Host it manages, or this device). */
@@ -37,6 +49,10 @@ export interface ShellProps {
   readonly leave?: { readonly label: string; readonly context?: string; readonly icon: "back" | "close"; readonly onPress: () => void };
   readonly nav?: { readonly caption: string; readonly items: readonly NavItem[]; readonly note?: string };
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
+  /** Settings only: the pages above this one, outermost first (none for Settings itself). */
+  readonly trail?: readonly Crumb[];
+  /** Settings only: Back to app, leaving Settings for where it was opened from. */
+  readonly exit?: { readonly label: string; readonly onPress: () => void };
   /** The Host window's own Close, at the header's end (`host_window` only). */
   readonly close?: { readonly label: string; readonly onPress: () => void };
   /** A notice above the page. */
@@ -48,12 +64,16 @@ function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
 
-function Sidebar({ width, leave, nav }: { readonly width: number } & Pick<ShellProps, "leave" | "nav">) {
+function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<ShellProps, "leave" | "exit" | "nav">) {
   const insets = useSafeAreaInsets();
   const t = useText();
   return (
     <View style={[styles.sidebar, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
-      {leave !== undefined ? (
+      {exit !== undefined ? (
+        <View style={styles.contextRow}>
+          <TextLink label={exit.label} icon="back" strong onPress={exit.onPress} />
+        </View>
+      ) : leave !== undefined ? (
         <View style={styles.contextRow}>
           <IconButton icon={leave.icon} label={leave.label} onPress={leave.onPress} />
           <Text style={styles.contextLabel} numberOfLines={1}>
@@ -112,11 +132,60 @@ function SectionRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
             <Text style={[styles.chipText, !item.current && styles.navDim]}>{`${number(index)} ${item.label}`}</Text>
           </View>
         ) : (
-          <PressableCard key={item.key} label={item.label} onPress={item.onPress} style={[styles.chip, item.current && styles.navCurrent]}>
+          <PressableCard key={item.key} label={item.label} hint={item.current ? t.shell.shownPage : undefined} onPress={item.onPress} style={[styles.chip, item.current && styles.navCurrent]}>
             <Text style={styles.chipText}>{`${number(index)} ${item.label}`}</Text>
           </PressableCard>
         ),
       )}
+    </View>
+  );
+}
+
+/** Settings' header: the page's path, its pages above as links; on a phone, the one just above.
+ * Without the navigation column, Back to app at its end. */
+function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "location" | "exit"> & { readonly trail: readonly Crumb[]; readonly showExit: boolean }) {
+  const { compact, gutter, sidebar } = useLayout();
+  const insets = useSafeAreaInsets();
+  const t = useText();
+  const parent = trail.at(-1);
+  // Without the column, the path starts where the page does (Figma 3914:14219).
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: sidebar === null ? gutter : space.md }]}>
+      {compact ? (
+        <View style={styles.location}>
+          {parent !== undefined ? (
+            <View style={styles.crumbs}>
+              <TextLink label={parent.label} icon="back" strong hint={t.shell.up} onPress={parent.onPress} />
+            </View>
+          ) : (
+            <Text accessibilityRole="header" style={styles.locationTitle} numberOfLines={2}>
+              {location.title}
+            </Text>
+          )}
+        </View>
+      ) : (
+        <View style={styles.location}>
+          <View style={styles.crumbs}>
+            {trail.map((crumb) => (
+              <View key={crumb.label} style={styles.crumb}>
+                <TextLink label={crumb.label} hint={t.shell.up} onPress={crumb.onPress} />
+                <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
+                  ›
+                </Text>
+              </View>
+            ))}
+            <Text accessibilityRole="header" style={styles.locationTitle}>
+              {location.title}
+            </Text>
+          </View>
+          {location.subtitle !== undefined ? (
+            <Text style={styles.locationSubtitle} numberOfLines={2}>
+              {location.subtitle}
+            </Text>
+          ) : null}
+        </View>
+      )}
+      {showExit && exit !== undefined ? <TextLink label={exit.label} strong onPress={exit.onPress} /> : null}
     </View>
   );
 }
@@ -161,10 +230,11 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
 }
 
 function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
-  const { compact } = useLayout();
+  const { compact, gutter, sidebar } = useLayout();
   const insets = useSafeAreaInsets();
+  // Without the column, its actions keep the page's edges.
   return (
-    <View style={[styles.footer, { paddingBottom: insets.bottom + space.sm }, compact && styles.footerCompact]}>
+    <View style={[styles.footer, { paddingBottom: insets.bottom + space.sm, paddingHorizontal: sidebar === null ? gutter : space.lg }, compact && styles.footerCompact]}>
       {footer.status !== undefined ? (
         <Text style={[styles.footerStatus, compact && styles.footerStatusCompact]} accessibilityLiveRegion="polite">
           {footer.status}
@@ -181,16 +251,20 @@ function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]>
   );
 }
 
-export function Shell({ section, location, leave, nav, footer, close, banner, children }: ShellProps) {
+export function Shell({ section, location, leave, trail, exit, nav, footer, close, banner, children }: ShellProps) {
   const layout = useLayout();
   const insets = useSafeAreaInsets();
   // The Host window has no navigation column at any size.
   const sidebar = section === "host_window" ? null : layout.sidebar;
   return (
     <View style={styles.canvas}>
-      {sidebar !== null ? <Sidebar width={sidebar} leave={leave} nav={nav} /> : null}
+      {sidebar !== null ? <Sidebar width={sidebar} leave={leave} exit={exit} nav={nav} /> : null}
       <View style={[styles.mainColumn, { paddingLeft: sidebar === null ? insets.left : 0, paddingRight: insets.right }]}>
-        <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
+        {trail !== undefined ? (
+          <SettingsHeader location={location} trail={trail} exit={exit} showExit={sidebar === null} />
+        ) : (
+          <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
+        )}
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             {/* A phone shows a section's pages as a row; steps only shown (pairing's) it leaves out. */}
@@ -244,6 +318,9 @@ const styles = StyleSheet.create({
   headerCompact: { paddingHorizontal: space.sm },
   location: { flex: 1, minWidth: 0, gap: 2 },
   locationTitle: { ...type.labelMedium, color: colors.text },
+  crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xxs, marginLeft: -space.xxs },
+  crumb: { flexDirection: "row", alignItems: "center", gap: space.xxs },
+  separator: { ...type.labelMedium, color: colors.textSecondary },
   locationSubtitle: { ...type.caption, color: colors.textSecondary },
   headerActions: { flexDirection: "row", alignItems: "center", gap: space.xs },
   scroll: { flex: 1 },
@@ -269,7 +346,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.navigationEdge,
     backgroundColor: colors.navigation,
   },
-  footerCompact: { flexDirection: "column", alignItems: "stretch", paddingHorizontal: space.md },
+  footerCompact: { flexDirection: "column", alignItems: "stretch" },
   footerStatus: { ...type.caption, color: colors.textSecondary, flex: 1 },
   footerStatusCompact: { flex: 0 },
   spacer: { flex: 1 },

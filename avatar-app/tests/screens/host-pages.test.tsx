@@ -7,12 +7,12 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
-import HostConfiguration from "../../src/app/settings/host/[id]/configuration";
+import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HostConfigurationScreen } from "../../src/screens/settings/hosts/host/configuration/HostConfigurationScreen";
-import { HostConnectionScreen } from "../../src/screens/settings/hosts/host/connection/HostConnectionScreen";
+import { HostSetupScreen } from "../../src/screens/settings/hosts/host/setup/HostSetupScreen";
+import { HostConnectionScreen } from "../../src/screens/settings/hosts/host/overview/connection/HostConnectionScreen";
 import { HostOverviewScreen } from "../../src/screens/settings/hosts/host/overview/HostOverviewScreen";
 import type { HostPageProps } from "../../src/screens/settings/hosts/host/page";
 import { HostsScreen } from "../../src/screens/settings/hosts/HostsScreen";
@@ -132,20 +132,39 @@ describe("a Host's overview", () => {
 });
 
 describe("a Host's pages", () => {
-  it("name the page in their path (Figma Sidebar header); \"Back to Hosts\" goes to the Hosts, whatever came before", async () => {
-    const entry = savedHost();
-    const shown = await render(<HostConfigurationScreen {...pageProps(entry, connected(entry))} />);
-    expect(screen.getByText("Settings / Hosts / My Mac / Configuration")).toBeTruthy();
-    await shown.rerender(<HostOverviewScreen {...pageProps(entry, connected(entry))} onContinuePairing={jest.fn()} />);
-    expect(screen.getByText("Settings / Hosts / My Mac")).toBeTruthy();
+  const handlers = () => ({ onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
 
-    await fireEvent.press(screen.getByLabelText("Back to Hosts"));
+  // Shown here as on a phone (the test window's 750 points at 200% text): the page just above.
+  it("go up to the page above (Figma 3914:14408); Connection is Overview's: Overview stays chosen and Connection goes up to it", async () => {
+    const entry = savedHost();
+    const shown = await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...handlers()} />);
+    expect(screen.getByLabelText("Overview").props.accessibilityHint).toBe("The page shown");
+    expect(screen.getByLabelText("Setup").props.accessibilityHint).toBeUndefined();
+    expect(screen.getByLabelText("Back to app")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("My Mac"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a");
+
+    await shown.rerender(<HostSetupScreen {...pageProps(entry, connected(entry))} />);
+    expect(screen.getByLabelText("Setup").props.accessibilityHint).toBe("The page shown");
+    expect(screen.getByLabelText("My Mac").props.accessibilityRole).toBe("link");
+
+    await shown.rerender(<HostOverviewScreen {...pageProps(entry, connected(entry))} onContinuePairing={jest.fn()} />);
+    expect(screen.queryByLabelText("My Mac")).toBeNull(); // The page shown is no link to itself
+    await fireEvent.press(screen.getByLabelText("Hosts"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
     expect(mockRouter.back).not.toHaveBeenCalled();
     // A Host's own pages take one another's place: none stacks over another.
     await fireEvent.press(screen.getByLabelText("Connection details"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/connection");
     expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("reach Connection, never Access, for a Host this device holds no access to", async () => {
+    const entry = savedHost({ credential: { state: "none" } as HostEntry["credential"] });
+    await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...handlers()} />);
+    expect(screen.getByText("Connection & verification")).toBeTruthy();
+    expect(screen.queryByLabelText("Access")).toBeNull();
+    expect(screen.getByLabelText("Forget on this device")).toBeTruthy();
   });
 });
 
@@ -156,7 +175,7 @@ describe("a Host's configuration page", () => {
       avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "lab", default: false, file: null }, target: "lab" }) }), NOW),
       configs: current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "2" }], default_bundle: "home", profiles: [{ name: "fast", revision: "1" }] }), NOW),
     });
-    await render(<HostConfigurationScreen {...pageProps(entry, state)} />);
+    await render(<HostSetupScreen {...pageProps(entry, state)} />);
     expect(screen.getByText("home — default bundle")).toBeTruthy();
     expect(screen.getByText("lab")).toBeTruthy();
     expect(screen.queryByText("lab — default bundle")).toBeNull();
@@ -372,7 +391,7 @@ describe("the Host page's management target", () => {
 
   it.each([
     ["overview", HostOverview],
-    ["configuration", HostConfiguration],
+    ["setup", HostSetup],
     ["connection", HostConnection],
   ] as const)("says on its %s page when the Host could not be chosen, and chooses it again on request", async (_page, Page) => {
     const a = savedHost();

@@ -1,49 +1,65 @@
 /**
- * Settings' frames (Figma Settings sidebar scopes): Settings for this App, and for the Host it
- * manages. Each names its target: "This device" for the App, the Host's name for the Host. Only
- * pages that exist are listed: App updates, a Host's diagnostics and updates come with the batches
- * that implement them.
+ * Settings' frames (Figma Settings / Host overview 3914:13841 and its sizes): this App's Settings,
+ * and the Host Settings manages. Back to app leaves Settings for where it was opened from; the
+ * header's path goes up to each page above. A Host's functions are listed as far as they exist:
+ * Overview (its Connection a page of its own), Access, Setup. Avatar and Doctor, and App updates,
+ * come with the batches that implement them.
  */
 import type { ReactNode } from "react";
 
 import { ButtonRow, FactCard, Panel } from "../../components/content/blocks";
 import { Button } from "../../components/controls/inputs";
-import { paths, useNavigate } from "../../components/shell/navigation";
-import { Shell, type ShellProps } from "../../components/shell/shell";
-import { useText } from "../../i18n";
+import { paths, useNavigate, type Navigate } from "../../components/shell/navigation";
+import { Shell, type Crumb, type ShellProps } from "../../components/shell/shell";
+import { useText, type Messages } from "../../i18n";
 import type { HostEntry } from "../../services/hosts/host-registry";
 
 type Footer = ShellProps["footer"];
 
-/** This App's Settings: its pages; leaving closes Settings, or, from a page inside one of them
- * (`back`), returns to it. */
+/** Leaving Settings: back to the page it was opened from, as that page was; opened from nowhere
+ * (a link), where the App opens. */
+function exitOf(navigate: Navigate, t: Messages): NonNullable<ShellProps["exit"]> {
+  return { label: t.settings.backToApp, onPress: () => navigate.close("settings", paths.start) };
+}
+
+/** Settings itself, its first crumb. */
+function root(navigate: Navigate, t: Messages): Crumb {
+  return { label: t.settings.title, onPress: () => navigate.replace(paths.settings) };
+}
+
+/** This App's Settings: its pages, and a page inside one of them (`inner`, its title: the page
+ * it is in is then a crumb). */
 export function AppSettingsShell({
   page,
-  back,
+  inner,
   footer,
   children,
 }: {
   readonly page: "overview" | "preferences" | "hosts";
-  readonly back?: { readonly label: string; readonly context: string; readonly onPress: () => void };
+  readonly inner?: string;
   readonly footer?: Footer;
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
-  const t = useText().settings;
+  const t = useText();
   const items = [
     { key: "overview", path: paths.settings },
     { key: "preferences", path: paths.preferences },
     { key: "hosts", path: paths.hosts },
   ] as const;
+  const own = items.find((item) => item.key === page)!;
+  const trail = page === "overview" ? [] : [root(navigate, t), ...(inner === undefined ? [] : [{ label: t.settings.pages[page], onPress: () => navigate.replace(own.path) }])];
+  const title = inner ?? (page === "overview" ? t.settings.title : t.settings.pages[page]);
   return (
     <Shell
       section="settings"
-      location={{ title: t.paths[page], subtitle: page === "hosts" ? t.savedConnections : t.thisDevice }}
-      leave={back !== undefined ? { ...back, icon: "back" } : { label: t.close, context: t.title, icon: "back", onPress: () => navigate.close("settings", paths.interaction) }}
+      location={{ title, subtitle: page === "hosts" ? t.settings.savedConnections : t.settings.thisDevice }}
+      trail={trail}
+      exit={exitOf(navigate, t)}
       nav={{
-        caption: t.thisApp,
-        items: items.map((item) => ({ key: item.key, label: t.pages[item.key], current: item.key === page, onPress: () => navigate.replace(item.path) })),
-        note: t.navNote,
+        caption: t.settings.thisApp,
+        items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], current: item.key === page, onPress: () => navigate.replace(item.path) })),
+        note: t.settings.navNote,
       }}
       footer={footer}
     >
@@ -55,7 +71,8 @@ export function AppSettingsShell({
 /**
  * A managed Host's frame. Every one of its pages shows, first, that the Host could not be made the
  * one Settings manages (`problem`), with a way to choose it again: its facts are none of its own
- * until it is.
+ * until it is. Connection is Overview's: Overview stays the one chosen there, and the path goes up
+ * to it.
  */
 export function HostShell({
   entry,
@@ -67,48 +84,52 @@ export function HostShell({
   children,
 }: {
   readonly entry: HostEntry;
-  readonly page: "overview" | "configuration" | "connection" | "access";
+  readonly page: "overview" | "connection" | "access" | "setup";
   readonly problem: string | null;
   readonly onRetry: () => void;
-  /** This computer's Host's Devices & access, in the application's own window. */
+  /** This computer's Host's Access, in the application's own window. */
   readonly onDevicesAndAccess?: () => void;
   readonly footer?: Footer;
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
-  const t = useText().settings.host;
+  const t = useText();
+  const h = t.settings.host;
   const { id, name } = entry;
-  // Devices & access: this computer's Host in the application's own window (the system verifies
-  // whoever is at it there); a remote one this device holds access to on its own page (which says
-  // so when this device may not manage access); none before it is paired.
+  // Access: this computer's Host in the application's own window (the system verifies whoever is
+  // at it there); a remote one this device holds access to on its own page (which says so when
+  // this device may not manage access); none before it is paired. Connection has no such gate:
+  // it is how a Host not paired, unreachable or of another identity is seen and repaired.
   const access = entry.local
     ? (onDevicesAndAccess ?? null)
     : entry.credential.state === "held" && entry.credential.stage === "confirmed"
       ? () => navigate.replace(paths.hostAccess(id))
       : null;
   const items = [
-    { key: "overview", label: t.pages.overview, onPress: () => navigate.replace(paths.host(id)) },
-    { key: "configuration", label: t.pages.configuration, onPress: () => navigate.replace(paths.hostConfiguration(id)) },
-    { key: "connection", label: t.pages.connection, onPress: () => navigate.replace(paths.hostConnection(id)) },
-    ...(access === null ? [] : [{ key: "access", label: t.pages.access, onPress: access }]),
+    { key: "overview", label: h.pages.overview, onPress: () => navigate.replace(paths.host(id)) },
+    ...(access === null ? [] : [{ key: "access", label: h.pages.access, onPress: access }]),
+    { key: "setup", label: h.pages.setup, onPress: () => navigate.replace(paths.hostSetup(id)) },
   ];
+  const chosen = page === "connection" ? "overview" : page;
+  const trail = [root(navigate, t), { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) }, ...(page === "overview" ? [] : [{ label: name, onPress: () => navigate.replace(paths.host(id)) }])];
   return (
     <Shell
       section="settings"
-      location={{ title: t.path(name, page === "overview" ? null : t.pages[page]), subtitle: t.subtitle(name) }}
-      leave={{ label: t.back, context: t.context, icon: "back", onPress: () => navigate.replace(paths.hosts) }}
+      location={{ title: page === "overview" ? name : h.pages[page], subtitle: h.subtitle }}
+      trail={trail}
+      exit={exitOf(navigate, t)}
       nav={{
-        caption: t.caption,
-        items: items.map((item) => ({ ...item, current: item.key === page })),
-        note: t.note,
+        caption: h.caption,
+        items: items.map((item) => ({ ...item, current: item.key === chosen })),
+        note: h.note,
       }}
       footer={footer}
       banner={
         problem === null ? undefined : (
           <Panel>
-            <FactCard fact={{ caption: t.problemCaption, title: t.problemTitle(name), lines: [problem, t.problemNothing], tone: "failed" }} />
+            <FactCard fact={{ caption: h.problemCaption, title: h.problemTitle(name), lines: [problem, h.problemNothing], tone: "failed" }} />
             <ButtonRow>
-              <Button label={t.tryAgain} onPress={onRetry} primary />
+              <Button label={h.tryAgain} onPress={onRetry} primary />
             </ButtonRow>
           </Panel>
         )

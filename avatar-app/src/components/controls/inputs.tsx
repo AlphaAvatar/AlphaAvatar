@@ -113,6 +113,25 @@ export function IconButton({
   );
 }
 
+/** A link drawn as text (a crumb of the path, Back to app): 44 points tall to touch, its icon
+ * (back) before the text, if any. */
+export function TextLink({ label, onPress, icon, hint, strong = false }: { readonly label: string; readonly onPress: () => void; readonly icon?: IconName; readonly hint?: string; readonly strong?: boolean }) {
+  const { focused, hovered, handlers } = useInteraction();
+  return (
+    <Pressable
+      {...handlers}
+      onPress={onPress}
+      accessibilityRole="link"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      style={({ pressed }) => [styles.link, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
+    >
+      {icon !== undefined ? <Icon name={icon} /> : null}
+      <Text style={[styles.linkText, strong && styles.linkStrong]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 /** A pressable row or card (a saved Host, a Settings section): its whole area is the target. */
 export function PressableCard({
   label,
@@ -260,6 +279,9 @@ const styles = StyleSheet.create({
   wide: { flexGrow: 1, flexBasis: 0 },
   buttonText: { ...type.labelMedium, textAlign: "center" },
   pressed: { opacity: 0.8 },
+  link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm },
+  linkText: { ...type.labelMedium, color: colors.textSecondary },
+  linkStrong: { color: colors.text },
   disabled: { opacity: 0.45 },
   hover: { backgroundColor: colors.actionHover },
   iconButton: {

@@ -67,7 +67,7 @@ Python 工作区包含四个基础包和十二个插件包。
 | `avatar-plugins/foundation/` | Context、Loop、Provider 和 Voice 的实现。 | [插件边界](avatar-plugins/README.md)。 |
 | `avatar-plugins/perception/` | Router、Memory、Persona、Character 和 Status。 | [插件目录](README.md#alphaavatar-plugins)。 |
 | `avatar-plugins/tools/` | DeepResearch、MCP 和 RAG。 | [插件边界](avatar-plugins/README.md)。 |
-| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储、连接监督、通过邀请配对（打开、粘贴或用 iPhone 相机扫码）、Host 的设备与访问（邀请、审批、吊销），以及原生传输层模块（`modules/`：`apple/` 与 macOS 共用，`ios/` 仅限 iOS）；尚未提供可安装的 App。 | [App README](avatar-app/README.md)。 |
+| `avatar-app/` | Web 和 iOS 客户端（TypeScript、React Native／Expo）：目前有基础框架、Host 管理客户端、已保存的 Host 与安全存储、连接监督、通过邀请配对（打开、粘贴或用 iPhone 相机扫码）、Host 的设备与访问（邀请、审批、吊销），以及原生传输层模块（`modules/`：`apple/` 与 macOS 共用，`ios/` 仅限 iOS）；尚未提供可安装的 App。 | [App README](avatar-app/README.md)，然后是 [docs/app/](docs/app/architecture.md)。 |
 | `examples/` | 完整配置示例及配套示例。 | [示例 README](examples/README.md)。 |
 | `tests/fixtures/` | 共享小样本及按需启用的大样本清单。 | `conftest.py` 和样本清单。 |
 | `packaging/linux/` | Linux 包构建、安装及能力 wheel。 | [Setup 指南](docs/cli/setup.md)、[升级指南](docs/cli/upgrade.md)、[清理指南](docs/cli/cleanup.md)。 |
@@ -599,7 +599,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | 文档或路线图 | 所属文档及其另一语言版本 → `docs/manifest.yaml` 条目 → `scripts/docs/check_docs.py`。 |
 | 版本、构建标识或发布 | `VERSION` → `scripts/maintenance/version.py` → `packaging/linux/build.sh` 的 manifest → CONTRIBUTING 的版本与发布流程 → Quality 与 Release 工作流。 |
 | 管理 API、配对或 Avatar 生命周期 | Host `service/management/`（`api/` 协议模型与 `contract.py` → 路由 → `components/` 业务规则；权限策略和 Host 的身份在 `security/`）→ `scripts/protocol/export.py` → `cli/commands/host.py` → `docs/cli/host.md` → `tests/management`。 |
-| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol`，其中 `generated.ts` 由 `pnpm protocol` 从 Host 的契约生成 → `services` → `screens`／`components`（界面文字来自 `i18n`），由 `app` 组合；分层规则在 `eslint.config.js`；原生传输层在 `avatar-app/modules`）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
+| App 页面或它与 Host 的连接 | `avatar-app/src`（`protocol`，其中 `generated.ts` 由 `pnpm protocol` 从 Host 的契约生成 → `services` → `screens`／`components`（界面文字来自 `i18n`），由 `app` 组合；分层规则在 `eslint.config.js`；原生传输层在 `avatar-app/modules`）→ `docs/app/`（架构、Host、导航）→ `docs/cli/host.md` 中的 Host API → `avatar-app/tests`（契约测试使用从真实 Host 记录的应答）。 |
 | 部署、安装、升级或清理 | Host `tools/setup`、`tools/upgrade`、`tools/cleanup` 或 packaging → `docs/DEPLOY.md` 与 setup、升级或清理指南 → 安装验证。 |
 
 重命名契约前，用 `rg` 搜索其构造函数、序列化器与消费者。
@@ -625,6 +625,9 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | [layouts/application-home.md](docs/layouts/application-home.md) | 三个根目录（应用主目录、应用缓存、Avatar 工作区）：各自如何选定、应用主目录存放什么、哪些按需创建或预留。 |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | Avatar 工作区的布局、个人数据、日志和备份边界。 |
 | [layouts/models-cache.md](docs/layouts/models-cache.md) | 模型缓存的所有权、解析、下载、离线行为和清理。 |
+| [app/architecture.md](docs/app/architecture.md) | App 的目录、分层规则、运行时、平台桥接、界面文案与偏好。 |
+| [app/hosts.md](docs/app/hosts.md) | App 如何保存、连接、信任 Host，与它们配对、持有访问权限，以及恢复结果未知的操作。 |
+| [app/navigation.md](docs/app/navigation.md) | 按功能排列的 App 页面、返回 App、路径、关闭与取消、入口和四种布局。 |
 | [bugs-zh.md](docs/bugs-zh.md) | 已知缺陷、修复和暂缓处理的观察；根据当前修订核实状态。 |
 | [cli/README.md](docs/cli/README.md) | CLI 导航、可用与计划中的命令、配置和退出行为。 |
 | [cli/config.md](docs/cli/config.md) | Bundle/profile 创建，以及生效配置的检查与校验。 |

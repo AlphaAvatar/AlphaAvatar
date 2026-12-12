@@ -77,10 +77,10 @@ const frame = ({ footer, children }: AccessFrame): ReactNode => (
   </Shell>
 );
 
-function Page({ given, out, onReview, made, now = NOW }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number }) {
+function Page({ given, out, onReview, made, now = NOW, back = onBack }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number; readonly back?: (() => void) | null }) {
   const access = useMemo(() => made ?? new HostAccess(given, { clock: still, newOperation }), [given, made]);
   const state = useAccess(access);
-  return <AccessScreen state={state} access={access} host="Studio Mac" now={now} out={out} frame={frame} onReview={onReview} onBack={onBack} />;
+  return <AccessScreen state={state} access={access} host="Studio Mac" now={now} out={out} frame={frame} onReview={onReview} onBack={back ?? undefined} />;
 }
 
 const NONE: TextOut = { copy: null, share: null };
@@ -105,6 +105,21 @@ describe("Devices & access of a Host", () => {
     expect(screen.getByLabelText("Manage Old laptop")).toBeTruthy();
     expect(screen.queryByLabelText("Manage This phone")).toBeNull();
     expect(screen.getByLabelText("Create invitation")).toBeTruthy();
+  });
+
+  it("in Settings (no Back given: its path goes up): no Back of its own; its own views keep Back to devices", async () => {
+    const given = port();
+    await render(<Page given={given} out={NONE} back={null} />);
+    await act(() => settle());
+    expect(screen.getByLabelText("Create invitation")).toBeTruthy();
+    expect(screen.queryByLabelText("Back")).toBeNull();
+    await press("Create invitation");
+    expect(screen.getByLabelText("Back to devices")).toBeTruthy();
+
+    await render(<Page given={port({ allowed: false })} out={NONE} back={null} />);
+    await act(() => settle());
+    expect(screen.getByText("Device management requires permission")).toBeTruthy();
+    expect(screen.queryByLabelText("Back to Overview")).toBeNull();
   });
 
   it("P08: a device without device-access permission is told so, and offered nothing it cannot do", async () => {

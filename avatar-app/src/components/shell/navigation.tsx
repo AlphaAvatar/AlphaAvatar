@@ -20,6 +20,8 @@ import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export const paths = {
+  /** Where the App opens: it decides (getting started while no Host is saved, else Interaction). */
+  start: "/",
   interaction: "/interaction",
   workbench: "/workbench",
   settings: "/settings",
@@ -33,8 +35,9 @@ export const paths = {
   pair: (manual?: { readonly address?: string }) =>
     manual === undefined ? "/pair" : `/pair?mode=manual${manual.address ? `&address=${encodeURIComponent(manual.address)}` : ""}`,
   host: (id: string) => `/settings/host/${encodeURIComponent(id)}`,
-  hostConfiguration: (id: string) => `/settings/host/${encodeURIComponent(id)}/configuration`,
+  /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
+  hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
   hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
   // The Host application's own pages (its window only).
   hostApp: "/host-window",

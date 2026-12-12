@@ -396,9 +396,8 @@ function devicePage(device: DeviceView, step: RevokeStep | undefined, self: bool
 
 /** The protected review locked (Figma O60, O61, O67, O68): nothing of it shown until whoever is
  * at this computer is verified. */
-function lockPage(lock: LockStep, host: string, access: HostAccess, onBack: () => void): Shown {
+function lockPage(lock: LockStep, host: string, access: HostAccess, back: readonly ButtonProps[]): Shown {
   const verify: ButtonProps = { label: "Verify it's you", onPress: () => void access.verify(), primary: true };
-  const back: ButtonProps = { label: "Back", onPress: onBack };
   switch (lock) {
     case "needed":
       return {
@@ -406,7 +405,7 @@ function lockPage(lock: LockStep, host: string, access: HostAccess, onBack: () =
         lead: `Verify it's you to see and change which devices can use ${host}.`,
         facts: [{ caption: "Protected review", title: "Verification needed", lines: ["The device list is shown only after this computer verifies you."] }],
         note: "Your desktop App stays connected to this computer's Host either way. Verifying lasts a few minutes.",
-        actions: [back, verify],
+        actions: [...back, verify],
       };
     case "lapsed":
       // O60, verification expired
@@ -414,7 +413,7 @@ function lockPage(lock: LockStep, host: string, access: HostAccess, onBack: () =
         title: "Verify again to review devices",
         lead: "Your verification on this computer ended. The device list is hidden until you verify again.",
         facts: [{ caption: "Verification ended", title: "Nothing was changed", lines: ["Devices keep their access; checks under way are kept"] }],
-        actions: [back, { ...verify, label: "Verify again" }],
+        actions: [...back, { ...verify, label: "Verify again" }],
       };
     case "verifying":
       return {
@@ -429,14 +428,14 @@ function lockPage(lock: LockStep, host: string, access: HostAccess, onBack: () =
         title: "Verification canceled",
         lead: "You canceled the system prompt. The device list stays hidden.",
         facts: [{ caption: "Verification canceled", title: "Device management is still locked", lines: ["Existing devices keep their access"] }],
-        actions: [back, verify],
+        actions: [...back, verify],
       };
     case "failed":
       return {
         title: "Could not verify it's you",
         lead: "We couldn't verify you. The device list stays hidden.",
         facts: [{ caption: "Verification failed", title: "Device management is locked", tone: "failed", lines: ["Your local App connection is unchanged"] }],
-        actions: [back, { ...verify, label: "Try again" }],
+        actions: [...back, { ...verify, label: "Try again" }],
       };
   }
 }
@@ -526,8 +525,9 @@ export function AccessScreen({
   readonly onReview?: (id: string) => void;
   /** The owner's window: recovering access for other devices (its recovery page). */
   readonly onRecover?: () => void;
-  /** Where leaving Devices & access goes (the Host's Overview, the window's home). */
-  readonly onBack: () => void;
+  /** The window's home: Back, where the frame has no path above the page. None in Settings,
+   * whose path goes up to the Host's Overview. */
+  readonly onBack?: () => void;
 }) {
   const [focus, setFocus] = useState<Focus>({ view: start });
   const [details, setDetails] = useState(false);
@@ -540,13 +540,14 @@ export function AccessScreen({
     setCopied(false);
   };
   const eyebrow = `${host} · Devices & access`;
+  const back: ButtonProps[] = onBack === undefined ? [] : [{ label: "Back", onPress: onBack }];
 
   if (state.load === "forbidden") {
     const shown: Shown = {
       title: "Device management requires permission",
       lead: "This device can use what it was allowed, but can't create invitations, approve requests or revoke other devices.",
       note: "Ask a device that may manage access. The owner can also recover access in AlphaAvatar on the Host's computer.",
-      actions: [{ label: "Back to Overview", onPress: onBack, primary: true }],
+      actions: onBack === undefined ? [] : [{ label: "Back to Overview", onPress: onBack, primary: true }],
     };
     return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
   }
@@ -555,13 +556,13 @@ export function AccessScreen({
       title: "A different Host answered",
       lead: `A different Host is answering instead of ${host}. Nothing of it is shown here, and nothing was changed on it.`,
       note: "When your Host is back, this page shows it again by itself. Showing the Host that answers now drops what this page held for the one before.",
-      actions: [{ label: "Back", onPress: onBack }, { label: "Show the Host answering now", onPress: () => void access.follow(), primary: true }],
+      actions: [...back, { label: "Show the Host answering now", onPress: () => void access.follow(), primary: true }],
     };
     return <Page shown={shown} frame={frame} eyebrow={eyebrow} />;
   }
   // The protected review ends with the verification, whatever the last reading said.
   const ended = state.verifiedUntil !== null && now >= state.verifiedUntil;
-  if (state.load === "locked" || ended) return <Page shown={lockPage(ended ? "lapsed" : (state.lock ?? "needed"), host, access, onBack)} frame={frame} eyebrow={eyebrow} />;
+  if (state.load === "locked" || ended) return <Page shown={lockPage(ended ? "lapsed" : (state.lock ?? "needed"), host, access, back)} frame={frame} eyebrow={eyebrow} />;
   if (state.load === "reading" || state.load === "unreadable") {
     const unreadable = state.load === "unreadable";
     return (
@@ -570,7 +571,7 @@ export function AccessScreen({
           title: unreadable ? "Couldn't load devices" : `Checking ${host}`,
           lead: unreadable ? `${host} couldn't be read: ${state.problem ?? "no answer"}` : `Reading ${host}'s requests and devices…`,
           status: unreadable ? undefined : "Reading…",
-          actions: unreadable ? [{ label: "Back", onPress: onBack }, { label: "Try again", onPress: () => void access.load(), primary: true }] : [],
+          actions: unreadable ? [...back, { label: "Try again", onPress: () => void access.load(), primary: true }] : [],
         }}
         frame={frame}
         eyebrow={eyebrow}
@@ -626,7 +627,7 @@ export function AccessScreen({
     notice: state.clearing ? "Couldn't finish on this device: a finished change's record isn't cleared yet. It is tried again by itself; nothing is sent meanwhile." : staleNotice,
     body: <Home state={state} access={access} now={now} open={(next) => setFocus(next)} onReview={onReview} />,
     actions: [
-      { label: "Back", onPress: onBack },
+      ...back,
       ...(state.clearing ? [{ label: "Try again", onPress: () => void access.clear() }] : !state.current && staleNotice !== undefined ? [{ label: "Try again", onPress: () => void access.load() }] : []),
       { label: state.invite.step === "shown" ? "Show invitation" : "Create invitation", onPress: () => setFocus({ view: "invite" }), primary: true },
     ],

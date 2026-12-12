@@ -142,11 +142,11 @@ describe("choosing the language", () => {
     expect(screen).toHavePathname("/settings/preferences/language");
     expect(screen.getByLabelText("System, Currently using English")).toBeTruthy();
     await press("简体中文");
-    // Shown at once, in place: the page, its frame and the header's Settings.
+    // Shown at once, in place: the page and its frame.
     expect(screen).toHavePathname("/settings/preferences/language");
     expect(screen.getByText("语言")).toBeTruthy();
-    expect(screen.getByLabelText("返回 App 偏好")).toBeTruthy();
-    expect(screen.getByLabelText("设置")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "App 偏好" })).toBeTruthy(); // The page above
+    expect(screen.getByLabelText("返回 App")).toBeTruthy();
     expect(screen.getByLabelText("跟随系统, 跟随系统时使用 English")).toBeTruthy();
     await settled();
     expect(screen.getByText("已保存到此设备")).toBeTruthy();
@@ -172,7 +172,7 @@ describe("choosing the language", () => {
 
     await app("/settings");
     expect(screen.getByText("管理此 App 和它连接的主机。")).toBeTruthy();
-    expect(screen.getByLabelText("关闭设置")).toBeTruthy();
+    expect(screen.getByLabelText("返回 App")).toBeTruthy();
     expect(screen.getByLabelText("打开 App 偏好")).toBeTruthy();
   });
 

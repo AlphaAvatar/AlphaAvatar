@@ -5,11 +5,11 @@
  */
 import { useEffect, useState } from "react";
 
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../../../components/controls/inputs";
-import { Shell } from "../../../../../../components/shell/shell";
-import type { LocalWindow } from "../../../../../../protocol";
-import type { RecoveryStep } from "../../../../../../services/pairing/host-recovery";
+import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../../../components/controls/inputs";
+import { Shell } from "../../../../../../../components/shell/shell";
+import type { LocalWindow } from "../../../../../../../protocol";
+import type { RecoveryStep } from "../../../../../../../services/pairing/host-recovery";
 
 export interface HostRecoveryActions {
   verify(): Promise<void>;

@@ -44,7 +44,7 @@ export function LanguageScreen({
         ? { label: l.unknown.action, onPress: actions.check }
         : null;
   return (
-    <AppSettingsShell page="preferences" back={{ label: l.back, context: t.settings.pages.preferences, onPress: onDone }}>
+    <AppSettingsShell page="preferences" inner={l.title}>
       <PageHeading title={l.title} lead={l.lead} />
       <ChoiceGroup label={l.title}>
         {LANGUAGE_CHOICES.map((choice) => (

@@ -7,26 +7,25 @@ export const en = {
     /** Read after a step that is shown, not opened (pairing's steps). */
     currentStep: (label: string) => `${label}, current step`,
     shownPage: "The page shown",
+    /** Said of a crumb of Settings' path. */
+    up: "Goes up to this page",
   },
   settings: {
-    /** Beside the way out of Settings, and Settings' header path. */
+    /** Settings itself: its overview's title, the first crumb of every path. */
     title: "Settings",
-    close: "Close Settings",
+    /** Leaving Settings for the App, where it was opened from. */
+    backToApp: "Back to app",
     thisApp: "This App",
     thisDevice: "This App · This device",
-    savedConnections: "Settings · Saved connections",
+    savedConnections: "Saved connections",
     navNote: "App settings apply to this device.",
     pages: { overview: "Overview", preferences: "App preferences", hosts: "Hosts" },
-    /** The header's path to each page. */
-    paths: { overview: "Settings", preferences: "Settings / App preferences", hosts: "Settings / Hosts" },
     host: {
-      caption: "Selected Host",
-      pages: { overview: "Overview", configuration: "Configuration", connection: "Connection", access: "Devices & access" },
+      caption: "This Host",
+      /** Its functions (Overview, Access, Setup), and Connection, a page of Overview's. */
+      pages: { overview: "Overview", access: "Access", setup: "Setup", connection: "Connection" },
       note: "These pages manage this Host only.",
-      back: "Back to Hosts",
-      context: "Hosts",
-      path: (name: string, page: string | null) => `Settings / Hosts / ${name}${page === null ? "" : ` / ${page}`}`,
-      subtitle: (name: string) => `${name} · Host management`,
+      subtitle: "Host management",
       problemCaption: "Management target",
       problemTitle: (name: string) => `Couldn't manage ${name} from Settings`,
       problemNothing: "Nothing below is read from it until it is chosen.",
@@ -76,7 +75,6 @@ export const en = {
   language: {
     title: "Language",
     lead: "App language on this device.",
-    back: "Back to App preferences",
     system: "System",
     /** The System choice's resolved language: chosen, as shown now; otherwise, as it would be. */
     systemChosen: (language: string) => `Currently using ${language}`,

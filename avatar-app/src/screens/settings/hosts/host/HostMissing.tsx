@@ -1,5 +1,5 @@
 import { FactCard, PageHeading, Panel } from "../../../../components/content/blocks";
-import { paths, useNavigate } from "../../../../components/shell/navigation";
+import { useText } from "../../../../i18n";
 import type { RegistrySnapshot } from "../../../../services/hosts/host-registry";
 import { AppSettingsShell } from "../../shells";
 
@@ -16,11 +16,11 @@ const STORAGE = {
  * link from another device).
  */
 export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
-  const navigate = useNavigate();
-  const back = { actions: [{ label: "Back to Hosts", onPress: () => navigate.replace(paths.hosts), primary: true }] };
+  // A page of the Hosts: the path goes up to them.
+  const inner = useText().settings.host.caption;
   if (list.state === "idle" || list.state === "loading") {
     return (
-      <AppSettingsShell page="hosts">
+      <AppSettingsShell page="hosts" inner={inner}>
         <PageHeading eyebrow="Hosts" title="Loading saved Hosts" />
         <Panel>
           <FactCard fact={{ caption: "Saved Hosts", title: "Loading", tone: "waiting" }} />
@@ -30,7 +30,7 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
   }
   if (list.state === "failed") {
     return (
-      <AppSettingsShell page="hosts" footer={back}>
+      <AppSettingsShell page="hosts" inner={inner}>
         <PageHeading eyebrow="Hosts" title="Couldn't read the saved Hosts" />
         <Panel>
           <FactCard
@@ -45,7 +45,7 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
     );
   }
   return (
-    <AppSettingsShell page="hosts" footer={back}>
+    <AppSettingsShell page="hosts" inner={inner}>
       <PageHeading eyebrow="Hosts" title="This Host is not saved here" />
       <Panel>
         <FactCard fact={{ caption: "Saved Hosts", title: "Not found", lines: ["It was forgotten on this device, or it was never saved here."] }} />

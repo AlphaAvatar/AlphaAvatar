@@ -50,6 +50,8 @@ sections:
       - id: architecture
         title: {en: Architecture and modules, zh-CN: 架构与模块}
         summary: {en: "The responsibilities and boundaries of Core, Agents, RTC, Host and App; the App's delivery status is as its own document says.", zh-CN: "Core、Agents、RTC、Host 与 App 的职责和边界；App 的交付状态以其原文为准。"}
+        groups:
+          - {id: app-guide, title: {en: App in detail, zh-CN: App 详细说明}, summary: {en: "The App's architecture, how it holds Hosts, and its pages and navigation.", zh-CN: "App 的架构、它如何管理 Host，以及页面与导航。"}}
       - id: identifiers
         title: {en: Identifiers and contracts, zh-CN: 标识与契约}
         summary: {en: "Tell participants, sessions, Turns and Runs apart and how they are associated.", zh-CN: "区分 Participant、Session、Turn 与 Run，理解它们的关联。"}
@@ -101,6 +103,14 @@ documents:
   - {id: host-zh, path: avatar-host/README-zh.md, title: Host, type: package, lang: zh-CN, route: /architecture/host, group: architecture, order: 4, visibility: public, status: current, applies_to: snapshot, translation_group: host}
   - {id: app, path: avatar-app/README.md, title: App, type: package, lang: en, route: /architecture/app, group: architecture, order: 5, visibility: public, status: current, applies_to: snapshot, translation_group: app}
   - {id: app-zh, path: avatar-app/README-zh.md, title: App, type: package, lang: zh-CN, route: /architecture/app, group: architecture, order: 5, visibility: public, status: current, applies_to: snapshot, translation_group: app}
+
+  # Reference: app-guide
+  - {id: app-architecture, path: docs/app/architecture.md, title: App architecture, type: reference, lang: en, route: /architecture/app/architecture, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
+  - {id: app-architecture-zh, path: docs/app/architecture-zh.md, title: App 架构, type: reference, lang: zh-CN, route: /architecture/app/architecture, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
+  - {id: app-hosts, path: docs/app/hosts.md, title: Hosts in the App, type: reference, lang: en, route: /architecture/app/hosts, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
+  - {id: app-hosts-zh, path: docs/app/hosts-zh.md, title: App 中的 Host, type: reference, lang: zh-CN, route: /architecture/app/hosts, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
+  - {id: app-navigation, path: docs/app/navigation.md, title: App navigation, type: reference, lang: en, route: /architecture/app/navigation, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
+  - {id: app-navigation-zh, path: docs/app/navigation-zh.md, title: App 导航, type: reference, lang: zh-CN, route: /architecture/app/navigation, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
 
   # Reference: identifiers
   - {id: identifiers-en, path: docs/identifiers.md, title: Identifiers and associations, type: reference, lang: en, route: /reference/identifiers, group: identifiers, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: identifiers}
