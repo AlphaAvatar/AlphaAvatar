@@ -78,7 +78,7 @@ Services, the platform and the protocol stay language-neutral: a state or a refu
 ### Ownership and order
 
 One runtime per JS runtime (`services/runtime.ts`, made by the root layout through `services/app-runtime.ts`) owns the services and the platform resources they run on.
-Its services are the saved Hosts, every saved Host's supervision, this computer's Host in the desktop application, pairing, Access changes held for each Host, and this App's preferences.
+Its services are the saved Hosts, every saved Host's supervision, this computer's Host in the desktop application, pairing, Access changes held for each Host, save-mode moves of their credentials, and this App's preferences.
 Its resources are the Host transport and the secret store.
 Services borrow what is shared and cannot close it; screens borrow the services through `services/react.tsx`, so moving between pages creates and stops nothing.
 

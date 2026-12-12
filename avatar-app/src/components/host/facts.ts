@@ -117,6 +117,7 @@ export function hostSummary(entry: HostEntry, state: ConnectionState): FactModel
 function linkTitle(state: ConnectionState, entry: HostEntry, web: boolean): Pick<FactModel, "title" | "tone"> {
   const { link } = state;
   if (state.supervision === "paused") return { title: "Paused while the App is in the background" };
+  if (state.supervision === "disconnected") return { title: "Disconnected on this device", tone: "inactive" };
   switch (link.state) {
     case "unknown":
       return { title: state.checking ? "Checking routes" : "Not checked yet", tone: state.checking ? "waiting" : undefined };

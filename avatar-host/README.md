@@ -211,7 +211,9 @@ flowchart TD
 
 - **Direction:** a Host connection goes from a device to the management service: the local socket; the local entry (`http://127.0.0.1:8091` by default), this computer's browser; or the network entry, when set (TLS beyond loopback). On the RTC side, the Host opens both its control connection and its room connections to LiveKit, as the client does; the Host listens on no port for RTC.
 - **Independent:** a Host connection carries no media, and an RTC connection does not pass through the management service. A paired device's credential serves the management API alone; an RTC participant's identity comes from its room token, and the two are not linked so far. The management API issues no room tokens and has no way to join a session. `dev` has no management service, only the RTC side.
-- **Lifecycle:** dropping a Host connection leaves the Avatar and its sessions running; stopping the Avatar over a Host connection ends its executions and sessions, and the Host keeps running. A client dropping its RTC connection releases that session's adapters; Host policy decides when its execution ends, and the room is not deleted. When the control connection is lost, the affected jobs end first, then the Host registers again, without replaying model or tool work.
+- **Lifecycle:** dropping a Host connection leaves the Avatar and its sessions running (an App disconnecting or forgetting a Host does the same; revoking a device is the Host's); stopping the Avatar over a Host connection ends its executions and sessions, and the Host keeps running. A client dropping its RTC connection releases that session's adapters; Host policy decides when its execution ends, and the room is not deleted. When the control connection is lost, the affected jobs end first, then the Host registers again, without replaying model or tool work.
+
+The device's side of a Host connection (the Hosts an App saves, checking a Host's identity before its credential goes, pairing, Access, Disconnect, Forget and Revoke, and results not known) is described in [Hosts in the App](../docs/app/hosts.md); the Host's commands, identity and management API, in [host](../docs/cli/host.md).
 
 ## Runtime boundaries
 
@@ -238,6 +240,7 @@ it does not replay model or tool work. Disconnecting does not delete the room.
 ## More information
 
 [Deployment](../docs/DEPLOY.md) · [Development](../CONTRIBUTING.md) ·
+[The Host management service](../docs/cli/host.md) · [Hosts in the App](../docs/app/hosts.md) ·
 [Avatar workspace](../docs/layouts/avatar-workspace.md) ·
 [Model cache](../docs/layouts/models-cache.md) ·
 [Character setup](../avatar-plugins/perception/avatar-plugins-character/README.md)

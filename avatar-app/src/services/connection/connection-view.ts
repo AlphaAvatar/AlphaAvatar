@@ -180,8 +180,9 @@ export interface HostFacts {
 
 export interface ConnectionView {
   /** `idle`: supervising, but no Host is chosen (or the list is not loaded). `paused`: the App
-   * is in the background. `stopped`: not supervising. */
-  readonly supervision: "stopped" | "idle" | "active" | "paused";
+   * is in the background. `disconnected`: the person disconnected this Host here; nothing
+   * connects to it until they connect it again. `stopped`: not supervising. */
+  readonly supervision: "stopped" | "idle" | "active" | "paused" | "disconnected";
   readonly entryId: string | null;
   /** The route the facts below were read over, once one was; the Host's shown address before. */
   readonly address: string | null;

@@ -19,6 +19,7 @@ import { Body, ButtonRow, FactCard, Note, PageHeading, Panel, SectionCaption } f
 import { Button, Field } from "../../../../../../components/controls/inputs";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { authorizationFact, dateTime, hostFact, identityFact, transportFact } from "../../../../../../components/host/facts";
+import { useText } from "../../../../../../i18n";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import { HostShell } from "../../../../shells";
 import { refreshAction, type HostPageProps } from "../../page";
@@ -47,6 +48,11 @@ function savedAccess(entry: HostEntry): string[] {
 }
 
 type ConnectionPageProps = HostPageProps & {
+  /** Disconnect this device from the Host, or connect it again (`connected`): this device's
+   * connection only, kept across restarts. */
+  readonly onConnected: (connected: boolean) => Promise<void>;
+  /** The save mode's page (the Web, a credential kept): none where there is nothing to change. */
+  readonly onSaveMode?: () => void;
   readonly onForget: () => Promise<void>;
   readonly onAddRoute: (address: string) => Promise<void>;
   readonly onRemoveRoute: (address: string) => Promise<void>;
@@ -73,11 +79,17 @@ function ConnectionPage({
   onRetry,
   onDevicesAndAccess,
   onRefresh,
+  onConnected,
+  onSaveMode,
   onForget,
   onAddRoute,
   onRemoveRoute,
 }: ConnectionPageProps) {
+  const t = useText();
+  const c = t.connection;
   const [forgetting, setForgetting] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [connectProblem, setConnectProblem] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
   const [forgetProblem, setForgetProblem] = useState<string | null>(null);
@@ -106,13 +118,30 @@ function ConnectionPage({
       onRetry={onRetry}
       onDevicesAndAccess={onDevicesAndAccess}
       footer={{
+        status: connectProblem ?? undefined,
         actions: [
+          entry.disconnected
+            ? { label: c.connect, onPress: () => void run(() => onConnected(true), setConnectProblem), disabled: busy, primary: true }
+            : { label: c.disconnect, onPress: () => setDisconnecting(true), disabled: busy },
           { label: "Forget on this device", onPress: () => setForgetting(true) },
           refreshAction(connection, onRefresh),
         ],
       }}
     >
       <PageHeading eyebrow={`${entry.name} · Technical details`} title="Connection & verification" lead="Identity, transport and authorization are checked separately." />
+      {entry.disconnected ? (
+        <Panel>
+          <FactCard fact={{ caption: t.settings.host.pages.connection, title: c.disconnected, lines: c.disconnectedLines, tone: "inactive" }} />
+        </Panel>
+      ) : null}
+      {onSaveMode !== undefined && entry.credential.persistence !== null ? (
+        <Panel>
+          <FactCard fact={{ caption: c.saveMode, title: t.saveMode.modes[entry.credential.persistence], lines: [c.saveModeLine] }} />
+          <ButtonRow>
+            <Button label={c.changeSaveMode} onPress={onSaveMode} />
+          </ButtonRow>
+        </Panel>
+      ) : null}
       <Panel
         side={
           <>
@@ -186,6 +215,18 @@ function ConnectionPage({
         </Panel>
         </>
       )}
+
+      <Dialog
+        visible={disconnecting}
+        title={c.dialog.title(entry.name)}
+        lead={c.dialog.lead}
+        onCancel={{ label: c.dialog.keep, onPress: () => setDisconnecting(false) }}
+        actions={[{ label: c.dialog.confirm, primary: true, disabled: busy, onPress: () => void run(() => onConnected(false), setConnectProblem, () => setDisconnecting(false)) }]}
+      >
+        <FactCard fact={{ caption: c.dialog.avatar(entry.name), title: c.dialog.avatarTitle, lines: [c.dialog.avatarLine] }} />
+        <FactCard fact={{ caption: c.dialog.saved, title: c.dialog.savedTitle, lines: [c.dialog.savedLine] }} />
+        {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
+      </Dialog>
 
       <Dialog
         visible={forgetting}

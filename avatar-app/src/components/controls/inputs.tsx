@@ -114,8 +114,23 @@ export function IconButton({
 }
 
 /** A link drawn as text (a crumb of the path, Back to app): 44 points tall to touch, its icon
- * (back) before the text, if any. */
-export function TextLink({ label, onPress, icon, hint, strong = false }: { readonly label: string; readonly onPress: () => void; readonly icon?: IconName; readonly hint?: string; readonly strong?: boolean }) {
+ * (back) before the text, if any. `flush`: no padding of its own, its text where the link
+ * starts (in a path, whose gaps space it). A long label wraps. */
+export function TextLink({
+  label,
+  onPress,
+  icon,
+  hint,
+  strong = false,
+  flush = false,
+}: {
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly icon?: IconName;
+  readonly hint?: string;
+  readonly strong?: boolean;
+  readonly flush?: boolean;
+}) {
   const { focused, hovered, handlers } = useInteraction();
   return (
     <Pressable
@@ -124,7 +139,7 @@ export function TextLink({ label, onPress, icon, hint, strong = false }: { reado
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
+      style={({ pressed }) => [styles.link, flush && styles.linkFlush, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
       <Text style={[styles.linkText, strong && styles.linkStrong]}>{label}</Text>
@@ -279,8 +294,9 @@ const styles = StyleSheet.create({
   wide: { flexGrow: 1, flexBasis: 0 },
   buttonText: { ...type.labelMedium, textAlign: "center" },
   pressed: { opacity: 0.8 },
-  link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm },
-  linkText: { ...type.labelMedium, color: colors.textSecondary },
+  link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
+  linkFlush: { paddingHorizontal: 0 },
+  linkText: { ...type.labelMedium, color: colors.textSecondary, flexShrink: 1 },
   linkStrong: { color: colors.text },
   disabled: { opacity: 0.45 },
   hover: { backgroundColor: colors.actionHover },

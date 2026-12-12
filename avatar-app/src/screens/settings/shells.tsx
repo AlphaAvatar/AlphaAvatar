@@ -77,6 +77,7 @@ export function AppSettingsShell({
 export function HostShell({
   entry,
   page,
+  inner,
   problem,
   onRetry,
   onDevicesAndAccess,
@@ -85,6 +86,8 @@ export function HostShell({
 }: {
   readonly entry: HostEntry;
   readonly page: "overview" | "connection" | "access" | "setup";
+  /** A page inside `page` (its title: `page` is then a crumb), as the save mode is Connection's. */
+  readonly inner?: string;
   readonly problem: string | null;
   readonly onRetry: () => void;
   /** This computer's Host's Access, in the application's own window. */
@@ -111,11 +114,17 @@ export function HostShell({
     { key: "setup", label: h.pages.setup, onPress: () => navigate.replace(paths.hostSetup(id)) },
   ];
   const chosen = page === "connection" ? "overview" : page;
-  const trail = [root(navigate, t), { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) }, ...(page === "overview" ? [] : [{ label: name, onPress: () => navigate.replace(paths.host(id)) }])];
+  const own = { overview: paths.host(id), connection: paths.hostConnection(id), access: paths.hostAccess(id), setup: paths.hostSetup(id) }[page];
+  const trail = [
+    root(navigate, t),
+    { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) },
+    ...(page === "overview" && inner === undefined ? [] : [{ label: name, onPress: () => navigate.replace(paths.host(id)) }]),
+    ...(inner === undefined || page === "overview" ? [] : [{ label: h.pages[page], onPress: () => navigate.replace(own) }]),
+  ];
   return (
     <Shell
       section="settings"
-      location={{ title: page === "overview" ? name : h.pages[page], subtitle: h.subtitle }}
+      location={{ title: inner ?? (page === "overview" ? name : h.pages[page]), subtitle: h.subtitle }}
       trail={trail}
       exit={exitOf(navigate, t)}
       nav={{

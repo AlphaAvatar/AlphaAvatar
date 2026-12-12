@@ -119,6 +119,9 @@ const recordSchema = z.object({
    * local socket (this user's own), with no route and no credential. Its identity is checked by
    * its signed document like any other's. */
   local: z.boolean().default(false),
+  /** Disconnected on this device by the person (Figma C40): nothing connects to it, checks or
+   * operations, until they connect it again. Its record, credential and the Host's grant stay. */
+  disconnected: z.boolean().default(false),
 });
 type HostRecord = z.infer<typeof recordSchema>;
 type Route = z.infer<typeof routeSchema>;
@@ -222,6 +225,8 @@ export interface HostEntry {
   /** This computer's Host, reached by the desktop application's local link (no route, no
    * credential); see `saveLocal`. */
   readonly local: boolean;
+  /** Disconnected here by the person: not connected to until connected again (`setConnected`). */
+  readonly disconnected: boolean;
   readonly identity: {
     readonly state: IdentityState;
     readonly hostId: string | null;
@@ -284,6 +289,13 @@ export type HostRegistryFailure =
 /** The registry as the services borrow it from the App's runtime: they use it, and never load
  * or close it (the runtime does). */
 export type BorrowedRegistry = Omit<HostRegistry, "load" | "close">;
+
+/** A save-mode move that stood (Figma O46, O47): the Host as it is now, and whether the copy
+ * kept the earlier way was removed (`incomplete`: it stays, unused, until `settleMove`). */
+export interface MovedCredential {
+  readonly entry: HostEntry;
+  readonly cleanup: "done" | "incomplete";
+}
 
 export class HostRegistryError extends Error {
   override readonly name = "HostRegistryError";
@@ -438,6 +450,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     addedAt: record.addedAt,
     updatedAt: record.updatedAt,
     local: record.local,
+    disconnected: record.disconnected,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
       hostId: record.identity?.hostId ?? null,
@@ -842,6 +855,7 @@ export class HostRegistry {
         identity: null,
         credential: null,
         local: false,
+        disconnected: false,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
       return this.#entry(record);
@@ -1039,6 +1053,7 @@ export class HostRegistry {
       identity: null,
       credential: null,
       local: false,
+      disconnected: false,
     };
 
     // The keys the document vouches for: a route held to another is held to none any more.
@@ -1156,6 +1171,7 @@ export class HostRegistry {
         identity,
         credential: null,
         local: true,
+        disconnected: false,
       };
       const selected = data.selected ?? record.id;
       await this.#commit(data, { ...data, hosts: [...data.hosts, record], selected }, "Saving this computer's Host");
@@ -1196,7 +1212,7 @@ export class HostRegistry {
       const record: HostRecord =
         paired !== undefined
           ? { ...paired, local: true, identity: paired.identity === null || sequence > paired.identity.sequence ? identity : paired.identity, updatedAt: now }
-          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true };
+          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false };
       const kept = data.hosts.filter((host) => host.id !== old.id);
       const next: Records = {
         ...data,
@@ -1276,6 +1292,8 @@ export class HostRegistry {
       const now = this.#stamp();
       const next: HostRecord = {
         ...record,
+        // Pairing is asking to connect: a Host disconnected here is connected again.
+        disconnected: false,
         credential: {
           secret: generation,
           hostId,
@@ -1412,6 +1430,113 @@ export class HostRegistry {
           "partial",
         );
       }
+      return this.#entry(next);
+    });
+  }
+
+  // Save mode and connection
+
+  /** The copies of `id`'s credential no record names (a move's earlier or new one), removed;
+   * whether none is left (unreadable, it cannot be told: incomplete). */
+  async #settled(data: Records, id: string): Promise<"done" | "incomplete"> {
+    await this.#sweep(data, id);
+    try {
+      const inUse = namesInUse(data);
+      const prefix = `${CREDENTIAL}${id}.`;
+      return (await this.#secrets.names()).some((name) => name.startsWith(prefix) && !inUse.has(name)) ? "incomplete" : "done";
+    } catch {
+      return "incomplete";
+    }
+  }
+
+  /**
+   * Move the Host's credential, with its pairing's request, to be kept `persistence` (the Web:
+   * this tab's session, or remembered in this browser), in this origin's store only (Figma
+   * O42–O47): it is written under a new name kept that way and read back; then the record names
+   * it (the commit, whose revision marks it); then the copy kept the earlier way is removed.
+   * Until the commit the earlier copy is the one used: a write or read-back that fails changes
+   * nothing (`unchanged`; the new copy taken back, or removed by the next load). A commit whose
+   * outcome cannot be told is `unknown`: both copies stay, and `settleMove` reads which one the
+   * record names. Nothing is sent to the Host, and no new pairing is made.
+   */
+  moveCredential(id: string, persistence: SecretPersistence): Promise<MovedCredential> {
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      const kept = record.credential;
+      if (kept === null || this.#heldOf(id).credential === null) throw new HostRegistryError("not_found", "This Host's credential is not kept on this device");
+      if (!this.#secrets.persistences.includes(persistence)) throw new HostRegistryError("invalid", "This platform keeps secrets one way only");
+      if (kept.persistence === persistence && this.#heldOf(id).credential === persistence) return { entry: this.#entry(record), cleanup: await this.#settled(data, id) };
+
+      const earlier = credentialName(id, kept.secret);
+      let text: string | null;
+      try {
+        text = await this.#secrets.get(earlier);
+      } catch (error) {
+        throw storageError(error, "Reading the Host's credential to move it", "unchanged", "read_failed");
+      }
+      if (text === null) throw new HostRegistryError("not_found", "This Host's credential is not kept on this device");
+
+      const generation = this.#newId();
+      const name = credentialName(id, generation);
+      try {
+        await this.#secrets.set(name, text, persistence);
+      } catch (error) {
+        throw await this.#unused(name, storageError(error, "Writing the moved credential", "unchanged"));
+      }
+      // Read back: only a copy that is there, as written and kept the way asked, replaces it.
+      let back: { readonly text: string | null; readonly kept: SecretPersistence | null };
+      try {
+        back = { text: await this.#secrets.get(name), kept: await this.#secrets.persistenceOf(name) };
+      } catch (error) {
+        throw await this.#unused(name, storageError(error, "Reading back the moved credential", "unchanged", "read_failed"));
+      }
+      if (back.text !== text || back.kept !== persistence) {
+        throw await this.#unused(name, new HostRegistryError("storage", "The moved credential did not read back as written; nothing was changed", "write_failed", "unchanged"));
+      }
+
+      const next: HostRecord = { ...record, credential: { ...kept, secret: generation, persistence }, updatedAt: this.#stamp() };
+      try {
+        await this.#commit(data, replace(data, next), "Moving the Host's credential");
+      } catch (error) {
+        if (!(error instanceof HostRegistryError)) throw error;
+        if (error.outcome !== "unknown") throw await this.#unused(name, error);
+        throw new HostRegistryError(
+          error.kind,
+          "Whether the credential was moved is unknown: both copies are kept until the Host's record is read again",
+          error.storage,
+          "unknown",
+        );
+      }
+      this.#hold(id, { credential: persistence });
+      this.#publish();
+      const cleanup = (await this.#discard(earlier)) ? await this.#settled(replace(data, next), id) : "incomplete";
+      return { entry: this.#entry(next), cleanup };
+    });
+  }
+
+  /**
+   * Settle a move whose outcome was not known, or whose earlier copy stayed: the record, read
+   * again, names the copy in use (the commit's mark); every other copy of the Host's credential is
+   * removed. Nothing is moved again, and nothing is sent to the Host.
+   */
+  settleMove(id: string): Promise<MovedCredential> {
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      return { entry: this.#entry(record), cleanup: await this.#settled(data, id) };
+    });
+  }
+
+  /**
+   * Disconnect the Host on this device, or connect it again (Figma C40): only this device's
+   * connection to it, kept across restarts. Its record, credential and the Host's grant stay;
+   * nothing is sent to the Host, and its Avatar is not stopped.
+   */
+  setConnected(id: string, connected: boolean): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      if (record.disconnected === !connected) return this.#entry(record);
+      const next = { ...record, disconnected: !connected, updatedAt: this.#stamp() };
+      await this.#commit(data, replace(data, next), connected ? "Connecting the Host" : "Disconnecting the Host");
       return this.#entry(next);
     });
   }

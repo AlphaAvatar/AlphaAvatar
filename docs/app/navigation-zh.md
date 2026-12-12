@@ -24,6 +24,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 主机 | `/settings/hosts` | 设置 | 此 App：主机 |
 | Host 的总览 | `/settings/host/<id>` | 主机 | 此主机：总览 |
 | 它的连接 | `/settings/host/<id>/connection` | Host 的总览 | 此主机：总览 |
+| 它的保存方式 | `/settings/host/<id>/save-mode` | Host 的连接 | 此主机：总览 |
 | 它的访问 | `/settings/host/<id>/access` | Host 的总览 | 此主机：访问 |
 | 它的 Setup | `/settings/host/<id>/setup` | Host 的总览 | 此主机：Setup |
 
@@ -75,7 +76,8 @@ Host 窗口没有路径，访问视图在那里保留回到窗口首页的"Back"
 
 - **配对：** 离开或关闭配对页面不会撤回任何东西：回来时继续同一个请求。只有"Cancel request"（或"Withdraw request"）才撤回它；如果 Host 已先批准，则改为移除本设备的访问权限（设备吊销自己；其他设备不受影响）。把刚配对的 Host 设为本 App 管理的 Host 属于配对页面：写入之前离开，就不写入；页面再次显示时完成写入，不再向 Host 询问任何东西。
 - **访问：** 已发送的修改（决定、邀请、吊销）一直保留到 Host 确定结果，不论页面如何切换；"Keep checking"和"Continue checking"询问的都是同一个操作，从不重做。
-- **忘记 Host**（在它的连接页上）只从本设备删除它；吊销设备属于 Host，在访问页面中进行。两者分别询问、分别说明。
+- **断开、忘记与吊销** 各改变一样东西（[App 中的 Host](hosts-zh.md#断开忘记与吊销)）：断开和忘记在 Host 的连接页上询问，吊销属于 Host，在访问页面中进行。
+- **保存方式：** 离开页面时，迁移保持当时的状态；"检查本机保存"回读的是同一次迁移，只有确认没有迁移时，"重试本机迁移"才是一次新的尝试。
 - **App 偏好：** "继续检查"回读的是同一次保存，无需重新选择。
 
 ### Host 窗口

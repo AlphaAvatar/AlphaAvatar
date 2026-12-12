@@ -8,6 +8,7 @@ import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
 import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
 import type { BorrowedPreferences, PreferencesSnapshot } from "./preferences/app-preferences";
+import type { BorrowedSaveModes, SaveModeStep } from "./hosts/save-mode";
 import type { AppRuntime, AppServices } from "./runtime";
 
 const ServicesContext = createContext<AppServices | null>(null);
@@ -93,4 +94,10 @@ export function useAccess(access: HostAccess): AccessState {
 /** This App's preferences (its language, chosen and saved); rendered again when they change. */
 export function usePreferences(preferences: BorrowedPreferences): PreferencesSnapshot {
   return useSyncExternalStore(preferences.subscribe, preferences.snapshot, preferences.snapshot);
+}
+
+/** Where one Host's save-mode move stands; rendered again when it changes. */
+export function useSaveMode(saveModes: BorrowedSaveModes, id: string): SaveModeStep {
+  const read = useCallback(() => saveModes.of(id), [saveModes, id]);
+  return useSyncExternalStore(saveModes.subscribe, read, read);
 }

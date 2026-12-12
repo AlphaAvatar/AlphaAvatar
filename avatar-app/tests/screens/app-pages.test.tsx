@@ -239,6 +239,26 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(mockRouter.back).not.toHaveBeenCalled();
   });
 
+  it("spaces the path evenly, the page shown too, and starts it where the subtitle starts, with or without pages above (review of 38b9d44)", async () => {
+    mockWidth.value = 1440;
+    const shown = await render(language());
+    const title = screen.getByRole("header", { name: "Language" });
+    const path = title.parent!;
+    const flat = (element: { props: { style?: unknown } }) => StyleSheet.flatten(element.props.style as never) ?? {};
+    // No offset of its own, and no padding on any page in it: one gap apart, separators included.
+    expect(flat(path).marginLeft ?? 0).toBe(0);
+    expect(flat(path).columnGap).toBeGreaterThan(0);
+    for (const link of screen.getAllByRole("link").filter((link) => link.props.accessibilityLabel !== "Back to app")) {
+      expect(link.parent).toBe(path);
+      expect(flat(link).paddingHorizontal ?? 0).toBe(0);
+    }
+    expect(flat(title).paddingHorizontal ?? 0).toBe(0);
+
+    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
+    const root = screen.getAllByRole("header", { name: "Settings" })[0]!;
+    expect(flat(root.parent!).marginLeft ?? 0).toBe(0);
+  });
+
   it("at 1024: no column; the path, then Back to app at the header's end; the section's pages as a row", async () => {
     mockWidth.value = 1024;
     await render(language());

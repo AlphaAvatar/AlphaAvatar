@@ -17,6 +17,22 @@ It is bound to the Host identity it was made for (never to a route) and kept, wi
 - **iOS and the desktop application:** the Keychain, readable after first unlock and on this device only, never synchronized through iCloud.
 - **Web:** sealed with AES-GCM under one non-extractable WebCrypto key kept in IndexedDB. By default a credential is kept for the session of the tab that paired (sessionStorage: a reload keeps it, a new tab usually starts without it, and a page that tab opens may be given a copy); the person can choose to have this browser remember it. A page without IndexedDB or WebCrypto keeps no secret, rather than a weaker copy.
 
+### Save mode
+
+On the Web a credential is kept for this tab's session or remembered in this browser, and the person can move it from one to the other on the Host's Connection page (Change save mode), or from the pairing page when saving did not finish (O24).
+A move stays in this website's own store: nothing goes through a URL, the clipboard or another origin, nothing is sent to the Host, no new pairing is made and the Host's grant does not change.
+
+1. The credential, with its pairing request, is written under a new name kept the new way, and read back: there, as written and kept the way asked.
+2. The Host's record then names the new copy (its write is the commit, marked by the record's revision).
+3. Only then is the copy kept the earlier way removed.
+
+Until the commit the earlier copy is the one used: a write or read-back that fails changes nothing, and the new copy is taken back (O44).
+A commit whose outcome cannot be told keeps both copies; Check local save reads the record and keeps the copy it names, removing the other, without moving again (O45).
+An earlier copy that could not be removed leaves the move standing (O47): checking again removes it, and so does the next start, which removes every copy no record names.
+So whatever fails or restarts, the record always names a copy that is there, and the only usable credential is never lost.
+Every move runs under the saved Hosts' lock, ordered against every other change of any tab; the move's state is the service's (`services/hosts/save-mode.ts`), so leaving the page keeps it.
+Copies another tab holds of its own are outside a tab's cleanup.
+
 ### Changes under one lock
 
 Every change to the saved Hosts runs under one exclusive lock (Web Locks across a browser's tabs) and starts from what storage holds, so a tab that still shows a forgotten Host cannot bring it back.
@@ -83,6 +99,25 @@ Another identity at the address, a document expired or replayed, a challenge not
 Checks slow down while nothing changes, back off when the Host does not answer, and pause while the App is in the background.
 The App only reads (and asks the identity to sign its challenges): reconnecting, over the same route or another, never repeats a start, stop or save, and disconnecting stops nothing on the Host.
 
+## Disconnect, Forget and Revoke
+
+Three actions end something of a Host, each its own, none of them the others':
+
+| Action | Where | What it changes | What it keeps |
+| --- | --- | --- | --- |
+| Disconnect | The Host's Connection page | This device's connection to that Host: no check or operation goes to it, on its own or otherwise, until Connect. | Its record, credential and save mode; the Host's grant; the Avatar as it is. |
+| Forget | The Host's Connection page | This device's record and credential of the Host, removed; nothing is sent. | The Host's grant: the device stays listed there until revoked; the Avatar as it is. |
+| Revoke | Access, on the Host | The device's authorization, on the Host. | This device's records until it finds itself refused (a 401 removes the credential then). |
+
+A Host disconnected stays so across the foreground coming back, a change of network and a restart: the record keeps it (`disconnected`), and supervision connects it only once the person connects it again, the Host's identity and this device's access checked first.
+What was read before stays shown as last seen; disconnecting sends no stop and says nothing of the Avatar, whose state is read again only once connected.
+An answer still on its way when disconnecting is dropped.
+A change held for Access (a decision, an invitation, a revocation) stays held while disconnected and is checked once connected, never sent again by itself.
+Pairing the Host again connects it again.
+Each Host's connection is its own: disconnecting, forgetting or a refusal of one leaves the others as they are.
+
+Stopping the Avatar, closing a page and leaving Settings are none of these: they change nothing of a Host's connection, record or grant.
+
 ## This computer's Host
 
 Opened, the desktop application connects the Host on the same Mac by itself: no browser, no command and no pairing, no address, code, approval or prompt.
@@ -142,6 +177,9 @@ A Host restarted meanwhile knows no request: an approved device confirms by its 
 Leaving or closing the pairing page withdraws nothing: coming back resumes the same request, never a second one.
 Stopping the wait stops it on this device only; withdrawing asks the Host: a pending request is withdrawn, and one approved first stays approved while the device revokes itself.
 Without an answer, what leaving needs is kept, and it goes on later.
+
+A pairing the Host approved or confirmed whose saving here fails is interrupted, never requested again: going on confirms it by its credential and saves it (O24, which also offers changing the save mode).
+Before a request, a credential that cannot be kept sends nothing (O41).
 
 Each step is kept before it is taken, so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for the identity the credential was made for.
 Each step first reaches the Host as it is now, as supervision does (`services/hosts/reach.ts`, over its routes, probed again), following a TLS key it changed meanwhile once its identity lists it.

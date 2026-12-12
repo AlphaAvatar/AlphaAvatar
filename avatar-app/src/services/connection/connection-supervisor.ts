@@ -146,6 +146,7 @@ function targetKey(entry: HostEntry): string {
   return JSON.stringify([
     entry.id,
     entry.local,
+    entry.disconnected,
     entry.identity.state,
     entry.identity.identityKey,
     entry.credential.state,
@@ -412,6 +413,18 @@ export class ConnectionSupervisor {
       if (switched || this.#view.supervision !== "idle") {
         this.#end();
         this.#update({ ...EMPTY_VIEW, supervision: "idle" });
+      }
+      return;
+    }
+
+    if (entry.disconnected) {
+      // Disconnected here: nothing goes to it, now or on its own (foreground, network, restart),
+      // until it is connected again. What was seen stays, said as last seen.
+      this.#route = null;
+      if (switched || this.#view.supervision !== "disconnected" || this.#controller !== null) {
+        this.#end();
+        this.#failures = 0;
+        this.#update(switched ? { ...EMPTY_VIEW, supervision: "disconnected", entryId: entry.id, address: entry.address } : { ...this.#staled(), supervision: "disconnected", checking: false });
       }
       return;
     }
@@ -965,6 +978,8 @@ export class ConnectionSupervisor {
     const entry = this.#entry;
     if (entry === null) throw new HostError("not_found", "No Host is supervised here");
     if (entry.local) throw new HostError("forbidden", "This computer's Host is managed in its own window", { code: "owner_window" });
+    // Disconnected here: nothing is sent; what is held stays held, checked once it is connected.
+    if (entry.disconnected) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
     if (this.#transport === null || this.#crypto === null) throw new HostError("unreachable", "This platform has no Host transport yet");
     if (entry.identity.identityKey === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
     const own = signal ?? new AbortController().signal;

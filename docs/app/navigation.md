@@ -24,6 +24,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Hosts | `/settings/hosts` | Settings | This App: Hosts |
 | A Host's Overview | `/settings/host/<id>` | Hosts | This Host: Overview |
 | Its Connection | `/settings/host/<id>/connection` | the Host's Overview | This Host: Overview |
+| Its save mode | `/settings/host/<id>/save-mode` | the Host's Connection | This Host: Overview |
 | Its Access | `/settings/host/<id>/access` | the Host's Overview | This Host: Access |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
 
@@ -75,7 +76,8 @@ The pairing page remembers which invitation each history entry took: coming back
 
 - **Pairing.** Leaving or closing the pairing page withdraws nothing: coming back resumes the same request. Only Cancel request (or Withdraw request) withdraws it; if the Host approved it first, this device's access is removed instead (it revokes itself; other devices keep theirs). Choosing the paired Host as the one this App manages belongs to the pairing page: left before that choice is written, it is not written, and it finishes when the page is shown again, asking the Host nothing again.
 - **Access.** A change sent (a decision, an invitation, a revocation) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
-- **Forgetting a Host** (on its Connection page) removes it from this device only; revoking a device is the Host's, from Access. The two are asked and said apart.
+- **Disconnect, Forget and Revoke** each change one thing ([Hosts in the App](hosts.md#disconnect-forget-and-revoke)): disconnecting and forgetting are asked on the Host's Connection page, revoking is the Host's, from Access.
+- **Save mode.** Leaving the page keeps a move as it stands; Check local save reads back the same move, and Retry local move is a new attempt only after one that did not move.
 - **App preferences.** Keep checking reads back the same save; choosing again is never needed.
 
 ### The Host window

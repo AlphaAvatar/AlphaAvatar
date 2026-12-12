@@ -124,6 +124,17 @@ async function confirmedNotChosen(): Promise<string> {
   return entry!.id;
 }
 
+describe("O24: confirmed by the Host, not saved here", () => {
+  it("offers saving again and changing the save mode (a browser), never asking the Host again", async () => {
+    await confirmedNotChosen();
+    const asked = changes();
+    expect(screen.getByText("Only saving needs to finish. You don't need to ask for approval again.")).toBeTruthy();
+    expect(screen.getByLabelText("Change save mode")).toBeTruthy();
+    expect(screen.queryByLabelText("Request access")).toBeNull();
+    expect(changes()).toBe(asked);
+  });
+});
+
 describe("the pairing page, left while its Host is being chosen", () => {
   it("Close before the choice is written: it is never written; back on the page, it is, nothing asked again", async () => {
     const entryId = await confirmedNotChosen();

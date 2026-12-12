@@ -404,6 +404,29 @@ describe("waiting", () => {
     await supervisor.stop();
   });
 
+  it.each([
+    ["its approval", 0],
+    ["its confirmation", 1],
+  ] as const)("approved, %s not saved here: interrupted, never asked for again; going on confirms and saves it (O24)", async (_what, skip) => {
+    const service = pairing();
+    await waitingFor(service);
+    const requests = () => network.received.filter((request) => request.method === "POST" && request.path === "/api/pairing/requests").length;
+    const asked = requests();
+    records.faults.fail("set", 1, { skip });
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "interrupted", storage: "write_failed" });
+    expect(registry.snapshot().hosts[0]?.credential.state).not.toBe("none"); // Its credential kept
+
+    await service.resume(registry.snapshot().hosts[0]!.id);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved", scopes: ["manage"] });
+    expect(requests()).toBe(asked); // Never a second request
+    expect(host.requests.get(host.lastRequest)?.state).toBe("completed");
+    expect(host.devices.size).toBe(1);
+  });
+
   it("proves the Host's identity before every poll, with a fresh nonce each time", async () => {
     const service = pairing();
     await waitingFor(service);

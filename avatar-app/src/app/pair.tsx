@@ -68,6 +68,7 @@ export default function Pair() {
       onScan={scans ? () => navigate.replace(paths.scan) : undefined}
       onClose={() => navigate.close("onboarding", paths.interaction)}
       onOpenHost={(entryId) => navigate.finish("onboarding", paths.host(entryId))}
+      onSaveMode={client.sessionSecrets ? (entryId) => navigate.go(paths.hostSaveMode(entryId)) : undefined}
       onDone={() => navigate.close("onboarding", paths.interaction)}
     />
   );

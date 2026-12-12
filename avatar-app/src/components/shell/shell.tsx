@@ -12,7 +12,7 @@
  * to it (on a phone, only the one just above). Leaving Settings, going up to a page above, closing
  * a flow and cancelling are four things: no page has a back or close of its own besides.
  */
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -155,7 +155,7 @@ function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "l
         <View style={styles.location}>
           {parent !== undefined ? (
             <View style={styles.crumbs}>
-              <TextLink label={parent.label} icon="back" strong hint={t.shell.up} onPress={parent.onPress} />
+              <TextLink label={parent.label} icon="back" strong flush hint={t.shell.up} onPress={parent.onPress} />
             </View>
           ) : (
             <Text accessibilityRole="header" style={styles.locationTitle} numberOfLines={2}>
@@ -165,16 +165,18 @@ function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "l
         </View>
       ) : (
         <View style={styles.location}>
+          {/* One gap between every page and separator, the page shown included: no padding of
+              their own, so the first starts where the subtitle does. */}
           <View style={styles.crumbs}>
-            {trail.map((crumb) => (
-              <View key={crumb.label} style={styles.crumb}>
-                <TextLink label={crumb.label} hint={t.shell.up} onPress={crumb.onPress} />
+            {trail.map((crumb, index) => (
+              <Fragment key={index}>
+                <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
                 <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
                   ›
                 </Text>
-              </View>
+              </Fragment>
             ))}
-            <Text accessibilityRole="header" style={styles.locationTitle}>
+            <Text accessibilityRole="header" style={[styles.locationTitle, styles.current]}>
               {location.title}
             </Text>
           </View>
@@ -318,8 +320,8 @@ const styles = StyleSheet.create({
   headerCompact: { paddingHorizontal: space.sm },
   location: { flex: 1, minWidth: 0, gap: 2 },
   locationTitle: { ...type.labelMedium, color: colors.text },
-  crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xxs, marginLeft: -space.xxs },
-  crumb: { flexDirection: "row", alignItems: "center", gap: space.xxs },
+  crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },
+  current: { flexShrink: 1 },
   separator: { ...type.labelMedium, color: colors.textSecondary },
   locationSubtitle: { ...type.caption, color: colors.textSecondary },
   headerActions: { flexDirection: "row", alignItems: "center", gap: space.xs },

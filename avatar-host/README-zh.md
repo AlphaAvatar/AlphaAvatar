@@ -206,7 +206,9 @@ flowchart TD
 
 - **方向：** Host 连接由设备连向管理服务：本地 socket；本机入口（默认 `http://127.0.0.1:8091`），供这台电脑上的浏览器使用；或者设置后才有的网络入口（回环地址之外使用 TLS）。RTC 这边，Host 的控制连接和房间连接都由 Host 主动连向 LiveKit，客户端同样连向 LiveKit；Host 不为 RTC 监听任何端口。
 - **互相独立：** Host 连接不传媒体，RTC 连接不经过管理服务。配对设备的凭据只用于管理 API，RTC 参与者的身份来自房间令牌，两者目前没有关联；管理 API 不签发房间令牌，也没有加入会话的接口。`dev` 没有管理服务，只有 RTC 这一侧。
-- **生命周期：** 断开 Host 连接不影响 Avatar 和它的会话；通过 Host 连接停止 Avatar，会结束它的执行和会话，Host 继续运行。客户端断开 RTC 连接，只释放这个会话的适配器，何时结束执行由 Host 策略决定，房间不会被删除。控制连接断开时，先结束受影响的作业，再重新注册，不重放模型或工具工作。
+- **生命周期：** 断开 Host 连接不影响 Avatar 和它的会话（App 断开或忘记一台 Host 也是如此；吊销设备属于 Host）；通过 Host 连接停止 Avatar，会结束它的执行和会话，Host 继续运行。客户端断开 RTC 连接，只释放这个会话的适配器，何时结束执行由 Host 策略决定，房间不会被删除。控制连接断开时，先结束受影响的作业，再重新注册，不重放模型或工具工作。
+
+Host 连接中设备一侧的内容（App 保存的 Host、在发送凭据之前核对 Host 的身份、配对、访问管理、断开／忘记／吊销，以及结果未知的操作）见 [App 中的 Host](../docs/app/hosts-zh.md)；Host 的命令、身份和管理 API 见 [host](../docs/cli/host-zh.md)。
 
 ## 运行时边界
 
@@ -232,7 +234,8 @@ LiveKit 播放反馈测量的是本地音频队列，而不是远端的扬声器
 
 ## 更多信息
 
-[部署](../docs/DEPLOY.md) · [开发](../CONTRIBUTING.md) ·
-[Avatar 工作区](../docs/layouts/avatar-workspace.md) ·
-[模型缓存](../docs/layouts/models-cache.md) ·
-[Character 设置](../avatar-plugins/perception/avatar-plugins-character/README.md)
+[部署](../docs/DEPLOY-zh.md) · [开发](../CONTRIBUTING-zh.md) ·
+[Host 管理服务](../docs/cli/host-zh.md) · [App 中的 Host](../docs/app/hosts-zh.md) ·
+[Avatar 工作区](../docs/layouts/avatar-workspace-zh.md) ·
+[模型缓存](../docs/layouts/models-cache-zh.md) ·
+[Character 设置](../avatar-plugins/perception/avatar-plugins-character/README-zh.md)

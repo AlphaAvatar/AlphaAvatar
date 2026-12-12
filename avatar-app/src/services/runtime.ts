@@ -11,6 +11,7 @@ import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
 import { RouteProber } from "./hosts/routes";
 import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
+import { SaveModes, type BorrowedSaveModes } from "./hosts/save-mode";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
 
 /** What the App's runtime runs on. It owns these: the services only borrow them. */
@@ -75,6 +76,8 @@ export interface AppServices {
   readonly changes: HeldChanges;
   /** This App's own preferences on this device (its interface language). */
   readonly preferences: BorrowedPreferences;
+  /** Save-mode moves of the saved Hosts' credentials (the Web: this tab, or remembered). */
+  readonly saveModes: BorrowedSaveModes;
 }
 
 /** Closing ended with parts that failed to close; the others were closed all the same. */
@@ -143,6 +146,7 @@ export class AppRuntime {
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
       preferences: this.#preferences,
+      saveModes: new SaveModes({ registry, newId: platform.newId }),
       client: {
         kind: client,
         sessionSecrets: secrets.persistences.includes("session"),

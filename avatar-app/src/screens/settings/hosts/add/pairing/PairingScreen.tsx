@@ -21,6 +21,7 @@ import type { ConnectionState } from "../../../../../services/connection/connect
 import type { CredentialStage, PairingKind } from "../../../../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../../../../services/pairing/pairing";
 import type { ClientProfile } from "../../../../../services/runtime";
+import { useText } from "../../../../../i18n";
 import { AddHostShell } from "../AddHostShell";
 import { PairingEntry } from "./components/PairingEntry";
 
@@ -70,6 +71,8 @@ export interface PairingScreenProps {
   readonly onScan?: () => void;
   readonly onClose: () => void;
   readonly onOpenHost: (entryId: string) => void;
+  /** The saved Host's save mode (O24 → O42; the Web): none where there is nothing to change. */
+  readonly onSaveMode?: (entryId: string) => void;
   readonly onDone: () => void;
 }
 
@@ -139,6 +142,9 @@ interface Context {
   readonly leave: () => void;
   readonly close: () => void;
   readonly onOpenHost: (entryId: string) => void;
+  readonly onSaveMode?: (entryId: string) => void;
+  /** Its label, in the language shown (this page's other text moves to i18n later). */
+  readonly changeSaveMode: string;
   readonly onDone: () => void;
 }
 
@@ -681,6 +687,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           notes: [{ title: "Nothing to ask again", text: "Only saving needs to finish. You don't need to ask for approval again." }],
           actions: [
             { label: "Close", onPress: close },
+            ...(context.onSaveMode === undefined ? [] : [{ label: context.changeSaveMode, onPress: () => context.onSaveMode!(step.entryId) }]),
             { label: "Try saving again", onPress: () => void actions.resume(step.entryId), primary: true },
           ],
         };
@@ -748,6 +755,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 }
 
 export function PairingScreen(props: PairingScreenProps) {
+  const text = useText();
   const { step, actions, invitation, client, deviceName, now, queued } = props;
   // The invitation link last acted on: a new one (another code, a new key) is acted on too.
   const handled = useRef<string | null>(null);
@@ -838,6 +846,8 @@ export function PairingScreen(props: PairingScreenProps) {
     leave: () => setLeaving(step.step === "waiting" ? step.request.requestId : null),
     close: props.onClose,
     onOpenHost: props.onOpenHost,
+    onSaveMode: props.onSaveMode,
+    changeSaveMode: text.connection.changeSaveMode,
     onDone: props.onDone,
   });
   const notes = page.notes ?? [];

@@ -25,6 +25,10 @@ export default function HostConnection() {
       onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}
       onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onConnected={async (connected) => {
+        await registry.setConnected(id, connected);
+      }}
+      onSaveMode={client.sessionSecrets && !managed.entry.local ? () => navigate.replace(paths.hostSaveMode(id)) : undefined}
       onForget={async () => {
         // Forgetting, once admitted, ends; going on to the Hosts is this page's only while it
         // still shows this Host (it does, saying it is gone, unless left meanwhile).

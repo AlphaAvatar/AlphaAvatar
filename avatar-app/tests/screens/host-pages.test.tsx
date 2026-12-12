@@ -11,6 +11,7 @@ import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import { runtimeLock } from "../../src/platform/storage/lock";
+import { SaveModeScreen } from "../../src/screens/settings/hosts/host/overview/connection/save-mode/SaveModeScreen";
 import { HostSetupScreen } from "../../src/screens/settings/hosts/host/setup/HostSetupScreen";
 import { HostConnectionScreen } from "../../src/screens/settings/hosts/host/overview/connection/HostConnectionScreen";
 import { HostOverviewScreen } from "../../src/screens/settings/hosts/host/overview/HostOverviewScreen";
@@ -132,7 +133,7 @@ describe("a Host's overview", () => {
 });
 
 describe("a Host's pages", () => {
-  const handlers = () => ({ onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
+  const handlers = () => ({ onConnected: jest.fn(async (_: boolean) => undefined), onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
 
   // Shown here as on a phone (the test window's 750 points at 200% text): the page just above.
   it("go up to the page above (Figma 3914:14408); Connection is Overview's: Overview stays chosen and Connection goes up to it", async () => {
@@ -188,7 +189,7 @@ describe("a Host's configuration page", () => {
 });
 
 describe("a Host's connection page", () => {
-  const handlers = () => ({ onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
+  const handlers = () => ({ onConnected: jest.fn(async (_: boolean) => undefined), onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
 
   it("asks before forgetting, cancel first, saying it neither stops the Avatar nor revokes the device", async () => {
     const entry = savedHost();
@@ -208,6 +209,43 @@ describe("a Host's connection page", () => {
     expect(given.onForget).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("dialog")).toBeNull();
     expect(mockRouter.replace).not.toHaveBeenCalled(); // Where to go next is the route's.
+  });
+
+  it("asks before disconnecting (C40): this device's connection only, the Avatar and the saved device kept; disconnected, it offers Connect", async () => {
+    const entry = savedHost();
+    const given = handlers();
+    const shown = await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...given} />);
+    await fireEvent.press(screen.getByLabelText("Disconnect"));
+    const dialog = within(screen.getByTestId("dialog"));
+    expect(dialog.getByText("Disconnect from My Mac?")).toBeTruthy();
+    expect(dialog.getByText("This closes this device's connection. It does not stop Avatar or revoke the saved device.")).toBeTruthy();
+    expect(dialog.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(["Stay connected", "Disconnect"]);
+    await fireEvent.press(dialog.getByText("Stay connected"));
+    expect(given.onConnected).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByLabelText("Disconnect"));
+    await act(() => fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Disconnect")));
+    expect(given.onConnected).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId("dialog")).toBeNull();
+
+    const disconnected = { ...entry, disconnected: true };
+    await shown.rerender(<HostConnectionScreen {...pageProps(disconnected, { ...connected(disconnected), supervision: "disconnected" })} {...given} />);
+    expect(screen.getByText("Disconnected on this device")).toBeTruthy();
+    expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+    await act(() => fireEvent.press(screen.getByLabelText("Connect")));
+    expect(given.onConnected).toHaveBeenLastCalledWith(true); // No dialog: connecting asks nothing
+  });
+
+  it("shows where this browser keeps the credential, and offers changing it only where it can be", async () => {
+    const entry = savedHost({ credential: { ...savedHost().credential, persistence: "session" } });
+    const onSaveMode = jest.fn();
+    const shown = await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...handlers()} onSaveMode={onSaveMode} />);
+    expect(screen.getByText("This tab")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Change save mode"));
+    expect(onSaveMode).toHaveBeenCalledTimes(1);
+
+    await shown.rerender(<HostConnectionScreen {...pageProps(entry, connected(entry))} {...handlers()} />);
+    expect(screen.queryByLabelText("Change save mode")).toBeNull();
   });
 
   it("says why forgetting failed, and stays", async () => {
@@ -239,7 +277,7 @@ describe("a Host's connection page", () => {
 });
 
 describe("this computer's Host's connection page (the desktop application)", () => {
-  const handlers = () => ({ onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
+  const handlers = () => ({ onConnected: jest.fn(async (_: boolean) => undefined), onForget: jest.fn(async () => undefined), onAddRoute: jest.fn(async (_: string) => undefined), onRemoveRoute: jest.fn(async (_: string) => undefined) });
   const NONE = { state: "none" as const, stage: null, persistence: null, requestId: null, deviceId: null, scopes: [], generation: null, expiresAt: null };
   const local = (credential: Partial<HostEntry["credential"]> = NONE) => savedHost({ id: "here", name: "Test Mac", address: null, routes: [], local: true, credential });
   const owned = (entry: HostEntry) =>
@@ -310,7 +348,7 @@ describe("this computer's Host's connection page (the desktop application)", () 
 describe("a Host's saved access", () => {
   it("is unknown, not \"Not paired\", when secure storage cannot say whether the credential is there", async () => {
     const entry = savedHost({ credential: { state: "unknown", persistence: null, scopes: [] } });
-    await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} onForget={jest.fn(async () => undefined)} onAddRoute={jest.fn(async () => undefined)} onRemoveRoute={jest.fn(async () => undefined)} />);
+    await render(<HostConnectionScreen {...pageProps(entry, connected(entry))} onConnected={jest.fn(async () => undefined)} onForget={jest.fn(async () => undefined)} onAddRoute={jest.fn(async () => undefined)} onRemoveRoute={jest.fn(async () => undefined)} />);
     expect(screen.getByText("Saved access")).toBeTruthy();
     expect(screen.queryByText("Not paired")).toBeNull();
     expect(screen.getByText("Secure storage could not say whether it is here.")).toBeTruthy();
@@ -556,5 +594,48 @@ describe("forgetting a Host from its connection page", () => {
     await shown.rerender(<HostConnection />);
     await act(async () => finish());
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Host's save mode page (O42–O47)", () => {
+  const actions = () => ({ move: jest.fn(), check: jest.fn(), dismiss: jest.fn() });
+  const session = () => savedHost({ credential: { ...savedHost().credential, persistence: "session" } });
+  const page = (step: Parameters<typeof SaveModeScreen>[0]["step"], given = actions(), twoWays = true) => (
+    <SaveModeScreen entry={session()} step={step} twoWays={twoWays} actions={given} problem={null} onRetry={jest.fn()} onDone={jest.fn()} />
+  );
+
+  it("O44, not moved: the current mode kept, nothing sent; retry moves again, Keep current mode ends it", async () => {
+    const given = actions();
+    await render(page({ step: "failed", move: "m-1", to: "remembered", problem: "Writing the moved credential failed" }, given));
+    expect(screen.getByText("Could not move saved access")).toBeTruthy();
+    expect(screen.getByText(/A copy that was not verified never replaces the one in use/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Retry local move"));
+    expect(given.move).toHaveBeenCalledWith("remembered");
+    await fireEvent.press(screen.getByLabelText("Keep current mode"));
+    expect(given.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("O47, moved but the earlier copy left: cleanup retried by checking, never by moving or revoking", async () => {
+    const given = actions();
+    await render(page({ step: "moved", move: "m-2", to: "remembered", cleanup: "incomplete" }, given));
+    expect(screen.getByText("Saved; local cleanup incomplete")).toBeTruthy();
+    expect(screen.getByText(/Cleanup does not revoke the device/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Retry local cleanup"));
+    expect(given.check).toHaveBeenCalledTimes(1);
+    expect(given.move).not.toHaveBeenCalled();
+  });
+
+  it("O45 while checking: one check at a time; O43: nothing to press while the copy is verified", async () => {
+    const shown = await render(page({ step: "checking", move: "m-3", to: "remembered" }));
+    expect(screen.getByLabelText("Checking…").props.accessibilityState.disabled).toBe(true);
+    await shown.rerender(page({ step: "moving", move: "m-3", to: "remembered" }));
+    expect(screen.getByText("Move m-3 · This tab → Remember · This website")).toBeTruthy();
+    expect(screen.queryByLabelText("Move saved access")).toBeNull();
+  });
+
+  it("where secrets are kept one way only (iOS, the desktop application): nothing to change", async () => {
+    await render(page({ step: "idle" }, actions(), false));
+    expect(screen.getByText("This platform keeps credentials one way only: there is no save mode to change.")).toBeTruthy();
+    expect(screen.queryByLabelText("Move saved access")).toBeNull();
   });
 });

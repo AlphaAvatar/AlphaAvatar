@@ -38,6 +38,8 @@ export const paths = {
   /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
   hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
+  /** Where the Host's credential is kept on this device (the Web): a page of its Connection's. */
+  hostSaveMode: (id: string) => `/settings/host/${encodeURIComponent(id)}/save-mode`,
   hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
   // The Host application's own pages (its window only).
   hostApp: "/host-window",
