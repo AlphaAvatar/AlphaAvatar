@@ -1,114 +1,49 @@
 /**
- * First use (Figma D00 on a device, D01 in a browser): how to add a Host to this App, and where
- * installing one is explained (in the desktop application, this computer's Host is connected
- * instead: `../this-computer`). Nothing here acts on a Host. The App has no camera scanner: the
- * system camera opens an invitation's code, which opens the App's pairing page; an invitation
- * can be pasted, or an address and code entered by hand.
+ * Add a Host (Figma D00 2497:14891, its final instance 4516:90781; the phone 4516:95866): the
+ * ways to add one, the same in the App on a device and in a browser. An invitation opened or
+ * pasted, its code scanned (where this App has a code scanner), getting AlphaAvatar (where a
+ * browser served by this computer's Host also authorizes itself), an address and code entered,
+ * and the Hosts saved already (once there are some). In the desktop application this computer's
+ * Host is connected instead (`../this-computer`). Nothing here acts on a Host.
  */
-import { Body, FactCard, Grid, GridCell, Note, PageHeading, Panel } from "../../../../../components/content/blocks";
-import { Button } from "../../../../../components/controls/inputs";
+import { StyleSheet, Text, View } from "react-native";
+
+import { PageHeading } from "../../../../../components/content/blocks";
+import { SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
+import { useText } from "../../../../../i18n";
+import { colors, radius, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 
 export interface WelcomeScreenProps {
-  /** A page in a browser (not the desktop application's window, nor the App on a device). */
-  readonly browser: boolean;
   readonly hasHosts: boolean;
-  /** This page is served by a Host on this same computer: ask it as this computer's first
-   * device, without a code (Figma O10 "Host already installed" → O12). */
-  readonly onAuthorizeHere?: () => void;
+  /** This App has a code scanner here (iOS): scanning an invitation's code is offered. */
+  readonly scans: boolean;
 }
 
-export function WelcomeScreen({ browser, hasHosts, onAuthorizeHere }: WelcomeScreenProps) {
+export function WelcomeScreen({ hasHosts, scans }: WelcomeScreenProps) {
   const navigate = useNavigate();
-  const close = () => navigate.close("onboarding", paths.interaction);
-  const manual = () => navigate.replace(paths.pair({}));
-  const invitation = () => navigate.replace(paths.pair());
-  const install = () => navigate.replace(paths.install);
-
-
-  if (browser) {
-    return (
-      <AddHostShell
-        step={0}
-        onClose={close}
-        footer={{
-          actions:
-            onAuthorizeHere !== undefined
-              ? [
-                  { label: "I have a Host address", onPress: manual },
-                  { label: "Authorize this browser", onPress: onAuthorizeHere, primary: true },
-                ]
-              : [
-                  { label: "I have a Host address", onPress: manual },
-                  { label: "Open installation guide", onPress: install, primary: true },
-                ],
-        }}
-      >
-        <PageHeading
-          eyebrow="Welcome to AlphaAvatar"
-          title="Connect from your browser"
-          lead={onAuthorizeHere !== undefined ? "The Host on this computer opened this page: authorize this browser to manage it." : "Install the Host on a computer, then return here to connect."}
-        />
-        <Panel
-          side={
-            <>
-              <Note title="Your browser cannot install a Host">Follow the guide on the computer that will run AlphaAvatar. Keep this page open while you finish.</Note>
-              <Note title="Connection requirements">{"A Host address this browser trusts: HTTPS with a certificate it accepts, or the Host on this same computer. A browser cannot see a Host's own TLS key, and there is no bypass."}</Note>
-            </>
-          }
-        >
-          {/* Side by side where there is room (Figma D01, 2497:14961). */}
-          <Grid>
-            <GridCell>
-              <FactCard fact={{ caption: "Guide", title: "Install the Host", lines: ["What to run on the computer, from the release package."] }} />
-            </GridCell>
-            <GridCell>
-              <FactCard fact={{ caption: "Connect", title: "Host already installed?", lines: ["Open its invitation, or enter its address and pairing code, and pair this browser."] }} />
-            </GridCell>
-          </Grid>
-          {hasHosts ? <Button label="Saved Hosts" onPress={() => navigate.go(paths.hosts)} /> : null}
-        </Panel>
-      </AddHostShell>
-    );
-  }
-
+  const w = useText().add.welcome;
+  // Saved Hosts: up to them when Settings opened this page (closing it there), else Settings
+  // opened over it (closing back here).
+  const saved = () => (navigate.below("onboarding") === "settings" ? navigate.up("onboarding", paths.hosts) : navigate.go(paths.hosts));
   return (
-    <AddHostShell
-      step={0}
-      onClose={close}
-      footer={{
-        actions: [
-          { label: "Open invitation", onPress: invitation, primary: true },
-          { label: "Enter address & code", onPress: manual },
-        ],
-      }}
-    >
-      <PageHeading eyebrow="Welcome to AlphaAvatar" title="Connect to your computer" lead="Use your computer's Host from this App. Start with both devices on the same Wi-Fi." />
-      <Panel
-        side={
-          <>
-            <Note title="No Host yet?">
-              <Body>The Host runs on the computer: this App cannot install it.</Body>
-              <Button label="Installation guide" onPress={install} />
-            </Note>
-            {hasHosts ? (
-              <Note title="Already connected before?">
-                <Button label="Saved Hosts" onPress={() => navigate.go(paths.hosts)} />
-              </Note>
-            ) : null}
-          </>
-        }
-      >
-        <FactCard fact={{ caption: "Step 1", title: "Show the code on your computer", lines: ["Run this on the computer where the Host runs:"], code: "alphaavatar host pair" }} />
-        <FactCard
-          fact={{
-            caption: "Step 2",
-            title: "Scan and approve",
-            lines: ["Scan its code with the Camera app: it opens this App's pairing page. Or open the invitation link it shows.", "Then compare the codes, and approve this device on the computer."],
-          }}
-        />
-      </Panel>
+    <AddHostShell step={0} onClose={() => navigate.close("onboarding", paths.interaction)}>
+      <PageHeading eyebrow={w.eyebrow} title={w.title} lead={w.lead} />
+      <View style={styles.rows}>
+        <SettingRow label={w.invitation} detail={w.invitationDetail} onPress={() => navigate.replace(paths.pair())} />
+        {scans ? <SettingRow label={w.scan} detail={w.scanDetail} onPress={() => navigate.replace(paths.scan)} /> : null}
+        <SettingRow label={w.install} detail={w.installDetail} onPress={() => navigate.replace(paths.install)} />
+        <SettingRow label={w.manual} detail={w.manualDetail} onPress={() => navigate.replace(paths.pair({}))} />
+        {hasHosts ? <SettingRow label={w.saved} detail={w.savedDetail} onPress={saved} /> : null}
+      </View>
+      <Text style={styles.note}>{w.note}</Text>
     </AddHostShell>
   );
 }
+
+const styles = StyleSheet.create({
+  // Figma's grouped rows: one surface, the rows joined by their hairlines.
+  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
+  note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
+});

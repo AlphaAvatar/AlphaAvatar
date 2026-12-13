@@ -63,7 +63,7 @@ beforeEach(() => {
 });
 
 const settled = () => act(() => settle());
-const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const press = (label: string | RegExp) => act(() => fireEvent.press(screen.getByLabelText(label)));
 
 async function app(initialUrl = "/"): Promise<void> {
   await renderRouter(
@@ -82,6 +82,7 @@ async function app(initialUrl = "/"): Promise<void> {
       "settings/index": Settings,
       "settings/hosts": Hosts,
       "settings/host/[id]/index": HostOverview,
+      "settings/host/[id]/connection": () => null,
     },
     { initialUrl },
   );
@@ -120,12 +121,34 @@ describe("the desktop application, opened for the first time", () => {
     expect(screen).toHavePathname("/interaction");
   });
 
-  it("failed to start: its reason shown, and tried again from the page", async () => {
+  it("is a page of Settings' Hosts (O74–O81): its path and Back to app, no step or Close of getting started; Connection details once saved", async () => {
+    link.state = { state: "stopped", owned: false, problem: null };
+    await app();
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByRole("link", { name: "Back to app" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Hosts" })).toBeTruthy(); // The page above (a phone's path)
+    expect(screen.queryByLabelText("Close Onboarding")).toBeNull();
+    expect(screen.queryByText(/^THIS COMPUTER$|Verify & pair/)).toBeNull();
+    expect(screen.queryByLabelText("Connection details")).toBeNull(); // Nothing saved yet
+    await press("Start management service");
+    await settled();
+    expect(screen).toHavePathname("/interaction");
+
+    await act(() => router.push("/welcome"));
+    await settled();
+    expect(screen.getByText(/^Connected to /)).toBeTruthy();
+    const [entry] = runtime.services.registry.snapshot().hosts;
+    await press("Connection details");
+    expect(screen).toHavePathname(`/settings/host/${entry!.id}/connection`);
+  });
+
+  it("failed to start (O77): its reason shown, tried again from the page; no Other Hosts there", async () => {
     link.state = { state: "failed", owned: false, problem: "Port 8091 is in use" };
     link.startsAs = { state: "failed", owned: false, problem: "Port 8091 is in use" };
     await app();
     expect(screen.getByText("Couldn't start the service")).toBeTruthy();
     expect(screen.getByText("Port 8091 is in use")).toBeTruthy();
+    expect(screen.queryByLabelText("Other Hosts")).toBeNull();
     await press("Try again");
     await settled();
     expect(link.starts).toBe(1);
@@ -231,7 +254,7 @@ describe("the desktop application, opened for the first time", () => {
     expect(screen.getByText("Connected · Your Host on this computer")).toBeTruthy();
     expect(screen.getByText("Connected · Paired · manage")).toBeTruthy();
 
-    await press(`${mine.name}, manage`);
+    await press(new RegExp(`^${mine.name} · This computer, `));
     await settled();
     expect(screen).toHavePathname(`/settings/host/${mine.id}`);
     expect(screen.queryByLabelText("Pair this Host")).toBeNull();

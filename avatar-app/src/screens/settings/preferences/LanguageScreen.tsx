@@ -2,15 +2,15 @@
  * The interface language (Figma S02–S07): System, English or 简体中文, the chosen one shown at
  * once, in place: nothing on the App's other pages, its connections or the work under way starts
  * again. Saving it on this device is told apart: saved, saving, checking, not saved (save again)
- * or not known to be saved (keep checking, choosing nothing again). Done returns to App
- * preferences and does nothing else.
+ * or not known to be saved (keep checking, choosing nothing again), its action beside what it
+ * says, as wide as its label. Done, after the page, returns to App preferences and does nothing
+ * else.
  */
 import { StyleSheet, Text, View } from "react-native";
 
 import { PageHeading } from "../../../components/content/blocks";
 import { Button } from "../../../components/controls/inputs";
 import { ChoiceGroup, ChoiceRow } from "../../../components/controls/settings-rows";
-import { useLayout } from "../../../components/shell/layout";
 import { LANGUAGE_CHOICES, LANGUAGE_NAMES, useLanguage, useText, type LanguageChoice } from "../../../i18n";
 import type { PreferencesSnapshot } from "../../../services/preferences/app-preferences";
 import { colors, space, type } from "../../../theme";
@@ -32,7 +32,6 @@ export function LanguageScreen({
   readonly actions: LanguageActions;
   readonly onDone: () => void;
 }) {
-  const { compact } = useLayout();
   const t = useText();
   const l = t.language;
   const { language, system } = useLanguage();
@@ -44,7 +43,7 @@ export function LanguageScreen({
         ? { label: l.unknown.action, onPress: actions.check }
         : null;
   return (
-    <AppSettingsShell page="preferences" inner={l.title}>
+    <AppSettingsShell page="preferences" inner={l.title} footer={{ actions: [{ label: l.done, onPress: onDone }] }}>
       <PageHeading title={l.title} lead={l.lead} />
       <ChoiceGroup label={l.title}>
         {LANGUAGE_CHOICES.map((choice) => (
@@ -65,21 +64,18 @@ export function LanguageScreen({
       </ChoiceGroup>
       <View style={styles.status} accessibilityLiveRegion="polite">
         <Text style={styles.statusTitle}>{status.title}</Text>
-        {status.lines(LANGUAGE_NAMES[language], choiceName(preferences.saved, t)).map((line) => (
+        {status.lines(LANGUAGE_NAMES[language], choiceName(preferences.saved, t), preferences.language === "system").map((line) => (
           <Text key={line} style={styles.statusLine}>
             {line}
           </Text>
         ))}
         {action !== null ? (
           <View style={styles.action}>
-            <Button label={action.label} onPress={action.onPress} primary wide={compact} />
+            <Button label={action.label} onPress={action.onPress} primary />
           </View>
         ) : null}
       </View>
       <Text style={styles.note}>{l.note}</Text>
-      <View style={styles.action}>
-        <Button label={l.done} onPress={onDone} wide={compact} />
-      </View>
     </AppSettingsShell>
   );
 }
@@ -89,6 +85,6 @@ const styles = StyleSheet.create({
   statusTitle: { ...type.readingMedium, color: colors.text },
   statusLine: { ...type.body, color: colors.text },
   note: { ...type.caption, color: colors.textSecondary, marginTop: space.lg },
-  // Each action at the start of its own row, there whatever the language.
+  // At the start of its own row, there whatever the language.
   action: { flexDirection: "row", marginTop: space.md },
 });

@@ -1,11 +1,12 @@
 /**
  * Leaving pages with the real router (expo-router's `renderRouter`, the App's own route modules
  * and the same layout of open flows as the root's), over stand-in services: Close returns to the
- * page a flow was entered from, however many of its pages were visited; Settings opened from
- * getting started closes back to it, and getting started hands over to Settings only when it
- * finishes; a page's path goes up to the pages above it (here, on a phone, the one just above);
- * Settings has no Settings button of its own
- * (Figma Navigation ownership 3401:4237).
+ * page a flow was entered from, however many of its pages were visited; adding a Host opened from
+ * Settings is a page of Settings (Figma Settings entry flows 5520:6868), its path closing it up to
+ * the page named and Back to app leaving Settings; Settings opened from getting started closes
+ * back to it, and getting started hands over to Settings only when it finishes; a page's path
+ * goes up to the pages above it (here, on a phone, the one just above); Settings has no Settings
+ * button of its own (Figma Navigation ownership 3401:4237).
  */
 import { describe, expect, it, jest } from "@jest/globals";
 import { Slot, router, useNavigationContainerRef } from "expo-router";
@@ -136,36 +137,33 @@ async function app(initialUrl: string, options: { readonly desktop?: boolean; re
   return { ...made, shown };
 }
 
-const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const press = (label: string | RegExp) => act(() => fireEvent.press(screen.getByLabelText(label)));
 
 describe("this computer's page in the desktop application, with the real router", () => {
   const STOPPED: LocalHostStep = { step: "service", service: { state: "stopped", owned: false, problem: null } };
 
-  it("opened from Settings: Manage this Host hands over to it, and closing Settings returns where Settings was opened from", async () => {
+  it("from Settings, Connect another device is Add a Host there too (Figma D00), never this computer's page: Saved Hosts goes up to the Hosts, Back to app leaves Settings", async () => {
     await app("/workbench", { desktop: true });
     await press("Settings");
-    await press("Set up a device");
+    await press("Connect another device");
     expect(screen).toHavePathname("/welcome");
-    expect(screen.getByText("Connected to My Mac")).toBeTruthy();
-    await press("Manage this Host");
-    expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Hosts");
+    expect(screen.getAllByText("Add a Host").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Connected to My Mac")).toBeNull();
+    await press(/^Saved Hosts, /);
     expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
 
-  it("opened from Settings: Other Hosts opens Settings over it, closing back to it; then it closes where it was opened from", async () => {
+  it("from the Hosts, Add Host is Add a Host; its path's Hosts closes it back to them, whatever this computer's Host is doing", async () => {
     await app("/workbench", { desktop: true, step: STOPPED });
     await press("Settings");
-    await press("Set up a device");
-    await press("Other Hosts");
-    expect(screen).toHavePathname("/settings/hosts");
-    await press("Back to app");
+    await press(/^Hosts, /);
+    await press("Add Host");
     expect(screen).toHavePathname("/welcome");
-    expect(screen.getByText("Management service is stopped")).toBeTruthy();
-    await press("Close Onboarding");
-    expect(screen).toHavePathname("/settings");
+    expect(screen.queryByText("Management service is stopped")).toBeNull();
+    await press("Hosts");
+    expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
     expect(screen).toHavePathname("/workbench");
   });
@@ -187,30 +185,40 @@ describe("this computer's page in the desktop application, with the real router"
 });
 
 describe("leaving pages with the real router", () => {
-  it("closes getting started opened from Settings back to Settings, however many of its pages were visited", async () => {
+  it("adding a Host opened from Settings: its path goes up within it and out of it, however many of its pages were visited; Back to app leaves Settings at once", async () => {
     await app("/interaction");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Set up a device");
+    await press("Connect another device");
     expect(screen).toHavePathname("/welcome");
-    await press("Installation guide");
+    await press(/^Get AlphaAvatar, /);
     expect(screen).toHavePathname("/install");
-    await press("Connect to a Host"); // Back to the first page of getting started: still one flow.
+    await press("Add Host"); // Up to Add a Host: still one flow.
     expect(screen).toHavePathname("/welcome");
-    await press("Installation guide");
-    await press("Close Onboarding");
-    expect(screen).toHavePathname("/settings");
+    await press(/^Get AlphaAvatar, /);
+    await press("Add Host");
+    await press("Hosts"); // Closed up to the Hosts, in Settings still
+    expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
+    expect(screen).toHavePathname("/interaction");
+
+    await press("Settings");
+    await press("Set up a Host");
+    expect(screen).toHavePathname("/install");
+    await press("Back to app"); // From inside adding a Host: Settings and it, left together
     expect(screen).toHavePathname("/interaction");
   });
 
-  it("closes pairing opened from the Hosts back to the Hosts", async () => {
+  it("pairing opened from the Hosts: its path goes up to Add a Host, then the Hosts", async () => {
     await app("/workbench");
     await press("Settings");
-    await press("Open Hosts");
+    await press(/^Hosts, /);
     await press("Add Host");
+    await press(/^Open invitation, /);
     expect(screen).toHavePathname("/pair");
-    await press("Close Onboarding");
+    await press("Add Host");
+    expect(screen).toHavePathname("/welcome");
+    await press("Hosts");
     expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
     expect(screen).toHavePathname("/workbench");
@@ -220,26 +228,29 @@ describe("leaving pages with the real router", () => {
     const ENDED = { kind: "local" as const, requestId: "Zm9yLXRoZS10ZXN0LTAwMQ", address: "http://127.0.0.1:8091", deviceName: "AlphaAvatar in a browser" };
     const HERE = { kind: "local", address: ENDED.address, routes: [ENDED.address], code: "", generation: null, expected: null, deviceName: ENDED.deviceName, persistence: "remembered" }; // As the App on a device asks it: what its Keychain keeps
 
-    it("from the Hosts: reviews this Host again on the same page, asking nothing; Close still returns to the Hosts", async () => {
+    it("from the Hosts: reviews this Host again on the same page, asking nothing; its path still goes up to the Hosts", async () => {
       const { runtime, pairing } = await app("/workbench");
       await press("Settings");
-      await press("Open Hosts");
+      await press(/^Hosts, /);
       await press("Add Host");
+      await press(/^Open invitation, /);
       await act(() => pairing.set({ step: "rejected", entryId: "e", of: ENDED }));
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
       expect(service.begin).toHaveBeenCalledWith(HERE);
       expect(service.request).not.toHaveBeenCalled();
       expect(screen).toHavePathname("/pair");
-      await press("Close Onboarding");
+      await press("Add Host");
+      await press("Hosts");
       expect(screen).toHavePathname("/settings/hosts");
     });
 
-    it("access removed after approval (left), from the Hosts: reviews this Host again, asking nothing; Close returns to the Hosts", async () => {
+    it("access removed after approval (left), from the Hosts: reviews this Host again, asking nothing; its path goes up to the Hosts", async () => {
       const { runtime, pairing } = await app("/workbench");
       await press("Settings");
-      await press("Open Hosts");
+      await press(/^Hosts, /);
       await press("Add Host");
+      await press(/^Open invitation, /);
       await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       await press("Review access");
@@ -247,15 +258,14 @@ describe("leaving pages with the real router", () => {
       expect(service.begin).toHaveBeenCalledWith(HERE);
       expect(service.request).not.toHaveBeenCalled();
       expect(screen).toHavePathname("/pair");
-      await press("Close Onboarding");
+      await press("Add Host");
+      await press("Hosts");
       expect(screen).toHavePathname("/settings/hosts");
     });
 
-    it("access removed after approval (left), from getting started: the same; Close returns to Settings", async () => {
-      const { runtime, pairing } = await app("/workbench");
-      await press("Settings");
-      await press("Set up a device");
-      await press("Open invitation");
+    it("access removed after approval (left), from the first use: the same; Close returns where getting started belongs", async () => {
+      const { runtime, pairing } = await app("/welcome");
+      await press(/^Open invitation, /);
       await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
@@ -263,15 +273,12 @@ describe("leaving pages with the real router", () => {
       expect(service.request).not.toHaveBeenCalled();
       expect(screen).toHavePathname("/pair");
       await press("Close Onboarding");
-      expect(screen).toHavePathname("/settings");
+      expect(screen).toHavePathname("/interaction");
     });
 
-    it("from getting started: reviews this Host again on the same page; Close returns as it would have without it", async () => {
-      const { runtime, pairing } = await app("/workbench");
-      await press("Settings");
-      await press("Set up a device");
-      expect(screen).toHavePathname("/welcome");
-      await press("Open invitation");
+    it("from the first use: reviews this Host again on the same page; Close returns as it would have without it", async () => {
+      const { runtime, pairing } = await app("/welcome");
+      await press(/^Open invitation, /);
       expect(screen).toHavePathname("/pair");
       await act(() => pairing.set({ step: "withdrawn", entryId: "e", of: ENDED }));
       await press("Review access");
@@ -280,17 +287,17 @@ describe("leaving pages with the real router", () => {
       expect(service.request).not.toHaveBeenCalled();
       expect(screen).toHavePathname("/pair");
       await press("Close Onboarding");
-      expect(screen).toHavePathname("/settings"); // Getting started opened from Settings closes back to it
+      expect(screen).toHavePathname("/interaction"); // Opened from nowhere: where getting started belongs
     });
   });
 
   it("goes up from a Host's connection page to its overview (Overview chosen there), and from the overview to the Hosts", async () => {
     await app("/workbench");
     await press("Settings");
-    await press("Open Hosts");
-    await press("My Mac, manage");
+    await press(/^Hosts, /);
+    await press(/^My Mac · Remote, /);
     expect(screen).toHavePathname("/settings/host/host-a");
-    await press("Connection details");
+    await press(/^Connection details, /);
     expect(screen).toHavePathname("/settings/host/host-a/connection");
     expect(screen.getByRole("button", { name: "Overview" }).props.accessibilityHint).toBe("Shows the pages of My Mac"); // Overview chosen
     await press("My Mac");
@@ -314,11 +321,11 @@ describe("leaving pages with the real router", () => {
   it("hands getting started's entry to Settings when it ends on the Host just paired", async () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
-    await press("Set up a device");
-    await press("Open invitation");
+    await press("Connect another device");
+    await press(/^Open invitation, /);
     expect(screen).toHavePathname("/pair");
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
-    await press("Open Host overview");
+    await press("Open Host");
     expect(screen).toHavePathname("/settings/host/host-a");
     await press("Hosts");
     await press("Back to app");
@@ -334,14 +341,14 @@ describe("leaving pages with the real router", () => {
   it("follows the history's Back, and a page reached from outside: a flow left that way is not returned to", async () => {
     await app("/interaction");
     await press("Settings");
-    await press("Set up a device");
+    await press("Connect another device");
     expect(screen).toHavePathname("/welcome");
     await testRouter.back("/settings");
     await press("Back to app");
     expect(screen).toHavePathname("/interaction");
 
     await press("Settings");
-    await press("Set up a device");
+    await press("Connect another device");
     await testRouter.navigate("/settings");
     await press("Back to app");
     expect(screen).toHavePathname("/interaction");
@@ -359,34 +366,27 @@ describe("Settings opened from getting started", () => {
     expect(screen.getByLabelText("Host address").props.value).toBe("https://my-mac.local:8091");
   });
 
-  it("closes back to the welcome page it was opened from (its Saved Hosts)", async () => {
-    await app("/workbench");
-    await press("Settings");
-    await press("Set up a device");
-    await press("Saved Hosts");
+  it("closes back to the first use's Add a Host it was opened from (its Saved Hosts)", async () => {
+    await app("/welcome");
+    await press(/^Saved Hosts, /);
     expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
     expect(screen).toHavePathname("/welcome");
     await press("Close Onboarding");
-    expect(screen).toHavePathname("/settings");
-    await press("Back to app");
-    expect(screen).toHavePathname("/workbench");
+    expect(screen).toHavePathname("/interaction");
   });
 
-  it("stacks over getting started opened from Settings: each Close leaves one", async () => {
-    await app("/workbench");
-    await press("Settings");
-    await press("Set up a device");
-    await press("Installation guide");
-    expect(screen).toHavePathname("/install");
+  it("stacks: adding a Host opened from Settings opened over the first use leaves with that Settings; then the first use's Close", async () => {
+    await app("/install");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
+    await press("Connect another device");
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.queryByLabelText("Close Onboarding")).toBeNull(); // A page of Settings here
     await press("Back to app");
     expect(screen).toHavePathname("/install");
     await press("Close Onboarding");
-    expect(screen).toHavePathname("/settings");
-    await press("Back to app");
-    expect(screen).toHavePathname("/workbench");
+    expect(screen).toHavePathname("/interaction");
   });
 
   it("leaves a pairing under way as it is, and returns to it", async () => {
@@ -394,11 +394,11 @@ describe("Settings opened from getting started", () => {
     const request = { entryId: "host-a", requestId: "request-1", kind: "invitation" as const, comparisonCode: null, expiresAt: null, scopes: ["manage" as const], deviceName: "Phone" };
     await act(() => pairing.set({ step: "waiting", request, interrupted: false, compatibility: null }));
     await testRouter.push("/pair");
-    expect(screen.getByText("Approve on the computer")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     await press("Settings");
     await press("Back to app");
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByText("Approve on the computer")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     const services = runtime.services.pairing as unknown as { cancel: jest.Mock; stopWaiting: jest.Mock; withdraw: jest.Mock };
     expect(services.cancel).not.toHaveBeenCalled();
     expect(services.stopWaiting).not.toHaveBeenCalled();
@@ -426,14 +426,14 @@ describe("an invitation, once per history entry", () => {
     await press("Settings");
     await press("Back to app");
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByText("Approve on the computer")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     expect(begin).toHaveBeenCalledTimes(1);
 
     // Settings over it, left by the history's Back: the same entry again.
     await press("Settings");
     await testRouter.back();
     expect(screen).toHavePathname("/pair"); // The entry as it was: its invitation in its address.
-    expect(screen.getByText("Approve on the computer")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     expect(begin).toHaveBeenCalledTimes(1);
 
     // A new invitation is a new entry: begun (the service decides whether it waits).
@@ -491,15 +491,11 @@ describe("an invitation the system gives the page shown", () => {
 });
 
 describe("links the system opens after going back", () => {
-  it("make new entries, not the history's Forward: Close returns to the outer Settings' caller", async () => {
+  it("make new entries, not the history's Forward: Back to app returns to Settings' caller", async () => {
     await app("/workbench");
     await press("Settings");
-    await press("Set up a device");
-    await press("Settings"); // Inner Settings, over getting started.
-    await act(() => {
-      router.back();
-      router.back();
-    });
+    await press("Connect another device"); // Adding a Host, over Settings
+    await act(() => router.back());
     expect(screen).toHavePathname("/settings");
     for (const page of ["settings/hosts", "settings/preferences"]) {
       await act(async () => system.link!({ url: `alphaavatar://${page}` }));
@@ -515,10 +511,10 @@ describe("the history's Forward to a Host just paired", () => {
   it("returns to the Settings it was handed to, closing to that Settings' caller", async () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
-    await press("Set up a device");
-    await press("Open invitation");
+    await press("Connect another device");
+    await press(/^Open invitation, /);
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
-    await press("Open Host overview");
+    await press("Open Host");
     expect(screen).toHavePathname("/settings/host/host-a");
     const saved = container.current!.getRootState();
 
@@ -536,46 +532,42 @@ describe("the history's Forward to a Host just paired", () => {
 });
 
 describe("going back past flows", () => {
-  it("leaves the inner Settings going back two entries at once to the outer one: Close returns to the outer one's caller", async () => {
-    await app("/workbench");
+  // The first use's getting started, Settings over it, and adding a Host from those Settings over
+  // that: three flows, the same path twice.
+  async function stacked() {
+    await app("/welcome");
     await press("Settings");
-    await press("Set up a device");
-    await press("Settings"); // Inner Settings, over getting started.
-    expect(screen).toHavePathname("/settings");
+    await press(/^Hosts, /);
+    await press("Add Host"); // The inner Add a Host, over the Settings
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.queryByLabelText("Close Onboarding")).toBeNull();
+  }
+
+  it("leaves the inner flows going back two entries at once to the outer one: its Close returns where it belongs", async () => {
+    await stacked();
     await act(() => {
       router.back();
       router.back();
     });
-    expect(screen).toHavePathname("/settings");
-    await press("Back to app");
-    expect(screen).toHavePathname("/workbench");
+    expect(screen).toHavePathname("/welcome");
+    await press("Close Onboarding"); // The outer one's, the first use's
+    expect(screen).toHavePathname("/interaction");
   });
 
-  it("tells an outer Settings page from an inner one by its place, not its path", async () => {
-    await app("/workbench");
-    await press("Settings");
-    await press("Open Hosts"); // Outer Settings, at its Hosts.
-    await press("Add Host");
-    await press("Settings"); // Inner Settings, at its overview.
-    await act(() => {
-      router.back();
-      router.back();
-    });
-    expect(screen).toHavePathname("/settings/hosts");
-    await press("Back to app");
-    expect(screen).toHavePathname("/workbench");
+  it("tells the outer Add a Host from the inner one by its place, not its path", async () => {
+    await stacked();
+    await testRouter.back("/settings/hosts");
+    await press("Back to app"); // Settings closes to its caller: the outer one
+    expect(screen).toHavePathname("/welcome");
+    expect(screen.getByLabelText("Close Onboarding")).toBeTruthy();
   });
 
   it("going back one entry at a time, closes each flow back to its own caller", async () => {
-    await app("/workbench");
-    await press("Settings");
-    await press("Set up a device");
-    await press("Settings");
+    await stacked();
+    await testRouter.back("/settings/hosts");
     await testRouter.back("/welcome");
     await press("Close Onboarding");
-    expect(screen).toHavePathname("/settings");
-    await press("Back to app");
-    expect(screen).toHavePathname("/workbench");
+    expect(screen).toHavePathname("/interaction");
   });
 });
 

@@ -19,7 +19,7 @@ It is bound to the Host identity it was made for (never to a route) and kept, wi
 
 ### Save mode
 
-On the Web a credential is kept for this tab's session or remembered in this browser, and the person can move it from one to the other on the Host's Connection page (Change save mode), or from the pairing page when saving did not finish (O24).
+On the Web a credential is kept for this tab's session or remembered in this browser, and the person can move it from one to the other from the Host's Connection details (its Save mode row), or from the pairing page when saving did not finish (O24).
 A move stays in this website's own store: nothing goes through a URL, the clipboard or another origin, nothing is sent to the Host, no new pairing is made and the Host's grant does not change.
 
 1. The credential, with its pairing request, is written under a new name kept the new way, and read back: there, as written and kept the way asked.
@@ -53,6 +53,7 @@ Another identity key at an address is another Host, and never gets it; a route o
 
 Forgetting a Host removes its record and secrets from this device only.
 The device stays paired on the Host until it is revoked there (or until it leaves, withdrawing or revoking itself), and the Avatar keeps running: forgetting here and revoking on the Host are different actions.
+Forgetting goes in two stages, the credential first and then the record (`HostRegistryError.stage`), and the page says which did not finish (Figma C41 5519:30764): a credential not removed (Try local removal again), one whose removal cannot be told, a record not removed once the credential was (Retry local cleanup), or a record whose removal cannot be told (Reload saved Hosts, which reads the records again and goes on as forgotten if it is gone); each retry forgets again, never pairs or revokes.
 
 ## Connections
 
@@ -92,7 +93,8 @@ A server error answering `/hello` (the Host failing or restarting, a proxy befor
 
 ### What is shown, and refusals
 
-The App shows each of these apart, with the Avatar's state and the configuration as facts (a running configuration's source, the bundles, the default bundle, the last failure, a needed restart).
+The App shows each of these apart (Figma C05): the Host's Overview gives its status and one Connection details row, and Connection details lists the connection in use, the Host's identity, this device's access and compatibility, each with when it was checked.
+Setup shows the saved bundles and the saved default as read from the Host, each with its source and time; one not read is said so, never shown as an empty configuration, and management access is named only when this device lacks it.
 What was never read is unknown; what was read before the connection was lost is marked as last seen.
 
 A 401 stops authenticated reads and removes the refused credential; a 403 means the credential lacks a scope, and it is kept.
@@ -106,10 +108,11 @@ Three actions end something of a Host, each its own, none of them the others':
 
 | Action | Where | What it changes | What it keeps |
 | --- | --- | --- | --- |
-| Disconnect | The Host's Connection page | This device's connection to that Host: no check or operation goes to it, on its own or otherwise, until Connect. | Its record, credential and save mode; the Host's grant; the Avatar as it is. |
-| Forget | The Host's Connection page | This device's record and credential of the Host, removed; nothing is sent. | The Host's grant: the device stays listed there until revoked; the Avatar as it is. |
+| Disconnect | The Host's Connection details | This device's connection to that Host: no check or operation goes to it, on its own or otherwise, until Reconnect. | Its record, credential and save mode; the Host's grant; the Avatar as it is. |
+| Forget | The Host's Connection details | This device's record and credential of the Host, removed; nothing is sent. | The Host's grant: the device stays listed there until revoked; the Avatar as it is. |
 | Revoke | Access, on the Host | The device's authorization, on the Host. | This device's records until it finds itself refused (a 401 removes the credential then). |
 
+A disconnection whose saving cannot be told is shown as Checking your change, and Continue checking reads the records again, never disconnecting or connecting again (Figma LC09).
 A Host disconnected stays so across the foreground coming back, a change of network and a restart: the record keeps it (`disconnected`), and supervision connects it only once the person connects it again, the Host's identity and this device's access checked first.
 What was read before stays shown as last seen; disconnecting sends no stop and says nothing of the Avatar, whose state is read again only once connected.
 An answer still on its way when disconnecting is dropped.
@@ -166,7 +169,10 @@ iOS has no API that reads the setting, and the first time, while its alert is up
 While a pairing page shows that step, a connection there is left waiting (no deadline, nothing polled, nothing sent): once iOS lets it through, the same check is made again by itself, once.
 Another invitation, a cancel, the page's service closing or the last pairing page leaving ends it first, natively too; leaving keeps the step and whatever was sent or kept.
 
+In a browser, where a credential can be kept for this tab or remembered, the person chooses first (Figma C21B), for an invitation opened by a link as for one pasted or an address entered; nothing is begun or noted before.
 Then the App makes a request ID and a credential and keeps them (with the code, name and scopes) before anything carries them, has the identity sign a fresh challenge, and asks for `manage` under its own request ID with the credential's hash.
+The page says which it is doing at its real points: saving the request on this device until it is kept, then sending it (Figma O29); no read-back is shown, since pairing makes none.
+A request that could not be saved here was never sent: the page says what storage reported, what it left, and in which save mode, and in a browser offers to choose another (O41).
 An answer lost leaves the request kept.
 Going on, its credential is confirmed first (it may have been approved, and the Host restarted since): confirmed, it is saved, never asked for again; refused by the Host as unknown, the request is sent again as it was, and the Host finds the same request; no answer keeps everything.
 A credential a device holds already is refused as a new request (`already_paired`) and confirmed instead.
@@ -261,7 +267,7 @@ What a page shows is as the Host last said, and said to be: after a reading that
 ## The Web App: developers and demos
 
 On Linux, and for demos, the App runs in a browser, a client authorized of its own.
-On the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this App's Web export), getting started offers "Authorize this browser" (`services/pairing`, `beginLocal`): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's computer.
+On the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this App's Web export), Get AlphaAvatar offers "Authorize this browser" under AlphaAvatar already installed (`services/pairing`, `beginLocal`; Figma O10): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's computer.
 On macOS that is the desktop application's Host window; on Linux, in a terminal on that computer, `alphaavatar host pair` shows the requests waiting with their comparison codes and approves one once checked ([pairing devices](../cli/host.md#pairing-devices)).
 Once the first authorization has closed, Linux has no command to open the local window again yet; other devices pair by the invitation `alphaavatar host pair` shows.
 

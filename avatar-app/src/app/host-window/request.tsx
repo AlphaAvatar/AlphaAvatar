@@ -2,6 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { paths, useNavigate } from "../../components/shell/navigation";
+import { useText } from "../../i18n";
 import { hostWindowBridge, type HostInfo } from "../../platform/desktop";
 import { HostRequestScreen } from "../../screens/settings/hosts/host/access/window/request/HostRequestScreen";
 import { HostWindow } from "../../services/pairing/host-window";
@@ -16,6 +17,7 @@ import { HostWindow } from "../../services/pairing/host-window";
  */
 export default function HostRequestPage() {
   const navigate = useNavigate();
+  const w = useText().hostWindow;
   const { request } = useLocalSearchParams<{ request?: string }>();
   const focus = request ?? null;
   const bridge = useMemo(() => hostWindowBridge(), []);
@@ -37,7 +39,7 @@ export default function HostRequestPage() {
       shown = false;
     };
   }, [bridge, target, asked]);
-  const home = focus === null ? { label: "Back to AlphaAvatar Host", path: paths.hostApp } : { label: "Back to devices", path: paths.hostDevices };
+  const home = focus === null ? { label: w.backToHost, path: paths.hostApp } : { label: w.backToAccess, path: paths.hostDevices };
   return (
     <HostRequestScreen
       step={step}
@@ -51,6 +53,7 @@ export default function HostRequestPage() {
         setAsked((count) => count + 1);
       }}
       onOpenApp={() => navigate.replace(paths.welcome)}
+      onDevices={bridge === null ? undefined : () => navigate.replace(paths.hostDevices)}
       home={bridge === null ? undefined : { label: home.label, onPress: () => navigate.replace(home.path) }}
     />
   );

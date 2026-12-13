@@ -845,7 +845,7 @@ describe("storage that fails", () => {
     secrets.faults.fail("delete");
 
     const error = await failure(hosts.forget(host.id));
-    expect(error).toMatchObject({ kind: "storage", outcome: "unchanged" });
+    expect(error).toMatchObject({ kind: "storage", outcome: "unchanged", stage: "credential" });
     expect(hosts.snapshot().hosts[0]?.credential.state).toBe("held");
     expect((await loaded()).snapshot().hosts).toHaveLength(1);
 
@@ -871,7 +871,7 @@ describe("storage that fails", () => {
     secrets.faults.fail("persistenceOf", 1, { skip: 1 });
 
     const error = await failure(hosts.forget(host.id));
-    expect(error.outcome).toBe("unknown");
+    expect([error.outcome, error.stage]).toEqual(["unknown", "credential"]);
     expect(hosts.snapshot().hosts[0]?.credential.state).toBe("unknown");
 
     // Reloaded, it is known again: gone.
@@ -884,7 +884,7 @@ describe("storage that fails", () => {
     const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
     records.faults.fail("set");
 
-    expect(await failure(hosts.forget(host.id))).toMatchObject({ kind: "storage", outcome: "partial" });
+    expect(await failure(hosts.forget(host.id))).toMatchObject({ kind: "storage", outcome: "partial", stage: "record" });
     expect(secrets.values.size).toBe(0);
     expect(hosts.snapshot().hosts[0]?.credential.state).toBe("none");
 
@@ -892,6 +892,25 @@ describe("storage that fails", () => {
     expect(again.snapshot().hosts[0]?.credential.state).toBe("none");
     await again.forget(host.id);
     expect(again.snapshot().hosts).toEqual([]);
+  });
+
+  it("says where a forget stopped: the record, its credential removed but whether it went unknown; or, holding none, the record alone", async () => {
+    const hosts = await loaded();
+    const host = await paired(hosts, "http://127.0.0.1:8091", ID_A, CRED_A);
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    expect(await failure(hosts.forget(host.id))).toMatchObject({ kind: "storage", outcome: "unknown", stage: "record" });
+    expect(secrets.values.size).toBe(0);
+
+    const plain = await hosts.add({ name: "Lab", address: "http://127.0.0.1:8092" }); // No credential
+    records.faults.fail("set");
+    expect(await failure(hosts.forget(plain.id))).toMatchObject({ kind: "storage", outcome: "unchanged", stage: "record" });
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    expect(await failure(hosts.forget(plain.id))).toMatchObject({ outcome: "unknown", stage: "record" });
+    // Read again, it is gone: what was not known was written.
+    await hosts.reread();
+    expect(hosts.snapshot().hosts.map((entry) => entry.id)).not.toContain(plain.id);
   });
 
   it("clears only the credential of the request given, never one kept since", async () => {

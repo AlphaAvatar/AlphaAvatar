@@ -4,9 +4,12 @@
  */
 import { describe, expect, it } from "@jest/globals";
 
-import { versionAdvice } from "../../src/components/host/versions";
+import * as versions from "../../src/components/host/versions";
+import { en } from "../../src/i18n/messages/en";
 import { APP_VERSIONS, PROTOCOL, RELEASE_VERSION, relation, release } from "../../src/protocol";
 import { UNCONFIRMED, compatibilityOf, unreadable } from "../../src/services/connection/connection-view";
+
+const versionAdvice = (value: Parameters<typeof versions.versionAdvice>[0]) => versions.versionAdvice(value, en.host.facts.versions);
 
 describe("versions", () => {
   it("compare by their numbers, never as text", () => {

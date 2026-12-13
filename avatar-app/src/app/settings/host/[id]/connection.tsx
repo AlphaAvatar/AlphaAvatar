@@ -1,7 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
+import { useState } from "react";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
-import { HostConnectionScreen } from "../../../../screens/settings/hosts/host/overview/connection/HostConnectionScreen";
+import { HostConnectionScreen, LocalRecordRemoved } from "../../../../screens/settings/hosts/host/overview/connection/HostConnectionScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost, useStillShowing } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
@@ -14,7 +15,28 @@ export default function HostConnection() {
   const managed = useManagedHost(id);
   const showing = useStillShowing(id);
   const now = useNow();
+  // This computer's Host, its local record removed from this page (LC04): said here, by its ID.
+  const [removed, setRemoved] = useState<string | null>(null);
+  if (removed === id) {
+    return (
+      <LocalRecordRemoved
+        onHosts={() => navigate.replace(paths.hosts)}
+        onFind={() => {
+          void localHost.find();
+          navigate.replace(paths.hosts);
+        }}
+      />
+    );
+  }
   if (managed.entry === null || managed.connection === null) return <HostMissing list={managed.list} />;
+  const { local } = managed.entry;
+  // Forgotten, going on is this page's only while it still shows this Host (it does, saying it
+  // is gone, unless left meanwhile): to the Hosts; this computer's Host, to what was removed.
+  const forgotten = () => {
+    if (!showing(id)) return;
+    if (local) setRemoved(id);
+    else navigate.replace(paths.hosts);
+  };
   return (
     <HostConnectionScreen
       entry={managed.entry}
@@ -28,13 +50,16 @@ export default function HostConnection() {
       onConnected={async (connected) => {
         await registry.setConnected(id, connected);
       }}
-      onSaveMode={client.sessionSecrets && !managed.entry.local ? () => navigate.replace(paths.hostSaveMode(id)) : undefined}
-      onForget={async () => {
-        // Forgetting, once admitted, ends; going on to the Hosts is this page's only while it
-        // still shows this Host (it does, saying it is gone, unless left meanwhile).
-        await registry.forget(id);
-        if (showing(id)) navigate.replace(paths.hosts);
+      onReread={async () => {
+        await registry.reread();
+        return registry.snapshot().hosts.find((host) => host.id === id) ?? null;
       }}
+      onSaveMode={client.sessionSecrets && !local ? () => navigate.replace(paths.hostSaveMode(id)) : undefined}
+      onForget={async () => {
+        await registry.forget(id);
+        forgotten();
+      }}
+      onForgotten={forgotten}
       onAddRoute={async (address) => {
         await registry.addRoute(id, address);
       }}

@@ -4,9 +4,11 @@
  * back while the current one stays in use (O43); not moved, the current mode kept (O44); not
  * known, both copies kept until the saved record is read (O45); moved (O46), its earlier copy
  * perhaps left (O47). The move is the service's: leaving the page leaves it as it stands, and
- * coming back shows it. Nothing here is sent to the Host or asks it for anything.
+ * coming back shows it. Nothing here is sent to the Host or asks it for anything. Figma places
+ * these steps in Add Host; they stay a page of the Connection details, where the save mode is
+ * shown. The actions follow the content (the shell's), the note is plain text.
  */
-import { FactCard, PageHeading, Panel } from "../../../../../../../components/content/blocks";
+import { Body, FactCard, PageHeading, Panel } from "../../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../../components/controls/inputs";
 import { useText } from "../../../../../../../i18n";
 import type { HostEntry } from "../../../../../../../services/hosts/host-registry";
@@ -56,7 +58,7 @@ export function SaveModeScreen({
         lead: t.moving.lead,
         facts: [
           { caption: t.moving.kept, title: current === null ? "" : mode(current), lines: [t.moving.keptLine], tone: "waiting" },
-          { caption: t.title, title: t.moving.move(step.move, mode(OTHER[step.to]), mode(step.to)) },
+          { caption: t.moving.move, title: t.moving.moveLine(step.move, mode(OTHER[step.to]), mode(step.to)) },
         ],
         actions: [],
         status: t.moving.status,
@@ -66,7 +68,7 @@ export function SaveModeScreen({
       shown = {
         title: t.failed.title,
         lead: t.failed.lead,
-        facts: [{ caption: t.failed.kept, title: current === null ? "" : mode(current), lines: [t.failed.keptLine, step.problem], tone: "failed" }],
+        facts: [{ caption: t.failed.kept, title: current === null ? "" : mode(current), lines: [t.failed.reasons[step.reason], t.failed.keptLine], tone: "failed" }],
         actions: [
           { label: t.failed.keep, onPress: done },
           { label: t.failed.retry, onPress: () => actions.move(step.to), primary: true },
@@ -86,7 +88,7 @@ export function SaveModeScreen({
       shown = {
         title: t.missing.title,
         lead: t.missing.lead,
-        facts: [{ caption: t.title, title: t.missing.title, lines: [t.missing.line], tone: "failed" }],
+        facts: [{ caption: t.missing.caption, title: t.missing.title, lines: [t.missing.line], tone: "failed" }],
         actions: [{ label: t.missing.done, onPress: done, primary: true }],
       };
       break;
@@ -94,7 +96,7 @@ export function SaveModeScreen({
       shown =
         step.cleanup === "done"
           ? {
-              title: t.moved.title(mode(step.to)),
+              title: t.moved.title(t.short[step.to]),
               lead: t.moved.lead,
               facts: [
                 { caption: t.moved.active, title: mode(step.to), tone: "healthy" },
@@ -104,7 +106,7 @@ export function SaveModeScreen({
             }
           : {
               title: t.incomplete.title,
-              lead: t.incomplete.lead(mode(step.to)),
+              lead: t.incomplete.lead(t.short[step.to]),
               facts: [{ caption: t.incomplete.kept, title: mode(step.to), lines: [t.incomplete.keptLine], tone: "healthy" }],
               actions: [
                 { label: t.incomplete.retry, onPress: actions.check },
@@ -134,13 +136,15 @@ export function SaveModeScreen({
 
   return (
     <HostShell entry={entry} page="connection" inner={t.title} problem={problem} onRetry={onRetry} footer={{ status: shown.status, actions: shown.actions }}>
-      <PageHeading eyebrow={`${entry.name} · ${t.title}`} title={shown.title} lead={shown.lead} />
-      <Panel>
-        {shown.facts.map((fact) => (
-          <FactCard key={fact.caption} fact={fact} />
-        ))}
-        <FactCard fact={{ caption: t.title, title: "", lines: [step.step === "idle" ? t.ask.note : t.effects] }} />
-      </Panel>
+      <PageHeading title={shown.title} lead={shown.lead} />
+      {shown.facts.length > 0 ? (
+        <Panel>
+          {shown.facts.map((fact) => (
+            <FactCard key={fact.caption} fact={fact} />
+          ))}
+        </Panel>
+      ) : null}
+      {step.step !== "idle" ? <Body>{t.effects}</Body> : shown.facts.length > 0 ? <Body>{t.ask.note}</Body> : null}
     </HostShell>
   );
 }

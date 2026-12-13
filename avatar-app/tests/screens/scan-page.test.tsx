@@ -91,7 +91,7 @@ beforeEach(() => {
   let ids = 0;
   runtime = new AppRuntime({
     records: new MemoryRecords(),
-    secrets: new MemorySecrets(),
+    secrets: new MemorySecrets(["remembered"]), // As the Keychain keeps them: no tab's session
     lock: runtimeLock(`scan-page-${locks}`),
     transport: network,
     activity: new FakeActivity(),
@@ -145,9 +145,9 @@ async function app(initialUrl = "/pair") {
 }
 
 describe("scanning the computer's code", () => {
-  it("from Add Host: Scan code, the camera on; the Host's invitation read: checked as a link is, both its routes kept; nothing sent until asked; read again late, not again", async () => {
-    await app();
-    await press("Scan code");
+  it("from Add a Host (D00): Scan an invitation, the camera on; the Host's invitation read: checked as a link is, both its routes kept; nothing sent until asked; read again late, not again", async () => {
+    await app("/welcome");
+    await press("Scan an invitation, Scan the QR code from the Host you want to connect to.");
     expect(screen).toHavePathname("/scan");
     await settled();
     expect(mockCamera.active).toBe(true);
@@ -263,11 +263,11 @@ describe("scanning the computer's code", () => {
     expect(mockCamera.active).toBe(true);
   });
 
-  it("not asked yet: Allow camera asks the system once; the person allowing it, the camera on", async () => {
+  it("not asked yet (O20): Enable camera asks the system once; the person allowing it, the camera on", async () => {
     mockCamera.access = "undetermined";
     await app("/scan");
     mockCamera.access = "granted";
-    await press("Allow camera");
+    await press("Enable camera");
     await settled();
     expect(mockCamera.asked).toBe(1);
     expect(mockCamera.active).toBe(true);
@@ -276,7 +276,7 @@ describe("scanning the computer's code", () => {
   it("a pairing waiting for approval: another invitation scanned waits for it to end (the pairing service's own queue)", async () => {
     await app();
     await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Check invitation");
+    await press("Continue checking");
     await settled();
     await press("Request access");
     await settled();

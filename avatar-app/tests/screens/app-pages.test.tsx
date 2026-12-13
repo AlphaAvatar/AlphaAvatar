@@ -7,6 +7,7 @@ import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking, StyleSheet, Text } from "react-native";
 
+import { PageHeading } from "../../src/components/content/blocks";
 import { Button, Toggle } from "../../src/components/controls/inputs";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
@@ -15,7 +16,9 @@ import { WelcomeScreen } from "../../src/screens/settings/hosts/add/welcome/Welc
 import { InteractionScreen } from "../../src/screens/interaction/InteractionScreen";
 import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
-import { AppSettingsShell } from "../../src/screens/settings/shells";
+import { AppSettingsShell, HostShell } from "../../src/screens/settings/shells";
+import { savedHost } from "../support/screens";
+import { TextProvider } from "../../src/i18n";
 import { colors } from "../../src/theme";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -36,7 +39,7 @@ beforeEach(() => {
   mockWidth.value = 1440;
 });
 
-const buttons = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+const buttons = () => screen.queryAllByRole("button").map((button) => button.props.accessibilityLabel as string);
 
 const UNSUPPORTED = /^(Install on|Scan|Start|Stop|Update|Upgrade|Check for updates|Run Doctor|Microphone)/;
 
@@ -94,16 +97,40 @@ describe("the shell", () => {
     expect(screen.getByText("01")).toBeTruthy(); // Steps keep their numbers
   });
 
-  it("keeps the footer's actions outside the scrolling page", async () => {
-    await render(
-      <Shell section="settings" location={{ title: "Settings" }} footer={{ status: "Read-only", actions: [{ label: "Done", onPress: jest.fn(), primary: true }] }}>
+  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): from the text's edge, the main one last; on a phone the main one first, one under another", async () => {
+    const actions = [{ label: "Reject", onPress: jest.fn() }, { label: "Approve", onPress: jest.fn(), primary: true }];
+    const shown = await render(
+      <Shell section="settings" location={{ title: "Settings" }} footer={{ status: "Read-only", actions }}>
         <Text>Page</Text>
       </Shell>,
     );
-    const done = screen.getByLabelText("Done");
-    let parent = done.parent;
-    while (parent !== null && parent.type !== "RCTScrollView") parent = parent.parent;
-    expect(parent).toBeNull();
+    const inScroll = (label: string) => {
+      let parent = screen.getByLabelText(label).parent;
+      while (parent !== null && parent.type !== "RCTScrollView") parent = parent.parent;
+      return parent !== null;
+    };
+    expect(inScroll("Approve")).toBe(true);
+    const order = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel).filter((label) => label === "Reject" || label === "Approve");
+    expect(order()).toEqual(["Reject", "Approve"]);
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    await shown.unmount();
+
+    mockWidth.value = 390;
+    await render(
+      <Shell section="settings" location={{ title: "Settings" }} footer={{ actions }}>
+        <Text>Page</Text>
+      </Shell>,
+    );
+    expect(order()).toEqual(["Approve", "Reject"]);
+    expect(StyleSheet.flatten(screen.getByLabelText("Approve").parent!.props.style)).toMatchObject({ flexDirection: "column" });
+  });
+});
+
+describe("page headings", () => {
+  it("grow with the system's text size up to half again, so a long word still fits a 320-point phone; the lead grows all the way", async () => {
+    await render(<PageHeading title="Device management requires permission" lead="This device can use its granted capabilities." />);
+    expect(screen.getByRole("header", { name: "Device management requires permission" }).props.maxFontSizeMultiplier).toBe(1.5);
+    expect(screen.getByText("This device can use its granted capabilities.").props.maxFontSizeMultiplier).toBeUndefined();
   });
 });
 
@@ -149,44 +176,92 @@ describe("the switch", () => {
 });
 
 describe("first use", () => {
-  it("on a device: show the code on the computer, open the invitation or enter it by hand; installing is guidance", async () => {
-    await render(<WelcomeScreen browser={false} hasHosts={false} />);
-    expect(screen.getByText("Connect to your computer")).toBeTruthy();
-    expect(screen.getByText("alphaavatar host pair")).toBeTruthy();
-    expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
-    expect(buttons()).not.toContain("Saved Hosts");
-    await fireEvent.press(screen.getByLabelText("Enter address & code"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/pair?mode=manual"); // Within getting started: in its place.
-    await fireEvent.press(screen.getByLabelText("Installation guide"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/install");
+  /** Anything that runs, installs or acts beyond this App, or a command to type. */
+  const ACTING = /^(Install on|Start|Stop|Update|Upgrade|Check for updates|Run Doctor|Microphone|Open AlphaAvatar)/;
+  const COMMAND = /alphaavatar (host|setup|doctor)|curl |install\.sh/;
+  const rows = () => screen.getAllByRole("button").map((button) => (button.props.accessibilityLabel as string).split(", ")[0]!).filter((label) => label !== "Close Onboarding" && !/^(Interaction|Workbench|Settings)$/.test(label));
+
+  it("D00: Add a Host's ways in as rows, each to its page; no CLI step", async () => {
+    await render(<WelcomeScreen hasHosts={false} scans={false} />);
+    expect(screen.getByText("Add a Host")).toBeTruthy();
+    expect(screen.getByText("STEP 1 OF 3 · CONNECT")).toBeTruthy();
+    expect(rows()).toEqual(["Open invitation", "Get AlphaAvatar", "Advanced connection"]);
+    expect(screen.queryByText(COMMAND)).toBeNull();
+    expect(screen.getByText(/connects to its local Host automatically/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^Open invitation, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair"); // Within getting started: in its place.
+    await fireEvent.press(screen.getByLabelText(/^Get AlphaAvatar, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/install");
+    await fireEvent.press(screen.getByLabelText(/^Advanced connection, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair?mode=manual");
   });
 
-  it("in a browser: install guidance, and connecting to a Host already installed, with no bypass", async () => {
-    await render(<WelcomeScreen browser hasHosts />);
-    expect(screen.getByText("Connect from your browser")).toBeTruthy();
-    expect(screen.getByText(/there is no bypass/)).toBeTruthy();
-    expect(buttons()).toContain("Saved Hosts");
-    await fireEvent.press(screen.getByLabelText("I have a Host address"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/pair?mode=manual"); // Within getting started: in its place.
+  it("D00: Scan an invitation only where this App has a code scanner; Saved Hosts only once Hosts are saved", async () => {
+    await render(<WelcomeScreen hasHosts scans />);
+    expect(rows()).toEqual(["Open invitation", "Scan an invitation", "Get AlphaAvatar", "Advanced connection", "Saved Hosts"]);
+    await fireEvent.press(screen.getByLabelText(/^Scan an invitation, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/scan");
+    await fireEvent.press(screen.getByLabelText(/^Saved Hosts, /));
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/settings/hosts"); // Settings opened over it
   });
 
-  it("in a browser the Host on this computer serves: authorize this browser there, without a code", async () => {
+  it("O10 on a computer: where to install, the downloads (the quick start), no command and no install or open button", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(<InstallScreen client="desktop" share={null} />);
+    expect(screen.getByText("Get AlphaAvatar")).toBeTruthy();
+    expect(screen.getByLabelText("This computer").props.accessibilityState).toEqual({ checked: true });
+    expect(screen.getByText("Install AlphaAvatar")).toBeTruthy();
+    expect(screen.getByText("AlphaAvatar already installed")).toBeTruthy();
+    expect(screen.queryByText(COMMAND)).toBeNull();
+    expect(buttons().filter((label) => ACTING.test(label))).toEqual([]);
+    await fireEvent.press(screen.getByLabelText("Available downloads"));
+    expect(open).toHaveBeenCalledWith(QUICK_START);
+
+    // Another device: its download page shared, or an invitation opened.
+    await fireEvent.press(screen.getByLabelText("Another device"));
+    expect(screen.getByText("Send the download page")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Open invitation"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair");
+  });
+
+  it("O10 in a browser the Host on this computer serves: AlphaAvatar already installed, authorize this browser there, without a code", async () => {
     const authorize = jest.fn();
-    await render(<WelcomeScreen browser hasHosts={false} onAuthorizeHere={authorize} />);
+    await render(<InstallScreen client="browser" share={null} onAuthorizeHere={authorize} />);
     expect(screen.getByText(/The Host on this computer opened this page/)).toBeTruthy();
-    expect(buttons()).not.toContain("Open installation guide"); // Installed already: it serves this page
     await fireEvent.press(screen.getByLabelText("Authorize this browser"));
     expect(authorize).toHaveBeenCalledTimes(1);
+    await render(<InstallScreen client="browser" share={null} />);
+    expect(screen.queryByLabelText("Authorize this browser")).toBeNull();
   });
 
-  it("guide installing with the release's commands, and offer no install button", async () => {
-    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
-    await render(<InstallScreen />);
-    expect(screen.getByText(/releases\/latest\/download\/install.sh \| bash$/)).toBeTruthy();
-    expect(screen.getByText(/Linux x86_64 with glibc 2.28/)).toBeTruthy();
-    expect(buttons().filter((label) => /Install/.test(label))).toEqual([]);
-    await fireEvent.press(screen.getByLabelText("Open the quick start"));
-    expect(open).toHaveBeenCalledWith(QUICK_START);
+  it("O11 on a phone: a computer is the Host; its download page shared, an invitation opened", async () => {
+    const share = jest.fn(async (_text: string, _title: string) => true);
+    await render(<InstallScreen client="mobile" share={share} />);
+    expect(screen.getByText("Use a computer as your Host")).toBeTruthy();
+    expect(screen.queryByLabelText("This computer")).toBeNull();
+    expect(screen.queryByText(COMMAND)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Share link"));
+    expect(share).toHaveBeenCalledWith(QUICK_START, "Get AlphaAvatar");
+    await fireEvent.press(screen.getByLabelText("Open invitation"));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair");
+  });
+
+  it("in Chinese: Add a Host and Get AlphaAvatar in Chinese, AlphaAvatar and Host kept", async () => {
+    await render(
+      <TextProvider language="zh-Hans" system="zh-Hans">
+        <WelcomeScreen hasHosts={false} scans={false} />
+      </TextProvider>,
+    );
+    expect(screen.getAllByText("添加 Host").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText(/^打开邀请, /)).toBeTruthy();
+    expect(screen.getByLabelText("关闭引导")).toBeTruthy();
+    await render(
+      <TextProvider language="zh-Hans" system="zh-Hans">
+        <InstallScreen client="desktop" share={null} />
+      </TextProvider>,
+    );
+    expect(screen.getAllByText("获取 AlphaAvatar").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("可用下载")).toBeTruthy();
   });
 });
 
@@ -208,10 +283,10 @@ describe("Interaction and Workbench", () => {
 
 describe("leaving a page shown alone", () => {
   it("goes to where it belongs when no page opened it (history is the router's: tests/screens/navigation.test.tsx)", async () => {
-    const shown = await render(<SettingsScreen version="0.6.9" hostCount={0} />);
+    const shown = await render(<SettingsScreen />);
     await fireEvent.press(screen.getByLabelText("Back to app"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/"); // Where the App opens decides
-    await shown.rerender(<WelcomeScreen browser={false} hasHosts={false} />);
+    await shown.rerender(<WelcomeScreen hasHosts={false} scans={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     expect(mockRouter.back).not.toHaveBeenCalled();
@@ -261,28 +336,51 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     }
     expect(flat(title).paddingHorizontal ?? 0).toBe(0);
 
-    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
+    await shown.rerender(<SettingsScreen />);
     const root = screen.getAllByRole("header", { name: "Settings" })[0]!;
     expect(flat(root.parent!).marginLeft ?? 0).toBe(0);
   });
 
-  it("at 1024: no column; the path, then Back to app at the header's end; the section's pages behind its menu (a drawer), unnumbered", async () => {
+  it("at 1024: no column; the path, then Back to app at the header's end; a Host's functions behind its menu (a drawer), unnumbered; this App's pages, none (Figma S01, C04)", async () => {
     mockWidth.value = 1024;
-    await render(language());
+    const shown = await render(language());
     expect(links()).toEqual(["Settings", "App preferences", "Back to app"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
-    const menu = screen.getByRole("button", { name: "App preferences" });
-    expect(menu.props.accessibilityHint).toBe("Shows the pages of This App");
+    expect(screen.queryAllByRole("button").filter((button) => button.props.accessibilityHint === "Shows the pages of This App")).toEqual([]);
+    await shown.unmount();
+
+    await render(
+      <HostShell entry={savedHost()} page="setup" problem={null} onRetry={jest.fn()}>
+        <Text>Page</Text>
+      </HostShell>,
+    );
+    const menu = screen.getByRole("button", { name: "Setup" });
+    expect(menu.props.accessibilityHint).toBe("Shows the pages of My Mac");
     expect(screen.queryByText(/^0\d /)).toBeNull();
     await fireEvent.press(menu);
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "App preferences", "Hosts"]);
-    expect(items[1]!.props.accessibilityHint).toBe("The page shown");
+    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "Access", "Setup"]);
+    expect(items[2]!.props.accessibilityHint).toBe("The page shown");
     expect(screen.getByText("Current")).toBeTruthy();
-    await fireEvent.press(items[2]!);
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
+    await fireEvent.press(items[0]!);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a");
     expect(screen.queryByRole("menuitem")).toBeNull(); // Closed by choosing
     expect(others()).toEqual([]);
+  });
+
+  it("review of a96a7828: Settings itself lists its pages in its body, so no menu repeats them on a tablet or a phone; nor do its pages, which go up to it (Figma S01 3390:56883, C04 3390:56919)", async () => {
+    const menus = () => screen.queryAllByRole("button").filter((button) => button.props.accessibilityHint === "Shows the pages of This App");
+    for (const width of [1024, 390]) {
+      mockWidth.value = width;
+      const shown = await render(<SettingsScreen />);
+      expect(menus()).toEqual([]);
+      expect(screen.getByLabelText(/^App preferences, /)).toBeTruthy(); // The body's entries
+      expect(screen.getByLabelText(/^Hosts, /)).toBeTruthy();
+      await shown.rerender(language());
+      expect(menus()).toEqual([]);
+      expect(screen.getByLabelText(width === 390 ? "App preferences" : "Settings")).toBeTruthy(); // Up instead
+      await shown.unmount();
+    }
   });
 
   it("at 390: only the page just above, and Back to app; Settings itself names its page", async () => {
@@ -293,19 +391,17 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
 
-    await shown.rerender(<SettingsScreen version="0.6.9" hostCount={0} />);
+    await shown.rerender(<SettingsScreen />);
     expect(links()).toEqual(["Back to app"]);
     expect(screen.getAllByRole("header", { name: "Settings" }).length).toBeGreaterThan(0);
   });
 });
 
 describe("Settings", () => {
-  it("are this App's, apart from any Host's, with its version and no update to run", async () => {
-    await render(<SettingsScreen version="0.6.9" hostCount={2} />);
-    expect(screen.getByText("Version 0.6.9")).toBeTruthy();
-    expect(screen.getByText("Hosts · 2 saved")).toBeTruthy();
+  it("are this App's, apart from any Host's, with no update to run (Updates is not built)", async () => {
+    await render(<SettingsScreen />);
     expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
-    await fireEvent.press(screen.getByLabelText("Open Hosts"));
+    await fireEvent.press(screen.getByLabelText(/^Hosts, /));
     expect(mockRouter.replace).toHaveBeenCalledWith("/settings/hosts");
   });
 });

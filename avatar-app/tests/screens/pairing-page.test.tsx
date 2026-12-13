@@ -1,9 +1,9 @@
 /**
  * The pairing page over the App's real runtime: its real routes (expo-router's testing router),
  * the real pairing service and registry, a stand-in Host on a stand-in network, and in-memory
- * storage whose operations a test fails or holds. What only the page shows: leaving it (its Close,
- * any other page) ends a choosing of the Host paired not written yet, and coming back goes on with
- * it, asking the Host nothing again.
+ * storage whose operations a test fails or holds. What only the page shows: leaving it (up the
+ * path, any other page) ends a choosing of the Host paired not written yet, and coming back goes on
+ * with it, asking the Host nothing again.
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { Slot } from "expo-router";
@@ -67,7 +67,19 @@ const invitation = () =>
   `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&g=${host.generation}` +
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`;
 
-const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const press = (label: string | RegExp) => act(() => fireEvent.press(screen.getByLabelText(label)));
+/** The page above, in Settings' path (here a phone's: only the one just above is a link). */
+const up = (label: string) => act(() => fireEvent.press(screen.getByRole("link", { name: label })));
+/** Up the path from a page of Add a Host to the Hosts: Add Host, then Hosts (each closing it to there). */
+const upToHosts = async () => {
+  await up("Add Host");
+  await up("Hosts");
+};
+/** Add a Host's Open invitation (D00), from the Hosts. */
+const openInvitation = async () => {
+  await press("Add Host");
+  await press(/^Open invitation, /);
+};
 const settled = () => act(() => settle());
 /** Changes sent to the Host: a request, a confirmation, a withdrawal (not reads, not challenges). */
 const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge").length;
@@ -104,10 +116,11 @@ async function app(): Promise<void> {
 async function confirmedNotChosen(): Promise<string> {
   await app();
   await press("Settings");
-  await press("Open Hosts");
-  await press("Add Host");
+  await press(/^Hosts, /);
+  await openInvitation();
   await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-  await press("Check invitation");
+  await press("Continue checking");
+  await press("Continue"); // This tab (C21B)
   await settled();
   await press("Request access");
   await settled();
@@ -139,10 +152,11 @@ describe("a request waiting while its Host is disconnected here (review of 79730
   it("says the wait is paused and nothing is sent; connected again, it goes on", async () => {
     await app();
     await press("Settings");
-    await press("Open Hosts");
-    await press("Add Host");
+    await press(/^Hosts, /);
+    await openInvitation();
     await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Check invitation");
+    await press("Continue checking");
+    await press("Continue"); // This tab (C21B)
     await settled();
     await press("Request access");
     await settled();
@@ -162,10 +176,11 @@ describe("O24: the Host confirmed this device, saving that here failed, the reco
   it("shows O24 with saving again and changing the save mode, asking the Host nothing again", async () => {
     await app();
     await press("Settings");
-    await press("Open Hosts");
-    await press("Add Host");
+    await press(/^Hosts, /);
+    await openInvitation();
     await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Check invitation");
+    await press("Continue checking");
+    await press("Continue"); // This tab (C21B)
     await settled();
     await press("Request access");
     await settled();
@@ -195,7 +210,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await settled();
     expect(screen.getByText("Finishing your connection")).toBeTruthy();
 
-    await press("Close Onboarding");
+    await upToHosts(); // Up the path to the Hosts: the pairing page left, nothing withdrawn
     expect(screen).toHavePathname("/settings/hosts");
     const writes = records.writes;
     release();
@@ -204,10 +219,10 @@ describe("the pairing page, left while its Host is being chosen", () => {
     expect(runtime.services.registry.snapshot().selectedId).toBeNull();
     expect(records.writes).toBe(writes);
 
-    await press("Add Host"); // The pairing page again: only the choosing is left, and done
+    await openInvitation(); // The pairing page again: only the choosing is left, and done
     await settled();
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(screen.getByText("Access saved")).toBeTruthy();
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(changes()).toBe(asked); // No request, no confirmation again
   });
@@ -219,16 +234,16 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await press("Try saving again");
     await settled();
 
-    await press("Close Onboarding");
+    await upToHosts(); // Up the path to the Hosts: the pairing page left, nothing withdrawn
     expect(screen).toHavePathname("/settings/hosts");
-    await press("Add Host"); // Back while the choice left is still waiting on storage
+    await openInvitation(); // Back while the choice left is still waiting on storage
     expect(screen).toHavePathname("/pair");
     expect(runtime.services.registry.snapshot().selectedId).toBeNull();
 
     const writes = records.writes;
     release();
     await settled();
-    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(screen.getByText("Access saved")).toBeTruthy();
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(records.writes).toBe(writes + 1); // Chosen once
     expect(changes()).toBe(asked); // No request, no confirmation again
@@ -241,16 +256,16 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await press("Try saving again");
     await settled();
 
-    await press("Close Onboarding");
-    await press("Add Host");
-    await press("Close Onboarding");
-    await press("Add Host");
+    await upToHosts();
+    await openInvitation();
+    await upToHosts();
+    await openInvitation();
     expect(screen).toHavePathname("/pair");
 
     const writes = records.writes;
     release();
     await settled();
-    expect(screen.getByText("The Host is saved")).toBeTruthy();
+    expect(screen.getByText("Access saved")).toBeTruthy();
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(records.writes).toBe(writes + 1);
     expect(changes()).toBe(asked);
@@ -261,7 +276,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const release = records.faults.hold("get", 1);
     await press("Try saving again");
     await settled();
-    await press("Close Onboarding");
+    await upToHosts();
     await press("Back to app"); // Further away
     const writes = records.writes;
     release();
@@ -277,7 +292,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await press("Try saving again");
     await settled();
 
-    await press("Close Onboarding");
+    await upToHosts(); // Up the path to the Hosts: the pairing page left, nothing withdrawn
     expect(screen).toHavePathname("/settings/hosts");
     release();
     await settled();

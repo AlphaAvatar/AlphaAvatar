@@ -39,7 +39,7 @@ Pages use services only through `services/react` and never the platform; service
 ## Pages and navigation
 
 The App has three sections: Interaction, Workbench and Settings.
-Settings holds this App's pages (Overview, App preferences, Hosts) and the pages of the Host it manages: its Overview (with its Connection beneath it), Access and Setup.
+Settings holds this App's pages (Overview, App preferences, Hosts) and the pages of the Host it manages: its Overview (with its Connection details beneath it), Access and Setup; adding a Host opened from Settings is a page of Settings too.
 Back to app leaves Settings for the page it was opened from, each page's path goes up to the pages above it, and the layouts follow the design's Large, Laptop, Tablet and Mobile frames.
 Leaving or closing a page never withdraws a pairing, revokes access or cancels what runs in the background.
 

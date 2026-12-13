@@ -202,8 +202,10 @@ export type PairingStep =
        * fingerprint with what the Host shows. */
       readonly compare: boolean;
     }
-  /** `target`: null when a kept request is sent again (after a restart). */
-  | { readonly step: "requesting"; readonly target: PairingTarget | null }
+  /** `saving`: the credential and the request being kept on this device, nothing sent yet;
+   * `sending`: kept, and being sent. `target`: null when a kept request is sent again (after a
+   * restart). */
+  | { readonly step: "requesting"; readonly target: PairingTarget | null; readonly phase: "saving" | "sending" }
   | {
       readonly step: "not_requested";
       /** `wrong_code`, `no_code` (expired, used or replaced), `conflict` (another request had
@@ -215,6 +217,11 @@ export type PairingStep =
       readonly reason: "wrong_code" | "no_code" | "conflict" | "refused" | "storage" | "saved_changed" | "closed" | "busy" | "unknown";
       readonly target: PairingTarget | null;
       readonly entryId: string | null;
+      /** `storage` only: what storage said failed and what it left (null: not said), and the save
+       * mode it was asked to keep the request in. */
+      readonly storage?: StorageFailure | null;
+      readonly outcome?: StorageOutcome | null;
+      readonly persistence?: SecretPersistence;
     }
   | {
       readonly step: "waiting";
@@ -308,6 +315,12 @@ const REFUSED: Readonly<Record<string, "wrong_code" | "no_code" | "conflict" | "
 function unwrapped(error: unknown): unknown {
   if (!(error instanceof RoutesFailed)) return error;
   return mostTelling(error.failures)?.error ?? new HostError("unreachable", "No route of the Host can be tried on this network", { code: "offline" });
+}
+
+/** What a storage failure keeping a request said, for `not_requested`'s `storage`. */
+function storageOf(error: unknown, target: PairingTarget): { storage: StorageFailure | null; outcome: StorageOutcome | null; persistence: SecretPersistence } {
+  const failed = error instanceof HostRegistryError ? error : null;
+  return { storage: failed?.storage ?? null, outcome: failed?.outcome ?? null, persistence: target.persistence };
 }
 
 /** A name for a Host saved by its address: the address's host. */
@@ -697,8 +710,8 @@ export class PairingService {
       record = named === null ? null : await this.#registry.recordOf(named);
       record ??= await this.#registry.recordAt(target.address);
       entry = this.#registry.snapshot().hosts.find((host) => host.id === record);
-    } catch {
-      if (fresh()) this.#show({ step: "not_requested", reason: "storage", target, entryId: null });
+    } catch (error) {
+      if (fresh()) this.#show({ step: "not_requested", reason: "storage", target, entryId: null, ...storageOf(error, target) });
       return;
     }
     if (!fresh()) return;
@@ -929,7 +942,7 @@ export class PairingService {
     if (this.#step.step !== "confirm" || found === null) return;
     const { signal, fresh } = this.#begin();
     const { target } = found;
-    this.#show({ step: "requesting", target });
+    this.#show({ step: "requesting", target, phase: "saving" });
 
     // The credential, made here and kept, with what the request is made of, before it goes.
     const requestId = this.#newKey(16);
@@ -970,13 +983,14 @@ export class PairingService {
           // Forgotten, pointed elsewhere or another identity since the check: not this
           // check's any more, and nothing is sent. Checking again is the user's choice.
           const changed = kind !== null && ["forgotten", "not_found", "target_changed", "identity_changed", "replayed"].includes(kind);
-          this.#show({ step: "not_requested", reason: changed ? "saved_changed" : "storage", target, entryId: null });
+          this.#show(changed ? { step: "not_requested", reason: "saved_changed", target, entryId: null } : { step: "not_requested", reason: "storage", target, entryId: null, ...storageOf(error, target) });
         }
         this.#next();
       }
       return;
     }
     if (!fresh()) return;
+    this.#show({ step: "requesting", target, phase: "sending" });
 
     const held: HeldCredential = {
       credential,
@@ -1332,7 +1346,7 @@ export class PairingService {
         // the challenge before it): never approved, or revoked since.
         if (resend !== null) {
           // Not approved: the request is sent again as it was (the Host finds it, if it has it).
-          this.#show({ step: "requesting", target: resend.target });
+          this.#show({ step: "requesting", target: resend.target, phase: "sending" });
           await this.#submit(entryId, held, resend.target, signal, fresh);
           return;
         }

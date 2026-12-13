@@ -18,7 +18,7 @@ type Footer = ShellProps["footer"];
 
 /** Leaving Settings: back to the page it was opened from, as that page was; opened from nowhere
  * (a link), where the App opens. */
-function exitOf(navigate: Navigate, t: Messages): NonNullable<ShellProps["exit"]> {
+export function exitOf(navigate: Navigate, t: Messages): NonNullable<ShellProps["exit"]> {
   return { label: t.settings.backToApp, onPress: () => navigate.close("settings", paths.start) };
 }
 
@@ -28,7 +28,9 @@ function root(navigate: Navigate, t: Messages): Crumb {
 }
 
 /** This App's Settings: its pages, and a page inside one of them (`inner`, its title: the page
- * it is in is then a crumb). */
+ * it is in is then a crumb). Shown on a page of getting started (this computer's Host, Figma
+ * O74), its pages are reached by closing getting started up to them, never by opening another
+ * Settings over it. */
 export function AppSettingsShell({
   page,
   inner,
@@ -47,8 +49,9 @@ export function AppSettingsShell({
     { key: "preferences", path: paths.preferences },
     { key: "hosts", path: paths.hosts },
   ] as const;
+  const move = (path: string) => (navigate.flow === "onboarding" ? navigate.up("onboarding", path) : navigate.replace(path));
   const own = items.find((item) => item.key === page)!;
-  const trail = page === "overview" ? [] : [root(navigate, t), ...(inner === undefined ? [] : [{ label: t.settings.pages[page], onPress: () => navigate.replace(own.path) }])];
+  const trail = page === "overview" ? [] : [{ label: t.settings.title, onPress: () => move(paths.settings) }, ...(inner === undefined ? [] : [{ label: t.settings.pages[page], onPress: () => move(own.path) }])];
   const title = inner ?? (page === "overview" ? t.settings.title : t.settings.pages[page]);
   return (
     <Shell
@@ -59,8 +62,10 @@ export function AppSettingsShell({
       nav={{
         caption: t.settings.thisApp,
         scope: t.settings.thisApp,
-        items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], current: item.key === page, onPress: () => navigate.replace(item.path) })),
-        note: t.settings.navNote,
+        // Without the column no menu (Figma S00, S01, C04 on a tablet and a phone): Settings itself
+        // lists these pages, and each of its pages goes up to it.
+        menu: false,
+        items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], current: item.key === page, onPress: () => move(item.path) })),
       }}
       footer={footer}
     >
@@ -79,6 +84,7 @@ export function HostShell({
   entry,
   page,
   inner,
+  up,
   problem,
   onRetry,
   onDevicesAndAccess,
@@ -87,8 +93,11 @@ export function HostShell({
 }: {
   readonly entry: HostEntry;
   readonly page: "overview" | "connection" | "access" | "setup";
-  /** A page inside `page` (its title: `page` is then a crumb), as the save mode is Connection's. */
+  /** A page inside `page` (its title: `page` is then a crumb), as the save mode is Connection's,
+   * or a view of a page's own (a request on Access). `up`: what that crumb does, for a view kept by
+   * the page itself (back to its list); else it goes to `page`'s route. */
   readonly inner?: string;
+  readonly up?: () => void;
   readonly problem: string | null;
   readonly onRetry: () => void;
   /** This computer's Host's Access, in the application's own window. */
@@ -98,7 +107,7 @@ export function HostShell({
 }) {
   const navigate = useNavigate();
   const t = useText();
-  const h = t.settings.host;
+  const h = t.host;
   const { id, name } = entry;
   // Access: this computer's Host in the application's own window (the system verifies whoever is
   // at it there); a remote one this device holds access to on its own page (which says so when
@@ -120,7 +129,7 @@ export function HostShell({
     root(navigate, t),
     { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) },
     ...(page === "overview" && inner === undefined ? [] : [{ label: name, onPress: () => navigate.replace(paths.host(id)) }]),
-    ...(inner === undefined || page === "overview" ? [] : [{ label: h.pages[page], onPress: () => navigate.replace(own) }]),
+    ...(inner === undefined || page === "overview" ? [] : [{ label: h.pages[page], onPress: up ?? (() => navigate.replace(own)) }]),
   ];
   return (
     <Shell
@@ -131,8 +140,8 @@ export function HostShell({
       nav={{
         caption: h.caption,
         scope: name,
+        shown: h.pages[page],
         items: items.map((item) => ({ ...item, current: item.key === chosen })),
-        note: h.note,
       }}
       footer={footer}
       banner={

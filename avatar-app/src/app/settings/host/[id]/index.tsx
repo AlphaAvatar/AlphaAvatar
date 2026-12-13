@@ -9,7 +9,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostOverview() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor, pairing, localHost, client } = useServices();
+  const { pairing, localHost, client } = useServices();
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const now = useNow();
@@ -23,7 +23,6 @@ export default function HostOverview() {
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onRefresh={supervisor.refresh.bind(supervisor)}
       onContinuePairing={() => {
         void pairing.resume(entryId);
         navigate.go(paths.pair());

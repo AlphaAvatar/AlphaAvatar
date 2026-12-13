@@ -1,4 +1,5 @@
 import type { ButtonProps } from "../../../../components/controls/inputs";
+import type { Messages } from "../../../../i18n";
 import type { ConnectionState } from "../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import type { ClientProfile } from "../../../../services/runtime";
@@ -14,7 +15,6 @@ export interface HostPageProps {
   readonly problem: string | null;
   /** Choose it again, after `problem`. */
   readonly onRetry: () => void;
-  readonly onRefresh: () => void;
   /** This computer's Host, in the desktop application: its Devices & access (the application's
    * own window, where the system verifies whoever is at this computer). */
   readonly onDevicesAndAccess?: () => void;
@@ -22,6 +22,6 @@ export interface HostPageProps {
 
 /** Check again: offered while supervision runs over this Host (not before it is the one chosen, not
  * in the background, not stopped). */
-export function refreshAction(connection: ConnectionState, onRefresh: () => void): ButtonProps {
-  return { label: connection.checking ? "Checking…" : "Check now", onPress: onRefresh, icon: "refresh", disabled: connection.supervision !== "active" || connection.checking };
+export function refreshAction(connection: ConnectionState, onRefresh: () => void, text: Pick<Messages["host"], "checkNow" | "checking">): ButtonProps {
+  return { label: connection.checking ? text.checking : text.checkNow, onPress: onRefresh, icon: "refresh", disabled: connection.supervision !== "active" || connection.checking };
 }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PageHeading } from "../../components/content/blocks";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { Shell } from "../../components/shell/shell";
+import { useText } from "../../i18n";
 import { hostWindowBridge, type HostWindowBridge } from "../../platform/desktop";
 import { textOut } from "../../platform/share";
 import { AccessScreen, type AccessFrame } from "../../screens/settings/hosts/host/access/devices/AccessScreen";
@@ -19,6 +20,7 @@ import { useAccess, useServices } from "../../services/react";
  * it names the Host the page shows (`host_id`): another's is never put on this one. */
 function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; readonly start: "home" | "invite" }) {
   const navigate = useNavigate();
+  const w = useText().hostWindow;
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
   const { changes } = useServices();
@@ -36,14 +38,16 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
       shown = false;
     };
   }, [bridge, shownHost]);
-  const name = read !== null && shownHost !== null && read.hostId === shownHost ? read.name : "this computer's Host";
+  const name = read !== null && shownHost !== null && read.hostId === shownHost ? read.name : w.unnamedHost;
   const home = () => navigate.replace(paths.hostApp);
-  const frame = ({ footer, children }: AccessFrame): ReactNode => (
+  // One back at the top: from a view of the page's own to its list, from the list to the Host
+  // application's page.
+  const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
     <Shell
       section="host_window"
-      location={{ title: "AlphaAvatar Host / Devices & access", subtitle: `${name} · On this computer` }}
-      leave={{ label: "Back to AlphaAvatar Host", icon: "back", onPress: home }}
-      close={{ label: "Close", onPress: () => bridge.close() }}
+      location={{ title: inner === undefined ? w.accessTitle : `${w.hostApp} / ${inner}`, subtitle: w.onThisComputer(name) }}
+      leave={up === undefined ? { label: w.backToHost, icon: "back", onPress: home } : { label: w.backToAccess, icon: "back", onPress: up }}
+      close={{ label: w.close, onPress: () => bridge.close() }}
       footer={footer}
     >
       {children}
@@ -60,7 +64,6 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
       start={start}
       onReview={(id) => navigate.replace(paths.hostRequestOf(id))}
       onRecover={() => navigate.replace(paths.hostRecovery)}
-      onBack={home}
     />
   );
 }
@@ -68,10 +71,11 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
 export default function HostDevicesPage() {
   const { view } = useLocalSearchParams<{ view?: string }>();
   const bridge = useMemo(() => hostWindowBridge(), []);
+  const w = useText().hostWindow;
   if (bridge === null) {
     return (
-      <Shell section="host_window" location={{ title: "AlphaAvatar Host / Devices & access" }}>
-        <PageHeading eyebrow="This computer" title="Open AlphaAvatar on this computer" lead="This Host's devices are managed in the AlphaAvatar desktop app, which has the operating system verify whoever uses this computer. Nothing can be changed here." />
+      <Shell section="host_window" location={{ title: w.accessTitle }}>
+        <PageHeading eyebrow={w.thisComputer} title={w.openHere} lead={w.accessUnavailable} />
       </Shell>
     );
   }

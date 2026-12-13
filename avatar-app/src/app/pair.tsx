@@ -2,7 +2,6 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo } from "react";
 
 import { paths, useNavigate, useEntryNote } from "../components/shell/navigation";
-import { codeScanner } from "../platform/camera";
 import { systemSettings } from "../platform/environment";
 import { PairingScreen } from "../screens/settings/hosts/add/pairing/PairingScreen";
 import { useConnection, useHostRegistry, usePairing, useServices } from "../services/react";
@@ -46,9 +45,8 @@ export default function Pair() {
   }, [pairing]);
 
   const manual = params.mode === "manual" ? { address: typeof params.address === "string" ? params.address : "" } : undefined;
-  // iOS: Settings (its Local Network switch), and scanning the computer's code.
+  // iOS: Settings (its Local Network switch).
   const settings = useMemo(() => systemSettings(), []);
-  const scans = useMemo(() => codeScanner() !== null, []);
 
   return (
     <PairingScreen
@@ -64,9 +62,10 @@ export default function Pair() {
       now={Date.now}
       connection={connection}
       stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}
+      hostName={(entryId) => saved.hosts.find((host) => host.id === entryId)?.name ?? null}
       settings={settings}
-      onScan={scans ? () => navigate.replace(paths.scan) : undefined}
       onClose={() => navigate.close("onboarding", paths.interaction)}
+      onAddHost={() => navigate.replace(paths.welcome)}
       onOpenHost={(entryId) => navigate.finish("onboarding", paths.host(entryId))}
       onSaveMode={client.sessionSecrets ? (entryId) => navigate.go(paths.hostSaveMode(entryId)) : undefined}
       onDone={() => navigate.close("onboarding", paths.interaction)}

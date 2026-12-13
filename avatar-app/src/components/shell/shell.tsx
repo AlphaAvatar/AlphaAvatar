@@ -1,19 +1,21 @@
 /**
  * The frame every page sits in (Figma App / Shell): on a laptop or larger, a navigation column
  * (where the page is, back or close, and the section's numbered pages); a header naming the page
- * and what it manages, with Interaction, Workbench and Settings; the page itself, scrolling; and
- * a footer of actions that stays outside the scroll. On a tablet or a phone the column's pages
- * become a row under the header. Safe areas are kept clear, and the order of focus is the order
- * read: navigation, header, page, footer.
+ * and what it manages, with Interaction, Workbench and Settings; the page itself, scrolling, its
+ * actions after its content (Figma "Actions / After content": from the text's edge, the main one
+ * last; on a phone one under another, the main one first). On a tablet or a phone the column's
+ * functions are behind a menu. Safe areas are kept clear, and the order of focus is the order
+ * read: navigation, header, page, its actions.
  *
- * Settings has a frame of its own (Figma Settings / Host overview, 3914:13841 and its sizes):
- * Back to app leaves Settings for the page it was opened from (the column's first row; at the
- * header's end without the column), and the header is the page's path, each page above it a link
- * to it (on a phone, only the one just above). Leaving Settings, going up to a page above, closing
- * a flow and cancelling are four things: no page has a back or close of its own besides.
+ * Settings has a frame of its own (Figma S00 3390:53817, C05 4516:92898 and their sizes): Back to
+ * app leaves Settings for the page it was opened from (the column's first row; without the
+ * column, at the header's end, or its start on Settings itself, which has no page above), and the
+ * header is the page's path, each page above it a link to it (on a phone, only the one just
+ * above). Leaving Settings, going up to a page above, closing a flow and cancelling are four
+ * things: no page has a back or close of its own besides.
  */
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
@@ -49,8 +51,18 @@ export interface ShellProps {
    * column names beside it (`context`, the section left: else the label). */
   readonly leave?: { readonly label: string; readonly context?: string; readonly icon: "back" | "close"; readonly onPress: () => void };
   /** The section's pages (functions: each opens; steps: shown only, `onPress` null). `scope`: what
-   * they are of, as the section menu names it (a Host's name; else `caption`). */
-  readonly nav?: { readonly caption: string; readonly scope?: string; readonly items: readonly NavItem[]; readonly note?: string };
+   * they are of, as the section menu names it (a Host's name; else `caption`). `shown`: the page
+   * shown, as the menu names it when no function listed is current (a function this device may
+   * not use, reached by a link). `menu`: false where the page's own body lists the functions
+   * (Settings itself), so no menu repeats them without the column. */
+  readonly nav?: {
+    readonly caption: string;
+    readonly scope?: string;
+    readonly shown?: string;
+    readonly menu?: boolean;
+    readonly items: readonly NavItem[];
+    readonly note?: string;
+  };
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   /** Settings only: the pages above this one, outermost first (none for Settings itself). */
   readonly trail?: readonly Crumb[];
@@ -125,20 +137,6 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   );
 }
 
-/** A flow's steps as a row (a tablet; a phone leaves them out): shown, not opened. */
-function StepRow({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
-  const t = useText();
-  return (
-    <View style={styles.sectionRow} accessibilityLabel={nav.caption}>
-      {nav.items.map((item, index) => (
-        <View key={item.key} style={[styles.chip, item.current && styles.navCurrent]} accessible accessibilityLabel={item.current ? t.shell.currentStep(item.label) : item.label}>
-          <Text style={[styles.chipText, !item.current && styles.navDim]}>{`${number(index)} ${item.label}`}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 /**
  * A section's functions without the column (Figma App / Settings / Section menu): the one shown,
  * as a button opening them all, the current one said; on a tablet a drawer at the window's edge,
@@ -153,8 +151,10 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
   const [below, setBelow] = useState<number | null>(null);
   // A host view, as far as measuring it goes.
   const button = useRef<{ measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null>(null);
-  const current = nav.items.find((item) => item.current) ?? nav.items[0];
-  if (current === undefined) return null;
+  // The function shown; none listed (one this device may not use): the page as named, or the
+  // menu's neutral name. Never another function's, which would say the wrong page is shown.
+  const current = nav.items.find((item) => item.current);
+  const label = current?.label ?? nav.shown ?? t.shell.pages;
   const show = (): void => {
     // A phone's menu opens under the button, wherever the page has scrolled it.
     button.current?.measureInWindow?.((_x, y, _width, height) => setBelow(y + height + space.xxs));
@@ -166,13 +166,13 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
       <Pressable
         ref={button as never}
         accessibilityRole="button"
-        accessibilityLabel={current.label}
+        accessibilityLabel={label}
         accessibilityHint={t.shell.sectionMenu(scope)}
-        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
         onPress={show}
         style={({ pressed }) => [styles.menuButton, pressed && styles.menuPressed]}
       >
-        <Text style={styles.menuButtonText}>{current.label}</Text>
+        <Text style={styles.menuButtonText}>{label}</Text>
         <Icon name="back" style={styles.chevronDown} />
       </Pressable>
       <Modal visible={open} transparent animationType="none" onRequestClose={() => setOpen(false)}>
@@ -212,14 +212,29 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
  * Without the navigation column, Back to app at its end. */
 function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "location" | "exit"> & { readonly trail: readonly Crumb[]; readonly showExit: boolean }) {
   const { compact, gutter, sidebar } = useLayout();
+  const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const t = useText();
   const parent = trail.at(-1);
-  // Without the column, the path starts where the page does (Figma 3914:14219).
+  // Without the column, the path starts where the page does (Figma 3390:55299). On a phone,
+  // Settings itself has no page above: Back to app stands first, and its title is the page's own
+  // heading (Figma 3390:56845).
+  if (compact && parent === undefined && exit !== undefined) {
+    return (
+      <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: gutter }]}>
+        <View style={styles.crumbs}>
+          <TextLink label={exit.label} icon="back" strong pill onPress={exit.onPress} />
+        </View>
+      </View>
+    );
+  }
   return (
-    <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: sidebar === null ? gutter : space.md }]}>
+    <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: sidebar === null ? gutter : space.md }, compact && styles.headerWrap]}>
       {compact ? (
-        <View style={styles.location}>
+        // The page above and Back to app side by side while the page above keeps room for a
+        // word of its name at this text size (a long name wraps in its two lines); else Back to
+        // app goes under it, whole: no label squeezed until a word breaks.
+        <View style={[styles.locationCompact, { flexBasis: 140 * Math.max(1, fontScale) }]}>
           {parent !== undefined ? (
             <View style={styles.crumbs}>
               <TextLink label={parent.label} icon="back" strong pill hint={t.shell.up} onPress={parent.onPress} />
@@ -298,26 +313,29 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
   );
 }
 
-function Footer({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
-  const { compact, gutter, sidebar } = useLayout();
-  const insets = useSafeAreaInsets();
-  // Without the column, its actions keep the page's edges.
+/** A page's actions, after its content (Figma "Actions / After content"): from the text's edge in
+ * the order given (the main one last); on a phone one under another, each the column's width and
+ * the main one first (P03 4516:96418, H00 4761:21111, S04 5093:10566), never squeezed side by side
+ * until labels break inside words. Other paths a page offers in its body (Settings' two, S00)
+ * are the page's own buttons, not these. */
+function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
+  const { compact } = useLayout();
+  const stacked = compact;
+  const actions = stacked ? [...footer.actions.filter((action) => action.primary), ...footer.actions.filter((action) => !action.primary)] : footer.actions;
   return (
-    <View style={[styles.footer, { paddingBottom: insets.bottom + space.sm, paddingHorizontal: sidebar === null ? gutter : space.lg }, compact && styles.footerCompact]}>
+    <View style={styles.actions}>
       {footer.status !== undefined ? (
-        <Text style={[styles.footerStatus, compact && styles.footerStatusCompact]} accessibilityLiveRegion="polite">
+        <Text style={styles.actionsStatus} accessibilityLiveRegion="polite">
           {footer.status}
         </Text>
-      ) : (
-        <View style={compact ? undefined : styles.spacer} />
-      )}
-      <View style={[styles.footerActions, compact && styles.footerActionsCompact]}>
-        {footer.actions.map((action) => (
-          // A phone's actions one under another, each the column's width: never squeezed
-          // side by side until their labels break inside words.
-          <Button key={action.label} {...action} />
-        ))}
-      </View>
+      ) : null}
+      {actions.length > 0 ? (
+        <View style={[styles.actionsRow, stacked && styles.actionsColumn]}>
+          {actions.map((action) => (
+            <Button key={action.label} {...action} />
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -336,21 +354,17 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
         ) : (
           <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         )}
-        <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter }]} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             {/* A phone shows a section's pages as a row; steps only shown (pairing's) it leaves out. */}
-            {sidebar === null && nav !== undefined ? (
-              nav.items.every((item) => item.onPress === null) ? (
-                layout.compact ? null : <StepRow nav={nav} />
-              ) : (
-                <SectionMenu nav={nav} />
-              )
-            ) : null}
+            {/* Without the column: a section's functions behind a menu (none on Settings itself,
+                whose body lists them); a flow's steps, only shown, are left out (Figma D00's tablet). */}
+            {sidebar === null && nav !== undefined && nav.menu !== false && nav.items.some((item) => item.onPress !== null) ? <SectionMenu nav={nav} /> : null}
             {banner}
             {children}
+            {footer !== undefined && footer.actions.length + (footer.status === undefined ? 0 : 1) > 0 ? <Actions footer={footer} /> : null}
           </View>
         </ScrollView>
-        {footer !== undefined && footer.actions.length + (footer.status === undefined ? 0 : 1) > 0 ? <Footer footer={footer} /> : null}
       </View>
     </View>
   );
@@ -394,6 +408,8 @@ const styles = StyleSheet.create({
   },
   headerCompact: { paddingHorizontal: space.sm },
   location: { flex: 1, minWidth: 0, gap: 2 },
+  headerWrap: { flexWrap: "wrap", rowGap: space.xs, justifyContent: "space-between" },
+  locationCompact: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
   locationTitle: { ...type.labelMedium, color: colors.text },
   crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },
   current: { flexShrink: 1 },
@@ -403,7 +419,6 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { alignItems: "center", flexGrow: 1 },
   content: { width: "100%", maxWidth: size.content },
-  sectionRow: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.lg },
   menuAnchor: { alignItems: "flex-start", marginBottom: space.lg },
   menuButton: {
     minHeight: size.control,
@@ -425,30 +440,9 @@ const styles = StyleSheet.create({
   menuCaption: { ...type.caption, color: colors.textSecondary, paddingHorizontal: space.sm, paddingVertical: space.xs },
   menuItem: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm, borderRadius: radius.sm },
   menuCurrent: { ...type.caption, color: colors.textSecondary },
-  chip: {
-    minHeight: size.control,
-    paddingHorizontal: space.sm,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    justifyContent: "center",
-  },
-  chipText: { ...type.labelSmall, color: colors.text },
-  footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.sm,
-    paddingHorizontal: space.lg,
-    paddingTop: space.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.navigationEdge,
-    backgroundColor: colors.navigation,
-  },
-  footerCompact: { flexDirection: "column", alignItems: "stretch" },
-  footerStatus: { ...type.caption, color: colors.textSecondary, flex: 1 },
-  footerStatusCompact: { flex: 0 },
-  spacer: { flex: 1 },
-  footerActions: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, justifyContent: "flex-end" },
+  actions: { gap: space.sm, marginTop: space.sm },
+  actionsStatus: { ...type.caption, color: colors.textSecondary },
+  actionsRow: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, justifyContent: "flex-start" },
   // One column, each action its width (wrapping would size them all to the widest).
-  footerActionsCompact: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
+  actionsColumn: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
 });

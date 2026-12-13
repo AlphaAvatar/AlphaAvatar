@@ -2,7 +2,8 @@
  * A Host's connection, as the pages show it (Figma handoff: Routes, Facts, Configuration facts):
  * each axis on its own card, never standing for another; what was never read "Unknown"; what was
  * read before the connection was lost "Last seen" with its time, never as current. Pure: from the
- * supervisor's state and the saved Host, to words.
+ * supervisor's state and the saved Host, to words (`text`: the page's language, English by
+ * default).
  *
  * The facts are shown for the Host the state is about only (`about`): a late state of the Host
  * managed before never reaches another Host's page.
@@ -18,31 +19,12 @@ import type {
 import type { HostEntry } from "../../services/hosts/host-registry";
 import type { ClientProfile } from "../../services/runtime";
 import type { AvatarView } from "../../protocol";
+import type { host } from "../../i18n/messages/host/en";
+import type { StateTone } from "../../theme";
 import type { FactModel } from "../content/blocks";
 import { versionAdvice } from "./versions";
 
-/** Why what answered did not show the Host's identity, in words. */
-export const IDENTITY_PROBLEMS: Record<Exclude<IdentityValue["problem"], null | "transport">, string> = {
-  malformed: "its document cannot be read",
-  signature: "the signature is not the identity's",
-  identity: "another identity key signed it",
-  expired: "its document has expired (or this device's clock is wrong)",
-  not_yet_valid: "its document is not valid yet (or this device's clock is wrong)",
-  replayed: "an older document than one already seen",
-  nonce: "the challenge answered is not the one sent",
-  binding: "the signature is not bound to this connection",
-  not_listed: "this connection's TLS key is not one it lists",
-  unsupported: "this platform cannot check it",
-};
-
-const ROUTE_KINDS = { local: "this device", lan: "local network", remote: "remote" } as const;
-
-const STORAGE = {
-  unavailable: "secure storage is not available here",
-  read_failed: "secure storage could not be read",
-  write_failed: "secure storage could not be written",
-  corrupt: "what secure storage holds cannot be read",
-} as const;
+export type FactText = typeof host.facts;
 
 /** `HH:MM`, in this device's time. */
 export function clockTime(at: number): string {
@@ -60,17 +42,17 @@ export function dateTime(iso: string): string {
 }
 
 /** When something was checked, from now: "just now", "5 min ago", or its time. */
-export function ago(at: number, now: number): string {
+export function ago(at: number, now: number, text: FactText): string {
   const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  return `at ${clockTime(at)}`;
+  if (seconds < 60) return text.justNow;
+  if (seconds < 3600) return text.minutesAgo(Math.floor(seconds / 60));
+  return text.at(clockTime(at));
 }
 
 /** How fresh a fact is, as a card's caption says it after its name. */
-export function freshness(observed: Observed<unknown>): string {
-  if (observed.freshness === "unknown") return "Unknown";
-  return observed.freshness === "current" ? "Current" : `Last seen ${clockTime(observed.at)}`;
+export function freshness(observed: Observed<unknown>, text: FactText): string {
+  if (observed.freshness === "unknown") return text.unknown;
+  return observed.freshness === "current" ? text.current : text.lastSeenAt(clockTime(observed.at));
 }
 
 /** Whether `state` is about `entry`: anything else is another Host's, and not shown on its page. */
@@ -88,369 +70,251 @@ function observedFact<T>(
   now: number,
   unknown: Omit<FactModel, "caption">,
   shown: (value: T) => Omit<FactModel, "caption">,
+  text: FactText,
 ): FactModel {
-  const caption = `${name} · ${freshness(observed)}`;
+  const caption = text.caption(name, freshness(observed, text));
   if (observed.freshness === "unknown") return { caption, ...unknown };
   const fact = shown(observed.value);
   if (observed.freshness === "current") {
-    return { caption, ...fact, lines: [...(fact.lines ?? []), `Checked ${ago(observed.at, now)}.`] };
+    return { caption, ...fact, lines: [...(fact.lines ?? []), text.checkedLine(ago(observed.at, now, text))] };
   }
-  return { caption, ...fact, title: `Last seen: ${fact.title}`, tone: fact.tone === undefined ? undefined : "inactive" };
+  return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive" };
 }
 
-/** A saved Host in a list: what is saved on this device, and, for the one managed, how it is. */
-export function hostSummary(entry: HostEntry, state: ConnectionState): FactModel {
-  const caption = entry.local ? "This computer" : (entry.address ?? "No saved route");
-  const credential = entry.local
-    ? "Your Host on this computer"
-    : {
-    none: "Not paired",
-    pairing: "Pairing not finished",
-    held: entry.credential.scopes.includes("manage") ? "Paired · manage" : `Paired · ${entry.credential.scopes.join(", ")}`,
-    unknown: "Access unknown: secure storage could not be read",
-  }[entry.credential.state];
-  if (!about(state, entry)) return { caption, title: credential, lines: ["Not checked yet."] };
-  const link = linkTitle(state, entry, false);
-  return { caption, title: `${link.title} · ${credential}`, tone: link.tone };
+/** Whether the route the last check took is a backup one: another than the usual route. */
+function viaBackup(state: ConnectionState, entry: HostEntry): boolean {
+  return state.route !== null && entry.routes.length > 1 && state.route.address !== entry.address;
 }
 
-function linkTitle(state: ConnectionState, entry: HostEntry, web: boolean): Pick<FactModel, "title" | "tone"> {
+function linkOf(state: ConnectionState, entry: HostEntry, web: boolean, text: FactText): { readonly title: string; readonly tone?: StateTone } {
+  const t = text.link;
   const { link } = state;
-  if (state.supervision === "paused") return { title: "Paused while the App is in the background" };
-  if (state.supervision === "disconnected") return { title: "Disconnected on this device", tone: "inactive" };
+  if (state.supervision === "paused") return { title: t.paused };
+  if (state.supervision === "disconnected") return { title: t.disconnected, tone: "inactive" };
   switch (link.state) {
     case "unknown":
-      return { title: state.checking ? "Checking routes" : "Not checked yet", tone: state.checking ? "waiting" : undefined };
-    case "reachable": {
+      return { title: state.checking ? t.checking : text.notChecked, tone: state.checking ? "waiting" : undefined };
+    case "reachable":
       // Something answered, with an error (a 5xx, at /hello too): not a version to update.
-      if (link.reason === "server") return { title: "The connection is temporarily unavailable", tone: "waiting" };
-      const backup = state.route !== null && entry.routes.length > 1 && state.route.address !== entry.address;
-      return { title: backup ? "Connected via backup route" : "Connected", tone: "healthy" };
-    }
+      if (link.reason === "server") return { title: t.server, tone: "waiting" };
+      return { title: viaBackup(state, entry) ? t.backup : t.connected, tone: "healthy" };
     case "unreachable":
       switch (link.reason) {
         case "no_route":
-          return { title: "No available route", tone: "failed" };
+          return { title: t.noRoute, tone: "failed" };
         case "offline":
-          return { title: "This device is offline", tone: "failed" };
+          return { title: t.offline, tone: "failed" };
         case "timeout":
-          return { title: "No answer in time", tone: "failed" };
+          return { title: t.timeout, tone: "failed" };
         default:
-          return { title: web ? "The browser could not connect" : "No route answered", tone: "failed" };
+          return { title: web ? t.browserFailed : t.failed, tone: "failed" };
       }
     case "stopping":
-      return { title: "The Host is shutting down", tone: "waiting" };
+      return { title: t.stopping, tone: "waiting" };
     case "redirected":
-      return { title: "This address redirects", tone: "failed" };
+      return { title: t.redirected, tone: "failed" };
     case "unsupported":
-      return { title: web ? "This page cannot check a Host" : "This build cannot reach a Host", tone: "failed" };
+      return { title: web ? t.pageUnsupported : t.buildUnsupported, tone: "failed" };
   }
+}
+
+/** How the Host's connection stands, in a few words: the status beside its name on its pages. */
+export function linkFact(state: ConnectionState, entry: HostEntry, client: ClientProfile, text: FactText): { readonly title: string; readonly tone?: StateTone } {
+  return linkOf(state, entry, client.kind === "browser", text);
+}
+
+/** A saved Host in a list: what is saved on this device, and, for the one managed, how it is. */
+export function hostSummary(entry: HostEntry, state: ConnectionState, text: FactText): FactModel {
+  const s = text.summary;
+  const caption = entry.local ? s.thisComputer : (entry.address ?? s.noRoute);
+  const { scopes } = entry.credential;
+  const credential = entry.local
+    ? s.yours
+    : { none: s.none, pairing: s.pairing, held: s.held(scopes.includes("manage") ? "manage" : scopes.join(", ")), unknown: s.unknown }[entry.credential.state];
+  if (!about(state, entry)) return { caption, title: credential, lines: [s.notChecked] };
+  const link = linkOf(state, entry, false, text);
+  return { caption, title: `${link.title} · ${credential}`, tone: link.tone };
+}
+
+/** The connection in use, as the Overview's Connection details row says it (Figma C05): the
+ * usual one, or a backup one while the usual one is unavailable; otherwise how it stands. */
+export function connectionInUse(state: ConnectionState, entry: HostEntry, client: ClientProfile, text: FactText): string[] {
+  const { link } = state;
+  if (state.supervision !== "active" || link.state !== "reachable" || link.reason === "server") return [linkFact(state, entry, client, text).title];
+  if (entry.local) return [text.inUse.local];
+  return viaBackup(state, entry) ? [text.inUse.backup, text.inUse.usualUnavailable] : [text.inUse.usual];
 }
 
 /** The routes card: which route answered (a backup one, or none), from what the last check found. */
 /** `client`: what this App is: a browser's limits are said as a browser's, a build's as a build's. */
-export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile): FactModel {
+export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile, text: FactText): FactModel {
+  const r = text.routes;
   const web = client.kind === "browser";
   const { link, route } = state;
-  const { title, tone } = linkTitle(state, entry, web);
+  const { title, tone } = linkFact(state, entry, client, text);
   const lines: string[] = [];
-  const taken = route === null ? null : `${route.address} (${ROUTE_KINDS[route.kind]})`;
   const count = entry.routes.length;
+  const checked = link.checkedAt === null ? null : state.checking ? text.checkedAgain(ago(link.checkedAt, now, text)) : text.checkedLine(ago(link.checkedAt, now, text));
   if (entry.local) {
     // This computer's Host: no route, no address, no network; the application reaches it.
-    lines.push(
-      link.state === "reachable"
-        ? "On this computer: AlphaAvatar reaches it directly, with no address or network."
-        : link.state === "unreachable"
-          ? "The management service on this computer did not answer. A failed request cannot show whether the Host or its Avatar stopped."
-          : "On this computer: reached only by the AlphaAvatar app.",
-    );
-    if (link.checkedAt !== null) lines.push(`Checked ${ago(link.checkedAt, now)}${state.checking ? "; checking again" : ""}.`);
-    return { caption: "Connection", title, tone, lines, testID: "fact-routes" };
+    lines.push(link.state === "reachable" ? r.localReached : link.state === "unreachable" ? r.localUnanswered : r.localOnly);
+    if (checked !== null) lines.push(checked);
+    return { caption: r.localCaption, title, tone, lines, testID: "fact-routes" };
   }
   switch (link.state) {
     case "unknown":
-      lines.push(count === 0 ? "No saved route." : `${count} saved ${count === 1 ? "route" : "routes"}.`);
+      lines.push(r.saved(count));
       break;
     case "reachable":
       if (link.reason === "server") {
-        lines.push(`${route?.address ?? entry.address ?? "The Host"} answered with an error: the Host may be restarting, or something in front of it failing. No update is needed for this.`);
-        lines.push("Facts below are from the last answer read; checking again.");
+        lines.push(r.serverError(route?.address ?? entry.address), r.fromLastAnswer);
         break;
       }
-      if (taken !== null) lines.push(`Current: ${taken}`);
-      if (title === "Connected via backup route" && entry.address !== null) lines.push(`Not taken this time: ${entry.address}`);
-      if (state.identity.freshness === "current" && state.identity.value.state === "verified") {
-        lines.push("Same Host identity, verified over this route.");
-      }
+      if (route !== null) lines.push(r.current(r.taken(route.address, text.routeKinds[route.kind])));
+      if (viaBackup(state, entry) && entry.address !== null) lines.push(r.notTaken(entry.address));
+      if (state.identity.freshness === "current" && state.identity.value.state === "verified") lines.push(r.sameIdentity);
       break;
     case "unreachable":
       if (link.reason === "no_route") {
-        lines.push("This device has no route to this Host: its signed document withdrew the ones it listed.");
-        lines.push("Add an address the Host can be reached at, or pair again.");
+        lines.push(r.noRouteWhy, r.noRouteFix);
       } else if (link.reason === "offline") {
-        lines.push("Routes to other machines wait for a network.");
+        lines.push(r.waitNetwork);
       } else {
-        lines.push(count === 1 ? `Tried ${entry.address ?? "its route"}.` : `Tried ${count} saved routes.`);
-        if (web && link.reason === "network") {
-          lines.push("Browser policy, a certificate the browser does not trust, a network failure or an origin restriction may have blocked it. There is no bypass.");
-        }
+        lines.push(count === 1 ? r.tried(entry.address) : r.triedAll(count));
+        if (web && link.reason === "network") lines.push(r.browserBlocked);
       }
-      lines.push("A failed request cannot show whether the Host or its Avatar stopped.");
+      lines.push(r.noProof);
       break;
     case "redirected":
-      lines.push(`It points to ${link.detail ?? "another address"}. Not followed: nothing was sent there.`);
+      lines.push(r.redirects(link.detail));
       break;
     case "unsupported":
-      lines.push(
-        web
-          ? "Open the App over https://, or on the Host's own computer: a page that is not a secure context cannot check a Host's identity."
-          : client.kind === "desktop"
-            ? "This build of AlphaAvatar has no Host transport."
-            : "Use a build with the native Host transport (pnpm ios), not Expo Go.",
-      );
+      lines.push(web ? r.openSecure : client.kind === "desktop" ? r.noTransport : r.nativeBuild);
       break;
     case "stopping":
-      lines.push("It answered that it is shutting down.");
+      lines.push(r.stopping);
       break;
   }
-  if (link.state !== "reachable" && link.lastReachableAt !== null) lines.push(`Last reached ${clockTime(link.lastReachableAt)}.`);
-  if (link.checkedAt !== null) lines.push(`Checked ${ago(link.checkedAt, now)}${state.checking ? "; checking again" : ""}.`);
-  return { caption: "Connection routes", title, tone, lines, testID: "fact-routes" };
+  if (link.state !== "reachable" && link.lastReachableAt !== null) lines.push(r.lastReached(clockTime(link.lastReachableAt)));
+  if (checked !== null) lines.push(checked);
+  return { caption: r.caption, title, tone, lines, testID: "fact-routes" };
 }
 
-export function identityFact(state: ConnectionState, entry: HostEntry, now: number): FactModel {
-  return observedFact("Identity", state.identity, now, { title: "Not checked yet" }, (value) => identityShown(value, entry));
-}
-
-function identityShown(value: IdentityValue, entry: HostEntry): Omit<FactModel, "caption"> {
+function identityShown(value: IdentityValue, entry: HostEntry, text: FactText): Omit<FactModel, "caption"> {
+  const t = text.identity;
   switch (value.state) {
     case "new":
-      return { title: "Not paired yet", lines: [`Host ID ${value.observedHostId ?? "unknown"}.`] };
+      return { title: t.notPaired, lines: [t.hostId(value.observedHostId)] };
     case "verified":
-      return { title: `${entry.name} verified`, code: value.fingerprint, lines: [`Matches the identity saved for ${entry.name}.`] };
+      return { title: t.verified(entry.name), code: value.fingerprint, lines: [t.matches(entry.name)] };
     case "changed":
-      return {
-        title: "Another Host answered",
-        lines: [
-          "This address answered with a different Host identity key. Your saved access was not sent.",
-          `Saved Host ID ${value.recordedHostId ?? "unknown"}; answered ${value.observedHostId ?? "unknown"}.`,
-        ],
-      };
+      return { title: t.changed, lines: [t.changedLine, t.changedIds(value.recordedHostId, value.observedHostId)] };
     case "unverified":
-      if (value.problem === "transport" || value.problem === null) {
-        return { title: "Couldn't verify this Host", lines: ["The connection is not trusted, so what answered is no evidence. Nothing secret was sent."] };
-      }
-      if (value.problem === "not_listed") {
-        return { title: "Connection key not authorized", lines: ["This connection's TLS key is not one the Host's identity lists. Nothing secret was sent."] };
-      }
-      return { title: "Couldn't verify this Host", lines: [`What answered did not show the Host's identity: ${IDENTITY_PROBLEMS[value.problem]}. Nothing secret was sent.`] };
+      if (value.problem === "transport" || value.problem === null) return { title: t.unverified, lines: [t.untrusted] };
+      if (value.problem === "not_listed") return { title: t.notListed, lines: [t.notListedLine] };
+      return { title: t.unverified, lines: [t.notShown(text.identityProblems[value.problem])] };
   }
 }
 
-export function transportFact(state: ConnectionState, now: number, client: ClientProfile): FactModel {
-  const web = client.kind === "browser";
-  return observedFact("Secure transport", state.transport, now, { title: "Not checked yet" }, (value: TransportValue) => {
-    switch (value.state) {
-      case "plain_loopback":
-        return { title: "Plain HTTP on this device only", lines: ["Never used to another machine."] };
-      case "system_trusted":
-        return {
-          title: web ? "Certificate trusted by this browser" : "Certificate trusted by this device",
-          lines: web ? ["A browser cannot show or pin the TLS key: the Host's signed identity is checked over it instead."] : [],
-        };
-      case "pinned":
-        return value.listed === false
-          ? { title: "Pinned key not listed by the Host's identity", code: value.key, lines: ["Nothing secret is sent over it."] }
-          : { title: "Verified TLS key", code: value.key, lines: ["The key the Host's signed identity lists."] };
-      case "untrusted":
-        return { title: "Not trusted", code: value.key, lines: ["Nothing is sent over it."] };
-      case "this_computer":
-        return { title: "On this computer", lines: ["AlphaAvatar reaches this Host directly on this computer. Nothing goes over a network."] };
-    }
-  });
+export function identityFact(state: ConnectionState, entry: HostEntry, now: number, text: FactText): FactModel {
+  return observedFact(text.identity.caption, state.identity, now, { title: text.notChecked }, (value) => identityShown(value, entry, text), text);
 }
 
-export function compatibilityFact(state: ConnectionState, now: number): FactModel {
-  return observedFact("Compatibility", state.compatibility, now, { title: "Compatibility unknown", lines: ["Not checked yet."] }, (value: CompatibilityValue) => {
-    const advice = versionAdvice(value);
+export function transportFact(state: ConnectionState, now: number, client: ClientProfile, text: FactText): FactModel {
+  const t = text.transport;
+  const web = client.kind === "browser";
+  return observedFact(t.caption, state.transport, now, { title: text.notChecked }, (value: TransportValue) => {
+    switch (value.state) {
+      case "plain_loopback":
+        return { title: t.plain, lines: [t.plainLine] };
+      case "system_trusted":
+        return { title: web ? t.browserTrusted : t.deviceTrusted, lines: web ? [t.browserLine] : [] };
+      case "pinned":
+        return value.listed === false ? { title: t.unlisted, code: value.key, lines: [t.unlistedLine] } : { title: t.pinned, code: value.key, lines: [t.pinnedLine] };
+      case "untrusted":
+        return { title: t.untrusted, code: value.key, lines: [t.untrustedLine] };
+      case "this_computer":
+        return { title: t.thisComputer, lines: [t.thisComputerLine] };
+    }
+  }, text);
+}
+
+export function compatibilityFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.compatibility;
+  return observedFact(t.caption, state.compatibility, now, { title: t.unknown, lines: [t.notChecked] }, (value: CompatibilityValue) => {
+    const advice = versionAdvice(value, text.versions);
     return { title: advice.title, lines: [advice.text] };
-  });
+  }, text);
+}
+
+function authorizationShown(value: AuthorizationValue, text: FactText): Omit<FactModel, "caption"> {
+  const t = text.authorization;
+  switch (value.state) {
+    case "unpaired":
+      return { title: t.notPaired, lines: [t.noAccess] };
+    case "pairing":
+      return { title: t.pairing, lines: [t.pairingLine] };
+    case "withheld":
+      return { title: t.withheld, lines: [t.because[value.because ?? "transport"], t.kept] };
+    case "owner":
+      return { title: t.owner, lines: [t.ownerLine] };
+    case "authorized":
+      return value.scopes.includes("manage") ? { title: t.manage, lines: [t.manageLine] } : { title: t.allowed, lines: [t.scopes(value.scopes.join(", "))] };
+    case "insufficient":
+      return { title: t.insufficient, lines: t.insufficientLines };
+    case "rejected": {
+      const { cleanup } = value;
+      return { title: t.rejected, lines: [t.rejectedLine, cleanup === null ? t.removing : cleanup === "cleared" ? t.removed : cleanup === "superseded" ? t.superseded : t.cleanup[cleanup]] };
+    }
+    case "storage_failed":
+      return { title: t.storageFailed, lines: [t.storageLine(value.storage === null ? null : text.storage[value.storage])] };
+  }
 }
 
 /** Authorization, as last checked. Not checked yet (its first read under way, its management
  * service stopped or not started): this computer's Host is reached as its owner, never paired,
  * so having no credential says nothing of it; a paired Host with none saved is not paired. */
-export function authorizationFact(state: ConnectionState, entry: HostEntry, now: number): FactModel {
+export function authorizationFact(state: ConnectionState, entry: HostEntry, now: number, text: FactText): FactModel {
+  const t = text.authorization;
   const unknown = entry.local
-    ? { title: "Owner access not confirmed yet", lines: ["AlphaAvatar reaches this computer's Host as its owner, with no pairing. It is confirmed when the Host answers."] }
+    ? { title: t.ownerUnconfirmed, lines: [t.ownerUnconfirmedLine] }
     : entry.credential.state === "none"
-      ? { title: "Not paired", lines: ["This device holds no access to this Host."] }
-      : { title: "Not checked yet" };
-  return observedFact("Authorization", state.authorization, now, unknown, (value) => authorizationShown(value));
+      ? { title: t.notPaired, lines: [t.noAccess] }
+      : { title: text.notChecked };
+  return observedFact(t.caption, state.authorization, now, unknown, (value) => authorizationShown(value, text), text);
 }
 
-function authorizationShown(value: AuthorizationValue): Omit<FactModel, "caption"> {
-  switch (value.state) {
-    case "unpaired":
-      return { title: "Not paired", lines: ["This device holds no access to this Host."] };
-    case "pairing":
-      return { title: "Pairing not finished", lines: ["The request is kept on this device: continue it from pairing."] };
-    case "withheld":
-      return {
-        title: "Access held back",
-        lines: [
-          {
-            transport: "Not sent: the connection is not trusted.",
-            identity: "Not sent: the Host's identity was not shown.",
-            compatibility: "Not sent: this App and the Host do not match.",
-          }[value.because ?? "transport"],
-          "This device's access is kept.",
-        ],
-      };
-    case "owner":
-      return { title: "Your Host on this computer", lines: ["AlphaAvatar manages it as this computer's user: no pairing needed."] };
-    case "authorized":
-      return {
-        title: value.scopes.includes("manage") ? "Management access allowed" : "Access allowed",
-        lines: [value.scopes.includes("manage") ? "This device can read the Host's status and configuration." : `Scopes: ${value.scopes.join(", ")}.`],
-      };
-    case "insufficient":
-      return {
-        title: "This device lacks management permission",
-        lines: [
-          "The Host kept this device's access but refused this read (403).",
-          "Pairing again is not the fix: check this device's permissions on the Host.",
-        ],
-      };
-    case "rejected":
-      return {
-        title: "This device's authorization was rejected",
-        lines: [
-          "The Host refused this device's credential (401). It is not sent again.",
-          value.cleanup === null
-            ? "Removing it from this device…"
-            : value.cleanup === "cleared"
-              ? "Removed from this device: pair again to manage this Host."
-              : value.cleanup === "superseded"
-                ? "A newer credential was saved meanwhile, and is kept."
-                : `Removing it from this device did not finish (${value.cleanup === "unknown" ? "outcome unknown" : value.cleanup === "partial" ? "partly removed" : "nothing removed"}): pair again once it is removed.`,
-        ],
-      };
-    case "storage_failed":
-      return {
-        title: "Couldn't read this device's access",
-        lines: [`${value.storage === null ? "Secure storage failed" : STORAGE[value.storage]}. This is not "not paired": nothing stands in for it.`],
-      };
-  }
+/** Whether the last read said this device may read the Host's status and configuration: what
+ * a fact never read is then waiting for, rather than management access. */
+export function authorized(state: ConnectionState): boolean {
+  const { authorization } = state;
+  return authorization.freshness !== "unknown" && (authorization.value.state === "authorized" || authorization.value.state === "owner");
 }
 
-const AVATAR_STATES = {
-  running: { title: "Running", tone: "running" },
-  starting: { title: "Starting", tone: "waiting" },
-  stopping: { title: "Stopping", tone: "waiting" },
-  stopped: { title: "Stopped", tone: "inactive" },
-  failed: { title: "Failed", tone: "failed" },
-} as const;
+const AVATAR_TONES = { running: "running", starting: "waiting", stopping: "waiting", stopped: "inactive", failed: "failed" } as const;
 
-/** A run's reported failure, as reported: its stage and message, nothing inferred from it. */
-function failureLine(avatar: AvatarView): string | null {
-  const failure = avatar.run?.failure;
-  return failure ? `Last attempt failed during ${failure.stage} · ${failure.message}` : null;
-}
-
-export function avatarFact(state: ConnectionState, now: number): FactModel {
-  const unknown = { title: "Unknown", lines: [state.authorization.freshness !== "unknown" && state.authorization.value.state === "authorized" ? "Not read yet." : "Read with management access only."] };
-  const fact = observedFact("Avatar", state.avatar, now, unknown, (value: AvatarView) => {
-    const lines = [failureLine(value), value.operation !== null ? `Operation under way: ${value.operation}.` : null].filter((line): line is string => line !== null);
-    return { ...AVATAR_STATES[value.state], lines };
-  });
+export function avatarFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.avatar;
+  const unknown = { title: text.unknown, lines: [authorized(state) ? t.notRead : t.managementOnly] };
+  const fact = observedFact(t.caption, state.avatar, now, unknown, (value: AvatarView) => {
+    // A run's reported failure, as reported: its stage and message, nothing inferred from it.
+    const failure = value.run?.failure;
+    const lines = [failure ? t.failure(failure.stage, failure.message) : null, value.operation !== null ? t.operation(value.operation) : null].filter((line): line is string => line !== null);
+    return { title: t.states[value.state], tone: AVATAR_TONES[value.state], lines };
+  }, text);
   if (state.avatar.freshness !== "last_seen") return fact;
-  return { ...fact, lines: [...(fact.lines ?? []), "The management connection is not current: this does not mean the Avatar stopped."] };
-}
-
-function basename(file: string): string {
-  return file.split(/[\\/]/).filter(Boolean).pop() ?? file;
-}
-
-/**
- * What the run in progress (or the last one) was started with, as the Host's Avatar answer
- * reports it, and only that: the card's freshness is that answer's. A run's `source.default` says
- * how it was chosen (no name given: the default bundle), not whether the bundle is the default:
- * that is the saved configuration's fact, read apart and shown on its own card with its own
- * freshness (`savedConfigFact`).
- */
-export function runningConfigFact(state: ConnectionState, now: number): FactModel {
-  return observedFact("Running configuration", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) => {
-    const source = avatar.run?.source ?? null;
-    const live = avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping";
-    const failure = failureLine(avatar);
-    if (avatar.run === null) return { title: "Not running", lines: ["No run reported since the Host started."] };
-    const started = source === null ? null : source.file !== null ? `Explicit file · ${basename(source.file)}` : source.bundle !== null ? `Bundle · ${source.bundle}` : null;
-    const origin =
-      source === null
-        ? avatar.run.target !== null
-          ? `Asked to start: ${avatar.run.target}`
-          : "Source not reported."
-        : source.file !== null
-          ? `Source: ${source.file}`
-          : source.default
-            ? "Chosen as the default bundle (no name given)."
-            : "Started by name.";
-    if (live) return { title: started ?? AVATAR_STATES[avatar.state].title, lines: [`${AVATAR_STATES[avatar.state].title} · ${origin}`] };
-    return { title: "Not running", lines: [started === null ? origin : `Last run: ${started}. ${origin}`, failure].filter((line): line is string => line !== null) };
-  });
-}
-
-/** The bundles saved on the Host and its default, never read as "configured" or not. */
-export function savedConfigFact(state: ConnectionState, now: number): FactModel {
-  return observedFact("Saved bundles", state.configs, now, { title: "Unknown", lines: ["Read with management access only."] }, (list) => {
-    const lines: string[] = [];
-    if (list.bundles.length === 0) {
-      lines.push("This alone does not establish that the Host is unconfigured: a run can name its own file.");
-    }
-    lines.push(list.default_bundle === null ? "Default bundle: not set." : `Default bundle: ${list.default_bundle}.`);
-    lines.push(`${list.profiles.length} ${list.profiles.length === 1 ? "profile" : "profiles"}.`);
-    if (list.settings_problem !== null) lines.push(`Settings problem reported: ${list.settings_problem}`);
-    return {
-      title: list.bundles.length === 0 ? "No bundles found" : `${list.bundles.length} ${list.bundles.length === 1 ? "bundle" : "bundles"}`,
-      lines,
-    };
-  });
-}
-
-/**
- * Whether saved changes wait for a restart: said for a run in progress only. With none running it
- * does not apply; `restart_required` false is "none reported", never "nothing changed".
- */
-export function restartFact(state: ConnectionState, now: number): FactModel {
-  return observedFact("Configuration snapshots", state.avatar, now, { title: "Unknown" }, (avatar: AvatarView) => {
-    if (avatar.restart_required) {
-      return { title: "Saved changes require restart", lines: avatar.changed_files.length > 0 ? [`Changed: ${avatar.changed_files.join(", ")}`] : [] };
-    }
-    const live = avatar.run !== null && (avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping");
-    return live
-      ? { title: "No restart reported", lines: ["The Host reports no saved change waiting for this run to restart."] }
-      : { title: "Not applicable", lines: ["No Avatar is running, so no restart applies."] };
-  });
-}
-
-/** Doctor's input: never taken to be the running or the saved configuration. */
-export function diagnosticFact(): FactModel {
-  return {
-    caption: "Diagnostic input · Unknown",
-    title: "Unknown",
-    lines: ["Doctor is not run from this App, and what it would check is not assumed to be the running configuration."],
-  };
+  return { ...fact, lines: [...(fact.lines ?? []), t.notStopped] };
 }
 
 /** The Host behind the connection, for diagnosis. */
-export function hostFact(state: ConnectionState, now: number): FactModel {
-  const restarts = state.restarts.count === 0 ? null : `Restarted ${state.restarts.count}× while managed${state.restarts.lastAt === null ? "" : `, last at ${clockTime(state.restarts.lastAt)}`}.`;
-  const fact = observedFact("Host", state.host, now, { title: "Unknown" }, (host) => ({
-    title: `Version ${host.version}`,
-    lines: [`Protocol ${host.protocol} · build ${host.buildId ?? "source checkout"}.`, `Started ${dateTime(host.startedAt)}.`],
-  }));
+export function hostFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.host;
+  const { count, lastAt } = state.restarts;
+  const restarts = count === 0 ? null : t.restarts(count, lastAt === null ? null : clockTime(lastAt));
+  const fact = observedFact(t.caption, state.host, now, { title: text.unknown }, (facts) => ({
+    title: t.version(facts.version),
+    lines: [t.build(facts.protocol, facts.buildId), t.started(dateTime(facts.startedAt))],
+  }), text);
   return restarts === null ? fact : { ...fact, lines: [...(fact.lines ?? []), restarts] };
 }
 

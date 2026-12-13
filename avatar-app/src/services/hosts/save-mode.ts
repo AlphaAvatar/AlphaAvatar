@@ -6,7 +6,9 @@ export type { SecretPersistence };
 /**
  * Where a Host's save-mode move stands (Figma O42–O47), one per saved Host:
  * - `moving`: the new copy being written and read back, then named by the record (O43);
- * - `failed`: not moved, the earlier copy still the one used (O44; `retry` moves again);
+ * - `failed`: not moved, the earlier copy still the one used (O44; `retry` moves again):
+ *   `reason`, the new copy not written and read back (`not_saved`), or this device's record still
+ *   naming the earlier copy once read (`kept`);
  * - `unknown`: whether the record names the new copy cannot be told yet (O45; `check` reads it);
  * - `checking`: reading which copy the record names, and removing the other (O45, O47);
  * - `moved`: the new copy is the one used, read there; `cleanup` says whether the earlier one was
@@ -18,7 +20,7 @@ export type { SecretPersistence };
 export type SaveModeStep =
   | { readonly step: "idle" }
   | { readonly step: "moving" | "unknown" | "checking" | "missing"; readonly move: string; readonly to: SecretPersistence }
-  | { readonly step: "failed"; readonly move: string; readonly to: SecretPersistence; readonly problem: string }
+  | { readonly step: "failed"; readonly move: string; readonly to: SecretPersistence; readonly reason: "not_saved" | "kept" }
   | { readonly step: "moved"; readonly move: string; readonly to: SecretPersistence; readonly cleanup: "done" | "incomplete" };
 
 const IDLE: SaveModeStep = { step: "idle" };
@@ -63,7 +65,7 @@ export class SaveModes {
     if (state === "unknown") this.#set(id, { step: "unknown", move, to });
     else if (state === "none" || moved.named === null) this.#set(id, { step: "missing", move, to });
     else if (moved.named === to) this.#set(id, { step: "moved", move, to, cleanup: moved.cleanup });
-    else this.#set(id, { step: "failed", move, to, problem: "The Host's record still names the earlier copy: the save mode was kept." });
+    else this.#set(id, { step: "failed", move, to, reason: "kept" });
   }
 
   /** Move `id`'s credential to be kept `to` (again, after a failure: a new attempt). */
@@ -76,7 +78,9 @@ export class SaveModes {
       this.#settledAs(id, move, to, await this.#registry.moveCredential(id, to));
     } catch (error) {
       if (error instanceof HostRegistryError && error.outcome === "unknown") this.#set(id, { step: "unknown", move, to });
-      else this.#set(id, { step: "failed", move, to, problem: error instanceof Error ? error.message : String(error) });
+      // No credential of the Host here to move (the Host refused it and it was removed, say).
+      else if (error instanceof HostRegistryError && error.kind === "not_found") this.#set(id, { step: "missing", move, to });
+      else this.#set(id, { step: "failed", move, to, reason: "not_saved" });
     }
   };
 

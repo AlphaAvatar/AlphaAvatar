@@ -1,11 +1,10 @@
 /**
  * The Host's local authorization window (Figma Onboarding O30–O32, O35–O37, O50, O51; Host
- * Access O71): the first device's request on this computer, or one Devices & access opened it for
- * (a device invited), reviewed and decided by whoever uses it, inside the
- * Host's own application. Each page says only what the Host recorded: an approval is the Host's
- * decision; the requesting client confirming it, and saving its access, are its own steps, which
- * this window does not see. Without the application's bridge (any other browser), it decides
- * nothing and says where it works.
+ * Access O71, O73): the first device's request on this computer, or one Access opened it for
+ * (a device invited), reviewed and decided by whoever uses it, inside the Host's own application.
+ * Each page says only what the Host recorded: an approval is the Host's decision; the requesting
+ * client confirming it, and saving its access, are its own steps, which this window does not see.
+ * Without the application's bridge (any other browser), it decides nothing and says where it works.
  */
 import { useState } from "react";
 
@@ -13,8 +12,9 @@ import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../.
 import type { ButtonProps } from "../../../../../../../components/controls/inputs";
 import { useLayout } from "../../../../../../../components/shell/layout";
 import { Shell } from "../../../../../../../components/shell/shell";
-import type { HostInfo } from "../../../../../../../services/pairing/host-home";
+import { useText, type Messages } from "../../../../../../../i18n";
 import type { PairingRequest } from "../../../../../../../protocol";
+import type { HostInfo } from "../../../../../../../services/pairing/host-home";
 import type { HostWindowStep } from "../../../../../../../services/pairing/host-window";
 
 export interface HostWindowActions {
@@ -26,6 +26,8 @@ export interface HostWindowActions {
   cancelAuthentication(): void;
   close(): void;
 }
+
+type Text = Messages["hostWindow"]["request"];
 
 interface Page {
   readonly title: string;
@@ -39,11 +41,6 @@ interface Page {
   readonly request?: PairingRequest;
 }
 
-const ACCESS: Readonly<Record<string, readonly [string, string]>> = {
-  manage: ["Manage this Host", "Read status and Setup; use only the runtime operations permitted by the Host."],
-  pair: ["Manage device access", "Approve and revoke devices according to the Host's permission model."],
-};
-
 function code(comparison: string): string {
   return `${comparison.slice(0, 3)} ${comparison.slice(3)}`;
 }
@@ -52,53 +49,47 @@ function short(request: PairingRequest): string {
   return `${request.id.slice(0, 8)}…`;
 }
 
-function details(request: PairingRequest): FactModel[] {
+function details(request: PairingRequest, r: Text): FactModel[] {
   return [
-    { caption: "Request", title: short(request), code: request.id, lines: [`Made ${request.created_at}`, `Ends ${request.expires_at}`] },
-    { caption: "Client credential", title: request.fingerprint, lines: ["The fingerprint of the credential the client keeps; the Host holds only its hash."] },
+    { caption: r.request, title: short(request), code: request.id, lines: [r.made(request.created_at), r.ends(request.expires_at)] },
+    { caption: r.credential, title: request.fingerprint, lines: [r.credentialLine] },
   ];
 }
 
 /** The Host as this page names it: the request's own (`target`, from the answer that showed it),
  * named as the application says only when the application names that same Host (`host`, matched
  * by the caller); otherwise its ID, its name not confirmed, never said to be verified. */
-function hostCard(host: HostInfo | null, target: string | null): FactModel {
-  if (host !== null && target !== null) return { caption: "Host", title: `${host.name} · ${target.slice(0, 8)}`, lines: ["Identity from the local Host service · Verified channel"] };
-  if (target !== null) return { caption: "Host", title: `Host ${target.slice(0, 8)}`, tone: "waiting", lines: ["The Host this request came from · Its name isn't confirmed"] };
-  return { caption: "Host", title: "This computer's Host", tone: "waiting", lines: ["Which Host this request came from isn't known"] };
+function hostCard(host: HostInfo | null, target: string | null, r: Text): FactModel {
+  if (host !== null && target !== null) return { caption: r.host, title: `${host.name} · ${target.slice(0, 8)}`, lines: [r.verified] };
+  if (target !== null) return { caption: r.host, title: r.hostId(target.slice(0, 8)), tone: "waiting", lines: [r.unnamed] };
+  return { caption: r.host, title: r.thisHost, tone: "waiting", lines: [r.unknownHost] };
 }
 
-function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null, onCheckAgain?: () => void): Page {
-  const name = host?.name ?? "this Host";
-  const back: ButtonProps = { label: "Return to App", onPress: () => actions.close(), primary: true };
+function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions: HostWindowActions, host: HostInfo | null, target: string | null, w: Messages["hostWindow"], onCheckAgain?: () => void, onDevices?: () => void): Page {
+  const r = w.request;
+  const name = host?.name ?? r.thisHostShort;
+  const back: ButtonProps = { label: r.returnToApp, onPress: () => actions.close(), primary: true };
+  const devices: readonly ButtonProps[] = onDevices === undefined ? [] : [{ label: r.reviewDevices, onPress: onDevices }];
   switch (step.step) {
     case "reading":
-      return { title: "Reading the request", status: "Reading…" };
+      return { title: r.reading, status: w.reading };
 
     case "unreadable":
-      return {
-        title: "Couldn't read the Host",
-        lead: "The Host on this computer did not answer. Nothing was decided.",
-        actions: [{ label: "Try again", onPress: () => void actions.load(), primary: true }],
-      };
+      return { title: w.unreadable, lead: r.unreadableLead, actions: [{ label: w.tryAgain, onPress: () => void actions.load(), primary: true }] };
 
     case "none":
-      return {
-        title: "No request is waiting",
-        lead: "No request is waiting for approval here. When a device asks, its request shows here.",
-        actions: [{ label: "Check again", onPress: () => void actions.load(), primary: true }],
-      };
+      return { title: r.none, lead: r.noneLead, actions: [{ label: r.checkAgain, onPress: () => void actions.load(), primary: true }] };
 
     case "review": {
       const { request } = step;
       if (step.canceled) {
         // O35
         return {
-          title: "Authentication canceled",
-          lead: "The system prompt was canceled. No authorization decision was recorded.",
-          facts: [{ caption: "Information", title: "Request still pending", lines: ["Return to the Host review to approve or reject. You can also close this window and decide later."] }],
-          notes: [{ title: "Not withdrawn", text: "Canceling authentication does not withdraw the request. Only Withdraw request in the requesting client does that." }],
-          actions: [{ label: "Review request", onPress: () => actions.review(), primary: true }],
+          title: r.canceled,
+          lead: r.canceledLead,
+          facts: [{ caption: r.information, title: r.stillPending, lines: [r.stillPendingLine] }],
+          notes: [{ title: r.notWithdrawn, text: r.notWithdrawnLine }],
+          actions: [{ label: r.review, onPress: () => actions.review(), primary: true }],
           request,
         };
       }
@@ -106,33 +97,31 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         // P03, its Host not confirmed: the request's Host is not the one the application names
         // (or none was read). Nothing is decided until it is.
         return {
-          title: "Check this Host before deciding",
-          lead: "AlphaAvatar couldn't confirm which Host on this computer this request came from. Nothing can be approved or rejected until it can.",
-          facts: [hostCard(host, target), { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Still waiting: nothing was decided"] }],
-          actions: onCheckAgain === undefined ? [] : [{ label: "Try again", onPress: onCheckAgain, primary: true }],
+          title: r.checkHost,
+          lead: r.checkHostLead,
+          facts: [hostCard(host, target, r), { caption: r.device, title: `“${request.device_name}”`, lines: [r.stillWaiting] }],
+          actions: onCheckAgain === undefined ? [] : [{ label: w.tryAgain, onPress: onCheckAgain, primary: true }],
           request,
         };
       }
       // O30
       return {
-        title: `Allow this client to access ${name}?`,
-        lead: `This is the Host's local authorization window on ${host?.name ?? "this computer"}. Review before approving.`,
-        notice: step.changed ? "This request changed since it was shown: review it again before deciding." : undefined,
+        title: r.allow(name),
+        lead: request.kind === "local" ? r.allowLocal : r.allowInvited,
+        notice: step.changed ? r.changed : undefined,
         facts: [
-          { caption: "Comparison code", title: code(request.comparison_code), lines: ["Host-generated · Compare both screens. Do not enter this code."], testID: "comparison-code" },
-          hostCard(host, target),
-          request.kind === "local"
-            ? { caption: "Requesting client", title: `This computer · “${request.device_name}”`, lines: ["Name supplied by client; not a verified app or OS-user identity."] }
-            : { caption: "Requesting device", title: `“${request.device_name}”`, lines: ["Asked with an invitation from this Host · Name given by the device: not proof of who it is."] },
+          { caption: r.code, title: code(request.comparison_code), lines: [r.codeLine], testID: "comparison-code" },
+          hostCard(host, target, r),
+          request.kind === "local" ? { caption: r.client, title: r.clientTitle(request.device_name), lines: [r.clientLine] } : { caption: r.device, title: `“${request.device_name}”`, lines: [r.deviceLine] },
           ...request.scopes.map((scope): FactModel => {
-            const [title, line] = ACCESS[scope] ?? [scope, "As the Host's permission model defines it."];
-            return { caption: "Access", title, lines: [line] };
+            const said = scope === "manage" ? r.manage : scope === "pair" ? r.pair : { title: scope, line: r.otherScope };
+            return { caption: r.access, title: said.title, lines: [said.line] };
           }),
         ],
-        notes: [{ title: "Until revoked", text: "Access applies to this Host until revoked. It does not start Avatar, change the App's execution source or enable remote access." }],
+        notes: [{ title: r.untilRevoked, text: r.untilRevokedLine }],
         actions: [
-          { label: "Reject", onPress: () => void actions.reject() },
-          { label: "Approve access", onPress: () => void actions.approve(), primary: true },
+          { label: r.reject, onPress: () => void actions.reject() },
+          { label: r.approve, onPress: () => void actions.approve(), primary: true },
         ],
         request,
       };
@@ -140,61 +129,59 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
 
     case "deciding": {
       const { request } = step;
-      if (step.decision === "reject") return { title: "Recording your rejection", lead: `The Host is recording the rejection of request ${short(request)}.`, status: "Recording…", request };
+      if (step.decision === "reject") return { title: r.recordingRejection, lead: r.recordingRejectionLead(short(request)), status: r.recordingStatus, request };
       if (step.stage === "authenticating") {
         // O31: the system's prompt is the operating system's; this page only waits for it.
+        // "Reopen system prompt" waits for the application to offer it.
         return {
-          title: "Verify the local operator",
-          lead: "Use the operating system's secure authentication prompt on this computer.",
+          title: r.verify,
+          lead: r.verifyLead(host?.name ?? null),
           facts: [
-            { caption: "Waiting", title: "System authentication is open", tone: "waiting", lines: ["Authenticate with the method provided by this platform, or cancel the system prompt."] },
-            { caption: "System authentication", title: "Verifies the person approving locally", lines: ["System-owned prompt · AlphaAvatar does not collect the password"] },
-            { caption: "AlphaAvatar decision", title: "Host records your access decision", lines: ["Host records permission only after required authentication succeeds"] },
+            { caption: r.waiting, title: r.promptOpen, tone: "waiting", lines: [r.promptOpenLine] },
+            { caption: r.systemAuth, title: r.systemAuthTitle, lines: [r.systemAuthLine] },
+            { caption: r.decision, title: r.decisionTitle, lines: [r.decisionLine] },
           ],
-          notes: [{ title: "Two separate checks", text: "System authentication verifies the local operator, not the requesting client. Host records the separate access decision. Canceling the prompt leaves the request pending." }],
-          status: "Waiting for system authentication…",
-          actions: [{ label: "Cancel authentication", onPress: () => actions.cancelAuthentication() }],
+          notes: [{ title: r.twoChecks, text: r.twoChecksLine }],
+          status: r.authStatus,
+          actions: [{ label: r.cancelAuth, onPress: () => actions.cancelAuthentication() }],
           request,
         };
       }
       // O32
       return {
-        title: "Recording your approval",
-        lead: `The Host is saving the approval for request ${short(request)}.`,
+        title: r.recordingApproval,
+        lead: r.recordingApprovalLead(name),
         facts: [
-          { caption: "Waiting", title: "Decision pending", tone: "waiting", lines: ["Keep the same request while the Host records the result."] },
-          { caption: "Requested decision", title: "Approve the displayed permissions", lines: ["Explicit consent given; required system authentication succeeded"] },
+          { caption: r.waiting, title: r.pending, tone: "waiting", lines: [r.pendingLine] },
+          { caption: r.requested, title: r.requestedTitle, lines: [r.requestedLine] },
         ],
-        notes: [{ title: "Already under way", text: "Closing the window does not undo it." }],
-        status: "Recording…",
+        notes: [{ title: r.underWay, text: r.underWayLine }],
+        status: r.recordingStatus,
         request,
       };
     }
 
     case "approved":
       if (step.deviceId === null) {
-        // The Host's record says approved; no device holds that access any more.
+        // O37: the Host's record says approved; no device holds that access any more.
         return {
-          title: "Approval recorded",
-          lead: `This computer's Host approved “${step.request.device_name}”: its record of the request says so.`,
+          title: r.removed,
+          lead: r.removedLead(name),
           facts: [
-            { caption: "Decision", title: "Approved", lines: ["The Host's record of this request · Just checked"] },
-            { caption: "Current access", title: "None now", tone: "inactive", lines: ["Its access was removed since: the requesting client withdrew after the approval, or another device revoked it."] },
+            { caption: r.earlier, title: r.approved, lines: [r.record] },
+            { caption: r.currentAccess, title: r.removedTitle, tone: "inactive", lines: [r.removedLine] },
           ],
-          notes: [{ title: "Nothing to decide", text: "Nothing is approved again from here. To give access again, the client asks again." }],
-          actions: [back],
+          notes: [{ title: r.nothingToDecide, text: r.removedNote }],
+          actions: devices,
           request: step.request,
         };
       }
       // O37: the Host's decision; the client's confirmation and its saving are its own.
       return {
-        title: "Approval recorded",
-        lead: `This computer's Host granted the displayed permissions to “${step.request.device_name}”.`,
-        facts: [
-          { caption: "Decision", title: "Approved", tone: "healthy", lines: ["Host decision record · Just checked"] },
-          { caption: "In the requesting client", title: "Confirming and saving are its own steps", lines: ["It confirms this access with the Host, then saves it on its own device. This window does not see either."] },
-        ],
-        notes: [{ title: "Next", text: "Return to your browser or App. It finishes the connection and saves access by itself: nothing to tap there." }],
+        title: r.approvedTitle,
+        lead: r.approvedLead(name),
+        facts: [{ caption: r.decision, title: r.approved, tone: "healthy", lines: [r.record] }],
+        notes: [{ title: r.next, text: r.nextLine }],
         actions: [back],
         request: step.request,
       };
@@ -202,10 +189,10 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     case "rejected":
       // O50
       return {
-        title: "Request rejected",
-        lead: `This computer's Host recorded a rejection for request ${short(step.request)}.`,
-        facts: [{ caption: "Decision", title: `Rejected · “${step.request.device_name}”`, lines: ["Host decision response · Just checked"] }],
-        notes: [{ title: "No new request", text: "The requesting App shows the rejection when it reads this request. Returning to the App does not create another request." }],
+        title: r.rejectedTitle,
+        lead: r.rejectedLead(name),
+        facts: [{ caption: r.decision, title: r.rejected, lines: [r.rejectedLine(step.request.device_name)] }],
+        notes: [{ title: r.noNew, text: r.noNewLine }],
         actions: [back],
         request: step.request,
       };
@@ -213,87 +200,63 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
     case "not_verified":
       // O51
       return {
-        title: "System verification failed",
-        lead: "The operating system did not authenticate the local user.",
-        facts: [{ caption: "Failed", title: "No authorization decision recorded", tone: "failed", lines: ["Try system authentication again, or return to the Host review. The request remains pending."] }],
-        notes: [{ title: "Still pending", text: "Failed local verification leaves the request pending. Closing neither approves nor withdraws it." }],
+        title: r.failed,
+        lead: r.failedLead,
+        facts: [{ caption: r.failedCaption, title: r.noDecision, tone: "failed", lines: [r.failedLine] }],
+        notes: [{ title: r.stillPendingNote, text: r.failedNote }],
         actions: [
-          { label: "Review request", onPress: () => actions.review() },
-          { label: "Try system authentication", onPress: () => void actions.approve(), primary: true },
+          { label: r.review, onPress: () => actions.review() },
+          { label: r.tryAuth, onPress: () => void actions.approve(), primary: true },
         ],
         request: step.request,
       };
 
     case "unknown":
-      // O36: read again, never decided again; O71: a newer request shown beside it, view only.
+      // O36: read again, never decided again; O71: a newer request shown first, view only.
       return {
-        title: step.newer === null ? "Checking authorization result" : "A new request arrived",
-        lead: "The stored decision is not confirmed yet. Keep this request and continue checking.",
-        notice: step.unread
-          ? "The Host did not answer this check either: the result is still unknown."
-          : step.elsewhere
-            ? "A different Host is answering on this computer right now. Your decision is kept: check again when your Host is back."
-            : step.unbound
-              ? "AlphaAvatar can't tell which Host this earlier decision was made on, so it keeps it and keeps checking."
-              : step.pending
-                ? "The Host still lists the request as waiting: the decision may still be being recorded. Check again shortly."
-                : undefined,
+        title: step.newer === null ? r.unknownTitle : r.newerTitle,
+        lead: step.newer === null ? r.unknownLead : r.newerLead,
+        notice: step.unread ? r.unread : step.elsewhere ? r.elsewhere : step.unbound ? r.unbound : step.pending ? r.pendingNotice : undefined,
         facts: [
-          { caption: "Unknown", title: "Check before deciding again", tone: "waiting", lines: ["The decision may already be recorded. Keep this request and query its result."] },
-          { caption: "Operation", title: "Original authorization request", lines: ["A new request or second approval is not sent"] },
           ...(step.newer === null
             ? []
-            : [{ caption: "Newer request · View only", title: `“${step.newer.device_name}”`, lines: [`Comparison code ${code(step.newer.comparison_code)}`, "It can be approved or rejected once the earlier result is confirmed."] }]),
+            : [
+                { caption: r.newer, title: `“${step.newer.device_name}”`, lines: [r.newerLine] },
+                { caption: r.code, title: code(step.newer.comparison_code), lines: [r.newerCodeLine] },
+              ]),
+          { caption: step.newer === null ? r.unknown : r.earlierDecision, title: step.newer === null ? r.unknownFact : r.earlierFact, tone: "waiting", lines: [step.newer === null ? r.unknownLine : r.earlierLine] },
+          { caption: r.operation, title: r.operationTitle, lines: [r.operationLine] },
         ],
-        actions: [{ label: "Continue checking", onPress: () => void actions.check(), primary: true }],
+        notes: step.newer === null ? [] : [{ title: r.viewOnly, text: r.viewOnlyLine }],
+        actions: [{ label: w.continueChecking, onPress: () => void actions.check(), primary: true }],
         request: step.request,
       };
 
     case "refused": {
-      const titles: Readonly<Record<string, string>> = {
-        other_host: "A different Host answered",
-        pairing_mismatch: "The request changed",
-        pairing_decided: "Already decided",
-        not_found: "The request is no longer there",
-      };
+      const titles: Readonly<Record<string, string>> = { other_host: r.otherHost, pairing_mismatch: r.mismatch, pairing_decided: r.decided, not_found: r.notFound };
       return {
-        title: titles[step.code] ?? "The Host did not record this decision",
-        lead:
-          step.code === "other_host"
-            ? "A different Host is answering on this computer right now: nothing was decided. Check the request when your Host is back."
-            : "Nothing was recorded by this decision. Check the request to see it as the Host has it now.",
-        actions: [{ label: "Check the request", onPress: () => void actions.check(), primary: true }],
+        title: titles[step.code] ?? r.notRecorded,
+        lead: step.code === "other_host" ? r.otherHostLead : r.notRecordedLead,
+        actions: [{ label: r.checkRequest, onPress: () => void actions.check(), primary: true }],
         request: step.request,
       };
     }
 
     case "ended": {
       // The Host's record of the request says how it ended, without an approval.
-      const how: Readonly<Record<string, string>> = {
-        expired: "It expired before a decision.",
-        withdrawn: "Its client withdrew it before a decision.",
-        invalidated: "Its pairing code ended before a decision.",
-      };
-      return {
-        title: "This request is no longer waiting",
-        lead: `${how[step.state] ?? "It ended before a decision."} The Host's record of it shows no approval.`,
-        actions: [back],
-        request: step.request,
-      };
+      const how: Readonly<Record<string, string>> = { expired: r.expired, withdrawn: r.withdrawn, invalidated: r.invalidated };
+      return { title: r.endedTitle, lead: r.ended(how[step.state] ?? r.endedOther), actions: [back], request: step.request };
     }
 
     case "untold":
-      // Neither the request's record (the Host restarted) nor a device holding its access.
+      // O73: neither the request's record (the Host restarted) nor a device holding its access:
+      // the earlier decision not confirmed, never taken for one not approved.
       return {
-        // O73: the earlier decision not confirmed, never taken for one not approved.
-        title: "Earlier result can't be recovered",
-        lead: "The Host answering on this computer has no record of the earlier request. Whether it was approved before cannot be told from here.",
-        facts: [
-          { caption: "Earlier request", title: "Result cannot be confirmed", tone: "waiting", lines: ["Earlier record lost"] },
-          { caption: "Current access", title: "None now", tone: "inactive", lines: ["No device holds this request's access."] },
-        ],
-        notes: [{ title: "Nothing to decide", text: "Nothing is approved again from here. If the client still needs access, it asks again." }],
-        actions: [back],
+        title: r.untold,
+        lead: r.untoldLead(name),
+        facts: [{ caption: r.earlier, title: r.untoldTitle, tone: "waiting", lines: [r.untoldLine(name)] }],
+        notes: [{ title: r.nothingToDecide, text: r.untoldNote }],
+        actions: devices,
         request: step.request,
       };
   }
@@ -306,6 +269,7 @@ export function HostRequestScreen({
   host = null,
   target = null,
   onCheckAgain,
+  onDevices,
   home,
 }: {
   readonly step: HostWindowStep;
@@ -318,38 +282,42 @@ export function HostRequestScreen({
   /** Read again what the page decides by: a decision held, the request and its Host, and the
    * application's name for this computer's Host (it named another, or none). */
   readonly onCheckAgain?: () => void;
-  /** Back to the Host application's own page, or its devices (opened from there). */
+  /** This Host's devices (Access): who holds access now. */
+  readonly onDevices?: () => void;
+  /** Back to the Host application's own page, or its Access (opened from there). */
   readonly home?: { readonly label: string; readonly onPress: () => void };
 }) {
+  const w = useText().hostWindow;
+  const r = w.request;
   const [shown, setShown] = useState(false);
   const { compact } = useLayout();
   // The application's name for the Host only when it is the request's Host (`target`).
   const named = host !== null && target !== null && host.hostId === target ? host : null;
-  const location = { title: compact ? "Host / Authorization" : "AlphaAvatar Host / Local authorization", subtitle: `${named?.name ?? "This computer"} · Host local window` };
+  const location = { title: compact ? r.titleCompact : r.title, subtitle: r.subtitle(named?.name ?? null) };
 
   if (step.step === "unavailable") {
     // A browser, not the Host's application: nothing here can approve, reject or authenticate.
     return (
-      <Shell section="host_window" location={location} footer={{ actions: [{ label: "Open the App", onPress: onOpenApp, primary: true }] }}>
-        <PageHeading eyebrow="This computer" title="Open AlphaAvatar on this computer" lead="This page is the Host's local authorization window. Requests are decided only in the AlphaAvatar desktop app, which has the operating system authenticate whoever uses this computer. Nothing can be decided here." />
+      <Shell section="host_window" location={location} footer={{ actions: [{ label: r.openApp, onPress: onOpenApp, primary: true }] }}>
+        <PageHeading eyebrow={w.thisComputer} title={w.openHere} lead={r.unavailable} />
       </Shell>
     );
   }
 
-  const page = pageOf(step, actions, named, target, onCheckAgain);
-  const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? "Hide details" : "Request details", onPress: () => setShown((open) => !open) }] : [];
-  const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request) : [])];
+  const page = pageOf(step, actions, named, target, w, onCheckAgain, onDevices);
+  const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? r.hideDetails : r.details, onPress: () => setShown((open) => !open) }] : [];
+  const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request, r) : [])];
   const notes = page.notes ?? [];
   return (
     <Shell
       section="host_window"
       location={location}
       leave={home !== undefined ? { label: home.label, icon: "back", onPress: home.onPress } : undefined}
-      close={{ label: "Close", onPress: () => actions.close() }}
+      close={{ label: w.close, onPress: () => actions.close() }}
       banner={page.notice !== undefined ? <Notice>{page.notice}</Notice> : undefined}
       footer={{ status: page.status, actions: [...extra, ...(page.actions ?? [])] }}
     >
-      <PageHeading eyebrow="On this computer · AlphaAvatar Host" title={page.title} lead={page.lead} />
+      <PageHeading eyebrow={w.eyebrow} title={page.title} lead={page.lead} />
       {facts.length + notes.length > 0 ? (
         <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
           {facts.map((fact, index) => (

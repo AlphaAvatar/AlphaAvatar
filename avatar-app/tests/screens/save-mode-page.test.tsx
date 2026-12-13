@@ -2,7 +2,8 @@
  * The save mode with the real router and a runtime over stand-in storage (Figma O42–O47): from
  * a Host's Connection, asked first, the new copy verified before it is used; the move is the
  * service's, so leaving the page and coming back finds it as it stands; a move not known is
- * checked, never made again; Disconnect and Connect from the same page.
+ * checked, never made again; Disconnect and Reconnect from the same page, a disconnect whose
+ * result is not known checked by reading storage again, never made again.
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { Slot, router } from "expo-router";
@@ -59,7 +60,7 @@ beforeEach(async () => {
   network.hosts.set(HERE, host);
 });
 
-const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const press = (label: string | RegExp) => act(() => fireEvent.press(screen.getByLabelText(label)));
 const settled = () => act(() => settle());
 const copies = () => [...secrets.values].filter(([name]) => name.startsWith(`alphaavatar.credential.${id}.`)).map(([, kept]) => kept.persistence);
 
@@ -95,25 +96,25 @@ describe("the save mode, from a Host's Connection", () => {
     await app();
     await press("Settings");
     await act(() => runtimeRouterTo(`/settings/host/${id}`));
-    await press("Connection details");
+    await press(/^Connection details, /);
     expect(screen).toHavePathname(`/settings/host/${id}/connection`);
     expect(screen.getByText("This tab")).toBeTruthy();
-    await press("Change save mode");
+    await press(/^Save mode, This tab/);
     expect(screen).toHavePathname(`/settings/host/${id}/save-mode`);
     expect(screen.getByText("Move saved access?")).toBeTruthy();
-    expect(screen.getByLabelText("Connection")).toBeTruthy(); // The page above, in its path
+    expect(screen.getByLabelText("Connection details")).toBeTruthy(); // The page above, in its path
 
     const release = secrets.faults.hold("set");
     await press("Move saved access");
     expect(screen.getByText("Verifying the new saved copy")).toBeTruthy();
-    await press("Connection"); // Left while the copy is written
+    await press("Connection details"); // Left while the copy is written
     expect(screen).toHavePathname(`/settings/host/${id}/connection`);
-    await press("Change save mode");
+    await press(/^Save mode, /);
     expect(screen.getByText("Verifying the new saved copy")).toBeTruthy(); // As it stands
 
     release();
     await settled();
-    expect(screen.getByText("Saved in Remember · This website")).toBeTruthy();
+    expect(screen.getAllByText("Saved in Remember").length).toBeGreaterThan(0);
     expect(copies()).toEqual(["remembered"]);
     const asked = network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge").length;
     expect(asked).toBe(0); // Nothing sent to the Host for it
@@ -133,24 +134,47 @@ describe("the save mode, from a Host's Connection", () => {
 
     const writes = secrets.values.size;
     await press("Check local save");
-    expect(screen.getByText("Saved in Remember · This website")).toBeTruthy();
+    expect(screen.getAllByText("Saved in Remember").length).toBeGreaterThan(0);
     expect(copies()).toEqual(["remembered"]);
     expect(secrets.values.size).toBe(writes - 1);
   });
 
-  it("Disconnect from the Connection page keeps the Host saved, its credential and the save mode; Connect resumes", async () => {
+  it("Disconnect from the Connection page keeps the Host saved, its credential and the save mode; Reconnect resumes", async () => {
     await app();
     await act(() => runtimeRouterTo(`/settings/host/${id}/connection`));
-    await press("Disconnect");
+    await press("Disconnect…");
     await act(() => fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Disconnect")));
     await settled();
-    expect(screen.getByText("Disconnected on this device")).toBeTruthy();
+    expect(screen.getAllByText("Disconnected on this device").length).toBeGreaterThan(0);
     expect(runtime.services.connections.of(id).snapshot().supervision).toBe("disconnected");
     expect(runtime.services.registry.snapshot().hosts[0]).toMatchObject({ disconnected: true, credential: { state: "held", persistence: "session" } });
 
-    await press("Connect");
+    await press("Reconnect");
     await settled();
     expect(runtime.services.connections.of(id).snapshot().supervision).toBe("active");
+  });
+});
+
+describe("a change whose result is not known, from a Host's Connection details", () => {
+  it("a disconnect (LC09): Continue checking reads the saved Hosts again, and never disconnects again", async () => {
+    await app();
+    await act(() => runtimeRouterTo(`/settings/host/${id}/connection`));
+    const setConnected = jest.spyOn(runtime.services.registry, "setConnected");
+    await settled();
+    await press("Disconnect…");
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" }); // Written, but it cannot say
+    records.faults.fail("get", 1, { skip: 1 }); // Nor can reading it back (the change's own read first)
+    await act(() => fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Disconnect")));
+    await settled();
+    expect(screen.getByText("Checking your change")).toBeTruthy();
+    expect(screen.queryByLabelText("Disconnect…")).toBeNull();
+
+    await press("Continue checking");
+    await settled();
+    expect(screen.queryByText("Checking your change")).toBeNull();
+    expect(screen.getAllByText("Disconnected on this device").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Reconnect")).toBeTruthy();
+    expect(setConnected).toHaveBeenCalledTimes(1);
   });
 });
 

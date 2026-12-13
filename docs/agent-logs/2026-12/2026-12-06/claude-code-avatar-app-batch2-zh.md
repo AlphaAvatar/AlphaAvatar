@@ -4757,3 +4757,173 @@ iOS 这次的冒烟（同一个 SHA，第一次运行就拿到了 runner）：
 - 真机、签名、TestFlight 都未验收。
 - 登记中的缺项：P09、权限选择、原型缺口、§80.1，以及设计 agent 正在补充的转场与状态映射。
 - 停在 review：不暂存、不提交、不推送、不发布。
+
+## 104. a96a7828 的 review 与全部已实现页面的设计对照（2026-12-13）
+
+### 104.0 基线
+
+- review 基准 `a96a782860203cf5acc382da5233273520cf0fb6`（§103 的改动，用户提交）；远端 dev/v0.7.0 与本地一致，开始时工作区没有其他改动。
+- 这次提交自己的 CI：
+  - Quality 49012993695、Docs 49012993814、Linux 49012993587、iOS 49012993644：通过；
+  - macOS 49012993588：失败。"Installed into Applications…" 一步超时 10 分钟，真实 Host 测试最后的进度停在 "Devices & access as the owner: invite, list and revoke" 之后的 tear down。这次提交只改了 App 源码、测试和文档，没有改 macOS、Host 或打包；挂起根因仍未知，没有重跑。
+- 阶段 4 编码按要求没有启动。
+
+### 104.1 已确认的三个问题
+
+| 问题 | 修复 | 回归测试 |
+| --- | --- | --- |
+| Tablet／Mobile 的 `/settings` 正文已有入口，却还显示 Overview 功能菜单 | `nav.menu: false` 时不显示菜单（Settings 根页）；Large／Laptop 保留侧栏，子页面保留菜单 | app-pages：1024 与 390 下根页没有菜单、正文入口仍在，子页面有菜单 |
+| 吊销结果未知时 "Request removal again…" 和确认页 "Request removal" 仍是 primary | 两者改为 `danger`；"Continue checking" 始终是主要操作；再次确认、同一次移除、继续核实不变 | host-devices-access：两者为失败色，Continue checking 不是；只有确认后才再次调用 revoke |
+| 未配对 Host 的 Access 深链接，菜单把当前页显示成 Overview | 没有匹配项时用页面自己的名称（`nav.shown`），否则用中性的"页面"；列表仍不列出 Access，不改变权限 | host-pages：菜单名为 Access，列表只有 Overview、Setup，没有项标为当前 |
+
+三项都做了变异核对：把修复改回去，对应测试失败。
+
+### 104.2 设计对照的方法
+
+- 四个只读对照代理分别核对：Settings／偏好／Hosts、Host 自己的页面、Access 与 Host 窗口、添加 Host 流程。每项都比较原件与最终实例，并检查 Laptop 与 Mobile（Large、Tablet 与之不同时也检查）。
+- 关键结论由我在 Figma 中复核：S00（3390:53817、3390:56845）、C05（4516:92898）、C05 / Connection details（4987:24040）、D00（5520:6869、4516:95866）、O10（5520:7023）、P03（4516:91636、4516:96418），以及 5264:18209（Add Host 的返回与关闭落点仍是 OPEN）。
+- 复核纠正了上轮的一个依据：3914:* 是 C06 "Connection evidence" 组件，不是 Host overview；最终的 Overview 是 C05。
+
+### 104.3 共享规则（由我修改共享文件）
+
+| 规则 | Figma | 原实现 | 处理 |
+| --- | --- | --- | --- |
+| 页面操作放在内容之后 | P03 4516:91636／4516:96418、D00 等 "Actions / After content" | 固定页脚、右对齐 | 改为滚动内容之后：从正文左缘开始，主操作在最后；手机整列纵排，主操作自动排在最前 |
+| 手机上 Settings 根页的页头 | S00 Mobile 3390:56845 | 标题 + 右侧 Back to app | 只显示左侧 "‹ Back to app"，标题由正文显示 |
+| 没有侧栏时只显示的步骤 | D00 Tablet | 平板显示步骤行 | 不再显示（侧栏中仍有） |
+| 功能菜单的展开状态 | — | Web 不输出展开状态 | 改用 `aria-expanded`，Web 读屏可读到 |
+| 从 Settings 打开 Add Host | Settings entry flows 5520:6868（D00、O10…） | 首次使用的外框和 Close | 打开在 Settings 之上时用 Settings 外框：路径 Settings › Hosts › [Add Host ›] 页面，Back to app；路径中的页面把流程关闭到那一页（`navigate.up`）。首次使用和链接打开时保留 Close：5264:18209 把返回与关闭的落点标为 OPEN，不猜测页面 |
+| Access 子视图的路径 | P03 等 "Access › Approve this device?" | 页脚 Back to devices | `HostShell` 增加 `up`：路径中的 Access 回到列表，不取消任何操作 |
+
+### 104.4 对照：Settings、偏好、Hosts
+
+处理列中的"已修"都有回归测试，验证见 §104.9；"保留"写明原因，"阻塞"写明待定的规则。
+
+| 代码页面／状态 | Figma（原件 / 最终实例） | 差异 | 处理 |
+| --- | --- | --- | --- |
+| Settings 根页 | S00 3372:3502 / 3390:53817（Large 3390:52563、Tablet 3390:55299、Mobile 3390:56845），原件与实例一致 | 卡片布局；一个合并的"Set up a device"入口；版本卡、Hosts 数量；侧栏说明 | 已修：带箭头的分组行（App 偏好、Hosts），其后两个"其他路径"按钮 Connect another device → Add a Host（D00）、Set up a Host → Get AlphaAvatar（O10），手机上并排、按文字宽度；去掉侧栏说明 |
+| 根页的 Updates 行、版本 | 同上 | Figma 有 Updates 行，没有版本卡 | 阻塞：Updates 未实现，行和版本都不显示；导语不提 updates |
+| App 偏好 S01 各保存状态 | 3390:53859；en 5093:8375、5104:11353；zh 5093:7818、7970、8105、8240、8510 | 文案 | 已修。基础 S01 与变体的英文"已保存"说明不同，但对应的是不同选择（跟随系统／English），各用各的；英文 checking／failed／unknown 无设计稿，保留并登记 |
+| 语言 S03／S04／S07 | 5093:7416、5093:7506（Mobile 5093:10566）、5093:7610／7714 | 中文标点、检查中标题；手机上"重试保存"按文字宽度、"完成"整列宽 | 已修；英文 checking 无设计稿（阻塞） |
+| Hosts 列表 C04 | 2498:15318 / 3390:53899，Mobile 3390:56919 | 眉题、侧栏说明、地址和"Managed in Settings" | 已修：标题"Your Hosts"、导语、行为"名称 · Remote／This computer"＋一行状态、脚注、Add Host → Add a Host |
+| C04 的副标题 | C04 "Saved on this device"；C42 4747:51327、C43 4747:51489 "Local and remote Hosts"；H00 "This App" | 三处实例互相不同 | 按 C04；其余登记给设计 |
+| C04 每行 Check／Refresh | 同上 | 未实现 | 阻塞（工程缺口）：最小方案是行尾操作调用 `connections.of(id).refresh()`；哪些状态显示 Check／Checking／Try status read 仍待设计 |
+| Hosts 空状态 H00 | 4761:20929 / 4761:20984，Mobile 4761:21111 | 提示用户运行 `alphaavatar host pair` | 已修：去掉 CLI；Connection details 行（手动地址）、Installation help、Add Host |
+| Hosts 读取中／失败、HostMissing | 无设计稿 | 两处存储失败说法不同 | 行为保留；统一为一套中英文说法 |
+| 中文"Hosts"名称 | S01 中文稿用"主机"，规格 4987:24740 用"Host" | 冲突 | 按规格和 Host 保留拉丁字母的规则；登记给设计 |
+| "忘记"成功后的 Hosts 提示 | C04 5519:30959 / 5519:31285 | 未显示 | 未修：需要一个把提示带到 Hosts 的载体（现有契约没有），登记 |
+
+### 104.5 对照：Host 的页面
+
+| 代码页面／状态 | Figma | 差异 | 处理 |
+| --- | --- | --- | --- |
+| Overview | C05 2498:15386 / 2500:15967 → 4516:92898 / 4516:97137（一致） | 原为证据卡片网格，注释引用 3914:*（C06） | 已修：名称、Remote device／This computer、状态行；Connection 组一行"Connection details"；"On this Host"：Avatar 状态行（不可点）、Devices & access（只在可用时）；手机上"More for this Host"列出 Setup |
+| Overview 的 Remote access、Doctor 行 | C05 | 未实现 | 阻塞（阶段 4、Doctor 改版中），不显示 |
+| Overview 的问题状态 | C05 及 2939:* | 不可达、401／403、身份变化、未配对、版本不一致 | 保留原规则：状态行、需要注意时的事实卡和原有的下一步 |
+| Connection details | 4987:24040 / 4987:24510（C33 已被取代） | 原为 "Connection & verification" 卡片 | 已修：分组行（Connection in use、Host identity、Your access、Compatibility，各带检查时间），正文按钮 "Disconnect…"、"Address in use"、"Saved on this device"（保存方式一行、"Forget this Host…"）；页面名改为 Connection details／连接详情 |
+| 路线增删、已保存身份与访问、Host 版本 | 无设计稿 | — | 保留在下方（阻塞：待设计） |
+| C40 断开 | 原件 2900:31025 / 2900:33749 与流程 2939:20197 / 2939:38329 不一致（文案；整页或对话框） | — | 阻塞：保留对话框和流程版文案；本机 Host 按 LC01（"Disconnect this App?"、"Keep connected"） |
+| 断开后 | LC02 4747:47251 | "Connect" | 已修："Reconnect" |
+| 断开结果未知 | LC09 4773:33031 | 只能再断开一次，错误显示两遍 | 已修："Checking your change"，"Continue checking" 只重读记录，不再断开或连接；失败只说一次 |
+| C41 忘记确认 | 4307:18266 / 4307:18463 | CLI 命令；"Keep it／Forget" | 已修："Use Devices → Revoke"；"Keep Host／Forget on this device"；本机 Host 按 LC03／LC04 |
+| C41 各结果 | 5519:30941、30956、30944、30947＋30950、30953 | 两种"未知"无法区分；只打印英文错误 | 已修：`HostRegistryError.stage`（credential／record），五种面板各有自己的重试，"Reload saved Hosts" 重读记录，已不在则按已忘记继续 |
+| 保存方式 O42–O47 | 4526:12652…12887，Mobile 4526:14697…14839 | 眉题、空标题说明卡、标题用长模式名、错误文案说成"Host 的记录" | 已修：服务返回原因码（`not_saved`、`kept`），由页面措辞；没有凭据时为 `missing`；从配对页打开时"完成"回到配对页 |
+| 保存方式的位置、"Save mode details" | Figma 放在 Add Host 中 | — | 阻塞：保留在连接详情下 |
+| Setup | F00 4489:13210 / 4489:13351 → 4516:93132 / 4516:97308 | 运行配置、需要重启、诊断卡片；页脚状态 | 已修：Saved bundles、Saved default 两张卡（来源和读取时间）、空目录说明；未读取时不说成空配置，只有缺少管理权限时才提管理权限 |
+| 运行来源（"Last run: …"）、运行配置卡 | C05、F00 都没有 | — | 按设计去掉，待 Avatar 页面；运行失败仍在 Avatar 行显示 |
+
+### 104.6 对照：Access 与 Host 窗口
+
+| 代码页面／状态 | Figma | 差异 | 处理 |
+| --- | --- | --- | --- |
+| 所有新建邀请的入口 | P11 2523:16651、P06 2523:16465、P09 2523:16583、P12 | 结果页的"Create invitation"直接调用 `invite()` | 已修：都进入 P00 表单，只有表单中的 Create invitation 发送（变异核对：改回去 4 项测试失败） |
+| "Start a separate invitation?" | P18 4927:6286、4927:6255 | Continue 直接调用 `inviteAnother()` | 已修：Continue 以"另一个邀请"模式打开表单，Create 时才调用 `inviteAnother()` |
+| 邀请未知／未确认时的 Invite a device | — | 表单在这里不会发送 | 已修：进入该邀请的核实页，不进入表单 |
+| P16 吊销结果未知 | 4487:13234、4927:6409 | 样式和文案 | 已修：Continue checking 为主要操作，两个移除操作为危险样式 |
+| P03 批准 | 2523:16347 / 4516:91636，Mobile 4516:96418 | 布局、标签 | 已修：Host 身份事实、比对码、"Requested by"与"Access if approved"、Request details 行，其后 Reject、Codes match · Approve；标签始终含 Use Avatar，pair 为 Manage other devices；批准发送的权限与"批准后授予"完全相同（有测试） |
+| P19 请求详情 | 4623:41043 / 4623:41125 | 原为就地展开 | 已修：独立视图，路径中的 Access 返回列表 |
+| P02 邀请 | 2523:16298 / 4516:91312，PCOPY 2900:30985 | 顺序与事实 | 已修：二维码、Copy（主要）、Share、一条"Manual invitation code · Expires"、View requests；只有不能复制也不能分享时才显示链接。手机稿 Share 在 Copy 之上，与 Laptop 不一致：按 Laptop，登记 |
+| P12 首页 | 5379:49766、5359:30960 | 结构与操作 | 已修：标题 "Access"，一组 "Devices & authorization" 行，Invite a device 是唯一入口；决定未知时 Continue checking 为主要操作；按上次确认显示时只有 Try again |
+| 返回路径 | 5192:38794 | 页脚 Back | 已修：子视图用 `inner`＋`up`，去掉所有页脚 Back／Back to devices；Host 窗口每个视图顶部一个返回 |
+| P14／P17／P20、配对客户端自己的设备 | 4487:13130、5483:55404、4487:13278、4763:32256、5485:84725 | 授权详情、按钮层级、标题 | 已修 |
+| 窗口 O30–O73 文案与操作 | 见 §104.2 的节点 | 文案、冗余的第二个事实、O73 只留 Review devices 等 | 已修 |
+| O32／O63 进行中的 Continue checking | 4526:12249、4616:30710 | Figma 多一个按钮 | 保留：操作进行中没有可做的检查 |
+| 窗口的外框 | Figma 画在 Settings 中 | — | 保留：原生窗口是架构要求 |
+| P00 权限选择、P09 作废邀请、配对客户端的后续状态（5517:*、5485:84702、5485:84762）、P12 Remote access、Unreachable、"Reopen system prompt"（O31、O61） | — | — | 阻塞：规则未定或桥接没有该调用 |
+
+### 104.7 对照：添加 Host
+
+| 代码页面／状态 | Figma | 差异 | 处理 |
+| --- | --- | --- | --- |
+| 外框 | D00 2497:14891 / 4516:90781；Settings entry flows 5520:6868 | 从 Settings 打开时仍是首次使用的 Close | 已修（§104.3）；首次使用和链接打开时的返回与关闭落点仍是 OPEN（5264:18209） |
+| WelcomeScreen | D00（Mobile 4516:95866） | 欢迎页、CLI 步骤卡、浏览器专用页 | 已修：所有客户端同一组行（Open invitation、Scan、Get AlphaAvatar、Advanced connection、Saved Hosts）。桌面应用从 Settings 打开时也是 D00，只有首次使用直接进入这台电脑的页面 |
+| InstallScreen | O10 4485:10557 / 4516:90844，O11 4485:10623 | Linux 命令 | 已修：去掉所有 CLI；This computer／Another device；Available downloads；"已安装"下的 Authorize this browser；手机为 O11（Share link、Open invitation）。"Open AlphaAvatar"（Web 到原生 App 的交接）与 D02 安装进度：阻塞（无可验证的交接；进度会是假的） |
+| 这台电脑的页面 | O74–O81 4747:25255… | 首次使用外框、Other Hosts | 已修：Settings 外框、Connection details 行、O74 Continue checking；O78 Review updates 阻塞（无 Updates） |
+| 邀请／手动输入 | C19 2900:30418、C21 2900:30468 | 多余按钮 | 已修 |
+| 浏览器保存方式选择 | C21B 4310:10470 / 4516:91422 | 只在表单中有开关，链接打开时不问 | 已修：链接、粘贴、手动输入之前都先选择，选择前不开始、不记录 |
+| C20／E03／P10／C18／C18b／服务器错误 | 2900:30445、2542:4024、2523:16617、2900:30395、5159:17425 | CLI 命令、Back／Try again | 已修 |
+| 扫描 | C16、C16a–c、C17、O20 | 按钮层级、缺少入口 | 已修 |
+| 核对 C22 | 2900:30508 | 顺序 | 已修为真实顺序（版本、身份、连接证明）；服务只公开一个 `checking` 步骤，所以是静态列表 |
+| 确认 D03 | 2497:15107 / 4516:91511 | 说明、指纹、详情 | 已修；Host 名称（确认时还不知道）与最终详情布局：阻塞（设计 agent 在补） |
+| 等待 C23 | 2900:30537 / 4516:91575 | 单个"Stop waiting" | 已修：大号比对码；Pause waiting（只停止等待，不撤回）；Withdraw request 先确认（O25）；请求 ID 移到详情 |
+| O14／O34 | 4485:10776、4526:12327 | 文案 | 已修；"View instructions／View request" 阻塞（App 打不开 Host 窗口） |
+| O27、O21、O23、O26、O40、O24、O33、O28 | 见对照 | 多余 Close、标签 | 已修；O24 只在存储结果为 `unchanged` 时显示"Retained"；O28 Finish 仍关闭流程（原型指向 D00：登记） |
+| O29／O41 | 4485:11342、5519:50224；4526:12598 | — | 已修：服务在真实的等待点发布"保存中"与"发送中"；存储失败带上存储报告、遗留和保存方式，按 O24 的方式显示；浏览器中可改选保存方式。Write／Read back／Verified 与"Use native App"：阻塞（配对没有回读；没有原生交接） |
+| 邀请成功后的下一步 | — | — | 阻塞（设计 agent 在补） |
+
+### 104.8 跨组的修正
+
+- 事实文字（`facts.ts`、`versions.ts`）在所有调用处都必须传入页面的语言，临时英文默认值已去掉。
+- `AppSettingsShell` 显示在首次使用的页面上时（这台电脑的页面），路径把流程关闭到那一页，不在它之上再打开一个 Settings。
+- 从 O24 打开的保存方式，"完成"回到那个配对页。
+- 打开的流程改为可订阅：历史记录后退越过一个流程或前进回到它时，页面按它自己的外框重新显示。这是测试中发现的缺陷：一次后退两条回到首次使用的 Add a Host 时，页面仍显示 Settings 外框。已加回归测试并做变异核对。
+- 导航测试中原有的"Settings 套在从 Settings 打开的首次使用之上"已无法从界面创建（从 Settings 打开的添加 Host 没有 Settings 按钮），改为能到达的最近结构，测试的仍是同一机制；完整的叠加逻辑由 `OpenFlows` 单元测试覆盖。
+
+### 104.9 验证
+
+- **App 检查：**
+  - `pnpm typecheck`（含测试）、`pnpm lint` 通过；
+  - jest 59 个套件、1146 项通过；
+  - 真实 Host 的集成测试 8 个套件、76 项通过。
+- **新增或改写的回归测试**（按组）：
+  - Settings／Hosts：两个入口及其去向、没有合并入口、空状态的操作且没有 CLI 文字、Hosts 的 Add Host 去向、各保存状态的中英文（settings-pages）。
+  - Host 页面：Overview 的行（Devices & access 只在可用时出现；没有通向未实现页面的箭头）、连接详情的操作、C41 每种结果的面板和重试、LC09 只重读不再断开、Setup 读取失败的措辞、64 字符名称换行、中文（host-pages、save-mode-page，以及 host-registry、save-mode、host-facts 单元测试）。
+  - Access：所有新建邀请的路径都经过表单、"另一个邀请"的语义、批准发送的权限等于显示的授予权限、P16 危险样式、二维码与复制分享的顺序、路径中的 Access 返回列表且不调用服务、中文。
+  - 添加 Host：D00 的行与去向、所有页面没有 CLI 文字、安装页的选择与下载、C23 暂停与撤回、结果未知时继续核实同一请求、O24 没有 Close、保存方式选择、"保存中→发送中"、中文。
+  - 共享：操作在内容之后的顺序与手机纵排、Settings 根页与 App 设置页没有菜单、受限 Access 的菜单名称、页面标题的放大上限、打开的流程随历史记录重新显示（导航测试）。
+- **变异核对**：§104.1 的三项；邀请只由表单发送（改回去 4 项测试失败）；LC09 与 C41 阶段（各至少 1 项失败）；流程随历史记录重新显示（1 项失败）。
+- **文档**：
+  - `docs/app/navigation`、`hosts` 的中英文已更新，两份 App README 各改一句；
+  - 文档检查 107 篇，0 问题；
+  - 文档网站在本地快照上构建通过（822 个地址）。
+- **布局检查**（无头 Chromium，Web 导出；Host 名称 64 个字符）：
+  - 100% 文字：1920、1440、1024、800、390、320 六种宽度 × 中英文 × 15 个路由，共 180 张；可展开的功能菜单都打开拍了一张，可滚动的页面都滚动到底拍了一张。
+  - 200% 文字：1440、390、320 × 中英文，共 90 张。模拟方法：在构建输出的副本中让 `fontScale` 读取页面变量，文字用 CSS zoom 放大两倍（不改源码）。
+  - 每张自动检查词内断行。中文按字符换行，属于检查的误报；"second-floor" 在连字符处换行、无空格的 URL 换行，可以接受。
+  - 检查中发现并已修复：
+    - 手机页头的父级与 Back to app 互相挤压，"Connection details""App preferences" 在词内断开：改为放不下时 Back to app 整体换到下一行；
+    - 页面标题放大没有上限：320 点宽、200% 文字时 "management" 一词放不下，标题改为最多放大 1.5 倍。Web 模拟不支持这个上限，所以截图中仍断开；原生上的效果未验证。
+- **未能验证的平台**：原生 iOS、macOS 的实际大字号排版；真机；签名与 TestFlight。
+
+### 104.10 遗留与阻塞
+
+- **CI**：a96a7828 的 macOS 失败（真实 Host 测试在 tear down 处挂起，根因未知）；本轮改动提交后，需要核对那次提交自己的五项 CI。
+- **设计未定或互相矛盾，等设计 agent**：
+  - 首次使用和链接打开时，添加 Host 的返回与关闭落点（5264:18209）；
+  - D03 最终实例；邀请成功后的下一步；
+  - P00 权限选择；P09 作废邀请；配对客户端创建邀请、吊销后的后续状态；
+  - C40 原件与流程不一致；C42／C43／H00 的副标题；P02 手机稿中 Share 与 Copy 的顺序；
+  - 中文用"Host"还是"主机"、"Avatar"还是"数字分身"；
+  - S01 英文的 checking／failed／unknown 与 S07 英文的 checking 文案；O28 Finish 的落点。
+- **工程缺口**：
+  - Hosts 每行的 Check、Refresh（最小方案见 §104.4）；
+  - "忘记"成功后带到 Hosts 的提示，需要新的载体；
+  - Hosts 读取中、失败与 HostMissing 没有设计稿；
+  - 未配对 Host 的 Access 深链接沿用 P08 的说法（"can use its granted capabilities"），对没有任何访问权限的设备不准确，没有对应的设计稿。
+- **按设计去掉、由后续页面承接的显示**：
+  - 运行来源（"Last run: …"）和运行配置卡，等 Avatar 页面；
+  - 集成测试中相应的断言（四条 "Last run: …"、"Not running"、"Not applicable"、"Read-only Setup facts" 等）已删去，其余移到现在显示它们的页面；运行失败仍由 Avatar 行检查。
+- **未实现的功能，单独登记**：Updates、Avatar、Doctor（Doctor 改版中，没有按旧稿补）、Remote access（阶段 4）、Appearance、Audio、Accessibility。
+- **小问题**：中文 200% 时，"‹ 设置" 与 "返回 App" 本可放在一行也会换行（为不在词内断开，阈值取得保守）。
+- **阶段 4**：编码没有启动，计划见 §103.6。
+- 停在 review：不暂存、不提交、不推送、不发布。

@@ -1,29 +1,32 @@
 /**
- * Pairing (Figma Setup C19–C26, D03, E03; Onboarding O12, O14 on the Host's own computer): open
- * an invitation or enter an address and code, or (in a browser the Host's local entry serves)
- * ask as this computer's first device without a code; see what the check found, confirm the Host
- * by its identity, wait for approval (comparing the request code the Host chose), and the
- * result. Each
- * failure says what it is, and an outcome not known is said to be unknown, never failed,
- * cancelled or not done: the same request is resumed or checked, never sent as a second one.
- * Stopping waiting (only on this device) and withdrawing (on the Host) are two actions. Nothing
- * here sends a request on its own, and leaving this page does not end a pairing under way.
+ * Pairing (Figma Add Host C18–C26, D03, E03, P10; O12–O16, O21–O29, O33–O41 on the Host's own
+ * computer and after an interruption): open an invitation or enter an address and code, or (in
+ * a browser the Host's local entry serves) ask as this computer's first device without a code;
+ * see what the check found, confirm the Host by its identity, wait for approval (comparing the
+ * code the Host chose), and the result. A browser chooses where it keeps the access first (C21B).
+ * Each failure says what it is, and an outcome not known is said to be unknown, never failed,
+ * cancelled or not done: the same request is checked again, never sent as a second one. Pausing
+ * the wait (only on this device) and withdrawing (on the Host, asked first) are two actions.
+ * Nothing here sends a request on its own, and leaving this page does not end a pairing under way.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 
 import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../../components/controls/inputs";
 import { Dialog } from "../../../../../components/controls/dialog";
-import { avatarFact, IDENTITY_PROBLEMS } from "../../../../../components/host/facts";
+import type { ButtonProps } from "../../../../../components/controls/inputs";
+import { SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
+import { avatarFact } from "../../../../../components/host/facts";
 import { versionAdvice } from "../../../../../components/host/versions";
-import { HostAddressError, InvitationError, parseInvitation, pinForPeople } from "../../../../../protocol";
+import { useText, type Messages } from "../../../../../i18n";
+import { HostAddressError, InvitationError, parseInvitation, pinForPeople, type Invitation } from "../../../../../protocol";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
 import type { CredentialStage, PairingKind } from "../../../../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../../../../services/pairing/pairing";
 import type { ClientProfile } from "../../../../../services/runtime";
-import { useText } from "../../../../../i18n";
+import { colors, fonts, radius, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
-import { PairingEntry } from "./components/PairingEntry";
+import { PairingEntry, SaveChoice, type EntryMode, type EntryProblem } from "./components/PairingEntry";
 
 /** This App's page in the system's Settings, as the route gives it (iOS). */
 export interface PairingSettings {
@@ -56,7 +59,7 @@ export interface PairingScreenProps {
   readonly manual?: { readonly address: string };
   /** The Web keeps a credential for the session of the tab that paired (sessionStorage: a reload
    * keeps it; a new tab usually starts without it, a page that tab opens may be given a copy)
-   * unless the user asks this browser to remember it. */
+   * unless the user chooses to remember it in this browser (C21B). */
   readonly client: ClientProfile;
   readonly deviceName: string;
   readonly now: () => number;
@@ -64,305 +67,284 @@ export interface PairingScreenProps {
   readonly connection: ConnectionState;
   /** The stage a saved pairing reached, by its saved Host: what an unknown outcome was of. */
   readonly stageOf: (entryId: string) => CredentialStage | null;
+  /** A saved Host's name (null: not saved here). */
+  readonly hostName?: (entryId: string) => string | null;
   /** This App's page in the system's Settings (iOS: its Local Network switch); none elsewhere.
    * Coming back from it, a check it was opened for is made again (nothing was sent before). */
   readonly settings?: PairingSettings | null;
-  /** Scanning the computer's code with the camera (iOS); none where the App cannot. */
-  readonly onScan?: () => void;
   readonly onClose: () => void;
+  /** Add a Host (D00): choosing another Host, the entry's previous step, stopping a check. */
+  readonly onAddHost: () => void;
   readonly onOpenHost: (entryId: string) => void;
   /** The saved Host's save mode (O24 → O42; the Web): none where there is nothing to change. */
   readonly onSaveMode?: (entryId: string) => void;
   readonly onDone: () => void;
 }
 
-const MANAGE = "Manage this Host";
+type Words = Messages["add"]["pairing"];
 
-const MANAGE_NOTE = "May change configuration, credentials and Avatar state. Does not approve other devices or join media sessions.";
-
-const OWN = "Manage this Host and its devices";
-
-const OWN_NOTE = "May change configuration, credentials and Avatar state, invite and approve other devices, and revoke them. Does not start the Avatar or join media sessions.";
-
-/** A request code as both sides show it: `123 456`. */
+/** A request's comparison code as both sides show it: `123 456`. */
 function requestCode(code: string): string {
   return `${code.slice(0, 3)} ${code.slice(3)}`;
 }
-
-/** A request's ID, for Details only: never in a page's own words. */
-function requestDetails(requestId: string): FactModel[] {
-  return [{ caption: "Request", title: "Request ID", code: requestId, lines: ["For support, or to find it among the Host's records."] }];
-}
-
-const STORAGE = {
-  unavailable: "Secure storage is not available here",
-  read_failed: "Secure storage could not be read",
-  write_failed: "Secure storage could not be written",
-  corrupt: "What secure storage holds cannot be read",
-} as const;
-
-const LEFT = {
-  unchanged: "Nothing it was asked to change was changed.",
-  partial: "Part of it was saved.",
-  unknown: "What it left is unknown: it is read back before it is relied on.",
-} as const;
 
 function hostOf(address: string): string {
   return address.replace(/^https?:\/\//, "");
 }
 
-function countdown(until: number | null, now: number): string {
-  if (until === null) return "Until the Host decides or the code expires";
+function countdown(until: number | null, now: number, x: Words): string {
+  if (until === null) return x.untilDecided;
   const left = Math.max(0, Math.round((until - now) / 1000));
-  return `Expires in ${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
+  return x.expiresIn(String(Math.floor(left / 60)).padStart(2, "0"), String(left % 60).padStart(2, "0"));
 }
 
-/** One step's page: the onboarding step it belongs to, what it says, and what may be done. */
+/** One step's page: the step it belongs to, what it says, and what may be done. */
 interface Page {
   readonly stage: 0 | 1 | 2;
-  readonly eyebrow: string;
+  readonly eyebrow?: string;
   readonly title: string;
   readonly lead?: string;
+  /** A request's comparison code, large: whoever approves sees the same. */
+  readonly comparison?: { readonly caption: string; readonly code: string | null; readonly line: string };
   readonly facts?: readonly FactModel[];
   readonly notes?: readonly { readonly title: string; readonly text: string }[];
+  /** A line under the cards. */
+  readonly note?: string;
+  /** Other ways on, as rows under their heading. */
+  readonly rows?: { readonly title: string; readonly items: readonly { readonly label: string; readonly detail?: string; readonly onPress: () => void }[] };
   readonly actions?: readonly ButtonProps[];
   readonly status?: string;
   /** Shown on asking (Details): identifiers a person rarely needs. */
   readonly details?: readonly FactModel[];
+  /** D03's Connection & identity details, over the page. */
+  readonly identity?: readonly FactModel[];
 }
 
 interface Context {
+  readonly x: Words;
   readonly actions: PairingActions;
   readonly client: ClientProfile;
   readonly settings: PairingSettings | null;
   readonly now: number;
+  readonly deviceName: string;
   readonly connection: ConnectionState;
   readonly stageOf: (entryId: string) => CredentialStage | null;
-  readonly again: () => void;
-  readonly leave: () => void;
+  readonly hostName: (entryId: string) => string;
+  /** The entry again, as this mode: nothing under way ends (a check is abandoned). */
+  readonly entry: (mode: EntryMode) => void;
+  readonly addHost: () => void;
+  /** Ask before withdrawing the pairing kept for `entryId` (O25; a local one O38). */
+  readonly askWithdraw: (entryId: string) => void;
+  readonly showIdentity: () => void;
+  /** The browser's save choice again, for a request this device could not keep (O29). */
+  readonly chooseSaveMode: (target: PairingTarget) => void;
   readonly close: () => void;
   readonly onOpenHost: (entryId: string) => void;
   readonly onSaveMode?: (entryId: string) => void;
-  /** Its label, and the paused wait's note, in the language shown (this page's other text moves
-   * to i18n later). */
+  readonly onDone: () => void;
+  /** Their words, from the Host's own pages' text. */
   readonly changeSaveMode: string;
   readonly pairingPaused: string;
   readonly connectionCaption: string;
-  readonly onDone: () => void;
+  /** A Host's facts, in this page's language. */
+  readonly facts: Messages["host"]["facts"];
+}
+
+/** A request's ID, for Details only: never in a page's own words. */
+function requestDetails(requestId: string, x: Words): FactModel[] {
+  return [{ caption: x.request.caption, title: x.request.title, code: requestId, lines: [x.request.line] }];
+}
+
+/** The way back to an entry from a failure: the one it began with (an invitation names its Host). */
+function restart(target: PairingTarget | null, context: Context): ButtonProps {
+  const { x, entry } = context;
+  return target !== null && target.expected === null ? { label: x.manual, onPress: () => entry("manual") } : { label: x.openInvitation, onPress: () => entry("invite") };
+}
+
+/** Both entries (E03, P10, C20): an address and code, or an invitation. */
+function entries(context: Context): ButtonProps[] {
+  const { x, entry } = context;
+  return [
+    { label: x.manual, onPress: () => entry("manual") },
+    { label: x.openInvitation, onPress: () => entry("invite"), primary: true },
+  ];
 }
 
 function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context): Page {
-  const { actions, client, now, again, close } = context;
-  const back: ButtonProps = { label: "Back", onPress: again };
+  const { x, actions, client, now } = context;
+  const withdraw = (entryId: string): ButtonProps => ({ label: x.withdraw, onPress: () => context.askWithdraw(entryId) });
 
   switch (step.step) {
     case "checking":
+      // C22, in the check's own order: the version (`/hello`), the identity, then the connection
+      // it is bound to. One step is shown while it runs, not each part's progress.
       return {
         stage: 1,
-        eyebrow: "Check the target",
-        title: `Checking ${hostOf(step.target.address)}`,
-        lead: "Checking the Host's version and identity. Nothing secret is sent yet.",
+        eyebrow: x.connection(hostOf(step.target.address)),
+        title: x.checking.title(hostOf(step.target.address)),
+        lead: x.checking.lead,
         facts: [
-          { caption: "1 · Network", title: "Connecting", tone: "waiting", lines: ["An invitation is not a network path."] },
-          { caption: "2 · Secure transport", title: "Pending", lines: ["A certificate this device trusts, or one the Host's identity signs for."] },
-          { caption: "3 · Host identity", title: "Not checked yet", lines: ["A document the Host's identity key signs, checked on this device."] },
+          { caption: x.checking.compatibility, title: x.checking.compatibilityTitle, tone: "waiting", lines: [x.checking.compatibilityLine] },
+          { caption: x.checking.identity, title: x.checking.identityTitle, lines: [x.checking.identityLine] },
+          { caption: x.checking.proof, title: x.checking.proofTitle, lines: [client.seesKeys ? x.checking.proofKeys : x.checking.proofOrigin] },
         ],
-        status: "Checking…",
-        actions: [{ label: "Stop checking", onPress: again }],
+        status: x.checking.status,
+        actions: [{ label: x.checking.stop, onPress: context.addHost }],
       };
 
     case "invitation_expired":
       return {
         stage: 0,
-        eyebrow: "Connection",
-        title: "Invitation expired",
-        lead: "Show a new code on the computer (alphaavatar host pair), and open it here.",
-        facts: [{ caption: "Pairing code", title: "Expired", lines: ["A new code, a rejection or a Host restart also ends a pending attempt."] }],
-        actions: [{ label: "Open a new invitation", onPress: again, primary: true }],
+        eyebrow: x.connection(hostOf(step.target.address)),
+        title: x.expired.title,
+        lead: x.expired.lead,
+        facts: [{ caption: x.expired.caption, title: x.expired.fact, lines: [x.expired.line] }],
+        actions: entries(context),
       };
 
     case "unreachable": {
       const host = hostOf(step.target.address);
-      const retry: ButtonProps = { label: "Try again", onPress: () => void actions.begin(step.target), primary: true };
+      const retry = (label: string): ButtonProps => ({ label, onPress: () => void actions.begin(step.target), primary: true });
       if (step.reason === "blocked") {
         // Not a network failure: this page's own policy allows no connection there.
         return {
           stage: 0,
-          eyebrow: "Connection",
-          title: `This page cannot connect to ${host}`,
-          lead: "A browser page reaches a Host over https://, or on this computer at http://127.0.0.1 or http://localhost only. Nothing was sent.",
-          facts: [{ caption: "Address given", title: "Beyond this page's policy", code: step.target.address, lines: ["Use an address the Host offers at 127.0.0.1, localhost or over HTTPS; or pair with the native App."] }],
-          actions: [back],
+          eyebrow: x.connection(host),
+          title: x.blocked.title(host),
+          lead: x.blocked.lead,
+          facts: [{ caption: x.blocked.caption, title: x.blocked.fact, code: step.target.address, lines: [x.blocked.line] }],
+          actions: [restart(step.target, context)],
         };
       }
       if (step.reason === "unsupported") {
-        return {
-          stage: 0,
-          eyebrow: "Connection",
-          title: "This App cannot pair here",
-          lead:
-            client.kind === "browser"
-              ? "This page cannot check a Host's identity: open the App over https:// (or on the Host's own computer). Nothing was sent."
-              : client.kind === "desktop"
-                ? "This build of AlphaAvatar has no Host transport. Nothing was sent."
-                : "This build has no Host transport: use one built with pnpm ios, not Expo Go. Nothing was sent.",
-          actions: [back],
-        };
+        return { stage: 0, eyebrow: x.connection(host), title: x.unsupported.title, lead: x.unsupported[client.kind] };
       }
       // Where the platform has a Local Network setting (iOS) and a route is on this network.
-      const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: "Open Settings", onPress: () => void context.settings?.open() }];
+      const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: x.openSettings, onPress: () => void context.settings?.open() }];
+      const others = { title: x.otherMethods, items: [{ label: x.openInvitation, detail: x.otherInvitation, onPress: () => context.entry("invite") }] };
       if (step.localNetwork === "blocked") {
         // C18: iOS says the App may not reach it now; whether the person decided it cannot say
         // (its alert may still be up). Nothing was sent; allowed, the check goes on by itself.
         return {
           stage: 1,
-          eyebrow: "Connection",
-          title: "Allow local network access",
-          lead: `AlphaAvatar needs permission to reach ${host} on your Wi-Fi. Nothing was sent.`,
-          facts: [
-            {
-              caption: "iPhone local network permission",
-              title: "Not allowed now",
-              lines: ["If iPhone is asking, choose Allow: checking goes on by itself.", "Turned off before? Settings → AlphaAvatar → Local Network: turn it on, and come back."],
-            },
-          ],
-          notes: [{ title: "A permission of its own", text: "This is separate from camera access and from the Host approving this device." }],
-          actions: [back, ...openSettings, retry],
+          eyebrow: x.addHost,
+          title: x.localNetwork.title,
+          lead: x.localNetwork.lead(host),
+          facts: [{ caption: x.localNetwork.caption, title: x.localNetwork.fact, lines: x.localNetwork.lines }],
+          notes: [{ title: x.localNetwork.ownTitle, text: x.localNetwork.own }],
+          rows: others,
+          actions: [...openSettings, retry(x.continueChecking)],
+        };
+      }
+      if (step.localNetwork === "unknown") {
+        // C18b: not reached, and iOS cannot say whether the setting is why: never said denied.
+        return {
+          stage: 1,
+          eyebrow: x.addHost,
+          title: x.unconfirmed.title,
+          lead: x.unconfirmed.lead(host),
+          facts: [{ caption: x.unconfirmed.caption, title: x.unconfirmed.fact, lines: x.unconfirmed.lines }],
+          rows: others,
+          actions: [...openSettings, retry(x.continueChecking)],
         };
       }
       if (step.reason === "server") {
         return {
           stage: 1,
-          eyebrow: "Connection",
-          title: `${host} answered with an error`,
-          lead: "The connection is temporarily unavailable: the Host may be failing or restarting, or something in front of it refused. Nothing was sent, and no update is needed for this.",
-          facts: [{ caption: "What to do", title: "Check that the Host runs", code: "alphaavatar host status", lines: ["Then try again."] }],
-          actions: [back, retry],
+          eyebrow: x.connection(host),
+          title: x.server.title(host),
+          lead: x.server.lead,
+          facts: [{ caption: x.server.caption, title: x.server.fact, lines: [x.server.line] }],
+          actions: [restart(step.target, context), retry(x.tryAgain)],
         };
       }
       return {
         stage: 1,
-        eyebrow: "Connection",
-        title: `Cannot reach ${host}`,
-        lead:
-          step.reason === "offline"
-            ? "This device has no network connection. Nothing was sent."
-            : step.reason === "timeout"
-              ? "No answer came in time over any of its addresses. Nothing was sent."
-              : "Nothing answered at its addresses. Nothing was sent.",
-        facts: [
-          {
-            caption: "Address not reachable",
-            title: "Unknown cause",
-            lines: [
-              client.kind === "browser"
-                ? "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content). There is no bypass."
-                : client.kind === "desktop"
-                  ? "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in System Settings."
-                  : step.localNetwork === "unknown"
-                    ? "The network, the Host being stopped, or Local Network access for AlphaAvatar: iOS could not say which. If iPhone asks, choose Allow: checking goes on by itself; or Settings → AlphaAvatar → Local Network."
-                    : "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
-            ],
-          },
-        ],
-        notes: [{ title: "Remote Hosts", text: "A Host outside this network needs a secure address its owner provides: an invitation is not a network path." }],
-        actions: [back, ...openSettings, retry],
+        eyebrow: x.connection(host),
+        title: x.unreachable.title(host),
+        lead: x.unreachable[step.reason],
+        facts: [{ caption: x.unreachable.caption, title: x.unreachable.fact, lines: [x.unreachable.causes[client.kind]] }],
+        notes: [{ title: x.remoteTitle, text: x.remote }],
+        actions: [restart(step.target, context), ...openSettings, retry(x.tryAgain)],
       };
     }
 
     case "redirected":
       return {
         stage: 1,
-        eyebrow: "Connection",
-        title: "This address redirects",
-        lead: `It points to ${step.detail}. Not followed: nothing was sent there.`,
-        notes: [{ title: "What to do", text: "Ask for the address that answers itself." }],
-        actions: [back],
+        eyebrow: x.connection(hostOf(step.target.address)),
+        title: x.redirected.title,
+        lead: x.redirected.lead(step.detail),
+        notes: [{ title: x.whatToDo, text: x.redirected.note }],
+        actions: [restart(step.target, context)],
       };
 
     case "untrusted":
       return step.shown === null
         ? {
             stage: 1,
-            eyebrow: "Connection",
-            title: "This connection is not secure",
-            lead: client.seesKeys
-              ? "Over plain HTTP to another machine, a credential would cross the network readable. Nothing was sent."
-              : "No certificate this browser trusts, or plain HTTP to another machine: a credential would cross the network unprotected. Nothing was sent.",
-            notes: [{ title: "What to do", text: "Use the https:// address the computer shows." }],
-            actions: [back],
+            eyebrow: x.connection(hostOf(step.target.address)),
+            title: x.untrusted.title,
+            lead: client.seesKeys ? x.untrusted.leadKeys : x.untrusted.leadBrowser,
+            notes: [{ title: x.whatToDo, text: x.untrusted.note }],
+            actions: [restart(step.target, context)],
           }
         : {
             stage: 1,
-            eyebrow: "Connection",
-            title: "Not a certificate the Host signs for",
-            lead: "The address answered with a certificate key that no certificate authority vouches for and the Host's identity does not list. Nothing was sent.",
-            facts: [{ caption: "Key the address showed", title: "Not trusted", code: pinForPeople(step.shown) }],
-            notes: [{ title: "What to do", text: "Show a new invitation on the computer, and check the network you are on." }],
-            actions: [back],
+            eyebrow: x.connection(hostOf(step.target.address)),
+            title: x.unsigned.title,
+            lead: x.unsigned.lead,
+            facts: [{ caption: x.unsigned.caption, title: x.unsigned.fact, code: pinForPeople(step.shown) }],
+            notes: [{ title: x.whatToDo, text: x.unsigned.note }],
+            actions: [restart(step.target, context)],
           };
 
     case "unverified": {
       const { target, entryId } = step;
       const retry: ButtonProps | null =
         entryId !== null
-          ? { label: "Try again", onPress: () => void actions.resume(entryId), primary: true }
+          ? { label: x.tryAgain, onPress: () => void actions.resume(entryId), primary: true }
           : target !== null
-            ? { label: "Try again", onPress: () => void actions.begin(target), primary: true }
+            ? { label: x.tryAgain, onPress: () => void actions.begin(target), primary: true }
             : null;
       return {
         stage: 1,
-        eyebrow: "Connection",
-        title: step.problem === "not_listed" ? "Connection key not authorized" : "Couldn't verify this Host",
-        lead: `What answered is not shown to be the Host: ${IDENTITY_PROBLEMS[step.problem]}. Nothing secret was sent.`,
-        notes: [
-          {
-            title: "What to do",
-            text: `Check the address and this device's clock, then try again; or show a new invitation on the computer.${entryId !== null ? " The pairing is kept: trying again goes on with it." : ""}`,
-          },
-        ],
-        actions: retry === null ? [back] : [back, retry],
+        title: step.problem === "not_listed" ? x.unverified.notListed : x.unverified.title,
+        lead: x.unverified.lead(x.identityProblems[step.problem]),
+        notes: [{ title: x.whatToDo, text: entryId !== null ? `${x.unverified.note} ${x.unverified.kept}` : x.unverified.note }],
+        actions: [restart(target, context), ...(retry === null ? [] : [retry])],
       };
     }
 
     case "incompatible": {
-      const advice = versionAdvice(step.compatibility);
+      const advice = versionAdvice(step.compatibility, context.facts.versions);
       const { entryId } = step;
       return {
         stage: 1,
-        eyebrow: "Connection · version",
         title: advice.title,
         lead: advice.text,
-        facts: [
-          entryId !== null
-            ? { caption: "The pairing is kept", title: "With this device's credential, nothing more sent", lines: ["Once the versions match it is sent again as it was, or waited for."] }
-            : { caption: "Sent to this Host", title: "Nothing but a version check", lines: ["No pairing code or credential was sent. Check again once the versions match."] },
-        ],
-        actions: entryId !== null ? [back, { label: "Check again", onPress: () => void actions.resume(entryId), primary: true }] : [back],
+        facts: [entryId !== null ? { caption: x.incompatible.keptCaption, title: x.incompatible.kept, lines: [x.incompatible.keptLine] } : { caption: x.incompatible.sentCaption, title: x.incompatible.sent, lines: [x.incompatible.sentLine] }],
+        actions: entryId !== null ? [{ label: x.checkAgain, onPress: () => void actions.resume(entryId), primary: true }] : [restart(step.target, context)],
       };
     }
 
     case "not_this_host":
       return {
         stage: 1,
-        eyebrow: "Connection",
-        title: "Another Host answered",
-        lead:
-          step.target.expected !== null
-            ? "Its identity key is not the one the invitation names, or not the saved Host's. Nothing was sent."
-            : "Its identity key is not the saved Host's: it is another Host. Nothing was sent.",
-        notes: [{ title: "What to do", text: "Check the address. A Host that was reinstalled is a new Host: forget the saved one, then pair again." }],
-        actions: [back],
+        eyebrow: x.connection(hostOf(step.target.address)),
+        title: x.otherHost.title,
+        lead: step.target.expected !== null ? x.otherHost.leadInvitation : x.otherHost.leadSaved,
+        notes: [{ title: x.whatToDo, text: x.otherHost.note }],
+        actions: [restart(step.target, context)],
       };
 
     case "already_paired":
       return {
         stage: 1,
-        eyebrow: "Connection",
-        title: "Already paired with this Host",
-        lead: "This device holds access to this Host already, or a pairing of it is still finishing. Nothing was sent.",
-        notes: [{ title: "To pair again", text: "Leave the saved Host first (revoking this device on it), or forget it on this device." }],
-        actions: [back, { label: "Go on with it", onPress: () => void actions.resume(step.entryId), primary: true }],
+        title: x.paired.title,
+        lead: x.paired.lead,
+        notes: [{ title: x.paired.againTitle, text: x.paired.again }],
+        actions: [{ label: x.paired.goOn, onPress: () => void actions.resume(step.entryId), primary: true }],
       };
 
     case "local_unavailable":
@@ -370,184 +352,173 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       return step.reason === "closed"
         ? {
             stage: 1,
-            eyebrow: "This computer",
-            title: "This Host already has an owner",
-            lead: "Use an invitation from an authorized device. Nothing was sent.",
-            notes: [{ title: "No device available?", text: "Lost devices keep access until they are revoked on the Host computer." }],
-            actions: [{ label: "Open invitation", onPress: again, primary: true }],
+            title: x.owned.title,
+            lead: x.owned.lead,
+            facts: [{ caption: x.information, title: x.owned.fact, lines: [x.owned.line] }],
+            actions: [{ label: x.openInvitation, onPress: () => context.entry("invite"), primary: true }],
           }
         : {
             stage: 1,
-            eyebrow: "This computer",
-            title: "Another request waits on this computer",
-            lead: "One first-device request is decided at a time. Once it is decided or ends, ask again. Nothing was sent.",
-            actions: [back, { label: "Check again", onPress: () => void actions.begin(step.target), primary: true }],
+            title: x.busy.title,
+            lead: x.busy.lead,
+            actions: [{ label: x.checkAgain, onPress: () => void actions.begin(step.target), primary: true }],
           };
 
     case "confirm": {
+      const host = hostOf(step.target.address);
       if (step.target.kind === "local") {
+        // O12: one way on, opening the approval; leaving is the page's path or Close.
         return {
           stage: 1,
-          eyebrow: "This computer · 2 of 3",
-          title: "Authorize this browser on this computer",
-          lead: "Approve it in AlphaAvatar's Devices & access window on this computer: no pairing code or command.",
+          title: x.local.title,
+          lead: x.local.lead,
           facts: [
-            { caption: "Host identity", title: `Fingerprint ${step.host.fingerprint} · version ${step.host.version}`, lines: ["Proved by the Host's identity key over this computer's own address, before anything is sent."] },
-            { caption: "This client", title: "This browser, on this computer", lines: ["Its credential is saved here before the request is sent; the Host receives only its hash."] },
-            { caption: "Requested access", title: OWN, lines: [OWN_NOTE] },
+            { caption: x.local.identity, title: x.hostId(step.host.hostId), code: step.host.fingerprint || undefined, lines: [x.local.identityLine] },
+            { caption: x.local.client, title: x.local.clientTitle, lines: [x.local.clientLine] },
+            { caption: x.requested, title: x.local.access, lines: [x.local.accessLine] },
           ],
-          notes: [{ title: "Saved before it is sent", text: "If this browser cannot save its credential and request, nothing is sent." }],
-          actions: [
-            { label: "Cancel", onPress: again },
-            { label: "Open approval", onPress: () => void actions.request(), primary: true },
-          ],
+          note: x.local.note,
+          actions: [{ label: x.local.open, onPress: () => void actions.request(), primary: true }],
         };
       }
-      const transport =
-        step.transport.state === "pinned"
-          ? "A certificate key the Host's identity signs for, held to for everything sent"
-          : step.transport.state === "system_trusted"
-            ? "A certificate this device trusts"
-            : "Plain HTTP on this device only";
+      // D03: the identity, its fingerprint as a field of its own; the transport and the version
+      // in Connection & identity details.
       return {
         stage: 1,
-        eyebrow: "Check the target · 2 of 3",
-        title: `Connect to ${hostOf(step.target.address)}?`,
-        lead: "Confirm this is the computer showing the invitation before requesting access.",
+        eyebrow: x.verify,
+        title: x.confirm.title(host),
+        lead: x.confirm.lead,
         facts: [
-          {
-            caption: "Host identity",
-            title: `Fingerprint ${step.host.fingerprint} · version ${step.host.version}`,
-            lines: [
-              step.compare
-                ? "Compare the fingerprint with the computer's screen (alphaavatar host pair): this device trusts the Host it shows."
-                : "Signed by the identity key the invitation names, checked on this device.",
-            ],
-          },
-          { caption: "Requested access", title: MANAGE, lines: [MANAGE_NOTE] },
+          { caption: x.information, title: x.confirm.beforeTitle, lines: [x.confirm.before] },
+          { caption: x.confirm.identity, title: host, lines: [step.compare ? x.confirm.compare : x.confirm.matches] },
+          { caption: x.requested, title: x.manage, lines: [x.confirm.manageLine] },
+          { caption: x.confirm.fingerprint, title: step.host.fingerprint, lines: [x.confirm.fingerprintLine] },
         ],
-        notes: [{ title: "Connection checked", text: transport }],
+        identity: [
+          { caption: x.confirm.identity, title: host, code: step.host.hostId, lines: [x.confirm.identityDetail] },
+          { caption: x.confirm.fingerprint, title: step.host.fingerprint },
+          { caption: x.confirm.transport, title: x.confirm.transports[step.transport.state] },
+          { caption: x.confirm.version, title: step.host.version, lines: [x.confirm.nothingSent] },
+        ],
         actions: [
-          { label: "Choose another Host", onPress: again },
-          { label: "Request access", onPress: () => void actions.request(), primary: true },
+          { label: x.confirm.details, onPress: context.showIdentity },
+          { label: x.chooseAnother, onPress: context.addHost },
+          { label: x.confirm.request, onPress: () => void actions.request(), primary: true },
         ],
       };
     }
 
     case "requesting":
-      return {
-        stage: 1,
-        eyebrow: "Pairing",
-        title: "Sending saved request",
-        lead: "This device made its own credential and saved the request before sending it; the Host receives only the credential's hash.",
-        status: "Sending…",
-      };
+      return step.phase === "saving"
+        ? { stage: 1, title: x.requesting.savingTitle, lead: x.requesting.savingLead, status: x.requesting.saving }
+        : { stage: 1, title: x.requesting.sendingTitle, lead: x.requesting.sendingLead, status: x.requesting.sending };
 
     case "not_requested": {
-      const reasons = {
-        wrong_code: ["That is not the Host's pairing code", "Check the code on the computer. Too many wrong codes end it."],
-        no_code: ["No pairing code is active", "It expired, was used, or a new one replaced it. Show a new code on the computer."],
-        conflict: ["The Host already has another request with this ID", "Nothing of this one was kept. Ask again: a new request gets a new ID."],
-        refused: ["The Host refused the request", "Check the device name and try again."],
-        storage: ["Couldn't prepare pairing", "Nothing was sent: this device could not keep what pairing needs. Check its storage and try again."],
-        saved_changed: ["The saved Host was forgotten or changed", "Nothing was sent: it was forgotten, pointed at another address or answered as another Host after it was checked. Check it again to pair with it."],
-        closed: ["This Host already has an owner", "The Host did not approve this browser, and a device manages it already. Use an invitation from an authorized device."],
-        busy: ["Another request waits on this computer", "The Host did not approve this browser. Once the other request is decided or ends, ask again."],
-        unknown: ["Request result unknown", "No answer came: it may have reached the Host. It is kept: resuming sends the same request again, never a second one; or withdraw it."],
-      } as const;
-      const [title, lead] = reasons[step.reason];
       const { entryId, target } = step;
-      const actionsFor: ButtonProps[] =
-        step.reason === "unknown" && entryId !== null
-          ? [
-              { label: "Withdraw request", onPress: () => void actions.withdraw(entryId) },
-              { label: "Resume this request", onPress: () => void actions.resume(entryId), primary: true },
-            ]
-          : target !== null
-            ? [back, { label: "Ask again", onPress: () => void actions.begin(target), primary: true }]
-            : [back];
-      return { stage: 1, eyebrow: "Pairing", title, lead, actions: actionsFor };
+      if (step.reason === "unknown" && entryId !== null) {
+        // O21: no answer came: the same request is checked again, never a second one.
+        return {
+          stage: 1,
+          title: x.unknownRequest.title,
+          lead: x.unknownRequest.lead,
+          facts: [{ caption: x.unknownRequest.caption, title: x.unknownRequest.fact, tone: "waiting", lines: [x.unknownRequest.line] }],
+          note: x.unknownRequest.note,
+          actions: [withdraw(entryId), { label: x.continueChecking, onPress: () => void actions.resume(entryId), primary: true }],
+        };
+      }
+      if (step.reason === "storage") {
+        // O41: kept here before anything is sent, so nothing was: no request exists on the Host.
+        const failure = step.storage ?? null;
+        const outcome = step.outcome ?? null;
+        const again: ButtonProps | null =
+          target === null
+            ? null
+            : client.sessionSecrets
+              ? { label: x.storage.choose, onPress: () => context.chooseSaveMode(target), primary: true }
+              : { label: x.tryAgain, onPress: () => void actions.begin(target), primary: true };
+        return {
+          stage: 1,
+          title: x.storage.title,
+          lead: x.storage.lead,
+          facts: [
+            { caption: x.storage.failed, title: x.storage.nothing, tone: "failed", lines: [x.storage.nothingLine] },
+            { caption: x.storage.request, title: x.storage.notCreated, lines: [x.storage.notCreatedLine] },
+            { caption: x.storage.local, title: x.storage.incomplete, lines: [failure === null ? x.storage.notKept : x.storageFailures[failure], outcome === null ? x.left.unknown : x.left[outcome]] },
+          ],
+          actions: again === null ? [] : [again],
+        };
+      }
+      const { title, lead } = x.refusals[step.reason === "unknown" ? "lost" : step.reason];
+      return { stage: 1, title, lead, actions: target !== null ? [restart(target, context), { label: x.askAgain, onPress: () => void actions.begin(target), primary: true }] : [restart(null, context)] };
     }
 
     case "waiting": {
       const { request, compatibility, interrupted } = step;
+      const here = request.kind === "local";
       const facts: FactModel[] = [];
       if (step.disconnected === true) facts.push({ caption: context.connectionCaption, title: context.pairingPaused, tone: "inactive" });
-      if (request.deviceName !== "") facts.push({ caption: "This device", title: request.deviceName, lines: [`Saved request ${request.requestId.slice(0, 8)}…`] });
-      const here = request.kind === "local";
-      facts.push(
-        here
-          ? {
-              caption: "Comparison code",
-              title: request.comparisonCode !== null ? requestCode(request.comparisonCode) : "Shown once the Host answers",
-              lines: ["Generated by the Host. Compare both screens; you do not enter this code."],
-            }
-          : {
-              caption: "Request code",
-              title: request.comparisonCode !== null ? requestCode(request.comparisonCode) : "Shown once the Host answers",
-              lines: ["It must match the screen of whoever approves it."],
-            },
-      );
-      facts.push(here ? { caption: "Requested access", title: OWN, lines: [OWN_NOTE] } : { caption: "Requested access", title: MANAGE, lines: ["Does not grant pairing authority or media and session access."] });
+      const left = compatibility !== null ? x.waiting.forVersion : interrupted ? x.waiting.interrupted : countdown(request.expiresAt, now, x);
+      const tone = compatibility !== null || interrupted ? "waiting" : "running";
       if (compatibility !== null) {
-        const advice = versionAdvice(compatibility);
-        facts.push({ caption: "Version", title: advice.title, lines: [advice.text, "The request is kept. Its credential is not sent until the versions match."] });
+        const advice = versionAdvice(compatibility, context.facts.versions);
+        facts.push({ caption: x.waiting.version, title: advice.title, lines: [advice.text, x.waiting.versionKept] });
       }
-      facts.push({
-        caption: "Waiting",
-        title: compatibility !== null ? "Paused for the version" : interrupted ? "The Host does not answer: still trying" : countdown(request.expiresAt, now),
-        tone: compatibility !== null || interrupted ? "waiting" : "running",
-        lines: ["The same request is resumed after an interruption. Approval is followed by this device's confirmation, then the connection."],
-      });
+      const comparison = { caption: x.waiting.comparison, code: request.comparisonCode, line: here ? x.waiting.generated : x.waiting.same };
+      const details = requestDetails(request.requestId, x);
       if (here && step.hostWindow === "closed") {
         // O34: the Host application's window was closed; the request is not decided by it.
         return {
           stage: 1,
-          eyebrow: "This computer · waiting for approval",
-          title: "The Host window was closed",
-          lead: "Your local request is still waiting for a decision.",
-          facts: [{ caption: "Request", title: "Pending", tone: "waiting", lines: ["Host status checked just now"] }, ...facts.filter((fact) => fact.caption === "Comparison code")],
-          notes: [{ title: "Closing decides nothing", text: "Closing a window does not approve, reject or cancel. Open AlphaAvatar on this computer to review it in Devices & access, or keep checking the same request." }],
-          details: requestDetails(request.requestId),
-          actions: [
-            { label: "Cancel request", onPress: context.leave },
-            { label: "Continue checking", onPress: () => void actions.resume(request.entryId), primary: true },
-          ],
+          title: x.closedWindow.title,
+          lead: x.closedWindow.lead,
+          comparison,
+          facts: [{ caption: x.closedWindow.caption, title: x.closedWindow.fact, tone: "waiting", lines: [x.closedWindow.line] }, ...facts],
+          note: x.closedWindow.note,
+          details,
+          actions: [{ label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }, { label: x.continueChecking, onPress: () => void actions.resume(request.entryId), primary: true }],
         };
       }
       if (here) {
+        // O14: decided in AlphaAvatar on this computer; checking reads the same request.
         return {
           stage: 1,
-          eyebrow: "This computer · waiting for approval",
-          title: "Approve in the Host window",
-          lead: "On this computer, open the Host app and review this request. Closing this page does not cancel it; continuing to check reads the same request and sends nothing again.",
-          facts,
-          actions: [
-            { label: "Cancel request", onPress: context.leave },
-            { label: "Continue checking", onPress: () => void actions.resume(request.entryId), primary: true },
-          ],
+          title: x.local.waitingTitle,
+          lead: x.local.waitingLead,
+          comparison,
+          facts: [{ caption: x.waiting.caption, title: x.local.decision, tone, lines: [x.local.decisionLine, left] }, ...facts],
+          note: x.local.leave,
+          details,
+          actions: [{ label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }, { label: x.continueChecking, onPress: () => void actions.resume(request.entryId), primary: true }],
         };
       }
+      // C23: pausing stops checks here only; withdrawing asks the Host, asked first (O25).
       return {
         stage: 1,
-        eyebrow: "Pairing · waiting for approval",
-        title: "Approve on the computer",
-        lead: "The request and credential are saved on this device. Waiting for the Host's owner to approve.",
-        facts,
-        actions: [{ label: "Stop waiting", onPress: context.leave, primary: true }],
+        eyebrow: x.verify,
+        title: x.waiting.title,
+        lead: x.waiting.lead,
+        comparison,
+        facts: [
+          ...facts,
+          { caption: x.waiting.request, title: `${request.deviceName || context.deviceName} → ${context.hostName(request.entryId)}`, tone, lines: [left] },
+          { caption: x.requested, title: x.manage, lines: [x.waiting.then] },
+        ],
+        note: x.waiting.note,
+        details,
+        actions: [withdraw(request.entryId), { label: x.waiting.pause, onPress: () => actions.stopWaiting(), primary: true }],
       };
     }
 
     case "stopped":
+      // O27: the request kept here; resuming checks that same request.
       return {
         stage: 1,
-        eyebrow: "Pairing",
-        title: "Waiting stopped",
-        lead: "Only this device stopped checking: the request stays pending on the computer until it is decided, withdrawn or expires.",
-        actions: [
-          { label: "Withdraw request", onPress: () => void actions.withdraw(step.request.entryId) },
-          { label: "Resume waiting", onPress: () => void actions.resume(), primary: true },
-        ],
+        title: x.stopped.title,
+        lead: x.stopped.lead(context.hostName(step.request.entryId)),
+        facts: [{ caption: x.waiting.request, title: x.stopped.fact, tone: "inactive", lines: [x.stopped.line] }],
+        note: x.stopped.note,
+        details: requestDetails(step.request.requestId, x),
+        actions: [withdraw(step.request.entryId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
       };
 
     case "rejected":
@@ -555,13 +526,6 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
     case "invalidated":
     case "withdrawn":
     case "left": {
-      const outcomes = {
-        rejected: ["Request rejected", "The computer's owner rejected this device."],
-        expired: ["Request expired", "No decision came before it expired. Show a new code on the computer."],
-        invalidated: ["Request no longer valid", "A new code, a Host restart or a revocation ended it: the Host does not know this device's credential."],
-        withdrawn: ["Request withdrawn", "The computer no longer lists it."],
-        left: ["This device left the Host", "It was approved first; it has revoked itself on the Host."],
-      } as const;
       const local = step.of?.kind === "local" ? step.of : null;
       if (local !== null && (step.step === "rejected" || step.step === "withdrawn" || step.step === "left")) {
         // O33, O39 (withdrawn, or access removed after approval): back to this Host's review
@@ -569,69 +533,51 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         const { address, deviceName } = local;
         const review =
           address === null
-            ? close
+            ? context.close
             : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
-        const pages = {
-          rejected: {
-            title: "Local authorization was declined",
-            lead: "The Host declined this device's access request.",
-            fact: { caption: "Information", title: "No access was granted", lines: ["Review the requested permissions before choosing whether to start another request."] },
-            note: "Review access does not send a new request. Only Open approval asks again.",
-          },
-          withdrawn: {
-            title: "Request withdrawn",
-            lead: "The Host confirmed that your waiting request was withdrawn.",
-            fact: { caption: "This request", title: "Withdrawn before approval", lines: ["Host withdrawal response · Just checked"] },
-            note: "You can review access to this Host without sending a new request.",
-          },
-          left: {
-            title: "This device's access removed",
-            lead: "The Host confirmed that this device's approved access has been removed.",
-            fact: { caption: "Access to this Host", title: "Removed after approval", lines: ["Host response · Just checked"] },
-            note: "Other devices keep their access. Review access does not send a new request.",
-          },
-        } as const;
-        const shown = pages[step.step];
+        const shown = x.localEnded[step.step];
         return {
           stage: 1,
-          eyebrow: "This computer",
           title: shown.title,
           lead: shown.lead,
-          facts: [shown.fact],
-          notes: [{ title: "No new request", text: shown.note }],
-          details: requestDetails(local.requestId),
+          facts: [{ caption: shown.caption, title: shown.fact, lines: [shown.line] }],
+          note: shown.note,
+          details: requestDetails(local.requestId, x),
           actions: [
-            { label: "Choose another Host", onPress: again },
-            { label: "Review access", onPress: review, primary: true },
+            { label: x.chooseAnother, onPress: context.addHost },
+            { label: x.localEnded.review, onPress: review, primary: true },
           ],
         };
       }
-      const [title, lead] = outcomes[step.step];
-      return { stage: 1, eyebrow: "Pairing", title, lead, actions: [{ label: "Pair again", onPress: again, primary: true }] };
+      if (step.step === "expired" || step.step === "invalidated") {
+        // P10: the Host has it no longer; a new request starts from an entry.
+        return {
+          stage: 1,
+          title: x.gone.title,
+          lead: x.gone.lead,
+          facts: [{ caption: x.gone.caption, title: x.gone.fact, lines: [step.step === "expired" ? x.gone.expired : x.gone.invalidated, x.gone.line] }],
+          actions: entries(context),
+        };
+      }
+      const { title, lead } = x.ended[step.step];
+      return { stage: 1, title, lead, actions: entries(context) };
     }
 
     case "recovering":
       // O73: a request that may have been sent, its credential confirmed before anything again.
-      return {
-        stage: 1,
-        eyebrow: "Pairing",
-        title: "Checking the original request",
-        lead: "Its answer was not received: whether the Host approved it is checked with this device's saved credential first. Nothing is sent again unless the Host did not approve it.",
-        status: "Checking…",
-      };
+      return { stage: 1, title: x.recovering.title, lead: x.recovering.lead, status: x.checkingStatus };
 
     case "confirming":
       // O15, O22: approved by the Host; confirming, then saving, follow by themselves.
       return {
         stage: 1,
-        eyebrow: "Pairing",
-        title: "Finishing your connection",
-        lead: "Access is approved. Finishing the connection and saving it on this device.",
+        title: x.confirming.title,
+        lead: x.confirming.lead,
         facts: [
-          { caption: "Waiting", title: "Finishing automatically", tone: "waiting", lines: ["Confirming the connection, then saving access on this device."] },
-          { caption: "Host approval", title: "Approved", lines: ["This device is told once everything is saved."] },
+          { caption: x.waiting.caption, title: x.confirming.fact, tone: "waiting", lines: [x.confirming.line] },
+          { caption: x.confirming.approval, title: x.confirming.approved, lines: [x.confirming.approvedLine] },
         ],
-        status: "Confirming…",
+        status: x.confirming.status,
       };
 
     case "leaving":
@@ -640,35 +586,23 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         // to the Host, not a read only); never a new request, never a pairing again.
         return {
           stage: 1,
-          eyebrow: "This computer",
-          title: "Cancellation not confirmed",
-          lead: "Whether the Host withdrew your request or removed this device's access is not confirmed yet.",
-          facts: [{ caption: "Unknown", title: "Your progress is kept", tone: "waiting", lines: ["Continue checking this cancellation. You don't need to pair again."] }],
-          details: requestDetails(step.of.requestId),
-          actions: [
-            { label: "Close", onPress: close },
-            { label: "Continue checking", onPress: () => void actions.withdraw(step.entryId), primary: true },
-          ],
+          title: x.cancelUnknown.title,
+          lead: x.cancelUnknown.lead,
+          facts: [{ caption: x.unknown, title: x.cancelUnknown.fact, tone: "waiting", lines: [x.cancelUnknown.line] }],
+          details: requestDetails(step.of.requestId, x),
+          actions: [{ label: x.continueChecking, onPress: () => void actions.withdraw(step.entryId), primary: true }],
         };
       }
       return step.interrupted
         ? {
+            // O26: the same withdrawal again, never a new request.
             stage: 1,
-            eyebrow: "Pairing",
-            title: "Withdrawal result unknown",
-            lead: "The Host did not answer: whether the request was withdrawn is unknown. This device keeps what it needs, and withdraws again when asked (or when the App starts).",
-            actions: [
-              { label: "Close", onPress: close },
-              { label: "Withdraw again", onPress: () => void actions.withdraw(step.entryId), primary: true },
-            ],
+            title: x.withdrawUnknown.title,
+            lead: x.withdrawUnknown.lead,
+            facts: [{ caption: x.unknown, title: x.withdrawUnknown.fact, tone: "waiting", lines: [x.withdrawUnknown.line] }],
+            actions: [{ label: x.withdrawUnknown.check, onPress: () => void actions.withdraw(step.entryId), primary: true }],
           }
-        : {
-            stage: 1,
-            eyebrow: "Pairing",
-            title: "Withdrawing",
-            lead: "Asking the Host to end the request, or to revoke this device if it was approved first.",
-            status: "Withdrawing…",
-          };
+        : { stage: 1, title: x.withdrawing.title, lead: x.withdrawing.lead, status: x.withdrawing.status };
 
     case "interrupted": {
       const stage = context.stageOf(step.entryId);
@@ -677,124 +611,173 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         // or choosing it is left to finish.
         return {
           stage: 1,
-          eyebrow: "Saving access",
-          title: "Couldn't finish saving",
-          lead: "The connection was confirmed, but saving it on this device did not finish.",
+          title: x.saving.title,
+          lead: x.saving.lead,
           facts: [
             {
-              caption: "Saving",
-              title: "Needs attention",
+              caption: x.saving.caption,
+              title: x.saving.fact,
               tone: "failed",
-              lines: [step.storage === null ? "Not finished." : STORAGE[step.storage], step.outcome === null ? "What it left is unknown: trying again reads it back first." : LEFT[step.outcome]],
+              lines: [step.storage === null ? x.saving.notFinished : x.storageFailures[step.storage], step.outcome === null ? x.saving.unknown : x.left[step.outcome]],
             },
-            { caption: "Connection", title: "Confirmed", lines: ["The Host confirmed this device's access."] },
+            { caption: x.saving.connection, title: x.saving.confirmed, lines: [x.saving.confirmedLine] },
+            // What was saved before stays as it was only when storage says nothing changed.
+            ...(step.outcome === "unchanged" ? [{ caption: x.saving.saved, title: x.saving.retained, lines: [x.saving.retainedLine] }] : []),
           ],
-          notes: [{ title: "Nothing to ask again", text: "Only saving needs to finish. You don't need to ask for approval again." }],
+          note: x.saving.note,
           actions: [
-            { label: "Close", onPress: close },
             ...(context.onSaveMode === undefined ? [] : [{ label: context.changeSaveMode, onPress: () => context.onSaveMode!(step.entryId) }]),
-            { label: "Try saving again", onPress: () => void actions.resume(step.entryId), primary: true },
+            { label: x.saving.retry, onPress: () => void actions.resume(step.entryId), primary: true },
           ],
         };
       }
-      const of =
-        stage === "approved"
-          ? "Confirmation result unknown"
-          : stage === "sent"
-            ? "Request result unknown"
-            : stage === "leaving"
-              ? "Withdrawal result unknown"
-              : "Pairing result unknown";
-      const facts: FactModel[] = [
-        {
-          caption: "The Host's answer",
-          title: step.storage === null ? "None came" : "Not the problem",
-          lines: [step.storage === null ? "Not a failure: the result is unknown, and what pairing needs is kept." : "The step stopped on this device."],
-        },
-      ];
       if (step.storage !== null) {
-        facts.push({ caption: "This device's storage", title: STORAGE[step.storage], lines: [step.outcome === null ? "What it left is unknown." : LEFT[step.outcome]] });
+        return {
+          stage: 1,
+          title: x.interrupted.storageTitle,
+          lead: x.interrupted.storageLead,
+          facts: [
+            { caption: x.interrupted.answer, title: x.interrupted.notProblem, lines: [x.interrupted.stopped] },
+            { caption: x.interrupted.storage, title: x.storageFailures[step.storage], lines: [step.outcome === null ? x.left.unknown : x.left[step.outcome]] },
+          ],
+          actions: [withdraw(step.entryId), { label: x.tryAgain, onPress: () => void actions.resume(step.entryId), primary: true }],
+        };
       }
+      // O23, O21, O26: what is not known yet is checked again; nothing is asked a second time.
+      const of = stage === "approved" ? x.interrupted.approved : stage === "sent" ? x.interrupted.sent : stage === "leaving" ? x.interrupted.leaving : x.interrupted.pairing;
       return {
         stage: 1,
-        eyebrow: "Pairing",
-        title: step.storage === null ? of : "Couldn't save on this device",
-        lead: step.storage === null ? "Resume checks that same request; nothing is sent as a second one." : "Go on once storage works again: the same request is resumed.",
-        facts,
-        actions: [
-          { label: "Withdraw request", onPress: () => void actions.withdraw(step.entryId) },
-          { label: "Resume", onPress: () => void actions.resume(step.entryId), primary: true },
-        ],
+        title: of.title,
+        lead: of.lead,
+        facts: [{ caption: x.unknown, title: x.interrupted.kept, tone: "waiting", lines: [x.interrupted.keptLine] }],
+        actions: [withdraw(step.entryId), { label: x.continueChecking, onPress: () => void actions.resume(step.entryId), primary: true }],
       };
     }
 
     case "saved": {
+      // O28.
       const same = context.connection.entryId === step.entryId;
-      const avatar: FactModel = same
-        ? avatarFact(context.connection, now)
-        : { caption: "Avatar · Unknown", title: "Not read yet", lines: ["Read once this Host's connection is checked."] };
+      const avatar: FactModel = same ? avatarFact(context.connection, now, context.facts) : { caption: x.saved.avatarCaption, title: x.saved.avatarUnread, lines: [x.saved.avatarLine] };
       return {
         stage: 2,
-        eyebrow: "Ready",
-        title: "The Host is saved",
-        lead: "This device is authorized, and its connection is saved securely.",
+        title: x.saved.title,
+        lead: x.saved.lead,
         facts: [
-          { caption: "Access granted", title: step.scopes.includes("manage") ? MANAGE : step.scopes.join(", ") },
+          { caption: x.saved.completed, title: x.saved.complete, tone: "healthy", lines: [x.saved.remote] },
+          { caption: x.saved.granted, title: step.scopes.includes("manage") ? x.manage : step.scopes.join(", ") },
           {
-            caption: "Connection",
-            title: step.persistence === "session" ? "Kept for this tab's session" : client.kind === "browser" ? "Remembered in this browser" : client.kind === "desktop" ? "Saved on this Mac" : "Saved on this device",
-            lines: [
-              ...(step.persistence === "session" ? ["A reload keeps it; a new tab usually starts without it."] : []),
-              client.kind === "browser" ? "Forgetting it here does not revoke this device on the Host." : "The credential this device made is in the Keychain; the Host keeps only its hash.",
-            ],
+            caption: x.saved.connection,
+            title: step.persistence === "session" ? x.saved.session : x.saved.kept[client.kind],
+            lines: [...(step.persistence === "session" ? [x.saved.sessionLine] : []), client.kind === "browser" ? x.saved.forget : x.saved.keychain],
           },
-          { ...avatar, lines: [...(avatar.lines ?? []), "Disconnecting never stops it."] },
+          { ...avatar, lines: [...(avatar.lines ?? []), x.saved.disconnect] },
         ],
         actions: [
-          { label: "Done", onPress: () => { actions.cancel(); context.onDone(); } },
-          { label: "Open Host overview", onPress: () => { actions.cancel(); context.onOpenHost(step.entryId); }, primary: true },
+          {
+            label: x.saved.finish,
+            onPress: () => {
+              actions.cancel();
+              context.onDone();
+            },
+          },
+          {
+            label: x.saved.open,
+            onPress: () => {
+              actions.cancel();
+              context.onOpenHost(step.entryId);
+            },
+            primary: true,
+          },
         ],
       };
     }
   }
 }
 
+/** The pairing kept for a page that offers withdrawing it, by its saved Host. */
+function withdrawable(step: PairingStep): string | null {
+  switch (step.step) {
+    case "waiting":
+    case "stopped":
+      return step.request.entryId;
+    case "not_requested":
+      return step.reason === "unknown" ? step.entryId : null;
+    case "interrupted":
+      return step.entryId;
+    default:
+      return null;
+  }
+}
+
+/** A comparison code, large, as both screens show it. */
+function Comparison({ caption, code, line, pending }: { readonly caption: string; readonly code: string | null; readonly line: string; readonly pending: string }) {
+  return (
+    <View style={styles.comparison} accessible accessibilityLabel={`${caption}, ${code === null ? pending : requestCode(code)}`}>
+      <Text style={styles.caption}>{caption}</Text>
+      <Text selectable style={code === null ? styles.pending : styles.code}>
+        {code === null ? pending : requestCode(code)}
+      </Text>
+      <Text style={styles.line}>{line}</Text>
+    </View>
+  );
+}
+
+/** What an invitation names, to check, from this device (`deviceName`). */
+function invitationTarget(read: Invitation, deviceName: string): Omit<PairingTarget, "persistence"> {
+  const { url, routes, code, generation, identityKey, spki, expiresAt } = read;
+  return { kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName };
+}
+
+/** A browser's pending choice of where to keep what is asked (C21B, O29): the target to begin,
+ * the link it came from (noted as taken once begun), and the save mode that failed. */
+interface Choosing {
+  readonly target: Omit<PairingTarget, "persistence">;
+  readonly link?: string;
+  readonly failed?: "session" | "remembered";
+}
+
 export function PairingScreen(props: PairingScreenProps) {
   const text = useText();
+  const x = text.add.pairing;
   const { step, actions, invitation, client, deviceName, now, queued } = props;
   // The invitation link last acted on: a new one (another code, a new key) is acted on too.
   const handled = useRef<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  // The request a "leave?" question was asked about: it closes when the wait it was asked in ends.
-  const [leaving, setLeaving] = useState<string | null>(null);
-  // Details, opened for the step shown: closed again by any new step.
+  const [problem, setProblem] = useState<EntryProblem | null>(null);
+  const [mode, setMode] = useState<EntryMode>(props.manual !== undefined ? "manual" : "invite");
+  const [choosing, setChoosing] = useState<Choosing | null>(null);
+  // The pairing a withdrawal was asked about: it closes once that pairing offers it no more.
+  const [asked, setAsked] = useState<string | null>(null);
+  // Details and D03's identity details, opened for the step shown: closed again by any new step.
   const [detailsOf, setDetailsOf] = useState<PairingStep | null>(null);
+  const [identityOf, setIdentityOf] = useState<PairingStep | null>(null);
   const detailsShown = detailsOf === step;
   const [, tick] = useState(0);
 
   // An invitation the App was opened with, read once; checked at once, as checking sends
-  // nothing secret.
+  // nothing secret (a browser first chooses where it will keep the access).
   const given = useMemo(() => {
     if (invitation === undefined) return null;
     try {
       return { read: parseInvitation(invitation), problem: null };
     } catch (error) {
-      if (error instanceof InvitationError) return { read: null, problem: "This is not a connection invitation" };
+      if (error instanceof InvitationError) return { read: null, problem: error.problem };
       throw error;
     }
   }, [invitation]);
   const { taken, onTaken } = props;
   useEffect(() => {
-    if (invitation === undefined || given?.read == null || handled.current === invitation) return;
+    // A browser asks where to keep it first (below): it is taken once that is chosen.
+    if (invitation === undefined || given?.read == null || handled.current === invitation || client.sessionSecrets) return;
     handled.current = invitation;
     if (taken?.(invitation)) return;
     // Each new one goes to the pairing service, which begins it, or queues it while the pairing
-    // under way is sending or waiting.
+    // under way is sending or waiting. Saved where a secret can be (the Keychain).
     onTaken?.(invitation);
-    const { url, routes, code, generation, identityKey, spki, expiresAt } = given.read;
-    // Kept for the tab's session where a secret can be (a browser), else saved (the Keychain).
-    void actions.begin({ kind: "invitation", address: url, routes, code, generation, expected: { identityKey, spki, expiresAt }, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
+    void actions.begin({ ...invitationTarget(given.read, deviceName), persistence: "remembered" });
   }, [actions, client.sessionSecrets, deviceName, given, invitation, onTaken, taken]);
+  // A browser's link not taken yet here: where to keep it is asked before it is begun (C21B).
+  const [chosenFor, setChosenFor] = useState<string | null>(null);
+  const link = client.sessionSecrets && invitation !== undefined && given?.read != null && chosenFor !== invitation && !(taken?.(invitation) ?? false) ? { invitation, read: given.read } : null;
 
   // Sent to Settings for the Local Network switch: back, the check is made again (it sends
   // nothing; a request is only ever made after it). The service also makes it again by itself
@@ -813,56 +796,107 @@ export function PairingScreen(props: PairingScreenProps) {
     return () => clearInterval(timer);
   }, [step.step]);
 
-  const banner = queued ? <Notice>A new invitation is waiting: it is checked once this pairing ends.</Notice> : undefined;
+  const banner = queued ? <Notice>{x.queued}</Notice> : undefined;
+  const begin = (target: Omit<PairingTarget, "persistence">, persistence: "session" | "remembered") => {
+    try {
+      void actions.begin({ ...target, persistence });
+    } catch (error) {
+      if (error instanceof HostAddressError) setProblem("address");
+      else throw error;
+    }
+  };
 
-  if (step.step === "idle") {
-    const start = (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, name: string, remember: boolean) => {
-      try {
-        void actions.begin({ ...target, deviceName: name.trim() || deviceName, persistence: remember || !client.sessionSecrets ? "remembered" : "session" });
-      } catch (error) {
-        if (error instanceof HostAddressError) setProblem(error.message);
-        else throw error;
-      }
-    };
+  const pending: Choosing | null = choosing ?? (link === null ? null : { target: invitationTarget(link.read, deviceName), link: link.invitation });
+  if (pending !== null) {
     return (
-      <PairingEntry
-        key={problem ?? given?.problem ?? "entry"}
-        client={client}
-        deviceName={deviceName}
-        start={start}
-        problem={problem ?? given?.problem ?? null}
-        manual={props.manual !== undefined}
-        address={props.manual?.address}
-        onClose={props.onClose}
+      <SaveChoice
+        failed={pending.failed}
         banner={banner}
-        onScan={props.onScan}
+        onClose={props.onClose}
+        onContinue={(persistence) => {
+          setChoosing(null);
+          if (pending.link !== undefined) {
+            setChosenFor(pending.link);
+            onTaken?.(pending.link);
+          }
+          begin(pending.target, persistence);
+        }}
       />
     );
   }
 
+  if (step.step === "idle") {
+    const start = (target: Omit<PairingTarget, "persistence" | "deviceName" | "kind">, name: string) => {
+      const entered = { ...target, kind: "invitation" as const, deviceName: name };
+      // A browser chooses where to keep it first (C21B); elsewhere it is saved (the Keychain).
+      if (client.sessionSecrets) setChoosing({ target: entered });
+      else begin(entered, "remembered");
+    };
+    return (
+      <PairingEntry
+        key={problem ?? given?.problem ?? "entry"}
+        deviceName={deviceName}
+        start={start}
+        problem={problem ?? given?.problem ?? null}
+        mode={mode}
+        onMode={setMode}
+        address={props.manual?.address}
+        onClose={props.onClose}
+        onAddHost={props.onAddHost}
+        banner={banner}
+      />
+    );
+  }
+
+  const hostName = (entryId: string) => props.hostName?.(entryId) ?? x.theHost;
   const page = pageOf(step, {
+    x,
     actions,
     client,
     settings,
     now: now(),
+    deviceName,
     connection: props.connection,
     stageOf: props.stageOf,
-    again: () => actions.cancel(),
-    leave: () => setLeaving(step.step === "waiting" ? step.request.requestId : null),
+    hostName,
+    entry: (next) => {
+      setProblem(null);
+      setMode(next);
+      actions.cancel();
+    },
+    addHost: () => {
+      actions.cancel();
+      props.onAddHost();
+    },
+    askWithdraw: setAsked,
+    showIdentity: () => setIdentityOf(step),
+    chooseSaveMode: (target) => {
+      const { persistence, ...rest } = target;
+      setChoosing({ target: rest, failed: persistence });
+    },
     close: props.onClose,
     onOpenHost: props.onOpenHost,
     onSaveMode: props.onSaveMode,
+    onDone: props.onDone,
     changeSaveMode: text.connection.changeSaveMode,
     pairingPaused: text.connection.pairingPaused,
-    connectionCaption: text.settings.host.pages.connection,
-    onDone: props.onDone,
+    connectionCaption: text.host.pages.connection,
+    facts: text.host.facts,
   });
   const notes = page.notes ?? [];
   const facts = [...(page.facts ?? []), ...(detailsShown ? (page.details ?? []) : [])];
-  const details: ButtonProps[] = page.details !== undefined ? [{ label: detailsShown ? "Hide details" : "Details", onPress: () => setDetailsOf(detailsShown ? null : step) }] : [];
+  const details: ButtonProps[] = page.details !== undefined ? [{ label: detailsShown ? x.hideDetails : x.details, onPress: () => setDetailsOf(detailsShown ? null : step) }] : [];
+  const withdrawing = asked !== null && withdrawable(step) === asked;
+  const local = step.step === "waiting" && step.request.kind === "local";
+  const confirmWithdraw = () => {
+    const entryId = asked!;
+    setAsked(null);
+    void actions.withdraw(entryId);
+  };
   return (
-    <AddHostShell step={page.stage} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
+    <AddHostShell step={page.stage} title={page.title} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
       <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
+      {page.comparison !== undefined ? <Comparison {...page.comparison} pending={x.waiting.pending} /> : null}
       {facts.length + notes.length > 0 ? (
         <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
           {facts.map((fact) => (
@@ -870,33 +904,57 @@ export function PairingScreen(props: PairingScreenProps) {
           ))}
         </Panel>
       ) : null}
-      {step.step === "waiting" && step.request.kind === "local" ? (
+      {page.note !== undefined ? <Text style={styles.note}>{page.note}</Text> : null}
+      {page.rows !== undefined ? (
+        <SettingsGroup title={page.rows.title}>
+          <View style={styles.rows}>
+            {page.rows.items.map((row) => (
+              <SettingRow key={row.label} label={row.label} detail={row.detail} onPress={row.onPress} />
+            ))}
+          </View>
+        </SettingsGroup>
+      ) : null}
+      <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
+        {(page.identity ?? []).map((fact) => (
+          <FactCard key={fact.caption} fact={fact} />
+        ))}
+      </Dialog>
+      {local ? (
         // O38: withdrawn while waiting; approved first, this device's access is removed instead.
         // Closing is a different action, which leaves the request as it is.
         <Dialog
-          visible={leaving === step.request.requestId}
-          title="Cancel connecting?"
-          lead="Cancel connecting this device to the Host on this computer."
-          onCancel={{ label: "Keep connecting", onPress: () => setLeaving(null) }}
-          actions={[{ label: "Cancel connection", onPress: () => { setLeaving(null); void actions.withdraw(); }, primary: true }]}
+          visible={withdrawing}
+          title={x.cancelAsk.title}
+          lead={x.cancelAsk.lead}
+          onCancel={{ label: x.cancelAsk.keep, onPress: () => setAsked(null) }}
+          actions={[{ label: x.cancelAsk.confirm, onPress: confirmWithdraw, primary: true }]}
         >
-          <FactCard fact={{ caption: "Information", title: "If you cancel", lines: ["While waiting, your request is withdrawn. After approval, this device's access is removed."] }} />
-          <FactCard fact={{ caption: "Closing is a different action", title: "Nothing withdrawn by closing", lines: ["Closing this page does not withdraw your request or remove access. If cancellation isn't confirmed, you can continue checking."] }} />
+          <FactCard fact={{ caption: x.information, title: x.cancelAsk.ifTitle, lines: [x.cancelAsk.if] }} />
+          <FactCard fact={{ caption: x.cancelAsk.closingCaption, title: x.cancelAsk.closingTitle, lines: [x.cancelAsk.closing] }} />
         </Dialog>
       ) : (
+        // O25: withdrawing asks the Host; leaving the page or pausing never does.
         <Dialog
-          visible={step.step === "waiting" && leaving === step.request.requestId}
-          title="Leave this pairing request?"
-          lead="Stopping waiting pauses this device only: the request stays pending on the computer, to resume later. Withdrawing asks the Host to end it."
-          onCancel={{ label: "Keep waiting", onPress: () => setLeaving(null) }}
-          actions={[
-            { label: "Withdraw request", onPress: () => { setLeaving(null); void actions.withdraw(); } },
-            { label: "Stop waiting", onPress: () => { setLeaving(null); actions.stopWaiting(); }, primary: true },
-          ]}
+          visible={withdrawing}
+          title={x.withdrawAsk.title}
+          lead={x.withdrawAsk.lead(step.step === "waiting" || step.step === "stopped" ? hostName(step.request.entryId) : x.theHost)}
+          onCancel={{ label: step.step === "waiting" ? x.withdrawAsk.keepWaiting : x.withdrawAsk.keep, onPress: () => setAsked(null) }}
+          actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: true }]}
         >
-          <FactCard fact={{ caption: "If the computer approved it first", title: "Withdrawing revokes this device again", lines: ["Until the Host answers, this device keeps what it needs to finish withdrawing."] }} />
+          <FactCard fact={{ caption: x.information, title: x.withdrawAsk.raceTitle, lines: [x.withdrawAsk.race] }} />
         </Dialog>
       )}
     </AddHostShell>
   );
 }
+
+const styles = StyleSheet.create({
+  comparison: { backgroundColor: colors.card, borderRadius: radius.md, padding: space.md, gap: space.xs, marginBottom: space.md },
+  caption: { ...type.caption, color: colors.textSecondary },
+  code: { fontFamily: fonts.mono, fontSize: 32, lineHeight: 40, letterSpacing: 2, color: colors.text },
+  pending: { ...type.reading, color: colors.text },
+  line: { ...type.body, color: colors.textSecondary },
+  note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
+  // Figma's grouped rows: one surface, the rows joined by their hairlines.
+  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
+});

@@ -8,7 +8,7 @@ import { useServices } from "../../../../services/react";
 
 export default function HostSetup() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { supervisor, client, localHost } = useServices();
+  const { client, localHost } = useServices();
   const managed = useManagedHost(id);
   const now = useNow();
   if (managed.entry === null || managed.connection === null) return <HostMissing list={managed.list} />;
@@ -20,7 +20,6 @@ export default function HostSetup() {
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onRefresh={supervisor.refresh.bind(supervisor)}
       onDevicesAndAccess={() => void localHost.devicesAndAccess()}
     />
   );

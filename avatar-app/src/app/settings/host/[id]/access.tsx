@@ -19,6 +19,7 @@ import { useAccess, useServices } from "../../../../services/react";
  * under its saved entry, whatever page comes and goes. */
 function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; readonly problem: string | null; readonly onRetry: () => void }) {
   const { connections, changes } = useServices();
+  const navigate = useNavigate();
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
   // One service per Host and its access here: another Host, or access changed, is another page.
@@ -27,13 +28,14 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
   const access = useMemo(() => new HostAccess(devicePort(entry, connections.of(id), changes.scope(id))), [changes, connections, id, grant]);
   const state = useAccess(access);
-  const frame = ({ footer, children }: AccessFrame): ReactNode => (
-    <HostShell entry={entry} page="access" problem={problem} onRetry={onRetry} footer={footer}>
+  // No Back of its own: the page's path goes up to the Host's Overview, and from a view of its
+  // own (a request, a device, the invitation) to its list.
+  const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
+    <HostShell entry={entry} page="access" inner={inner} up={up} problem={problem} onRetry={onRetry} footer={footer}>
       {children}
     </HostShell>
   );
-  // No Back of its own: the page's path goes up to the Host's Overview.
-  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} />;
+  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} onConnection={() => navigate.replace(paths.hostConnection(id))} />;
 }
 
 export default function HostAccessPage() {

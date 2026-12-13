@@ -21,7 +21,9 @@ export default function HostSaveMode() {
       actions={{ move: (to) => void saveModes.move(id, to), check: () => void saveModes.check(id), dismiss: () => saveModes.dismiss(id) }}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDone={() => navigate.replace(paths.hostConnection(id))}
+      // Opened from pairing (Change save mode on O24, Settings over getting started): Done returns
+      // to that pairing page; else to the Host's Connection details.
+      onDone={() => (navigate.below("settings") === "onboarding" ? navigate.close("settings", paths.pair()) : navigate.replace(paths.hostConnection(id)))}
     />
   );
 }

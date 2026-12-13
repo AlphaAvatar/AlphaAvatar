@@ -1,52 +1,75 @@
 /**
- * A Host's Setup, as it stands (Figma handoff, Configuration facts): the configuration the Avatar
- * runs with, the bundles saved and the default, whether saved changes wait for a restart, and
- * Doctor's input, each apart. Read-only: changing it comes with a later batch.
+ * A Host's Setup (Figma F00, final instances 4516:93132 / 4516:97308): the bundles saved on the
+ * Host and its saved default, each with where it is read from and when, and that an empty
+ * directory is not an unconfigured Host. Read-only: editing, the Avatar's running source and
+ * Doctor come with the pages that implement them. Not read yet is never an empty configuration;
+ * management access is named only where this device does not have it.
  */
-import { Body, FactCard, Note, PageHeading, Panel, SectionCaption } from "../../../../../components/content/blocks";
-import { diagnosticFact, freshness, restartFact, runningConfigFact, savedConfigFact } from "../../../../../components/host/facts";
-import { HostShell } from "../../../shells";
-import { refreshAction, type HostPageProps } from "../page";
+import { StyleSheet, View } from "react-native";
 
-export function HostSetupScreen({ entry, connection, now, problem, onRetry, onRefresh, onDevicesAndAccess }: HostPageProps) {
+import { FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
+import { ago, authorized, clockTime } from "../../../../../components/host/facts";
+import { useText, type Messages } from "../../../../../i18n";
+import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import { space } from "../../../../../theme";
+import { HostShell } from "../../../shells";
+import type { HostPageProps } from "../page";
+
+/** The two cards (saved bundles, saved default), each from the same configuration read. */
+function savedFacts(connection: ConnectionState, now: number, t: Messages["host"]): readonly [FactModel, FactModel] {
+  const s = t.setup;
   const { configs } = connection;
-  const list = configs.freshness === "unknown" ? null : configs.value;
+  if (configs.freshness === "unknown") {
+    // Not read: never an empty configuration; management access said only where it is missing.
+    const unread = authorized(connection) ? { title: s.notRead, lines: [s.notReadLine] } : { title: s.unknown, lines: [s.managementOnly] };
+    return [
+      { caption: s.bundles, ...unread },
+      { caption: s.savedDefault, ...unread },
+    ];
+  }
+  const list = configs.value;
+  const when = configs.freshness === "current" ? s.read(ago(configs.at, now, t.facts)) : s.lastRead(clockTime(configs.at));
+  const seen = (title: string) => (configs.freshness === "current" ? title : s.lastSeen(title));
+  return [
+    {
+      caption: s.bundles,
+      title: seen(list.bundles.length === 0 ? s.noBundles : s.bundleCount(list.bundles.length)),
+      lines: [
+        ...list.bundles.map((bundle) => (bundle.name === list.default_bundle ? s.defaultBundle(bundle.name) : bundle.name)),
+        s.profiles(list.profiles.map((profile) => profile.name)),
+        s.bundlesSource(when),
+      ],
+    },
+    {
+      caption: s.savedDefault,
+      title: seen(list.default_bundle ?? s.notSet),
+      lines: [...(list.settings_problem === null ? [] : [s.settingsProblem(list.settings_problem)]), s.defaultSource(when)],
+    },
+  ];
+}
+
+export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess }: HostPageProps) {
+  const t = useText().host;
+  const s = t.setup;
+  const [bundles, saved] = savedFacts(connection, now, t);
   return (
-    <HostShell entry={entry} page="setup" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} footer={{ status: "Read-only Setup facts", actions: [refreshAction(connection, onRefresh)] }}>
-      <PageHeading
-        eyebrow={`${entry.name} · Setup`}
-        title="Setup"
-        lead="What runs, what is saved and what a diagnosis would check are separate facts. Restoring the connection reads them again; it asks for no setup and runs no diagnosis."
-      />
-      <Panel side={<Note title="No bundle is not unconfigured">A run can name its own file. A Host with no bundle, or no default, may still run.</Note>}>
-        <FactCard fact={runningConfigFact(connection, now)} />
-        <FactCard fact={restartFact(connection, now)} />
-        <FactCard fact={diagnosticFact()} />
-      </Panel>
-      <SectionCaption>{`Saved on ${entry.name}`}</SectionCaption>
-      <Panel>
-        <FactCard fact={savedConfigFact(connection, now)} />
-        {list !== null ? (
-          <>
-            <FactCard
-              fact={{
-                caption: `Bundles · ${freshness(configs)}`,
-                title: list.bundles.length === 0 ? "None found" : `${list.bundles.length}`,
-                lines: list.bundles.map((bundle) => (bundle.name === list.default_bundle ? `${bundle.name} — default bundle` : bundle.name)),
-              }}
-            />
-            <FactCard
-              fact={{
-                caption: `Profiles · ${freshness(configs)}`,
-                title: list.profiles.length === 0 ? "None found" : `${list.profiles.length}`,
-                lines: list.profiles.map((profile) => profile.name),
-              }}
-            />
-          </>
-        ) : (
-          <Body>The bundles and profiles are read with management access.</Body>
-        )}
-      </Panel>
+    <HostShell entry={entry} page="setup" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+      <PageHeading title={t.pages.setup} lead={s.lead} />
+      <Grid>
+        <GridCell>
+          <FactCard outlined fact={bundles} />
+        </GridCell>
+        <GridCell>
+          <FactCard outlined fact={saved} />
+        </GridCell>
+      </Grid>
+      <View style={styles.notice}>
+        <FactCard outlined fact={{ caption: s.information, title: s.emptyTitle, lines: [s.emptyLine] }} />
+      </View>
     </HostShell>
   );
 }
+
+const styles = StyleSheet.create({
+  notice: { marginTop: space.xs },
+});

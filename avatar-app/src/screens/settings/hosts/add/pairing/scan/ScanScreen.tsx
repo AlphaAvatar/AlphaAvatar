@@ -1,24 +1,26 @@
 /**
- * Scanning the computer's code (Figma Add Host C16; C17 and its Settings page; O20): the camera
+ * Scanning the computer's code (Figma Add Host C16, C16a–c; C17 and its Settings page; O20): the camera
  * reads a QR code, and an AlphaAvatar invitation in it is handed on (`onInvitation`) to be opened
  * as a link the system opens is: the same check, review, request and saving, the same dedup and
  * queue (whatever it says of the invitation, its expiry included, is that flow's). Nothing is sent
  * from here. A code that is no invitation, or one this App cannot read, is said so, and scanning
  * goes on. The camera runs only while the page is in use (`active`); its access is asked once,
  * refused it is changed in Settings, and the other ways in stay: the invitation opened or pasted,
- * the address and code entered. Scanning is one session at a time: a code is taken only from the
+ * the address and code entered; cancelling returns to Add a Host (D00). Scanning is one session at a time: a code is taken only from the
  * session it was read in, while that lasts, so nothing read before the page was hidden, the App
  * left, the camera's access lost or the page gone is, even once scanning starts again. Once one
  * invitation is taken (`onInvitation` says so), or the page is left by its own buttons, nothing
  * read later is; one refused leaves scanning as it was.
  */
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import { Body, FactCard, Notice, PageHeading, Panel } from "../../../../../../components/content/blocks";
+import { FactCard, PageHeading, Panel } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
-import { InvitationError, parseInvitation } from "../../../../../../protocol";
-import { colors, radius, space } from "../../../../../../theme";
+import { SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { useText } from "../../../../../../i18n";
+import { InvitationError, parseInvitation, type InvitationProblem } from "../../../../../../protocol";
+import { colors, radius, space, type } from "../../../../../../theme";
 import { AddHostShell } from "../../AddHostShell";
 
 /** The camera's access, as the route reads it (`checking`: not known yet): granted, not asked
@@ -31,22 +33,17 @@ export interface ScanPreviewProps {
   readonly onCode: (text: string) => void;
 }
 
-/** What a code read that is no invitation to hand on is, said to the person. */
-function unusable(error: InvitationError): string {
-  if (error.problem === "not_invitation") return "This code isn't an AlphaAvatar invitation. Scan the code Pair devices shows on the computer.";
-  if (error.problem === "unsupported") return "This invitation is of a version this App can't read: update AlphaAvatar, or show a new invitation.";
-  return "This invitation can't be read. Show a new one on the computer and scan it.";
-}
-
 export function ScanScreen({
   access,
   Preview,
   active,
   onAsk,
   onSettings,
+  onCheck = null,
   onInvitation,
   onOpenInvitation,
   onManual,
+  onCancel,
   onClose,
 }: {
   readonly access: ScanAccess;
@@ -57,6 +54,9 @@ export function ScanScreen({
   readonly onAsk: () => void;
   /** This App's page in the system's Settings; none where there is no such page. */
   readonly onSettings: (() => void) | null;
+  /** Read the camera's access again (no camera found: one connected since); none where this App
+   * has no camera to look for. */
+  readonly onCheck?: (() => void) | null;
   /** An invitation read: opened as a link is (`text`, as read). Says whether it was taken:
    * refused (the page no longer shown, the App not active by then), scanning goes on as if it
    * had not been read. */
@@ -65,9 +65,12 @@ export function ScanScreen({
   readonly onOpenInvitation: () => void;
   /** The address and code entered instead. */
   readonly onManual: () => void;
+  /** Scanning cancelled: back to Add a Host (D00). */
+  readonly onCancel: () => void;
   readonly onClose: () => void;
 }) {
-  const [problem, setProblem] = useState<string | null>(null);
+  const s = useText().add.scan;
+  const [problem, setProblem] = useState<InvitationProblem | null>(null);
   // Handed on, or the page left: nothing read since is. The same code read again and again (the
   // camera reads it many times a second) is read once in a session.
   const done = useRef(false);
@@ -101,7 +104,7 @@ export function ScanScreen({
       parseInvitation(text);
     } catch (error) {
       if (!(error instanceof InvitationError)) throw error;
-      setProblem(unusable(error));
+      setProblem(error.problem);
       return;
     }
     // Done once it is taken; refused, the next session reads it again.
@@ -111,60 +114,94 @@ export function ScanScreen({
     last.current = null;
   };
 
-  const manual: ButtonProps = { label: "Enter address & code", onPress: leave(onManual) };
-  const invitation: ButtonProps = { label: "Open invitation", onPress: leave(onOpenInvitation) };
+  const manual: ButtonProps = { label: s.manual, onPress: leave(onManual) };
+  const invitation: ButtonProps = { label: s.openInvitation, onPress: leave(onOpenInvitation) };
+  const cancel: ButtonProps = { label: s.cancel, onPress: leave(onCancel) };
+  // The other ways in, as rows (C16, C17).
+  const both = (
+    <SettingsGroup title={s.others}>
+      <View style={styles.rows}>
+        <SettingRow label={s.manual} detail={s.manualDetail} onPress={leave(onManual)} />
+        <SettingRow label={s.openInvitation} detail={s.invitationDetail} onPress={leave(onOpenInvitation)} />
+      </View>
+    </SettingsGroup>
+  );
+  const another = (
+    <SettingsGroup title={s.others}>
+      <View style={styles.rows}>
+        <SettingRow label={s.manual} detail={s.denied.other} onPress={leave(onManual)} />
+      </View>
+    </SettingsGroup>
+  );
+  // O20 has no eyebrow; the others are Add Host's.
   const shell = (title: string, lead: string, body: ReactNode, actions: readonly ButtonProps[]) => (
-    <AddHostShell step={0} onClose={leave(onClose)} footer={{ actions }}>
-      <PageHeading eyebrow="Connection" title={title} lead={lead} />
+    <AddHostShell step={0} title={title} onClose={leave(onClose)} footer={{ actions }}>
+      <PageHeading eyebrow={access === "undetermined" ? undefined : s.eyebrow} title={title} lead={lead} />
       {body}
     </AddHostShell>
   );
 
   switch (access) {
     case "checking":
-      return shell("Scan the computer's code", "Opening the camera…", null, [manual, { label: "Cancel scan", onPress: leave(onOpenInvitation) }]);
+      return shell(s.title, s.opening, both, [cancel]);
     case "undetermined":
+      // O20: the system asks once Enable camera is chosen.
       return shell(
-        "Scan the computer's code",
-        "Open Pair devices on the computer, then point this camera at its QR code.",
+        s.ask.title,
+        s.ask.lead,
         <Panel>
-          <FactCard fact={{ caption: "Camera access", title: "Asked when you continue", lines: ["Used only to scan this code: not for a conversation."] }} />
+          <FactCard fact={{ caption: s.information, title: s.ask.fact, lines: [s.ask.line] }} />
         </Panel>,
-        [manual, { label: "Allow camera", onPress: onAsk, primary: true }],
+        [{ label: s.ask.paste, onPress: leave(onOpenInvitation) }, { label: s.ask.enable, onPress: onAsk, primary: true }],
       );
     case "denied":
       return shell(
-        "Allow camera access to scan",
-        "Camera access is needed only for scanning. You can also open an invitation or use the backup code.",
-        <Panel>
-          <FactCard fact={{ caption: "Camera access", title: "Not allowed", lines: ["Settings → AlphaAvatar → Camera, then return here: scanning goes on by itself."] }} />
-        </Panel>,
-        [manual, ...(onSettings === null ? [] : [{ label: "Open Settings", onPress: onSettings }]), { ...invitation, primary: true }],
+        s.denied.title,
+        s.denied.lead,
+        <>
+          <Panel>
+            <FactCard fact={{ caption: s.denied.caption, title: s.denied.fact, lines: [s.denied.line] }} />
+          </Panel>
+          {another}
+        </>,
+        onSettings === null ? [{ ...invitation, primary: true }] : [invitation, { label: s.denied.settings, onPress: onSettings, primary: true }],
       );
     case "unavailable":
       return shell(
-        "No camera to scan with",
-        "This device can't scan here. Open the invitation link, or paste it; or enter the address and code.",
-        null,
-        [manual, { ...invitation, primary: true }],
+        s.none.title,
+        s.none.lead,
+        <Panel>
+          <FactCard fact={{ caption: s.none.caption, title: s.none.fact, lines: [s.none.line] }} />
+        </Panel>,
+        onCheck === null ? [manual, { ...invitation, primary: true }] : [manual, invitation, { label: s.none.check, onPress: onCheck, primary: true }],
       );
     case "granted":
       return shell(
-        "Scan the computer's code",
-        "Open Pair devices on the computer, then point this camera at its QR code.",
+        s.title,
+        s.lead,
         <>
-          {problem === null ? null : <Notice>{problem}</Notice>}
-          <Panel>
-            <View testID="scan-area" style={{ height: 320, borderRadius: radius.md, borderWidth: 1, borderColor: colors.accent, overflow: "hidden", justifyContent: "flex-end" }}>
-              {Preview === null ? null : <Preview active={scanning} onCode={(text) => read(session, text)} />}
-              <View style={{ padding: space.md, backgroundColor: "#000000a0" }}>
-                <Body>Place the QR code inside this area</Body>
-                <Body>Only scan a code from a computer you trust.</Body>
-              </View>
+          <View testID="scan-area" style={styles.area}>
+            {Preview === null ? null : <Preview active={scanning} onCode={(text) => read(session, text)} />}
+            <View style={styles.hint}>
+              <Text style={styles.place}>{s.place}</Text>
+              {/* A code read that is no invitation to hand on: said here, and scanning goes on. */}
+              <Text style={styles.trust} accessibilityRole={problem === null ? undefined : "alert"}>
+                {problem === null ? s.trust : s.unusable[problem]}
+              </Text>
             </View>
-          </Panel>
+          </View>
+          {both}
         </>,
-        [manual, { label: "Cancel scan", onPress: leave(onOpenInvitation), primary: true }],
+        [cancel],
       );
   }
 }
+
+const styles = StyleSheet.create({
+  area: { height: 320, borderRadius: radius.md, borderWidth: 1, borderColor: colors.accent, overflow: "hidden", justifyContent: "flex-end", marginBottom: space.md },
+  hint: { padding: space.md, backgroundColor: "#000000a0", gap: space.xxs },
+  place: { ...type.reading, color: colors.text },
+  trust: { ...type.body, color: colors.textSecondary },
+  // Figma's grouped rows: one surface, the rows joined by their hairlines.
+  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
+});

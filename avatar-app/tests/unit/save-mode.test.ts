@@ -267,13 +267,36 @@ describe("a save-mode move as the pages follow it", () => {
     expect(moves.of(id)).toEqual({ step: "idle" });
   });
 
+  it("not known, then the record read naming the earlier copy: failed as this device's record kept it, a code the page words", async () => {
+    const hosts = await tab();
+    const { id } = await paired(hosts);
+    const moves = new SaveModes({ registry: hosts, newId: () => "move-0006" });
+    records.faults.fail("set", 1, { done: false, outcome: "unknown" }); // Not written, and it cannot say
+    records.faults.fail("get", 1, { skip: 1 });
+    await moves.move(id, "remembered");
+    expect(moves.of(id).step).toBe("unknown");
+
+    await moves.check(id);
+    expect(moves.of(id)).toEqual({ step: "failed", move: "move-000", to: "remembered", reason: "kept" });
+    expect(Object.values(copies(id))).toEqual(["session"]);
+  });
+
+  it("no credential of the Host here to move: missing, not a failure to retry", async () => {
+    const hosts = await tab();
+    const { id } = await paired(hosts);
+    await hosts.clearCredential(id);
+    const moves = new SaveModes({ registry: hosts, newId: () => "move-0007" });
+    await moves.move(id, "remembered");
+    expect(moves.of(id)).toEqual({ step: "missing", move: "move-000", to: "remembered" });
+  });
+
   it("failed: the earlier mode kept and said so; moving again is a new attempt", async () => {
     const hosts = await tab();
     const { id } = await paired(hosts);
     const moves = new SaveModes({ registry: hosts, newId: () => "move-0003" });
     secrets.faults.fail("set");
     await moves.move(id, "remembered");
-    expect(moves.of(id)).toMatchObject({ step: "failed", to: "remembered" });
+    expect(moves.of(id)).toEqual({ step: "failed", move: "move-000", to: "remembered", reason: "not_saved" });
     expect(hosts.snapshot().hosts[0]!.credential.persistence).toBe("session");
     await moves.move(id, "remembered");
     expect(moves.of(id)).toMatchObject({ step: "moved", cleanup: "done" });

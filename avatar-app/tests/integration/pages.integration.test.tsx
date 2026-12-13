@@ -5,9 +5,9 @@
  * no model, no paid service), over real HTTP. Stand-ins: the routes' navigation (expo-router's
  * router and parameters: what a page asks for is recorded), the safe area, the device's network
  * kind and its foreground (`FakeActivity`: a simulated background, not iOS's), and memory for the
- * stores. The test is also each Host's own user, through its local socket: it makes codes,
- * approves requests, starts runs that fail, revokes the device. Credentials are synthetic, made
- * by the App's own pairing.
+ * stores (secrets kept as the Keychain keeps them: no tab's session). The test is also each
+ * Host's own user, through its local socket: it makes codes, approves requests, starts runs that
+ * fail, revokes the device. Credentials are synthetic, made by the App's own pairing.
  */
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -87,7 +87,7 @@ function transport(): OwnedTransport {
 }
 
 const records = new MemoryRecords();
-const secrets = new MemorySecrets();
+const secrets = new MemorySecrets(["remembered"]); // As the Keychain keeps them: the App on a device
 const activity = new FakeActivity();
 let ids = 0;
 
@@ -125,9 +125,13 @@ async function reroute(route: ReactElement, params: Record<string, string>): Pro
 }
 
 const find = (text: string | RegExp, timeout = 30_000) => screen.findByText(text, {}, { timeout });
+const findAll = (text: string | RegExp, timeout = 30_000) => screen.findAllByText(text, {}, { timeout });
+const findLabel = (label: string | RegExp, timeout = 30_000) => screen.findByLabelText(label, {}, { timeout });
+/** A row's whole label (SettingRow): its name, then what it says, line by line. */
+const row = (label: RegExp) => screen.getByLabelText(label).props.accessibilityLabel as string;
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Press "Check now" once it can be pressed (not while a check runs). */
+/** Press "Check now" (Connection details) once it can be pressed (not while a check runs). */
 async function checkNow(): Promise<void> {
   const button = await screen.findByLabelText("Check now", {}, { timeout: 30_000 });
   await waitFor(() => expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(false), { timeout: 30_000 });
@@ -162,19 +166,24 @@ async function ended(host: RunningHost): Promise<void> {
 }
 
 const registry = () => runtime.services.registry;
+/** The run of the Avatar the App last read as current, by its ID. */
+const runRead = () => {
+  const { avatar } = runtime.services.supervisor.snapshot();
+  return avatar.freshness === "current" ? (avatar.value.run?.id ?? null) : null;
+};
 const entryAt = (host: RunningHost) => registry().snapshot().hosts.find((entry) => entry.routes.some((route) => route.address === host.url))!;
 
 /** Pair with `host` through the pages, from its invitation, its user approving; then name it. */
 async function pairThroughPages(host: RunningHost, name: string): Promise<string> {
   await open(<Pair />, invitationParams(await code(host)));
   await fireEvent.press(await screen.findByLabelText("Request access", {}, { timeout: 30_000 }));
-  await find("Approve on the computer");
+  await find("Waiting for approval");
   await approveLast(host);
-  await find("The Host is saved");
+  await find("Access saved");
   const id = entryAt(host).id;
-  await fireEvent.press(screen.getByLabelText("Open Host overview"));
+  await fireEvent.press(screen.getByLabelText("Open Host"));
   expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${id}`);
-  await registry().rename(id, name);
+  await act(() => registry().rename(id, name));
   return id;
 }
 
@@ -207,8 +216,11 @@ describe("the App's pages against real Hosts", () => {
     await open(<Start />);
     expect((await screen.findByTestId("redirect", {}, { timeout: 10_000 })).props.children).toBe("/welcome");
     await open(<Welcome />);
-    expect(screen.getByText("Connect to your computer")).toBeTruthy();
-    expect(screen.getByText("alphaavatar host pair")).toBeTruthy();
+    // Add a Host (D00): the ways to add one, none to type on a computer; no saved Host to choose yet.
+    expect(screen.getByText("Add a Host")).toBeTruthy();
+    for (const way of ["Open invitation", "Get AlphaAvatar", "Advanced connection"]) expect(screen.getByLabelText(new RegExp(`^${way}, `))).toBeTruthy();
+    expect(screen.queryByLabelText(/^Saved Hosts/)).toBeNull();
+    expect(screen.queryByText(/alphaavatar host pair/)).toBeNull();
     await open(<Interaction />);
     expect(screen.getByText("No Host connected")).toBeTruthy();
     await open(<Workbench />);
@@ -218,21 +230,22 @@ describe("the App's pages against real Hosts", () => {
   it("pair from an invitation; leaving the page keeps the request, and a request whose answers stop is resumed, never sent again", async () => {
     await open(<Pair />, invitationParams(await code(first)));
     await fireEvent.press(await screen.findByLabelText("Request access", {}, { timeout: 30_000 }));
-    await find("Approve on the computer");
+    await find("Waiting for approval");
 
     // Another page, and the pairing page opened again by hand: the same request, still waited for.
     await open(<Interaction />);
     await open(<Pair />);
-    await find("Approve on the computer");
+    await find("Waiting for approval");
     expect(await requests(first)).toHaveLength(1);
 
     // The way to the Host lost while waiting: the request kept, and checked for again.
     const origin = new URL(first.url).origin;
     cutOff.add(origin);
     await find("The Host does not answer: still trying");
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     await approveLast(first); // Approved meanwhile, unseen.
     cutOff.delete(origin);
-    await find("The Host is saved", 60_000);
+    await find("Access saved", 60_000);
 
     // One request, one device: the request resumed, none made in its place.
     expect(await requests(first)).toHaveLength(1);
@@ -243,29 +256,42 @@ describe("the App's pages against real Hosts", () => {
     expect(new Set(submitted.map((request) => request.path)).size).toBe(1); // Under one request ID, ever.
 
     const id = entryAt(first).id;
-    await fireEvent.press(screen.getByLabelText("Open Host overview"));
+    await fireEvent.press(screen.getByLabelText("Open Host"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${id}`);
-    await registry().rename(id, "Host A");
+    await act(() => registry().rename(id, "Host A"));
   });
 
   it("show the Host's overview, Setup and connection from what it answers: no bundle is not \"unconfigured\"", async () => {
     const a = entryAt(first);
+    // Overview (C05): its name, how it is reached and how it stands; Connection details; the Avatar's state as read.
     await open(<HostOverview />, { id: a.id });
     await find("Connected");
-    await find("Host A verified");
-    expect(screen.getByText(a.identity.fingerprint!)).toBeTruthy();
-    for (const fact of ["Compatible", "Management access allowed", "Stopped", "Not running", "No bundles found", "Not applicable"]) await find(fact);
+    expect(screen.getByText("Host A")).toBeTruthy();
+    expect(screen.getByText("Remote device")).toBeTruthy();
+    expect(screen.getByLabelText(/^Connection details, Usual connection in use$/)).toBeTruthy();
+    expect(row(/^Avatar, /)).toMatch(/^Avatar, Stopped\nChecked /);
+    expect(screen.getByLabelText(/^Devices & access, /)).toBeTruthy();
     expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
 
+    // Setup (F00): no bundle and no default, found as such, with where they were read and when.
     await open(<HostSetup />, { id: a.id });
-    await find("Read-only Setup facts");
-    await find("No bundles found");
-    expect(screen.getByText(/does not establish that the Host is unconfigured/)).toBeTruthy();
+    await find(/^(Last seen: )?No bundles found$/);
+    expect(screen.getByText(/^(Last seen: )?Not set$/)).toBeTruthy();
+    expect(screen.getByText(/^Configuration directory · (Read (just now|\d+ min ago)|Last read \d\d:\d\d)$/)).toBeTruthy();
+    expect(screen.getByText(/^Host settings · (Read (just now|\d+ min ago)|Last read \d\d:\d\d)$/)).toBeTruthy();
+    expect(screen.getByText("An empty directory is not an unconfigured Host")).toBeTruthy();
+    expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
 
+    // Connection details: the Host's identity, its fingerprint; compatibility, this device's access; the transport.
     await open(<HostConnection />, { id: a.id });
-    await find("Plain HTTP on this device only");
+    const identity = (await findLabel(/^Host identity, Host A verified\s/)).props.accessibilityLabel as string;
+    expect(identity).toContain(a.identity.fingerprint!);
+    expect(identity).toContain("Matches the identity saved for Host A.");
+    expect(screen.getByLabelText(/^Connection in use, Connected\s/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Compatibility, Compatible\s/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Your access, Management access allowed\s/)).toBeTruthy();
+    expect(screen.getByText(/^Plain HTTP on this device only\s/)).toBeTruthy();
     expect(screen.getByText("Paired")).toBeTruthy();
-    expect(screen.getByText("Management access allowed")).toBeTruthy();
   });
 
   it("keep the Host when the App starts again: its runtime reads it saved, and checks it again", async () => {
@@ -275,59 +301,59 @@ describe("the App's pages against real Hosts", () => {
     runtime = makeRuntime(); // Another JS runtime over this device's stores.
 
     await open(<HostOverview />, { id });
-    await find("Host A verified");
-    await find("Management access allowed");
+    await find("Connected");
     expect(registry().snapshot().selectedId).toBe(id);
+    await open(<HostConnection />, { id });
+    await findLabel(/^Host identity, Host A verified\s/);
+    expect(screen.getByLabelText(/^Your access, Management access allowed\s/)).toBeTruthy();
   });
 
-  it("show real runs as the Host reports them: by name, by default, from a file; failures by stage; each fact's own freshness", async () => {
+  it("show each real run's failure as the Host reports it, however it was started; Setup's saved bundles and default; each fact's own freshness", async () => {
     const run = promisify(execFile);
     const environment: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? first.home, ALPHAAVATAR_HOME: first.home, ALPHAAVATAR_MODEL_OFFLINE: "1", PYTHONDONTWRITEBYTECODE: "1", NO_COLOR: "1" };
     // Two bundles: the first made becomes the default.
     await run(HOST_BIN, ["config", "init", "lab", "--avatar-id", "lab-avatar"], { cwd: first.home, env: environment });
     await run(HOST_BIN, ["config", "init", "home", "--avatar-id", "home-avatar"], { cwd: first.home, env: environment });
     const a = entryAt(first);
-    await open(<HostOverview />, { id: a.id });
-    await find("Host A verified");
+    await open(<HostConnection />, { id: a.id });
+    await findLabel(/^Host identity, Host A verified\s/);
 
+    // A run started and failed; checked now (Connection details), the App reads that run, and the
+    // Overview's Avatar row shows its failure as the Host reports it: its stage and message.
     const started = async (target: string | null) => {
       expect((await first.local("POST", "/api/avatar/start", target === null ? {} : { target })).status).toBe(202);
       await ended(first);
+      const reported = ((await first.local("GET", "/api/avatar")).json as { run: { id: string; failure: { stage: string; message: string } } }).run;
+      await open(<HostConnection />, { id: a.id });
       await checkNow();
+      await waitFor(() => expect(runRead()).toBe(reported.id), { timeout: 30_000 });
+      await open(<HostOverview />, { id: a.id });
+      expect(row(/^Avatar, /)).toContain(`\nLast attempt failed during ${reported.failure.stage} · ${reported.failure.message}\n`);
+      return reported.failure;
     };
 
-    // A bundle not the default, by name.
-    await started("home");
-    await find("Last run: Bundle · home. Started by name.");
-    // On the Avatar's card and the running configuration's: its stage and message as reported.
-    expect(await screen.findAllByText(/^Last attempt failed during construct Host · error: ValueError/)).toHaveLength(2);
-    await find(/^(Last seen: )?2 bundles$/);
-    expect(screen.getByText("Default bundle: lab.")).toBeTruthy();
-
-    // The default bundle, by name: started by name, not called "not the default".
+    // A bundle not the default, by name: its stage and message as reported, on the Avatar's row.
+    expect((await started("home")).stage).toBe("construct Host");
+    expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\nLast attempt failed during construct Host · error: ValueError/);
+    // The default bundle, by name; no name (the default chosen); a file, by its path.
     await started("lab");
-    await find("Last run: Bundle · lab. Started by name.");
-    expect(screen.queryByText(/not the default/)).toBeNull();
-
-    // No name: the default chosen.
     await started(null);
-    await find("Last run: Bundle · lab. Chosen as the default bundle (no name given).");
+    await started(join(first.home, "configs", "bundles", "lab.yaml"));
 
-    // A file, by its path.
-    const file = join(first.home, "configs", "bundles", "lab.yaml");
-    await started(file);
-    await find(`Last run: Explicit file · lab.yaml. Source: ${file}`);
-
-    // The Setup page: the default bundle marked, the other not; the run's failure as reported.
+    // The Setup page: the default bundle marked, the other not; the saved default.
     await open(<HostSetup />, { id: a.id });
     await find("lab — default bundle");
     expect(screen.getByText("home")).toBeTruthy();
     expect(screen.queryByText("home — default bundle")).toBeNull();
+    expect(screen.getByText(/^(Last seen: )?2 bundles$/)).toBeTruthy();
+    expect(screen.getByText(/^(Last seen: )?lab$/)).toBeTruthy();
 
     // Supervision reads the Avatar often, the bundles less often: each keeps its own freshness.
+    await find(/^Configuration directory · Last read \d\d:\d\d$/, 20_000);
+    expect(screen.getByText("Last seen: 2 bundles")).toBeTruthy();
+    expect(screen.getByText(/^Host settings · Last read \d\d:\d\d$/)).toBeTruthy();
     await open(<HostOverview />, { id: a.id });
-    await find(/^Saved bundles · Last seen \d\d:\d\d$/, 20_000);
-    expect(screen.getByText("Running configuration · Current")).toBeTruthy();
+    expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\n[^]*\nChecked (just now|\d+ min ago)\.$/);
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {
@@ -338,11 +364,13 @@ describe("the App's pages against real Hosts", () => {
     const bOrigin = new URL(second.url).origin;
 
     // Host B's page, then Host A's in its place: no Host's facts on the other's page, late or not.
-    await open(<HostOverview />, { id: b });
-    await find("Host B verified");
-    await reroute(<HostOverview />, { id: a });
-    for (let waited = 0; screen.queryByText("Host A verified") === null; waited += 25) {
-      expect(screen.queryByText("Host B verified")).toBeNull();
+    await open(<HostConnection />, { id: b });
+    await findLabel(/^Host identity, Host B verified\s/);
+    const bFingerprint = registry().snapshot().hosts.find((entry) => entry.id === b)!.identity.fingerprint!;
+    await reroute(<HostConnection />, { id: a });
+    for (let waited = 0; screen.queryByLabelText(/^Host identity, Host A verified\s/) === null; waited += 25) {
+      expect(screen.queryByLabelText(/Host B verified/)).toBeNull();
+      expect(screen.queryAllByLabelText(/^Host identity, /).filter((shown) => (shown.props.accessibilityLabel as string).includes(bFingerprint))).toEqual([]);
       expect(waited).toBeLessThan(30_000);
       await act(() => delay(25));
     }
@@ -352,35 +380,35 @@ describe("the App's pages against real Hosts", () => {
     expect([...credentialsTo(aOrigin)][0]).not.toBe([...credentialsTo(bOrigin)][0]);
 
     // B managed; A's page opened while another write holds storage, and left before its choice is written.
-    await reroute(<HostOverview />, { id: b });
-    await find("Host B verified");
+    await reroute(<HostConnection />, { id: b });
+    await findLabel(/^Host identity, Host B verified\s/);
     const release = records.faults.hold("set");
     const renaming = registry().rename(b, "Host B (lab)");
     await act(() => delay(50));
-    await reroute(<HostOverview />, { id: a });
-    await reroute(<HostOverview />, { id: b });
+    await reroute(<HostConnection />, { id: a });
+    await reroute(<HostConnection />, { id: b });
     const left = Date.now();
     release();
     await act(() => renaming);
     await act(() => delay(1_500));
     expect(registry().snapshot().selectedId).toBe(b);
     expect(sent.filter((request) => request.origin === aOrigin && request.at >= left)).toEqual([]);
-    await find("Host B (lab) verified");
+    await findLabel(/^Host identity, Host B \(lab\) verified\s/);
 
     // B's connection page: something typed, B forgotten while storage holds it; A's page in its place.
     mockRouter.replace.mockClear();
     await open(<HostConnection />, { id: b });
-    await find("Plain HTTP on this device only");
+    await find(/^Plain HTTP on this device only\s/);
     await fireEvent.changeText(screen.getByLabelText("Add a route"), "https://typed-for-b.example:8091");
     const forgetting = secrets.faults.hold("delete");
-    await fireEvent.press(screen.getByLabelText("Forget on this device"));
-    await fireEvent.press(within(screen.getByTestId("dialog")).getByText("Forget"));
+    await fireEvent.press(screen.getByLabelText("Forget this Host…"));
+    await fireEvent.press(within(screen.getByTestId("dialog")).getByText("Forget on this device"));
     await reroute(<HostConnection />, { id: a });
     expect(screen.queryByTestId("dialog")).toBeNull();
     expect(screen.getByLabelText("Add a route").props.value).toBe("");
     forgetting();
     await waitFor(() => expect(registry().snapshot().hosts.map((entry) => entry.id)).toEqual([a]), { timeout: 10_000 });
-    await find("Host A verified");
+    await findLabel(/^Host identity, Host A verified\s/);
     expect(mockRouter.replace).not.toHaveBeenCalled(); // B's page was left: nowhere to go.
     expect(screen.queryByTestId("dialog")).toBeNull();
 
@@ -394,38 +422,50 @@ describe("the App's pages against real Hosts", () => {
 
   it("show a lost connection as facts last seen, never as the Avatar stopped; read again once back; pause in the background", async () => {
     const a = entryAt(first);
-    await open(<HostOverview />, { id: a.id });
-    await find("Host A verified");
+    await open(<HostConnection />, { id: a.id });
+    await findLabel(/^Host identity, Host A verified\s/);
 
     await first.halt();
     await checkNow();
     await find("No route answered");
-    await find(/^Last seen: (Failed|Stopped)$/);
-    expect(screen.getByText(/this does not mean the Avatar stopped/)).toBeTruthy();
+    await findLabel(/^Host identity, Last seen: Host A verified\s/);
+
+    // The Overview: the Avatar's state last seen, said not to mean it stopped; never as its state now.
+    await open(<HostOverview />, { id: a.id });
+    expect(screen.getByLabelText(/^Connection details, No route answered$/)).toBeTruthy();
+    const avatar = row(/^Avatar, /);
+    expect(avatar).toMatch(/^Avatar, Last seen: (Failed|Stopped)\n/);
+    expect(avatar).toContain("this does not mean the Avatar stopped");
+    expect(screen.queryByLabelText(/^Avatar, (Failed|Stopped)/)).toBeNull();
     expect(screen.queryByText(/^(Failed|Stopped)$/)).toBeNull();
 
     await first.resume();
+    await open(<HostConnection />, { id: a.id });
     await checkNow();
     await find("Connected");
-    await find("Host A verified");
-    await open(<HostConnection />, { id: a.id });
+    await findLabel(/^Host identity, Host A verified\s/);
     await find(/^Restarted 1× while managed/);
 
     // The App in the background (a simulated one): supervision pauses, and goes on in the foreground.
     await open(<HostOverview />, { id: a.id });
     await find("Connected");
     await act(() => activity.set(false));
-    await find("Paused while the App is in the background");
+    await findAll("Paused while the App is in the background");
+    expect(screen.getByLabelText(/^Connection details, Paused while the App is in the background$/)).toBeTruthy();
     await act(() => activity.set(true));
     await find("Connected");
   });
 
   it("show the Host refusing this device's credential (401), offering to pair again only once it is removed here", async () => {
     const a = entryAt(first);
-    await open(<HostOverview />, { id: a.id });
-    await find("Management access allowed");
+    await open(<HostConnection />, { id: a.id });
+    await findLabel(/^Your access, Management access allowed\s/);
     expect((await first.local("DELETE", `/api/devices/${a.credential.deviceId}`)).status).toBe(200);
     await checkNow();
+    await findLabel(/^Your access, This device's authorization was rejected\s/);
+
+    // The Overview: the refusal, and pairing again offered once the credential is removed here.
+    await open(<HostOverview />, { id: a.id });
     await find("This device's authorization was rejected");
     await find(/Removed from this device: pair again to manage this Host\./);
     expect(screen.getByLabelText("Pair again")).toBeTruthy();
@@ -438,7 +478,8 @@ describe("the App's pages against real Hosts", () => {
     await find("Update the Host to match this App");
     expect(await requests(older)).toEqual([]);
     expect(sent.filter((request) => request.origin === new URL(older.url).origin).map((request) => request.path)).toEqual(["/hello"]);
-    await fireEvent.press(screen.getByLabelText("Back"));
+    // Back to the entry it began with: an invitation.
+    await fireEvent.press(screen.getByLabelText("Open invitation"));
   });
 
   it("call a server error what it is: something answered, with an error, and no version to update", async () => {

@@ -303,12 +303,14 @@ export interface MovedCredential {
 export class HostRegistryError extends Error {
   override readonly name = "HostRegistryError";
 
-  /** `outcome`, for `storage`: what the failed operation left behind. */
+  /** `outcome`, for `storage`: what the failed operation left behind. `stage`, for a forget: where
+   * it stopped, removing the credential or the record (the credential then removed, if any). */
   constructor(
     readonly kind: HostRegistryFailure,
     message: string,
     readonly storage: StorageFailure | null = null,
     readonly outcome: StorageOutcome | null = null,
+    readonly stage: "credential" | "record" | null = null,
   ) {
     super(message);
   }
@@ -955,6 +957,7 @@ export class HostRegistry {
               : "Forgetting the Host failed: its credential could not be removed. It is still saved here, unchanged: forget it again",
             failureOf(error, "write_failed"),
             left === "unknown" ? "unknown" : "unchanged",
+            "credential",
           );
         }
       }
@@ -970,7 +973,9 @@ export class HostRegistry {
         await this.#commit(data, next, "Forgetting the Host");
       } catch (error) {
         this.#publish();
-        if (record.credential === null || !(error instanceof HostRegistryError)) throw error;
+        if (!(error instanceof HostRegistryError)) throw error;
+        // With no credential, only the record was to go: what it left is the commit's outcome.
+        if (record.credential === null) throw new HostRegistryError(error.kind, error.message, error.storage, error.outcome, "record");
         const unknown = error.outcome === "unknown";
         throw new HostRegistryError(
           error.kind,
@@ -979,6 +984,7 @@ export class HostRegistry {
             : "The Host's credential was removed, but its record could not be: forget it again",
           error.storage,
           unknown ? "unknown" : "partial",
+          "record",
         );
       }
       this.#held.delete(id);

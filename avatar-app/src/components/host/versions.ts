@@ -1,3 +1,4 @@
+import type { host } from "../../i18n/messages/host/en";
 import type { CompatibilityValue } from "../../services/connection/connection-view";
 
 export interface VersionAdvice {
@@ -5,43 +6,27 @@ export interface VersionAdvice {
   readonly text: string;
 }
 
+export type VersionText = typeof host.facts.versions;
+
 /**
  * Whether this App and a Host may talk, in words (Figma handoff, Compatibility): which side to
  * update when one is older; matching builds when the same version speaks another protocol; and
  * "unknown", with no upgrade target guessed, when the Host's version cannot be read. Nothing here
- * offers an update: the App has none to run.
+ * offers an update: the App has none to run. `text`: the page's language, English by default.
  */
-export function versionAdvice(value: CompatibilityValue): VersionAdvice {
-  const { host, app } = value;
-  if (value.state === "compatible") {
-    return { title: "Compatible", text: `App ${app.version} / Host ${host?.version ?? app.version}. Protocol revisions match.` };
-  }
-  if (value.reason === "answer") {
-    return {
-      title: "Unexpected answer",
-      text: `The versions match, but the Host's ${value.where ?? ""} answer is not one this App reads. Use matching App and Host builds.`,
-    };
-  }
-  if (value.state === "unconfirmed" || host === null) {
-    return {
-      title: "Compatibility unknown",
-      text: "The Host did not report its version in a way this App reads, so whether they can work together is unknown. No upgrade target is guessed. Nothing was sent but the version check.",
-    };
-  }
+export function versionAdvice(value: CompatibilityValue, text: VersionText): VersionAdvice {
+  const { host: theirs, app } = value;
+  if (value.state === "compatible") return { title: text.compatible, text: text.compatibleText(app.version, theirs?.version ?? app.version) };
+  if (value.reason === "answer") return { title: text.unexpected, text: text.unexpectedText(value.where ?? "") };
+  if (value.state === "unconfirmed" || theirs === null) return { title: text.unknown, text: text.unknownText };
   switch (value.reason) {
     case "host_older":
-      return { title: "Update the Host to match this App", text: `The Host runs ${host.version}; this App is ${app.version}.` };
+      return { title: text.hostOlder, text: text.hostOlderText(theirs.version, app.version) };
     case "app_older":
-      return { title: "Update this App to match the Host", text: `This App is ${app.version}; the Host runs ${host.version}.` };
+      return { title: text.appOlder, text: text.appOlderText(app.version, theirs.version) };
     case "protocol_differs":
-      return {
-        title: "These builds do not match",
-        text: `Both are ${app.version}, but they speak protocol ${app.protocol} and ${host.protocol}. Use matching App and Host builds.`,
-      };
+      return { title: text.protocolDiffers, text: text.protocolText(app.version, app.protocol, theirs.protocol) };
     default:
-      return {
-        title: "Version not recognized",
-        text: `The Host reports "${host.version}", which is not a release this App can compare with ${app.version}. Use matching releases.`,
-      };
+      return { title: text.unrecognized, text: text.unrecognizedText(theirs.version, app.version) };
   }
 }

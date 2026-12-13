@@ -1,24 +1,29 @@
 /**
- * This computer's Host, in the desktop application: found and connected by the application
- * itself, with no address, code or approval. This page says how far that went and what the user
- * can do where it stopped (start the management service, use the Host running now); it needs no
- * Host saved to show a first connection that failed. "Other Hosts" opens the saved Hosts (Add Host
- * there pairs others); "Manage this Host" hands over to the Host saved.
+ * This computer's Host, in the desktop application (Figma O74–O81, 4747:25255…25927): found and
+ * connected by the application itself, with no address, code or approval. A page of Settings'
+ * Hosts: it says how far that went and what the user can do where it stopped (check again, start
+ * the management service, use the Host running now); it needs no Host saved to show a first
+ * connection that failed. Its Connection details once it is saved; "Other Hosts" opens the saved
+ * Hosts (Add Host there pairs others); "Manage this Host" hands over to the Host saved.
  */
 import { useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, Note, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
+import { FactCard, PageHeading, type FactModel } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
+import { SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
+import { useText, type Messages } from "../../../../../i18n";
 import type { LocalIdentity } from "../../../../../services/hosts/host-registry";
 import type { LocalHostStep } from "../../../../../services/hosts/local-host";
-import { AddHostShell } from "../AddHostShell";
+import { colors, radius, space, type } from "../../../../../theme";
+import { AppSettingsShell } from "../../../shells";
 
-/** This computer's Host, in the desktop application. `name`: its saved name ("this computer"
- * until it is saved); `entryId`: its saved record, once it is. */
+/** This computer's Host, in the desktop application. `name`: its saved name (null until it is
+ * saved); `entryId`: its saved record, once it is. */
 export interface ThisComputer {
   readonly step: Exclude<LocalHostStep, { step: "unsupported" }>;
-  readonly name: string;
+  readonly name: string | null;
   readonly entryId: string | null;
   readonly onStart: () => void;
   readonly onRetry: () => void;
@@ -42,130 +47,147 @@ interface ComputerPage {
  * under review (O81) before it is used: only the one the page shows now. */
 function computerPage(
   { step, name, entryId, onStart, onRetry, onUseRunning, onCheckReplacement, onContinue }: ThisComputer,
+  c: Messages["add"]["computer"],
   navigate: ReturnType<typeof useNavigate>,
   reviewing: LocalIdentity | null,
   review: (reviewing: LocalIdentity | null) => void,
 ): ComputerPage {
-  // Settings opened over this page (closing it returns here); this Host, once saved, is where
-  // getting started hands over (`finish`: closing it returns where getting started would).
-  const others: ButtonProps = { label: "Other Hosts", onPress: () => navigate.go(paths.hosts) };
+  const host = name ?? c.thisComputer;
+  // Settings' Hosts opened over this page (closing it returns here); this Host, once saved, is
+  // where getting started hands over (`finish`: closing it returns where getting started would).
+  const others: ButtonProps = { label: c.others, onPress: () => navigate.go(paths.hosts) };
   switch (step.step) {
     case "finding":
       return {
-        title: "Connecting to this computer",
-        lead: "AlphaAvatar is finding your local Host and starting its management service if needed.",
-        fact: { caption: "Connecting", title: "Local connection", tone: "waiting", lines: ["Checking now"] },
-        note: "No pairing is needed. Starting the management service does not start Avatar.",
-        status: "Connecting…",
-        actions: [others],
+        title: c.finding.title,
+        lead: c.finding.lead,
+        fact: { caption: c.caption, title: c.finding.fact, tone: "waiting", lines: [c.finding.line] },
+        note: c.finding.note,
+        status: c.finding.status,
+        actions: [{ label: c.continueChecking, onPress: onRetry }, others],
       };
     case "saved":
       return {
-        title: `Connected to ${name}`,
-        lead: "Your local Host is ready to manage inside AlphaAvatar.",
-        fact: { caption: "Connected", title: "Local owner access", tone: "healthy", lines: ["Local Host response"] },
-        note: "Avatar has not been started by this connection. Your other connected Hosts remain available.",
-        actions: [...(entryId === null ? [] : [{ label: "Manage this Host", onPress: () => navigate.finish("onboarding", paths.host(entryId)) }]), { label: "Done", onPress: onContinue, primary: true }],
+        title: c.saved.title(host),
+        lead: c.saved.lead,
+        fact: { caption: c.caption, title: c.saved.fact, tone: "healthy", lines: [c.saved.line] },
+        note: c.saved.note,
+        actions: [...(entryId === null ? [] : [{ label: c.saved.manage, onPress: () => navigate.finish("onboarding", paths.host(entryId)) }]), { label: c.saved.done, onPress: onContinue, primary: true }],
       };
     case "changed":
       // O80, then O81: never used before the user reviews it and chooses to; what is used is the
       // identity reviewed, never one found since (shown for review in its place).
       return reviewing !== null
         ? {
-            title: "Review this computer's Host",
-            lead: "AlphaAvatar checked the identity of the current user's Host on this computer.",
-            fact: { caption: "Current local Host", title: "Local owner access verified", code: reviewing.fingerprint || undefined, lines: [`Host ID ${reviewing.hostId}`, "Local owner channel · Not used until you choose it"] },
-            note: "Use this Host to update the local record: the Host saved before for this computer is replaced in this app, and kept until then. Access paired over the network stays separate; it is not transferred. Nothing changes on either Host.",
-            actions: [{ label: "Back", onPress: () => review(null) }, { label: "Use this Host", onPress: () => onUseRunning(reviewing), primary: true }],
+            title: c.review.title,
+            lead: c.review.lead,
+            fact: { caption: c.review.caption, title: c.review.fact, code: reviewing.fingerprint || undefined, lines: [c.hostId(reviewing.hostId), c.review.line] },
+            note: c.review.note,
+            actions: [{ label: c.review.back, onPress: () => review(null) }, { label: c.review.use, onPress: () => onUseRunning(reviewing), primary: true }],
           }
         : {
-            title: "The local Host has changed",
-            lead: "The Host found on this computer is different from the one saved in AlphaAvatar.",
-            fact: { caption: "Local Host identity", title: "A different Host was found", tone: "failed", lines: ["Local identity check · Nothing was read from it"] },
-            note: "Review the Host before updating this local record. Other saved Hosts and their access remain unchanged.",
-            actions: [others, { label: "Review Host", onPress: () => review(step.candidate), primary: true }],
+            title: c.changed.title,
+            lead: c.changed.lead,
+            fact: { caption: c.changed.caption, title: c.changed.fact, tone: "failed", lines: [c.changed.line] },
+            note: c.changed.note,
+            actions: [others, { label: c.changed.review, onPress: () => review(step.candidate), primary: true }],
           };
     case "replacing":
       return {
-        title: "Review this computer's Host",
-        lead: "AlphaAvatar is updating the local record to this Host.",
-        fact: { caption: "Current local Host", title: "Local owner access verified", code: step.candidate.fingerprint || undefined, lines: [`Host ID ${step.candidate.hostId}`] },
-        note: "The Host saved before is kept until the update is written. Nothing changes on either Host.",
-        status: "Updating…",
+        title: c.review.title,
+        lead: c.replacing.lead,
+        fact: { caption: c.review.caption, title: c.review.fact, code: step.candidate.fingerprint || undefined, lines: [c.hostId(step.candidate.hostId)] },
+        note: c.replacing.note,
+        status: c.replacing.status,
         actions: [],
       };
     case "replace_unknown":
       return {
-        title: "Couldn't confirm the update",
-        lead: "AlphaAvatar couldn't confirm whether this computer's record was updated.",
-        fact: { caption: "Update result", title: "Not confirmed", tone: "waiting", lines: [`Host ID ${step.candidate.hostId}`] },
-        note: "Nothing else was changed. Check again to see which Host is saved for this computer.",
-        actions: [others, { label: "Check again", onPress: onCheckReplacement, primary: true }],
+        title: c.unknown.title,
+        lead: c.unknown.lead,
+        fact: { caption: c.unknown.caption, title: c.unknown.fact, tone: "waiting", lines: [c.hostId(step.candidate.hostId)] },
+        note: c.unknown.note,
+        actions: [others, { label: c.unknown.check, onPress: onCheckReplacement, primary: true }],
       };
     case "unreadable":
+      // O79: no Other Hosts here.
       return {
-        title: "Couldn't read Host status",
-        lead: `${name === "this computer" ? "This computer" : name}'s latest status could not be read.`,
-        fact: { caption: "Connection and status", title: "Current status unknown", tone: "failed", lines: [step.problem] },
-        note: "Avatar's last known status remains historical. A failed read does not mean it stopped.",
-        actions: [others, { label: "Try reading again", onPress: onRetry, primary: true }],
+        title: c.unreadable.title,
+        lead: c.unreadable.lead(name),
+        fact: { caption: c.unreadable.caption, title: c.unreadable.fact, tone: "failed", lines: [step.problem] },
+        note: c.unreadable.note,
+        actions: [{ label: c.unreadable.retry, onPress: onRetry, primary: true }],
       };
     case "service":
       switch (step.service.state) {
         case "stopped":
           return {
-            title: "Management service is stopped",
-            lead: `Start the management service to reconnect to ${name}.`,
-            fact: { caption: "Service stopped", title: "Local service controller", tone: "inactive", lines: ["Confirmed just now"] },
-            note: "Starting this service does not start Avatar. Other Hosts remain available.",
-            actions: [others, { label: "Start management service", onPress: onStart, primary: true }],
+            title: c.stopped.title,
+            lead: c.stopped.lead(host),
+            fact: { caption: c.caption, title: c.stopped.fact, tone: "inactive", lines: [c.stopped.line] },
+            note: c.stopped.note,
+            actions: [others, { label: c.stopped.start, onPress: onStart, primary: true }],
           };
         case "failed":
+          // O77: no Other Hosts here.
           return {
-            title: "Couldn't start the service",
-            lead: `AlphaAvatar could not start ${name}'s management service.`,
-            fact: { caption: "Startup result", title: "Failed · Service could not start", tone: "failed", lines: [step.service.problem ?? "It stopped, or could not start."] },
-            note: "Check the startup details, then try again. This does not describe the state of Avatar or other Hosts.",
-            actions: [others, { label: "Try again", onPress: onStart, primary: true }],
+            title: c.failed.title,
+            lead: c.failed.lead(host),
+            fact: { caption: c.failed.caption, title: c.failed.fact, tone: "failed", lines: [step.service.problem ?? c.failed.line] },
+            note: c.failed.note,
+            actions: [{ label: c.failed.retry, onPress: onStart, primary: true }],
           };
         case "other_version":
+          // O78's Review updates waits for an Updates page: checking again until then.
           return {
-            title: "An update is needed",
-            lead: `This App and ${name}'s management service can't work together yet.`,
-            fact: { caption: "Compatibility", title: "Not compatible", tone: "failed", lines: ["Local Host version check"] },
-            note: "Another release of the Host runs for this computer's user. Other compatible Hosts can stay connected.",
-            actions: [others, { label: "Try again", onPress: onRetry, primary: true }],
+            title: c.otherVersion.title,
+            lead: c.otherVersion.lead(host),
+            fact: { caption: c.otherVersion.caption, title: c.otherVersion.fact, tone: "failed", lines: [c.otherVersion.line] },
+            note: c.otherVersion.note,
+            actions: [others, { label: c.otherVersion.retry, onPress: onRetry, primary: true }],
           };
         case "starting":
-        case "stopping":
+        case "stopping": {
+          const shown = step.service.state === "starting" ? c.starting : c.stopping;
           return {
-            title: step.service.state === "starting" ? "Starting the management service" : "The management service is stopping",
-            lead: "This takes a moment.",
-            fact: { caption: step.service.state === "starting" ? "Starting" : "Stopping", title: "Local service controller", tone: "waiting" },
-            note: "Starting the management service does not start Avatar.",
-            status: "Working…",
+            title: shown.title,
+            lead: c.moment,
+            fact: { caption: shown.caption, title: c.controller, tone: "waiting" },
+            note: c.finding.note,
+            status: c.working,
             actions: [others],
           };
+        }
         case "running":
-          return { title: "Connecting to this computer", lead: "", fact: { caption: "Connecting", title: "Local connection", tone: "waiting" }, note: "No pairing is needed.", actions: [others] };
+          return { title: c.finding.title, lead: c.finding.lead, fact: { caption: c.caption, title: c.finding.fact, tone: "waiting" }, note: c.finding.note, actions: [others] };
       }
   }
 }
 
 export function ThisComputerScreen(thisComputer: ThisComputer) {
   const navigate = useNavigate();
-  const close = () => navigate.close("onboarding", paths.interaction);
+  const c = useText().add.computer;
   const [reviewing, review] = useState<LocalIdentity | null>(null);
   // A review holds only while the Host the page shows is the one reviewed.
-  const { step } = thisComputer;
+  const { step, entryId } = thisComputer;
   const shown = reviewing !== null && step.step === "changed" && step.candidate.identityKey === reviewing.identityKey ? reviewing : null;
-  const page = computerPage(thisComputer, navigate, shown, review);
+  const page = computerPage(thisComputer, c, navigate, shown, review);
   return (
-    <AddHostShell step={0} onClose={close} footer={{ status: page.status, actions: page.actions }}>
-      <PageHeading eyebrow="This computer" title={page.title} lead={page.lead} />
-      <Panel side={<Note title="Good to know">{page.note}</Note>}>
-        <FactCard fact={page.fact} />
-      </Panel>
-    </AddHostShell>
+    <AppSettingsShell page="hosts" inner={page.title} footer={{ status: page.status, actions: page.actions }}>
+      <PageHeading title={page.title} lead={page.lead} />
+      <FactCard fact={page.fact} />
+      <Text style={styles.note}>{page.note}</Text>
+      {entryId === null ? null : (
+        <View style={styles.rows}>
+          <SettingRow label={c.details} onPress={() => navigate.go(paths.hostConnection(entryId))} />
+        </View>
+      )}
+    </AppSettingsShell>
   );
 }
+
+const styles = StyleSheet.create({
+  // Figma's grouped rows: one surface, the rows joined by their hairlines.
+  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
+  note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
+});

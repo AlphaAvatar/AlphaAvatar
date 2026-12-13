@@ -4,11 +4,14 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { HostHomeScreen } from "../../src/screens/settings/hosts/host/access/window/home/HostHomeScreen";
 import { HostRecoveryScreen } from "../../src/screens/settings/hosts/host/access/window/recovery/HostRecoveryScreen";
 import type { HostHomeStep } from "../../src/services/pairing/host-home";
 import type { RecoveryStep } from "../../src/services/pairing/host-recovery";
+import { TextProvider } from "../../src/i18n";
+import { colors } from "../../src/theme";
 import { HOST_INFO } from "../support/host-bridge";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
@@ -32,12 +35,17 @@ async function home(step: HostHomeStep, actions = homeActions()) {
 const APPROVED = { id: "Zm9yLXRoZS10ZXN0LTAwMQ", kind: "local" as const, generation: "g", device_name: "Family browser", fingerprint: "AAAA-BBBB-CCCC-DDDD", comparison_code: "714206", credential_sha256: "a".repeat(64), scopes: ["manage" as const, "pair" as const], state: "approved" as const, created_at: "2026-12-07T00:01:00Z", expires_at: "2026-12-07T00:10:00Z", decided_at: "2026-12-07T00:02:00Z", device_id: "d2" };
 
 const onDevices = jest.fn();
+const onHome = jest.fn();
 
 async function recovery(step: RecoveryStep, actions = recoveryActions()) {
   onDevices.mockClear();
-  await render(<HostRecoveryScreen step={step} actions={actions} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onDevices={onDevices} onClose={jest.fn()} />);
+  onHome.mockClear();
+  await render(<HostRecoveryScreen step={step} actions={actions} host="Studio Mac" onReview={jest.fn()} onHome={onHome} onDevices={onDevices} onClose={jest.fn()} />);
   return actions;
 }
+
+/** A button's fill: the primary one is the page's main action. */
+const fill = (label: string) => (StyleSheet.flatten(screen.getByLabelText(label).props.style) as { backgroundColor?: string }).backgroundColor;
 
 describe("the Host application's own page", () => {
   it("its management service, who started it, and that it is not the Avatar", async () => {
@@ -76,6 +84,32 @@ describe("Devices & access", () => {
     expect(screen.getByText("Use this computer if you lost access on your other devices. Your desktop App is already connected.")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Verify it's you"));
     expect(actions.verify).toHaveBeenCalled();
+  });
+
+  it("one back at the top (O60–O73): from the entry to the Host app, from any other step to recovery's entry; no footer Back, Done or Back to devices", async () => {
+    let actions = await recovery({ step: "entry" });
+    await fireEvent.press(screen.getByLabelText("Back to AlphaAvatar Host"));
+    expect(onHome).toHaveBeenCalledTimes(1);
+    for (const step of [{ step: "verified" }, { step: "canceled" }, { step: "not_verified" }, { step: "expired", operation: "b3Blbi1vcGVyYXRpb24tMQ" }, { step: "refused", code: "other_host" }] as RecoveryStep[]) {
+      actions = await recovery(step);
+      for (const label of ["Back", "Done", "Back to devices"]) expect(screen.queryByLabelText(label)).toBeNull();
+      await fireEvent.press(screen.getByLabelText("Back to recovery"));
+      expect(actions.back).toHaveBeenCalledTimes(1);
+      expect(onHome).not.toHaveBeenCalled();
+    }
+    // Something under way goes on when left: back to the Host app, not a step that waits for it.
+    await recovery({ step: "verifying" });
+    expect(screen.getByLabelText("Back to AlphaAvatar Host")).toBeTruthy();
+  });
+
+  it("in Chinese: recovery in the App's terms", async () => {
+    await render(
+      <TextProvider language="zh-Hans" system="zh-Hans">
+        <HostRecoveryScreen step={{ step: "verified" }} actions={recoveryActions()} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onDevices={jest.fn()} onClose={jest.fn()} />
+      </TextProvider>,
+    );
+    expect(screen.getByText("恢复访问权限")).toBeTruthy();
+    for (const label of ["查看设备", "浏览器访问（高级）", "邀请设备", "返回恢复", "关闭"]) expect(screen.getByLabelText(label)).toBeTruthy();
   });
 
   it("O61: the prompt can be cancelled", async () => {
@@ -133,10 +167,14 @@ describe("Devices & access", () => {
     expect(screen.getByText("Its access was removed since")).toBeTruthy();
     expect(screen.queryByText(/” has access/)).toBeNull();
     const actions = await recovery({ step: "decided", request: { ...APPROVED, state: "completed" }, window: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", access: "unchecked" });
+    expect(screen.getByText("Current access isn't confirmed")).toBeTruthy(); // O37, unreadable
     expect(screen.getByText("Not confirmed")).toBeTruthy();
     expect(screen.queryByText(/” has access/)).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Check again"));
+    expect(fill("Check current access")).toBe(colors.primary);
+    await fireEvent.press(screen.getByLabelText("Check current access"));
     expect(actions.check).toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Review devices"));
+    expect(onDevices).toHaveBeenLastCalledWith(false);
   });
 
   it("another Host's answer: not used, nothing concluded from it; its device read says nothing of this approval", async () => {
@@ -149,7 +187,7 @@ describe("Devices & access", () => {
     expect(screen.getByText("Not confirmed")).toBeTruthy();
     expect(screen.getByText(/its devices say nothing of this approval's access/)).toBeTruthy();
     for (const said of ["Its access was removed since", /” has access/]) expect(screen.queryByText(said)).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Check again"));
+    await fireEvent.press(screen.getByLabelText("Check current access"));
     expect(actions.check).toHaveBeenCalled();
   });
 
@@ -164,8 +202,9 @@ describe("Devices & access", () => {
   it("the first authorization's window: shown open with no time limit and nothing to close; a close the Host kept is said so", async () => {
     const first = { generation: "g1", opened_at: "2026-12-07T00:00:00Z", expires_at: null, reopened: false, ended: null };
     await recovery({ step: "open", window: first, waiting: null, operation: "b3Blbi1vcGVyYXRpb24tMQ", kept: true });
-    expect(screen.getByText("The first-device window is open")).toBeTruthy();
-    expect(screen.getByText("Open until a device is allowed to pair")).toBeTruthy();
+    expect(screen.getByText("Initial access is open")).toBeTruthy(); // O64, initial
+    expect(screen.getByText("Initial authorization")).toBeTruthy();
+    expect(screen.getByText("This initial window can't be closed here. Leaving this page keeps it open.")).toBeTruthy();
     expect(screen.getByText(/kept this window open: its first authorization is still open/)).toBeTruthy();
     expect(screen.queryByLabelText("Close request window")).toBeNull();
     for (const closed of ["Browser request window closed", "No new request can enter this window"]) expect(screen.queryByText(closed)).toBeNull();
@@ -173,7 +212,10 @@ describe("Devices & access", () => {
 
   it("an operation the Host keeps no record of: neither closed nor expired is said, nor that nobody was approved", async () => {
     await recovery({ step: "untold", doing: "open" });
-    expect(screen.getByText("Earlier result unavailable")).toBeTruthy();
+    expect(screen.getByText("Earlier result can't be recovered")).toBeTruthy(); // O73: Review devices only
+    expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).not.toContain("Verify again");
+    await fireEvent.press(screen.getByLabelText("Review devices"));
+    expect(onDevices).toHaveBeenLastCalledWith(false);
     expect(screen.queryByText(/No client was authorized/)).toBeNull();
     expect(screen.queryByText("Browser request window closed")).toBeNull();
   });

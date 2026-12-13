@@ -17,7 +17,7 @@
  * here (a link, the first page) has no entry: closing it goes to where it belongs.
  */
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 export const paths = {
   /** Where the App opens: it decides (getting started while no Host is saved, else Interaction). */
@@ -133,12 +133,7 @@ export class OpenFlows {
     ];
   }
 
-  /**
-   * A page of `flow` (null: a primary section) shown at place `at` in the history, whose entries
-   * have `keys`, however it was reached: flows whose pages are later in the history were left
-   * (going back past them).
-   */
-  shown(flow: Flow | null, at: number, keys: readonly string[]): void {
+  #shown(flow: Flow | null, at: number, keys: readonly string[]): void {
     const left = this.#open.findIndex((open) => open.at !== null && open.at > at);
     if (left >= 0) {
       this.#ahead = [...this.#open.slice(left), ...this.#ahead];
@@ -182,6 +177,35 @@ export class OpenFlows {
     }
   }
 
+  /**
+   * A page of `flow` (null: a primary section) shown at place `at` in the history, whose entries
+   * have `keys`, however it was reached: flows whose pages are later in the history were left
+   * (going back past them).
+   */
+  shown(flow: Flow | null, at: number, keys: readonly string[]): void {
+    this.#shown(flow, at, keys);
+    this.#listeners.forEach((listener) => listener());
+  }
+
+  #listeners = new Set<() => void>();
+
+  /** The flows open, outermost first: what a page's frame may depend on (`below`). */
+  get open(): string {
+    return this.#open.map((open) => open.flow).join(" ");
+  }
+
+  /** Told after a page is shown (the flows open may have changed). */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** The flow the innermost `flow` was opened over (getting started over Settings), or null. */
+  below(flow: Flow): Flow | null {
+    const index = this.#innermost(flow);
+    return index > 0 ? this.#open[index - 1]!.flow : null;
+  }
+
   /** Close the innermost `flow`, and any opened over it: the page it was opened from, if any, and
    * whether that page is the history's previous entry (it was opened from it here). */
   close(flow: Flow, at: number): { readonly entry: string | null; readonly previous: boolean } {
@@ -213,6 +237,8 @@ function placeOf(state: unknown): { readonly at: number; readonly key: string | 
 interface Navigation {
   readonly flows: OpenFlows;
   readonly notes: Map<string, string>;
+  /** The flows open as last shown (its change shows the pages again); none for a page alone. */
+  readonly open?: string;
 }
 
 const NavigationContext = createContext<Navigation | null>(null);
@@ -223,11 +249,18 @@ const NavigationContext = createContext<Navigation | null>(null);
  * as it leaves) never reports a flow it no longer shows.
  */
 export function NavigationFlows({ children }: { readonly children: ReactNode }) {
-  const [navigation] = useState<Navigation>(() => ({ flows: new OpenFlows(), notes: new Map() }));
+  const [{ flows, notes }] = useState<Navigation>(() => ({ flows: new OpenFlows(), notes: new Map() }));
+  // The flows open, as last shown: a page's frame depends on them (adding a Host over Settings is
+  // a page of Settings), so the history leaving or returning to a flow shows its pages again.
+  const open = useSyncExternalStore(
+    (listener) => flows.subscribe(listener),
+    () => flows.open,
+  );
   const pathname = usePathname();
   const { at, keys } = placeOf(useRootNavigationState());
   const entries = keys.join("\n");
-  useEffect(() => navigation.flows.shown(flowOf(pathname), at, entries === "" ? [] : entries.split("\n")), [navigation, pathname, at, entries]);
+  useEffect(() => flows.shown(flowOf(pathname), at, entries === "" ? [] : entries.split("\n")), [flows, pathname, at, entries]);
+  const navigation = useMemo<Navigation>(() => ({ flows, notes, open }), [flows, notes, open]);
   return <NavigationContext.Provider value={navigation}>{children}</NavigationContext.Provider>;
 }
 
@@ -286,6 +319,13 @@ export interface Navigate {
   readonly close: (flow: Flow, fallback: string) => void;
   /** `flow` finished: go on to `path`, which returns where `flow` would have. */
   readonly finish: (flow: Flow, path: string) => void;
+  /** Close `flow` to a page of the flow under it (`path`): back to it when it is the page `flow`
+   * was opened from, else in this one's place (getting started over Settings, up to Hosts). */
+  readonly up: (flow: Flow, path: string) => void;
+  /** The flow `flow` was opened over, or null (opened from a primary section, or from nowhere). */
+  readonly below: (flow: Flow) => Flow | null;
+  /** The flow of the page shown (null: a primary section). */
+  readonly flow: Flow | null;
 }
 
 export function useNavigate(): Navigate {
@@ -316,6 +356,16 @@ export function useNavigate(): Navigate {
         flows.finished(flow, path);
         router.replace(path);
       },
+      up: (flow: Flow, path: string) => {
+        const { entry, previous } = flows.close(flow, at);
+        if (previous && entry === path && router.canGoBack()) router.back();
+        else {
+          flows.moved(from, path);
+          router.replace(path);
+        }
+      },
+      below: (flow: Flow) => flows.below(flow),
+      flow: flowOf(from),
     }),
     [at, flows, from, router],
   );

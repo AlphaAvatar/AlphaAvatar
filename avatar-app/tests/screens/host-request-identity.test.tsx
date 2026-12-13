@@ -144,7 +144,7 @@ describe("Try again on a request whose Host is not confirmed (review of df350c15
     expect(screen.getByText("Check this Host before deciding")).toBeTruthy();
     given.held.mockResolvedValue({ decision: "approve", phase: "unknown", hostId: A, request: REQUEST });
     await tryAgain();
-    expect(screen.getByText("Checking authorization result")).toBeTruthy();
+    expect(screen.getByText("Result not available yet")).toBeTruthy();
     expect(given.approve).not.toHaveBeenCalled();
     expect(given.settled).not.toHaveBeenCalled();
   });

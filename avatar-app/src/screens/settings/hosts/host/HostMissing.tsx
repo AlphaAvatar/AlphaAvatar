@@ -3,27 +3,23 @@ import { useText } from "../../../../i18n";
 import type { RegistrySnapshot } from "../../../../services/hosts/host-registry";
 import { AppSettingsShell } from "../../shells";
 
-const STORAGE = {
-  unavailable: "This browser or device cannot keep saved Hosts safely here.",
-  read_failed: "Secure storage could not be read.",
-  write_failed: "Secure storage could not be written.",
-  corrupt: "What is stored cannot be read.",
-} as const;
-
 /**
  * A Host page without its Host: the saved Hosts not read yet; not readable (then whether this Host
  * is saved here is unknown, never "not saved"); or read, and it is not among them (forgotten, or a
- * link from another device).
+ * link from another device). The saved Hosts' storage is said in the Hosts' own words.
  */
 export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
+  const t = useText();
+  const h = t.hosts;
   // A page of the Hosts: the path goes up to them.
-  const inner = useText().settings.host.caption;
+  const inner = t.host.caption;
+  const eyebrow = t.settings.pages.hosts;
   if (list.state === "idle" || list.state === "loading") {
     return (
       <AppSettingsShell page="hosts" inner={inner}>
-        <PageHeading eyebrow="Hosts" title="Loading saved Hosts" />
+        <PageHeading eyebrow={eyebrow} title={h.loadingTitle} />
         <Panel>
-          <FactCard fact={{ caption: "Saved Hosts", title: "Loading", tone: "waiting" }} />
+          <FactCard fact={{ caption: h.saved, title: h.loading, tone: "waiting" }} />
         </Panel>
       </AppSettingsShell>
     );
@@ -31,24 +27,18 @@ export function HostMissing({ list }: { readonly list: RegistrySnapshot }) {
   if (list.state === "failed") {
     return (
       <AppSettingsShell page="hosts" inner={inner}>
-        <PageHeading eyebrow="Hosts" title="Couldn't read the saved Hosts" />
+        <PageHeading eyebrow={eyebrow} title={h.unreadable} />
         <Panel>
-          <FactCard
-            fact={{
-              caption: "This Host",
-              title: "Unknown",
-              lines: [STORAGE[list.failure ?? "read_failed"], "Whether this Host is saved here is unknown: nothing was removed, here or on the Host."],
-            }}
-          />
+          <FactCard fact={{ caption: inner, title: h.unknown, lines: [h.storage[list.failure ?? "read_failed"], h.unknownLine] }} />
         </Panel>
       </AppSettingsShell>
     );
   }
   return (
     <AppSettingsShell page="hosts" inner={inner}>
-      <PageHeading eyebrow="Hosts" title="This Host is not saved here" />
+      <PageHeading eyebrow={eyebrow} title={h.missing} />
       <Panel>
-        <FactCard fact={{ caption: "Saved Hosts", title: "Not found", lines: ["It was forgotten on this device, or it was never saved here."] }} />
+        <FactCard fact={{ caption: h.saved, title: h.notFound, lines: [h.notFoundLine] }} />
       </Panel>
     </AppSettingsShell>
   );

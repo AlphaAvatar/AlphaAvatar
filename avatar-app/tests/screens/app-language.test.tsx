@@ -91,7 +91,7 @@ const invitation = () =>
   `alphaavatar://pair?v=2&ik=${host.identity.identityKey}&code=${CODE}&g=${host.generation}` +
   `&expires=${encodeURIComponent("2026-12-01T00:10:00Z")}&r=${encodeURIComponent(HTTPS)}&spki=${OWN_KEY}`;
 
-const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText(label)));
+const press = (label: string | RegExp) => act(() => fireEvent.press(screen.getByLabelText(label)));
 const settled = () => act(() => settle());
 const changes = () => network.received.filter((request) => request.method !== "GET" && request.path !== "/api/host/challenge").length;
 /** The system's languages changed while the App was away; it becomes active again. */
@@ -171,9 +171,9 @@ describe("choosing the language", () => {
     await earlier.close();
 
     await app("/settings");
-    expect(screen.getByText("管理此 App 和它连接的主机。")).toBeTruthy();
+    expect(screen.getByText("此设备上的偏好，以及你可以访问的 Host。")).toBeTruthy();
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
-    expect(screen.getByLabelText("打开 App 偏好")).toBeTruthy();
+    expect(screen.getByLabelText("App 偏好, 外观和语言。")).toBeTruthy();
   });
 
   it("back to System: the system's language again, saved as System", async () => {
@@ -195,7 +195,7 @@ describe("choosing the language", () => {
     await press("简体中文");
     await settled();
     expect(screen.getByText("语言偏好未保存")).toBeTruthy();
-    expect(screen.getByText("界面仍使用简体中文。已确认保存的偏好仍为跟随系统。你可以重试保存。连接和正在进行的操作不会受影响。")).toBeTruthy();
+    expect(screen.getByText("界面仍使用简体中文。已确认保存的偏好仍为跟随系统。你可以重试保存，连接和正在进行的操作不会受影响。")).toBeTruthy();
     await press("重试保存");
     await settled();
     expect(screen.getByText("已保存到此设备")).toBeTruthy();
@@ -244,24 +244,31 @@ describe("a language change elsewhere in the App", () => {
     await app("/workbench");
     const services = runtime.services;
     await press("Settings");
-    await press("Open Hosts");
-    await press("Add Host");
+    await press(/^Hosts, /);
+    await press("Add Host"); // No Host saved yet: Add a Host (D00), then its invitation
+    expect(screen).toHavePathname("/welcome");
+    await press(/^Open invitation, /);
+    expect(screen).toHavePathname("/pair");
     await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
 
+    // Opened over Settings, pairing is in Settings' frame: its Back to app, in the language shown,
+    // and the invitation entered is kept.
     await systemBecomes(["zh-CN"]);
-    expect(screen.getByLabelText("设置")).toBeTruthy();
+    expect(screen.getByLabelText("返回 App")).toBeTruthy();
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByLabelText("Invitation").props.value).toBe(invitation());
+    expect(screen.getByLabelText("邀请").props.value).toBe(invitation());
 
-    await press("Check invitation");
+    await press("继续检查");
     await settled();
-    await press("Request access");
+    await press("继续"); // This browser's save choice (C21B): this tab, as it was
+    await settled();
+    await press("请求访问");
     await settled();
     expect(runtime.services.pairing.snapshot().step).toBe("waiting");
     const asked = changes();
 
     await systemBecomes(["en-US"]);
-    expect(screen.getByLabelText("Settings")).toBeTruthy();
+    expect(screen.getByLabelText("Back to app")).toBeTruthy();
     expect(screen).toHavePathname("/pair");
     expect(runtime.services.pairing.snapshot().step).toBe("waiting");
     expect(changes()).toBe(asked);

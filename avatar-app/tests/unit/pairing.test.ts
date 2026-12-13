@@ -337,14 +337,33 @@ describe("requesting", () => {
     expect(secrets.values.size).toBe(0);
   });
 
-  it("sends nothing when the credential cannot be kept", async () => {
+  it("sends nothing when the credential cannot be kept: what storage said, what it left and the save mode asked for come with it", async () => {
     const service = pairing();
-    await service.begin(invited());
+    await service.begin(invited(HTTPS, { persistence: "session" }));
     secrets.faults.fail("set");
     await service.request();
 
-    expect(step(service)).toMatchObject({ step: "not_requested", reason: "storage" });
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "storage", entryId: null, storage: "write_failed", outcome: "unchanged", persistence: "session" });
     expect(network.received.map((request) => request.path)).toEqual(["/hello", "/api/host/identity"]);
+  });
+
+  it("says it saves the request here until it is kept, and only then that it sends it (two real steps, not a timer)", async () => {
+    const service = pairing();
+    await service.begin(invited());
+    const kept = secrets.faults.hold("set"); // The credential's write, under way
+    const requesting = service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "requesting", phase: "saving" });
+    expect(puts()).toEqual([]);
+
+    const sent = network.hold(REQUESTS);
+    kept();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "requesting", phase: "sending" });
+    sent();
+    await requesting;
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting" });
   });
 
   it("an answer that never came: kept, sent again as it was, the Host finding the same request", async () => {

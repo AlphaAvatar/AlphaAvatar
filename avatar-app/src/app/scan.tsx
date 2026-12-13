@@ -65,6 +65,7 @@ export default function Scan() {
         if (scanner !== null) void scanner.ask().then(setAccess);
       }}
       onSettings={settings === null ? null : () => void settings.open()}
+      onCheck={scanner === null ? null : read}
       onInvitation={(text) => {
         if (!now.current.shown || !now.current.inUse) return false;
         navigate.replace(`/pair?${text.slice(text.indexOf("?") + 1)}`);
@@ -72,6 +73,7 @@ export default function Scan() {
       }}
       onOpenInvitation={() => navigate.replace(paths.pair())}
       onManual={() => navigate.replace(paths.pair({}))}
+      onCancel={() => navigate.replace(paths.welcome)}
       onClose={() => navigate.close("onboarding", paths.interaction)}
     />
   );

@@ -18,15 +18,16 @@ export function PreferencesScreen({ preferences, onLanguage }: { readonly prefer
   const t = useText();
   const p = t.preferences;
   const shown = LANGUAGE_NAMES[useLanguage().language];
+  const system = preferences.language === "system";
   return (
     <AppSettingsShell page="preferences">
       <PageHeading title={p.title} lead={p.lead} />
       <SettingsGroup title={p.group}>
         <SettingRow label={p.appearance} value={p.dark} />
-        <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
+        <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown, system)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
       </SettingsGroup>
       <Text style={styles.note} accessibilityLiveRegion="polite">
-        {p.note[preferences.save](shown)}
+        {p.note[preferences.save](shown, system)}
       </Text>
     </AppSettingsShell>
   );

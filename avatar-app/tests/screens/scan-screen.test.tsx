@@ -1,9 +1,11 @@
-/** Scanning the computer's code (Figma Add Host C16, C17, O20): each state of the camera's access,
+/** Scanning the computer's code (Figma Add Host C16, C16a–c, C17, O20): each state of the camera's access,
  * and what a code read is, with a stand-in camera view that the test reads codes through. */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { ScanScreen, type ScanAccess, type ScanPreviewProps } from "../../src/screens/settings/hosts/add/pairing/scan/ScanScreen";
+import { colors } from "../../src/theme";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/scan", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
@@ -29,7 +31,7 @@ function camera() {
 }
 
 function handlers() {
-  return { onAsk: jest.fn(), onSettings: jest.fn(), onInvitation: jest.fn((_text: string) => true), onOpenInvitation: jest.fn(), onManual: jest.fn(), onClose: jest.fn() };
+  return { onAsk: jest.fn(), onSettings: jest.fn(), onInvitation: jest.fn((_text: string) => true), onOpenInvitation: jest.fn(), onManual: jest.fn(), onCancel: jest.fn(), onClose: jest.fn() };
 }
 
 async function show(access: ScanAccess, given = handlers(), view = camera(), active = true) {
@@ -113,7 +115,7 @@ describe("scanning the computer's code", () => {
     expect(given.onInvitation).not.toHaveBeenCalled();
   });
 
-  it.each(["Cancel scan", "Enter address & code"])("left (%s): a code the camera reads late is never handed on", async (label) => {
+  it.each(["Cancel scan", "Enter address & code, Use connection details from the Host owner", "Open invitation, Paste an invitation shared by the Host owner"])("left (%s): a code the camera reads late is never handed on", async (label) => {
     const { given, view } = await show("granted");
     const late = view.seen.onCode!;
     await press(label);
@@ -121,13 +123,23 @@ describe("scanning the computer's code", () => {
     expect(given.onInvitation).not.toHaveBeenCalled();
   });
 
-  it("not asked yet: what it is for, then the system's prompt when asked; the other ways in stay", async () => {
+  it("C16: Cancel scan is the neutral way back to Add a Host; the other ways in are rows", async () => {
+    const { given } = await show("granted");
+    expect(screen.getByText("Other connection methods")).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByLabelText("Cancel scan").props.style).backgroundColor).not.toBe(colors.primary); // Neutral
+    await press("Cancel scan");
+    expect(given.onCancel).toHaveBeenCalledTimes(1);
+    expect(given.onOpenInvitation).not.toHaveBeenCalled();
+  });
+
+  it("not asked yet (O20): Scan an invitation, Enable camera asks the system; the invitation opened or pasted instead", async () => {
     const { given } = await show("undetermined");
-    expect(screen.getByText(/Used only to scan this code/)).toBeTruthy();
-    await press("Allow camera");
+    expect(screen.getByText("Scan an invitation")).toBeTruthy();
+    expect(screen.getByText("Camera access required")).toBeTruthy();
+    await press("Enable camera");
     expect(given.onAsk).toHaveBeenCalledTimes(1);
-    await press("Enter address & code");
-    expect(given.onManual).toHaveBeenCalledTimes(1);
+    await press("Open or paste invitation");
+    expect(given.onOpenInvitation).toHaveBeenCalledTimes(1);
   });
 
   it("C17: refused: Settings, the invitation opened instead, or the address and code; no camera shown", async () => {
@@ -135,18 +147,28 @@ describe("scanning the computer's code", () => {
     expect(screen.getByText("Allow camera access to scan")).toBeTruthy();
     expect(screen.getByText("Not allowed")).toBeTruthy();
     expect(view.seen.shown).toBe(0);
+    expect(screen.getByText(/scanning goes on by itself/)).toBeTruthy();
     await press("Open Settings");
     expect(given.onSettings).toHaveBeenCalledTimes(1);
     await press("Open invitation");
     expect(given.onOpenInvitation).toHaveBeenCalledTimes(1);
+    await press("Enter address & code, Use another connection method");
+    expect(given.onManual).toHaveBeenCalledTimes(1);
   });
 
-  it("no camera here (a simulator): the other ways in", async () => {
+  it("no camera here (a simulator, C16b): the other ways in; Check again only where there is a camera to look for", async () => {
     const { given, view } = await show("unavailable");
-    expect(screen.getByText("No camera to scan with")).toBeTruthy();
+    expect(screen.getByText("No camera available")).toBeTruthy();
+    expect(screen.getByText(/No pairing request has been created/)).toBeTruthy();
     expect(view.seen.shown).toBe(0);
     await press("Open invitation");
     expect(given.onOpenInvitation).toHaveBeenCalledTimes(1);
     expect(screen.queryByLabelText("Open Settings")).toBeNull();
+    expect(screen.queryByLabelText("Check again")).toBeNull();
+
+    const check = jest.fn();
+    await render(<ScanScreen access="unavailable" Preview={null} active onCheck={check} {...handlers()} />);
+    await press("Check again");
+    expect(check).toHaveBeenCalledTimes(1);
   });
 });

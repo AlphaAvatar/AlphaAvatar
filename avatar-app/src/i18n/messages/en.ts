@@ -1,5 +1,17 @@
-/** The App's interface text in English, by where it is shown. The shape every language gives. */
+import { access } from "./access/en";
+import { add } from "./add/en";
+import { connection, host, saveMode } from "./host/en";
+import { hostWindow } from "./window/en";
+
+/** The App's interface text in English, by where it is shown. The shape every language gives.
+ * A function's own text (a Host's pages, Access, adding a Host, the Host window) is in its folder. */
 export const en = {
+  access,
+  add,
+  host,
+  connection,
+  saveMode,
+  hostWindow,
   shell: {
     settings: "Settings",
     interaction: "Interaction",
@@ -13,6 +25,8 @@ export const en = {
     sectionMenu: (scope: string) => `Shows the pages of ${scope}`,
     current: "Current",
     closeMenu: "Close the menu",
+    /** The section menu's name when no page listed is the one shown. */
+    pages: "Pages",
   },
   settings: {
     /** Settings itself: its overview's title, the first crumb of every path. */
@@ -21,140 +35,53 @@ export const en = {
     backToApp: "Back to app",
     thisApp: "This App",
     thisDevice: "This App · This device",
-    savedConnections: "Saved connections",
-    navNote: "App settings apply to this device.",
+    savedConnections: "Saved on this device",
     pages: { overview: "Overview", preferences: "App preferences", hosts: "Hosts" },
-    host: {
-      caption: "This Host",
-      /** Its functions (Overview, Access, Setup), and Connection, a page of Overview's. */
-      pages: { overview: "Overview", access: "Access", setup: "Setup", connection: "Connection" },
-      note: "These pages manage this Host only.",
-      subtitle: "Host management",
-      problemCaption: "Management target",
-      problemTitle: (name: string) => `Couldn't manage ${name} from Settings`,
-      problemNothing: "Nothing below is read from it until it is chosen.",
-      tryAgain: "Try again",
-    },
+    /** Settings itself (Figma S00): its pages, and adding a Host. Updates come with their page. */
     overview: {
-      lead: "Manage this App and the Hosts it connects to.",
-      thisApp: "This App",
-      openPreferences: "Open App preferences",
-      preferencesTitle: "App preferences",
-      preferencesDetail: "Appearance and language on this device.",
-      openHosts: "Open Hosts",
-      hosts: "Hosts",
-      hostsSaved: (count: number) => `Hosts · ${count} saved`,
-      hostsDetail: "Connect, pair and manage a specific Host.",
-      version: (version: string | null) => `Version ${version ?? "unknown"}`,
-      versionDetail: "Updates come from where the App was installed.",
-      firstUse: "First use & connection",
-      getStarted: "Get started",
-      setUp: "Set up a device",
-      setUpDetail: "Install guidance, connect or pair again. Saved Hosts stay saved.",
+      lead: "Preferences for this device, and access to your Hosts.",
+      preferencesDetail: "Appearance and language.",
+      hostsDetail: "Choose a Host to manage. This does not switch execution for the App.",
+      connect: "Connect another device",
+      setUp: "Set up a Host",
     },
   },
-  /** A Host's connection on this device: disconnecting it, and where its credential is kept. */
-  connection: {
-    disconnect: "Disconnect",
-    connect: "Connect",
-    disconnected: "Disconnected on this device",
-    disconnectedLines: [
-      "Nothing connects to it, on its own or otherwise, until you connect it again.",
-      "Its saved connection, this device's credential and the Host's grant are kept.",
-    ],
-    dialog: {
-      title: (name: string) => `Disconnect from ${name}?`,
-      lead: "This closes this device's connection. It does not stop Avatar or revoke the saved device.",
-      avatar: (name: string) => `Avatar on ${name}`,
-      avatarTitle: "Keeps its current state",
-      avatarLine: "Closing the page, exiting the App, disconnecting and stopping Avatar are different actions.",
-      saved: "Saved connection",
-      savedTitle: "Retained",
-      savedLine: "Connect again later: the Host's identity and this device's access are checked again first.",
-      keep: "Stay connected",
-      confirm: "Disconnect",
+  /** The Hosts saved on this device (Figma C04, H00), and a Host page without its Host. */
+  hosts: {
+    title: "Your Hosts",
+    lead: "Local and remote Hosts can stay connected together. Open a Host to manage it.",
+    thisComputer: "This computer",
+    remote: "Remote",
+    footnote: "Each Host has its own connection and access. Managing one does not change other connections or your conversation’s execution source.",
+    add: "Add Host",
+    empty: {
+      title: "Add your first Host",
+      lead: "Connect this App to a Host to manage it here.",
+      caption: "Your Hosts",
+      none: "No saved Hosts",
+      source: "This App",
+      ways: "Scan an invitation, open a link or add a Host address. On a supported desktop, AlphaAvatar also finds this computer’s Host automatically.",
+      details: "Connection details",
+      install: "Installation help",
     },
-    saveMode: "Save mode",
-    saveModeLine: "Where this browser keeps this device's credential for this Host.",
-    changeSaveMode: "Change save mode",
-    /** A pairing whose Host was disconnected here while it waited. */
-    pairingPaused: "Disconnected on this device: waiting is paused and nothing is sent. The request stays on the Host as it is; connect the Host to go on with it.",
-  },
-  /** A Host's Access (the rest of its page moves to i18n later). */
-  access: {
-    inviteDevice: "Invite a device",
-    accessIfApproved: "Access if approved",
-    pairExcluded: "Managing other devices is excluded.",
-    pairIncluded: "Includes managing other devices.",
-    details: "Request details",
-    detailsLine: "View the request ID and device information",
-    shareNear: "Share or copy it",
-  },
-  /** Moving a Host's credential to another save mode in this browser (Figma O42–O47). */
-  saveMode: {
-    title: "Save mode",
-    modes: { session: "This tab", remembered: "Remember · This website" },
-    effects: "Disconnect keeps saved data. Forget removes this device's saved connection and credential. Revoking on the Host removes the device's authorization.",
-    none: "No credential of this Host is kept on this device: there is nothing to move.",
-    oneWay: "This platform keeps credentials one way only: there is no save mode to change.",
-    ask: {
-      title: "Move saved access?",
-      lead: "Change the save mode for this website only. Your existing access and request stay together.",
-      from: "From",
-      fromLine: "The current copy stays in use until the move is verified.",
-      to: "To",
-      toLine: "Same website · The same device and request",
-      note: "The new copy is written and read back before it is used. If that fails, the original is kept. This works only at the same website address; other tabs may keep copies of their own.",
-      keep: "Keep current mode",
-      move: "Move saved access",
+    /** The saved Hosts not read yet, or not readable (the same words wherever it is said). */
+    saved: "Saved Hosts",
+    loading: "Loading",
+    loadingTitle: "Loading saved Hosts",
+    unreadable: "Couldn't read the saved Hosts",
+    storage: {
+      unavailable: "This browser or device cannot keep saved Hosts safely here.",
+      read_failed: "Storage on this device could not be read.",
+      write_failed: "Storage on this device could not be written.",
+      corrupt: "What is stored cannot be read.",
     },
-    moving: {
-      title: "Verifying the new saved copy",
-      lead: "The current save mode is kept while the new copy is written and read back.",
-      kept: "Current copy retained",
-      keptLine: "The move sends no new pairing request and changes nothing on the Host.",
-      move: (id: string, from: string, to: string) => `Move ${id} · ${from} → ${to}`,
-      status: "Checking the local save…",
-    },
-    failed: {
-      title: "Could not move saved access",
-      lead: "The new copy was not saved. Your original credential and request are still kept.",
-      kept: "Current save mode kept",
-      keptLine: "No new request was sent. A copy that was not verified never replaces the one in use.",
-      keep: "Keep current mode",
-      retry: "Retry local move",
-    },
-    unknown: {
-      title: "Save-mode result unknown",
-      lead: (id: string) => `The browser could not confirm whether move ${id} finished.`,
-      both: "Which copy is in use: not known yet",
-      bothLine: "No copy is removed until the saved record says which one is in use. Checking reads it, keeps that copy and removes any other. It starts no other move or pairing request.",
-      check: "Check local save",
-      checking: "Checking…",
-    },
-    moved: {
-      title: (mode: string) => `Saved in ${mode}`,
-      lead: "The existing credential and request were read back.",
-      active: "Active save mode",
-      previous: "Previous local copy",
-      removed: "Removed from this tab",
-      removedLine: "Copies in other tabs are outside this cleanup.",
-      done: "Continue",
-    },
-    missing: {
-      title: "No saved access on this device",
-      lead: "No copy of this device's credential for this Host is on this device now, so there was nothing to move. The Host may have refused it.",
-      line: "Pair this Host again to connect it. Nothing was sent to the Host by this check.",
-      done: "Close",
-    },
-    incomplete: {
-      title: "Saved; local cleanup incomplete",
-      lead: (mode: string) => `${mode} is verified, but the earlier copy in this tab could not be removed.`,
-      kept: "Access is saved",
-      keptLine: "Cleanup does not revoke the device and creates no other request. To remove its authorization, revoke it on the Host.",
-      retry: "Retry local cleanup",
-      done: "Finish",
-    },
+    nothingChanged: "Nothing was changed on any Host.",
+    /** A Host page whose Host is not among them, or whose saved Hosts are unreadable. */
+    unknown: "Unknown",
+    unknownLine: "Whether this Host is saved here is unknown: nothing was removed, here or on the Host.",
+    missing: "This Host is not saved here",
+    notFound: "Not found",
+    notFoundLine: "It was forgotten on this device, or it was never saved here.",
   },
   preferences: {
     title: "App preferences",
@@ -163,20 +90,20 @@ export const en = {
     appearance: "Appearance",
     dark: "Dark",
     language: "Language",
-    /** What the row says of the language shown, and of saving it. */
+    /** What the row says of the language shown, and of saving it (`system`: System is chosen). */
     languageDetail: {
-      saved: (language: string) => `Currently using ${language}`,
+      saved: (language: string, system: boolean) => (system ? `Currently using ${language}` : `Currently using ${language} · Saved`),
       saving: (language: string) => `Currently using ${language} · Saving`,
       checking: (language: string) => `Currently using ${language} · Checking it was saved`,
       failed: () => "Display changed · Not saved",
       unknown: (language: string) => `Currently using ${language} · Not confirmed saved`,
     },
     note: {
-      saved: () => "Changes apply on this device. The language preference is saved.",
-      saving: () => "Changes apply on this device. Saving the language preference.",
+      saved: (_language: string, system: boolean): string => (system ? "Changes apply on this device. Save status is shown with each change." : "Language preference saved on this device."),
+      saving: (_language: string) => "The display language has changed. Saving this choice is not yet confirmed.",
       checking: () => "Changes apply on this device. Checking the language preference was saved.",
       failed: (language: string) => `The language preference wasn't saved. The App still shows ${language}; open Language to save it again.`,
-      unknown: () => "The language preference isn't confirmed saved yet; open Language to keep checking.",
+      unknown: (_language: string) => "The language preference isn't confirmed saved yet; open Language to keep checking.",
     },
   },
   language: {
@@ -186,8 +113,13 @@ export const en = {
     /** The System choice's resolved language: chosen, as shown now; otherwise, as it would be. */
     systemChosen: (language: string) => `Currently using ${language}`,
     systemOther: (language: string) => `System language: ${language}`,
+    /** Saving's state: the language shown, the one last saved, whether System is being saved. */
     saved: { title: "Saved on this device", lines: (display: string, saved: string) => [`Display: ${display}`, `Saved preference: ${saved}`] },
-    saving: { title: "Saving language preference", lines: (display: string, saved: string) => [`Display: ${display}`, `Previous saved choice: ${saved}. Saving is not yet confirmed.`] },
+    saving: {
+      title: "Saving language preference",
+      lines: (display: string, saved: string, system: boolean) =>
+        system ? [`Display: ${display}, following this device.`, "The new choice has not been confirmed saved."] : [`Display: ${display}`, `Previous saved choice: ${saved}. Saving is not yet confirmed.`],
+    },
     checking: { title: "Checking the preference was saved", lines: (display: string, saved: string) => [`Display: ${display}`, `Last confirmed saved: ${saved}.`] },
     failed: {
       title: "Language preference not saved",
