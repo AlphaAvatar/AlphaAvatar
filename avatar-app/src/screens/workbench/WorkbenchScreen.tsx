@@ -4,13 +4,15 @@
  */
 import { FactCard, PageHeading, Panel } from "../../components/content/blocks";
 import { Shell } from "../../components/shell/shell";
+import { useText } from "../../i18n";
 
 export function WorkbenchScreen() {
+  const t = useText().workbench;
   return (
-    <Shell section="workbench" location={{ title: "Workbench", subtitle: "This device" }}>
-      <PageHeading title="Workbench" lead="Tasks and their runs will be followed here." />
+    <Shell section="workbench" location={{ title: t.title, subtitle: t.subtitle }}>
+      <PageHeading title={t.title} lead={t.lead} />
       <Panel>
-        <FactCard fact={{ caption: "Tasks", title: "Not available in this App yet", lines: ["This App does not read tasks or runs, so none are shown."] }} />
+        <FactCard fact={{ caption: t.tasks, title: t.notYet, lines: [t.noTasks] }} />
       </Panel>
     </Shell>
   );

@@ -19,10 +19,16 @@ import type { DeviceView, PairingRequest } from "../../../../../../protocol";
 import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/access/host-access";
 
 /** Handing an invitation's link on, each way only where the platform can (from the route). */
+/** Handing the invitation on: copying may still fail where offered, and a share sheet dismissed
+ * by the person is not a failure. */
 export interface TextOut {
-  readonly copy: ((text: string) => Promise<boolean>) | null;
-  readonly share: ((text: string, title: string) => Promise<boolean>) | null;
+  readonly copy: ((text: string) => Promise<"copied" | "failed">) | null;
+  readonly share: ((text: string, title: string) => Promise<"shared" | "dismissed" | "failed">) | null;
 }
+
+/** What handing the invitation on last did: copied, or copying or sharing failed (then the link
+ * is shown whole, to select and copy by hand). */
+type Handed = "copied" | "copy_failed" | "share_failed" | null;
 
 /** What the page puts in its frame: `inner`, the title of a view of its own (a request, a device,
  * the invitation), and `up`, back from it to the list (Settings' path, the window's back). */
@@ -188,7 +194,7 @@ function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
 
 /** The invitation page for `step`; `again`: its way on while others are held beside it (none:
  * a new one, through the form). */
-function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] | null, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, openForm: (form: Form) => void): Shown {
+function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] | null, out: TextOut, handed: Handed, setHanded: (handed: Handed) => void, openForm: (form: Form) => void): Shown {
   const { a, host, now, access } = c;
   const i = a.invite;
   const check: ButtonProps = { label: a.continueChecking, onPress: () => void access.checkInvite(), primary: true };
@@ -270,13 +276,15 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       // handed on no other way.
       const s = a.shared;
       const hand: ButtonProps[] = [
-        ...(out.copy === null ? [] : [{ label: s.copy, onPress: () => void out.copy!(step.link).then(setCopied), primary: true }]),
-        ...(out.share === null ? [] : [{ label: s.share, onPress: () => void out.share!(step.link, s.shareTitle(host)) }]),
+        ...(out.copy === null ? [] : [{ label: s.copy, onPress: () => void out.copy!(step.link).then((done) => setHanded(done === "copied" ? "copied" : "copy_failed")), primary: true }]),
+        // A sheet dismissed says nothing; one that failed says so, the link shown to copy by hand.
+        ...(out.share === null ? [] : [{ label: s.share, onPress: () => void out.share!(step.link, s.shareTitle(host)).then((done) => done === "failed" && setHanded("share_failed")) }]),
       ];
+      const failed = handed === "copy_failed" || handed === "share_failed";
       return {
-        title: copied ? s.copiedTitle : s.title,
+        title: handed === "copied" ? s.copiedTitle : s.title,
         lead: s.lead,
-        notice: copied ? s.copied : undefined,
+        notice: handed === "copied" ? s.copied : handed === "copy_failed" ? s.copyFailed : handed === "share_failed" ? s.shareFailed : undefined,
         top: (
           <>
             <QrCode text={step.link} size={240} label={s.qr(host)} />
@@ -291,7 +299,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
         ),
         facts: [
           { caption: s.manual, title: `${step.issued.code} · ${a.expiresIn(left(step.issued.expires_at, now))}`, tone: "running", lines: [s.manualLine] },
-          ...(hand.length === 0 ? [{ caption: s.link, title: s.linkTitle, code: step.link }] : []),
+          ...(hand.length === 0 || failed ? [{ caption: s.link, title: s.linkTitle, code: step.link }] : []),
         ],
         body: (
           <ButtonRow>
@@ -306,15 +314,15 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
 
 /** The invitation view. `beside`: invitations held apart from the one shown, results not settled:
  * offered to be checked; no other is made meanwhile unless asked for and confirmed. */
-function invitePage(c: Ctx, form: Form | null, out: TextOut, copied: boolean, setCopied: (copied: boolean) => void, openForm: (form: Form) => void, create: () => void): Shown {
+function invitePage(c: Ctx, form: Form | null, out: TextOut, handed: Handed, setHanded: (handed: Handed) => void, openForm: (form: Form) => void, create: () => void): Shown {
   const step = c.state.invite;
   const beside = c.state.heldInvites;
   if (form !== null) return formPage(c, form === "another", create);
   if (step.step === "none" && beside === 0) return formPage(c, false, create);
-  if (beside === 0 || step.step === "unknown") return invitationPage(c, step, null, out, copied, setCopied, openForm);
+  if (beside === 0 || step.step === "unknown") return invitationPage(c, step, null, out, handed, setHanded, openForm);
   if (c.confirming) return separatePage(c, openForm);
   const check: ButtonProps = { label: c.a.continueChecking, onPress: () => void c.access.checkInvite(), primary: true };
-  const shown = invitationPage(c, step, [{ label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }, check], out, copied, setCopied, openForm);
+  const shown = invitationPage(c, step, [{ label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }, check], out, handed, setHanded, openForm);
   const actions = shown.actions ?? [];
   return {
     ...shown,
@@ -638,7 +646,7 @@ export function AccessScreen({
   const [focus, setFocus] = useState<Focus>({ view: start });
   const [form, setForm] = useState<Form | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [handed, setHanded] = useState<Handed>(null);
   const open = (next: Focus) => {
     setFocus(next);
     setConfirming(false);
@@ -647,7 +655,7 @@ export function AccessScreen({
   const home = () => {
     open({ view: "home" });
     setForm(null);
-    setCopied(false);
+    setHanded(null);
   };
   const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming };
   // An invitation not settled (not known, made but not confirmed current, held beside, or one the
@@ -687,7 +695,7 @@ export function AccessScreen({
     // As last confirmed (a reading, or asking about another invitation, that failed): said here
     // too. Trying again there goes on checking the invitations held (reading the Host first),
     // unless the page offers that already. The form for a new one only while none is unsettled.
-    const shown = invitePage(c, form === "new" && unsettled ? null : form, out, copied, setCopied, openForm, create);
+    const shown = invitePage(c, form === "new" && unsettled ? null : form, out, handed, setHanded, openForm, create);
     const noticed = { ...shown, notice: shown.notice ?? staleNotice };
     const checks = (shown.actions ?? []).some((action) => action.label === a.continueChecking);
     return view(checks ? noticed : retry(noticed, () => void access.checkInvite()));

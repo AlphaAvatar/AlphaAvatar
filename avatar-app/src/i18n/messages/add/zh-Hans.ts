@@ -47,6 +47,7 @@ export const add: Messages["add"] = {
     sendDetail: "在受支持的电脑上安装 AlphaAvatar。服务器安装见高级帮助。",
     shareLink: "分享链接",
     shareTitle: "获取 AlphaAvatar",
+    shareFailed: "无法打开分享。请选中下方的链接手动复制。",
     available: "已有可用的 Host",
     availableDetail: "打开它的邀请，或扫描邀请二维码。",
     openInvitation: "打开邀请",

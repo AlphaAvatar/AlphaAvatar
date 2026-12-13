@@ -87,6 +87,28 @@ describe("a Host's overview (C05)", () => {
     expect(screen.queryByText(/have not changed/)).toBeNull();
   });
 
+  it("review of 3acfe649, item 5: keeps what runs, what is saved and a restart waited for, folded, until the Avatar page takes them", async () => {
+    const entry = savedHost();
+    const run = runOf({ source: { bundle: "home", default: false, file: null }, target: "home" });
+    const state = connected(entry, {
+      avatar: current(avatarView({ state: "running", run, restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW),
+      configs: current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "1" }], default_bundle: "lab" }), NOW),
+    });
+    await render(overview(entry, state));
+    // Folded: what runs and the restart it waits for, said in one line.
+    expect(screen.getByText("Bundle · home · Saved changes require restart")).toBeTruthy();
+    const show = screen.getByRole("button", { name: "Show running configuration", expanded: false });
+    expect(screen.queryByText("Changed: bundles/home.yaml")).toBeNull();
+
+    await fireEvent.press(show);
+    expect(screen.getByRole("button", { name: "Hide running configuration", expanded: true })).toBeTruthy();
+    expect(screen.getByText("Running · Started by name.")).toBeTruthy(); // What it started with
+    expect(screen.getByText("Default bundle: lab.")).toBeTruthy(); // What is saved, apart
+    expect(screen.getByText("Changed: bundles/home.yaml")).toBeTruthy();
+    expect(screen.getByText(/They can differ until the Avatar restarts/)).toBeTruthy();
+    expect(screen.queryByText("Bundle · home · Saved changes require restart")).toBeNull(); // Not said twice
+  });
+
   it("offers no row leading nowhere: the Avatar's state is no button; Devices & access only where this device may open it", async () => {
     const entry = savedHost();
     const shown = await render(overview(entry, connected(entry)));
@@ -122,11 +144,16 @@ describe("a Host's overview (C05)", () => {
     expect(screen.queryByText("Doctor")).toBeNull();
   });
 
-  it("says a backup connection is in use while the usual one is unavailable", async () => {
+  it("review of 3acfe649, item 8: another saved route taken says which, never that the usual one is unavailable (no failure was seen)", async () => {
     const entry = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: "https://my-mac-backup.local:8443", source: "host", trust: null }] });
-    await render(overview(entry, connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } })));
-    expect(screen.getByText("Backup connection in use\nYour usual connection is unavailable.")).toBeTruthy();
-    expect(screen.getByText("Connected via backup route")).toBeTruthy();
+    const state = connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } });
+    const shown = await render(overview(entry, state));
+    expect(screen.getByText("Connected over https://my-mac-backup.local:8443")).toBeTruthy();
+    expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/backup (route|connection)|unavailable/i)).toBeNull();
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, state)} />);
+    expect(screen.queryByText(/backup route|unavailable|Not taken this time/i)).toBeNull();
+    expect(screen.getAllByText("https://my-mac-backup.local:8443").length).toBeGreaterThan(0); // The address in use
   });
 
   it("marks the Avatar last seen once the connection is lost, and never says it stopped", async () => {
@@ -424,6 +451,9 @@ describe("a Host's Connection details", () => {
     await fireEvent.press(screen.getByLabelText("Disconnect…"));
     await act(() => fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Disconnect")));
     expect(screen.queryByTestId("dialog")).toBeNull();
+    // The registry says it unsettled for this Host (as HostRegistry.setConnected does).
+    const unsettled = { ...entry, unsettled: "disconnect" as const };
+    await shown.rerender(<HostConnectionScreen {...given} entry={unsettled} />);
     expect(screen.getByText("Checking your change")).toBeTruthy();
     expect(screen.getByText("Result not yet confirmed")).toBeTruthy();
     expect(screen.queryByLabelText("Disconnect…")).toBeNull(); // Never asked again from here
@@ -446,13 +476,47 @@ describe("a Host's Connection details", () => {
     expect(onReread).toHaveBeenCalledTimes(2);
   });
 
+  it("review of 3acfe649, item 3: a disconnect not known, the page left and opened again, is still checked, never offered again", async () => {
+    const entry = { ...savedHost(), unsettled: "disconnect" as const };
+    const onReread = jest.fn(async (): Promise<HostEntry | null> => Promise.reject(failed("unchanged")));
+    const given = connectionProps(entry, connected(entry), { onReread });
+    // A new page for the same Host: nothing of the earlier page's own state.
+    await render(<HostConnectionScreen {...given} />);
+    expect(screen.getByText("Checking your change")).toBeTruthy();
+    expect(screen.queryByLabelText("Disconnect…")).toBeNull();
+    expect(screen.queryByLabelText("Reconnect")).toBeNull();
+    await act(() => fireEvent.press(screen.getByLabelText("Continue checking")));
+    expect(onReread).toHaveBeenCalledTimes(1);
+    expect(given.onConnected).not.toHaveBeenCalled(); // Checking writes nothing
+    expect(screen.getByText("Checking your change")).toBeTruthy();
+  });
+
+  it("review of 3acfe649, item 3: a forget whose record is not known, the page opened again, offers reading the saved Hosts again, never another forget", async () => {
+    const entry = { ...savedHost(), unsettled: "forget" as const };
+    const onForgotten = jest.fn();
+    const onReread = jest.fn(async (): Promise<HostEntry | null> => Promise.reject(failed("unchanged")));
+    const given = connectionProps(entry, connected(entry), { onReread, onForgotten });
+    await render(<HostConnectionScreen {...given} />);
+    expect(screen.getByText("Check the saved record")).toBeTruthy();
+    expect(screen.queryByLabelText("Forget this Host…")).toBeNull();
+    await act(() => fireEvent.press(screen.getByLabelText("Reload saved Hosts")));
+    expect(screen.getByText("The saved Hosts still couldn't be read. Nothing was removed by checking.")).toBeTruthy();
+    expect(given.onForget).not.toHaveBeenCalled();
+    onReread.mockImplementation(async () => null); // Gone: it was forgotten
+    await act(() => fireEvent.press(screen.getByLabelText("Reload saved Hosts")));
+    expect(onForgotten).toHaveBeenCalledTimes(1);
+    expect(given.onForget).not.toHaveBeenCalled();
+  });
+
   it("a change not known that storage shows was not made: said once, and the page as it is", async () => {
     const entry = savedHost();
     const given = connectionProps(entry, connected(entry), { onConnected: jest.fn(async () => Promise.reject(failed("unknown"))), onReread: jest.fn(async () => entry) });
-    await render(<HostConnectionScreen {...given} />);
+    const shown = await render(<HostConnectionScreen {...given} />);
     await fireEvent.press(screen.getByLabelText("Disconnect…"));
     await act(() => fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Disconnect")));
+    await shown.rerender(<HostConnectionScreen {...given} entry={{ ...entry, unsettled: "disconnect" }} />);
     await act(() => fireEvent.press(screen.getByLabelText("Continue checking")));
+    await shown.rerender(<HostConnectionScreen {...given} entry={entry} />); // Read again: settled, connected
     expect(screen.getAllByText("Not disconnected: the saved record still says connected.")).toHaveLength(1);
     expect(screen.getByLabelText("Disconnect…")).toBeTruthy();
     expect(given.onConnected).toHaveBeenCalledTimes(1);
@@ -728,7 +792,7 @@ describe("the Host page's management target", () => {
     expect(select).toHaveBeenCalledWith("host-b", { signal: expect.any(AbortSignal) });
     expect(screen.getAllByText("Lab Mac").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Checking routes").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/^Running/)).toBeNull();
+    expect(screen.queryByText(/^Running(\n| ·|$)/)).toBeNull();
     expect(screen.queryByText("Usual connection in use")).toBeNull();
 
     // A late state of the Host managed before: still not this one's.
@@ -753,7 +817,8 @@ describe("the Host page's management target", () => {
     const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [a, b], selectedId: "host-a" });
     let fail = true;
     const select = jest.fn(async (id: string | null) => {
-      if (fail) throw new Error("Choosing the Host failed: storage could not be written");
+      // As HostRegistry fails it: its storage code, its message English data the page never shows.
+      if (fail) throw Object.assign(new Error("Choosing the Host failed: storage could not be written"), { kind: "storage", storage: "write_failed" });
       registry.set({ ...registry.snapshot(), selectedId: id });
     });
     const refresh = jest.fn();
@@ -762,7 +827,8 @@ describe("the Host page's management target", () => {
 
     await render(<Page />);
     expect(await screen.findByText("Couldn't manage Lab Mac from Settings")).toBeTruthy();
-    expect(screen.getByText(/storage could not be written/)).toBeTruthy();
+    expect(screen.getByText("It could not be chosen: secure storage could not be written.")).toBeTruthy();
+    expect(screen.queryByText(/Choosing the Host failed/)).toBeNull();
     // Nothing is being checked for it, and checking again would check another Host.
     expect(screen.queryByText("Checking routes")).toBeNull();
     if (_page === "connection") expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);

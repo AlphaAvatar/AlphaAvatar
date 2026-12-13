@@ -29,8 +29,10 @@ function root(navigate: Navigate, t: Messages): Crumb {
 
 /** This App's Settings: its pages, and a page inside one of them (`inner`, its title: the page
  * it is in is then a crumb). Shown on a page of getting started (this computer's Host, Figma
- * O74), its pages are reached by closing getting started up to them, never by opening another
- * Settings over it. */
+ * O74), the frame is Settings' but the flow is getting started's: its pages are reached by
+ * closing getting started up to them, never by opening another Settings over it, and Back to app
+ * leaves as getting started does (opened from Settings: Settings and it together; else closed
+ * where it belongs, never to the App's start, which would show it again). */
 export function AppSettingsShell({
   page,
   inner,
@@ -58,7 +60,7 @@ export function AppSettingsShell({
       section="settings"
       location={{ title, subtitle: page === "hosts" ? t.settings.savedConnections : t.settings.thisDevice }}
       trail={trail}
-      exit={exitOf(navigate, t)}
+      exit={navigate.flow === "onboarding" && navigate.below("onboarding") !== "settings" ? { label: t.settings.backToApp, onPress: () => navigate.close("onboarding", paths.interaction) } : exitOf(navigate, t)}
       nav={{
         caption: t.settings.thisApp,
         scope: t.settings.thisApp,

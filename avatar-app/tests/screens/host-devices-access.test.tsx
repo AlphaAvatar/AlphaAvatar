@@ -178,9 +178,38 @@ describe("Devices & access of a Host", () => {
     expect(sent()).toEqual(before);
   });
 
+  it("review of 3acfe649, item 7: a clipboard that refuses says so and shows the whole link to copy by hand; a share sheet dismissed says nothing, one that fails says so", async () => {
+    const link = invitation("https://192.168.1.20:8091");
+    const copy = jest.fn(async (_text: string) => "failed" as const);
+    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "dismissed" | "failed"> => "dismissed");
+    await open(port(), { copy, share });
+    await press("Invite a device");
+    await press("Create invitation");
+    expect(screen.queryByText(link)).toBeNull();
+
+    // Dismissed by the person: nothing to say, nothing else shown.
+    await press("Share");
+    expect(share).toHaveBeenCalledWith(link, "Connect to Studio Mac");
+    expect(screen.queryByText(/Couldn't/)).toBeNull();
+    expect(screen.queryByText(link)).toBeNull();
+
+    // The clipboard API there, refusing: never said copied; the link, whole and selectable.
+    await press("Copy invitation");
+    expect(copy).toHaveBeenCalledWith(link);
+    expect(screen.queryByText("Invitation copied")).toBeNull();
+    expect(screen.getByText("Couldn't copy the invitation. Select the link below and copy it.")).toBeTruthy();
+    expect(screen.getByText(link).props.selectable).toBe(true);
+
+    // Sharing that fails: said so, the link still there.
+    share.mockImplementation(async () => "failed");
+    await press("Share");
+    expect(screen.getByText("Couldn't open sharing. Select the link below and copy it, or scan the code.")).toBeTruthy();
+    expect(screen.getByText(link)).toBeTruthy();
+  });
+
   it("aligned with the design (Access P00, P02, P03, P15): Invite a device only opens the form; the code first, Copy and Share right under it; what approving grants said; details an entry; revoking not the main action", async () => {
-    const copy = jest.fn(async (_text: string) => true);
-    const share = jest.fn(async (_text: string, _title: string) => true);
+    const copy = jest.fn(async (_text: string) => "copied" as const);
+    const share = jest.fn(async (_text: string, _title: string) => "shared" as const);
     const given = port();
     await open(given, { copy, share });
     await press("Invite a device");
@@ -303,7 +332,7 @@ describe("Devices & access of a Host", () => {
   });
 
   it("P00–P02: an invitation made, its QR code, copied where the platform can; the link said only where it can't be handed on", async () => {
-    const copy = jest.fn(async (_text: string) => true);
+    const copy = jest.fn(async (_text: string) => "copied" as const);
     const given = port();
     await open(given, { copy, share: null });
     await press("Invite a device");
@@ -372,7 +401,7 @@ describe("Devices & access of a Host", () => {
   });
 
   it("an invitation naming this computer's loopback only: no QR code, no link, the reason said", async () => {
-    await open(port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) }), { copy: jest.fn(async () => true), share: null });
+    await open(port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) }), { copy: jest.fn(async () => "copied" as const), share: null });
     await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Other devices can't reach this Host yet")).toBeTruthy();
@@ -482,7 +511,7 @@ describe("Devices & access of a Host", () => {
   it("review of 69161a32, item 3: an invitation whose answer was lost is asked about by its operation; no other made meanwhile", async () => {
     const given = port();
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
-    await open(given, { copy: jest.fn(async () => true), share: null });
+    await open(given, { copy: jest.fn(async () => "copied" as const), share: null });
     await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Checking invitation result")).toBeTruthy();

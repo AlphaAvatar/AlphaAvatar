@@ -47,10 +47,12 @@ export interface ButtonProps {
   /** It removes something (a device's access): in the failed state's color, never the primary
    * one, so it is never taken for the page's main action. */
   readonly danger?: boolean;
+  /** It shows or hides a section: whether that section is shown, said so. */
+  readonly expanded?: boolean;
   readonly testID?: string;
 }
 
-export function Button({ label, onPress, primary = false, disabled = false, icon, wide = false, hint, current = false, danger = false, testID }: ButtonProps) {
+export function Button({ label, onPress, primary = false, disabled = false, icon, wide = false, hint, current = false, danger = false, expanded, testID }: ButtonProps) {
   const { focused, hovered, handlers } = useInteraction();
   const fill = primary ? (hovered && !disabled ? colors.primaryHover : colors.primary) : hovered && !disabled ? colors.actionHover : colors.action;
   return (
@@ -63,6 +65,7 @@ export function Button({ label, onPress, primary = false, disabled = false, icon
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityState={{ disabled, selected: current }}
+      aria-expanded={expanded}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: fill, borderColor: primary ? colors.primary : danger ? stateColors.failed : current ? colors.accent : colors.border },

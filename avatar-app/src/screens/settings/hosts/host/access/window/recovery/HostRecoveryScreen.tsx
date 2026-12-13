@@ -1,8 +1,11 @@
 /**
  * Access in the Host application (Figma Host Access O60–O68, O72, O73): verify the person at
  * this computer, then invite a device, review the devices (`AccessScreen`), or allow one browser
- * request here. One back at the top: from recovery's entry (or while something is under way) to
- * the Host application's page, from any other step to recovery's entry.
+ * request here. One back at the top: from recovery's entry to the Host application's page, from a
+ * step that holds nothing pending (verified, ended, refused) to recovery's entry. None while an
+ * operation or its result is pending (the system's prompt, opening, closing, a window open, a
+ * result not known, another Host answering): going back there would drop the operation it is
+ * checking, and verifying again would send a new one. The window's Close stays, deciding nothing.
  */
 import { useEffect, useState } from "react";
 
@@ -23,6 +26,9 @@ export interface HostRecoveryActions {
 }
 
 type Text = Messages["hostWindow"]["recovery"];
+
+/** Steps with an operation or its result pending: no back from them (see above). */
+const PENDING: readonly RecoveryStep["step"][] = ["verifying", "opening", "closing", "open", "unknown", "another_host"];
 
 interface Page {
   readonly title: string;
@@ -238,13 +244,12 @@ export function HostRecoveryScreen({
     );
   }
   const page = pageOf(step, actions, host, now, onReview, onDevices, w);
-  // Leaving goes on with what is under way; recovery's entry is where it began.
-  const outer = ["entry", "verifying", "opening", "closing"].includes(step.step);
+  const pending = PENDING.includes(step.step);
   return (
     <Shell
       section="host_window"
       location={location}
-      leave={outer ? { label: w.backToHost, icon: "back", onPress: onHome } : { label: r.backToRecovery, icon: "back", onPress: () => actions.back() }}
+      leave={step.step === "entry" ? { label: w.backToHost, icon: "back", onPress: onHome } : pending ? undefined : { label: r.backToRecovery, icon: "back", onPress: () => actions.back() }}
       close={{ label: w.close, onPress: onClose }}
       banner={page.notice !== undefined ? <Notice>{page.notice}</Notice> : undefined}
       footer={{ status: page.status, actions: page.actions ?? [] }}

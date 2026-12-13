@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { about, pendingState } from "../../../../components/host/facts";
+import { useText } from "../../../../i18n";
 import type { ConnectionState } from "../../../../services/connection/connection-view";
 import type { HostEntry, RegistrySnapshot } from "../../../../services/hosts/host-registry";
 import { useConnection, useHostRegistry, useServices } from "../../../../services/react";
@@ -31,7 +32,8 @@ export function useManagedHost(id: string): ManagedHost {
   const { registry, supervisor } = useServices();
   const list = useHostRegistry(registry);
   const state = useConnection(supervisor);
-  const [failed, setFailed] = useState<{ readonly id: string; readonly attempt: number; readonly message: string } | null>(null);
+  const h = useText().host;
+  const [failed, setFailed] = useState<{ readonly id: string; readonly attempt: number; readonly error: unknown } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const entry = list.hosts.find((host) => host.id === id) ?? null;
   const known = entry !== null;
@@ -40,13 +42,16 @@ export function useManagedHost(id: string): ManagedHost {
     if (list.state !== "ready" || !known || list.selectedId === id) return;
     const owned = new AbortController();
     registry.select(id, { signal: owned.signal }).catch((error: unknown) => {
-      if (!owned.signal.aborted) setFailed({ id, attempt, message: error instanceof Error ? error.message : "It could not be chosen" });
+      if (!owned.signal.aborted) setFailed({ id, attempt, error });
     });
     return () => owned.abort();
   }, [attempt, id, known, list.selectedId, list.state, registry]);
 
   // A failure of this attempt to choose this Host, while it is still not the chosen one.
-  const problem = failed !== null && failed.id === id && failed.attempt === attempt && list.selectedId !== id ? failed.message : null;
+  // Said in the page's language: what storage reported, where it did; the service's own message
+  // is English data.
+  const storage = failed === null ? null : ((failed.error as { readonly storage?: keyof typeof h.facts.storage | null } | null)?.storage ?? null);
+  const problem = failed !== null && failed.id === id && failed.attempt === attempt && list.selectedId !== id ? h.notChosen(storage === null ? null : h.facts.storage[storage]) : null;
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
   const connection = entry === null ? null : about(state, entry) ? state : pendingState(entry, { checking: problem === null });
   return { list, entry, connection, problem, retry };

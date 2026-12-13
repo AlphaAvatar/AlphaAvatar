@@ -40,7 +40,8 @@ export interface PairingActions {
   request(): Promise<void>;
   stopWaiting(): void;
   resume(entryId?: string): Promise<void>;
-  withdraw(entryId?: string): Promise<void>;
+  /** `requestId`: the request asked about; withdrawn only while the pairing kept is still it. */
+  withdraw(entryId?: string, requestId?: string | null): Promise<void>;
   cancel(): void;
 }
 
@@ -67,6 +68,8 @@ export interface PairingScreenProps {
   readonly connection: ConnectionState;
   /** The stage a saved pairing reached, by its saved Host: what an unknown outcome was of. */
   readonly stageOf: (entryId: string) => CredentialStage | null;
+  /** The request a saved pairing is of, by its saved Host (null: none kept). */
+  readonly requestOf: (entryId: string) => string | null;
   /** A saved Host's name (null: not saved here). */
   readonly hostName?: (entryId: string) => string | null;
   /** This App's page in the system's Settings (iOS: its Local Network switch); none elsewhere.
@@ -694,20 +697,28 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
   }
 }
 
-/** The pairing kept for a page that offers withdrawing it, by its saved Host. */
-function withdrawable(step: PairingStep): string | null {
+/** The request a page offers to withdraw: its saved Host and the request itself (one ended and
+ * another made for the same Host is another request, never withdrawn by an earlier asking). */
+interface Withdrawable {
+  readonly entryId: string;
+  readonly requestId: string | null;
+}
+
+function withdrawable(step: PairingStep, requestOf: (entryId: string) => string | null): Withdrawable | null {
   switch (step.step) {
     case "waiting":
     case "stopped":
-      return step.request.entryId;
+      return { entryId: step.request.entryId, requestId: step.request.requestId };
     case "not_requested":
-      return step.reason === "unknown" ? step.entryId : null;
+      return step.reason === "unknown" && step.entryId !== null ? { entryId: step.entryId, requestId: requestOf(step.entryId) } : null;
     case "interrupted":
-      return step.entryId;
+      return { entryId: step.entryId, requestId: requestOf(step.entryId) };
     default:
       return null;
   }
 }
+
+const same = (one: Withdrawable | null, other: Withdrawable | null): boolean => one !== null && other !== null && one.entryId === other.entryId && one.requestId === other.requestId;
 
 /** A comparison code, large, as both screens show it. */
 function Comparison({ caption, code, line, pending }: { readonly caption: string; readonly code: string | null; readonly line: string; readonly pending: string }) {
@@ -745,8 +756,9 @@ export function PairingScreen(props: PairingScreenProps) {
   const [problem, setProblem] = useState<EntryProblem | null>(null);
   const [mode, setMode] = useState<EntryMode>(props.manual !== undefined ? "manual" : "invite");
   const [choosing, setChoosing] = useState<Choosing | null>(null);
-  // The pairing a withdrawal was asked about: it closes once that pairing offers it no more.
-  const [asked, setAsked] = useState<string | null>(null);
+  // The request a withdrawal was asked about: asking ends once that request is shown no more
+  // (ended, or another made for the same Host), or another way in is chosen.
+  const [asked, setAsked] = useState<Withdrawable | null>(null);
   // Details and D03's identity details, opened for the step shown: closed again by any new step.
   const [detailsOf, setDetailsOf] = useState<PairingStep | null>(null);
   const [identityOf, setIdentityOf] = useState<PairingStep | null>(null);
@@ -862,13 +874,17 @@ export function PairingScreen(props: PairingScreenProps) {
     entry: (next) => {
       setProblem(null);
       setMode(next);
+      setAsked(null);
       actions.cancel();
     },
     addHost: () => {
       actions.cancel();
       props.onAddHost();
     },
-    askWithdraw: setAsked,
+    askWithdraw: (entryId) => {
+      const target = withdrawable(step, props.requestOf);
+      if (target !== null && target.entryId === entryId) setAsked(target);
+    },
     showIdentity: () => setIdentityOf(step),
     chooseSaveMode: (target) => {
       const { persistence, ...rest } = target;
@@ -886,12 +902,15 @@ export function PairingScreen(props: PairingScreenProps) {
   const notes = page.notes ?? [];
   const facts = [...(page.facts ?? []), ...(detailsShown ? (page.details ?? []) : [])];
   const details: ButtonProps[] = page.details !== undefined ? [{ label: detailsShown ? x.hideDetails : x.details, onPress: () => setDetailsOf(detailsShown ? null : step) }] : [];
-  const withdrawing = asked !== null && withdrawable(step) === asked;
+  const target = withdrawable(step, props.requestOf);
+  const withdrawing = same(asked, target);
+  if (asked !== null && !withdrawing) setAsked(null); // Its request ended, or another is shown
   const local = step.step === "waiting" && step.request.kind === "local";
   const confirmWithdraw = () => {
-    const entryId = asked!;
+    // Checked again as confirmed: the request asked about, still the one shown.
+    const confirmed = same(asked, withdrawable(step, props.requestOf)) ? asked : null;
     setAsked(null);
-    void actions.withdraw(entryId);
+    if (confirmed !== null) void actions.withdraw(confirmed.entryId, confirmed.requestId);
   };
   return (
     <AddHostShell step={page.stage} title={page.title} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>

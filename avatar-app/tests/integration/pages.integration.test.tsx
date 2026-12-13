@@ -129,6 +129,11 @@ const findAll = (text: string | RegExp, timeout = 30_000) => screen.findAllByTex
 const findLabel = (label: string | RegExp, timeout = 30_000) => screen.findByLabelText(label, {}, { timeout });
 /** A row's whole label (SettingRow): its name, then what it says, line by line. */
 const row = (label: RegExp) => screen.getByLabelText(label).props.accessibilityLabel as string;
+
+/** The Overview's running configuration, folded until the Avatar page takes it: unfolded. */
+async function running(): Promise<void> {
+  await fireEvent.press(screen.getByLabelText("Show running configuration"));
+}
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Press "Check now" (Connection details) once it can be pressed (not while a check runs). */
@@ -272,6 +277,11 @@ describe("the App's pages against real Hosts", () => {
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Stopped\nChecked /);
     expect(screen.getByLabelText(/^Devices & access, /)).toBeTruthy();
     expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
+    // What runs, what is saved, and a restart: as the Host reports them (until the Avatar page).
+    await running();
+    for (const fact of ["Not running", "No bundles found", "Not applicable"]) await find(fact);
+    expect(screen.getByText(/does not establish that the Host is unconfigured/)).toBeTruthy();
+    expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
 
     // Setup (F00): no bundle and no default, found as such, with where they were read and when.
     await open(<HostSetup />, { id: a.id });
@@ -329,16 +339,32 @@ describe("the App's pages against real Hosts", () => {
       await waitFor(() => expect(runRead()).toBe(reported.id), { timeout: 30_000 });
       await open(<HostOverview />, { id: a.id });
       expect(row(/^Avatar, /)).toContain(`\nLast attempt failed during ${reported.failure.stage} · ${reported.failure.message}\n`);
+      await running();
       return reported.failure;
     };
 
-    // A bundle not the default, by name: its stage and message as reported, on the Avatar's row.
+    // A bundle not the default, by name: its stage and message as reported, on the Avatar's row
+    // and on the running configuration's card.
     expect((await started("home")).stage).toBe("construct Host");
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\nLast attempt failed during construct Host · error: ValueError/);
-    // The default bundle, by name; no name (the default chosen); a file, by its path.
+    await find("Last run: Bundle · home. Started by name.");
+    expect(await screen.findAllByText(/^Last attempt failed during construct Host · error: ValueError/)).toHaveLength(1);
+    await find(/^(Last seen: )?2 bundles$/);
+    expect(screen.getByText("Default bundle: lab.")).toBeTruthy();
+
+    // The default bundle, by name: started by name, not called "not the default".
     await started("lab");
+    await find("Last run: Bundle · lab. Started by name.");
+    expect(screen.queryByText(/not the default/)).toBeNull();
+
+    // No name: the default chosen.
     await started(null);
-    await started(join(first.home, "configs", "bundles", "lab.yaml"));
+    await find("Last run: Bundle · lab. Chosen as the default bundle (no name given).");
+
+    // A file, by its path.
+    const file = join(first.home, "configs", "bundles", "lab.yaml");
+    await started(file);
+    await find(`Last run: Explicit file · lab.yaml. Source: ${file}`);
 
     // The Setup page: the default bundle marked, the other not; the saved default.
     await open(<HostSetup />, { id: a.id });
@@ -354,6 +380,9 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByText(/^Host settings · Last read \d\d:\d\d$/)).toBeTruthy();
     await open(<HostOverview />, { id: a.id });
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\n[^]*\nChecked (just now|\d+ min ago)\.$/);
+    await running();
+    await find(/^Saved bundles · Last seen \d\d:\d\d$/, 20_000);
+    expect(screen.getByText("Running configuration · Current")).toBeTruthy();
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

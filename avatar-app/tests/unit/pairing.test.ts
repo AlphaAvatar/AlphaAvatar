@@ -891,6 +891,24 @@ describe("withdrawing", () => {
     expect(secrets.values.size).toBe(0);
   });
 
+  it("review of 3acfe649, item 2: a withdrawal asked about another request than the one kept withdraws nothing; asked about this one, it is withdrawn", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    const kept = registry.snapshot().hosts[0]!.credential.requestId!;
+    const sent = network.received.length;
+    await service.withdraw(entryId(), "an-earlier-request");
+    await settle();
+    expect(network.received.length).toBe(sent); // Nothing asked of the Host
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+    expect(registry.snapshot().hosts[0]?.credential.state).toBe("pairing"); // Kept as it was
+    expect(step(service).step).toBe("waiting");
+
+    await service.withdraw(entryId(), kept);
+    await settle();
+    expect(step(service).step).toBe("withdrawn");
+    expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
+  });
+
   it("approved first: the approval stands, and the device revokes itself", async () => {
     const service = pairing();
     await waitingFor(service);

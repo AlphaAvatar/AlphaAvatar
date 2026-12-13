@@ -5,27 +5,26 @@
 import * as Clipboard from "expo-clipboard";
 import { Share } from "react-native";
 
-export interface TextOut {
-  readonly copy: ((text: string) => Promise<boolean>) | null;
-  readonly share: ((text: string, title: string) => Promise<boolean>) | null;
-}
+import type { TextOut } from "./share";
+
+export type { Copied, Shared, TextOut } from "./share";
 
 export function textOut(): TextOut {
   return {
     copy: async (text) => {
       try {
-        await Clipboard.setStringAsync(text);
-        return true;
+        // The clipboard API there does not say it was written: a refusal is its own failure.
+        return (await Clipboard.setStringAsync(text)) === false ? "failed" : "copied";
       } catch {
-        return false;
+        return "failed";
       }
     },
     share: async (text, title) => {
       try {
         const done = await Share.share({ message: text, title });
-        return done.action === Share.sharedAction;
+        return done.action === Share.sharedAction ? "shared" : "dismissed";
       } catch {
-        return false;
+        return "failed";
       }
     },
   };

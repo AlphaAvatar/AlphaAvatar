@@ -24,17 +24,14 @@ export interface FactModel {
 /** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
 const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
 
-/** How far a page heading grows with the system's text size. */
-const HEADING_SCALE = 1.5;
-
 export function PageHeading({ eyebrow, title, lead }: { readonly eyebrow?: string; readonly title: string; readonly lead?: string }) {
   const { compact } = useLayout();
   return (
     <View style={styles.heading}>
       {eyebrow !== undefined ? <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text> : null}
-      {/* A display-size heading grows with the text size up to half again (a long word still fits
-          a 320-point phone); the text under it grows all the way. */}
-      <Text accessibilityRole="header" maxFontSizeMultiplier={HEADING_SCALE} style={[compact ? type.headingMedium : type.headingLarge, styles.title, BREAK]}>
+      {/* It grows with the system's text size as all text does (Figma's 200% specimens keep the
+          size, 4987:24560): a long name wraps between words. */}
+      <Text accessibilityRole="header" style={[compact ? type.headingMedium : type.headingLarge, styles.title, BREAK]}>
         {title}
       </Text>
       {lead !== undefined ? <Text style={[styles.lead, BREAK]}>{lead}</Text> : null}

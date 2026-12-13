@@ -73,10 +73,10 @@ function store<T>(initial: T) {
 /** Services as the routes borrow them: one saved Host, managed, read; pairing idle. `desktop`: the
  * desktop application, its saved Host this computer's, at this step of finding it (saved by
  * default). */
-function services({ desktop = false, step }: { readonly desktop?: boolean; readonly step?: LocalHostStep } = {}) {
+function services({ desktop = false, step, empty = false }: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean } = {}) {
   const entry = desktop ? savedHost({ address: null, routes: [], local: true }) : savedHost();
   const localHost = desktop ? { ...NO_LOCAL_HOST, ...store<LocalHostStep>(step ?? { step: "saved", entryId: entry.id }) } : NO_LOCAL_HOST;
-  const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [entry], selectedId: entry.id });
+  const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: empty ? [] : [entry], selectedId: empty ? null : entry.id });
   const supervisor = store<ConnectionView>(connected(entry));
   const pairing = store<PairingStep>({ step: "idle" });
   const runtime = {
@@ -107,7 +107,7 @@ function Container() {
 }
 
 /** The App's routes, under the root layout's providers (no fonts, stand-in services). */
-async function app(initialUrl: string, options: { readonly desktop?: boolean; readonly step?: LocalHostStep } = {}) {
+async function app(initialUrl: string, options: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean } = {}) {
   const made = services(options);
   const Layout = ({ children }: { readonly children?: ReactNode }) => (
     <AppServicesProvider runtime={made.runtime}>
@@ -166,6 +166,16 @@ describe("this computer's page in the desktop application, with the real router"
     expect(screen).toHavePathname("/settings/hosts");
     await press("Back to app");
     expect(screen).toHavePathname("/workbench");
+  });
+
+  it("review of 3acfe649, item 4: the first launch with no Host saved, its service stopped or unreadable: Back to app leaves getting started for the App, never back to it", async () => {
+    for (const step of [STOPPED, { step: "unreadable", problem: "unreadable" } as LocalHostStep]) {
+      await app("/", { desktop: true, step, empty: true });
+      expect(screen).toHavePathname("/welcome"); // The App opens on it, nothing saved
+      await press("Back to app");
+      expect(screen).toHavePathname("/interaction");
+      expect(screen.queryByLabelText("Back to app")).toBeNull(); // Left, and not shown again
+    }
   });
 
   it("opened directly: Manage this Host's Settings closes where getting started belongs; Other Hosts closes back to this page", async () => {

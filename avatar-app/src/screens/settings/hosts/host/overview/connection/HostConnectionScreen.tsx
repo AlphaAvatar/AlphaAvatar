@@ -122,8 +122,12 @@ function ConnectionPage({
   const [dialogProblem, setDialogProblem] = useState<string | null>(null);
   // Said once, beside the button it is about.
   const [connectProblem, setConnectProblem] = useState<string | null>(null);
-  // A change whose result is not known: checked by reading storage again, never made again.
-  const [change, setChange] = useState<{ readonly connected: boolean; readonly checking: boolean; readonly unreadable: boolean } | null>(null);
+  // A change whose result is not known is the registry's to keep, for this Host wherever it is
+  // shown (the page left and opened again too): checked by reading storage again, never made
+  // again. Here only whether a check runs, and whether storage could not be read by it.
+  const change = entry.unsettled === "connect" || entry.unsettled === "disconnect" ? { connected: entry.unsettled === "connect" } : null;
+  const [checking, setChecking] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
   // The forget dialog: asking (`ask`), or what a forget left; `held`: a credential was there.
   const [forget, setForget] = useState<{ readonly step: "ask" | ForgetLeft; readonly held: boolean; readonly unreadable: boolean } | null>(null);
   const [address, setAddress] = useState("");
@@ -149,7 +153,7 @@ function ConnectionPage({
       } catch (error) {
         if (leftBy(error)?.outcome === "unknown") {
           setDisconnecting(false);
-          setChange({ connected, checking: false, unreadable: false });
+          setUnreadable(false);
         } else if (connected) setConnectProblem(c.notChanged(true));
         else setDialogProblem(c.notChanged(false));
       }
@@ -157,14 +161,16 @@ function ConnectionPage({
 
   const check = (pending: { readonly connected: boolean }) =>
     run(async () => {
-      setChange({ connected: pending.connected, checking: true, unreadable: false });
+      setChecking(true);
+      setUnreadable(false);
       try {
         const found = await onReread();
-        setChange(null);
         // What storage holds decides: the change made, or not (then said once).
         if (found !== null && found.disconnected === pending.connected) setConnectProblem(c.notSaved(pending.connected));
       } catch {
-        setChange({ connected: pending.connected, checking: false, unreadable: true });
+        setUnreadable(true);
+      } finally {
+        setChecking(false);
       }
     });
 
@@ -189,6 +195,19 @@ function ConnectionPage({
         } else setForget({ step: held ? "record_left" : "only_record", held, unreadable: false });
       } catch {
         setForget({ step, held, unreadable: true });
+      }
+    });
+
+  // A forget whose record's removal could not be told, the page left and opened again: read the
+  // saved Hosts again; gone, it is forgotten; there still, it is as storage holds it.
+  const forgetUnsettled = entry.unsettled === "forget" && forget === null;
+  const recheck = () =>
+    run(async () => {
+      setUnreadable(false);
+      try {
+        if ((await onReread()) === null) onForgotten();
+      } catch {
+        setUnreadable(true);
       }
     });
 
@@ -263,11 +282,22 @@ function ConnectionPage({
   const manual = entry.routes.filter((route) => route.source === "manual").length;
   const transport = transportFact(connection, now, client, h.facts);
   const taken = connection.route?.address ?? entry.address;
-  const backup = connection.route !== null && entry.routes.length > 1 && connection.route.address !== entry.address;
 
   return (
     <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} footer={{ actions: [refreshAction(connection, onRefresh, h)] }}>
       <HostHeading entry={entry} connection={connection} now={now} client={client} />
+
+      {forgetUnsettled ? (
+        <View style={styles.block} accessibilityLiveRegion="polite">
+          <SettingsGroup title={f.recordUnknown.title}>
+            <Body>{f.recordUnknown.lead}</Body>
+            {unreadable ? <Body>{f.unreadable}</Body> : null}
+          </SettingsGroup>
+          <ButtonRow>
+            <Button label={f.recordUnknown.action} primary disabled={busy} onPress={() => void recheck()} />
+          </ButtonRow>
+        </View>
+      ) : null}
 
       {change !== null ? (
         <View style={styles.block} accessibilityLiveRegion="polite">
@@ -275,10 +305,10 @@ function ConnectionPage({
             <Body>{c.checking.lead}</Body>
             <FactCard fact={{ caption: local ? c.checking.captionLocal : c.checking.caption, title: c.checking.value, lines: [c.checking.line], tone: "waiting" }} />
             <Body>{local ? c.checking.noteLocal : c.checking.note}</Body>
-            {change.unreadable ? <Body>{c.checking.unreadable}</Body> : null}
+            {unreadable ? <Body>{c.checking.unreadable}</Body> : null}
           </SettingsGroup>
           <ButtonRow>
-            <Button label={change.checking ? c.checking.busy : c.checking.action} primary disabled={busy} onPress={() => void check(change)} />
+            <Button label={checking ? c.checking.busy : c.checking.action} primary disabled={busy} onPress={() => void check(change)} />
           </ButtonRow>
         </View>
       ) : null}
@@ -327,7 +357,6 @@ function ConnectionPage({
         ) : (
           <>
             <Body code>{taken ?? c.noAddress}</Body>
-            {backup ? <Body>{`${h.facts.inUse.usualUnavailable} ${c.sameHost}`}</Body> : null}
             <Body>{detail(transport)}</Body>
             {client.kind === "browser" ? <Body>{c.browser}</Body> : null}
           </>
@@ -345,7 +374,7 @@ function ConnectionPage({
           <Body>{local ? c.savedLineLocal : c.savedLine}</Body>
         </SettingsGroup>
         <ButtonRow>
-          <Button label={local ? c.removeLocal : c.forget} danger onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />
+          {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
         </ButtonRow>
       </View>
 

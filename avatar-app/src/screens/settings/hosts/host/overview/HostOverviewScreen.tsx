@@ -4,14 +4,16 @@
  * own; and what is on this Host: the Avatar's state as read (it has no page here yet) and Devices &
  * access where this device may open it. A state that calls for attention (another identity, this
  * device's access refused or not there, versions apart) shows its fact, with the one step this
- * App can take: never pairing again for a 403. Read-only otherwise.
+ * App can take: never pairing again for a 403. Read-only otherwise. Until the Avatar page takes
+ * them, what the Avatar runs with, what is saved and a restart waited for are kept here, folded.
  */
+import { useState } from "react";
 import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
-import { FactCard, StateDot, type FactModel } from "../../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../../components/controls/inputs";
+import { ButtonRow, FactCard, StateDot, type FactModel } from "../../../../../components/content/blocks";
+import { Button, type ButtonProps } from "../../../../../components/controls/inputs";
 import { SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
-import { ago, authorizationFact, avatarFact, compatibilityFact, connectionInUse, identityFact, linkFact, type FactText } from "../../../../../components/host/facts";
+import { ago, authorizationFact, avatarFact, compatibilityFact, connectionInUse, identityFact, linkFact, restartFact, runningConfigFact, savedConfigFact, type FactText } from "../../../../../components/host/facts";
 import { useLayout } from "../../../../../components/shell/layout";
 import { paths, useNavigate, type Navigate } from "../../../../../components/shell/navigation";
 import { useText, type Messages } from "../../../../../i18n";
@@ -29,7 +31,7 @@ const WRAP = (Platform.OS === "web" ? { overflowWrap: "break-word" } : {}) as Te
 export function HostHeading({ entry, connection, now, client }: Pick<HostPageProps, "entry" | "connection" | "now" | "client">) {
   const h = useText().host;
   const { compact } = useLayout();
-  const { title, tone } = linkFact(connection, entry, client, h.facts);
+  const { title, tone } = linkFact(connection, client, h.facts);
   const { checkedAt } = connection.link;
   return (
     <View style={styles.heading}>
@@ -80,6 +82,12 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
   const { sidebar } = useLayout();
   const next = nextStep(entry, connection, navigate, onContinuePairing, h.next);
   const avatar = avatarFact(connection, now, h.facts);
+  // What runs, what is saved, and a restart waited for: folded, its summary said (until the
+  // Avatar page takes them; Figma C05 has no place for them yet).
+  const [running, setRunning] = useState(false);
+  const runs = runningConfigFact(connection, now, h.facts);
+  const restart = restartFact(connection, now, h.facts);
+  const required = connection.avatar.freshness !== "unknown" && connection.avatar.value.restart_required;
   // Devices & access: this computer's Host in the application's own window; a remote one once
   // this device is paired and confirmed with it (as the section's own list has it).
   const access = entry.local
@@ -108,6 +116,21 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
           {access === null ? null : <SettingRow label={h.devicesAndAccess} detail={h.devicesAndAccessDetail} onPress={access} />}
         </View>
       </SettingsGroup>
+      <View style={styles.gap} />
+      <SettingsGroup title={h.running}>
+        {running ? null : <Text style={styles.summary}>{[runs.title, ...(required ? [restart.title] : [])].join(" · ")}</Text>}
+        <ButtonRow>
+          <Button label={running ? h.runningHide : h.runningShow} expanded={running} onPress={() => setRunning(!running)} />
+        </ButtonRow>
+        {running ? (
+          <View style={styles.folded}>
+            <FactCard fact={runs} />
+            <FactCard fact={savedConfigFact(connection, now, h.facts)} />
+            <FactCard fact={restart} />
+            <Text style={styles.summary}>{h.runningNote}</Text>
+          </View>
+        ) : null}
+      </SettingsGroup>
       {sidebar === null ? (
         <>
           {/* Without the navigation column, the Host's other pages implemented here (C05 Mobile). */}
@@ -131,6 +154,8 @@ const styles = StyleSheet.create({
   state: { ...type.labelMedium, color: colors.text },
   checked: { ...type.body, color: colors.textSecondary },
   attention: { marginBottom: space.md },
+  summary: { ...type.body, color: colors.textSecondary, marginBottom: space.xs },
+  folded: { gap: space.sm, marginTop: space.sm },
   gap: { height: space.md },
   // Figma's grouped rows: one surface, the rows joined by their hairlines (as the Hosts' list).
   rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },

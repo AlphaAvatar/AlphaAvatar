@@ -115,7 +115,7 @@ export const hostWindow: Messages["hostWindow"] = {
     decisionTitle: "Host 记录你的访问决定",
     decisionLine: "只有在所需的验证成功后，Host 才会记录授权",
     twoChecks: "两项独立的检查",
-    twoChecksLine: "系统验证确认谁在使用这台电脑。Host 另外记录访问决定。取消验证或离开此页面，请求都会保持等待。",
+    twoChecksLine: "系统验证确认谁在使用这台电脑；访问决定由 Host 另外记录。取消系统验证不会做出任何决定，请求仍在等待。返回或关闭此窗口不会取消系统验证：验证完成后，批准仍会被记录，再次打开此窗口时会显示 Host 记录的结果。",
     authStatus: "正在等待系统验证…",
     cancelAuth: "取消验证",
     recordingApproval: "正在记录你的批准",

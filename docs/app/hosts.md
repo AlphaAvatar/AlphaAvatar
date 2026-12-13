@@ -94,6 +94,8 @@ A server error answering `/hello` (the Host failing or restarting, a proxy befor
 ### What is shown, and refusals
 
 The App shows each of these apart (Figma C05): the Host's Overview gives its status and one Connection details row, and Connection details lists the connection in use, the Host's identity, this device's access and compatibility, each with when it was checked.
+Another saved route taken is said as the route taken, nothing more: it may have answered first or be this network's preferred one, and no check shows the usual one failed.
+Until the Avatar page takes them, the Overview keeps a folded Running configuration: what the Avatar was started with (by name, as the default, from a file), the saved bundles and default, and a restart waited for with the files changed; what runs and what is saved can differ until a restart.
 Setup shows the saved bundles and the saved default as read from the Host, each with its source and time; one not read is said so, never shown as an empty configuration, and management access is named only when this device lacks it.
 What was never read is unknown; what was read before the connection was lost is marked as last seen.
 
@@ -112,7 +114,7 @@ Three actions end something of a Host, each its own, none of them the others':
 | Forget | The Host's Connection details | This device's record and credential of the Host, removed; nothing is sent. | The Host's grant: the device stays listed there until revoked; the Avatar as it is. |
 | Revoke | Access, on the Host | The device's authorization, on the Host. | This device's records until it finds itself refused (a 401 removes the credential then). |
 
-A disconnection whose saving cannot be told is shown as Checking your change, and Continue checking reads the records again, never disconnecting or connecting again (Figma LC09).
+A disconnection whose saving cannot be told is shown as Checking your change, and Continue checking reads the records again, never disconnecting or connecting again (Figma LC09). The registry keeps it unsettled for that Host (`HostEntry.unsettled`), so leaving the page and opening it again still shows it, with no Disconnect or Reconnect, until storage is read; a forget whose record's removal cannot be told is kept the same way, the page offering only to read the saved Hosts again.
 A Host disconnected stays so across the foreground coming back, a change of network and a restart: the record keeps it (`disconnected`), and supervision connects it only once the person connects it again, the Host's identity and this device's access checked first.
 What was read before stays shown as last seen; disconnecting sends no stop and says nothing of the Avatar, whose state is read again only once connected.
 An answer still on its way when disconnecting is dropped.
@@ -232,7 +234,7 @@ This computer's connection to its own Host needs no verification.
 
 A remote Host's Access (`/settings/host/<id>/access`) works over this device's own connection to it (`services/access`: the pool's supervisor for that Host, its identity proved right before the credential goes); choosing it to manage disconnects no other Host.
 It is offered only once this device is paired and confirmed with that Host, and the Host checks the device's access again on every call.
-On the page, Invite a device only opens the form, and only its Create invitation makes one; Share and Copy sit beside the invitation's code; deciding a request shows the access it asks for and the access approving grants (the same scopes, said with whether managing other devices is included), its details an entry of the page apart from Reject and Approve; revoking is shown as a removal, never as the page's main action.
+On the page, Invite a device only opens the form, and only its Create invitation makes one; Share and Copy sit beside the invitation's code (a clipboard that refuses, or sharing that fails, is said so and the whole link shown to copy by hand; a share sheet dismissed is no failure); deciding a request shows the access it asks for and the access approving grants (the same scopes, said with whether managing other devices is included), its details an entry of the page apart from Reject and Approve; revoking is shown as a removal, never as the page's main action.
 Only a device granted `pair` invites, approves and revokes; one with `manage` alone is told it lacks the permission, and the Host refuses it too, whatever a page shows.
 A device never revokes itself from there.
 

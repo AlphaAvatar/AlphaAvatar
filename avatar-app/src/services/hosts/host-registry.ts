@@ -188,11 +188,17 @@ export interface LocalIdentity {
 /** Whether a secret is in the secret store, and how; `unknown` when it could not be read. */
 type Presence = SecretPersistence | null | "unknown";
 
+/** A change made here whose saving could not be told (Figma LC09; C41's record): `connect`,
+ * `disconnect`, or `forget` (the record's removal). Known until storage is read again, which says
+ * what is so; checked by reading it (`reread`), never made again. */
+export type Unsettled = "connect" | "disconnect" | "forget";
+
 interface Held {
   readonly credential: Presence;
+  readonly unsettled: Unsettled | null;
 }
 
-const NOTHING: Held = { credential: null };
+const NOTHING: Held = { credential: null, unsettled: null };
 
 export type TransportTrust = z.infer<typeof transportTrustSchema>;
 export type CredentialStage = z.infer<typeof stageSchema>;
@@ -227,6 +233,8 @@ export interface HostEntry {
   readonly local: boolean;
   /** Disconnected here by the person: not connected to until connected again (`setConnected`). */
   readonly disconnected: boolean;
+  /** A change of it made here whose saving could not be told, until storage is read again. */
+  readonly unsettled: Unsettled | null;
   readonly identity: {
     readonly state: IdentityState;
     readonly hostId: string | null;
@@ -456,6 +464,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     updatedAt: record.updatedAt,
     local: record.local,
     disconnected: record.disconnected,
+    unsettled: held.unsettled,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
       hostId: record.identity?.hostId ?? null,
@@ -641,8 +650,10 @@ export class HostRegistry {
 
     const held = new Map<string, Held>();
     for (const host of data.hosts) {
+      // What storage holds now says what is so: no change of it is unsettled any more.
       held.set(host.id, {
         credential: host.credential && (await this.#presence(credentialName(host.id, host.credential.secret))),
+        unsettled: null,
       });
     }
     this.#data = data;
@@ -972,6 +983,8 @@ export class HostRegistry {
       try {
         await this.#commit(data, next, "Forgetting the Host");
       } catch (error) {
+        // Whether the record went cannot be told: so it stays, said unsettled, until read again.
+        if (error instanceof HostRegistryError && error.outcome === "unknown") this.#hold(id, { unsettled: "forget" });
         this.#publish();
         if (!(error instanceof HostRegistryError)) throw error;
         // With no credential, only the record was to go: what it left is the commit's outcome.
@@ -1545,7 +1558,17 @@ export class HostRegistry {
       const record = this.#find(data, id);
       if (record.disconnected === !connected) return this.#entry(record);
       const next = { ...record, disconnected: !connected, updatedAt: this.#stamp() };
-      await this.#commit(data, replace(data, next), connected ? "Connecting the Host" : "Disconnecting the Host");
+      try {
+        await this.#commit(data, replace(data, next), connected ? "Connecting the Host" : "Disconnecting the Host");
+      } catch (error) {
+        // Not known whether it was saved: said unsettled for this Host, wherever it is shown,
+        // until storage is read again (Figma LC09); never written again by that.
+        if (error instanceof HostRegistryError && error.outcome === "unknown") {
+          this.#hold(id, { unsettled: connected ? "connect" : "disconnect" });
+          this.#publish();
+        }
+        throw error;
+      }
       return this.#entry(next);
     });
   }

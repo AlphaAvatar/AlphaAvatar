@@ -62,6 +62,7 @@ export default function Pair() {
       now={Date.now}
       connection={connection}
       stageOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.stage ?? null}
+      requestOf={(entryId) => saved.hosts.find((host) => host.id === entryId)?.credential.requestId ?? null}
       hostName={(entryId) => saved.hosts.find((host) => host.id === entryId)?.name ?? null}
       settings={settings}
       onClose={() => navigate.close("onboarding", paths.interaction)}

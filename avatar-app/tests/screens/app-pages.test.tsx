@@ -7,7 +7,6 @@ import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking, StyleSheet, Text } from "react-native";
 
-import { PageHeading } from "../../src/components/content/blocks";
 import { Button, Toggle } from "../../src/components/controls/inputs";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
@@ -126,14 +125,6 @@ describe("the shell", () => {
   });
 });
 
-describe("page headings", () => {
-  it("grow with the system's text size up to half again, so a long word still fits a 320-point phone; the lead grows all the way", async () => {
-    await render(<PageHeading title="Device management requires permission" lead="This device can use its granted capabilities." />);
-    expect(screen.getByRole("header", { name: "Device management requires permission" }).props.maxFontSizeMultiplier).toBe(1.5);
-    expect(screen.getByText("This device can use its granted capabilities.").props.maxFontSizeMultiplier).toBeUndefined();
-  });
-});
-
 describe("controls", () => {
   it("ring the one with focus in 2 points of blue, are at least 44 points, and say when disabled", async () => {
     await render(<Button label="Check now" onPress={jest.fn()} />);
@@ -235,7 +226,7 @@ describe("first use", () => {
   });
 
   it("O11 on a phone: a computer is the Host; its download page shared, an invitation opened", async () => {
-    const share = jest.fn(async (_text: string, _title: string) => true);
+    const share = jest.fn(async (_text: string, _title: string) => "shared" as const);
     await render(<InstallScreen client="mobile" share={share} />);
     expect(screen.getByText("Use a computer as your Host")).toBeTruthy();
     expect(screen.queryByLabelText("This computer")).toBeNull();
@@ -244,6 +235,18 @@ describe("first use", () => {
     expect(share).toHaveBeenCalledWith(QUICK_START, "Get AlphaAvatar");
     await fireEvent.press(screen.getByLabelText("Open invitation"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair");
+  });
+
+  it("review of 3acfe649, item 7: O11's sharing dismissed says nothing; failed, it says so and shows the link to copy by hand", async () => {
+    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "dismissed" | "failed"> => "dismissed");
+    await render(<InstallScreen client="mobile" share={share} />);
+    await fireEvent.press(screen.getByLabelText("Share link"));
+    expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();
+    expect(screen.queryByText(QUICK_START)).toBeNull();
+    share.mockImplementation(async () => "failed");
+    await fireEvent.press(screen.getByLabelText("Share link"));
+    expect(screen.getByText("Couldn't open sharing. Select the link below and copy it.")).toBeTruthy();
+    expect(screen.getByText(QUICK_START).props.selectable).toBe(true);
   });
 
   it("in Chinese: Add a Host and Get AlphaAvatar in Chinese, AlphaAvatar and Host kept", async () => {

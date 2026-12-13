@@ -55,6 +55,7 @@ function props(step: PairingStep, given: PairingActions, more: Partial<PairingSc
     now: () => Date.parse("2026-12-01T00:06:12Z"),
     connection: RUNNING,
     stageOf: () => null,
+    requestOf: () => null,
     onClose: () => undefined,
     onAddHost: () => undefined,
     onOpenHost: () => undefined,
@@ -250,8 +251,40 @@ describe("the pairing screens", () => {
     expect(dialog.getByText(/Leaving this page or pausing checks won't withdraw it/)).toBeTruthy();
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(dialog.getByLabelText("Withdraw request"));
-    expect(given.withdraw).toHaveBeenCalledWith("e");
+    expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
     expect(given.stopWaiting).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 3acfe649, item 2: a withdrawal asked about one request never withdraws the next one made for the same Host on the page", async () => {
+    const given = actions();
+    const shown = await render(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST }, given)} />);
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    expect(screen.getByTestId("dialog")).toBeTruthy();
+
+    // R1 ends while asked (its time up): the question goes with it.
+    await shown.rerender(<PairingScreen {...props({ step: "expired", entryId: "e" }, given)} />);
+    expect(screen.queryByTestId("dialog")).toBeNull();
+
+    // R2 for the same Host, made on the same page: no question comes back for it.
+    const next = { ...REQUEST, requestId: "r2" };
+    await shown.rerender(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: next }, given)} />);
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(given.withdraw).not.toHaveBeenCalled();
+
+    // Asked about R2 itself, its confirmation withdraws R2, named as such.
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
+    expect(given.withdraw).toHaveBeenCalledWith("e", "r2");
+  });
+
+  it("review of 3acfe649, item 2: the pairing kept for the Host becoming another request ends a withdrawal asked about", async () => {
+    const given = actions();
+    const shown = await render(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r1" })} />);
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    expect(screen.getByTestId("dialog")).toBeTruthy();
+    await shown.rerender(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r2" })} />);
+    expect(screen.queryByTestId("dialog")).toBeNull(); // The pairing kept is another request now
+    expect(given.withdraw).not.toHaveBeenCalled();
   });
 
   it("close the question about withdrawing as keeping waiting, by its cancel or Escape (the system's request to close)", async () => {
@@ -278,7 +311,7 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Withdraw request"));
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
-    expect(given.withdraw).toHaveBeenCalledWith("e");
+    expect(given.withdraw).toHaveBeenCalledWith("e", null);
   });
 
   it("say pairing could not be prepared when nothing was sent (O41): what storage said and left, no request on the Host; tried again from a check", async () => {

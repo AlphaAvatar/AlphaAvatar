@@ -9,7 +9,7 @@
 import { useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 
-import { PageHeading } from "../../../../../components/content/blocks";
+import { Body, PageHeading } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
 import { ChoiceGroup, ChoiceRow, SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
@@ -25,17 +25,19 @@ export interface InstallScreenProps {
   /** This page is served by a Host on this same computer (a browser): ask it as this computer's
    * first device, without a code (O10 "AlphaAvatar already installed" → O12). */
   readonly onAuthorizeHere?: () => void;
-  /** The system's share sheet, where the platform has one. */
-  readonly share: ((text: string, title: string) => Promise<boolean>) | null;
+  /** The system's share sheet, where the platform has one: a sheet dismissed by the person is no
+   * failure; one that could not open is said so, the link shown to copy by hand. */
+  readonly share: ((text: string, title: string) => Promise<"shared" | "dismissed" | "failed">) | null;
 }
 
 export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenProps) {
   const navigate = useNavigate();
   const i = useText().add.install;
   const [where, setWhere] = useState<"here" | "other">("here");
+  const [shareFailed, setShareFailed] = useState(false);
   const downloads = () => void Linking.openURL(QUICK_START).catch(() => undefined);
   const invitation: ButtonProps = { label: i.openInvitation, onPress: () => navigate.replace(paths.pair()), primary: true };
-  const shared: ButtonProps[] = share === null ? [{ label: i.downloads, onPress: downloads }] : [{ label: i.shareLink, onPress: () => void share(QUICK_START, i.shareTitle) }];
+  const shared: ButtonProps[] = share === null ? [{ label: i.downloads, onPress: downloads }] : [{ label: i.shareLink, onPress: () => void share(QUICK_START, i.shareTitle).then((done) => setShareFailed(done === "failed")) }];
   const phone = client === "mobile";
   const here = !phone && where === "here";
 
@@ -76,6 +78,12 @@ export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenP
         )}
       </View>
       {phone ? null : <Text style={styles.note}>{i.note}</Text>}
+      {shareFailed ? (
+        <View style={styles.section} accessibilityLiveRegion="polite">
+          <Text style={styles.note}>{i.shareFailed}</Text>
+          <Body code>{QUICK_START}</Body>
+        </View>
+      ) : null}
     </AddHostShell>
   );
 }

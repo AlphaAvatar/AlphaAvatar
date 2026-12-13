@@ -49,6 +49,7 @@ export const add = {
     sendDetail: "Install AlphaAvatar on a supported computer. Server installation is in advanced help.",
     shareLink: "Share link",
     shareTitle: "Get AlphaAvatar",
+    shareFailed: "Couldn't open sharing. Select the link below and copy it.",
     available: "A Host is already available",
     availableDetail: "Open its invitation or scan its invitation code.",
     openInvitation: "Open invitation",

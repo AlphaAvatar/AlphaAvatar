@@ -8,6 +8,8 @@ export const host = {
   problemTitle: (name: string) => `Couldn't manage ${name} from Settings`,
   problemNothing: "Nothing below is read from it until it is chosen.",
   tryAgain: "Try again",
+  /** Choosing it as the Host Settings manages failed: what storage reported, where it did. */
+  notChosen: (reason: string | null) => (reason === null ? "It could not be chosen." : `It could not be chosen: ${reason}.`),
   /** Under the Host's name on its pages (Figma C05). */
   remote: "Remote device",
   thisComputer: "This computer",
@@ -19,6 +21,11 @@ export const host = {
   devicesAndAccessDetail: "Devices, invitations and permissions",
   /** Without the navigation column: the Host's other pages (Figma C05 Mobile). */
   more: "More for this Host",
+  /** Until the Avatar page takes them: what runs, what is saved, and a restart waited for. */
+  running: "Running configuration",
+  runningShow: "Show running configuration",
+  runningHide: "Hide running configuration",
+  runningNote: "What runs is what the Avatar started with; the saved configuration (Setup) is what the Host keeps. They can differ until the Avatar restarts.",
   setupDetail: "Saved bundles and default",
   /** What a state calls for, where this App can do it. */
   next: { reviewIdentity: "Review Host identity", continuePairing: "Continue pairing", addRoute: "Add a route", pairAgain: "Pair again", pair: "Pair this Host" },
@@ -96,7 +103,6 @@ export const host = {
       disconnected: "Disconnected on this device",
       checking: "Checking routes",
       server: "The connection is temporarily unavailable",
-      backup: "Connected via backup route",
       connected: "Connected",
       noRoute: "No available route",
       offline: "This device is offline",
@@ -111,8 +117,8 @@ export const host = {
     /** The connection in use, as the Overview's Connection details row says it. */
     inUse: {
       usual: "Usual connection in use",
-      backup: "Backup connection in use",
-      usualUnavailable: "Your usual connection is unavailable.",
+      /** Another saved route taken: no more than that (it may answer first, or be this network's). */
+      other: (address: string) => `Connected over ${address}`,
       local: "On this computer",
     },
     routes: {
@@ -126,7 +132,6 @@ export const host = {
       fromLastAnswer: "Facts below are from the last answer read; checking again.",
       current: (taken: string) => `Current: ${taken}`,
       taken: (address: string, kind: string) => `${address} (${kind})`,
-      notTaken: (address: string) => `Not taken this time: ${address}`,
       sameIdentity: "Same Host identity, verified over this route.",
       noRouteWhy: "This device has no route to this Host: its signed document withdrew the ones it listed.",
       noRouteFix: "Add an address the Host can be reached at, or pair again.",
@@ -235,6 +240,41 @@ export const host = {
       operation: (operation: string) => `Operation under way: ${operation}.`,
       notStopped: "The management connection is not current: this does not mean the Avatar stopped.",
     },
+    /** What the Avatar was started with, the saved configuration, and a restart waited for
+     * (until the Avatar page takes them). */
+    running: {
+      caption: "Running configuration",
+      notRunning: "Not running",
+      noRun: "No run reported since the Host started.",
+      file: (name: string) => `Explicit file · ${name}`,
+      bundle: (name: string) => `Bundle · ${name}`,
+      asked: (target: string) => `Asked to start: ${target}`,
+      noSource: "Source not reported.",
+      source: (file: string) => `Source: ${file}`,
+      byDefault: "Chosen as the default bundle (no name given).",
+      byName: "Started by name.",
+      live: (state: string, origin: string) => `${state} · ${origin}`,
+      lastRun: (started: string, origin: string) => `Last run: ${started}. ${origin}`,
+    },
+    saved: {
+      caption: "Saved bundles",
+      none: "No bundles found",
+      count: (count: number) => `${count} ${count === 1 ? "bundle" : "bundles"}`,
+      notEstablished: "This alone does not establish that the Host is unconfigured: a run can name its own file.",
+      defaultNotSet: "Default bundle: not set.",
+      defaultIs: (name: string) => `Default bundle: ${name}.`,
+      profiles: (count: number) => `${count} ${count === 1 ? "profile" : "profiles"}.`,
+      problem: (problem: string) => `Settings problem reported: ${problem}`,
+    },
+    restart: {
+      caption: "Configuration snapshots",
+      required: "Saved changes require restart",
+      changed: (files: string) => `Changed: ${files}`,
+      none: "No restart reported",
+      noneLine: "The Host reports no saved change waiting for this run to restart.",
+      notApplicable: "Not applicable",
+      notApplicableLine: "No Avatar is running, so no restart applies.",
+    },
     host: {
       caption: "Host",
       version: (version: string) => `Version ${version}`,
@@ -287,7 +327,6 @@ export const connection = {
   noAddress: "No address taken yet.",
   localReach: "Through AlphaAvatar's link to this Host",
   localReachLine: "Its local socket, this computer's user's own. No address, route or network: none to add or remove.",
-  sameHost: "This is still the same saved Host.",
   browser: "Browser guarantee: a browser cannot inspect or pin the actual TLS key. HTTPS plus the Host's signed identity is weaker than the native check. There is no certificate bypass.",
   separate: "Connection, Avatar and media are checked separately. A lost connection does not prove Avatar has stopped.",
   saved: "Saved on this device",

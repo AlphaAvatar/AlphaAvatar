@@ -6,19 +6,21 @@
 import { FactCard, Note, PageHeading, Panel } from "../../components/content/blocks";
 import { paths, useNavigate } from "../../components/shell/navigation";
 import { Shell } from "../../components/shell/shell";
+import { useText } from "../../i18n";
 
 export function InteractionScreen({ hasHosts }: { readonly hasHosts: boolean | null }) {
   const navigate = useNavigate();
+  const t = useText().interaction;
   return (
     <Shell
       section="interaction"
-      location={{ title: "Interaction", subtitle: "This device" }}
-      footer={hasHosts === false ? { actions: [{ label: "Connect a Host", onPress: () => navigate.go(paths.welcome), primary: true }] } : undefined}
+      location={{ title: t.title, subtitle: t.subtitle }}
+      footer={hasHosts === false ? { actions: [{ label: t.connect, onPress: () => navigate.go(paths.welcome), primary: true }] } : undefined}
     >
-      <PageHeading title="Interaction" lead="Conversations with your Avatar will take place here." />
-      <Panel side={<Note title="Not tied to Settings">Choosing a Host in Settings chooses what Settings manages, not where conversations run.</Note>}>
-        <FactCard fact={{ caption: "Sessions", title: "Not available in this App yet", lines: ["This App does not start sessions or media: nothing here is a session."] }} />
-        {hasHosts === false ? <FactCard fact={{ caption: "Hosts", title: "No Host connected", lines: ["Connect this App to a Host first."] }} /> : null}
+      <PageHeading title={t.title} lead={t.lead} />
+      <Panel side={<Note title={t.noteTitle}>{t.note}</Note>}>
+        <FactCard fact={{ caption: t.sessions, title: t.notYet, lines: [t.noSessions] }} />
+        {hasHosts === false ? <FactCard fact={{ caption: t.hosts, title: t.noHost, lines: [t.connectFirst] }} /> : null}
       </Panel>
     </Shell>
   );

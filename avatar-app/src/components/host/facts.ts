@@ -81,12 +81,14 @@ function observedFact<T>(
   return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive" };
 }
 
-/** Whether the route the last check took is a backup one: another than the usual route. */
-function viaBackup(state: ConnectionState, entry: HostEntry): boolean {
-  return state.route !== null && entry.routes.length > 1 && state.route.address !== entry.address;
+/** The route the last check took, when it is another than the usual one (the address shown).
+ * Another route taken says only that: it may have answered first, or be this network's preferred
+ * one; nothing here shows the usual one failed, so it is never called unavailable. */
+function otherRoute(state: ConnectionState, entry: HostEntry): string | null {
+  return state.route !== null && state.route.address !== entry.address ? state.route.address : null;
 }
 
-function linkOf(state: ConnectionState, entry: HostEntry, web: boolean, text: FactText): { readonly title: string; readonly tone?: StateTone } {
+function linkOf(state: ConnectionState, web: boolean, text: FactText): { readonly title: string; readonly tone?: StateTone } {
   const t = text.link;
   const { link } = state;
   if (state.supervision === "paused") return { title: t.paused };
@@ -97,7 +99,7 @@ function linkOf(state: ConnectionState, entry: HostEntry, web: boolean, text: Fa
     case "reachable":
       // Something answered, with an error (a 5xx, at /hello too): not a version to update.
       if (link.reason === "server") return { title: t.server, tone: "waiting" };
-      return { title: viaBackup(state, entry) ? t.backup : t.connected, tone: "healthy" };
+      return { title: t.connected, tone: "healthy" };
     case "unreachable":
       switch (link.reason) {
         case "no_route":
@@ -119,8 +121,8 @@ function linkOf(state: ConnectionState, entry: HostEntry, web: boolean, text: Fa
 }
 
 /** How the Host's connection stands, in a few words: the status beside its name on its pages. */
-export function linkFact(state: ConnectionState, entry: HostEntry, client: ClientProfile, text: FactText): { readonly title: string; readonly tone?: StateTone } {
-  return linkOf(state, entry, client.kind === "browser", text);
+export function linkFact(state: ConnectionState, client: ClientProfile, text: FactText): { readonly title: string; readonly tone?: StateTone } {
+  return linkOf(state, client.kind === "browser", text);
 }
 
 /** A saved Host in a list: what is saved on this device, and, for the one managed, how it is. */
@@ -132,26 +134,27 @@ export function hostSummary(entry: HostEntry, state: ConnectionState, text: Fact
     ? s.yours
     : { none: s.none, pairing: s.pairing, held: s.held(scopes.includes("manage") ? "manage" : scopes.join(", ")), unknown: s.unknown }[entry.credential.state];
   if (!about(state, entry)) return { caption, title: credential, lines: [s.notChecked] };
-  const link = linkOf(state, entry, false, text);
+  const link = linkOf(state, false, text);
   return { caption, title: `${link.title} · ${credential}`, tone: link.tone };
 }
 
 /** The connection in use, as the Overview's Connection details row says it (Figma C05): the
- * usual one, or a backup one while the usual one is unavailable; otherwise how it stands. */
+ * usual one, or the other route taken, as no more than that; otherwise how it stands. */
 export function connectionInUse(state: ConnectionState, entry: HostEntry, client: ClientProfile, text: FactText): string[] {
   const { link } = state;
-  if (state.supervision !== "active" || link.state !== "reachable" || link.reason === "server") return [linkFact(state, entry, client, text).title];
+  if (state.supervision !== "active" || link.state !== "reachable" || link.reason === "server") return [linkFact(state, client, text).title];
   if (entry.local) return [text.inUse.local];
-  return viaBackup(state, entry) ? [text.inUse.backup, text.inUse.usualUnavailable] : [text.inUse.usual];
+  const other = otherRoute(state, entry);
+  return other !== null ? [text.inUse.other(other)] : [text.inUse.usual];
 }
 
-/** The routes card: which route answered (a backup one, or none), from what the last check found. */
+/** The routes card: which route answered (or none), from what the last check found. */
 /** `client`: what this App is: a browser's limits are said as a browser's, a build's as a build's. */
 export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile, text: FactText): FactModel {
   const r = text.routes;
   const web = client.kind === "browser";
   const { link, route } = state;
-  const { title, tone } = linkFact(state, entry, client, text);
+  const { title, tone } = linkFact(state, client, text);
   const lines: string[] = [];
   const count = entry.routes.length;
   const checked = link.checkedAt === null ? null : state.checking ? text.checkedAgain(ago(link.checkedAt, now, text)) : text.checkedLine(ago(link.checkedAt, now, text));
@@ -171,7 +174,6 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
         break;
       }
       if (route !== null) lines.push(r.current(r.taken(route.address, text.routeKinds[route.kind])));
-      if (viaBackup(state, entry) && entry.address !== null) lines.push(r.notTaken(entry.address));
       if (state.identity.freshness === "current" && state.identity.value.state === "verified") lines.push(r.sameIdentity);
       break;
     case "unreachable":
@@ -304,6 +306,58 @@ export function avatarFact(state: ConnectionState, now: number, text: FactText):
   }, text);
   if (state.avatar.freshness !== "last_seen") return fact;
   return { ...fact, lines: [...(fact.lines ?? []), t.notStopped] };
+}
+
+function basename(file: string): string {
+  return file.split(/[\\/]/).filter(Boolean).pop() ?? file;
+}
+
+/**
+ * What the run in progress (or the last one) was started with, as the Host's Avatar answer
+ * reports it, and only that: the card's freshness is that answer's. A run's `source.default` says
+ * how it was chosen (no name given: the default bundle), not whether the bundle is the default:
+ * that is the saved configuration's fact, read apart and shown on its own card with its own
+ * freshness (`savedConfigFact`). Shown until the Avatar page takes it.
+ */
+export function runningConfigFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.running;
+  const a = text.avatar;
+  return observedFact(t.caption, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
+    const source = avatar.run?.source ?? null;
+    const live = avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping";
+    const failure = avatar.run?.failure ? a.failure(avatar.run.failure.stage, avatar.run.failure.message) : null;
+    if (avatar.run === null) return { title: t.notRunning, lines: [t.noRun] };
+    const started = source === null ? null : source.file !== null ? t.file(basename(source.file)) : source.bundle !== null ? t.bundle(source.bundle) : null;
+    const origin = source === null ? (avatar.run.target !== null ? t.asked(avatar.run.target) : t.noSource) : source.file !== null ? t.source(source.file) : source.default ? t.byDefault : t.byName;
+    if (live) return { title: started ?? a.states[avatar.state], lines: [t.live(a.states[avatar.state], origin)] };
+    return { title: t.notRunning, lines: [started === null ? origin : t.lastRun(started, origin), failure].filter((line): line is string => line !== null) };
+  }, text);
+}
+
+/** The bundles saved on the Host and its default, never read as "configured" or not. */
+export function savedConfigFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.saved;
+  return observedFact(t.caption, state.configs, now, { title: text.unknown, lines: [text.avatar.managementOnly] }, (list) => {
+    const lines: string[] = [];
+    if (list.bundles.length === 0) lines.push(t.notEstablished);
+    lines.push(list.default_bundle === null ? t.defaultNotSet : t.defaultIs(list.default_bundle));
+    lines.push(t.profiles(list.profiles.length));
+    if (list.settings_problem !== null) lines.push(t.problem(list.settings_problem));
+    return { title: list.bundles.length === 0 ? t.none : t.count(list.bundles.length), lines };
+  }, text);
+}
+
+/**
+ * Whether saved changes wait for a restart: said for a run in progress only. With none running it
+ * does not apply; `restart_required` false is "none reported", never "nothing changed".
+ */
+export function restartFact(state: ConnectionState, now: number, text: FactText): FactModel {
+  const t = text.restart;
+  return observedFact(t.caption, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
+    if (avatar.restart_required) return { title: t.required, lines: avatar.changed_files.length > 0 ? [t.changed(avatar.changed_files.join(", "))] : [] };
+    const live = avatar.run !== null && (avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping");
+    return live ? { title: t.none, lines: [t.noneLine] } : { title: t.notApplicable, lines: [t.notApplicableLine] };
+  }, text);
 }
 
 /** The Host behind the connection, for diagnosis. */

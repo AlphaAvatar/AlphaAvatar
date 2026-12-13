@@ -97,9 +97,32 @@ describe("Devices & access", () => {
       expect(actions.back).toHaveBeenCalledTimes(1);
       expect(onHome).not.toHaveBeenCalled();
     }
-    // Something under way goes on when left: back to the Host app, not a step that waits for it.
-    await recovery({ step: "verifying" });
-    expect(screen.getByLabelText("Back to AlphaAvatar Host")).toBeTruthy();
+  });
+
+  it("review of 3acfe649, item 1: no back at all while an operation or its result is pending: it is never dropped for a new one; Close stays, deciding nothing", async () => {
+    const window = { generation: "g", opened_at: "2026-12-07T00:00:00Z", expires_at: "2099-01-01T00:00:00Z", reopened: true, ended: null };
+    const operation = "b3Blbi1vcGVyYXRpb24tMQ";
+    const pending: RecoveryStep[] = [
+      { step: "verifying" },
+      { step: "opening" },
+      { step: "closing" },
+      { step: "open", window, waiting: null, operation, kept: false },
+      { step: "unknown", doing: "open", unread: false, pending: false, operation },
+      { step: "another_host", operation },
+    ];
+    for (const step of pending) {
+      const actions = await recovery(step);
+      for (const label of ["Back to recovery", "Back to AlphaAvatar Host", "Back", "Back to devices"]) expect(screen.queryByLabelText(label)).toBeNull();
+      expect(screen.getByLabelText("Close")).toBeTruthy();
+      expect(actions.back).not.toHaveBeenCalled();
+      expect(onHome).not.toHaveBeenCalled();
+    }
+    // What a result not known offers is checking that very operation.
+    const actions = await recovery({ step: "unknown", doing: "open", unread: false, pending: false, operation });
+    await fireEvent.press(screen.getByLabelText("Continue checking"));
+    expect(actions.check).toHaveBeenCalledTimes(1);
+    expect(actions.verify).not.toHaveBeenCalled();
+    expect(actions.allowBrowser).not.toHaveBeenCalled();
   });
 
   it("in Chinese: recovery in the App's terms", async () => {

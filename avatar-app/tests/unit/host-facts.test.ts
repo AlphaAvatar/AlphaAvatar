@@ -11,8 +11,8 @@ import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
 import { zhHans } from "../../src/i18n/messages/zh-Hans";
 import { APP_VERSIONS } from "../../src/protocol";
-import { UNCONFIRMED, compatibilityOf, current, unreadable } from "../../src/services/connection/connection-view";
-import { NOW, avatarView, connected, lost, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
+import { UNCONFIRMED, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
+import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");
 
@@ -30,6 +30,9 @@ const hostSummary = bound(facts.hostSummary);
 const identityFact = bound(facts.identityFact);
 const linkFact = bound(facts.linkFact);
 const routesFact = bound(facts.routesFact);
+const runningConfigFact = bound(facts.runningConfigFact);
+const savedConfigFact = bound(facts.savedConfigFact);
+const restartFact = bound(facts.restartFact);
 const versionAdvice = (value: Parameters<typeof versions.versionAdvice>[0], text = EN.versions) => versions.versionAdvice(value, text);
 
 describe("a Host's facts", () => {
@@ -91,7 +94,7 @@ describe("a Host's facts", () => {
     expect(compatibilityFact(failing, NOW).title).toBe("Compatibility unknown");
   });
 
-  it("tell a backup route answering, a route failing, and no route at all apart, one Host throughout", () => {
+  it("tell another route answering, a route failing, and no route at all apart, one Host throughout; another route taken says only which (review of 3acfe649, item 8)", () => {
     const entry = savedHost({
       routes: [
         { address: "https://my-mac.local:8091", source: "manual", trust: null },
@@ -100,8 +103,10 @@ describe("a Host's facts", () => {
     });
     const backup = connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } });
     const routes = routesFact(backup, entry, NOW, MOBILE);
-    expect(routes.title).toBe("Connected via backup route");
-    expect(routes.lines).toEqual(expect.arrayContaining(["Current: https://my-mac-backup.local:8443 (local network)", "Not taken this time: https://my-mac.local:8091", "Same Host identity, verified over this route."]));
+    expect(routes.title).toBe("Connected");
+    expect(routes.lines).toEqual(expect.arrayContaining(["Current: https://my-mac-backup.local:8443 (local network)", "Same Host identity, verified over this route."]));
+    // Taken first, or this network's preferred: nothing says the usual one failed.
+    expect(text(routes)).not.toMatch(/backup (route|connection)|unavailable|not taken/i);
 
     expect(routesFact(connected(entry), entry, NOW, MOBILE).title).toBe("Connected");
     const failed = routesFact(lost(connected(entry)), entry, NOW, MOBILE);
@@ -150,7 +155,7 @@ describe("a Host's facts", () => {
     expect(text(avatarFact(state, NOW))).not.toMatch(/invalid/i);
   });
 
-  it("say the connection in use as the Overview does: the usual one, a backup one while the usual one is unavailable, else how it stands", () => {
+  it("say the connection in use as the Overview does: the usual one, or the route taken, never the usual one unavailable without a failure seen (review of 3acfe649, item 8); else how it stands", () => {
     const entry = savedHost({
       routes: [
         { address: "https://my-mac.local:8091", source: "manual", trust: null },
@@ -159,7 +164,7 @@ describe("a Host's facts", () => {
     });
     expect(connectionInUse(connected(entry), entry, MOBILE)).toEqual(["Usual connection in use"]);
     const backup = connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } });
-    expect(connectionInUse(backup, entry, MOBILE)).toEqual(["Backup connection in use", "Your usual connection is unavailable."]);
+    expect(connectionInUse(backup, entry, MOBILE)).toEqual(["Connected over https://my-mac-backup.local:8443"]);
     expect(connectionInUse(lost(connected(entry)), entry, MOBILE)).toEqual(["No route answered"]);
     expect(connectionInUse({ ...connected(entry), supervision: "disconnected" }, entry, MOBILE)).toEqual(["Disconnected on this device"]);
   });
@@ -167,12 +172,12 @@ describe("a Host's facts", () => {
   it("speak the page's language when given its text, English otherwise", () => {
     const entry = savedHost();
     const zh = zhHans.host.facts;
-    expect(linkFact(connected(entry), entry, MOBILE, zh).title).toBe("已连接");
+    expect(linkFact(connected(entry), MOBILE, zh).title).toBe("已连接");
     expect(identityFact(connected(entry), entry, NOW, zh)).toMatchObject({ caption: "身份 · 当前", title: "已核对 My Mac" });
     expect(text(avatarFact(connected(entry), NOW, zh))).toContain("刚刚确认。");
     expect(versionAdvice(UNCONFIRMED, zh.versions).title).toBe("兼容性未知");
     expect(routesFact(lost(connected(entry)), entry, NOW, MOBILE, zh).lines).toContain("请求失败无法说明 Host 或它的 Avatar 是否已停止。");
-    expect(linkFact(connected(entry), entry, MOBILE).title).toBe("Connected");
+    expect(linkFact(connected(entry), MOBILE).title).toBe("Connected");
   });
 
   it("show a Host whose choice failed as not being checked, with nothing to check again", () => {
@@ -198,5 +203,80 @@ describe("a Host's facts", () => {
     expect(text(changed)).toContain("Your saved access was not sent");
     const unlisted = identityFact(connected(entry, { identity: current({ state: "unverified", recordedHostId: "hostid-a", observedHostId: null, fingerprint: null, problem: "not_listed" }, NOW) }), entry, NOW);
     expect(unlisted.title).toBe("Connection key not authorized");
+  });
+});
+
+// Kept until the Avatar page takes them (review of 3acfe649, item 5): what runs, what is saved,
+// and a restart waited for, as the Host reports each.
+describe("a Host's running and saved configuration", () => {
+  it("show an explicit file's run as running with its real source, and no bundle as not established unconfigured", () => {
+    const entry = savedHost();
+    const state = connected(entry, {
+      avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/custom.yaml" }, target: "/home/owner/configs/custom.yaml" }) }), NOW),
+      configs: current(configList(), NOW),
+    });
+    expect(runningConfigFact(state, NOW)).toMatchObject({ title: "Explicit file · custom.yaml", lines: expect.arrayContaining(["Running · Source: /home/owner/configs/custom.yaml"]) });
+    const saved = savedConfigFact(state, NOW);
+    expect(saved.title).toBe("No bundles found");
+    expect(text(saved)).toContain("does not establish that the Host is unconfigured");
+    expect(text(saved)).toContain("Default bundle: not set.");
+    expect(text(saved)).not.toMatch(/not configured|unconfigured\./);
+  });
+
+  it("say how a bundle was chosen (by name, or as the default), and leave which bundle the saved default is to the saved bundles", () => {
+    const entry = savedHost();
+    const saved = current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "1" }], default_bundle: "home" }), NOW);
+    const started = (bundle: string, chosenAsDefault: boolean) =>
+      connected(entry, { configs: saved, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle, default: chosenAsDefault, file: null }, target: chosenAsDefault ? null : bundle }) }), NOW) });
+
+    // The default bundle, named explicitly: started by name; the saved default said by its own card.
+    const named = runningConfigFact(started("home", false), NOW);
+    expect(named.title).toBe("Bundle · home");
+    expect(named.lines).toContain("Running · Started by name.");
+    expect(text(named)).not.toMatch(/default/);
+    expect(savedConfigFact(started("home", false), NOW).lines).toContain("Default bundle: home.");
+
+    expect(runningConfigFact(started("home", true), NOW).lines).toContain("Running · Chosen as the default bundle (no name given).");
+    expect(text(runningConfigFact(started("lab", false), NOW))).not.toMatch(/default/);
+  });
+
+  it("never show the saved configuration under the Avatar answer's freshness: an Avatar read now, bundles read before", () => {
+    const entry = savedHost();
+    const before = NOW - 5 * 60_000;
+    const state = connected(entry, {
+      avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "home", default: false, file: null }, target: "home" }) }), NOW),
+      configs: lastSeen(current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), before)),
+    });
+    const running = runningConfigFact(state, NOW);
+    expect(running.caption).toBe("Running configuration · Current");
+    expect(text(running)).not.toMatch(/default bundle|saved/i);
+
+    const saved = savedConfigFact(state, NOW);
+    expect(saved.caption).toBe(`Saved bundles · Last seen ${clockTime(before)}`);
+    expect(saved.title).toBe("Last seen: 1 bundle");
+    expect(saved.lines).toContain("Default bundle: home.");
+    expect(text(saved)).not.toContain("Checked just now.");
+  });
+
+  it("title a run starting with no source reported as starting, never running", () => {
+    const entry = savedHost();
+    const starting = connected(entry, { avatar: current(avatarView({ state: "starting", run: runOf({ state: "starting", source: null, target: "lab" }) }), NOW) });
+    expect(runningConfigFact(starting, NOW)).toMatchObject({ title: "Starting", lines: expect.arrayContaining(["Starting · Asked to start: lab"]) });
+  });
+
+  it("say saved changes need a restart, with the files changed", () => {
+    const entry = savedHost();
+    const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf(), restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW) });
+    expect(restartFact(state, NOW)).toMatchObject({ title: "Saved changes require restart", lines: expect.arrayContaining(["Changed: bundles/home.yaml"]) });
+  });
+
+  it("read no restart required as none reported for a run, as not applicable with none, and unknown before it is read", () => {
+    const entry = savedHost();
+    expect(restartFact(connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) }), NOW).title).toBe("No restart reported");
+    // A new, empty Host: stopped, nothing run.
+    expect(restartFact(connected(entry), NOW).title).toBe("Not applicable");
+    expect(restartFact(connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ state: "failed" }) }), NOW) }), NOW).title).toBe("Not applicable");
+    expect(restartFact(pendingState(entry), NOW).title).toBe("Unknown");
+    for (const state of [connected(entry), pendingState(entry)]) expect(text(restartFact(state, NOW))).not.toMatch(/have not changed/);
   });
 });

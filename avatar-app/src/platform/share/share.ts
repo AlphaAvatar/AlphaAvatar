@@ -4,11 +4,15 @@
  * application's own scheme), shared where the browser offers its share sheet. Neither is offered
  * where it cannot be done.
  */
+/** Whether the text reached the clipboard: an API offered may still refuse (no permission, the
+ * page not focused). */
+export type Copied = "copied" | "failed";
+/** Whether it was shared, the sheet dismissed by the person (nothing to say), or sharing failed. */
+export type Shared = "shared" | "dismissed" | "failed";
+
 export interface TextOut {
-  /** Copy `text`; false when this page may not write the clipboard. */
-  readonly copy: ((text: string) => Promise<boolean>) | null;
-  /** Offer `text` to the system's share sheet; false when the person dismissed it. */
-  readonly share: ((text: string, title: string) => Promise<boolean>) | null;
+  readonly copy: ((text: string) => Promise<Copied>) | null;
+  readonly share: ((text: string, title: string) => Promise<Shared>) | null;
 }
 
 interface PageNavigator {
@@ -26,9 +30,9 @@ export function textOut(): TextOut {
         : async (text) => {
             try {
               await clipboard.writeText(text);
-              return true;
+              return "copied";
             } catch {
-              return false;
+              return "failed";
             }
           },
     share:
@@ -37,9 +41,10 @@ export function textOut(): TextOut {
         : async (text, title) => {
             try {
               await page.share!({ text, title });
-              return true;
-            } catch {
-              return false; // Dismissed, or refused: nothing was shared
+              return "shared";
+            } catch (error) {
+              // Dismissed by the person (AbortError) is no failure; anything else is.
+              return (error as { name?: string } | null)?.name === "AbortError" ? "dismissed" : "failed";
             }
           },
   };

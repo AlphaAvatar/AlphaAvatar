@@ -132,7 +132,8 @@ The root layout's `TextProvider` gives the language shown; pages ask for the tex
 A page rendered without a provider (a test of one page) is in English.
 
 Host names, addresses, IDs and what a person typed are shown as they are.
-This round's text covers Settings' frames, the Settings overview, App preferences and Language; the other pages are still in English until their text moves here.
+Every page's text is here, each function's in its own folder (`messages/<function>/en.ts` and `zh-Hans.ts`: a Host's pages, Access, adding a Host, the Host window), the rest in `messages/en.ts` and `zh-Hans.ts`.
+Services stay language-neutral: a failure with a kind, stage or storage code is worded by the page from that code. Text a service or the Host gives in its own words is shown as given, in English, until it has a code: what the Host reports (a run's failure, its service's problem, why an invitation names no reachable route) and a few reading failures (Access's, this computer's Host's).
 
 ### The language chosen
 

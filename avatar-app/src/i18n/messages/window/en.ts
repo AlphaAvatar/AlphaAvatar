@@ -117,7 +117,7 @@ export const hostWindow = {
     decisionTitle: "Host records your access decision",
     decisionLine: "Host records permission only after required authentication succeeds",
     twoChecks: "Two separate checks",
-    twoChecksLine: "System authentication verifies who's using this computer. The Host records the access decision separately. Canceling authentication or leaving this page keeps the request pending.",
+    twoChecksLine: "System authentication verifies who's using this computer; the Host records the access decision separately. Canceling the system prompt decides nothing: the request stays pending. Going back or closing this window doesn't cancel the prompt: completed, the approval is still recorded, and this window shows the Host's result when opened again.",
     authStatus: "Waiting for system authentication…",
     cancelAuth: "Cancel authentication",
     recordingApproval: "Recording your approval",

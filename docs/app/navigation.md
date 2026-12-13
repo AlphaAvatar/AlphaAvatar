@@ -66,7 +66,8 @@ A view inside the Access page (the invitation form, an invitation, a request and
 Adding a Host opened from Settings goes up through Add Host to Add a Host, and through Hosts or Settings out of it, closing it up to that page.
 
 A page action that returns is the page's own: the Language page's Done returns to App preferences; the save mode opened from pairing (Change save mode) returns to that pairing page when done.
-In the Host window, which has no path, each view keeps one Back at the top: to Access from a view, to the window's home from Access.
+In the Host window, which has no path, each view keeps one Back at the top: to Access from a view, to the window's home from Access. Recovering access has none while an operation or its result is pending (the system's prompt, opening or closing the window, a window open, a result not known, another Host answering): going back would drop the operation being checked, and verifying again would send a new one; the window's Close stays.
+On the first launch of the desktop application, this computer's Host's page has Settings' frame but is getting started's: its Back to app closes getting started where it belongs (Interaction), never to the App's start, which would show it again.
 
 ### Closing a flow
 
@@ -78,7 +79,7 @@ The pairing page remembers which invitation each history entry took: coming back
 
 ### Cancelling, and results not known
 
-- **Pairing.** Leaving or closing the pairing page withdraws nothing: coming back resumes the same request. Only Cancel request (or Withdraw request) withdraws it; if the Host approved it first, this device's access is removed instead (it revokes itself; other devices keep theirs). Choosing the paired Host as the one this App manages belongs to the pairing page: left before that choice is written, it is not written, and it finishes when the page is shown again, asking the Host nothing again.
+- **Pairing.** Leaving or closing the pairing page withdraws nothing: coming back resumes the same request. Only Cancel request (or Withdraw request) withdraws it; if the Host approved it first, this device's access is removed instead (it revokes itself; other devices keep theirs). Choosing the paired Host as the one this App manages belongs to the pairing page: left before that choice is written, it is not written, and it finishes when the page is shown again, asking the Host nothing again. A withdrawal asked about is of that request: once it ends, or another is made for the same Host, the question goes, and the confirmation is checked against the request shown before anything is sent.
 - **Access.** A change sent (a decision, an invitation, a revocation) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
 - **Disconnect, Forget and Revoke** each change one thing ([Hosts in the App](hosts.md#disconnect-forget-and-revoke)): disconnecting and forgetting are asked on the Host's Connection page, revoking is the Host's, from Access.
 - **Save mode.** Leaving the page keeps a move as it stands; Check local save reads back the same move, and Retry local move is a new attempt only after one that did not move.

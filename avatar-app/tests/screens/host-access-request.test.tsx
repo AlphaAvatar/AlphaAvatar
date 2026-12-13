@@ -125,6 +125,11 @@ describe("the Host window pages", () => {
     await press("Approve access");
     expect(screen.getByText("Verify it's you")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve access" })).toBeNull();
+    // Review of 3acfe649, item 6: cancelling the prompt, leaving the window and the Host's record
+    // said apart, as they are (closing the window never cancels the system's prompt).
+    expect(screen.getByText(/Canceling the system prompt decides nothing: the request stays pending\./)).toBeTruthy();
+    expect(screen.getByText(/Going back or closing this window doesn't cancel the prompt: completed, the approval is still recorded/)).toBeTruthy();
+    expect(screen.queryByText(/leaving this page keeps the request pending/i)).toBeNull();
     await act(async () => recording!());
     expect(screen.getByText("Recording your approval")).toBeTruthy();
     await act(async () => release({ outcome: "approved", deviceId: "d1" }));

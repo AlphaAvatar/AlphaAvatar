@@ -769,6 +769,34 @@ describe("storage that fails", () => {
     expect((await loaded()).snapshot().hosts.map((host) => host.name)).toEqual(["Mac"]);
   });
 
+  it("review of 3acfe649, item 3: a disconnect or a forget whose saving cannot be told is said unsettled for that Host, until storage is read again; reading never writes", async () => {
+    const hosts = await loaded();
+    const saved = await hosts.add({ name: "Mac", address: "http://127.0.0.1:8091" });
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 }); // Reading back after the write fails too
+    expect((await failure(hosts.setConnected(saved.id, false))).outcome).toBe("unknown");
+    expect(hosts.snapshot().hosts[0]?.unsettled).toBe("disconnect");
+
+    // Still unreadable: still unsettled.
+    records.faults.fail("get");
+    await failure(hosts.reread());
+    expect(hosts.snapshot().hosts[0]?.unsettled).toBe("disconnect");
+
+    // Read: what storage holds says what is so, and nothing was written by reading.
+    const writes = records.writes;
+    await hosts.reread();
+    expect(hosts.snapshot().hosts[0]).toMatchObject({ unsettled: null, disconnected: true });
+    expect(records.writes).toBe(writes);
+
+    // A forget whose record's removal cannot be told: the record kept here, said unsettled.
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get", 1, { skip: 1 });
+    expect(await failure(hosts.forget(saved.id))).toMatchObject({ outcome: "unknown", stage: "record" });
+    expect(hosts.snapshot().hosts[0]?.unsettled).toBe("forget");
+    await hosts.reread();
+    expect(hosts.snapshot().hosts).toEqual([]); // It was removed
+  });
+
   it("never reports a pairing kept when the secret store fails, and keeps it nowhere else", async () => {
     const hosts = await loaded();
     const host = await hosts.confirmIdentity({ ...found("http://127.0.0.1:8091", ID_A), name: "Mac" });
