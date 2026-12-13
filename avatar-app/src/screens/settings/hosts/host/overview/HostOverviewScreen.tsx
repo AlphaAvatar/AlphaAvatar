@@ -5,8 +5,9 @@
  * access where this device may open it. A state that calls for attention (another identity, this
  * device's access refused or not there, versions apart) shows its fact, with the one step this
  * App can take: never pairing again for a 403. Read-only otherwise. The Avatar row says its state
- * and last failure only (Figma F00 handoff 5587:24038); until the Avatar page exists it opens
- * Setup, where its active configuration and restart status are.
+ * and last failure only, opening nothing until the Avatar page exists; Setup ("View running and
+ * saved configuration") is its one entry on every size: on this Host's list with the navigation
+ * column, under More for this Host without it (Figma C05 2498:15386, 2500:15967).
  */
 import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
@@ -82,6 +83,8 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
   const { sidebar } = useLayout();
   const next = nextStep(entry, connection, navigate, onContinuePairing, h.next);
   const avatar = avatarFact(connection, now, h.facts);
+  // Setup, the one entry to what runs and what is saved, wherever the size puts it.
+  const setup = <SettingRow label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />;
   // Devices & access: this computer's Host in the application's own window; a remote one once
   // this device is paired and confirmed with it (as the section's own list has it).
   const access = entry.local
@@ -105,9 +108,9 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
       <View style={styles.gap} />
       <SettingsGroup title={h.onThisHost}>
         <View style={styles.rows}>
-          {/* Its state and last failure as read; no Avatar page yet, so it opens Setup, where what
-              it runs with and a restart it waits for are. */}
-          <SettingRow label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} hint={h.avatarOpens} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />
+          {/* Its state and last failure as read; no Avatar page yet: nothing to open. */}
+          <SettingRow label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} />
+          {sidebar === null ? null : setup}
           {access === null ? null : <SettingRow label={h.devicesAndAccess} detail={h.devicesAndAccessDetail} onPress={access} />}
         </View>
       </SettingsGroup>
@@ -117,7 +120,7 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
           <View style={styles.gap} />
           <SettingsGroup title={h.more}>
             <View style={styles.rows}>
-              <SettingRow label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />
+              {setup}
             </View>
           </SettingsGroup>
         </>

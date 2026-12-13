@@ -5099,3 +5099,144 @@ iOS 这次的冒烟（同一个 SHA，第一次运行就拿到了 runner）：
   - AGENTS 中英文：说明 `bugs-zh.md` 与 `identifiers-zh.md` 一样是原文；英文 AGENTS 的"已知缺陷"入口改为英文版；
   - `docs/identifiers.md` 中指向 KD-39、KD-44 的链接改为英文版。
 - **验证**：文档检查 108 篇、0 问题；文档网站本地构建通过（834 个地址）。英文站的 `/bugs` 为英文页面、没有回退提示，导航与搜索均为英文。
+
+## 107. cb5c08cc 的 review：Overview 的入口与 Setup 的折叠（2026-12-13）
+
+### 107.0 基线
+
+- **代码基准**：`cb5c08cc`，即 §106 的改动（含问题与修复记录英文版）。开始时远端与本地一致，工作区干净。
+- **用户确认已通过的部分**：撤回确认、分享反馈和文档修复；文档网站已发布到这次提交。文档本轮不重新整理，只按实现改了 Hosts 说明中的一段（§107.4）。
+- **`cb5c08cc` 自己的 CI**：五项全部通过。
+  - Quality 49097992614、Docs 49097993091、Linux 49097992678、macOS 49097992531；
+  - iOS 49097992535：上次检查时还在 Release 编译，之后通过。
+- **不在本轮**：阶段 4 没有开始；STT 有界并发补丁不实施。
+
+### 107.1 Overview 的功能入口（Figma C05）
+
+设计依据是 C05 的最终实例：
+
+| 尺寸 | 设计 | 实现 |
+| --- | --- | --- |
+| Large、Laptop（有导航栏；4516:89811、4516:92898） | On this Host 依次为：Avatar（状态）、Setup（View running and saved configuration）、Devices & access | 相同。Avatar 行只读；Setup 一行紧跟其后 |
+| Tablet、Mobile（无导航栏；4516:95179、4516:97137） | On this Host 为 Avatar、Devices & access；More for this Host 下是 Setup | 相同（中文分组名沿用「更多 Host 设置」） |
+
+- **Avatar 行**：只显示状态和上次失败。Avatar 页面实现之前不打开任何页面，也没有读屏提示。§106 为它加的 `SettingRow` `hint` 已没有使用者，一并去掉。
+- **Setup 入口**：
+  - 复用 More 分组里原有的 Setup 行（同一个组件实例），每种尺寸只出现一次；
+  - 说明文字按设计改为 "View running and saved configuration"／「查看运行中的配置与已保存的设置」（中文取自 C05 规格帧 4982:23386），原来是 "Saved bundles and default"。
+- **有导航栏时**：Large、Laptop 的导航栏里也有 Setup，这是导航，设计也是两者并存。手机的页面上只有 More 里这一个入口；标题菜单展开后列出的 Setup 属于导航菜单。
+- **没有加的行**：Remote access 和 Doctor 尚未实现，不加。
+
+### 107.2 Setup 的折叠与展开（Figma 5619:137609，F00 4516:93132／4516:97308，交接 5587:24038）
+
+**结构**：原来连续铺开的运行配置卡和重启卡合成一张 "Running configuration" 卡片，放在已保存的两张卡片下方。
+
+| 设计 | 实现 |
+| --- | --- |
+| 默认：标题、一行摘要 `<来源> · <重启状态>`、Show details | 相同；四种尺寸一致 |
+| 展开：摘要保留；Saved vs. running、Restart、Changed files；证据与时间；Hide details | 相同；Show／Hide details 带 `aria-expanded` |
+| 展开／收起只改变显示 | 状态只在页面内（`useState`）；新的读取不会把它收起；不调用任何处理函数，不保存、不重启、不重新读取 |
+
+**各状态**：
+
+| 状态 | 设计帧 | 摘要 |
+| --- | --- | --- |
+| 指定文件 | File | `Explicit file · studio.yaml · Restart required`；只显示文件名 |
+| 配置包 | Bundle | `Bundle · home · No restart reported`；名称相同时说明不代表内容相同 |
+| 停止后 | Stopped | `Stopped · Last run used home · Restart not applicable`；失败时状态写 Failed，并列出失败阶段和信息 |
+| 报告过期 | Last seen | `Last seen · home at 09:41 · Restart status unknown` |
+| 启动中、来源未知 | Starting | `Starting · Source unknown · Restart status unknown`；请求的目标不当作已生效 |
+
+设计没有、按已有规则补上的状态：
+- 尚未读取：`Source unknown · Restart status unknown`；没有管理权限时只说明需要管理权限；
+- 从未运行：`Not running · Restart not applicable`；
+- 已结束但没有来源。
+
+**与设计文字的差异**（请设计确认）：
+- "Saving it did not switch this run." 改为 "Saving a default does not switch this run."：不一定发生过保存，改成任何时候都成立的说法。
+- Last seen 的 "The current source and saved settings could not be read." 拆成两句：过期一句只说当前来源；已保存的设置单独一句，因为它可能刚读取过，也可能没有。
+- **证据行**：设计是 "Avatar status · Just now · Read only"。用户要求各自的读取时间，所以写成 "Avatar status read just now · saved settings read 5 min ago · Read only"。
+  - 设计中 Starting 的 "Start request · Just now" 和 Stopped 的 "Last run · 09:41"，统一改为 Avatar 状态的读取时间，因为这个时间是读取 Avatar 状态的时间。
+- **已保存的默认配置包**：只有当前读取到的才拿来对照。已保存的设置是以前读取的（Last seen）时，写 "The saved settings could not be read now."，沿用 §105 的规则：以前读取的已保存值不与刚读取的运行状态并列成当前事实。
+
+**样式**：
+- 手机上 Show／Hide details 与卡片同宽（设计 5619:138634）；平板及以上按文字宽度，与 App 其他按钮一致（设计是固定 190）；
+- 证据行用 14 号字（设计 14），不用 12 号；
+- 卡片标题、摘要和小标题在设计中没有绑定文字样式（18/26、15/22，不在设计系统中），实现取最接近的 App 样式：标题 Reading Medium 16/24，摘要和正文 Body 14/20，小标题 Label Medium 14/20。
+
+**边界**：来源既没有配置包也没有文件时视为来源未知，不显示 "Bundle · null"。来源未知时摘要用 Avatar 自己的状态（如 Starting、Running），不一律写 Starting。
+
+**代码**：
+- `runningConfigFact` 和 `restartFact` 合为 `runningConfiguration()`，返回 summary、comparison、restart、changed、read；
+- 文字组 `runningConfig` 取代原来的 `running` 和 `restart`，中英文齐全。
+
+### 107.3 测试
+
+- **单元测试**（`a Host's running configuration`）：
+  - 原有 7 项按新卡片迁移，覆盖的状态不变：来源与选择方式、文件只有名称、新鲜度分开、启动中不算运行、Last run 与失败、重启各状态与已改文件；
+  - 新增 1 项中文测试和一项"未读取时有权限与无权限"的断言；
+  - 迁移中改写了两条断言，原意保留：
+    - "不提已保存的默认值"（`not.toMatch(/default/i)`）改为"不说成启动时的默认值"（`not.toMatch(/default at startup/)`），因为设计现在要把已保存的默认值与运行来源并列；
+    - "不显示配置包的读取时间"改为"摘要与对照中不出现它，证据行写明它是已保存设置的读取时间"。
+- **页面测试**：
+  - Overview：
+    - Avatar 行只读：不是按钮，没有提示，没有配置信息；
+    - Setup 入口在四种尺寸下各只有一个，名称是 "Setup, View running and saved configuration"，点击后打开当前 Host 的 Setup；有导航栏时没有 More 分组；
+    - 中文测试加入入口文字。
+  - Setup：
+    - 默认折叠；
+    - 四种尺寸都依次检查：折叠时详情不在 → Show details 后九项详情齐全、摘要仍在、没有私人目录 → Hide details 后回到摘要；全程不调用 onRetry 等处理函数，不导航；
+    - 6 种状态（未读取、过期、启动中、停止、失败、未运行）各自先确认折叠，再确认展开后的文字；
+    - effebfc3 的第 3 项测试迁移为展开后的断言，并确认新的读取不会收起详情；
+    - 中文测试展开详情。
+- **集成测试**（真实 Host）：
+  - Avatar 行不是按钮；按名称点击 Setup 入口，打开 Setup；
+  - Setup 先显示摘要，展开后断言按名称、按默认、指定文件三种来源的文字；
+  - 证据行分别写出 Avatar 状态和已保存设置的读取时间。
+- **旧代码对照**：把新测试放到 `cb5c08cc` 的代码上运行，17 项失败（单元 8、Overview 4、Setup 5）。
+- **结果**：
+  - `pnpm typecheck` 通过，`pnpm lint` 0 警告；
+  - jest 61 个文件、1178 项通过；集成测试 8 个文件、76 项通过；
+  - 文档检查 108 篇、0 问题。
+
+### 107.4 文档
+
+`docs/app/hosts.md` 与 `hosts-zh.md` 中 Setup 那一段改为：折叠的卡片和展开后的内容；Avatar 行只读；Setup 入口的名称和位置。其余文档没有改动。
+
+### 107.5 截图核对（Web 导出，无界面 Chromium）
+
+- **范围**：
+  - Overview 与 Setup，中英文；
+  - 1× 下 Large、Laptop、Tablet、Mobile、320 宽，2× 文字下 Laptop、Mobile、320 宽；
+  - 每张 Setup 依次截折叠、展开（滚动到卡片）和收起后的状态。
+- **结果**：
+  - 每种尺寸都能展开，收起后回到摘要；手机和 320 宽下按钮与卡片同宽，与设计一致；
+  - Overview 只有一个 Setup 入口：Large、Laptop 在 On this Host 中，Tablet、Mobile、320 宽在 More for this Host 中；
+  - 断词检查只报出连字符处换行（second-floor）和中文按字换行，没有英文单词被拆开；
+  - 截图中的 Host 无法连接，卡片显示的是"未读取／需要管理权限"状态。各种运行状态的文字由页面测试和真实 Host 的集成测试覆盖。
+- **原生大字号**：没有在设备上运行，未验收。Web 2× 模拟和单元测试不能代替。
+
+### 107.6 给设计 agent 的实际实现状态
+
+交接基线应从 §105／`effebfc3` 更新到 §106／`cb5c08cc` 和本节（§107，未提交）：
+
+- **交接中的过时内容**：交接 5587:24038 的 "§105 / Implementation gap" 写的是 `effebfc3` 的状态（三张披露卡片还在 Overview）。
+  - `cb5c08cc` 时：卡片已移到 Setup 但连续铺开，Overview 的 Avatar 行打开 Setup；
+  - §107 之后：与交接一致。
+- **Overview**：见 §107.1。
+  - Avatar 行只读；
+  - Setup 入口 "View running and saved configuration"／「查看运行中的配置与已保存的设置」每种尺寸一个；
+  - 没有 Remote access 和 Doctor 行。
+- **Setup**：见 §107.2。
+  - 一张默认折叠的 Running configuration 卡片；
+  - 请确认文字差异（保存不会切换运行、Last seen 拆句、证据行写两个读取时间）和补充的状态（未读取、从未运行、已结束但没有来源）；
+  - 卡片文字没有绑定设计系统样式，请决定是否加入 18/26 和 15/22，或改用现有样式。
+- **未验证**：原生行为与大字号。
+
+### 107.7 遗留
+
+- **设计 agent**：按 §107.6 更新交接基线，并确认其中的差异。
+- **原生大字号**：未验收。
+- **CI**：用户推送本轮修复后，核对新提交自己的五项 CI。
+- **不在本轮**：阶段 4 没有开始；STT 有界并发补丁不实施。
+- 停在 review：不暂存、不提交、不推送、不发布。

@@ -29,16 +29,23 @@ import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockParams: { id: string } = { id: "host-b" };
+// The window's width where a test sets one (the four sizes); the test window's otherwise.
+const mockWidth: { value: number | null } = { value: null };
 const mockServices: { current: unknown } = { current: null };
 
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => mockParams }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+jest.mock("../../src/components/shell/layout", () => {
+  const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
+  return { ...actual, useLayout: () => (mockWidth.value === null ? actual.useLayout() : actual.layoutFor(mockWidth.value)) };
+});
 jest.mock("../../src/services/react", () => ({
   ...jest.requireActual<object>("../../src/services/react"),
   useServices: () => mockServices.current,
 }));
 
 beforeEach(() => {
+  mockWidth.value = null;
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
   mockRouter.back.mockClear();
@@ -87,7 +94,7 @@ describe("a Host's overview (C05)", () => {
     expect(screen.queryByText(/have not changed/)).toBeNull();
   });
 
-  it("review of effebfc3, item 3: the Overview keeps the Avatar's state and last failure, its row opening Setup's active configuration; none of its cards here", async () => {
+  it("review of cb5c08cc, item 1: the Avatar row keeps its state and last failure, read-only until the Avatar page exists: it opens nothing, and none of Setup's configuration is here", async () => {
     const entry = savedHost();
     const failure = { code: "x", message: "error: ValueError", problems: null, stage: "construct Host" };
     const run = runOf({ state: "failed", source: { bundle: "home", default: false, file: null }, target: "home", failure });
@@ -95,17 +102,31 @@ describe("a Host's overview (C05)", () => {
     await render(overview(entry, state));
     const avatar = screen.getByLabelText(/^Avatar, /);
     expect(avatar.props.accessibilityLabel).toBe("Avatar, Failed\nLast attempt failed during construct Host · error: ValueError\nChecked just now.");
-    expect(avatar.props.accessibilityHint).toBe("Opens Setup: the active configuration and restart status");
-    await fireEvent.press(avatar);
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/setup");
-    for (const absent of ["Changed: bundles/home.yaml", "Restart required", "Bundle · home", /Active configuration|Last run ·/]) expect(screen.queryByText(absent)).toBeNull();
+    expect(avatar.props.accessibilityRole).not.toBe("button");
+    expect(avatar.props.accessibilityHint).toBeUndefined();
+    expect(screen.queryByRole("button", { name: /^Avatar/ })).toBeNull();
+    for (const absent of ["bundles/home.yaml", "Restart required", /Bundle · home/, /Running configuration|Last run used/]) expect(screen.queryByText(absent)).toBeNull();
   });
 
-  it("offers no row leading nowhere: the Avatar's state opens Setup (no Avatar page yet); Devices & access only where this device may open it", async () => {
+  it("review of cb5c08cc, item 1: Setup, named for what it opens, opens this Host's Setup, once on each of the four sizes: on this Host's list beside the navigation column, under More for this Host without it (C05)", async () => {
+    const entry = savedHost();
+    for (const [size, width] of [["large", 1920], ["laptop", 1440], ["tablet", 900], ["mobile", 390]] as const) {
+      mockWidth.value = width;
+      mockRouter.replace.mockClear();
+      const shown = await render(overview(entry, connected(entry)));
+      const entries = screen.getAllByRole("button", { name: /^Setup, / });
+      expect([size, entries.map((button) => button.props.accessibilityLabel)]).toEqual([size, ["Setup, View running and saved configuration"]]);
+      expect([size, screen.queryByText("More for this Host") !== null]).toEqual([size, size === "tablet" || size === "mobile"]);
+      await fireEvent.press(entries[0]!);
+      expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/setup");
+      await shown.unmount();
+    }
+  });
+
+  it("offers no row leading nowhere: the Avatar's state opens nothing (no Avatar page yet); Devices & access only where this device may open it", async () => {
     const entry = savedHost();
     const shown = await render(overview(entry, connected(entry)));
-    await fireEvent.press(screen.getByLabelText(/^Avatar, Stopped/));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/setup");
+    expect(screen.queryByRole("button", { name: /^Avatar/ })).toBeNull();
     await fireEvent.press(screen.getByLabelText(/^Devices & access, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/access");
 
@@ -222,7 +243,7 @@ describe("a Host's overview (C05)", () => {
         {overview(entry, connected(entry))}
       </TextProvider>,
     );
-    for (const text of ["远程设备", "已连接", "刚刚确认", "连接", "连接详情", "这台 Host", "设备与访问", "设备、邀请与权限", "正在使用常用连接"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    for (const text of ["远程设备", "已连接", "刚刚确认", "连接", "连接详情", "这台 Host", "设备与访问", "设备、邀请与权限", "正在使用常用连接", "查看运行中的配置与已保存的设置"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
     expect(screen.getByText("已停止\n刚刚确认。")).toBeTruthy();
     expect(screen.queryByText(/主机/)).toBeNull();
   });
@@ -299,20 +320,83 @@ describe("a Host's Setup (F00)", () => {
     expect(screen.getByText("home")).toBeTruthy();
     expect(screen.getByText("Host settings · Read just now")).toBeTruthy();
     expect(screen.getByText("An empty directory is not an unconfigured Host")).toBeTruthy();
-    // Its running configuration, read-only (until the Avatar page takes it); no Doctor card, no
-    // footer status, nothing to press but the frame's: viewing saves and restarts nothing.
-    for (const present of ["Active configuration · Current", "Avatar · Current", "Bundle · lab", "Started by name."]) expect(screen.getByText(present)).toBeTruthy();
-    for (const absent of ["Diagnostic input · Unknown", "Read-only Setup facts"]) expect(screen.queryByText(absent)).toBeNull();
+    // Its running configuration, read-only (until the Avatar page takes it), folded to its summary;
+    // no Doctor card, no footer status, nothing to press but the frame's and Show details.
+    expect(screen.getByText("Running configuration")).toBeTruthy();
+    expect(screen.getByText("Bundle · lab · No restart reported")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show details", expanded: false })).toBeTruthy();
+    for (const absent of ["Diagnostic input · Unknown", "Read-only Setup facts", "lab was started by name."]) expect(screen.queryByText(absent)).toBeNull();
     expect(buttons().filter((label) => UNSUPPORTED.test(label) || /Check now|Restart|Save|Apply/.test(label))).toEqual([]);
   });
 
-  it("review of effebfc3, item 3: what runs (as reported, its file named only), what is saved (its own freshness) and a restart waited for, apart, on Setup (Figma 5587:22467)", async () => {
+  it("review of cb5c08cc, item 2: the Running configuration folded by default to one summary and Show details; Show details shows the source, saved vs. running, the restart report, the files changed and when each was read; Hide details the summary again; neither saves, restarts nor reads anything", async () => {
+    const entry = savedHost();
+    const onRetry = jest.fn();
+    const onDevicesAndAccess = jest.fn();
+    const run = runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/studio.yaml" }, target: "/home/owner/configs/studio.yaml" });
+    const state = connected(entry, {
+      avatar: current(avatarView({ state: "running", run, restart_required: true, changed_files: ["studio.yaml", "voice.yaml"] }), NOW),
+      configs: current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), NOW - 5 * 60_000),
+    });
+    const details = ["Saved vs. running", "This Host started from studio.yaml.", "The saved default is home.", "Saving a default does not switch this run.", "Restart", "This Host requires a restart to apply the reported changes.", "Changed files", "studio.yaml, voice.yaml", "Avatar status read just now · saved settings read 5 min ago · Read only"];
+    for (const width of [1920, 1440, 900, 390]) {
+      mockWidth.value = width;
+      const shown = await render(<HostSetupScreen {...pageProps(entry, state, { onRetry, onDevicesAndAccess })} />);
+      expect(screen.getByText("Explicit file · studio.yaml · Restart required")).toBeTruthy();
+      for (const text of details) expect([width, text, screen.queryByText(text)]).toEqual([width, text, null]);
+
+      await fireEvent.press(screen.getByRole("button", { name: "Show details", expanded: false }));
+      expect(screen.getByText("Explicit file · studio.yaml · Restart required")).toBeTruthy(); // The summary stays
+      for (const text of details) expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.queryByText(/\/home\/owner/)).toBeNull(); // No private directory
+      expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+
+      await fireEvent.press(screen.getByRole("button", { name: "Hide details", expanded: true }));
+      expect(screen.getByText("Explicit file · studio.yaml · Restart required")).toBeTruthy();
+      for (const text of details) expect(screen.queryByText(text)).toBeNull();
+      expect(screen.getByRole("button", { name: "Show details", expanded: false })).toBeTruthy();
+      await shown.unmount();
+    }
+    // Disclosure only: nothing read again, nothing opened, nothing to save, restart or apply.
+    expect(onRetry).not.toHaveBeenCalled();
+    expect(onDevicesAndAccess).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("review of cb5c08cc, item 2: each state in its own words, folded and shown: not read, a report out of date, starting with no source, a last run after it stopped, none run", async () => {
+    const entry = savedHost();
+    const before = NOW - 5 * 60_000;
+    const failure = { code: "x", message: "error: ValueError", problems: null, stage: "construct Host" };
+    const saved = configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" });
+    const home = runOf({ source: { bundle: "home", default: true, file: null }, target: null });
+    const cases: readonly [string, ConnectionState, string, readonly string[]][] = [
+      ["not read", { ...connected(entry), avatar: { freshness: "unknown" } }, "Source unknown · Restart status unknown", ["Not read yet.", "Unknown", "Avatar status not read yet · saved settings read just now · Read only"]],
+      ["out of date", lost(connected(entry, { avatar: current(avatarView({ state: "running", run: home, restart_required: true }), before), configs: current(saved, before) })), `Last seen · home at ${clockTime(before)} · Restart status unknown`, ["The last report named home. The current source could not be read.", "The saved settings could not be read now.", "A stale report cannot establish whether a restart is needed.", "Unknown · the report is out of date", `Avatar status last read at ${clockTime(before)} · saved settings last read at ${clockTime(before)} · Read only`]],
+      ["starting", connected(entry, { avatar: current(avatarView({ state: "starting", run: runOf({ state: "starting", source: null, target: "lab" }) }), NOW) }), "Starting · Source unknown · Restart status unknown", ["lab was requested. This Host has not confirmed the source of this run.", "Waiting for a current restart report.", "Unknown · no report yet"]],
+      ["stopped", connected(entry, { configs: current(saved, NOW), avatar: current(avatarView({ state: "stopped", run: runOf({ ...home, state: "stopped" }) }), NOW) }), "Stopped · Last run used home · Restart not applicable", ["The last run used the home bundle, the default at startup.", "home is also the saved default. Matching names do not confirm identical contents.", "Nothing is running.", "Restart advice does not apply while Avatar is not running.", "Not applicable"]],
+      ["failed", connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ ...home, state: "failed", failure }) }), NOW) }), "Failed · Last run used home · Restart not applicable", ["The last run used the home bundle, the default at startup.", "Last attempt failed during construct Host · error: ValueError"]],
+      ["none run", connected(entry), "Not running · Restart not applicable", ["No run reported since the Host started.", "No saved default is set."]],
+    ];
+    for (const [name, state, summary, shownLines] of cases) {
+      const shown = await render(<HostSetupScreen {...pageProps(entry, state)} />);
+      expect([name, screen.queryByText(summary) !== null]).toEqual([name, true]);
+      for (const line of shownLines) expect([name, line, screen.queryByText(line)]).toEqual([name, line, null]);
+      await fireEvent.press(screen.getByRole("button", { name: "Show details" }));
+      for (const line of shownLines) expect([name, line, screen.queryAllByText(line).length > 0]).toEqual([name, line, true]);
+      await shown.unmount();
+    }
+  });
+
+  it("review of effebfc3, item 3: what runs (as reported, its file named only), what is saved (its own freshness) and a restart waited for, apart, on Setup (Figma 5587:22467, details 5619:137609)", async () => {
     const entry = savedHost();
     // An explicit file's run, no bundle saved: the run said by its file's name; no bundle is not "unconfigured".
     const fileRun = runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/custom.yaml" }, target: "/home/owner/configs/custom.yaml" });
     const shown = await render(<HostSetupScreen {...pageProps(entry, connected(entry, { avatar: current(avatarView({ state: "running", run: fileRun }), NOW), configs: current(configList(), NOW) }))} />);
-    expect(screen.getByText("Explicit file · custom.yaml")).toBeTruthy();
-    expect(screen.getByText("Started from an explicit file.")).toBeTruthy();
+    expect(screen.getByText("Explicit file · custom.yaml · No restart reported")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByText("This Host started from custom.yaml.")).toBeTruthy();
+    expect(screen.getByText("No saved default is set.")).toBeTruthy();
     expect(screen.queryByText(/\/home\/owner/)).toBeNull(); // No private directory
     expect(screen.getByText("No bundles found")).toBeTruthy();
     expect(screen.getByText("Not set")).toBeTruthy(); // The saved default
@@ -330,15 +414,17 @@ describe("a Host's Setup (F00)", () => {
         }))}
       />,
     );
-    expect(screen.getByText("Active configuration · Current")).toBeTruthy();
-    expect(screen.getByText("Bundle · home")).toBeTruthy();
-    expect(screen.getByText("Started by name.")).toBeTruthy();
+    // A new reading keeps the details shown: showing them is the page's own.
+    expect(screen.getByRole("button", { name: "Hide details", expanded: true })).toBeTruthy();
+    expect(screen.getByText("Bundle · home · Restart required")).toBeTruthy();
+    expect(screen.getByText("home was started by name.")).toBeTruthy();
     expect(screen.getByText("Last seen: 1 bundle")).toBeTruthy(); // Saved, read before: never under the Avatar's freshness
     expect(screen.getByText("Last seen: home")).toBeTruthy(); // The saved default
     expect(screen.getByText(`Configuration directory · Last read ${clockTime(before)}`)).toBeTruthy();
-    expect(screen.getByText("Restart required")).toBeTruthy();
-    expect(screen.getByText("This Host reports a restart is needed. Saving did not change this run.")).toBeTruthy();
-    expect(screen.getByText("Changed: bundles/home.yaml")).toBeTruthy();
+    expect(screen.getByText("The saved settings could not be read now.")).toBeTruthy(); // Never compared with the run read now
+    expect(screen.getByText(`Avatar status read just now · saved settings last read at ${clockTime(before)} · Read only`)).toBeTruthy();
+    expect(screen.getByText("This Host requires a restart to apply the reported changes.")).toBeTruthy();
+    expect(screen.getByText("bundles/home.yaml")).toBeTruthy();
     expect(buttons().filter((label) => /Restart|Save|Apply/.test(label))).toEqual([]); // Read-only
   });
 
@@ -388,6 +474,11 @@ describe("a Host's Setup (F00)", () => {
     );
     expect(screen.getAllByText("尚未读取")).toHaveLength(2);
     expect(screen.getByText("目录为空不代表 Host 未配置")).toBeTruthy();
+    expect(screen.getByText("运行中的配置")).toBeTruthy();
+    expect(screen.getByText("未运行 · 不涉及重启")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "显示详情" }));
+    for (const text of ["已保存与运行中", "Host 启动以来没有报告过运行。", "现在无法读取已保存的设置。", "重启", "Avatar 未运行时不涉及重启建议。", "已更改的文件", "不适用", "Avatar 状态：刚刚读取 · 已保存的设置：尚未读取 · 只读"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "隐藏详情", expanded: true })).toBeTruthy();
     expect(screen.queryByText(/主机/)).toBeNull();
   });
 });

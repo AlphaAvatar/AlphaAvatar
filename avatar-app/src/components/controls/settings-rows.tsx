@@ -26,18 +26,16 @@ export function SettingsGroup({ title, children }: { readonly title: string; rea
 }
 
 /** A setting: its name, what it is now (`detail`), its value; with `onPress`, the whole row
- * opens its page (`hint`: which, where its name does not say). */
+ * opens its page. */
 export function SettingRow({
   label,
   detail,
   value,
-  hint,
   onPress,
 }: {
   readonly label: string;
   readonly detail?: string;
   readonly value?: string;
-  readonly hint?: string;
   readonly onPress?: () => void;
 }) {
   const { compact } = useLayout();
@@ -55,7 +53,7 @@ export function SettingRow({
   );
   const spoken = [label, value, detail].filter((part) => part !== undefined).join(", ");
   return onPress !== undefined ? (
-    <PressableCard label={spoken} hint={hint} onPress={onPress} style={styles.row}>
+    <PressableCard label={spoken} onPress={onPress} style={styles.row}>
       {content}
     </PressableCard>
   ) : (

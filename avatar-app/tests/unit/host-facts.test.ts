@@ -6,12 +6,12 @@
 import { describe, expect, it } from "@jest/globals";
 
 import * as facts from "../../src/components/host/facts";
-import { clockTime, pendingState, type FactText } from "../../src/components/host/facts";
+import { clockTime, pendingState, type FactText, type RunningConfiguration } from "../../src/components/host/facts";
 import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
 import { zhHans } from "../../src/i18n/messages/zh-Hans";
 import { APP_VERSIONS } from "../../src/protocol";
-import { UNCONFIRMED, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
+import { UNCONFIRMED, UNKNOWN, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
 import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");
@@ -30,8 +30,7 @@ const hostSummary = bound(facts.hostSummary);
 const identityFact = bound(facts.identityFact);
 const linkFact = bound(facts.linkFact);
 const routesFact = bound(facts.routesFact);
-const runningConfigFact = bound(facts.runningConfigFact);
-const restartFact = bound(facts.restartFact);
+const runningConfiguration = bound(facts.runningConfiguration);
 const versionAdvice = (value: Parameters<typeof versions.versionAdvice>[0], text = EN.versions) => versions.versionAdvice(value, text);
 
 describe("a Host's facts", () => {
@@ -206,47 +205,54 @@ describe("a Host's facts", () => {
 });
 
 // Kept until the Avatar page takes them (review of 3acfe649, item 5), on Setup (review of
-// effebfc3, item 3; Figma F00 run source 5587:22467): what runs and a restart waited for, as the
-// Host reports each. The saved side is Setup's own cards, tested on that page with these states.
+// effebfc3, item 3), as one card (review of cb5c08cc, item 2; Figma 5619:137609): a summary, and
+// details of what runs beside what is saved and the restart the Host reports, each as reported.
 describe("a Host's running configuration", () => {
-  it("show an explicit file's run as active with its file named, never its directory", () => {
+  const card = (running: RunningConfiguration) => [running.summary, ...running.comparison, running.restart, running.changed, running.read].join("\n");
+
+  it("show an explicit file's run as active with its file named, never its directory, apart from the saved default", () => {
     const entry = savedHost();
     const state = connected(entry, {
       avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/custom.yaml" }, target: "/home/owner/configs/custom.yaml" }) }), NOW),
-      configs: current(configList(), NOW),
+      configs: current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), NOW),
     });
-    const running = runningConfigFact(state, NOW);
-    expect(running).toMatchObject({ caption: "Active configuration · Current", title: "Explicit file · custom.yaml", lines: expect.arrayContaining(["Started from an explicit file."]) });
-    expect(text(running)).not.toContain("/home/owner"); // No private directory (handoff 5587:24038)
+    const running = runningConfiguration(state, NOW);
+    expect(running.summary).toBe("Explicit file · custom.yaml · No restart reported");
+    expect(running.comparison).toEqual(["This Host started from custom.yaml.", "The saved default is home.", "Saving a default does not switch this run."]);
+    expect(card(running)).not.toContain("/home/owner"); // No private directory (handoff 5587:24038)
   });
 
-  it("say how a bundle was chosen (by name, or as the default at startup), and leave which bundle the saved default is to the saved configuration", () => {
+  it("say how a bundle was chosen (by name, or as the default at startup), never from the saved default, and a name matching it as no proof of the same contents", () => {
     const entry = savedHost();
     const saved = current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "1" }], default_bundle: "home" }), NOW);
     const started = (bundle: string, chosenAsDefault: boolean) =>
       connected(entry, { configs: saved, avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle, default: chosenAsDefault, file: null }, target: chosenAsDefault ? null : bundle }) }), NOW) });
 
-    // The default bundle, named explicitly: started by name, never called the default for it.
-    const named = runningConfigFact(started("home", false), NOW);
-    expect(named.title).toBe("Bundle · home");
-    expect(named.lines).toContain("Started by name.");
-    expect(text(named)).not.toMatch(/default/i);
+    // The saved default bundle, named explicitly: started by name, never the default at startup.
+    const named = runningConfiguration(started("home", false), NOW);
+    expect(named.summary).toBe("Bundle · home · No restart reported");
+    expect(named.comparison).toEqual(["home was started by name.", "home is also the saved default. Matching names do not confirm identical contents."]);
+    expect(card(named)).not.toMatch(/default at startup/i);
 
-    expect(runningConfigFact(started("home", true), NOW).lines).toContain("Default at startup.");
-    expect(text(runningConfigFact(started("lab", false), NOW))).not.toMatch(/default/i);
+    expect(runningConfiguration(started("home", true), NOW).comparison[0]).toBe("home was the default at startup.");
+    const other = runningConfiguration(started("lab", false), NOW);
+    expect(other.comparison).toEqual(["lab was started by name.", "The saved default is home.", "Saving a default does not switch this run."]);
+    expect(card(other)).not.toMatch(/default at startup/i);
   });
 
   it("say a run ended as its last run: its source, how it was chosen, its state and failure as reported", () => {
     const entry = savedHost();
     const failure = { code: "x", message: "error: ValueError", problems: null, stage: "construct Host" };
     const state = connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ state: "failed", source: { bundle: "lab", default: true, file: null }, target: null, failure }) }), NOW) });
-    const last = runningConfigFact(state, NOW);
-    expect(last).toMatchObject({ caption: "Last run · Current", title: "Bundle · lab" });
-    expect(last.lines).toEqual(expect.arrayContaining(["Failed · Default at startup.", "Last attempt failed during construct Host · error: ValueError"]));
-    expect(runningConfigFact(connected(entry), NOW)).toMatchObject({ title: "Not running", lines: expect.arrayContaining(["No run reported since the Host started."]) });
+    const last = runningConfiguration(state, NOW);
+    expect(last.summary).toBe("Failed · Last run used lab · Restart not applicable");
+    expect(last.comparison).toEqual(["The last run used the lab bundle, the default at startup.", "No saved default is set.", "Nothing is running.", "Last attempt failed during construct Host · error: ValueError"]);
+    const none = runningConfiguration(connected(entry), NOW);
+    expect(none.summary).toBe("Not running · Restart not applicable");
+    expect(none.comparison).toContain("No run reported since the Host started.");
   });
 
-  it("never show the running configuration under the bundles' freshness: an Avatar read now, bundles read before; one read before, its source said unknown now", () => {
+  it("never show the running configuration under the saved settings' freshness: each with its own read time; a report from before, its source said unknown now", () => {
     const entry = savedHost();
     const before = NOW - 5 * 60_000;
     const run = runOf({ source: { bundle: "home", default: false, file: null }, target: "home" });
@@ -254,40 +260,62 @@ describe("a Host's running configuration", () => {
       avatar: current(avatarView({ state: "running", run }), NOW),
       configs: lastSeen(current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), before)),
     });
-    const running = runningConfigFact(state, NOW);
-    expect(running.caption).toBe("Active configuration · Current");
-    expect(text(running)).not.toMatch(/default bundle|saved/i);
-    expect(text(running)).not.toContain(clockTime(before));
+    const running = runningConfiguration(state, NOW);
+    expect(running.summary).toBe("Bundle · home · No restart reported");
+    // The saved default read before is never compared with a run read now.
+    expect(running.comparison).toEqual(["home was started by name.", "The saved settings could not be read now."]);
+    expect([running.summary, ...running.comparison].join("\n")).not.toContain(clockTime(before));
+    expect(running.read).toBe(`Avatar status read just now · saved settings last read at ${clockTime(before)} · Read only`);
 
-    const old = runningConfigFact(connected(entry, { avatar: lastSeen(current(avatarView({ state: "running", run }), before)) }), NOW);
-    expect(old.title).toBe("Last seen: Bundle · home");
-    expect(old.lines).toContain("Current source unknown.");
+    const old = runningConfiguration(connected(entry, { avatar: lastSeen(current(avatarView({ state: "running", run }), before)) }), NOW);
+    expect(old.summary).toBe(`Last seen · home at ${clockTime(before)} · Restart status unknown`);
+    expect(old.comparison[0]).toBe("The last report named home. The current source could not be read.");
+    expect(old.read).toContain(`Avatar status last read at ${clockTime(before)}`);
   });
 
-  it("title a run starting with no source reported as such: what was asked for, not confirmed active", () => {
+  it("say a run starting with no source reported as such: what was asked for, not confirmed active", () => {
     const entry = savedHost();
-    const starting = connected(entry, { avatar: current(avatarView({ state: "starting", run: runOf({ state: "starting", source: null, target: "lab" }) }), NOW) });
-    expect(runningConfigFact(starting, NOW)).toMatchObject({ title: "Source not reported yet", lines: expect.arrayContaining(["Requested: lab · not confirmed active"]) });
-    expect(restartFact(starting, NOW)).toMatchObject({ title: "Restart status unknown", lines: expect.arrayContaining(["Wait for this Host to report the active source and restart status."]) });
+    const starting = runningConfiguration(connected(entry, { avatar: current(avatarView({ state: "starting", run: runOf({ state: "starting", source: null, target: "lab" }) }), NOW) }), NOW);
+    expect(starting).toMatchObject({
+      summary: "Starting · Source unknown · Restart status unknown",
+      comparison: ["lab was requested. This Host has not confirmed the source of this run."],
+      restart: "Waiting for a current restart report.",
+      changed: "Unknown · no report yet",
+    });
+    // A source naming neither a bundle nor a file is none: never "Bundle · null".
+    const nameless = runningConfiguration(connected(entry, { avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: true, file: null }, target: null }) }), NOW) }), NOW);
+    expect(nameless).toMatchObject({ summary: "Running · Source unknown · Restart status unknown", comparison: ["This Host has not confirmed the source of this run."] });
   });
 
   it("say a restart required, with the files changed, only as a current report says it", () => {
     const entry = savedHost();
     const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf(), restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW) });
-    expect(restartFact(state, NOW)).toMatchObject({ caption: "Avatar · Current", title: "Restart required", lines: expect.arrayContaining(["This Host reports a restart is needed. Saving did not change this run.", "Changed: bundles/home.yaml"]) });
+    expect(runningConfiguration(state, NOW)).toMatchObject({ summary: "Bundle · home · Restart required", restart: "This Host requires a restart to apply the reported changes.", changed: "bundles/home.yaml" });
   });
 
   it("read no restart required as none reported for a run, as not applicable with none, unknown before it is read and when the report is out of date", () => {
     const entry = savedHost();
-    const none = restartFact(connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) }), NOW);
-    expect(none.title).toBe("No restart reported");
-    expect(text(none)).toContain("This does not establish that all saved settings are active.");
-    // A new, empty Host: stopped, nothing run.
-    expect(restartFact(connected(entry), NOW).title).toBe("No active run");
-    expect(restartFact(connected(entry, { avatar: current(avatarView({ state: "failed", run: runOf({ state: "failed" }) }), NOW) }), NOW).title).toBe("No active run");
-    expect(restartFact(pendingState(entry), NOW).title).toBe("Restart status unknown");
-    const stale = restartFact(connected(entry, { avatar: lastSeen(current(avatarView({ state: "running", run: runOf(), restart_required: true }), NOW - 60_000)) }), NOW);
-    expect(stale).toMatchObject({ title: "Restart status unknown", lines: ["The last report is out of date. Check the current Avatar state before acting."] });
-    for (const state of [connected(entry), pendingState(entry)]) expect(text(restartFact(state, NOW))).not.toMatch(/have not changed/);
+    const none = runningConfiguration(connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) }), NOW);
+    expect(none.summary).toBe("Bundle · home · No restart reported");
+    expect(none.restart).toContain("This does not establish that all saved settings are active.");
+    expect(none.changed).toBe("No list reported"); // a missing list proves no change
+    // A new, empty Host: stopped, nothing run; and a run that failed.
+    for (const avatar of [avatarView(), avatarView({ state: "failed", run: runOf({ state: "failed" }) })]) {
+      expect(runningConfiguration(connected(entry, { avatar: current(avatar, NOW) }), NOW)).toMatchObject({ restart: "Restart advice does not apply while Avatar is not running.", changed: "Not applicable" });
+    }
+    // Not read yet: unknown, never none (here not yet authorized, as the Avatar row says it).
+    expect(runningConfiguration(pendingState(entry), NOW)).toMatchObject({ summary: "Source unknown · Restart status unknown", comparison: ["Read with management access only."], changed: "Unknown" });
+    const unread = connected(entry, { avatar: UNKNOWN });
+    expect(runningConfiguration(unread, NOW)).toMatchObject({ summary: "Source unknown · Restart status unknown", comparison: ["Not read yet."], restart: "Not read yet." });
+    const stale = runningConfiguration(connected(entry, { avatar: lastSeen(current(avatarView({ state: "running", run: runOf(), restart_required: true }), NOW - 60_000)) }), NOW);
+    expect(stale).toMatchObject({ restart: "A stale report cannot establish whether a restart is needed.", changed: "Unknown · the report is out of date" });
+    expect(stale.summary).toMatch(/· Restart status unknown$/);
+    for (const state of [connected(entry), pendingState(entry)]) expect(card(runningConfiguration(state, NOW))).not.toMatch(/have not changed/);
+  });
+
+  it("speak the page's language", () => {
+    const entry = savedHost();
+    const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: false, file: "/srv/studio.yaml" } }), restart_required: true, changed_files: ["studio.yaml"] }), NOW) });
+    expect(runningConfiguration(state, NOW, zhHans.host.facts)).toMatchObject({ summary: "指定文件 · studio.yaml · 需要重启", comparison: ["这台 Host 从 studio.yaml 启动。", "没有设置已保存的默认配置包。"], changed: "studio.yaml" });
   });
 });

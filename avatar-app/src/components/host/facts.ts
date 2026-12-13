@@ -314,47 +314,87 @@ function basename(file: string): string {
 
 const LIVE: readonly AvatarView["state"][] = ["running", "starting", "stopping"];
 
-/**
- * The Avatar's configuration as the Host reports it (Figma F00 run source 5587:22467): the source
- * of the run in progress ("Active configuration") or of the last one ("Last run"), how it was
- * chosen (by name, the default at startup, or a file: named, never its directory), and the run's
- * failure as reported. A requested target is not the active source: a run starting with none
- * reported says so. Its freshness is the Avatar answer's alone, apart from the saved
- * configuration's (Setup's saved cards), which a run's `source.default` never stands for. Shown
- * on Setup until the Avatar page takes it.
- */
-export function runningConfigFact(state: ConnectionState, now: number, text: FactText): FactModel {
-  const t = text.running;
-  const a = text.avatar;
-  const read = state.avatar.freshness === "unknown" ? null : state.avatar.value;
-  const ended = read !== null && read.run !== null && !LIVE.includes(read.state);
-  const fact = observedFact(ended ? t.lastRun : t.active, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
-    if (avatar.run === null) return { title: t.notRunning, lines: [t.noRun] };
-    const { source, target } = avatar.run;
-    const live = LIVE.includes(avatar.state);
-    const failure = avatar.run.failure ? a.failure(avatar.run.failure.stage, avatar.run.failure.message) : null;
-    const lines = (origin: string) => [live ? origin : t.ended(a.states[avatar.state], origin), failure].filter((line): line is string => line !== null);
-    if (source === null) return { title: live ? t.starting : t.noSource, lines: lines(target !== null ? t.requested(target) : t.noSource) };
-    const started = source.file !== null ? t.file(basename(source.file)) : source.bundle !== null ? t.bundle(source.bundle) : t.noSource;
-    return { title: started, lines: lines(source.file !== null ? t.fromFile : source.default ? t.byDefault : t.byName) };
-  }, text);
-  return state.avatar.freshness === "last_seen" ? { ...fact, lines: [...(fact.lines ?? []), t.sourceUnknown] } : fact;
+/** Setup's Running configuration card, as the Host reports it: a summary always shown, and the
+ * details shown on asking (Figma 5619:137609). */
+export interface RunningConfiguration {
+  /** What runs, or ran last, and its restart status, in one line. */
+  readonly summary: string;
+  /** Saved vs. running: the source and how it was chosen (a file named without its directory),
+   * the saved default beside it, and a run's reported failure. */
+  readonly comparison: readonly string[];
+  readonly restart: string;
+  /** The files the Host names as changed, or why there is no list. */
+  readonly changed: string;
+  /** When the Avatar status and the saved settings were each read. */
+  readonly read: string;
 }
 
 /**
- * Whether saved changes wait for a restart, as a current Host report says (`restart_required`):
- * false is "none reported", never "all saved settings active"; with no run in progress it does not
- * apply; a run starting with no source reported, and a report out of date, leave it unknown.
- * The files the Host names as changed are said with it. Nothing here restarts anything.
+ * Setup's Running configuration (Figma F00 handoff 5587:24038, states 5619:137609): the source of
+ * the run in progress or of the last one beside what is saved, and the restart the Host reports,
+ * each as reported and only that. A requested target is not the active source; a run's
+ * `source.default` says how it was chosen, never what is saved now, and a saved value is compared
+ * only while read now (a matching name is no proof of the same contents); `restart_required`
+ * false is "none reported", and a missing list proves no change. A report out of date, a run
+ * starting with no source and a reading not made yet keep their own words. Nothing here saves,
+ * switches, starts or restarts anything.
  */
-export function restartFact(state: ConnectionState, now: number, text: FactText): FactModel {
-  const t = text.restart;
-  const fact = observedFact(t.caption, state.avatar, now, { title: t.unknown, lines: [t.notRead] }, (avatar: AvatarView) => {
-    if (avatar.state === "starting" && avatar.run !== null && avatar.run.source === null) return { title: t.unknown, lines: [t.starting] };
-    if (avatar.restart_required) return { title: t.required, lines: [t.requiredLine, ...(avatar.changed_files.length > 0 ? [t.changed(avatar.changed_files.join(", "))] : [])] };
-    return avatar.run !== null && LIVE.includes(avatar.state) ? { title: t.none, lines: [t.noneLine] } : { title: t.noRun, lines: [t.noRunLine] };
-  }, text);
-  return state.avatar.freshness === "last_seen" ? { ...fact, title: t.unknown, tone: undefined, lines: [t.stale] } : fact;
+export function runningConfiguration(state: ConnectionState, now: number, text: FactText): RunningConfiguration {
+  const t = text.runningConfig;
+  const { avatar, configs } = state;
+  const savedRead = configs.freshness === "unknown" ? t.savedNotRead : configs.freshness === "current" ? t.savedRead(ago(configs.at, now, text)) : t.savedLastRead(clockTime(configs.at));
+  // Not read: unknown, as the Avatar row says it (management access named where it is missing).
+  if (avatar.freshness === "unknown") {
+    const why = authorized(state) ? text.avatar.notRead : text.avatar.managementOnly;
+    return { summary: t.summary(t.sourceUnknown, t.restartUnknown), comparison: [why], restart: why, changed: t.changedUnknown, read: t.read(t.avatarNotRead, savedRead) };
+  }
+  const value = avatar.value;
+  const run = value.run;
+  const live = LIVE.includes(value.state);
+  const read = t.read(avatar.freshness === "current" ? t.avatarRead(ago(avatar.at, now, text)) : t.avatarLastRead(clockTime(avatar.at)), savedRead);
+  const failure = run?.failure ? [text.avatar.failure(run.failure.stage, run.failure.message)] : [];
+  const source = run?.source ?? null;
+  const name = source === null ? null : source.file !== null ? basename(source.file) : source.bundle;
+  const savedDefault = configs.freshness === "current" ? configs.value.default_bundle : undefined;
+  const saved = savedDefault === undefined ? t.savedUnread : savedDefault === null ? t.noSavedDefault : source?.file === null && savedDefault === name ? t.sameName(savedDefault) : t.savedDefault(savedDefault);
+
+  // A report out of date: what it named then, nothing of now.
+  if (avatar.freshness === "last_seen") {
+    return {
+      summary: t.summary(t.lastSeen(name ?? t.sourceUnknown, clockTime(avatar.at)), t.restartUnknown),
+      comparison: [name === null ? t.staleNoSource : t.staleNamed(name), saved, ...failure],
+      restart: t.restartStale,
+      changed: t.changedStale,
+      read,
+    };
+  }
+  if (run === null) return { summary: t.summary(t.notRunning, t.restartNotApplicable), comparison: [t.noRun, saved], restart: t.restartNoRun, changed: t.notApplicable, read };
+  // No source reported (or one naming nothing): what was asked for, not confirmed active.
+  if (source === null || name === null) {
+    const asked = [run.target !== null ? t.requested(run.target) : t.notConfirmed, ...failure];
+    const unnamed = t.state(text.avatar.states[value.state], t.sourceUnknown);
+    return live
+      ? { summary: t.summary(unnamed, t.restartUnknown), comparison: asked, restart: t.restartWaiting, changed: t.changedNoReport, read }
+      : { summary: t.summary(unnamed, t.restartNotApplicable), comparison: asked, restart: t.restartNoRun, changed: t.notApplicable, read };
+  }
+  const by = source.file !== null ? "file" : source.default ? "default" : "name";
+  if (!live) {
+    return {
+      summary: t.summary(t.state(text.avatar.states[value.state], t.lastRunUsed(name)), t.restartNotApplicable),
+      comparison: [t.ran[by](name), saved, t.nothingRunning, ...failure],
+      restart: t.restartNoRun,
+      changed: t.notApplicable,
+      read,
+    };
+  }
+  const apart = savedDefault !== undefined && savedDefault !== null && (source.file !== null || savedDefault !== name);
+  return {
+    summary: t.summary(source.file !== null ? t.file(name) : t.bundle(name), value.restart_required ? t.restartRequired : t.restartNone),
+    comparison: [t.runs[by](name), saved, ...(apart ? [t.notSwitched] : []), ...failure],
+    restart: value.restart_required ? t.restartRequiredLine : t.restartNoneLine,
+    changed: value.changed_files.length > 0 ? value.changed_files.join(", ") : t.noList,
+    read,
+  };
 }
 
 /** The Host behind the connection, for diagnosis. */

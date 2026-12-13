@@ -1,19 +1,23 @@
 /**
  * A Host's Setup (Figma F00, final instances 4516:93132 / 4516:97308): the bundles saved on the
  * Host and its saved default, each with where it is read from and when, and that an empty
- * directory is not an unconfigured Host; then, read-only, the running configuration: what the
- * Avatar was started with and a restart its saved changes wait for, apart from what is saved
- * (until the Avatar page takes it). Nothing here saves or restarts anything; editing and Doctor
- * come with the pages that implement them. Not read yet is never an empty configuration;
- * management access is named only where this device does not have it.
+ * directory is not an unconfigured Host; then, read-only, the Running configuration (Figma
+ * 5619:137609): a summary of what runs and its restart status, its details (saved vs. running,
+ * the restart report, the files changed, when they were read) shown on asking (until the Avatar
+ * page takes it). Showing and hiding them is the page's own: nothing saves, switches, starts or
+ * restarts anything. Editing and Doctor come with the pages that implement them. Not read yet is
+ * never an empty configuration; management access is named only where this device lacks it.
  */
-import { StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
-import { ago, authorized, clockTime, restartFact, runningConfigFact } from "../../../../../components/host/facts";
+import { ButtonRow, FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
+import { Button } from "../../../../../components/controls/inputs";
+import { useLayout } from "../../../../../components/shell/layout";
+import { ago, authorized, clockTime, runningConfiguration, type RunningConfiguration } from "../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../i18n";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
-import { space } from "../../../../../theme";
+import { colors, radius, space, type } from "../../../../../theme";
 import { HostShell } from "../../../shells";
 import type { HostPageProps } from "../page";
 
@@ -50,6 +54,44 @@ function savedFacts(connection: ConnectionState, now: number, t: Messages["host"
   ];
 }
 
+/** The Running configuration card: its summary, and its details on asking (its button the card's
+ * width on a phone, as Figma 5619:138634 has it). */
+function RunningCard({ running, t }: { readonly running: RunningConfiguration; readonly t: Messages["host"]["facts"]["runningConfig"] }) {
+  const { compact } = useLayout();
+  const [shown, setShown] = useState(false);
+  const part = (title: string, lines: readonly string[]) => (
+    <View style={styles.part}>
+      <Text accessibilityRole="header" style={styles.partTitle}>
+        {title}
+      </Text>
+      {lines.map((line, index) => (
+        <Text key={index} style={styles.line}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>
+        {t.title}
+      </Text>
+      <Text style={styles.summary}>{running.summary}</Text>
+      {shown ? (
+        <>
+          {part(t.comparisonTitle, running.comparison)}
+          {part(t.restartTitle, [running.restart])}
+          {part(t.changedTitle, [running.changed])}
+          <Text style={styles.read}>{running.read}</Text>
+        </>
+      ) : null}
+      <ButtonRow>
+        <Button label={shown ? t.hide : t.show} expanded={shown} wide={compact} onPress={() => setShown(!shown)} />
+      </ButtonRow>
+    </View>
+  );
+}
+
 export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess }: HostPageProps) {
   const t = useText().host;
   const s = t.setup;
@@ -65,10 +107,9 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
           <FactCard outlined fact={saved} />
         </GridCell>
       </Grid>
-      {/* What runs, read-only, directly below what is saved (Figma 5587:22467): one summary. */}
+      {/* What runs, read-only, directly below what is saved: one card, its details on asking. */}
       <View style={styles.cards}>
-        <FactCard outlined fact={runningConfigFact(connection, now, t.facts)} />
-        <FactCard outlined fact={restartFact(connection, now, t.facts)} />
+        <RunningCard running={runningConfiguration(connection, now, t.facts)} t={t.facts.runningConfig} />
         <FactCard outlined fact={{ caption: s.information, title: s.emptyTitle, lines: [s.emptyLine] }} />
       </View>
     </HostShell>
@@ -77,4 +118,11 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
 
 const styles = StyleSheet.create({
   cards: { gap: space.sm, marginTop: space.sm },
+  card: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.glassEdge, padding: space.md, gap: space.xs },
+  cardTitle: { ...type.readingMedium, color: colors.text },
+  summary: { ...type.body, color: colors.text },
+  part: { gap: space.xxs, marginTop: space.xs },
+  partTitle: { ...type.labelMedium, color: colors.text },
+  line: { ...type.body, color: colors.textSecondary },
+  read: { ...type.body, color: colors.textSecondary, marginTop: space.xs },
 });
