@@ -36,7 +36,11 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
 <application-home>/
 ├── configs/
 │   ├── bundles/<name>.yaml        # 可直接启动的配置。
-│   └── profiles/<name>.yaml       # 供多个 bundle 共用的配置段；名称可以含 / 分段。
+│   └── profiles/
+│       └── <avatar_name>/         # 一个 Avatar 的 profile，按功能分：
+│           ├── agent/             #   它的 Agent（runtime.yaml）
+│           ├── host/              #   它的 Host（host.yaml）
+│           └── plugins/           #   它的插件，按功能分：foundation/、perception/、tools/
 ├── settings/
 │   ├── settings.yaml              # default_bundle、已保存凭据的文件名、用户偏好。
 │   ├── credentials-<id>.env       # 模型及其他服务的凭据，仅你本人可读。
@@ -60,9 +64,9 @@ Linux 包的程序文件不在其中任何一个目录下：安装程序把它�
     └── <avatar_key>/              # 一个 Avatar 工作区，除非 avatar.workspace_root 将其移到别处。
 ```
 
-`<name>`、`<id>` 和 `<avatar_key>` 代表实际名称：bundle 或 profile 的名称、一个随机标识，以及 Avatar ID 适合用作文件名的形式。
+`<name>`、`<avatar_name>`、`<id>` 和 `<avatar_key>` 代表实际名称：bundle 的名称、存放一个 Avatar 的 profile 的目录、一个随机标识，以及 Avatar ID 适合用作文件名的形式。
 
-- **bundle 与 profile** 由 `alphaavatar config init` 和 `alphaavatar setup` 写入，也可以手动编辑；见 [config](../cli/config-zh.md#bundle-与-profile)。
+- **bundle 与 profile** 由 `alphaavatar config init` 和 `alphaavatar setup` 写入，也可以手动编辑；见 [config](../cli/config-zh.md#bundle-与-profile)。profile 先按 Avatar 归属，再按功能嵌套。`<avatar_name>` 是创建这个 Avatar 的配置时使用的名称，也是它的 bundle 的名称（setup 会询问，不另行输入时为 `avatar`；`config init <name>` 直接给出）：每个 Avatar 有自己的目录，没有所有 Avatar 共用的固定目录。目录中是 `agent/runtime.yaml`、`host/host.yaml`，以及每个插件部分一个文件，放在 `plugins/foundation/`、`plugins/perception/` 或 `plugins/tools/` 下（如 `plugins/foundation/voice.yaml`）。bundle 用 profile 在 `profiles/` 下的完整路径（不带 `.yaml`，如 `alice/plugins/foundation/voice`）指定它，配置列表和管理 API 也用这个完整路径：两个 Avatar 的 `voice.yaml` 不会混淆，一个 bundle 也可以指定另一个 Avatar 的 profile 来共用。
 - **设置**：`settings.yaml` 指明默认 bundle 和已保存凭据所在的文件，并保存你的偏好；`config init` 和 setup 会写入它。只有在 setup 中同意保存所输入的凭据后，才会有凭据文件；命令还会从哪里读取凭据，见[凭据](../cli/config-zh.md#凭据)。
 - **Host**（[host](../cli/host-zh.md)）把自己的文件与你的设置分开，放在 `settings/host/` 中：`settings.yaml` 保存它的 `management` 设置；`identity.key` 是它的身份：丢失或更换后它就是另一个 Host，每台设备都要重新配对，所以备份时与其他文件一起保留；`identity.json` 保存它签名的身份文档的序号；`management.json` 保存与它配对的设备（每台设备只保存凭据的哈希），以及首台设备能否仍在这台电脑上不带配对码请求；`management.key` 和 `management.crt` 是它在回环地址之外监听、又没有设置 `management.tls` 时使用的 TLS 密钥和证书（换了密钥时，身份对新公钥签名后，已配对的设备会跟随）。`run/host/` 保存正在运行的 Host 持有的锁，以及 `host.json`，它指明 Host 的本地 socket（在别处的一个私有短路径），Host 停止时删除。锁文件会保留。
 - **早先的布局**把 Host 的文件直接放在 `settings/`（`management` 设置写在 `settings/settings.yaml` 中）和 `run/` 下。Host 启动时把它们移动一次，内容保持不变：仍是同一个 Host，已配对的设备无需重新配对。符号链接移动后仍是链接，指向原来的位置（相对链接会按新目录改写）；指向这些文件中另一个的链接，改为指向那个文件的新位置。它从不覆盖：同一个文件在两处而内容不同，或者两处都有 `management` 设置而值不同，Host 会停下并报错，指明两处，由你保留其一。仍在运行的旧布局 Host（升级前启动的）持有 `run/host.lock`：新 Host 不会在它旁边启动，`alphaavatar host stop` 能停止它。这个锁文件会保留，由运行中的 Host 持有。

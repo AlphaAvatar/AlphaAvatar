@@ -11,8 +11,8 @@ import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
 import { zhHans } from "../../src/i18n/messages/zh-Hans";
 import { APP_VERSIONS } from "../../src/protocol";
-import { UNCONFIRMED, UNKNOWN, compatibilityOf, current, lastSeen, unreadable } from "../../src/services/connection/connection-view";
-import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
+import { UNCONFIRMED, UNKNOWN, compatibilityOf, current, lastSeen, unreadable, type ConnectionState } from "../../src/services/connection/connection-view";
+import { NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");
 
@@ -313,9 +313,32 @@ describe("a Host's running configuration", () => {
     for (const state of [connected(entry), pendingState(entry)]) expect(card(runningConfiguration(state, NOW))).not.toMatch(/have not changed/);
   });
 
+  it("review of a6a8c379: a saved default the Host could not read is unknown with its problem, never none set; read, it is its value or none; the run says its own report throughout", () => {
+    const entry = savedHost();
+    const run = runOf({ source: { bundle: "demo", default: false, file: null }, target: "demo" });
+    const running = (configs: ConnectionState["configs"]) => runningConfiguration(connected(entry, { avatar: current(avatarView({ state: "running", run }), NOW), configs }), NOW);
+
+    // As a real Host answers it: the bundles listed, `default_bundle` null, its settings problem.
+    const unreadable = running(current(recordedConfigs("configs-settings-problem"), NOW - 5 * 60_000));
+    expect(unreadable.summary).toBe("Bundle · demo · No restart reported"); // The run's own report
+    expect(unreadable.comparison).toEqual(["demo was started by name.", "The saved default could not be read. Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml"]);
+    expect(unreadable.read).toBe("Avatar status read just now · saved default check failed 5 min ago · Read only");
+    expect(card(unreadable)).not.toMatch(/No saved default|also the saved default|saved settings read|does not switch/);
+    // Read before and not since: nothing of it now, its check said as one that failed.
+    const before = lastSeen(current(recordedConfigs("configs-settings-problem"), NOW - 5 * 60_000));
+    expect(running(before)).toMatchObject({ comparison: ["demo was started by name.", "The saved settings could not be read now."], read: `Avatar status read just now · saved default check last failed at ${clockTime(NOW - 5 * 60_000)} · Read only` });
+
+    // Read, none set; read, one set (as a real Host answers each).
+    expect(running(current(recordedConfigs("configs-empty"), NOW))).toMatchObject({ comparison: ["demo was started by name.", "No saved default is set."], read: "Avatar status read just now · saved settings read just now · Read only" });
+    expect(running(current(recordedConfigs("configs-default"), NOW)).comparison).toEqual(["demo was started by name.", "demo is also the saved default. Matching names do not confirm identical contents."]);
+  });
+
   it("speak the page's language", () => {
     const entry = savedHost();
     const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: false, file: "/srv/studio.yaml" } }), restart_required: true, changed_files: ["studio.yaml"] }), NOW) });
     expect(runningConfiguration(state, NOW, zhHans.host.facts)).toMatchObject({ summary: "指定文件 · studio.yaml · 需要重启", comparison: ["这台 Host 从 studio.yaml 启动。", "没有设置已保存的默认配置包。"], changed: "studio.yaml" });
+    const unreadable = runningConfiguration({ ...state, configs: current(recordedConfigs("configs-settings-problem"), NOW) }, NOW, zhHans.host.facts);
+    expect(unreadable.comparison[1]).toBe("无法读取已保存的默认配置包。Host 报告了设置问题：Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml");
+    expect(unreadable.read).toBe("Avatar 状态：刚刚读取 · 默认配置包：刚刚检查失败 · 只读");
   });
 });

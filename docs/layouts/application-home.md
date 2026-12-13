@@ -51,7 +51,11 @@ sets `application.home`, it must name that same home. See
 <application-home>/
 ├── configs/
 │   ├── bundles/<name>.yaml        # Startable configurations.
-│   └── profiles/<name>.yaml       # Sections that bundles share; a name may have / parts.
+│   └── profiles/
+│       └── <avatar_name>/         # One Avatar's profiles, by function:
+│           ├── agent/             #   its Agent (runtime.yaml)
+│           ├── host/              #   its Host (host.yaml)
+│           └── plugins/           #   its plugins, by function: foundation/, perception/, tools/
 ├── settings/
 │   ├── settings.yaml              # default_bundle, the stored credentials' name, preferences.
 │   ├── credentials-<id>.env       # Credentials for models and other services, readable only by you.
@@ -75,11 +79,21 @@ sets `application.home`, it must name that same home. See
     └── <avatar_key>/              # An Avatar workspace, unless avatar.workspace_root moves it.
 ```
 
-`<name>`, `<id>` and `<avatar_key>` stand for real names: a bundle or profile name, a random
-identifier, and the filesystem-safe form of the Avatar ID.
+`<name>`, `<avatar_name>`, `<id>` and `<avatar_key>` stand for real names: a bundle's name, the
+directory one Avatar's profiles are kept in, a random identifier, and the filesystem-safe form of
+the Avatar ID.
 
 - **Bundles and profiles** are written by `alphaavatar config init` and `alphaavatar setup`, and
   can be edited by hand; [config](../cli/config.md#bundles-and-profiles) describes them.
+  Profiles are kept per Avatar, then by function. `<avatar_name>` is the name the Avatar's
+  configuration was created under, its bundle's too (setup asks for it, `avatar` unless you type
+  another; `config init <name>` takes it): each Avatar has a directory of its own, never one
+  shared by all. In it, `agent/runtime.yaml`, `host/host.yaml`, and one file per plugin section
+  in `plugins/foundation/`, `plugins/perception/` or `plugins/tools/`
+  (`plugins/foundation/voice.yaml`). A bundle names a profile by its whole path below
+  `profiles/`, without `.yaml` (`alice/plugins/foundation/voice`), and so do the configuration
+  list and the management API: two Avatars' `voice.yaml` never mix, and a bundle may name
+  another Avatar's profile to share it.
 - **Settings**: `settings.yaml` names the default bundle and the stored credentials file, and holds
   your preferences; `config init` and setup write it. A credentials file exists only once you agreed in setup to
   store what you typed; [credentials](../cli/config.md#credentials) says where else a command

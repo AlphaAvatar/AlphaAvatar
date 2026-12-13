@@ -38,6 +38,10 @@ export const host = {
     notSet: "Not set",
     defaultSource: (when: string) => `Host settings · ${when}`,
     settingsProblem: (problem: string) => `Settings problem reported: ${problem}`,
+    /** The saved default when the Host could not read its settings: unknown, never "Not set". */
+    defaultUnreadable: "Could not be read",
+    checkFailed: (when: string) => `Check failed ${when}`,
+    lastCheckFailed: (time: string) => `Last check failed ${time}`,
     read: (when: string) => `Read ${when}`,
     lastRead: (time: string) => `Last read ${time}`,
     lastSeen: (title: string) => `Last seen: ${title}`,
@@ -268,6 +272,7 @@ export const host = {
       savedDefault: (name: string) => `The saved default is ${name}.`,
       sameName: (name: string) => `${name} is also the saved default. Matching names do not confirm identical contents.`,
       noSavedDefault: "No saved default is set.",
+      savedUnreadable: (problem: string) => `The saved default could not be read. Settings problem reported: ${problem}`,
       savedUnread: "The saved settings could not be read now.",
       notSwitched: "Saving a default does not switch this run.",
       nothingRunning: "Nothing is running.",
@@ -293,6 +298,8 @@ export const host = {
       savedRead: (when: string) => `saved settings read ${when}`,
       savedLastRead: (time: string) => `saved settings last read at ${time}`,
       savedNotRead: "saved settings not read yet",
+      savedFailed: (when: string) => `saved default check failed ${when}`,
+      savedLastFailed: (time: string) => `saved default check last failed at ${time}`,
     },
     host: {
       caption: "Host",

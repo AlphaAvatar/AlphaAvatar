@@ -67,6 +67,7 @@ describe("answers a real Host gave", () => {
       "challenge.json",
       "configs-default.json",
       "configs-empty.json",
+      "configs-settings-problem.json",
       "device-confirmed.json",
       "error-already-approved.json",
       "error-forbidden.json",
@@ -112,6 +113,11 @@ describe("answers a real Host gave", () => {
     const configs = await answering("configs-default").configs();
     expect(configs.default_bundle).toBe("demo");
     expect(configs.profiles.length).toBeGreaterThan(0);
+
+    // Settings that cannot be read: the bundles listed, no default read, and why.
+    const unreadable = await answering("configs-settings-problem").configs();
+    expect(unreadable).toMatchObject({ default_bundle: null, settings_problem: expect.stringMatching(/^Settings are not valid YAML: /) });
+    expect(unreadable.bundles.map((file) => file.name)).toEqual(["demo"]);
   });
 
   it("a pairing request, its progress, the device confirming itself, and a request withdrawn", async () => {

@@ -376,8 +376,9 @@ export interface ConfigurationFacts {
   /** What it was asked to start, as given (a bundle name or a file path), when known. */
   readonly target: string | null;
   readonly bundleCount: number | null;
-  /** Whether a default bundle is set, and which; null when the list was never read. No default
-   * is not "unconfigured": a run can name its configuration itself. */
+  /** Whether a default bundle is set, and which; null when the list was never read or the Host
+   * could not read its settings (`settingsProblem` says why): unknown, never "not set". No
+   * default is not "unconfigured": a run can name its configuration itself. */
   readonly defaultBundle: { readonly set: boolean; readonly name: string | null } | null;
   readonly lastFailure: AvatarFailure | null;
   readonly restartRequired: boolean | null;
@@ -402,7 +403,7 @@ export function configurationOf(view: Pick<ConnectionView, "avatar" | "configs">
     target: run?.target ?? null,
     bundleCount: list === null ? null : list.bundles.length,
     defaultBundle:
-      list === null ? null : { set: list.default_bundle !== null, name: list.default_bundle },
+      list === null || list.settings_problem !== null ? null : { set: list.default_bundle !== null, name: list.default_bundle },
     lastFailure: run?.failure ?? null,
     restartRequired: avatar.freshness === "unknown" ? null : avatar.value.restart_required,
     settingsProblem: list === null ? null : list.settings_problem,

@@ -10,7 +10,7 @@ reference and may share. Both live in the application home:
 | File | Holds |
 | --- | --- |
 | `<home>/configs/bundles/<name>.yaml` | `avatar` (and any section set inline), plus `profiles` |
-| `<home>/configs/profiles/<name>.yaml` | One section's body, for example `voice`; `<name>` may have `/` parts |
+| `<home>/configs/profiles/<avatar_name>/…` | One Avatar's profiles by function, one section's body each: `agent/runtime.yaml`, `host/host.yaml`, `plugins/<layer>/<section>.yaml` |
 | `<home>/settings/settings.yaml` | `default_bundle`, the stored credentials' file (`credentials`) and other user settings |
 | `<home>/settings/host/settings.yaml` | The Host's `management` settings ([host](host.md#settings)) |
 | `<home>/settings/credentials-<id>.env` | Credentials [`alphaavatar setup`](setup.md) stored, readable only by you |
@@ -29,9 +29,16 @@ profiles:
 - `profiles` maps a section to a profile name: `host`, `runtime`, or a plugin section
   (`context`, `loop`, `voice`, `vision`, `status`, `router`, `character`, `memory`, `persona`,
   `tools`). `avatar`, the Avatar's identity, stays in the bundle.
-- Profiles are grouped in layers: `host`, `agent` (`runtime`), and `plugins/foundation`,
-  `plugins/perception` and `plugins/tools`. `config init` writes them this way and
-  `config check` reports in the same layers; any other name works too.
+- Profiles are kept per Avatar, then by function: `<avatar_name>/host/`, `<avatar_name>/agent/`
+  (`runtime`), and `<avatar_name>/plugins/foundation/`, `plugins/perception/` and
+  `plugins/tools/`. `<avatar_name>` is the name the Avatar's configuration was created under, its
+  bundle's too: one directory for each Avatar, never one shared by all. `config init` and
+  `alphaavatar setup` write them this way and `config check` reports in the same layers; any
+  other name works too.
+- A profile's name is its whole path below `configs/profiles`, without `.yaml`
+  (`my-avatar/plugins/foundation/voice`), in a bundle, in the configuration list and in the
+  [management API](host.md#the-management-api): two Avatars' `voice` profiles never mix, and a
+  bundle may name another Avatar's profile to share it.
 - A profile file is that section's body. It references nothing, so references never form a
   cycle; a profile with its own `profiles` is rejected.
 - A section comes from the bundle or from one profile, never both.
@@ -285,7 +292,7 @@ AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
 
   error: ConfigReferenceError
-    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/voice.yaml
+    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice.yaml
 ```
 
 A variable that holds no value is named at the setting that reads it, the MCP server and the

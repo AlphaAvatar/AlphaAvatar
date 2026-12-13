@@ -5240,3 +5240,140 @@ iOS 这次的冒烟（同一个 SHA，第一次运行就拿到了 runner）：
 - **CI**：用户推送本轮修复后，核对新提交自己的五项 CI。
 - **不在本轮**：阶段 4 没有开始；STT 有界并发补丁不实施。
 - 停在 review：不暂存、不提交、不推送、不发布。
+
+## 108. a6a8c379 的 review：默认设置读取失败被当成未设置（P2）（2026-12-13）
+
+### 108.0 基线
+
+- **代码基准**：`a6a8c379`（§107 的改动）。开始时与远端一致，工作区干净。
+- **已通过、不重做**：Overview 的独立入口，以及 Setup 的默认折叠／展开。本轮只修这一处 P2。
+- **`a6a8c379` 自己的 CI**：
+  - Quality 49106140940、Docs 49106141377、Linux 49106140874、macOS 49106140924 已通过；
+  - iOS 49106140893：Release 编译较久，12:39 完成，通过。五项全部为绿。
+- **不在本轮**：阶段 4 没有开始；STT 有界并发补丁不实施。
+
+### 108.1 问题
+
+**Host 的行为**：配置包列表可读、设置读不出来时，`list_configs()` 照常返回，`settings_problem` 写明原因（`host/service/management/components/configuration/files.py`）：
+
+```text
+default_bundle: null
+settings_problem: 非空错误说明
+bundles: 照常列出
+```
+
+`read_settings()` 遇到以下情况时报 `ConfigReferenceError`：设置文件不是 UTF-8、读不出、不是合法 YAML、不是映射，或默认配置包的名称不合法。
+
+**App 中三处把它当成"未设置"**：
+
+| 位置 | 原来的显示 |
+| --- | --- |
+| Setup 的 Running configuration 详情 | "No saved default is set." 和 "saved settings read just now" |
+| Setup 上方的 Saved default 卡 | 标题 "Not set"，下面另起一行写出设置问题，同一张卡片前后矛盾 |
+| 服务层 `configurationOf()` | `defaultBundle: { set: false }`（目前没有界面使用，但推导方式相同） |
+
+### 108.2 修复
+
+- **一个判断**：`components/host/facts.ts` 新增 `savedDefault(configs)`，返回三种结果。Saved default 卡和 Running configuration 都用它：
+  - `unread`：尚未读取；
+  - `unreadable`：带问题、时间和是否最新；
+  - `read`：带默认配置包名称（可以为空）、时间和是否最新。
+- **Saved default 卡**：
+  - 读取失败：标题 "Could not be read"／「无法读取」，保留原来的问题行 "Settings problem reported: …"；时间行写 "Host settings · Check failed 5 min ago"，以前的检查写 "Last check failed 09:41"，不写 "Read"；
+  - 读取成功：照旧显示默认值或 "Not set"。
+  - 配置包卡不变，因为列表读取成功；读取失败时也不会把任何配置包标成默认。
+- **Running configuration 详情**：
+  - 读取失败：对照写 "The saved default could not be read. Settings problem reported: …"。不出现 "No saved default"，也不出现"名称相同"或"保存不会切换这次运行"，这两句都要求已知默认值；
+  - 证据行写 "saved default check failed 5 min ago"，以前的检查写 "saved default check last failed at 09:41"；
+  - 已保存的设置是以前读取的：仍写 "The saved settings could not be read now."；
+  - Avatar 的来源、状态、重启和已改文件只用 Avatar 自己的报告，不受影响。
+- **服务层**：`configurationOf()` 在有 `settings_problem` 时把 `defaultBundle` 设为 null（未知），并更新说明。
+- 中英文同步。
+- **请设计确认**：问题按 Host 报告的原文显示，其中带设置文件的路径（在应用主目录下）。Saved default 卡原来就这样显示；现在 Running configuration 的详情里也会出现。
+
+### 108.3 回归证据
+
+- **真实 Host**：`host.integration.test.ts` 新增一步。
+  - 把设置文件写成非法 YAML 后读取配置：`default_bundle` 为 null，`settings_problem` 为 `Settings are not valid YAML: …`，配置包仍是 `["demo"]`；
+  - 测试结束后恢复原文件，默认值重新读回 `demo`。
+- **契约 fixture**：这次应答录成 `tests/contract/fixtures/configs-settings-problem.json`，主目录已换成固定路径。
+  - 录制时其余 12 个 fixture 也被重写，但只有每次运行都会变的值（ID、配对码、时间、端口）。它们原本没有改动，已恢复为提交中的内容。
+  - 契约测试经客户端读取这个 fixture。
+- **测试用的应答**：`tests/support/screens.ts` 新增 `recordedConfigs()`，经协议的 `configListSchema` 读取这些 fixture。下面三种情况都用真实 Host 的应答：
+  - 读取失败（`configs-settings-problem`）；
+  - 读取成功、没有默认值（`configs-empty`）；
+  - 读取成功、有默认值（`configs-default`）。
+- **新增的测试**：
+  - 卡片模型：三种结果；运行信息不受影响；以前读取的失败检查；中文；
+  - 服务层：未知不是未设置，配置包数照常；
+  - Setup 页面：
+    - 两张卡片一致：无法读取、问题、检查失败的时间、不出现 Not set；
+    - 配置包照常显示，且不标默认；运行摘要照常；
+    - 以前读取的失败检查；
+    - 正常读取时的未设置与有默认值；
+    - 新的读取不会收起详情；
+    - 中文测试同样覆盖读取失败。
+- **原有测试照旧通过**：折叠、展开、刷新后不收起、只读行为的测试没有改动。
+- **旧代码对照**：把新测试放到 `a6a8c379` 的代码上运行，5 项失败（卡片模型 2、Setup 页面 2、服务层 1），失败点就是 "No saved default is set."、找不到 "Could not be read"，以及 `set: false`。契约测试在旧代码上也通过，因为它检验的是 Host 的应答，不是 App 的判断。
+- **结果**：
+  - `pnpm typecheck` 通过，`pnpm lint` 0 警告；
+  - jest 61 个文件、1181 项通过；集成测试 8 个文件、77 项通过（含新增的真实 Host 一步）；
+  - 文档检查 108 篇、0 问题。
+
+### 108.4 文档
+
+`docs/app/hosts.md` 与 `hosts-zh.md` 的 Setup 段各加一句：Host 无法读取设置时，默认设置显示为无法读取，附上问题和检查失败的时间，两处一致，不显示为未设置。其余文档和导航没有改动。
+
+### 108.5 profiles 的目录结构（用户追加）
+
+**要求**：配置先按 Avatar 归属，再按功能嵌套，即 `configs/profiles/<avatar_name>/agent|host|plugins/…`；`<avatar_name>` 是可变目录。原来文档只写 `profiles/<name>.yaml`、名称可以含 `/`，没有表达这条组织规则。
+
+**整条配置链路的核对**（结论：实现已经正确，没有改实现，也没有迁移目录）：
+
+| 环节 | 实现 | 结论 |
+| --- | --- | --- |
+| 生成 | `render_bundle` 把 profile 命名为 `<名称>/<层>/<部分>`，层见 `LAYERS`；setup 询问 Bundle name，默认 `avatar`（即截图中的 `profiles/avatar/`）；`config init <name>` 直接给出 | 按 Avatar 归属，再按功能嵌套 |
+| 发现与列表 | `list_configs()` 用 `rglob` 找出文件，名称取相对 `configs/profiles` 的完整路径 | 保留完整路径 |
+| 引用解析 | `profile_path()` 按 `/` 逐级拼接目录 | 逐级解析 |
+| 管理 API | 路由 `/api/configs/{kind}/{name:.+}`，名称可以含 `/` | 读写都用完整路径 |
+| App 展示 | Setup 的配置包卡片显示 `Profiles: demo/agent/runtime, …` | 显示完整名称，不只取末级 |
+
+**实际行为验证**：
+- **CLI**：在临时应用主目录中运行真实的 `config init alice` 和 `config init bob`。
+  - 生成位置：`profiles/alice/…` 和 `profiles/bob/…`，各 12 个文件；
+  - 列表名称：`alice/plugins/foundation/voice` 和 `bob/plugins/foundation/voice`；
+  - 把 bob 的 `tts.speaker` 改为 coral 后，两者的引用和加载结果各自正确（alice 为 ash，bob 为 coral）；
+  - 两个 profile 的 API 读取各自返回自己的文件；`config check bob` 通过。
+- **新增 Host 测试**：`test_each_avatars_profiles_keep_their_whole_path_through_the_api`。
+  - 经管理 API 创建两个 Avatar 的 bundle，列表、读取、保存都用完整路径；保存 bob 的文件不影响 alice 的；只给末级名称 `voice` 时返回 404；
+  - 这是现有正确行为的回归测试，不是缺陷修复。
+- **App 页面测试**：增加一条断言，用真实 Host 应答的 `configs-default`，确认 profile 名称显示为完整路径。
+
+**只是文档修正的部分**（中英文同步）：
+- `docs/layouts/application-home(-zh).md`：目录树改为 `profiles/<avatar_name>/agent|host|plugins/`，并说明 `<avatar_name>` 的来源，以及完整路径作为名称；
+- `docs/cli/config(-zh).md`：
+  - 表格中的 profiles 一行和分层说明；
+  - 新增"profile 名称是完整路径"一条；
+  - 缺少 profile 的错误示例改为实际的嵌套名称；
+- `docs/cli/host(-zh).md` 的 API 表：profile 的 `{name}` 是完整路径；
+- `docs/cli/doctor(-zh).md` 示例注释中的 `<bundle>` 改为 `<avatar_name>`；
+- `avatar-host/README(-zh).md`：一句话指向应用主目录说明；
+- `avatar-host/alphaavatar/host/configs/bundles.py` 模块说明中的示例改为实际的嵌套名称。
+
+**配置示例**：`examples/agent_configs/` 都是单文件配置，不涉及 profile，没有改动。
+
+**文档网站**：从工作区快照本地构建通过（834 个地址）。中英文的应用主目录、config 和 host 页面都显示新结构，旧的 `profiles/<name>.yaml` 一行和旧错误示例已经不在。线上站点在用户推送后由 Vercel 发布。
+
+**检查**：
+- Host 的 management 与 configs 测试 466 项通过；
+- `ruff check .` 和 `ruff format --check .` 通过；
+- App 的 typecheck、lint 通过，jest 1181 项通过；
+- 文档检查 108 篇、0 问题。
+
+### 108.6 未验收与遗留
+
+- **截图**：没有截这一状态。Web 导出里的 Host 无法连接，这一状态由页面测试和真实 Host 的集成测试覆盖。
+- **原生**：原生大字号和设备上的行为未验收。
+- **CI**：用户推送后核对新提交自己的五项 CI；失败时先定位原因，不盲目重跑。
+- **设计**：确认 §108.2 的路径显示，以及 §107.6 中尚待确认的各项。
+- 停在 review：不暂存、不提交、不推送、不发布。

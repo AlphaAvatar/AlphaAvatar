@@ -52,8 +52,9 @@ alphaavatar host start   # The management service alone, for an App to connect, 
 credentials. Each command takes a bundle name, a YAML/JSON file, or nothing for the default
 bundle; configuration overrides use `key=value` after it.
 
-Create a bundle (with its profiles, and as the default if none is set), and optionally check
-it without starting anything:
+Create a bundle (with its profiles, kept per Avatar and by function under
+`configs/profiles/my-avatar/`, see the [application home](../docs/layouts/application-home.md);
+and as the default if none is set), and optionally check it without starting anything:
 
 ```bash
 alphaavatar config init my-avatar --avatar-id my-avatar

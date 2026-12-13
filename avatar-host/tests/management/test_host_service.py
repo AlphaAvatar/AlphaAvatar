@@ -522,6 +522,39 @@ async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
     assert refused["error"]["details"] == {"revision": home.revision(broken.read_bytes())}
 
 
+async def test_each_avatars_profiles_keep_their_whole_path_through_the_api(channels):
+    # Two Avatars' bundles, each with a voice profile of its own: created, listed, read and saved
+    # by its whole path below configs/profiles, never by its last part alone.
+    status, created = await channels.call(
+        "local", "POST", "/api/configs/bundles", body={"name": "alice", "avatar_id": "alice"}
+    )
+    assert status == 201 and "alice/plugins/foundation/voice" in created["profiles"]
+    await channels.call(
+        "local", "POST", "/api/configs/bundles", body={"name": "bob", "avatar_id": "bob"}
+    )
+    status, listed = await channels.call("local", "GET", "/api/configs")
+    voices = [file["name"] for file in listed["profiles"] if file["name"].endswith("/voice")]
+    assert voices == ["alice/plugins/foundation/voice", "bob/plugins/foundation/voice"]
+
+    profiles = channels.service.paths.configs.profiles_dir
+    bob = "/api/configs/profiles/bob/plugins/foundation/voice"
+    status, read = await channels.call("local", "GET", bob)
+    assert status == 200 and read["name"] == "bob/plugins/foundation/voice"
+    text = read["text"].replace("speaker: ash", "speaker: coral")
+    status, saved = await channels.call(
+        "local", "PUT", bob, body={"text": text, "base_revision": read["revision"]}
+    )
+    assert status == 200 and saved["name"] == "bob/plugins/foundation/voice"
+    assert "speaker: coral" in (profiles / "bob/plugins/foundation/voice.yaml").read_text()
+    assert "speaker: ash" in (profiles / "alice/plugins/foundation/voice.yaml").read_text()
+    status, read = await channels.call(
+        "local", "GET", "/api/configs/profiles/alice/plugins/foundation/voice"
+    )
+    assert status == 200 and "speaker: ash" in read["text"]
+    # The last part alone names no profile of either.
+    assert (await channels.call("local", "GET", "/api/configs/profiles/voice"))[0] == 404
+
+
 async def test_the_api_answers_while_a_start_loads(paths, owned_addresses, socket_root):
     release = threading.Event()
 

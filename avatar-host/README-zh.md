@@ -51,7 +51,7 @@ alphaavatar host start   # 只运行管理服务，供 App 连接、配置和启
 帮助／版本命令不会启动模型，也不需要 RTC 凭据。
 每个命令接受一个 bundle 名称、一个 YAML／JSON 文件，或不带参数以使用默认 bundle；配置覆盖在其后以 `key=value` 形式给出。
 
-创建一个 bundle（连同其 profile；若尚未设置默认 bundle，则将其设为默认），并可选择在不启动任何内容的情况下检查它：
+创建一个 bundle（连同其 profile，按 Avatar 归属、再按功能放在 `configs/profiles/my-avatar/` 下，见[应用主目录](../docs/layouts/application-home-zh.md)；若尚未设置默认 bundle，则将其设为默认），并可选择在不启动任何内容的情况下检查它：
 
 ```bash
 alphaavatar config init my-avatar --avatar-id my-avatar

@@ -2,7 +2,10 @@
  * Saved Hosts and connection states for page tests: test data only, never part of the App. The
  * facts are built with the connection view's own constructors, as supervision builds them.
  */
-import { APP_VERSIONS, type AvatarView, type ConfigList } from "../../src/protocol";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { APP_VERSIONS, configListSchema, type AvatarView, type ConfigList } from "../../src/protocol";
 import {
   EMPTY_VIEW,
   NO_LINK,
@@ -71,6 +74,13 @@ export function runOf(change: Partial<NonNullable<AvatarView["run"]>> = {}): Non
     target: "home",
     ...change,
   };
+}
+
+/** A configuration list as a real Host answered it (tests/contract/fixtures), read as the client
+ * reads it. */
+export function recordedConfigs(name: "configs-default" | "configs-empty" | "configs-settings-problem"): ConfigList {
+  const fixture = JSON.parse(readFileSync(join(__dirname, "../contract/fixtures", `${name}.json`), "utf8")) as { readonly body: unknown };
+  return configListSchema.parse(fixture.body);
 }
 
 export function configList(change: Partial<ConfigList> = {}): ConfigList {

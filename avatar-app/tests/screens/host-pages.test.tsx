@@ -25,7 +25,7 @@ import { EMPTY_VIEW, connectionState, current, lastSeen, type ConnectionState, t
 import { HostRegistry, HostRegistryError, type HostEntry, type RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
-import { NOW, avatarView, configList, connected, lost, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
+import { NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockParams: { id: string } = { id: "host-b" };
@@ -428,6 +428,53 @@ describe("a Host's Setup (F00)", () => {
     expect(buttons().filter((label) => /Restart|Save|Apply/.test(label))).toEqual([]); // Read-only
   });
 
+  it("review of a6a8c379: settings the Host could not read (as a real Host answers it): the saved default unknown with its problem on both cards, never Not set; the bundles and the run as read", async () => {
+    const entry = savedHost();
+    const read = NOW - 5 * 60_000;
+    const run = runOf({ source: { bundle: "demo", default: false, file: null }, target: "demo" });
+    const state = (configs: ConnectionState["configs"]) => connected(entry, { avatar: current(avatarView({ state: "running", run }), NOW), configs });
+    const problem = "Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml";
+
+    const shown = await render(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-settings-problem"), read)))} />);
+    // Saved default: could not be read, why, and when the check failed (not "read").
+    expect(screen.getByText("Could not be read")).toBeTruthy();
+    expect(screen.getByText(problem)).toBeTruthy();
+    expect(screen.getByText("Host settings · Check failed 5 min ago")).toBeTruthy();
+    // The bundles, read all the same; none marked the default.
+    expect(screen.getByText("1 bundle")).toBeTruthy();
+    expect(screen.getByText("demo")).toBeTruthy();
+    expect(screen.getByText("Configuration directory · Read 5 min ago")).toBeTruthy();
+    expect(screen.queryByText("demo — default bundle")).toBeNull();
+    // The run, its own report.
+    expect(screen.getByText("Bundle · demo · No restart reported")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByText("demo was started by name.")).toBeTruthy();
+    expect(screen.getByText(`The saved default could not be read. ${problem}`)).toBeTruthy();
+    expect(screen.getByText("Avatar status read just now · saved default check failed 5 min ago · Read only")).toBeTruthy();
+    for (const absent of ["Not set", "No saved default is set.", /also the saved default|does not switch|saved settings read/]) expect(screen.queryByText(absent)).toBeNull();
+
+    // Read before and not since: still could not be read, the check's time its own.
+    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(lastSeen(current(recordedConfigs("configs-settings-problem"), read))))} />);
+    expect(screen.getByText("Could not be read")).toBeTruthy();
+    expect(screen.getByText(`Host settings · Last check failed ${clockTime(read)}`)).toBeTruthy();
+    expect(screen.getByText("The saved settings could not be read now.")).toBeTruthy();
+    expect(screen.queryByText("Not set")).toBeNull();
+
+    // Read, none set: Not set on both; read, one set: its name on both (as a real Host answers each).
+    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-empty"), NOW)))} />);
+    expect(screen.getByText("Not set")).toBeTruthy();
+    expect(screen.getByText("No saved default is set.")).toBeTruthy();
+    expect(screen.getByText("Host settings · Read just now")).toBeTruthy();
+    expect(screen.queryByText("Could not be read")).toBeNull();
+    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-default"), NOW)))} />);
+    expect(screen.getByText("demo — default bundle")).toBeTruthy();
+    expect(screen.getAllByText("demo").length).toBeGreaterThan(0); // The saved default card
+    // Profiles by their whole path below configs/profiles (the Avatar's, then by function), never the last part.
+    expect(screen.getByText(/^Profiles: demo\/agent\/runtime, demo\/host\/host, demo\/plugins\/foundation\/context, /)).toBeTruthy();
+    expect(screen.getByText("demo is also the saved default. Matching names do not confirm identical contents.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide details", expanded: true })).toBeTruthy(); // Still shown: new readings keep it
+  });
+
   it("no bundles and no default: found as such, never an unconfigured Host", async () => {
     const entry = savedHost();
     await render(<HostSetupScreen {...pageProps(entry, connected(entry))} />);
@@ -467,7 +514,7 @@ describe("a Host's Setup (F00)", () => {
 
   it("in Chinese", async () => {
     const entry = savedHost();
-    await render(
+    const shown = await render(
       <TextProvider language="zh-Hans" system="en">
         <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: { freshness: "unknown" } })} />
       </TextProvider>,
@@ -475,6 +522,19 @@ describe("a Host's Setup (F00)", () => {
     expect(screen.getAllByText("尚未读取")).toHaveLength(2);
     expect(screen.getByText("目录为空不代表 Host 未配置")).toBeTruthy();
     expect(screen.getByText("运行中的配置")).toBeTruthy();
+    await shown.rerender(
+      <TextProvider language="zh-Hans" system="en">
+        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: current(recordedConfigs("configs-settings-problem"), NOW) })} />
+      </TextProvider>,
+    );
+    expect(screen.getByText("无法读取")).toBeTruthy();
+    expect(screen.getByText("Host 设置 · 刚刚检查失败")).toBeTruthy();
+    expect(screen.queryByText("未设置")).toBeNull();
+    await shown.rerender(
+      <TextProvider language="zh-Hans" system="en">
+        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: { freshness: "unknown" } })} />
+      </TextProvider>,
+    );
     expect(screen.getByText("未运行 · 不涉及重启")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "显示详情" }));
     for (const text of ["已保存与运行中", "Host 启动以来没有报告过运行。", "现在无法读取已保存的设置。", "重启", "Avatar 未运行时不涉及重启建议。", "已更改的文件", "不适用", "Avatar 状态：刚刚读取 · 已保存的设置：尚未读取 · 只读"]) expect(screen.getByText(text)).toBeTruthy();

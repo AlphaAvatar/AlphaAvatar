@@ -71,7 +71,7 @@ Runtime diagnosis
 没有终端时（例如在 CI 中）不会询问：只有配置能授权。
 
 ```yaml
-# host profile (configs/profiles/<bundle>/host/host.yaml)
+# host profile (configs/profiles/<avatar_name>/host/host.yaml)
 doctor:
   external_services: true   # default false: the runtime diagnosis, downloads and calls included
   test_stores: false        # true: the remote vector stores named hold test data Doctor may write

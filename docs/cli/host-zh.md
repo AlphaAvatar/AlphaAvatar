@@ -154,7 +154,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `GET /api/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
 | `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行 |
 | `GET /api/configs` | manage | bundle 和 profile 及其版本号，以及默认 bundle |
-| `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存 |
+| `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存；profile 的 `{name}` 是它的完整路径，如 `my-avatar/plugins/foundation/voice` |
 | `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
 | `PUT /api/configs/default` | manage | 选择默认 bundle |
 | `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |

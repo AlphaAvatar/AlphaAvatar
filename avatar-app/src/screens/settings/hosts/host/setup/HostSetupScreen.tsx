@@ -14,7 +14,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { ButtonRow, FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
 import { Button } from "../../../../../components/controls/inputs";
 import { useLayout } from "../../../../../components/shell/layout";
-import { ago, authorized, clockTime, runningConfiguration, type RunningConfiguration } from "../../../../../components/host/facts";
+import { ago, authorized, clockTime, runningConfiguration, savedDefault, type RunningConfiguration } from "../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../i18n";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
 import { colors, radius, space, type } from "../../../../../theme";
@@ -36,6 +36,12 @@ function savedFacts(connection: ConnectionState, now: number, t: Messages["host"
   const list = configs.value;
   const when = configs.freshness === "current" ? s.read(ago(configs.at, now, t.facts)) : s.lastRead(clockTime(configs.at));
   const seen = (title: string) => (configs.freshness === "current" ? title : s.lastSeen(title));
+  // The saved default as the Running configuration says it: unreadable is never "Not set".
+  const saved = savedDefault(configs);
+  const defaultFact: FactModel =
+    saved.state === "unreadable"
+      ? { caption: s.savedDefault, title: s.defaultUnreadable, lines: [s.settingsProblem(saved.problem), s.defaultSource(saved.current ? s.checkFailed(ago(saved.at, now, t.facts)) : s.lastCheckFailed(clockTime(saved.at)))] }
+      : { caption: s.savedDefault, title: seen(list.default_bundle ?? s.notSet), lines: [s.defaultSource(when)] };
   return [
     {
       caption: s.bundles,
@@ -46,11 +52,7 @@ function savedFacts(connection: ConnectionState, now: number, t: Messages["host"
         s.bundlesSource(when),
       ],
     },
-    {
-      caption: s.savedDefault,
-      title: seen(list.default_bundle ?? s.notSet),
-      lines: [...(list.settings_problem === null ? [] : [s.settingsProblem(list.settings_problem)]), s.defaultSource(when)],
-    },
+    defaultFact,
   ];
 }
 

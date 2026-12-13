@@ -314,6 +314,26 @@ function basename(file: string): string {
 
 const LIVE: readonly AvatarView["state"][] = ["running", "starting", "stopping"];
 
+/** The saved default bundle as one reading of the configurations gives it: read (a name, or none
+ * set), unreadable (the Host's settings problem, the list read all the same), or not read yet;
+ * read before when `current` is false. */
+export type SavedDefault =
+  | { readonly state: "unread" }
+  | { readonly state: "unreadable"; readonly problem: string; readonly at: number; readonly current: boolean }
+  | { readonly state: "read"; readonly name: string | null; readonly at: number; readonly current: boolean };
+
+/**
+ * The one reading of the saved default that Setup's Saved default card and its Running
+ * configuration both say. The Host answers `default_bundle: null` with a `settings_problem` when
+ * its settings cannot be read: unreadable, never "none set", whatever the bundles' list says.
+ */
+export function savedDefault(configs: ConnectionState["configs"]): SavedDefault {
+  if (configs.freshness === "unknown") return { state: "unread" };
+  const current = configs.freshness === "current";
+  const { default_bundle: name, settings_problem: problem } = configs.value;
+  return problem !== null ? { state: "unreadable", problem, at: configs.at, current } : { state: "read", name, at: configs.at, current };
+}
+
 /** Setup's Running configuration card, as the Host reports it: a summary always shown, and the
  * details shown on asking (Figma 5619:137609). */
 export interface RunningConfiguration {
@@ -334,15 +354,23 @@ export interface RunningConfiguration {
  * the run in progress or of the last one beside what is saved, and the restart the Host reports,
  * each as reported and only that. A requested target is not the active source; a run's
  * `source.default` says how it was chosen, never what is saved now, and a saved value is compared
- * only while read now (a matching name is no proof of the same contents); `restart_required`
+ * only while read now (a matching name is no proof of the same contents; a default the Host could
+ * not read is said as such, with its problem, never as none set); `restart_required`
  * false is "none reported", and a missing list proves no change. A report out of date, a run
  * starting with no source and a reading not made yet keep their own words. Nothing here saves,
  * switches, starts or restarts anything.
  */
 export function runningConfiguration(state: ConnectionState, now: number, text: FactText): RunningConfiguration {
   const t = text.runningConfig;
-  const { avatar, configs } = state;
-  const savedRead = configs.freshness === "unknown" ? t.savedNotRead : configs.freshness === "current" ? t.savedRead(ago(configs.at, now, text)) : t.savedLastRead(clockTime(configs.at));
+  const { avatar } = state;
+  const saved = savedDefault(state.configs);
+  // When the saved default was read, or its reading failed: never a failure called read.
+  const savedRead =
+    saved.state === "unread"
+      ? t.savedNotRead
+      : saved.state === "unreadable"
+        ? saved.current ? t.savedFailed(ago(saved.at, now, text)) : t.savedLastFailed(clockTime(saved.at))
+        : saved.current ? t.savedRead(ago(saved.at, now, text)) : t.savedLastRead(clockTime(saved.at));
   // Not read: unknown, as the Avatar row says it (management access named where it is missing).
   if (avatar.freshness === "unknown") {
     const why = authorized(state) ? text.avatar.notRead : text.avatar.managementOnly;
@@ -355,20 +383,30 @@ export function runningConfiguration(state: ConnectionState, now: number, text: 
   const failure = run?.failure ? [text.avatar.failure(run.failure.stage, run.failure.message)] : [];
   const source = run?.source ?? null;
   const name = source === null ? null : source.file !== null ? basename(source.file) : source.bundle;
-  const savedDefault = configs.freshness === "current" ? configs.value.default_bundle : undefined;
-  const saved = savedDefault === undefined ? t.savedUnread : savedDefault === null ? t.noSavedDefault : source?.file === null && savedDefault === name ? t.sameName(savedDefault) : t.savedDefault(savedDefault);
+  // The saved default beside the run: only as read now; one the Host could not read says so.
+  const compared = saved.state === "read" && saved.current ? saved.name : undefined;
+  const savedLine =
+    saved.state === "unreadable" && saved.current
+      ? t.savedUnreadable(saved.problem)
+      : compared === undefined
+        ? t.savedUnread
+        : compared === null
+          ? t.noSavedDefault
+          : source?.file === null && compared === name
+            ? t.sameName(compared)
+            : t.savedDefault(compared);
 
   // A report out of date: what it named then, nothing of now.
   if (avatar.freshness === "last_seen") {
     return {
       summary: t.summary(t.lastSeen(name ?? t.sourceUnknown, clockTime(avatar.at)), t.restartUnknown),
-      comparison: [name === null ? t.staleNoSource : t.staleNamed(name), saved, ...failure],
+      comparison: [name === null ? t.staleNoSource : t.staleNamed(name), savedLine, ...failure],
       restart: t.restartStale,
       changed: t.changedStale,
       read,
     };
   }
-  if (run === null) return { summary: t.summary(t.notRunning, t.restartNotApplicable), comparison: [t.noRun, saved], restart: t.restartNoRun, changed: t.notApplicable, read };
+  if (run === null) return { summary: t.summary(t.notRunning, t.restartNotApplicable), comparison: [t.noRun, savedLine], restart: t.restartNoRun, changed: t.notApplicable, read };
   // No source reported (or one naming nothing): what was asked for, not confirmed active.
   if (source === null || name === null) {
     const asked = [run.target !== null ? t.requested(run.target) : t.notConfirmed, ...failure];
@@ -381,16 +419,16 @@ export function runningConfiguration(state: ConnectionState, now: number, text: 
   if (!live) {
     return {
       summary: t.summary(t.state(text.avatar.states[value.state], t.lastRunUsed(name)), t.restartNotApplicable),
-      comparison: [t.ran[by](name), saved, t.nothingRunning, ...failure],
+      comparison: [t.ran[by](name), savedLine, t.nothingRunning, ...failure],
       restart: t.restartNoRun,
       changed: t.notApplicable,
       read,
     };
   }
-  const apart = savedDefault !== undefined && savedDefault !== null && (source.file !== null || savedDefault !== name);
+  const apart = typeof compared === "string" && (source.file !== null || compared !== name);
   return {
     summary: t.summary(source.file !== null ? t.file(name) : t.bundle(name), value.restart_required ? t.restartRequired : t.restartNone),
-    comparison: [t.runs[by](name), saved, ...(apart ? [t.notSwitched] : []), ...failure],
+    comparison: [t.runs[by](name), savedLine, ...(apart ? [t.notSwitched] : []), ...failure],
     restart: value.restart_required ? t.restartRequiredLine : t.restartNoneLine,
     changed: value.changed_files.length > 0 ? value.changed_files.join(", ") : t.noList,
     read,

@@ -13,6 +13,7 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { PROTOCOL, RELEASE_VERSION } from "../../src/protocol";
 import { ConnectionSupervisor } from "../../src/services/connection/connection-supervisor";
 import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
+import { recordedConfigs } from "../support/screens";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { useConnection } from "../../src/services/react";
 import { FakeClock, settle } from "../support/clock";
@@ -848,6 +849,11 @@ describe("the configuration, as facts", () => {
       defaultBundle: { set: false, name: null },
     });
     expect(Object.keys(facts)).not.toContain("configured");
+  });
+
+  it("say a default the Host could not read as unknown, never as not set, the bundles counted all the same (review of a6a8c379)", () => {
+    const facts = configurationOf({ avatar: avatar("running"), configs: { freshness: "current" as const, at: 0, value: recordedConfigs("configs-settings-problem") } });
+    expect(facts).toMatchObject({ avatarState: "running", bundleCount: 1, defaultBundle: null, settingsProblem: expect.stringMatching(/^Settings are not valid YAML: /) });
   });
 
   it("show a stopped Avatar's default bundle as saved, not as valid", () => {

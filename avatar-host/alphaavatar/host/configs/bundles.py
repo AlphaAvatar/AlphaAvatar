@@ -17,7 +17,8 @@ A bundle is an application configuration stored as ``configs/bundles/<name>.yaml
 application home. Its ``profiles`` mapping places one profile under each plugin section::
 
     profiles:
-      voice: my-avatar/voice  # configs/profiles/my-avatar/voice.yaml
+      # configs/profiles/my-avatar/plugins/foundation/voice.yaml
+      voice: my-avatar/plugins/foundation/voice
 
 A profile is one section body and references nothing, so references cannot form a cycle.
 A section comes from the configuration file or from one profile, never both. Names use a

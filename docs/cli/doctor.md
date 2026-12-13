@@ -134,7 +134,7 @@ With `--json`, the question goes to stderr and stdout stays the JSON alone.
 Without a terminal, as in CI, nothing is asked: only the configuration authorizes.
 
 ```yaml
-# host profile (configs/profiles/<bundle>/host/host.yaml)
+# host profile (configs/profiles/<avatar_name>/host/host.yaml)
 doctor:
   external_services: true   # default false: the runtime diagnosis, downloads and calls included
   test_stores: false        # true: the remote vector stores named hold test data Doctor may write

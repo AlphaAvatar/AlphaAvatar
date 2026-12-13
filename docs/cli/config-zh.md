@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `<home>/configs/bundles/<name>.yaml` | `avatar`（以及任何内联设置的部分），外加 `profiles` |
-| `<home>/configs/profiles/<name>.yaml` | 一个部分的正文，例如 `voice`；`<name>` 可以包含以 `/` 分隔的多段 |
+| `<home>/configs/profiles/<avatar_name>/…` | 一个 Avatar 的 profile，按功能分，每个文件是一个部分的正文：`agent/runtime.yaml`、`host/host.yaml`、`plugins/<层>/<部分>.yaml` |
 | `<home>/settings/settings.yaml` | `default_bundle`、已存储凭据的文件（`credentials`）及其他用户设置 |
 | `<home>/settings/host/settings.yaml` | Host 的 `management` 设置（[host](host-zh.md#设置)） |
 | `<home>/settings/credentials-<id>.env` | [`alphaavatar setup`](setup.md) 存储的凭据，只有你可读 |
@@ -26,7 +26,8 @@ profiles:
 ```
 
 - `profiles` 将一个部分映射到 profile 名称：`host`、`runtime`，或某个插件部分（`context`、`loop`、`voice`、`vision`、`status`、`router`、`character`、`memory`、`persona`、`tools`）。`avatar` 即 Avatar 的身份，保留在 bundle 中。
-- profile 按层分组：`host`、`agent`（`runtime`），以及 `plugins/foundation`、`plugins/perception` 和 `plugins/tools`。`config init` 按这种方式写出，`config check` 也按相同的层报告；其他任何名称也可以使用。
+- profile 先按 Avatar 归属，再按功能嵌套：`<avatar_name>/host/`、`<avatar_name>/agent/`（`runtime`），以及 `<avatar_name>/plugins/foundation/`、`plugins/perception/` 和 `plugins/tools/`。`<avatar_name>` 是创建这个 Avatar 的配置时使用的名称，也是它的 bundle 的名称：每个 Avatar 一个目录，没有所有 Avatar 共用的固定目录。`config init` 和 `alphaavatar setup` 按这种方式写出，`config check` 也按相同的层报告；其他任何名称也可以使用。
+- profile 的名称是它在 `configs/profiles` 下的完整路径，不带 `.yaml`（如 `my-avatar/plugins/foundation/voice`）；bundle、配置列表和[管理 API](host-zh.md#管理-api) 中都用这个名称：两个 Avatar 的 `voice` profile 不会混淆，一个 bundle 也可以指定另一个 Avatar 的 profile 来共用。
 - profile 文件就是该部分的正文。它不引用任何东西，因此引用永远不会形成循环；带有自己的 `profiles` 的 profile 会被拒绝。
 - 一个部分要么来自 bundle，要么来自一个 profile，不能同时来自两者。
 - 名称由 1-64 个小写字母、数字、`-` 或 `_` 组成；profile 名称还可以用 `/` 分隔各段。名称从不是路径，无论工作目录是什么，都在应用主目录内解析。
@@ -191,7 +192,7 @@ AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
 
   error: ConfigReferenceError
-    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/voice.yaml
+    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice.yaml
 ```
 
 没有值的变量会在读取它的设置项处被指出，包括 MCP 服务器和请求头；凭据（`<NAME>` 占位符，或 `Authorization` 中的 `${oc.env:NAME}`）已在环境、`.env` 文件和已存储的凭据中查找过：

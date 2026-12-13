@@ -5,6 +5,8 @@
  * credential here is made by the test, synthetic.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
@@ -187,6 +189,23 @@ describe("a real Host with no configuration", () => {
     await save("configs-default");
     expect(configs.default_bundle).toBe("demo");
     expect(configs.bundles.map((file) => file.name)).toEqual(["demo"]);
+  });
+
+  it("lists the bundles while its settings cannot be read: no default read, and why (review of a6a8c379)", async () => {
+    // Settings that are not YAML: the list answers all the same, the default unknown, not "none".
+    const settings = join(host.home, "settings", "settings.yaml");
+    const written = await readFile(settings, "utf8");
+    await writeFile(settings, "default_bundle: [demo\n");
+    try {
+      const configs = await client.withCredential(held).configs();
+      await save("configs-settings-problem");
+      expect(configs.default_bundle).toBeNull();
+      expect(configs.settings_problem).toMatch(/^Settings are not valid YAML: /);
+      expect(configs.bundles.map((file) => file.name)).toEqual(["demo"]);
+    } finally {
+      await writeFile(settings, written);
+    }
+    expect((await client.withCredential(held).configs()).default_bundle).toBe("demo");
   });
 
   it("withdraws a pending request; approved first, the approval stands and the device revokes itself", async () => {
