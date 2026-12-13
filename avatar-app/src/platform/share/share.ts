@@ -7,8 +7,9 @@
 /** Whether the text reached the clipboard: an API offered may still refuse (no permission, the
  * page not focused). */
 export type Copied = "copied" | "failed";
-/** Whether it was shared, the sheet dismissed by the person (nothing to say), or sharing failed. */
-export type Shared = "shared" | "dismissed" | "failed";
+/** Whether it was shared; not shared (the sheet closed without sharing: dismissed, or no target
+ * there to share to; not an error, and not said to be the person's choice); or sharing failed. */
+export type Shared = "shared" | "not_shared" | "failed";
 
 export interface TextOut {
   readonly copy: ((text: string) => Promise<Copied>) | null;
@@ -43,8 +44,8 @@ export function textOut(): TextOut {
               await page.share!({ text, title });
               return "shared";
             } catch (error) {
-              // Dismissed by the person (AbortError) is no failure; anything else is.
-              return (error as { name?: string } | null)?.name === "AbortError" ? "dismissed" : "failed";
+              // AbortError: the sheet closed without sharing (dismissed, or nothing to share to).
+              return (error as { name?: string } | null)?.name === "AbortError" ? "not_shared" : "failed";
             }
           },
   };

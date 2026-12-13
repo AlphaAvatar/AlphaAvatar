@@ -909,6 +909,73 @@ describe("withdrawing", () => {
     expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
   });
 
+  it("review of effebfc3, item 1: two tabs over the same storage: R1's credential gone, its tab's withdrawal of no request, or of R1, never withdraws R2 made for the same Host in the other tab", async () => {
+    // Tab A: R1, rejected by the Host: its credential dropped here.
+    const tabA = pairing();
+    await waitingFor(tabA);
+    const r1 = host.lastRequest;
+    host.decide(r1, "rejected");
+    await clock.advance(5_000);
+    await settle();
+    expect(step(tabA).step).toBe("rejected");
+    expect(registry.snapshot().hosts[0]?.credential.state).toBe("none");
+
+    // Tab B, over the same storage (its own registry): R2 for the same Host.
+    let ids = 100;
+    const other = new HostRegistry({ records, secrets, newId: () => `id-${(ids += 1)}`, now: () => new Date(clock.now()), lock: runtimeLock(`pairing-${lock}`) });
+    await other.load();
+    const tabB = pairing({ registry: other });
+    await waitingFor(tabB);
+    const r2 = host.lastRequest;
+    expect(r2).not.toBe(r1);
+    const sent = network.received.length;
+
+    // Tab A, its page asked before R2 existed: of no request, or of R1. Neither touches R2.
+    await tabA.withdraw(entryId(), null);
+    await tabA.withdraw(entryId(), r1);
+    await settle();
+    expect(network.received.slice(sent).filter((request) => request.method === "DELETE")).toEqual([]);
+    expect(host.requests.get(r2)?.state).toBe("pending");
+    expect((await other.credential(entryId()))?.requestId).toBe(r2);
+
+    // Tab B's own withdrawal of R2 is R2's.
+    await tabB.withdraw(entryId(), r2);
+    await settle();
+    expect(host.requests.get(r2)?.state).toBe("withdrawn");
+  });
+
+  it("review of effebfc3, item 1: a withdrawal of R1 already waiting on storage while the other tab saves R2 for the same Host withdraws nothing", async () => {
+    const tabA = pairing();
+    await waitingFor(tabA);
+    const r1 = host.lastRequest;
+    host.decide(r1, "rejected");
+    await clock.advance(5_000);
+    await settle();
+    expect(step(tabA).step).toBe("rejected");
+
+    let ids = 100;
+    const other = new HostRegistry({ records, secrets, newId: () => `id-${(ids += 1)}`, now: () => new Date(clock.now()), lock: runtimeLock(`pairing-${lock}`) });
+    await other.load();
+    const tabB = pairing({ registry: other });
+    await tabB.begin(invited());
+    await settle();
+    // Tab B's request being saved (its record write held), tab A's withdrawal of R1 waits on the
+    // same storage, and reads what is kept once B's write is done.
+    const release = records.faults.hold("set");
+    const requesting = tabB.request();
+    await settle();
+    const withdrawing = tabA.withdraw(entryId(), r1);
+    await settle();
+    release();
+    await requesting;
+    await withdrawing;
+    await settle();
+    const r2 = host.lastRequest;
+    expect(r2).not.toBe(r1);
+    expect(host.requests.get(r2)?.state).toBe("pending");
+    expect(network.received.filter((request) => request.method === "DELETE" && request.path.endsWith(r2))).toEqual([]);
+  });
+
   it("approved first: the approval stands, and the device revokes itself", async () => {
     const service = pairing();
     await waitingFor(service);

@@ -24,7 +24,7 @@ describe("the App's copying and sharing on a device", () => {
     share.mockResolvedValueOnce({ action: Share.sharedAction, activityType: undefined });
     expect(await textOut().share!("link", "Title")).toBe("shared");
     share.mockResolvedValueOnce({ action: Share.dismissedAction, activityType: undefined });
-    expect(await textOut().share!("link", "Title")).toBe("dismissed");
+    expect(await textOut().share!("link", "Title")).toBe("not_shared");
     share.mockRejectedValueOnce(new Error("no sheet"));
     expect(await textOut().share!("link", "Title")).toBe("failed");
   });

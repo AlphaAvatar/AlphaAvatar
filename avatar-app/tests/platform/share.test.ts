@@ -30,12 +30,12 @@ describe("the Web build's copying and sharing", () => {
     expect(await textOut().copy!("link")).toBe("failed");
   });
 
-  it("shared; dismissed by the person (AbortError); failed otherwise", async () => {
+  it("shared; not shared when the sheet closes without sharing (AbortError: dismissed, or no target), never called an error nor the person's choice; failed otherwise", async () => {
     const share = jest.fn(async (_data: object) => undefined);
     browser({ share });
     expect(await textOut().share!("link", "Title")).toBe("shared");
     share.mockImplementation(async () => Promise.reject(Object.assign(new Error("cancelled"), { name: "AbortError" })));
-    expect(await textOut().share!("link", "Title")).toBe("dismissed");
+    expect(await textOut().share!("link", "Title")).toBe("not_shared");
     share.mockImplementation(async () => Promise.reject(Object.assign(new Error("not allowed"), { name: "NotAllowedError" })));
     expect(await textOut().share!("link", "Title")).toBe("failed");
   });

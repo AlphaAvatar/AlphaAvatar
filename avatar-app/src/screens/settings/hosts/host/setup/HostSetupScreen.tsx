@@ -1,14 +1,16 @@
 /**
  * A Host's Setup (Figma F00, final instances 4516:93132 / 4516:97308): the bundles saved on the
  * Host and its saved default, each with where it is read from and when, and that an empty
- * directory is not an unconfigured Host. Read-only: editing, the Avatar's running source and
- * Doctor come with the pages that implement them. Not read yet is never an empty configuration;
+ * directory is not an unconfigured Host; then, read-only, the running configuration: what the
+ * Avatar was started with and a restart its saved changes wait for, apart from what is saved
+ * (until the Avatar page takes it). Nothing here saves or restarts anything; editing and Doctor
+ * come with the pages that implement them. Not read yet is never an empty configuration;
  * management access is named only where this device does not have it.
  */
 import { StyleSheet, View } from "react-native";
 
 import { FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
-import { ago, authorized, clockTime } from "../../../../../components/host/facts";
+import { ago, authorized, clockTime, restartFact, runningConfigFact } from "../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../i18n";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
 import { space } from "../../../../../theme";
@@ -63,7 +65,10 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
           <FactCard outlined fact={saved} />
         </GridCell>
       </Grid>
-      <View style={styles.notice}>
+      {/* What runs, read-only, directly below what is saved (Figma 5587:22467): one summary. */}
+      <View style={styles.cards}>
+        <FactCard outlined fact={runningConfigFact(connection, now, t.facts)} />
+        <FactCard outlined fact={restartFact(connection, now, t.facts)} />
         <FactCard outlined fact={{ caption: s.information, title: s.emptyTitle, lines: [s.emptyLine] }} />
       </View>
     </HostShell>
@@ -71,5 +76,5 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
 }
 
 const styles = StyleSheet.create({
-  notice: { marginTop: space.xs },
+  cards: { gap: space.sm, marginTop: space.sm },
 });

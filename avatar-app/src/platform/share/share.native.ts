@@ -22,7 +22,7 @@ export function textOut(): TextOut {
     share: async (text, title) => {
       try {
         const done = await Share.share({ message: text, title });
-        return done.action === Share.sharedAction ? "shared" : "dismissed";
+        return done.action === Share.sharedAction ? "shared" : "not_shared";
       } catch {
         return "failed";
       }

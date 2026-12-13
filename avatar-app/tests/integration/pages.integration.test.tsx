@@ -130,10 +130,6 @@ const findLabel = (label: string | RegExp, timeout = 30_000) => screen.findByLab
 /** A row's whole label (SettingRow): its name, then what it says, line by line. */
 const row = (label: RegExp) => screen.getByLabelText(label).props.accessibilityLabel as string;
 
-/** The Overview's running configuration, folded until the Avatar page takes it: unfolded. */
-async function running(): Promise<void> {
-  await fireEvent.press(screen.getByLabelText("Show running configuration"));
-}
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Press "Check now" (Connection details) once it can be pressed (not while a check runs). */
@@ -277,15 +273,15 @@ describe("the App's pages against real Hosts", () => {
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Stopped\nChecked /);
     expect(screen.getByLabelText(/^Devices & access, /)).toBeTruthy();
     expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
-    // What runs, what is saved, and a restart: as the Host reports them (until the Avatar page).
-    await running();
-    for (const fact of ["Not running", "No bundles found", "Not applicable"]) await find(fact);
-    expect(screen.getByText(/does not establish that the Host is unconfigured/)).toBeTruthy();
-    expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
+    // Its state and last failure only; the row opens Setup's active configuration (no Avatar page yet).
+    await fireEvent.press(screen.getByLabelText(/^Avatar, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup`);
 
-    // Setup (F00): no bundle and no default, found as such, with where they were read and when.
+    // Setup (F00): no bundle and no default, found as such, with where they were read and when;
+    // then what runs and a restart, read-only, as the Host reports them.
     await open(<HostSetup />, { id: a.id });
     await find(/^(Last seen: )?No bundles found$/);
+    for (const fact of ["Not running", "No active run"]) await find(fact);
     expect(screen.getByText(/^(Last seen: )?Not set$/)).toBeTruthy();
     expect(screen.getByText(/^Configuration directory · (Read (just now|\d+ min ago)|Last read \d\d:\d\d)$/)).toBeTruthy();
     expect(screen.getByText(/^Host settings · (Read (just now|\d+ min ago)|Last read \d\d:\d\d)$/)).toBeTruthy();
@@ -328,8 +324,9 @@ describe("the App's pages against real Hosts", () => {
     await open(<HostConnection />, { id: a.id });
     await findLabel(/^Host identity, Host A verified\s/);
 
-    // A run started and failed; checked now (Connection details), the App reads that run, and the
-    // Overview's Avatar row shows its failure as the Host reports it: its stage and message.
+    // A run started and failed; checked now (Connection details), the App reads that run: the
+    // Overview's Avatar row shows its failure as the Host reports it (its stage and message), and
+    // Setup's running configuration what it was started with.
     const started = async (target: string | null) => {
       expect((await first.local("POST", "/api/avatar/start", target === null ? {} : { target })).status).toBe(202);
       await ended(first);
@@ -339,32 +336,38 @@ describe("the App's pages against real Hosts", () => {
       await waitFor(() => expect(runRead()).toBe(reported.id), { timeout: 30_000 });
       await open(<HostOverview />, { id: a.id });
       expect(row(/^Avatar, /)).toContain(`\nLast attempt failed during ${reported.failure.stage} · ${reported.failure.message}\n`);
-      await running();
+      await open(<HostSetup />, { id: a.id });
       return reported.failure;
     };
 
     // A bundle not the default, by name: its stage and message as reported, on the Avatar's row
     // and on the running configuration's card.
     expect((await started("home")).stage).toBe("construct Host");
-    expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\nLast attempt failed during construct Host · error: ValueError/);
-    await find("Last run: Bundle · home. Started by name.");
+    await find("Bundle · home");
+    expect(screen.getByText("Failed · Started by name.")).toBeTruthy(); // Its last run, chosen by name
     expect(await screen.findAllByText(/^Last attempt failed during construct Host · error: ValueError/)).toHaveLength(1);
     await find(/^(Last seen: )?2 bundles$/);
-    expect(screen.getByText("Default bundle: lab.")).toBeTruthy();
+    expect(screen.getByText(/^(Last seen: )?lab$/)).toBeTruthy(); // The saved default (was "Default bundle: lab.")
+    await open(<HostOverview />, { id: a.id });
+    expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\nLast attempt failed during construct Host · error: ValueError/);
 
     // The default bundle, by name: started by name, not called "not the default".
     await started("lab");
-    await find("Last run: Bundle · lab. Started by name.");
+    await find("Bundle · lab");
+    expect(screen.getByText("Failed · Started by name.")).toBeTruthy();
     expect(screen.queryByText(/not the default/)).toBeNull();
 
     // No name: the default chosen.
     await started(null);
-    await find("Last run: Bundle · lab. Chosen as the default bundle (no name given).");
+    await find("Failed · Default at startup.");
+    expect(screen.getByText("Bundle · lab")).toBeTruthy();
 
     // A file, by its path.
     const file = join(first.home, "configs", "bundles", "lab.yaml");
     await started(file);
-    await find(`Last run: Explicit file · lab.yaml. Source: ${file}`);
+    await find("Explicit file · lab.yaml");
+    expect(screen.getByText("Failed · Started from an explicit file.")).toBeTruthy();
+    expect(screen.queryByText(new RegExp(first.home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeNull(); // Its file named, never its directory
 
     // The Setup page: the default bundle marked, the other not; the saved default.
     await open(<HostSetup />, { id: a.id });
@@ -378,11 +381,9 @@ describe("the App's pages against real Hosts", () => {
     await find(/^Configuration directory · Last read \d\d:\d\d$/, 20_000);
     expect(screen.getByText("Last seen: 2 bundles")).toBeTruthy();
     expect(screen.getByText(/^Host settings · Last read \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText("Last run · Current")).toBeTruthy(); // The Avatar's, read now
     await open(<HostOverview />, { id: a.id });
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\n[^]*\nChecked (just now|\d+ min ago)\.$/);
-    await running();
-    await find(/^Saved bundles · Last seen \d\d:\d\d$/, 20_000);
-    expect(screen.getByText("Running configuration · Current")).toBeTruthy();
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

@@ -1464,15 +1464,19 @@ export class PairingService {
    * Withdraw the pairing kept for `entryId` (the one waited for, if not given): the request on
    * the Host, or the device if it was approved. Its credential is dropped here only once the
    * Host answered; until then it is kept, and leaving goes on at the next `resume`. Given
-   * `requestId` (a withdrawal asked about that request), nothing is done once the pairing kept
-   * for the Host is another request.
+   * `requestId` (a withdrawal asked about that request), nothing is done unless the pairing kept
+   * for the Host is that very request; given null (asked about none), nothing is done at all.
+   * Not given: the leaving already under way for the Host goes on (Check status).
    */
   async withdraw(entryId?: string, requestId?: string | null): Promise<void> {
     if (this.#closed) return;
     const id = entryId ?? this.#pending?.request.entryId ?? null;
     if (id === null) return;
-    // Asked about one request: another made since for the same Host is never withdrawn by it.
-    if (requestId != null && this.#pending !== null && this.#pending.request.entryId === id && this.#pending.request.requestId !== requestId) return;
+    // Asked about one request (`requestId` given): withdrawn only while the pairing kept is that very
+    // one; none named (null) is none to withdraw, never "whichever is kept now", which may be
+    // another made since for the same Host, here or in another tab.
+    if (requestId === null) return;
+    if (requestId !== undefined && this.#pending !== null && this.#pending.request.entryId === id && this.#pending.request.requestId !== requestId) return;
     if (this.#pending !== null && this.#pending.request.entryId === id) this.#forget(this.#pending);
     let held: HeldCredential | null;
     try {
@@ -1481,7 +1485,7 @@ export class PairingService {
       return;
     }
     if (held === null || !this.#saved(id) || held.stage === "confirmed") return;
-    if (requestId != null && held.requestId !== requestId) return;
+    if (requestId !== undefined && held.requestId !== requestId) return;
     if (this.#transport === null || this.#crypto === null) return;
     await this.#leave(id, held);
   }

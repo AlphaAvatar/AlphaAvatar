@@ -27,7 +27,7 @@ export interface InstallScreenProps {
   readonly onAuthorizeHere?: () => void;
   /** The system's share sheet, where the platform has one: a sheet dismissed by the person is no
    * failure; one that could not open is said so, the link shown to copy by hand. */
-  readonly share: ((text: string, title: string) => Promise<"shared" | "dismissed" | "failed">) | null;
+  readonly share: ((text: string, title: string) => Promise<"shared" | "not_shared" | "failed">) | null;
 }
 
 export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenProps) {

@@ -238,7 +238,7 @@ describe("first use", () => {
   });
 
   it("review of 3acfe649, item 7: O11's sharing dismissed says nothing; failed, it says so and shows the link to copy by hand", async () => {
-    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "dismissed" | "failed"> => "dismissed");
+    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "not_shared" | "failed"> => "not_shared");
     await render(<InstallScreen client="mobile" share={share} />);
     await fireEvent.press(screen.getByLabelText("Share link"));
     expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();

@@ -301,7 +301,7 @@ describe("the pairing screens", () => {
   });
 
   it("say a request whose answer never came is of unknown result (O21), and keep checking that same request, or withdraw it (asked first)", async () => {
-    const given = await show({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" });
+    const given = await show({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, actions(), { requestOf: () => "r1" });
     expect(screen.getByText("Request result unknown")).toBeTruthy();
     expect(screen.getByText(/sends the same request again, never a second one/)).toBeTruthy();
     expect(screen.queryByText(/failed|cancelled|not sent/i)).toBeNull();
@@ -311,7 +311,25 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Withdraw request"));
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
-    expect(given.withdraw).toHaveBeenCalledWith("e", null);
+    expect(given.withdraw).toHaveBeenCalledWith("e", "r1");
+  });
+
+  it("review of effebfc3, item 1: with no request held for the Host (its credential gone), no withdrawal is offered, asked or bound to whatever comes next", async () => {
+    const given = actions();
+    const steps: PairingStep[] = [
+      { step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" },
+      { step: "interrupted", entryId: "e", storage: null, outcome: null },
+    ];
+    for (const shown of steps) {
+      await render(<PairingScreen {...props(shown, given, { requestOf: () => null })} />);
+      expect(screen.queryByLabelText("Withdraw request")).toBeNull();
+      expect(screen.queryByTestId("dialog")).toBeNull();
+    }
+    // Then R2, made for the same Host (here or in another tab): nothing asked earlier carries over.
+    const shown = await render(<PairingScreen {...props({ step: "interrupted", entryId: "e", storage: null, outcome: null }, given, { requestOf: () => null })} />);
+    await shown.rerender(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: { ...REQUEST, requestId: "r2" } }, given)} />);
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(given.withdraw).not.toHaveBeenCalled();
   });
 
   it("say pairing could not be prepared when nothing was sent (O41): what storage said and left, no request on the Host; tried again from a check", async () => {
@@ -363,7 +381,7 @@ describe("the pairing screens", () => {
     ["sent", "Request result unknown"],
     ["leaving", "Withdrawal result unknown"],
   ] as const)("say an interruption at the %s stage is of unknown result, and resume it", async (stage: CredentialStage, title: string) => {
-    const given = await show({ step: "interrupted", entryId: "e", storage: null, outcome: null }, actions(), { stageOf: () => stage });
+    const given = await show({ step: "interrupted", entryId: "e", storage: null, outcome: null }, actions(), { stageOf: () => stage, requestOf: () => "r1" }); // Held: its request known
     expect(screen.getByText(title)).toBeTruthy();
     expect(screen.getByText(/Not a failure: the result is unknown/)).toBeTruthy();
     // O23, O21, O26: continue checking the same one; withdrawing stays, asked first.

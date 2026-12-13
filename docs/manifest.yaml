@@ -51,7 +51,7 @@ sections:
         title: {en: Architecture and modules, zh-CN: 架构与模块}
         summary: {en: "The responsibilities and boundaries of Core, Agents, RTC, Host and App; the App's delivery status is as its own document says.", zh-CN: "Core、Agents、RTC、Host 与 App 的职责和边界；App 的交付状态以其原文为准。"}
         groups:
-          - {id: app-guide, title: {en: App in detail, zh-CN: App 详细说明}, summary: {en: "The App's architecture, how it holds Hosts, and its pages and navigation.", zh-CN: "App 的架构、它如何管理 Host，以及页面与导航。"}}
+          - {id: app-guide, title: App, summary: {en: "The App: an overview, its architecture, how it holds Hosts, and its pages and navigation.", zh-CN: "App：概览、架构、它如何管理 Host，以及页面与导航。"}}
       - id: identifiers
         title: {en: Identifiers and contracts, zh-CN: 标识与契约}
         summary: {en: "Tell participants, sessions, Turns and Runs apart and how they are associated.", zh-CN: "区分 Participant、Session、Turn 与 Run，理解它们的关联。"}
@@ -101,16 +101,17 @@ documents:
   - {id: rtc-zh, path: avatar-rtc/README-zh.md, title: RTC, type: package, lang: zh-CN, route: /architecture/rtc, group: architecture, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: rtc}
   - {id: host, path: avatar-host/README.md, title: Host, type: package, lang: en, route: /architecture/host, group: architecture, order: 4, visibility: public, status: current, applies_to: snapshot, translation_group: host}
   - {id: host-zh, path: avatar-host/README-zh.md, title: Host, type: package, lang: zh-CN, route: /architecture/host, group: architecture, order: 4, visibility: public, status: current, applies_to: snapshot, translation_group: host}
-  - {id: app, path: avatar-app/README.md, title: App, type: package, lang: en, route: /architecture/app, group: architecture, order: 5, visibility: public, status: current, applies_to: snapshot, translation_group: app}
-  - {id: app-zh, path: avatar-app/README-zh.md, title: App, type: package, lang: zh-CN, route: /architecture/app, group: architecture, order: 5, visibility: public, status: current, applies_to: snapshot, translation_group: app}
 
-  # Reference: app-guide
-  - {id: app-architecture, path: docs/app/architecture.md, title: App architecture, type: reference, lang: en, route: /architecture/app/architecture, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
-  - {id: app-architecture-zh, path: docs/app/architecture-zh.md, title: App 架构, type: reference, lang: zh-CN, route: /architecture/app/architecture, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
-  - {id: app-hosts, path: docs/app/hosts.md, title: Hosts in the App, type: reference, lang: en, route: /architecture/app/hosts, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
-  - {id: app-hosts-zh, path: docs/app/hosts-zh.md, title: App 中的 Host, type: reference, lang: zh-CN, route: /architecture/app/hosts, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
-  - {id: app-navigation, path: docs/app/navigation.md, title: App navigation, type: reference, lang: en, route: /architecture/app/navigation, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
-  - {id: app-navigation-zh, path: docs/app/navigation-zh.md, title: App 导航, type: reference, lang: zh-CN, route: /architecture/app/navigation, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
+
+  # Reference: app-guide (the App group: its README the overview, then the detailed pages)
+  - {id: app, path: avatar-app/README.md, title: Overview, type: package, lang: en, route: /architecture/app, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app}
+  - {id: app-zh, path: avatar-app/README-zh.md, title: 概览, type: package, lang: zh-CN, route: /architecture/app, group: app-guide, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: app}
+  - {id: app-architecture, path: docs/app/architecture.md, title: Architecture, type: reference, lang: en, route: /architecture/app/architecture, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
+  - {id: app-architecture-zh, path: docs/app/architecture-zh.md, title: 架构, type: reference, lang: zh-CN, route: /architecture/app/architecture, group: app-guide, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: app-architecture}
+  - {id: app-hosts, path: docs/app/hosts.md, title: Hosts, type: reference, lang: en, route: /architecture/app/hosts, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
+  - {id: app-hosts-zh, path: docs/app/hosts-zh.md, title: Host 管理, type: reference, lang: zh-CN, route: /architecture/app/hosts, group: app-guide, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: app-hosts}
+  - {id: app-navigation, path: docs/app/navigation.md, title: Navigation, type: reference, lang: en, route: /architecture/app/navigation, group: app-guide, order: 4, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
+  - {id: app-navigation-zh, path: docs/app/navigation-zh.md, title: 页面与导航, type: reference, lang: zh-CN, route: /architecture/app/navigation, group: app-guide, order: 4, visibility: public, status: current, applies_to: snapshot, translation_group: app-navigation}
 
   # Reference: identifiers
   - {id: identifiers-en, path: docs/identifiers.md, title: Identifiers and associations, type: reference, lang: en, route: /reference/identifiers, group: identifiers, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: identifiers}
@@ -185,6 +186,10 @@ documents:
   # Updates: planning
   - {id: roadmap, path: docs/ROADMAP.md, title: Roadmap, type: roadmap, lang: en, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
   - {id: roadmap-zh, path: docs/ROADMAP-zh.md, title: 路线图, type: roadmap, lang: zh-CN, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
+  # The whole project's defects, fixes and deferred observations: the Chinese is the original,
+  # the English its translation (as with the identifiers).
+  - {id: bugs-en, path: docs/bugs.md, title: Issues and fixes, type: record, lang: en, route: /bugs, group: planning, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: bugs}
+  - {id: bugs, path: docs/bugs-zh.md, title: 问题与修复记录, type: record, lang: zh-CN, route: /bugs, group: planning, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: bugs}
 
   # Updates: releases
   - {id: release-v0.6.9, path: docs/releases/v0.6.9.md, title: v0.6.9, type: release, lang: en, route: /releases/v0.6.9, group: releases, order: 1, visibility: public, status: historical, applies_to: v0.6.9, release: {tag: v0.6.9, published: 2026-11-25}, translation_group: release-v0.6.9}
@@ -210,7 +215,6 @@ documents:
   # The repository README is GitHub's front page, not a page of the site; links to it lead to GitHub.
   - {id: home, path: README.md, title: AlphaAvatar, type: overview, lang: en, visibility: internal, status: current, applies_to: snapshot, translation_group: home}
   - {id: home-zh, path: README-zh.md, title: AlphaAvatar, type: overview, lang: zh-CN, visibility: internal, status: current, applies_to: snapshot, translation_group: home}
-  - {id: bugs, path: docs/bugs-zh.md, title: 缺陷记录, type: record, lang: zh-CN, visibility: internal, status: current, applies_to: snapshot}
 
 groups:
   - {id: agent-logs, pattern: "docs/agent-logs/**", title: Agent 工作记录, type: record, lang: zh-CN, visibility: internal, status: historical}

@@ -609,7 +609,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 ## 22. 文档索引
 
 当前 `docs/` 下的每个非日志文件都列在下表中，已列文件的另一语言版本除外：
-`X-zh.md` 是 `X.md` 的中文版（`identifiers-zh.md` 是原文，`identifiers.md` 是其英文版）。
+`X-zh.md` 是 `X.md` 的中文版（`identifiers-zh.md` 和 `bugs-zh.md` 是原文，`identifiers.md` 和 `bugs.md` 是其英文版）。
 `agent-logs/` 作为一类历史工作记录列出，不按每份产物建立 API 索引。
 新增或移动文档时，保持本表与英文对应表同步。
 

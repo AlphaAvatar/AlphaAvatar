@@ -312,52 +312,49 @@ function basename(file: string): string {
   return file.split(/[\\/]/).filter(Boolean).pop() ?? file;
 }
 
+const LIVE: readonly AvatarView["state"][] = ["running", "starting", "stopping"];
+
 /**
- * What the run in progress (or the last one) was started with, as the Host's Avatar answer
- * reports it, and only that: the card's freshness is that answer's. A run's `source.default` says
- * how it was chosen (no name given: the default bundle), not whether the bundle is the default:
- * that is the saved configuration's fact, read apart and shown on its own card with its own
- * freshness (`savedConfigFact`). Shown until the Avatar page takes it.
+ * The Avatar's configuration as the Host reports it (Figma F00 run source 5587:22467): the source
+ * of the run in progress ("Active configuration") or of the last one ("Last run"), how it was
+ * chosen (by name, the default at startup, or a file: named, never its directory), and the run's
+ * failure as reported. A requested target is not the active source: a run starting with none
+ * reported says so. Its freshness is the Avatar answer's alone, apart from the saved
+ * configuration's (Setup's saved cards), which a run's `source.default` never stands for. Shown
+ * on Setup until the Avatar page takes it.
  */
 export function runningConfigFact(state: ConnectionState, now: number, text: FactText): FactModel {
   const t = text.running;
   const a = text.avatar;
-  return observedFact(t.caption, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
-    const source = avatar.run?.source ?? null;
-    const live = avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping";
-    const failure = avatar.run?.failure ? a.failure(avatar.run.failure.stage, avatar.run.failure.message) : null;
+  const read = state.avatar.freshness === "unknown" ? null : state.avatar.value;
+  const ended = read !== null && read.run !== null && !LIVE.includes(read.state);
+  const fact = observedFact(ended ? t.lastRun : t.active, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
     if (avatar.run === null) return { title: t.notRunning, lines: [t.noRun] };
-    const started = source === null ? null : source.file !== null ? t.file(basename(source.file)) : source.bundle !== null ? t.bundle(source.bundle) : null;
-    const origin = source === null ? (avatar.run.target !== null ? t.asked(avatar.run.target) : t.noSource) : source.file !== null ? t.source(source.file) : source.default ? t.byDefault : t.byName;
-    if (live) return { title: started ?? a.states[avatar.state], lines: [t.live(a.states[avatar.state], origin)] };
-    return { title: t.notRunning, lines: [started === null ? origin : t.lastRun(started, origin), failure].filter((line): line is string => line !== null) };
+    const { source, target } = avatar.run;
+    const live = LIVE.includes(avatar.state);
+    const failure = avatar.run.failure ? a.failure(avatar.run.failure.stage, avatar.run.failure.message) : null;
+    const lines = (origin: string) => [live ? origin : t.ended(a.states[avatar.state], origin), failure].filter((line): line is string => line !== null);
+    if (source === null) return { title: live ? t.starting : t.noSource, lines: lines(target !== null ? t.requested(target) : t.noSource) };
+    const started = source.file !== null ? t.file(basename(source.file)) : source.bundle !== null ? t.bundle(source.bundle) : t.noSource;
+    return { title: started, lines: lines(source.file !== null ? t.fromFile : source.default ? t.byDefault : t.byName) };
   }, text);
-}
-
-/** The bundles saved on the Host and its default, never read as "configured" or not. */
-export function savedConfigFact(state: ConnectionState, now: number, text: FactText): FactModel {
-  const t = text.saved;
-  return observedFact(t.caption, state.configs, now, { title: text.unknown, lines: [text.avatar.managementOnly] }, (list) => {
-    const lines: string[] = [];
-    if (list.bundles.length === 0) lines.push(t.notEstablished);
-    lines.push(list.default_bundle === null ? t.defaultNotSet : t.defaultIs(list.default_bundle));
-    lines.push(t.profiles(list.profiles.length));
-    if (list.settings_problem !== null) lines.push(t.problem(list.settings_problem));
-    return { title: list.bundles.length === 0 ? t.none : t.count(list.bundles.length), lines };
-  }, text);
+  return state.avatar.freshness === "last_seen" ? { ...fact, lines: [...(fact.lines ?? []), t.sourceUnknown] } : fact;
 }
 
 /**
- * Whether saved changes wait for a restart: said for a run in progress only. With none running it
- * does not apply; `restart_required` false is "none reported", never "nothing changed".
+ * Whether saved changes wait for a restart, as a current Host report says (`restart_required`):
+ * false is "none reported", never "all saved settings active"; with no run in progress it does not
+ * apply; a run starting with no source reported, and a report out of date, leave it unknown.
+ * The files the Host names as changed are said with it. Nothing here restarts anything.
  */
 export function restartFact(state: ConnectionState, now: number, text: FactText): FactModel {
   const t = text.restart;
-  return observedFact(t.caption, state.avatar, now, { title: text.unknown }, (avatar: AvatarView) => {
-    if (avatar.restart_required) return { title: t.required, lines: avatar.changed_files.length > 0 ? [t.changed(avatar.changed_files.join(", "))] : [] };
-    const live = avatar.run !== null && (avatar.state === "running" || avatar.state === "starting" || avatar.state === "stopping");
-    return live ? { title: t.none, lines: [t.noneLine] } : { title: t.notApplicable, lines: [t.notApplicableLine] };
+  const fact = observedFact(t.caption, state.avatar, now, { title: t.unknown, lines: [t.notRead] }, (avatar: AvatarView) => {
+    if (avatar.state === "starting" && avatar.run !== null && avatar.run.source === null) return { title: t.unknown, lines: [t.starting] };
+    if (avatar.restart_required) return { title: t.required, lines: [t.requiredLine, ...(avatar.changed_files.length > 0 ? [t.changed(avatar.changed_files.join(", "))] : [])] };
+    return avatar.run !== null && LIVE.includes(avatar.state) ? { title: t.none, lines: [t.noneLine] } : { title: t.noRun, lines: [t.noRunLine] };
   }, text);
+  return state.avatar.freshness === "last_seen" ? { ...fact, title: t.unknown, tone: undefined, lines: [t.stale] } : fact;
 }
 
 /** The Host behind the connection, for diagnosis. */

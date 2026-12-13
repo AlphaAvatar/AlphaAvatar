@@ -144,6 +144,8 @@ export const access = {
     lead: "Scan with AlphaAvatar on the new device or share the invitation privately.",
     copied: "Temporary connection details copied. No device token or provider API key is included.",
     copyFailed: "Couldn't copy the invitation. Select the link below and copy it.",
+    showLink: "Show invitation link",
+    hideLink: "Hide invitation link",
     shareFailed: "Couldn't open sharing. Select the link below and copy it, or scan the code.",
     qr: (host: string) => `Invitation to ${host}`,
     copy: "Copy invitation",

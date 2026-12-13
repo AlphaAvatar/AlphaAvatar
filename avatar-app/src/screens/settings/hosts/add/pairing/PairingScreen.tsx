@@ -132,6 +132,7 @@ interface Context {
   readonly deviceName: string;
   readonly connection: ConnectionState;
   readonly stageOf: (entryId: string) => CredentialStage | null;
+  readonly requestOf: (entryId: string) => string | null;
   readonly hostName: (entryId: string) => string;
   /** The entry again, as this mode: nothing under way ends (a check is abandoned). */
   readonly entry: (mode: EntryMode) => void;
@@ -175,7 +176,9 @@ function entries(context: Context): ButtonProps[] {
 
 function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context): Page {
   const { x, actions, client, now } = context;
-  const withdraw = (entryId: string): ButtonProps => ({ label: x.withdraw, onPress: () => context.askWithdraw(entryId) });
+  // Offered for a request this device still holds only: with none (its credential gone), there is
+  // nothing of its own to withdraw, and no asking could name what it is about.
+  const withdraw = (entryId: string, requestId: string | null): ButtonProps[] => (requestId === null ? [] : [{ label: x.withdraw, onPress: () => context.askWithdraw(entryId) }]);
 
   switch (step.step) {
     case "checking":
@@ -426,7 +429,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           lead: x.unknownRequest.lead,
           facts: [{ caption: x.unknownRequest.caption, title: x.unknownRequest.fact, tone: "waiting", lines: [x.unknownRequest.line] }],
           note: x.unknownRequest.note,
-          actions: [withdraw(entryId), { label: x.continueChecking, onPress: () => void actions.resume(entryId), primary: true }],
+          actions: [...withdraw(entryId, context.requestOf(entryId)), { label: x.continueChecking, onPress: () => void actions.resume(entryId), primary: true }],
         };
       }
       if (step.reason === "storage") {
@@ -508,7 +511,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         ],
         note: x.waiting.note,
         details,
-        actions: [withdraw(request.entryId), { label: x.waiting.pause, onPress: () => actions.stopWaiting(), primary: true }],
+        actions: [...withdraw(request.entryId, request.requestId), { label: x.waiting.pause, onPress: () => actions.stopWaiting(), primary: true }],
       };
     }
 
@@ -521,7 +524,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         facts: [{ caption: x.waiting.request, title: x.stopped.fact, tone: "inactive", lines: [x.stopped.line] }],
         note: x.stopped.note,
         details: requestDetails(step.request.requestId, x),
-        actions: [withdraw(step.request.entryId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
+        actions: [...withdraw(step.request.entryId, step.request.requestId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
       };
 
     case "rejected":
@@ -643,7 +646,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             { caption: x.interrupted.answer, title: x.interrupted.notProblem, lines: [x.interrupted.stopped] },
             { caption: x.interrupted.storage, title: x.storageFailures[step.storage], lines: [step.outcome === null ? x.left.unknown : x.left[step.outcome]] },
           ],
-          actions: [withdraw(step.entryId), { label: x.tryAgain, onPress: () => void actions.resume(step.entryId), primary: true }],
+          actions: [...withdraw(step.entryId, context.requestOf(step.entryId)), { label: x.tryAgain, onPress: () => void actions.resume(step.entryId), primary: true }],
         };
       }
       // O23, O21, O26: what is not known yet is checked again; nothing is asked a second time.
@@ -653,7 +656,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: of.title,
         lead: of.lead,
         facts: [{ caption: x.unknown, title: x.interrupted.kept, tone: "waiting", lines: [x.interrupted.keptLine] }],
-        actions: [withdraw(step.entryId), { label: x.continueChecking, onPress: () => void actions.resume(step.entryId), primary: true }],
+        actions: [...withdraw(step.entryId, context.requestOf(step.entryId)), { label: x.continueChecking, onPress: () => void actions.resume(step.entryId), primary: true }],
       };
     }
 
@@ -701,7 +704,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
  * another made for the same Host is another request, never withdrawn by an earlier asking). */
 interface Withdrawable {
   readonly entryId: string;
-  readonly requestId: string | null;
+  readonly requestId: string;
 }
 
 function withdrawable(step: PairingStep, requestOf: (entryId: string) => string | null): Withdrawable | null {
@@ -710,9 +713,12 @@ function withdrawable(step: PairingStep, requestOf: (entryId: string) => string 
     case "stopped":
       return { entryId: step.request.entryId, requestId: step.request.requestId };
     case "not_requested":
-      return step.reason === "unknown" && step.entryId !== null ? { entryId: step.entryId, requestId: requestOf(step.entryId) } : null;
-    case "interrupted":
-      return { entryId: step.entryId, requestId: requestOf(step.entryId) };
+    case "interrupted": {
+      // Its request as this device holds it; none held (its credential gone), nothing to ask about.
+      const entryId = step.step === "interrupted" ? step.entryId : step.reason === "unknown" ? step.entryId : null;
+      const requestId = entryId === null ? null : requestOf(entryId);
+      return entryId === null || requestId === null ? null : { entryId, requestId };
+    }
     default:
       return null;
   }
@@ -870,6 +876,7 @@ export function PairingScreen(props: PairingScreenProps) {
     deviceName,
     connection: props.connection,
     stageOf: props.stageOf,
+    requestOf: props.requestOf,
     hostName,
     entry: (next) => {
       setProblem(null);

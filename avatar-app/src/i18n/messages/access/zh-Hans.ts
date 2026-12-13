@@ -136,6 +136,8 @@ export const access: Messages["access"] = {
     lead: "在新设备上用 AlphaAvatar 扫描，或私下分享这个邀请。",
     copied: "已复制临时连接信息。其中不包含设备令牌或服务商 API 密钥。",
     copyFailed: "无法复制邀请。请选中下方的链接手动复制。",
+    showLink: "显示邀请链接",
+    hideLink: "隐藏邀请链接",
     shareFailed: "无法打开分享。请选中下方的链接手动复制，或扫描二维码。",
     qr: (host) => `${host} 的邀请`,
     copy: "复制邀请",

@@ -1,4 +1,4 @@
-# AlphaAvatar 缺陷记录
+# AlphaAvatar 问题与修复记录
 
 这里记录当前已知缺陷和已修复项。复现细节和历史验证见 [2A 开发日志](agent-logs/2026-10/2026-10-25/claude-code-2a-zh.md)、[Doctor 开发日志](agent-logs/2026-11/2026-11-03/claude-code-doctor-zh.md)、[Context 开发日志](agent-logs/2026-11/2026-11-04/claude-code-context-zh.md)及 [Speaker Vector 日志](agent-logs/2026-11/2026-11-10/claude-code-speaker-vector-zh.md)。设计限制和延期的产品决策与已确认缺陷分开记录。
 

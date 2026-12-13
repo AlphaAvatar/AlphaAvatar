@@ -181,7 +181,7 @@ describe("Devices & access of a Host", () => {
   it("review of 3acfe649, item 7: a clipboard that refuses says so and shows the whole link to copy by hand; a share sheet dismissed says nothing, one that fails says so", async () => {
     const link = invitation("https://192.168.1.20:8091");
     const copy = jest.fn(async (_text: string) => "failed" as const);
-    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "dismissed" | "failed"> => "dismissed");
+    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "not_shared" | "failed"> => "not_shared");
     await open(port(), { copy, share });
     await press("Invite a device");
     await press("Create invitation");
@@ -205,6 +205,30 @@ describe("Devices & access of a Host", () => {
     await press("Share");
     expect(screen.getByText("Couldn't open sharing. Select the link below and copy it, or scan the code.")).toBeTruthy();
     expect(screen.getByText(link)).toBeTruthy();
+  });
+
+  it("review of effebfc3, item 2: what is said is the last handing on's: a failed share then a shared one says nothing; the whole link can always be shown", async () => {
+    const link = invitation("https://192.168.1.20:8091");
+    const share = jest.fn(async (_text: string, _title: string): Promise<"shared" | "not_shared" | "failed"> => "failed");
+    await open(port(), { copy: jest.fn(async () => "copied" as const), share });
+    await press("Invite a device");
+    await press("Create invitation");
+    await press("Share");
+    expect(screen.getByText(/Couldn't open sharing/)).toBeTruthy();
+
+    share.mockImplementation(async () => "shared");
+    await press("Share");
+    expect(screen.queryByText(/Couldn't open sharing/)).toBeNull();
+    expect(screen.queryByText(link)).toBeNull();
+
+    // Not shared (the sheet closed without sharing): no error, and the link to be found by asking.
+    share.mockImplementation(async () => "not_shared");
+    await press("Share");
+    expect(screen.queryByText(/Couldn't/)).toBeNull();
+    const show = screen.getByRole("button", { name: "Show invitation link", expanded: false });
+    await act(async () => fireEvent.press(show));
+    expect(screen.getByText(link).props.selectable).toBe(true);
+    expect(screen.getByRole("button", { name: "Hide invitation link", expanded: true })).toBeTruthy();
   });
 
   it("aligned with the design (Access P00, P02, P03, P15): Invite a device only opens the form; the code first, Copy and Share right under it; what approving grants said; details an entry; revoking not the main action", async () => {

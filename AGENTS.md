@@ -19,7 +19,7 @@ Read only the parts needed for the task, then follow the implementation and its 
 | What does an identifier mean? | [Identifier reference](docs/identifiers-zh.md). |
 | How should the code read? | [Coding rules](#18-coding-rules) and [coding conventions](docs/coding-conventions.md). |
 | How do I run or validate it? | [Development checks](#19-development-and-validation) and [CLI documentation](docs/cli/README.md). |
-| Where are known defects? | [Bug register](docs/bugs-zh.md); verify each entry against current source. |
+| Where are known defects? | [Bug register](docs/bugs.md); verify each entry against current source. |
 | Why was something changed? | [Agent work records](docs/agent-logs/), scoped to the relevant date/task. |
 
 For a code change, locate both its public contract and all affected consumers.
@@ -609,7 +609,7 @@ When changing identities, check scopes, persistence and cancellation as well as 
 ## 22. Documentation index
 
 Every non-log file currently under `docs/` is listed below, apart from the other language of a listed file:
-`X-zh.md` is the Chinese version of `X.md` (`identifiers-zh.md` is the original, `identifiers.md` its English version).
+`X-zh.md` is the Chinese version of `X.md` (`identifiers-zh.md` and `bugs-zh.md` are the originals, `identifiers.md` and `bugs.md` their English versions).
 `agent-logs/` is one historical-work category rather than a per-artifact API index.
 Keep this table and its Chinese counterpart synchronized when documents are added or moved.
 
