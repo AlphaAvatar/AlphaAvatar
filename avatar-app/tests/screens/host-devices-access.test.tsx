@@ -10,6 +10,7 @@ import { StyleSheet, View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
 import { colors } from "../../src/theme";
+import { rowGroupOf } from "../support/screens";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { TextProvider } from "../../src/i18n";
 import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView } from "../../src/protocol";
@@ -135,6 +136,12 @@ describe("Devices & access of a Host", () => {
     expect(screen.queryByLabelText(row("This phone"))).toBeNull();
     expect(screen.getByLabelText("Invite a device")).toBeTruthy(); // It opens the form; nothing is created yet
     expect(screen.queryByLabelText("Create invitation")).toBeNull();
+    // Review of 0c75c441, item 3: requests, this device and the others, one panel, a hairline
+    // between each two rows shown (none for a row not shown).
+    expect(rowGroupOf(screen.getByLabelText(pending("Studio iPhone")))).toEqual({
+      rows: [expect.stringMatching(pending("Studio iPhone")), expect.stringMatching(pending("Kitchen iPad")), expect.stringMatching(row("This device")), expect.stringMatching(/^Old laptop, /)],
+      hairlines: 3,
+    });
   });
 
   it("in Settings: no Back of its own; a view of its own goes up by the path's crumb, never a footer Back", async () => {

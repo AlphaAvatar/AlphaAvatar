@@ -12,10 +12,11 @@
  * Below what the design shows, what it has no place for yet is kept as it works: the routes
  * (entered here can be added or removed), the saved identity and access, the Host's version.
  *
- * Laid out as C06 (Laptop 3914:14093): one panel of the connection's evidence, then the Host's
- * related pages (only those implemented: Setup), then what is saved on this device with its
- * actions apart from it (disconnecting Secondary, forgetting DangerQuiet, its confirmation
- * Danger). An operation under way says itself on its own button, the others waiting.
+ * Laid out as C06 (Laptop 3914:14093): one panel of the connection's evidence (the address in use
+ * and its secure transport apart, each to copy), then the Host's related pages (only those
+ * implemented: Setup), then what is saved on this device with its actions apart from it
+ * (disconnecting Secondary, forgetting DangerQuiet, its confirmation Danger). An operation under
+ * way says itself on its own button, the others waiting.
  *
  * This computer's Host (the desktop application's, `HostEntry.local`) is reached by the
  * application's link, as its owner: no route and no credential; forgetting it removes the local
@@ -337,11 +338,12 @@ function ConnectionPage({
             {local ? (
               <InfoRow label={c.address} value={c.localReach} lines={[c.localReachLine, c.separate]} />
             ) : (
-              <InfoRow
-                label={c.address}
-                value={taken ?? c.noAddress}
-                lines={[transport.title, ...(transport.lines ?? []), ...(client.kind === "browser" ? [c.browser] : []), c.separate]}
-              />
+              <>
+                {/* The address to copy as it is, then what secures it: the TLS key in use (pinned,
+                    listed or not, or not trusted) to compare or copy, never the identity's key. */}
+                <InfoRow label={c.address} value={taken ?? c.noAddress} technical={taken !== null} lines={[c.separate]} />
+                <InfoRow {...info(h.facts.transport.caption, transport)} lines={[...(transport.lines ?? []), ...(client.kind === "browser" ? [c.browser] : [])]} />
+              </>
             )}
             <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts))} />
             <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts))} />

@@ -7,11 +7,7 @@
 import { StyleSheet, View } from "react-native";
 
 import { PageHeading } from "../../../components/content/blocks";
-import {
-  RowGroup,
-  SettingRow,
-  SettingsGroup,
-} from "../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../components/shell/navigation";
 import { useText } from "../../../i18n";
 import { space } from "../../../theme";
@@ -27,30 +23,14 @@ export function SettingsScreen() {
       <View style={styles.groups}>
         <SettingsGroup title={o.appAndHosts}>
           <RowGroup>
-            <SettingRow
-              label={t.pages.preferences}
-              detail={o.preferencesDetail}
-              onPress={() => navigate.replace(paths.preferences)}
-            />
-            <SettingRow
-              label={t.pages.hosts}
-              detail={o.hostsDetail}
-              onPress={() => navigate.replace(paths.hosts)}
-            />
+            <SettingRow label={t.pages.preferences} detail={o.preferencesDetail} onPress={() => navigate.replace(paths.preferences)} />
+            <SettingRow label={t.pages.hosts} detail={o.hostsDetail} onPress={() => navigate.replace(paths.hosts)} />
           </RowGroup>
         </SettingsGroup>
         <SettingsGroup title={o.getStarted}>
           <RowGroup>
-            <SettingRow
-              label={o.connect}
-              detail={o.connectDetail}
-              onPress={() => navigate.go(paths.welcome)}
-            />
-            <SettingRow
-              label={o.setUp}
-              detail={o.setUpDetail}
-              onPress={() => navigate.go(paths.install)}
-            />
+            <SettingRow label={o.connect} detail={o.connectDetail} onPress={() => navigate.go(paths.welcome)} />
+            <SettingRow label={o.setUp} detail={o.setUpDetail} onPress={() => navigate.go(paths.install)} />
           </RowGroup>
         </SettingsGroup>
       </View>

@@ -300,7 +300,8 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByLabelText(/^Connection in use, Connected\s/)).toBeTruthy();
     expect(screen.getByLabelText(/^Compatibility, Compatible\s/)).toBeTruthy();
     expect(screen.getByLabelText(/^Your access, Management access allowed\s/)).toBeTruthy();
-    expect(screen.getByLabelText(/^Address in use, \S+\sPlain HTTP on this device only\s/)).toBeTruthy(); // Its transport, by its address (C06)
+    expect(screen.getByLabelText(/^Secure transport, Plain HTTP on this device only\s/)).toBeTruthy(); // Its transport, a row of its own (C06)
+    expect(screen.getByLabelText(/^Address in use, http:\/\/127\.0\.0\.1:\d+\s/)).toBeTruthy();
     expect(screen.getByText("Paired")).toBeTruthy();
   });
 
@@ -436,7 +437,7 @@ describe("the App's pages against real Hosts", () => {
     // B's connection page: something typed, B forgotten while storage holds it; A's page in its place.
     mockRouter.replace.mockClear();
     await open(<HostConnection />, { id: b });
-    await findLabel(/^Address in use, \S+\sPlain HTTP on this device only\s/);
+    await findLabel(/^Secure transport, Plain HTTP on this device only\s/);
     await fireEvent.changeText(screen.getByLabelText("Add a route"), "https://typed-for-b.example:8091");
     const forgetting = secrets.faults.hold("delete");
     await fireEvent.press(screen.getByLabelText("Forget this Host…"));

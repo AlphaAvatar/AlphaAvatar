@@ -13,7 +13,7 @@ import { useState, type ReactNode } from "react";
 import { ButtonRow, FactCard, Grid, GridCell, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
 import { QrCode } from "../../../../../../components/content/qr-code";
 import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { DeviceView, PairingRequest } from "../../../../../../protocol";
 import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/access/host-access";
@@ -354,7 +354,11 @@ function codeFact(request: PairingRequest, a: Text): FactModel {
 function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undefined, staleNotice: string | undefined): Shown {
   const { a, host, access } = c;
   const r = a.request;
-  const details = <SettingRow label={r.details} detail={r.detailsLine} onPress={() => c.open({ view: "details", id: request.id })} />;
+  const details = (
+    <RowGroup>
+      <SettingRow label={r.details} detail={r.detailsLine} onPress={() => c.open({ view: "details", id: request.id })} />
+    </RowGroup>
+  );
   if (!access.mayDecide(request) && (step === undefined || step.step === "refused")) {
     // Made at the Host's own computer: its own user decides it there; shown (as last confirmed,
     // after a reading that failed), never decided here.
@@ -459,7 +463,11 @@ function detailsPage(c: Ctx, request: PairingRequest, onConnection: (() => void)
     title: d.title,
     lead: d.lead(host, request.device_name),
     facts: [{ caption: d.forHost, title: `${host} · ${request.device_name}`, lines: [read] }, id],
-    body: onConnection === undefined ? undefined : <SettingRow label={d.connection} onPress={onConnection} />,
+    body: onConnection === undefined ? undefined : (
+      <RowGroup>
+        <SettingRow label={d.connection} onPress={onConnection} />
+      </RowGroup>
+    ),
     note: d.note(code),
     actions: [back],
   };
@@ -537,7 +545,11 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
       { caption: d.permission, title: scopes(device.scopes, a), lines: [d.record(host)] },
       { caption: d.history, title: d.lastUsed(when(device.last_seen_at, a)), lines: [d.allowed(when(device.created_at, a), device.confirmed_at === null ? null : when(device.confirmed_at, a))] },
     ],
-    body: <SettingRow label={d.details} detail={d.detailsLine} onPress={() => c.open({ view: "record", id: device.id })} />,
+    body: (
+      <RowGroup>
+        <SettingRow label={d.details} detail={d.detailsLine} onPress={() => c.open({ view: "record", id: device.id })} />
+      </RowGroup>
+    ),
     actions: self ? undefined : [{ label: v.revoke, onPress: () => c.setConfirming(true), danger: "quiet" as const }],
   };
 }
@@ -598,30 +610,34 @@ function Home({ c, onReview }: { readonly c: Ctx; readonly onReview?: (id: strin
   const checking = state.invite.step === "unknown" || (state.invite.step === "shown" && access.invitation(now) === "unconfirmed");
   return (
     <SettingsGroup title={h.group}>
-      {earlier.map(([id]) => (
-        <SettingRow key={id} label={h.earlier} detail={h.earlierLine(state.decided[id]?.device_name ?? null)} onPress={() => open({ view: "request", id })} />
-      ))}
-      {state.requests.map((request) =>
-        onReview === undefined && !access.mayDecide(request) ? (
-          <SettingRow key={request.id} label={h.browser} detail={h.browserLine(host)} onPress={() => open({ view: "request", id: request.id })} />
-        ) : (
-          <SettingRow key={request.id} label={h.pending} detail={h.pendingLine(request.device_name, a.remaining(left(request.expires_at, now)))} onPress={() => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id }))} />
-        ),
-      )}
-      {state.heldInvites > 0 ? <SettingRow label={h.held} detail={h.heldLine} onPress={() => open({ view: "invite" })} /> : null}
-      {checking ? (
-        <SettingRow label={h.checking} detail={h.checkingLine} onPress={() => open({ view: "invite" })} />
-      ) : shownInvite !== null ? (
-        <SettingRow label={h.invitation} detail={h.invitationLine(left(shownInvite.issued.expires_at, now))} onPress={() => open({ view: "invite" })} />
-      ) : null}
-      {access.kind === "owner" ? (
-        <SettingRow label={h.computer} detail={h.computerLine} onPress={() => open({ view: "this_computer" })} />
-      ) : self !== null ? (
-        <SettingRow label={h.self} detail={h.selfLine} onPress={() => open({ view: "device", id: self.id })} />
-      ) : null}
-      {others.map((device) => (
-        <SettingRow key={device.id} label={device.name} detail={`${scopes(device.scopes, a)} · ${a.device.lastUsed(when(device.last_seen_at, a))}`} onPress={() => open({ view: "device", id: device.id })} />
-      ))}
+      {/* One panel: requests, the invitation, this computer or this device, then the others; a row
+          not shown takes no hairline. */}
+      <RowGroup>
+        {earlier.map(([id]) => (
+          <SettingRow key={id} label={h.earlier} detail={h.earlierLine(state.decided[id]?.device_name ?? null)} onPress={() => open({ view: "request", id })} />
+        ))}
+        {state.requests.map((request) =>
+          onReview === undefined && !access.mayDecide(request) ? (
+            <SettingRow key={request.id} label={h.browser} detail={h.browserLine(host)} onPress={() => open({ view: "request", id: request.id })} />
+          ) : (
+            <SettingRow key={request.id} label={h.pending} detail={h.pendingLine(request.device_name, a.remaining(left(request.expires_at, now)))} onPress={() => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id }))} />
+          ),
+        )}
+        {state.heldInvites > 0 ? <SettingRow label={h.held} detail={h.heldLine} onPress={() => open({ view: "invite" })} /> : null}
+        {checking ? (
+          <SettingRow label={h.checking} detail={h.checkingLine} onPress={() => open({ view: "invite" })} />
+        ) : shownInvite !== null ? (
+          <SettingRow label={h.invitation} detail={h.invitationLine(left(shownInvite.issued.expires_at, now))} onPress={() => open({ view: "invite" })} />
+        ) : null}
+        {access.kind === "owner" ? (
+          <SettingRow label={h.computer} detail={h.computerLine} onPress={() => open({ view: "this_computer" })} />
+        ) : self !== null ? (
+          <SettingRow label={h.self} detail={h.selfLine} onPress={() => open({ view: "device", id: self.id })} />
+        ) : null}
+        {others.map((device) => (
+          <SettingRow key={device.id} label={device.name} detail={`${scopes(device.scopes, a)} · ${a.device.lastUsed(when(device.last_seen_at, a))}`} onPress={() => open({ view: "device", id: device.id })} />
+        ))}
+      </RowGroup>
     </SettingsGroup>
   );
 }

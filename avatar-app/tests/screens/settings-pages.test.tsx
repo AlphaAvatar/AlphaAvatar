@@ -21,7 +21,7 @@ import { PreferencesScreen } from "../../src/screens/settings/preferences/Prefer
 import { EMPTY_VIEW, connectionState } from "../../src/services/connection/connection-view";
 import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PreferencesSnapshot } from "../../src/services/preferences/app-preferences";
-import { connected, savedHost } from "../support/screens";
+import { connected, rowGroupOf, savedHost } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockWidth = { value: 1440 };
@@ -187,6 +187,11 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
   const snapshot = (change: Partial<PreferencesSnapshot>): PreferencesSnapshot => ({ loaded: true, language: "system", saved: "system", save: "saved", ...change });
   const prefs = (change: Partial<PreferencesSnapshot>) => <PreferencesScreen preferences={snapshot(change)} onLanguage={jest.fn()} />;
   const actions = { choose: jest.fn(), retry: jest.fn(), check: jest.fn() };
+
+  it("review of 0c75c441, item 3: Appearance and Language, one grouped panel, a hairline between them", async () => {
+    await render(prefs({}));
+    expect(rowGroupOf(screen.getByLabelText(/^Appearance, /))).toEqual({ rows: [expect.stringMatching(/^Appearance, /), expect.stringMatching(/^Language, /)], hairlines: 1 });
+  });
 
   it("App preferences in English: following the system, only what is shown; a language chosen, saved; saving, not yet confirmed", async () => {
     const shown = await render(prefs({}));

@@ -8,7 +8,7 @@
  * a large text, a long word); the arrow or check stays at the row's end. Text wraps between words
  * rather than shrinks.
  */
-import { Children, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native";
 
 import { colors, fonts, radius, size, space, type } from "../../theme";
@@ -35,11 +35,16 @@ export function SettingsGroup({ title, action, children }: { readonly title: str
 /** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
 const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
 
-/** Rows of one object or one group of facts (Figma's grouped panel): one surface, hairlines
- * between the rows, none around an empty one. */
+/** The rows given, as shown: a fragment's rows are rows of the group too (a branch giving two),
+ * and null, undefined and booleans (a row not shown) are none. */
+function rowsOf(children: ReactNode): ReactNode[] {
+  return Children.toArray(children).flatMap((child) => (isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment ? rowsOf(child.props.children) : [child]));
+}
+
+/** Rows of one object or one group of facts (Figma's grouped panel): one surface, a hairline
+ * between each two rows shown, none around an empty one. */
 export function RowGroup({ children }: { readonly children: ReactNode }) {
-  // Children.toArray drops null, undefined and booleans: a row not shown takes no hairline.
-  const rows = Children.toArray(children);
+  const rows = rowsOf(children);
   if (rows.length === 0) return null;
   return (
     <View style={styles.panel}>
@@ -53,15 +58,30 @@ export function RowGroup({ children }: { readonly children: ReactNode }) {
 }
 
 /** A fact in a panel (Figma Fact): what it is, what it says, and its evidence (its source and
- * freshness, more lines); an identifier to compare or copy in the code face. Read only. */
-export function InfoRow({ label, value, lines = [], code }: { readonly label: string; readonly value: string; readonly lines?: readonly string[]; readonly code?: string | null }) {
+ * freshness, more lines); an identifier to compare or copy (`code`, or the value itself when
+ * `technical`, an address) in the code face, selectable, a long one wrapping. Read only. */
+export function InfoRow({
+  label,
+  value,
+  lines = [],
+  code,
+  technical = false,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly lines?: readonly string[];
+  readonly code?: string | null;
+  readonly technical?: boolean;
+}) {
   return (
     // Said as a setting row is: its name, then what it says, line by line.
     <View style={styles.info} accessible accessibilityLabel={`${label}, ${[value, code, ...lines].filter((part): part is string => typeof part === "string" && part !== "").join("\n")}`}>
       <Text accessibilityRole="header" style={styles.infoLabel}>
         {label}
       </Text>
-      <Text style={[styles.infoValue, BREAK]}>{value}</Text>
+      <Text selectable={technical} style={[technical ? styles.infoCode : styles.infoValue, BREAK]}>
+        {value}
+      </Text>
       {code ? (
         <Text selectable style={[styles.infoCode, BREAK]}>
           {code}

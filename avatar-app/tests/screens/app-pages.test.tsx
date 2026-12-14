@@ -17,7 +17,7 @@ import { InteractionScreen } from "../../src/screens/interaction/InteractionScre
 import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
 import { AppSettingsShell, HostShell } from "../../src/screens/settings/shells";
-import { savedHost } from "../support/screens";
+import { rowGroupOf, savedHost } from "../support/screens";
 import { TextProvider } from "../../src/i18n";
 import { colors } from "../../src/theme";
 
@@ -269,9 +269,13 @@ describe("first use", () => {
     await fireEvent.press(screen.getByLabelText("Available downloads"));
     expect(open).toHaveBeenCalledWith(QUICK_START);
 
+    // Review of 0c75c441, item 3: each branch's two rows (a fragment) one panel, a hairline between.
+    expect(rowGroupOf(screen.getByLabelText(/^Install AlphaAvatar, /))).toEqual({ rows: [expect.stringMatching(/^Install AlphaAvatar, /), expect.stringMatching(/^AlphaAvatar already installed, /)], hairlines: 1 });
+
     // Another device: its download page shared, or an invitation opened.
     await fireEvent.press(screen.getByLabelText("Another device"));
     expect(screen.getByText("Send the download page")).toBeTruthy();
+    expect(rowGroupOf(screen.getByLabelText(/^Send the download page, /))).toEqual({ rows: [expect.stringMatching(/^Send the download page, /), expect.stringMatching(/^A Host is already available, /)], hairlines: 1 });
     await fireEvent.press(screen.getByLabelText("Open invitation"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair");
   });

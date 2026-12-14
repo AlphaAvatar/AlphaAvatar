@@ -5512,3 +5512,52 @@ bundles: 照常列出
 - **CI**：用户推送后，核对新提交自己的五项 CI。
 - **本轮不做**：阶段 4、STT 补丁。
 - 停在 review：不暂存、不提交、不推送、不发布。
+
+### 109.7 0c75c441 的 review：传输公钥、地址复制与分组面板（2026-12-15）
+
+**基线**：分支 `dev/v0.7.0`，HEAD `0c75c441`（§109 的改动），开始时工作区干净。
+
+**`0c75c441` 自己的 CI**：Quality 49334622059、Docs 49334623608、Linux 49334621988、macOS 49334622350 通过；iOS App 49334622210 失败。
+- 失败原因：作业始终没有分到运行器，一个步骤也没有执行。注释为 "The job was not acquired by Runner of type hosted even after multiple attempts"，并提示 "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"。
+- 这是 GitHub 托管 macOS 运行器的容量问题，与代码无关。我没有重跑，由用户决定重跑，或以下一次推送的 iOS 结果为准。
+
+**修复**：
+1. **P2，传输公钥**：连接详情中地址与传输拆成两行。
+   - 「正在使用的地址」只放地址和"分别检查"的说明。
+   - 「安全传输」（Secure transport）包括：状态、实际 TLS 公钥（`code`，代码字体、可选择）、读取时间（"Checked …"，过期时为 "Last seen: …"）、状态说明，以及浏览器下的说明。
+   - 覆盖 pinned（listed 为 true 或 false）和 untrusted 三种状态；传输公钥与 Host 身份的指纹分别在各自的行中。
+2. **P2，地址复制**：`InfoRow` 新增 `technical`，值以代码字体显示，可选择，长值换行。地址用它显示。
+3. **P3，分组面板**：
+   - 共享处理：`RowGroup` 会展开 Fragment，修复 `InstallScreen` 两个分支各自用 Fragment 包两行时缺少内部分隔线的问题。不显示的行不会留下空白或多余的分隔线。
+   - Preferences：外观、语言两行放入同一个面板。
+   - Access：首页的请求、邀请、本机或本设备、其他设备放入同一个面板；请求详情、连接详情入口、设备记录这三处单独的入口行也各自放入面板。
+- **C06 与 C05**：C06 的信息行仍然没有图标；C05 的图标保留。
+- **代码风格**：上一轮我对 `SettingsScreen.tsx` 运行了 Prettier，把它改成了 80 列的写法，与仓库风格不符，现已改回。逻辑没有变化。
+
+**修改的文件**：
+- 共享组件：`src/components/controls/settings-rows.tsx`；
+- 页面：
+  - `src/screens/settings/hosts/host/overview/connection/HostConnectionScreen.tsx`
+  - `src/screens/settings/preferences/PreferencesScreen.tsx`
+  - `src/screens/settings/hosts/host/access/devices/AccessScreen.tsx`
+  - `src/screens/settings/overview/SettingsScreen.tsx`（只改代码风格）
+- 测试：`tests/support/screens.ts`（新增 `rowGroupOf`：找到一行所在的分组面板，列出其中的行和分隔线数），`tests/screens/host-pages.test.tsx`、`settings-pages.test.tsx`、`app-pages.test.tsx`、`host-devices-access.test.tsx`、`tests/integration/pages.integration.test.tsx`。
+
+**回归验证**：
+- **新增测试**：
+  - 三种状态的公钥：在各自的行中显示、可选择，带状态说明和读取时间，不含身份指纹；身份行不含公钥；过期时仍显示；
+  - 地址：可选择，不截断；
+  - 分组结构：Preferences 2 行 1 条分隔线；Install 两个分支各 2 行 1 条；Access 首页 4 行 3 条。
+- **新测试的对照**：在 `0c75c441` 上 5 项全部失败。公钥和地址两项在 `39ad9b0d` 上也失败，因为它们检查的是新的行结构，而 `39ad9b0d` 没有单独的传输行。
+- **只检查行为的对照**：另写一份不依赖布局的检查（三种状态下公钥是否显示、地址是否可选择，放在临时目录，没有加入仓库）。它在 `39ad9b0d` 上 4 项全部通过、在 `0c75c441` 上 4 项全部失败、在当前代码上 4 项全部通过，与 review 的描述一致。
+- **集成测试**：传输的查询改为「安全传输」一行，并增加对地址一行的断言。
+- **结果**：`pnpm typecheck` 通过，`pnpm lint` 0 警告；jest 61 个文件、1188 项通过；集成测试 8 个文件、77 项通过。
+- **截图**（Web 导出）：
+  - Laptop 下 Preferences 和 Install 的面板与分隔线正确；
+  - 320 宽加 200% 文字下，地址以代码字体换行，下面是「安全传输」一行；
+  - 断词仍只有连字符、长地址和 320 宽加 200% 下的大标题（已记录为可接受）；
+  - Web 导出无法连接 Host，看不到公钥；公钥的显示由页面测试覆盖。
+
+**未测**：原生大字号、读屏（含原生的文本选择与复制）、真机、真实远程网络（真实 TLS 公钥），都没有测；也没有做桌面核验。
+
+**保留的待办**：§109.5 中未处理的样式项（开关、Overview 状态行、可点击卡片和文字链接的悬停样式）保留；阶段 4 和 STT 补丁不变。停在 review：不暂存、不提交、不推送、不发布。

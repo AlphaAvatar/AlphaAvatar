@@ -25,7 +25,7 @@ import { EMPTY_VIEW, connectionState, current, lastSeen, type ConnectionState, t
 import { HostRegistry, HostRegistryError, type HostEntry, type RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
-import { NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
+import { FINGERPRINT, NOW, avatarView, configList, connected, lost, recordedConfigs, rowGroupOf, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockParams: { id: string } = { id: "host-b" };
@@ -561,6 +561,39 @@ describe("a Host's Connection details", () => {
 
     await shown.rerender(<HostConnectionScreen {...connectionProps(entry, { ...connected(entry), supervision: "paused" }, { onRefresh })} />);
     expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+  });
+
+  it("review of 0c75c441, item 1: the TLS key in use, shown and selectable, pinned (listed or not) or not trusted, with when it was read and what it means; apart from the Host identity's fingerprint", async () => {
+    const entry = savedHost();
+    const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtls+key+of+this+route";
+    const states = [
+      [{ state: "pinned", key, listed: true }, "Verified TLS key", "The key the Host's signed identity lists."],
+      [{ state: "pinned", key, listed: false }, "Pinned key not listed by the Host's identity", "Nothing secret is sent over it."],
+      [{ state: "untrusted", key, listed: null }, "Not trusted", "Nothing is sent over it."],
+    ] as const;
+    for (const [transport, title, meaning] of states) {
+      const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry, { transport: current(transport, NOW - 5_000) }))} />);
+      const row = screen.getByLabelText(new RegExp(`^Secure transport, ${title}\\s`));
+      expect([title, within(row).getByText(key).props.selectable]).toEqual([title, true]);
+      expect(row.props.accessibilityLabel).toContain(meaning);
+      expect(row.props.accessibilityLabel).toContain("Checked just now."); // When it was read
+      expect(row.props.accessibilityLabel).not.toContain(FINGERPRINT); // Never the identity's key
+      expect(screen.getByLabelText(/^Host identity, /).props.accessibilityLabel).not.toContain(key);
+      await shown.unmount();
+    }
+    // Read before the connection was lost: its key still shown, as last seen.
+    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry, { transport: current(states[0][0], NOW - 5_000) })))} />);
+    const last = screen.getByLabelText(/^Secure transport, Last seen: Verified TLS key\s/);
+    expect(within(last).getByText(key).props.selectable).toBe(true);
+  });
+
+  it("review of 0c75c441, item 2: the address in use, selectable to copy, in the code face, wrapping rather than cut", async () => {
+    const entry = savedHost();
+    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry))} />);
+    const address = within(screen.getByLabelText(/^Address in use, /)).getByText("https://my-mac.local:8091");
+    expect(address.props.selectable).toBe(true);
+    expect(address.props.numberOfLines).toBeUndefined();
+    expect(rowGroupOf(screen.getByLabelText(/^Address in use, /)).rows).toEqual(expect.arrayContaining([expect.stringMatching(/^Connection in use, /), expect.stringMatching(/^Secure transport, /)]));
   });
 
   it("asks before forgetting (C41), keep first, saying it neither stops the Avatar nor revokes the device, with no command to type", async () => {

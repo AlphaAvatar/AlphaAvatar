@@ -5,6 +5,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { screen } from "@testing-library/react-native";
+import { StyleSheet, type ViewStyle } from "react-native";
+
 import { APP_VERSIONS, configListSchema, type AvatarView, type ConfigList } from "../../src/protocol";
 import {
   EMPTY_VIEW,
@@ -18,6 +21,7 @@ import {
 } from "../../src/services/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 import type { ClientProfile } from "../../src/services/runtime";
+import { colors, radius } from "../../src/theme";
 
 export const NOW = Date.parse("2026-12-01T10:42:00Z");
 
@@ -147,3 +151,24 @@ export function connectionsOf<T>(supervisor: T) {
 export const BROWSER: ClientProfile = { kind: "browser", sessionSecrets: true, seesKeys: false, deviceName: "AlphaAvatar in a browser" };
 export const DESKTOP: ClientProfile = { kind: "desktop", sessionSecrets: false, seesKeys: true, deviceName: "AlphaAvatar on Test Mac" };
 export const MOBILE: ClientProfile = { kind: "mobile", sessionSecrets: false, seesKeys: true, deviceName: "AlphaAvatar on iPhone" };
+
+type Shown = ReturnType<typeof screen.getByLabelText>;
+
+/** The grouped panel (RowGroup: Figma's grouped rows) a row is in: the spoken names of its rows,
+ * in order, and how many hairlines it draws (one between each two rows shown, and no more). */
+export function rowGroupOf(row: Shown): { readonly rows: readonly string[]; readonly hairlines: number } {
+  const style = (node: Shown) => (StyleSheet.flatten(node.props.style) ?? {}) as ViewStyle;
+  let panel: Shown | null = row;
+  while (panel !== null && !(style(panel).borderRadius === radius.lg && style(panel).backgroundColor === colors.choice)) panel = panel.parent;
+  if (panel === null) throw new Error(`Not in a grouped panel: ${String(row.props.accessibilityLabel)}`);
+  // Every element drawn in it, in order.
+  const drawn: Shown[] = [];
+  const walk = (node: Shown) => {
+    drawn.push(node);
+    for (const child of node.children) if (typeof child !== "string") walk(child as Shown);
+  };
+  walk(panel);
+  const rows = drawn.filter((node) => node !== panel && typeof node.props.accessibilityLabel === "string" && (node.props.accessible === true || node.props.accessibilityRole === "button"));
+  const hairlines = drawn.filter((node) => style(node).borderTopWidth === 1 && style(node).borderTopColor === colors.border).length;
+  return { rows: rows.map((node) => node.props.accessibilityLabel as string), hairlines };
+}

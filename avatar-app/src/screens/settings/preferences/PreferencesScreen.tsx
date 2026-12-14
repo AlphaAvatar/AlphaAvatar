@@ -7,7 +7,7 @@
 import { StyleSheet, Text } from "react-native";
 
 import { PageHeading } from "../../../components/content/blocks";
-import { SettingRow, SettingsGroup } from "../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../components/controls/settings-rows";
 import { LANGUAGE_NAMES, useLanguage, useText } from "../../../i18n";
 import type { PreferencesSnapshot } from "../../../services/preferences/app-preferences";
 import { colors, space, type } from "../../../theme";
@@ -23,8 +23,10 @@ export function PreferencesScreen({ preferences, onLanguage }: { readonly prefer
     <AppSettingsShell page="preferences">
       <PageHeading title={p.title} lead={p.lead} />
       <SettingsGroup title={p.group}>
-        <SettingRow label={p.appearance} value={p.dark} />
-        <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown, system)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
+        <RowGroup>
+          <SettingRow label={p.appearance} value={p.dark} />
+          <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown, system)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
+        </RowGroup>
       </SettingsGroup>
       <Text style={styles.note} accessibilityLiveRegion="polite">
         {p.note[preferences.save](shown, system)}
