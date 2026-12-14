@@ -587,6 +587,48 @@ describe("a Host's Connection details", () => {
     expect(within(last).getByText(key).props.selectable).toBe(true);
   });
 
+  it("review of 68fce750, item 2: each piece of evidence its own source, freshness and time (current, last seen, unknown), never another's or the page's", async () => {
+    const entry = savedHost();
+    const base = connected(entry);
+    const at = { transport: NOW - 60_000, identity: NOW - 2 * 60_000, compatibility: NOW - 3 * 60_000, authorization: NOW - 4 * 60_000 };
+    const own = <T,>(observed: { readonly freshness: string; readonly value?: T }, when: number) => current(observed.value as T, when);
+    const state = connected(entry, {
+      transport: own(base.transport, at.transport),
+      identity: own(base.identity, at.identity),
+      compatibility: own(base.compatibility, at.compatibility),
+      authorization: own(base.authorization, at.authorization),
+    });
+    const rows = [
+      ["Secure transport", "Secure transport", "1 min ago", at.transport],
+      ["Host identity", "Identity", "2 min ago", at.identity],
+      ["Compatibility", "Compatibility", "3 min ago", at.compatibility],
+      ["Your access", "Authorization", "4 min ago", at.authorization],
+    ] as const;
+    const said = (label: string) => screen.getByLabelText(new RegExp(`^${label}, `)).props.accessibilityLabel as string;
+    const others = (time: number) => rows.map((row) => row[3]).filter((other) => other !== time).map(clockTime);
+
+    // Current: each its own check's time, and its source said current.
+    const shown = await render(<HostConnectionScreen {...connectionProps(entry, state)} />);
+    for (const [label, source, ago] of rows) {
+      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Checked ${ago}.`)]);
+      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Current`)]);
+    }
+
+    // Read before the connection was lost: each last seen at its own time, never another's.
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, lost(state))} />);
+    for (const [label, source, , time] of rows) {
+      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Last seen ${clockTime(time)}`)]);
+      for (const other of others(time)) expect([label, said(label).includes(other)]).toEqual([label, false]);
+    }
+    expect(within(screen.getByLabelText(/^Secure transport, /)).getByText("k").props.selectable).toBe(true); // Its key still to copy
+    expect(said("Host identity")).toContain(FINGERPRINT); // The identity's fingerprint, apart
+
+    // Never read: unknown, with no time.
+    const unread = { freshness: "unknown" } as const;
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, connected(entry, { transport: unread, identity: unread, compatibility: unread, authorization: unread }))} />);
+    for (const [label, source] of rows) expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Unknown`)]);
+  });
+
   it("review of 0c75c441, item 2: the address in use, selectable to copy, in the code face, wrapping rather than cut", async () => {
     const entry = savedHost();
     await render(<HostConnectionScreen {...connectionProps(entry, connected(entry))} />);

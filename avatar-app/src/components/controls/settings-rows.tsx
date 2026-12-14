@@ -35,10 +35,16 @@ export function SettingsGroup({ title, action, children }: { readonly title: str
 /** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
 const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
 
-/** The rows given, as shown: a fragment's rows are rows of the group too (a branch giving two),
- * and null, undefined and booleans (a row not shown) are none. */
-function rowsOf(children: ReactNode): ReactNode[] {
-  return Children.toArray(children).flatMap((child) => (isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment ? rowsOf(child.props.children) : [child]));
+/** The rows given, as shown, each with its own key: a fragment's rows are rows of the group too
+ * (a branch giving two), their keys scoped to it so that two fragments' never meet; null,
+ * undefined and booleans (a row not shown) are none, and take no key from the rows after them.
+ * Children.toArray keys a row by its own key or its place among its siblings, so a row added or
+ * removed before another never changes the other's. */
+function rowsOf(children: ReactNode, scope = ""): { readonly key: string; readonly row: ReactNode }[] {
+  return Children.toArray(children).flatMap((child, index) => {
+    const key = `${scope}${isValidElement(child) && child.key !== null ? child.key : `#${index}`}`;
+    return isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment ? rowsOf(child.props.children, `${key}/`) : [{ key, row: child }];
+  });
 }
 
 /** Rows of one object or one group of facts (Figma's grouped panel): one surface, a hairline
@@ -48,8 +54,10 @@ export function RowGroup({ children }: { readonly children: ReactNode }) {
   if (rows.length === 0) return null;
   return (
     <View style={styles.panel}>
-      {rows.map((row, index) => (
-        <View key={index} style={index > 0 ? styles.hairline : undefined}>
+      {/* Keyed by the row, never by its place: one added before another leaves the other (its
+          focus, its state) as it is. */}
+      {rows.map(({ key, row }, index) => (
+        <View key={key} style={index > 0 ? styles.hairline : undefined}>
           {row}
         </View>
       ))}

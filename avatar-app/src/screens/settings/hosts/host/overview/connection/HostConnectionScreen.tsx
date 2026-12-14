@@ -30,7 +30,7 @@ import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../../components/shell/navigation";
-import { authorizationFact, compatibilityFact, dateTime, hostFact, identityFact, routesFact, transportFact } from "../../../../../../components/host/facts";
+import { authorizationFact, compatibilityFact, dateTime, evidenceLine, hostFact, identityFact, routesFact, transportFact } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { HostEntry, HostRegistryError } from "../../../../../../services/hosts/host-registry";
 import { space } from "../../../../../../theme";
@@ -75,9 +75,11 @@ function forgetLeft(error: unknown, held: boolean): ForgetLeft {
   return "only_record";
 }
 
-/** A fact as a panel's row (Figma Fact): its name, what it says, and what else it says. */
-function info(label: string, fact: FactModel) {
-  return { label, value: fact.title, code: fact.code, lines: fact.lines ?? [] };
+/** A fact as a panel's row (Figma Fact): its name, what it says, what else it says (`more`
+ * after it), and its own evidence (C06's Source line: the check that read it, and how fresh
+ * that reading is, its time its own). */
+function info(label: string, fact: FactModel, text: Messages["host"]["facts"], more: readonly string[] = []) {
+  return { label, value: fact.title, code: fact.code, lines: [...(fact.lines ?? []), ...more, ...(fact.evidence === undefined ? [] : [evidenceLine(fact.evidence, text)])] };
 }
 
 /** What runs, one at a time: its own button says it, the others wait. */
@@ -334,7 +336,7 @@ function ConnectionPage({
         {/* Checking again sits by what it checks (Figma C04's Refresh). */}
         <SettingsGroup title={h.pages.connection} action={refreshAction(connection, onRefresh, h)}>
           <RowGroup>
-            <InfoRow {...info(c.inUse, routesFact(connection, entry, now, client, h.facts))} />
+            <InfoRow {...info(c.inUse, routesFact(connection, entry, now, client, h.facts), h.facts)} />
             {local ? (
               <InfoRow label={c.address} value={c.localReach} lines={[c.localReachLine, c.separate]} />
             ) : (
@@ -342,13 +344,13 @@ function ConnectionPage({
                 {/* The address to copy as it is, then what secures it: the TLS key in use (pinned,
                     listed or not, or not trusted) to compare or copy, never the identity's key. */}
                 <InfoRow label={c.address} value={taken ?? c.noAddress} technical={taken !== null} lines={[c.separate]} />
-                <InfoRow {...info(h.facts.transport.caption, transport)} lines={[...(transport.lines ?? []), ...(client.kind === "browser" ? [c.browser] : [])]} />
+                <InfoRow {...info(h.facts.transport.caption, transport, h.facts, client.kind === "browser" ? [c.browser] : [])} />
               </>
             )}
-            <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts))} />
-            <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts))} />
-            <InfoRow {...info(c.access, authorizationFact(connection, entry, now, h.facts))} />
-            <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts))} />
+            <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts), h.facts)} />
+            <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts), h.facts)} />
+            <InfoRow {...info(c.access, authorizationFact(connection, entry, now, h.facts), h.facts)} />
+            <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts), h.facts)} />
           </RowGroup>
         </SettingsGroup>
       </View>

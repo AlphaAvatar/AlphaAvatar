@@ -38,8 +38,10 @@ export const colors = {
   onDestructive: "#ffd9df",
   /** The open section's outline (the Settings button in Settings): brand/blue/400. */
   accent: "#60a5fa",
-  /** The focus ring: brand/blue/300. */
+  /** The focus ring: brand/blue/300, around a button. */
   focus: "#93c5fd",
+  /** A navigation text link's focus outline (App / Settings / Navigation text action): brand/blue/600. */
+  linkFocus: "#2563eb",
   /** A task under way's bar (Progress / Indeterminate): its track and its segment. */
   progressTrack: "#00000033",
   progress: "#60a5fa",

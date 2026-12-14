@@ -77,6 +77,7 @@ export const host: Messages["host"] = {
     lastSeen: (title) => `上次所见：${title}`,
     checked: (when) => `${when}确认`,
     checkedLine: (when) => `${when}确认。`,
+    source: (name, fresh) => `来源：${name} · ${fresh}`,
     checkedAgain: (when) => `${when}确认；正在重新检查。`,
     notChecked: "尚未检查",
     summary: {

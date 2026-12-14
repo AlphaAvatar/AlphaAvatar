@@ -18,6 +18,16 @@ export const FOCUS_RING: ViewStyle = {
   outlineOffset: size.focusOffset,
 };
 
+/** The outline of a navigation text link with focus (Settings' crumbs, the parent's back, Back to
+ * app; Figma App / Settings / Navigation text action): 2 points of brand blue drawn inside it,
+ * apart from a button's ring around it. */
+export const LINK_FOCUS: ViewStyle = {
+  outlineColor: colors.linkFocus,
+  outlineStyle: "solid",
+  outlineWidth: size.focusRing,
+  outlineOffset: -size.focusRing,
+};
+
 /** Focus and hover, as a control draws them: kept by its own events, on every platform. */
 function useInteraction() {
   const [focused, setFocused] = useState(false);
@@ -193,7 +203,7 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
+      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.hover, pressed && styles.pressed, focused && LINK_FOCUS]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
       <Text style={[styles.linkText, strong && styles.linkStrong]} numberOfLines={pill ? 2 : undefined}>

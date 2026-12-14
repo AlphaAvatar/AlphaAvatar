@@ -85,6 +85,8 @@ export const host = {
     lastSeen: (title: string) => `Last seen: ${title}`,
     checked: (when: string) => `Checked ${when}`,
     checkedLine: (when: string) => `Checked ${when}.`,
+    /** A fact's evidence: the check that read it, and how fresh that reading is. */
+    source: (name: string, fresh: string) => `Source: ${name} · ${fresh}`,
     checkedAgain: (when: string) => `Checked ${when}; checking again.`,
     notChecked: "Not checked yet",
     summary: {

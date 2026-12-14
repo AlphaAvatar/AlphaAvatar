@@ -21,7 +21,7 @@ import type { ClientProfile } from "../../services/runtime";
 import type { AvatarView } from "../../protocol";
 import type { host } from "../../i18n/messages/host/en";
 import type { StateTone } from "../../theme";
-import type { FactModel } from "../content/blocks";
+import type { Evidence, FactModel } from "../content/blocks";
 import { versionAdvice } from "./versions";
 
 export type FactText = typeof host.facts;
@@ -49,6 +49,13 @@ export function ago(at: number, now: number, text: FactText): string {
   return text.at(clockTime(at));
 }
 
+/** A fact's evidence in words, from its own fields: the check that read it, and its freshness
+ * (current, last seen at its own time, or unknown). */
+export function evidenceLine(evidence: Evidence, text: FactText): string {
+  const fresh = evidence.freshness === "unknown" || evidence.at === null ? text.unknown : evidence.freshness === "current" ? text.current : text.lastSeenAt(clockTime(evidence.at));
+  return text.source(evidence.source, fresh);
+}
+
 /** How fresh a fact is, as a card's caption says it after its name. */
 export function freshness(observed: Observed<unknown>, text: FactText): string {
   if (observed.freshness === "unknown") return text.unknown;
@@ -73,12 +80,14 @@ function observedFact<T>(
   text: FactText,
 ): FactModel {
   const caption = text.caption(name, freshness(observed, text));
-  if (observed.freshness === "unknown") return { caption, ...unknown };
+  // Its own reading: this observation's freshness and time, never another's or the page's.
+  const evidence = { source: name, freshness: observed.freshness, at: observed.freshness === "unknown" ? null : observed.at };
+  if (observed.freshness === "unknown") return { caption, ...unknown, evidence };
   const fact = shown(observed.value);
   if (observed.freshness === "current") {
-    return { caption, ...fact, lines: [...(fact.lines ?? []), text.checkedLine(ago(observed.at, now, text))] };
+    return { caption, ...fact, lines: [...(fact.lines ?? []), text.checkedLine(ago(observed.at, now, text))], evidence };
   }
-  return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive" };
+  return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive", evidence };
 }
 
 /** The route the last check took, when it is another than the usual one (the address shown).

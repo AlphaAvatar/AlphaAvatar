@@ -5,10 +5,12 @@
  */
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { useState } from "react";
 import { Linking, StyleSheet, Text } from "react-native";
 
 import { Note, Panel } from "../../src/components/content/blocks";
-import { Button, Toggle } from "../../src/components/controls/inputs";
+import { Button, TextLink, Toggle } from "../../src/components/controls/inputs";
+import { RowGroup, SettingRow } from "../../src/components/controls/settings-rows";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
 import { InstallScreen, QUICK_START } from "../../src/screens/settings/hosts/add/install/InstallScreen";
@@ -172,6 +174,75 @@ describe("controls", () => {
     expect(screen.getByLabelText("Save").props.accessibilityState).toMatchObject({ busy: false, disabled: false });
     await fireEvent.press(screen.getByLabelText("Save"));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 68fce750, item 1: a grouped row keeps its identity (its focus, its state) when rows before it are added or removed, shown or hidden; a hidden row no space and no hairline", async () => {
+    let born = 0;
+    // A row that says when it was made: made again, it says another number.
+    function Probe({ label }: { readonly label: string }) {
+      const [made] = useState(() => (born += 1));
+      return <SettingRow label={label} value={String(made)} />;
+    }
+    const list = (requests: readonly string[], invite: boolean) => (
+      <RowGroup>
+        {requests.map((id) => (
+          <SettingRow key={id} label={`Request ${id}`} onPress={jest.fn()} />
+        ))}
+        {invite ? <SettingRow label="Invitation" onPress={jest.fn()} /> : null}
+        <SettingRow key="d1" label="Old laptop" onPress={jest.fn()} />
+        <Probe key="d2" label="Kitchen iPad" />
+      </RowGroup>
+    );
+    const focused = () => StyleSheet.flatten(screen.getByLabelText("Old laptop").props.style).outlineWidth === 2;
+    const shown = await render(list(["r1"], false));
+    await fireEvent(screen.getByLabelText("Old laptop"), "focus");
+    expect(focused()).toBe(true);
+    expect(screen.getByLabelText("Kitchen iPad, 1")).toBeTruthy();
+
+    for (const [requests, invite, rows] of [
+      [["r0", "r1"], false, 4], // A request added before
+      [["r0", "r1"], true, 5], // The invitation shown before
+      [["r1"], false, 3], // Both gone again
+      [[], false, 2], // None before
+    ] as const) {
+      await shown.rerender(list(requests, invite));
+      expect([requests, invite, focused()]).toEqual([requests, invite, true]);
+      expect(screen.getByLabelText("Kitchen iPad, 1")).toBeTruthy(); // Never made again
+      expect(rowGroupOf(screen.getByLabelText("Old laptop"))).toMatchObject({ hairlines: rows - 1 });
+      expect(rowGroupOf(screen.getByLabelText("Old laptop")).rows).toHaveLength(rows);
+    }
+  });
+
+  it("review of 68fce750, item 1: two fragments' rows of one key stay apart (each fragment its own key scope), and a fragment's rows join the group's hairlines", async () => {
+    const said = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await render(
+      <RowGroup>
+        <>
+          <SettingRow key="a" label="First of one" />
+          <SettingRow key="b" label="Second of one" />
+        </>
+        <>
+          <SettingRow key="a" label="First of another" />
+        </>
+      </RowGroup>,
+    );
+    expect(said.mock.calls.filter((call) => /same key/.test(String(call[0])))).toEqual([]);
+    expect(rowGroupOf(screen.getByLabelText("First of one"))).toEqual({ rows: ["First of one", "Second of one", "First of another"], hairlines: 2 });
+    said.mockRestore();
+  });
+
+  it("review of 68fce750, item 3: a navigation text link's focus is its own outline, 2 points of brand blue inside it (App / Settings / Navigation text action), a button's the light ring around it", async () => {
+    await render(
+      <>
+        <TextLink label="Back to app" icon="back" strong onPress={jest.fn()} />
+        <Button label="Continue" primary onPress={jest.fn()} />
+      </>,
+    );
+    await fireEvent(screen.getByLabelText("Back to app"), "focus");
+    expect(StyleSheet.flatten(screen.getByLabelText("Back to app").props.style)).toMatchObject({ outlineColor: colors.linkFocus, outlineStyle: "solid", outlineWidth: 2, outlineOffset: -2 });
+    await fireEvent(screen.getByLabelText("Continue"), "focus");
+    expect(StyleSheet.flatten(screen.getByLabelText("Continue").props.style)).toMatchObject({ outlineColor: colors.focus, outlineWidth: 2, outlineOffset: 2 });
+    expect([colors.linkFocus, colors.focus]).toEqual(["#2563eb", "#93c5fd"]);
   });
 
   it("a panel with only its note gives it the whole panel, never beside an empty half (Access without permission)", async () => {
@@ -379,6 +450,11 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
     expect(screen.getByText("THIS APP")).toBeTruthy();
     expect(others()).toEqual([]);
+    // Review of 68fce750, item 3: each a navigation text link, its focus its own outline inside it.
+    for (const name of ["Back to app", "Settings", "App preferences"]) {
+      await fireEvent(screen.getByRole("link", { name }), "focus");
+      expect([name, StyleSheet.flatten(screen.getByRole("link", { name }).props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
+    }
 
     await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
@@ -456,6 +532,11 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     const shown = await render(language());
     expect(links()).toEqual(["App preferences", "Back to app"]);
     expect(others()).toEqual([]);
+    // Review of 68fce750, item 3: the parent's back and Back to app (pills) are navigation text links too.
+    for (const name of ["App preferences", "Back to app"]) {
+      await fireEvent(screen.getByRole("link", { name }), "focus");
+      expect([name, StyleSheet.flatten(screen.getByRole("link", { name }).props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
+    }
     await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
 

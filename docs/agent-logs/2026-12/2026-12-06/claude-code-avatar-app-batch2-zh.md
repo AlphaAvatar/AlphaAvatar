@@ -5561,3 +5561,65 @@ bundles: 照常列出
 **未测**：原生大字号、读屏（含原生的文本选择与复制）、真机、真实远程网络（真实 TLS 公钥），都没有测；也没有做桌面核验。
 
 **保留的待办**：§109.5 中未处理的样式项（开关、Overview 状态行、可点击卡片和文字链接的悬停样式）保留；阶段 4 和 STT 补丁不变。停在 review：不暂存、不提交、不推送、不发布。
+
+### 109.8 68fce750 的 review：分组行的身份、证据各自的时间、导航文字链接的焦点（2026-12-15）
+
+**基线**：分支 `dev/v0.7.0`，HEAD `68fce750`（§109.7 的改动），开始时工作区干净。上一轮的传输公钥、地址复制和分隔线已通过复核，保留不动。
+
+**`68fce750` 自己的 CI**：
+- Quality 49340859556、Linux 49340859622 通过；
+- iOS App 49340859509 和 macOS package 49340859514 失败，原因与 `0c75c441` 的 iOS 相同：作业始终没有分到运行器，一个步骤也没有执行，注释为 "The job was not acquired by Runner of type hosted even after multiple attempts"（macOS arm64 运行器容量不足）。与代码无关，我没有重跑；
+- Docs 没有触发，因为这次提交只改了 `docs/agent-logs/**`，Docs 工作流排除了这个目录。
+
+#### 1. 新回归（P2）：分组行以下标为 key
+
+- **问题**：`RowGroup` 的外层容器以数组下标为 key。Access 首页迁入后，前面的请求或邀请一增删，后面设备行的容器 key 就会变，行被重新挂载，聚焦状态随之丢失。
+- **修复**：容器的 key 改用行自身的稳定身份。
+  - `Children.toArray` 给每一行的 key：行自己的 key，或它在兄弟中的位置。不显示的行（null、false）也占着自己的位置，所以不会改变后面行的 key。
+  - Fragment 内的行，key 前加上该 Fragment 自己的 key 作为作用域，两个 Fragment 内同名的 key 不会冲突。
+  - 分隔线仍按显示的位置画：不显示的行不占空间，也不产生多余的分隔线。
+- **回归测试**：
+  - 先聚焦设备行，再依次在前面加入请求、显示邀请、删除请求、清空前面所有行。每一步检查：该行仍处于聚焦状态；一个记录自己创建序号的行没有被重新创建；分隔线数为行数减一。
+  - 两个 Fragment 内同名 key 的行，没有重复 key 的报错，分隔线正确。
+- **旧代码对照**：
+  - 身份测试在 `68fce750` 上失败；
+  - Fragment 作用域测试在 `68fce750` 上通过，因为下标 key 不会冲突。把当前代码中的作用域去掉后，它会失败，说明它确实约束着新的 key 方案。
+
+#### 2. 历史残留（P2）：过期证据缺少各自的读取时间
+
+- **问题**：`39ad9b0d` 时就已存在。连接详情的 `info()` 只取事实的标题和说明行，没有带上它的读取时间；过期后只显示 "Last seen: …" 这个状态，没有具体时间。
+- **修复**：
+  - 事实模型 `FactModel` 新增结构化的 `evidence`，包括来源（读取它的检查）、新旧状态（current、last_seen、unknown）和该次读取自己的时间 `at`，由 `observedFact` 从每项观察自身填入；
+  - `evidenceLine()` 用文字函数由这些字段生成 "Source: … · Current"、"Source: … · Last seen HH:MM" 或 "Source: … · Unknown"（中文为「来源：…」），不解析任何展示文案，也不用页面统一的刷新时间；
+  - 连接详情中每个带证据的事实行都加上这一行：安全传输、身份、兼容性、访问权限、Host；
+  - 公钥与身份指纹仍分别显示，都可以复制。
+- **回归测试**：四项证据各设不同的时间（1、2、3、4 分钟前）：
+  - 当前：各行有自己的 "Checked N min ago." 和 "Source: … · Current"；
+  - 过期：各行有自己的 "Last seen HH:MM"，且不含其他三项的时间；公钥仍可选择，身份行仍有指纹；
+  - 未知：各行为 "Source: … · Unknown"。
+- **旧代码对照**：在 `68fce750` 上失败。
+
+#### 3. 规范对齐（P3）：导航文字链接的焦点
+
+- **说明**：这是对齐新的焦点规范，不是 `68fce750` 引入的回归。
+- **实现**：新增共享的 `LINK_FOCUS`：2px、`#2563EB`（`colors.linkFocus`），画在链接内侧（outlineOffset -2）。用于 `TextLink`，覆盖全部 5 个调用处：Back to app（侧栏和手机）、手机上返回父页面的链接、面包屑。按钮的 `FOCUS_RING` 不变（`#93C5FD`，2px，画在外侧）。
+- **回归测试**：
+  - 组件层面：文字链接与按钮的焦点样式各不相同；
+  - Settings 框架：1920、1440 下的 Back to app 和各面包屑，390 下的返回父页面与 Back to app，聚焦后都是这种样式。
+- **旧代码对照**：在 `68fce750` 上失败。
+
+**C05 与 C06**：C05 保留图标；C06 不加图标。
+
+**修改的文件**：
+- 共享：`src/components/controls/settings-rows.tsx`（`RowGroup` 的 key）、`src/components/controls/inputs.tsx`（`LINK_FOCUS`）、`src/components/content/blocks.tsx`（`Evidence`）、`src/components/host/facts.ts`（`evidence`、`evidenceLine`）、`src/theme/index.ts`（`linkFocus`）；
+- 中英文：`src/i18n/messages/host/en.ts`、`zh-Hans.ts`（`source`）；
+- 页面：`src/screens/settings/hosts/host/overview/connection/HostConnectionScreen.tsx`；
+- 测试：`tests/screens/app-pages.test.tsx`、`tests/screens/host-pages.test.tsx`。
+
+**结果**：`pnpm typecheck` 通过，`pnpm lint` 0 警告；jest 61 个文件、1192 项通过；集成测试（真实 Host）8 个文件、77 项通过。
+
+**未测**：
+- 焦点和聚焦保持只在组件测试中验证（jsdom 中的焦点事件与样式），不能算作真机、原生焦点或读屏的验收；
+- 原生大字号、真机、真实远程网络都没有测；也没有做桌面核验。
+
+**保留**：§109.5 中未处理的样式待办；阶段 4 和 STT 补丁不变。停在 review：不暂存、不提交、不推送、不发布。

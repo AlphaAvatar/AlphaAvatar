@@ -10,6 +10,15 @@ import { colors, radius, space, stateColors, type, type StateTone } from "../../
 import { Button, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "../shell/layout";
 
+/** Where a fact's evidence comes from and how fresh it is, as read: the check that read it
+ * (`source`), and whether that reading is current, from before (`at`, its own time) or not made;
+ * kept apart from the caption's words, for a view that names the fact itself. */
+export interface Evidence {
+  readonly source: string;
+  readonly freshness: "current" | "last_seen" | "unknown";
+  readonly at: number | null;
+}
+
 /** One fact as a card shows it: what it is (and how fresh), what it says, and more lines. */
 export interface FactModel {
   readonly caption: string;
@@ -19,6 +28,8 @@ export interface FactModel {
   readonly tone?: StateTone;
   /** An identifier to compare or copy (a fingerprint, an address), in the code face. */
   readonly code?: string | null;
+  /** Its own evidence, for a fact read from the Host (its caption says the same in words). */
+  readonly evidence?: Evidence;
   readonly testID?: string;
 }
 
