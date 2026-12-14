@@ -11,7 +11,9 @@ avatar-app/
 ├── package.json         # Dependencies and scripts; "version" is written from VERSION
 ├── assets/
 │   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
-│   └── icons/           # The design's App icons, drawn from their vectors (source/)
+│   └── icons/           # 设计中的 App 图标，每个一个文件夹：矢量源文件与 1x、2x、3x 图片
+│       ├── controls/    # App / Icon，16 点：控件的动作（back/、check/、close/ 等）
+│       └── symbols/     # Settings / Symbol，20 点：行的主题（network/、setup/ 等）
 ├── modules/
 │   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession)
 │       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures

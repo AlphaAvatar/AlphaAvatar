@@ -13,14 +13,14 @@ import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
 import { FactCard, StateDot, type FactModel } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
-import { SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { ago, authorizationFact, avatarFact, compatibilityFact, connectionInUse, identityFact, linkFact, type FactText } from "../../../../../components/host/facts";
 import { useLayout } from "../../../../../components/shell/layout";
 import { paths, useNavigate, type Navigate } from "../../../../../components/shell/navigation";
 import { useText, type Messages } from "../../../../../i18n";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../../services/hosts/host-registry";
-import { colors, radius, space, type } from "../../../../../theme";
+import { colors, space, type } from "../../../../../theme";
 import { HostShell } from "../../../shells";
 import type { HostPageProps } from "../page";
 
@@ -84,7 +84,7 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
   const next = nextStep(entry, connection, navigate, onContinuePairing, h.next);
   const avatar = avatarFact(connection, now, h.facts);
   // Setup, the one entry to what runs and what is saved, wherever the size puts it.
-  const setup = <SettingRow label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />;
+  const setup = <SettingRow icon="setup" label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />;
   // Devices & access: this computer's Host in the application's own window; a remote one once
   // this device is paired and confirmed with it (as the section's own list has it).
   const access = entry.local
@@ -101,27 +101,27 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
         </View>
       ))}
       <SettingsGroup title={h.connectionGroup}>
-        <View style={styles.rows}>
-          <SettingRow label={h.pages.connection} detail={connectionInUse(connection, entry, client, h.facts).join("\n")} onPress={() => navigate.replace(paths.hostConnection(entry.id))} />
-        </View>
+        <RowGroup>
+          <SettingRow icon="network" label={h.pages.connection} detail={connectionInUse(connection, entry, client, h.facts).join("\n")} onPress={() => navigate.replace(paths.hostConnection(entry.id))} />
+        </RowGroup>
       </SettingsGroup>
       <View style={styles.gap} />
       <SettingsGroup title={h.onThisHost}>
-        <View style={styles.rows}>
+        <RowGroup>
           {/* Its state and last failure as read; no Avatar page yet: nothing to open. */}
-          <SettingRow label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} />
+          <SettingRow icon="activity" label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} />
           {sidebar === null ? null : setup}
-          {access === null ? null : <SettingRow label={h.devicesAndAccess} detail={h.devicesAndAccessDetail} onPress={access} />}
-        </View>
+          {access === null ? null : <SettingRow icon="shield" label={h.devicesAndAccess} detail={h.devicesAndAccessDetail} onPress={access} />}
+        </RowGroup>
       </SettingsGroup>
       {sidebar === null ? (
         <>
           {/* Without the navigation column, the Host's other pages implemented here (C05 Mobile). */}
           <View style={styles.gap} />
           <SettingsGroup title={h.more}>
-            <View style={styles.rows}>
+            <RowGroup>
               {setup}
-            </View>
+            </RowGroup>
           </SettingsGroup>
         </>
       ) : null}
@@ -140,5 +140,4 @@ const styles = StyleSheet.create({
 
   gap: { height: space.md },
   // Figma's grouped rows: one surface, the rows joined by their hairlines (as the Hosts' list).
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
 });

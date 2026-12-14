@@ -37,8 +37,12 @@ export const zhHans: Messages = {
       lead: "此设备上的偏好，以及你可以访问的 Host。",
       preferencesDetail: "外观和语言。",
       hostsDetail: "选择要管理的 Host。这不会切换 App 的执行来源。",
+      appAndHosts: "App 与 Host",
+      getStarted: "开始使用",
       connect: "连接另一台设备",
+      connectDetail: "使用邀请，或手动连接。",
       setUp: "设置一台 Host",
+      setUpDetail: "获取 AlphaAvatar，并选择安装方式。",
     },
   },
   hosts: {

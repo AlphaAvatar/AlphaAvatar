@@ -1,52 +1,107 @@
 /**
  * A Settings list (Figma App / Settings / Group heading, Navigation row, Single choice row): a
- * group under its heading; a setting, whole-row navigation to its page (an arrow at its end) or a
- * fact shown as it is; and one choice among options, the chosen one checked, the whole row the
- * target. A value takes the width its text needs, beside the setting's name while both fit and
- * under it when they do not (a narrow window, a large text, a long word); the arrow or check stays
- * at the row's end. Text wraps between words rather than shrinks.
+ * group under its heading; rows of one object or group of facts in one panel, hairlines between
+ * them (RowGroup); a setting, whole-row navigation to its page (an arrow at its end) or a fact
+ * shown as it is, with no arrow; a fact's name, value and evidence (InfoRow); and one choice among
+ * options, the chosen one checked, the whole row the target. A value takes the width its text
+ * needs, beside the setting's name while both fit and under it when they do not (a narrow window,
+ * a large text, a long word); the arrow or check stays at the row's end. Text wraps between words
+ * rather than shrinks.
  */
-import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Children, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native";
 
 import { colors, fonts, radius, size, space, type } from "../../theme";
 import { useLayout } from "../shell/layout";
-import { Icon } from "./icons";
-import { PressableCard } from "./inputs";
+import { Icon, type IconName } from "./icons";
+import { Button, PressableCard, type ButtonProps } from "./inputs";
 
-export function SettingsGroup({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+/** A group under its heading; `action`, what acts on the whole group (Figma C04's Refresh),
+ * beside the heading while both fit and under it when they do not. */
+export function SettingsGroup({ title, action, children }: { readonly title: string; readonly action?: ButtonProps; readonly children: ReactNode }) {
   return (
     <View style={styles.group}>
-      <Text accessibilityRole="header" style={styles.groupTitle}>
-        {title}
-      </Text>
+      <View style={styles.groupHeading}>
+        <Text accessibilityRole="header" style={[styles.groupTitle, styles.groupTitleText]}>
+          {title}
+        </Text>
+        {action !== undefined ? <Button {...action} /> : null}
+      </View>
       {children}
     </View>
   );
 }
 
+/** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
+const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
+
+/** Rows of one object or one group of facts (Figma's grouped panel): one surface, hairlines
+ * between the rows, none around an empty one. */
+export function RowGroup({ children }: { readonly children: ReactNode }) {
+  // Children.toArray drops null, undefined and booleans: a row not shown takes no hairline.
+  const rows = Children.toArray(children);
+  if (rows.length === 0) return null;
+  return (
+    <View style={styles.panel}>
+      {rows.map((row, index) => (
+        <View key={index} style={index > 0 ? styles.hairline : undefined}>
+          {row}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A fact in a panel (Figma Fact): what it is, what it says, and its evidence (its source and
+ * freshness, more lines); an identifier to compare or copy in the code face. Read only. */
+export function InfoRow({ label, value, lines = [], code }: { readonly label: string; readonly value: string; readonly lines?: readonly string[]; readonly code?: string | null }) {
+  return (
+    // Said as a setting row is: its name, then what it says, line by line.
+    <View style={styles.info} accessible accessibilityLabel={`${label}, ${[value, code, ...lines].filter((part): part is string => typeof part === "string" && part !== "").join("\n")}`}>
+      <Text accessibilityRole="header" style={styles.infoLabel}>
+        {label}
+      </Text>
+      <Text style={[styles.infoValue, BREAK]}>{value}</Text>
+      {code ? (
+        <Text selectable style={[styles.infoCode, BREAK]}>
+          {code}
+        </Text>
+      ) : null}
+      {lines.map((line, index) => (
+        <Text key={index} style={[styles.infoLine, BREAK]}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 /** A setting: its name, what it is now (`detail`), its value; with `onPress`, the whole row
- * opens its page. */
+ * opens its page, its symbol (`icon`) included. */
 export function SettingRow({
   label,
   detail,
   value,
+  icon,
   onPress,
 }: {
   readonly label: string;
   readonly detail?: string;
   readonly value?: string;
+  /** What the row is about (Figma C05's symbols), before its name. */
+  readonly icon?: IconName;
   readonly onPress?: () => void;
 }) {
   const { compact } = useLayout();
   const content = (
     <View style={styles.rowContent}>
+      {icon !== undefined ? <Icon name={icon} /> : null}
       <View style={styles.rowMain}>
         <View style={[styles.rowText, compact && styles.rowTextCompact]}>
-          <Text style={styles.rowLabel}>{label}</Text>
-          {detail !== undefined ? <Text style={styles.rowDetail}>{detail}</Text> : null}
+          <Text style={[styles.rowLabel, BREAK]}>{label}</Text>
+          {detail !== undefined ? <Text style={[styles.rowDetail, BREAK]}>{detail}</Text> : null}
         </View>
-        {value !== undefined ? <Text style={styles.rowValue}>{value}</Text> : null}
+        {value !== undefined ? <Text style={[styles.rowValue, BREAK]}>{value}</Text> : null}
       </View>
       {onPress !== undefined ? <Icon name="back" style={styles.forward} /> : <View style={styles.forward} />}
     </View>
@@ -94,7 +149,16 @@ export function ChoiceRow({ label, detail, chosen, onPress }: { readonly label: 
 const styles = StyleSheet.create({
   group: { gap: space.xs, paddingTop: space.xs },
   groupTitle: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text },
-  row: { minHeight: 56, padding: space.md, borderBottomWidth: 1, borderBottomColor: colors.border, justifyContent: "center" },
+  groupHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: space.md, rowGap: space.xs },
+  groupTitleText: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 },
+  panel: { backgroundColor: colors.choice, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: "hidden" },
+  hairline: { borderTopWidth: 1, borderTopColor: colors.border },
+  row: { minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm, justifyContent: "center" },
+  info: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xxs },
+  infoLabel: { fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20, color: colors.text },
+  infoValue: { ...type.body, color: colors.text },
+  infoCode: { ...type.codeSmall, color: colors.text },
+  infoLine: { ...type.body, color: colors.textSecondary },
   rowContent: { flexDirection: "row", alignItems: "center", gap: space.md },
   // A basis, so that a value wider than what is left goes under the name rather than squeezing it.
   rowText: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, gap: space.xxs },

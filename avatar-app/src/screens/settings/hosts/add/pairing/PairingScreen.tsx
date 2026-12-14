@@ -15,7 +15,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
 import { Dialog } from "../../../../../components/controls/dialog";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
-import { SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { avatarFact } from "../../../../../components/host/facts";
 import { versionAdvice } from "../../../../../components/host/versions";
 import { useText, type Messages } from "../../../../../i18n";
@@ -933,11 +933,11 @@ export function PairingScreen(props: PairingScreenProps) {
       {page.note !== undefined ? <Text style={styles.note}>{page.note}</Text> : null}
       {page.rows !== undefined ? (
         <SettingsGroup title={page.rows.title}>
-          <View style={styles.rows}>
+          <RowGroup>
             {page.rows.items.map((row) => (
               <SettingRow key={row.label} label={row.label} detail={row.detail} onPress={row.onPress} />
             ))}
-          </View>
+          </RowGroup>
         </SettingsGroup>
       ) : null}
       <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
@@ -953,7 +953,7 @@ export function PairingScreen(props: PairingScreenProps) {
           title={x.cancelAsk.title}
           lead={x.cancelAsk.lead}
           onCancel={{ label: x.cancelAsk.keep, onPress: () => setAsked(null) }}
-          actions={[{ label: x.cancelAsk.confirm, onPress: confirmWithdraw, primary: true }]}
+          actions={[{ label: x.cancelAsk.confirm, onPress: confirmWithdraw, danger: "confirm" }]}
         >
           <FactCard fact={{ caption: x.information, title: x.cancelAsk.ifTitle, lines: [x.cancelAsk.if] }} />
           <FactCard fact={{ caption: x.cancelAsk.closingCaption, title: x.cancelAsk.closingTitle, lines: [x.cancelAsk.closing] }} />
@@ -965,7 +965,7 @@ export function PairingScreen(props: PairingScreenProps) {
           title={x.withdrawAsk.title}
           lead={x.withdrawAsk.lead(step.step === "waiting" || step.step === "stopped" ? hostName(step.request.entryId) : x.theHost)}
           onCancel={{ label: step.step === "waiting" ? x.withdrawAsk.keepWaiting : x.withdrawAsk.keep, onPress: () => setAsked(null) }}
-          actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: true }]}
+          actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: "confirm" }]}
         >
           <FactCard fact={{ caption: x.information, title: x.withdrawAsk.raceTitle, lines: [x.withdrawAsk.race] }} />
         </Dialog>
@@ -982,5 +982,4 @@ const styles = StyleSheet.create({
   line: { ...type.body, color: colors.textSecondary },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
 });

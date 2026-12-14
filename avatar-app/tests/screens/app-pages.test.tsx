@@ -7,6 +7,7 @@ import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking, StyleSheet, Text } from "react-native";
 
+import { Note, Panel } from "../../src/components/content/blocks";
 import { Button, Toggle } from "../../src/components/controls/inputs";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
@@ -136,6 +137,66 @@ describe("controls", () => {
 
     await render(<Button label="Add route" onPress={jest.fn()} disabled />);
     expect(screen.getByLabelText("Add route").props.accessibilityState.disabled).toBe(true);
+    expect(StyleSheet.flatten(screen.getByLabelText("Add route").props.style).opacity).toBe(0.42); // Figma Disabled
+  });
+
+  const ink = (label: string) => (StyleSheet.flatten(screen.getByText(label).props.style) as { color?: string }).color;
+  const fill = (label: string) => (StyleSheet.flatten(screen.getByLabelText(label).props.style) as { backgroundColor?: string }).backgroundColor;
+
+  it("take the design's four meanings (Figma App / Button): Primary, Secondary, DangerQuiet offering a removal, Danger confirming it; never a removal in the primary color", async () => {
+    await render(
+      <>
+        <Button label="Continue" primary onPress={jest.fn()} />
+        <Button label="Previous step" onPress={jest.fn()} />
+        <Button label="Forget this Host…" danger="quiet" onPress={jest.fn()} />
+        <Button label="Forget on this device" danger="confirm" onPress={jest.fn()} />
+      </>,
+    );
+    expect([fill("Continue"), ink("Continue")]).toEqual([colors.primary, colors.onPrimary]);
+    expect([fill("Previous step"), ink("Previous step")]).toEqual([colors.action, colors.text]);
+    expect([fill("Forget this Host…"), ink("Forget this Host…")]).toEqual([colors.action, colors.dangerQuiet]);
+    expect([fill("Forget on this device"), ink("Forget on this device")]).toEqual([colors.destructive, colors.onDestructive]);
+  });
+
+  it("under way: the task in words in the label's place, a bar, said busy, and no second press until it ends", async () => {
+    const onPress = jest.fn();
+    const shown = await render(<Button label="Save" busy="Saving…" onPress={onPress} primary />);
+    const button = screen.getByLabelText("Saving…");
+    expect(screen.queryByText("Save")).toBeNull();
+    expect(button.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+    expect(StyleSheet.flatten(button.props.style).opacity).toBeUndefined(); // Not dimmed as disabled
+    await fireEvent.press(button);
+    expect(onPress).not.toHaveBeenCalled();
+
+    await shown.rerender(<Button label="Save" busy={null} onPress={onPress} primary />);
+    expect(screen.getByLabelText("Save").props.accessibilityState).toMatchObject({ busy: false, disabled: false });
+    await fireEvent.press(screen.getByLabelText("Save"));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("a panel with only its note gives it the whole panel, never beside an empty half (Access without permission)", async () => {
+    mockWidth.value = 1440;
+    await render(
+      <Panel side={<Note title="Good to know">Ask a permitted device to manage access.</Note>}>{[]}</Panel>,
+    );
+    let node = screen.getByText("Good to know").parent;
+    while (node !== null && (StyleSheet.flatten(node.props.style) as { borderWidth?: number } | undefined)?.borderWidth !== 1) node = node.parent;
+    expect(node).not.toBeNull();
+    expect(StyleSheet.flatten(node!.props.style).flexDirection).toBeUndefined(); // Not split into two halves
+  });
+
+  it("hovered and pressed draw their edge over the fill, never moving the label; a long label wraps and the button grows", async () => {
+    await render(<Button label="Request removal again for every saved route of this Host" onPress={jest.fn()} />);
+    const button = screen.getByLabelText("Request removal again for every saved route of this Host");
+    expect(StyleSheet.flatten(button.props.style).borderWidth).toBeUndefined(); // No edge of its own to move the label
+    expect(StyleSheet.flatten(screen.getByText(/^Request removal again/).props.style).flexShrink).toBe(1);
+    expect(screen.getByText(/^Request removal again/).props.numberOfLines).toBeUndefined(); // Wraps, never cut
+    // Its edge: a layer over the fill, of the hovered color once hovered.
+    const edge = () => JSON.stringify(screen.toJSON()).includes(`"borderColor":"${colors.hoverEdge}"`);
+    expect(edge()).toBe(false);
+    await fireEvent(button, "hoverIn");
+    expect(edge()).toBe(true);
+    expect(StyleSheet.flatten(screen.getByLabelText(/^Request removal again/).props.style).borderWidth).toBeUndefined();
   });
 });
 

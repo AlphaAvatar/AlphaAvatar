@@ -356,6 +356,17 @@ export const connection = {
   browser: "Browser guarantee: a browser cannot inspect or pin the actual TLS key. HTTPS plus the Host's signed identity is weaker than the native check. There is no certificate bypass.",
   separate: "Connection, Avatar and media are checked separately. A lost connection does not prove Avatar has stopped.",
   saved: "Saved on this device",
+  /** This Host's pages, from its Connection details (C06 Related pages): only those implemented. */
+  related: "Related pages",
+  /** An operation under way, said on its own button. */
+  working: {
+    reconnecting: "Reconnecting…",
+    disconnecting: "Disconnecting…",
+    forgetting: "Forgetting…",
+    removing: "Removing…",
+    checking: "Checking…",
+    saving: "Saving…",
+  },
   savedLine: "Remove this Host and its saved access from this app. This does not revoke authorization at the Host or remove other devices.",
   savedLineLocal: "Remove this App's saved record of this computer's Host. AlphaAvatar can find it again without pairing.",
   forget: "Forget this Host…",

@@ -843,7 +843,7 @@ describe("this computer's Host's Connection details (the desktop application)", 
     expect(screen.getByText("This computer")).toBeTruthy();
     expect(screen.getByText("Through AlphaAvatar's link to this Host")).toBeTruthy();
     expect(screen.getByText("This computer's owner")).toBeTruthy();
-    expect(screen.getByText("Your Host on this computer")).toBeTruthy();
+    expect(screen.getByLabelText(/^This computer's owner, Your Host on this computer\s/)).toBeTruthy(); // What this device keeps for it
     for (const absent of [/^Not paired/, /No saved route/, /Browser guarantee/]) expect(screen.queryByText(absent)).toBeNull();
     expect(screen.queryByLabelText("Add a route")).toBeNull();
     expect(screen.queryByLabelText("Add route")).toBeNull();

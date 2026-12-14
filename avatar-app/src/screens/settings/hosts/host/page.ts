@@ -23,5 +23,5 @@ export interface HostPageProps {
 /** Check again: offered while supervision runs over this Host (not before it is the one chosen, not
  * in the background, not stopped). */
 export function refreshAction(connection: ConnectionState, onRefresh: () => void, text: Pick<Messages["host"], "checkNow" | "checking">): ButtonProps {
-  return { label: connection.checking ? text.checking : text.checkNow, onPress: onRefresh, icon: "refresh", disabled: connection.supervision !== "active" || connection.checking };
+  return { label: text.checkNow, onPress: onRefresh, icon: "refresh", busy: connection.checking ? text.checking : null, disabled: connection.supervision !== "active" };
 }

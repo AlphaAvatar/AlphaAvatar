@@ -81,7 +81,7 @@ export function SaveModeScreen({
         title: t.unknown.title,
         lead: t.unknown.lead(step.move),
         facts: [{ caption: t.unknown.both, title: `${mode(OTHER[step.to])} → ${mode(step.to)}`, lines: [t.unknown.bothLine], tone: "waiting" }],
-        actions: [{ label: step.step === "checking" ? t.unknown.checking : t.unknown.check, onPress: actions.check, primary: true, disabled: step.step === "checking" }],
+        actions: [{ label: t.unknown.check, onPress: actions.check, primary: true, busy: step.step === "checking" ? t.unknown.checking : null }],
       };
       break;
     case "missing":

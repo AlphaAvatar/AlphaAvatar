@@ -6,13 +6,13 @@
  * and the Hosts saved already (once there are some). In the desktop application this computer's
  * Host is connected instead (`../this-computer`). Nothing here acts on a Host.
  */
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
 import { PageHeading } from "../../../../../components/content/blocks";
-import { SettingRow } from "../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { useText } from "../../../../../i18n";
-import { colors, radius, space, type } from "../../../../../theme";
+import { colors, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 
 export interface WelcomeScreenProps {
@@ -30,13 +30,13 @@ export function WelcomeScreen({ hasHosts, scans }: WelcomeScreenProps) {
   return (
     <AddHostShell step={0} onClose={() => navigate.close("onboarding", paths.interaction)}>
       <PageHeading eyebrow={w.eyebrow} title={w.title} lead={w.lead} />
-      <View style={styles.rows}>
+      <RowGroup>
         <SettingRow label={w.invitation} detail={w.invitationDetail} onPress={() => navigate.replace(paths.pair())} />
         {scans ? <SettingRow label={w.scan} detail={w.scanDetail} onPress={() => navigate.replace(paths.scan)} /> : null}
         <SettingRow label={w.install} detail={w.installDetail} onPress={() => navigate.replace(paths.install)} />
         <SettingRow label={w.manual} detail={w.manualDetail} onPress={() => navigate.replace(paths.pair({}))} />
         {hasHosts ? <SettingRow label={w.saved} detail={w.savedDetail} onPress={saved} /> : null}
-      </View>
+      </RowGroup>
       <Text style={styles.note}>{w.note}</Text>
     </AddHostShell>
   );
@@ -44,6 +44,5 @@ export function WelcomeScreen({ hasHosts, scans }: WelcomeScreenProps) {
 
 const styles = StyleSheet.create({
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
 });

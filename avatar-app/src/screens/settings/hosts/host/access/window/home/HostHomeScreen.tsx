@@ -72,8 +72,8 @@ export function HostHomeScreen({
   const running = host.service.state === "running";
   const control: ButtonProps =
     running || host.service.state === "other_version"
-      ? { label: h.stop, onPress: () => void actions.service("stop"), disabled: busy }
-      : { label: h.start, onPress: () => void actions.service("start"), primary: true, disabled: busy || (host.service.state !== "stopped" && host.service.state !== "failed") };
+      ? { label: h.stop, onPress: () => void actions.service("stop"), disabled: busy, busy: busy ? h.stopping : null }
+      : { label: h.start, onPress: () => void actions.service("start"), primary: true, disabled: busy || (host.service.state !== "stopped" && host.service.state !== "failed"), busy: busy ? h.starting : null };
   const actionList: ButtonProps[] = [control, { label: h.access, onPress: onRecovery, disabled: !running }, { label: h.openApp, onPress: actions.openApp, primary: running && waiting === null }];
   if (waiting !== null) actionList.push({ label: h.review, onPress: onReview, primary: true });
   return (
@@ -82,7 +82,7 @@ export function HostHomeScreen({
       location={location}
       close={close}
       banner={waiting !== null ? <Notice>{h.waiting(waiting.device_name)}</Notice> : undefined}
-      footer={{ status: busy ? w.working : undefined, actions: actionList }}
+      footer={{ actions: actionList }}
     >
       <PageHeading eyebrow={w.eyebrow} title={host.name} lead={h.lead} />
       <Panel side={<Note title={h.notAvatar}>{h.notAvatarLine}</Note>}>

@@ -491,7 +491,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
                 c.setConfirming(false);
                 void access.revoke(device.id);
               },
-              danger: true,
+              danger: "confirm",
             },
           ],
         };
@@ -502,7 +502,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
         lead: step.listed ? v.listedLead(host, device.name) : v.checkingLead(host, device.name),
         notice: step.attempt !== null ? `${attemptSaid(step.attempt, host, a)} ${v.stillChecked}` : step.unread ? v.unreadNotice : step.listed ? v.listedNotice(host) : undefined,
         actions: [
-          ...(step.listed ? [{ label: v.again, onPress: () => c.setConfirming(true), danger: true }] : []),
+          ...(step.listed ? [{ label: v.again, onPress: () => c.setConfirming(true), danger: "quiet" as const }] : []),
           { label: a.continueChecking, onPress: () => void access.checkRevoke(device.id), primary: true },
         ],
       };
@@ -523,7 +523,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
             c.setConfirming(false);
             void access.revoke(device.id);
           },
-          danger: true,
+          danger: "confirm",
         },
       ],
     };
@@ -538,7 +538,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
       { caption: d.history, title: d.lastUsed(when(device.last_seen_at, a)), lines: [d.allowed(when(device.created_at, a), device.confirmed_at === null ? null : when(device.confirmed_at, a))] },
     ],
     body: <SettingRow label={d.details} detail={d.detailsLine} onPress={() => c.open({ view: "record", id: device.id })} />,
-    actions: self ? undefined : [{ label: v.revoke, onPress: () => c.setConfirming(true), danger: true }],
+    actions: self ? undefined : [{ label: v.revoke, onPress: () => c.setConfirming(true), danger: "quiet" as const }],
   };
 }
 

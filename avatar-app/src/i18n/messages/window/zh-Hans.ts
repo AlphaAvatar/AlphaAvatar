@@ -36,6 +36,8 @@ export const hostWindow: Messages["hostWindow"] = {
     identity: (id) => `Host ${id} · 身份指纹见下方`,
     stop: "停止管理服务",
     start: "启动管理服务",
+    stopping: "正在停止…",
+    starting: "正在启动…",
     access: "设备与访问权限",
     openApp: "打开 AlphaAvatar",
     review: "查看请求",

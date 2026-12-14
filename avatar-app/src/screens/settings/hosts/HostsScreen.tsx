@@ -1,19 +1,20 @@
 /**
  * The Hosts saved on this device (Figma C04; none yet, H00): each a row with where it is and how
  * it is, every one connected on its own. Opening one makes it the Host Settings manages; adding
- * one opens Add a Host. Checking a Host's status again from its row (Figma's Check, Refresh) is
- * not offered yet: which states offer it is still to be decided.
+ * one opens Add a Host, beside the title (Figma C04). Checking a Host's status again from its row
+ * or all at once (Figma's Check, Refresh) is not offered yet: which states offer it is still to be
+ * decided.
  */
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
 import { FactCard, PageHeading, Panel } from "../../../components/content/blocks";
-import { SettingRow } from "../../../components/controls/settings-rows";
+import { RowGroup, SettingRow } from "../../../components/controls/settings-rows";
 import { hostSummary } from "../../../components/host/facts";
 import { paths, useNavigate } from "../../../components/shell/navigation";
 import { useText } from "../../../i18n";
 import type { ConnectionState } from "../../../services/connection/connection-view";
 import type { RegistrySnapshot } from "../../../services/hosts/host-registry";
-import { colors, radius, space, type } from "../../../theme";
+import { colors, space, type } from "../../../theme";
 import { AppSettingsShell } from "../shells";
 
 /** `connections`: each saved Host's own connection (every saved Host is connected at once). */
@@ -30,9 +31,9 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
         <PageHeading title={e.title} lead={e.lead} />
         <FactCard fact={{ caption: e.caption, title: e.none, lines: [e.source] }} outlined />
         <Text style={styles.note}>{e.ways}</Text>
-        <View style={styles.rows}>
+        <RowGroup>
           <SettingRow label={e.details} onPress={() => navigate.go(paths.pair({}))} />
-        </View>
+        </RowGroup>
       </AppSettingsShell>
     );
   }
@@ -53,7 +54,7 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
   } else {
     body = (
       <>
-        <View style={styles.rows}>
+        <RowGroup>
           {list.hosts.map((entry) => {
             const summary = hostSummary(entry, connections[entry.id]!, t.host.facts);
             return (
@@ -65,15 +66,15 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
               />
             );
           })}
-        </View>
+        </RowGroup>
         <Text style={styles.note}>{h.footnote}</Text>
       </>
     );
   }
 
   return (
-    <AppSettingsShell page="hosts" footer={{ actions: [add] }}>
-      <PageHeading title={h.title} lead={h.lead} />
+    <AppSettingsShell page="hosts">
+      <PageHeading title={h.title} lead={h.lead} action={add} />
       {body}
     </AppSettingsShell>
   );
@@ -81,6 +82,5 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
 
 const styles = StyleSheet.create({
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
 });

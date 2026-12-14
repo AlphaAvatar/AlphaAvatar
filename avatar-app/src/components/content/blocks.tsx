@@ -3,10 +3,11 @@
  * fact cards and notes, side by side where there is room and in one column where there is not.
  * Text wraps, long addresses and keys break, and a state's color always stands beside its label.
  */
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
 import { colors, radius, space, stateColors, type, type StateTone } from "../../theme";
+import { Button, type ButtonProps } from "../controls/inputs";
 import { useLayout } from "../shell/layout";
 
 /** One fact as a card shows it: what it is (and how fresh), what it says, and more lines. */
@@ -24,24 +25,33 @@ export interface FactModel {
 /** A long address or key breaks anywhere rather than run off a narrow screen (Web). */
 const BREAK = (Platform.OS === "web" ? { wordBreak: "break-word", overflowWrap: "anywhere" } : {}) as TextStyle;
 
-export function PageHeading({ eyebrow, title, lead }: { readonly eyebrow?: string; readonly title: string; readonly lead?: string }) {
+/** The page's title and lead; `action`, the page's own action (Figma C04 Add Host), beside the
+ * title while both fit and under it when they do not. */
+export function PageHeading({ eyebrow, title, lead, action }: { readonly eyebrow?: string; readonly title: string; readonly lead?: string; readonly action?: ButtonProps }) {
   const { compact } = useLayout();
   return (
     <View style={styles.heading}>
       {eyebrow !== undefined ? <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text> : null}
-      {/* It grows with the system's text size as all text does (Figma's 200% specimens keep the
-          size, 4987:24560): a long name wraps between words. */}
-      <Text accessibilityRole="header" style={[compact ? type.headingMedium : type.headingLarge, styles.title, BREAK]}>
-        {title}
-      </Text>
+      <View style={styles.headingRow}>
+        {/* It grows with the system's text size as all text does (Figma's 200% specimens keep the
+            size, 4987:24560): a long name wraps between words. */}
+        <Text accessibilityRole="header" style={[compact ? type.headingMedium : type.headingLarge, styles.title, styles.titleText, BREAK]}>
+          {title}
+        </Text>
+        {action !== undefined ? <Button {...action} /> : null}
+      </View>
       {lead !== undefined ? <Text style={[styles.lead, BREAK]}>{lead}</Text> : null}
     </View>
   );
 }
 
-/** A glass panel: the evidence of one question, cards on one side and notes on the other. */
-export function Panel({ children, side }: { readonly children: ReactNode; readonly side?: ReactNode }) {
+/** A glass panel: the evidence of one question, cards on one side and notes on the other; with
+ * no card (a page that has only its note), the note takes the panel, never beside an empty half. */
+export function Panel({ children, side }: { readonly children?: ReactNode; readonly side?: ReactNode }) {
   const { columns, compact } = useLayout();
+  if (Children.toArray(children).length === 0) {
+    return side === undefined ? null : <View style={[styles.panel, compact && styles.panelCompact]}>{side}</View>;
+  }
   const wide = columns === 2 && side !== undefined;
   return (
     <View style={[styles.panel, compact && styles.panelCompact, wide && styles.panelWide]}>
@@ -142,6 +152,8 @@ const styles = StyleSheet.create({
   heading: { gap: space.sm, marginBottom: space.lg },
   eyebrow: { ...type.overline, color: colors.textSecondary },
   title: { color: colors.text },
+  headingRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: space.md, rowGap: space.sm },
+  titleText: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 },
   lead: { ...type.reading, color: colors.textSecondary },
   text: { color: colors.text },
   panel: {

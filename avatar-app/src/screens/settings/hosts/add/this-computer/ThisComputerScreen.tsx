@@ -7,16 +7,16 @@
  * Hosts (Add Host there pairs others); "Manage this Host" hands over to the Host saved.
  */
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
 import { FactCard, PageHeading, type FactModel } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
-import { SettingRow } from "../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { useText, type Messages } from "../../../../../i18n";
 import type { LocalIdentity } from "../../../../../services/hosts/host-registry";
 import type { LocalHostStep } from "../../../../../services/hosts/local-host";
-import { colors, radius, space, type } from "../../../../../theme";
+import { colors, space, type } from "../../../../../theme";
 import { AppSettingsShell } from "../../../shells";
 
 /** This computer's Host, in the desktop application. `name`: its saved name (null until it is
@@ -178,9 +178,9 @@ export function ThisComputerScreen(thisComputer: ThisComputer) {
       <FactCard fact={page.fact} />
       <Text style={styles.note}>{page.note}</Text>
       {entryId === null ? null : (
-        <View style={styles.rows}>
+        <RowGroup>
           <SettingRow label={c.details} onPress={() => navigate.go(paths.hostConnection(entryId))} />
-        </View>
+        </RowGroup>
       )}
     </AppSettingsShell>
   );
@@ -188,6 +188,5 @@ export function ThisComputerScreen(thisComputer: ThisComputer) {
 
 const styles = StyleSheet.create({
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
 });

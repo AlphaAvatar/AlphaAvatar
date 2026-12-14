@@ -3,28 +3,27 @@ import { Image, type ImageStyle, type StyleProp } from "react-native";
 import { size } from "../../theme";
 
 /**
- * The design's App icons (App / Icon / back, check, close, refresh, settings), as 16-point images drawn
- * from its vectors at 1x, 2x and 3x (assets/icons, their vectors beside them in source/). They are
- * decoration: what they do is said by the label of the control that holds them.
+ * The design's App icons, one folder each beside its vector, drawn at 1x, 2x and 3x
+ * (assets/icons/<family>/<name>/): controls/, Figma App / Icon at 16 points, what a control does
+ * (back, check, close, refresh, settings); symbols/, Settings / Symbol at 20, what a row is about
+ * (network, activity, setup, shield). They are decoration: what they do is said by the label of
+ * the control that holds them.
  */
 const ICONS = {
-  back: require("../../../assets/icons/back.png"),
-  check: require("../../../assets/icons/check.png"),
-  close: require("../../../assets/icons/close.png"),
-  refresh: require("../../../assets/icons/refresh.png"),
-  settings: require("../../../assets/icons/settings.png"),
+  back: { source: require("../../../assets/icons/controls/back/back.png"), points: size.icon },
+  check: { source: require("../../../assets/icons/controls/check/check.png"), points: size.icon },
+  close: { source: require("../../../assets/icons/controls/close/close.png"), points: size.icon },
+  refresh: { source: require("../../../assets/icons/controls/refresh/refresh.png"), points: size.icon },
+  settings: { source: require("../../../assets/icons/controls/settings/settings.png"), points: size.icon },
+  network: { source: require("../../../assets/icons/symbols/network/network.png"), points: size.symbol },
+  activity: { source: require("../../../assets/icons/symbols/activity/activity.png"), points: size.symbol },
+  setup: { source: require("../../../assets/icons/symbols/setup/setup.png"), points: size.symbol },
+  shield: { source: require("../../../assets/icons/symbols/shield/shield.png"), points: size.symbol },
 } as const;
 
 export type IconName = keyof typeof ICONS;
 
 export function Icon({ name, style }: { readonly name: IconName; readonly style?: StyleProp<ImageStyle> }) {
-  return (
-    <Image
-      source={ICONS[name]}
-      style={[{ width: size.icon, height: size.icon }, style]}
-      accessible={false}
-      accessibilityElementsHidden
-      importantForAccessibility="no"
-    />
-  );
+  const { source, points } = ICONS[name];
+  return <Image source={source} style={[{ width: points, height: points }, style]} accessible={false} accessibilityElementsHidden importantForAccessibility="no" />;
 }

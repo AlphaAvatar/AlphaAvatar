@@ -12,6 +12,11 @@
  * Below what the design shows, what it has no place for yet is kept as it works: the routes
  * (entered here can be added or removed), the saved identity and access, the Host's version.
  *
+ * Laid out as C06 (Laptop 3914:14093): one panel of the connection's evidence, then the Host's
+ * related pages (only those implemented: Setup), then what is saved on this device with its
+ * actions apart from it (disconnecting Secondary, forgetting DangerQuiet, its confirmation
+ * Danger). An operation under way says itself on its own button, the others waiting.
+ *
  * This computer's Host (the desktop application's, `HostEntry.local`) is reached by the
  * application's link, as its owner: no route and no credential; forgetting it removes the local
  * record (and an earlier pairing's credential, kept unused), and AlphaAvatar finds it again.
@@ -22,11 +27,12 @@ import { StyleSheet, View } from "react-native";
 import { Body, ButtonRow, FactCard, PageHeading, type FactModel } from "../../../../../../components/content/blocks";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { paths, useNavigate } from "../../../../../../components/shell/navigation";
 import { authorizationFact, compatibilityFact, dateTime, hostFact, identityFact, routesFact, transportFact } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { HostEntry, HostRegistryError } from "../../../../../../services/hosts/host-registry";
-import { colors, radius, space } from "../../../../../../theme";
+import { space } from "../../../../../../theme";
 import { AppSettingsShell, HostShell } from "../../../../shells";
 import { refreshAction, type HostPageProps } from "../../page";
 import { HostHeading } from "../HostOverviewScreen";
@@ -68,10 +74,13 @@ function forgetLeft(error: unknown, held: boolean): ForgetLeft {
   return "only_record";
 }
 
-/** A fact as a row's detail: its value, then what else it says. */
-function detail(fact: FactModel): string {
-  return [fact.title, fact.code, ...(fact.lines ?? [])].filter((line): line is string => typeof line === "string" && line !== "").join("\n");
+/** A fact as a panel's row (Figma Fact): its name, what it says, and what else it says. */
+function info(label: string, fact: FactModel) {
+  return { label, value: fact.title, code: fact.code, lines: fact.lines ?? [] };
 }
+
+/** What runs, one at a time: its own button says it, the others wait. */
+type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route";
 
 function savedAccess(entry: HostEntry, c: Messages["connection"]): string[] {
   const { credential } = entry;
@@ -117,7 +126,11 @@ function ConnectionPage({
   const c = t.connection;
   const f = c.forgetDialog;
   const { name, local } = entry;
-  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  const [working, setWorking] = useState<{ readonly kind: Working; readonly address?: string } | null>(null);
+  const busy = working !== null;
+  const w = c.working;
+  const runningOf = (kind: Working, label: string, address?: string) => (working?.kind === kind && working.address === address ? label : null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [dialogProblem, setDialogProblem] = useState<string | null>(null);
   // Said once, beside the button it is about.
@@ -126,7 +139,6 @@ function ConnectionPage({
   // shown (the page left and opened again too): checked by reading storage again, never made
   // again. Here only whether a check runs, and whether storage could not be read by it.
   const change = entry.unsettled === "connect" || entry.unsettled === "disconnect" ? { connected: entry.unsettled === "connect" } : null;
-  const [checking, setChecking] = useState(false);
   const [unreadable, setUnreadable] = useState(false);
   // The forget dialog: asking (`ask`), or what a forget left; `held`: a credential was there.
   const [forget, setForget] = useState<{ readonly step: "ask" | ForgetLeft; readonly held: boolean; readonly unreadable: boolean } | null>(null);
@@ -134,17 +146,17 @@ function ConnectionPage({
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
 
   // One change at a time.
-  const run = async (work: () => Promise<void>): Promise<void> => {
-    setBusy(true);
+  const run = async (kind: Working, work: () => Promise<void>, address?: string): Promise<void> => {
+    setWorking({ kind, address });
     try {
       await work();
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
 
   const connect = (connected: boolean) =>
-    run(async () => {
+    run(connected ? "reconnect" : "disconnect", async () => {
       setConnectProblem(null);
       setDialogProblem(null);
       try {
@@ -160,8 +172,7 @@ function ConnectionPage({
     });
 
   const check = (pending: { readonly connected: boolean }) =>
-    run(async () => {
-      setChecking(true);
+    run("check", async () => {
       setUnreadable(false);
       try {
         const found = await onReread();
@@ -169,13 +180,11 @@ function ConnectionPage({
         if (found !== null && found.disconnected === pending.connected) setConnectProblem(c.notSaved(pending.connected));
       } catch {
         setUnreadable(true);
-      } finally {
-        setChecking(false);
       }
     });
 
   const forgetNow = (held: boolean) =>
-    run(async () => {
+    run("forget", async () => {
       try {
         await onForget();
         setForget(null);
@@ -186,7 +195,7 @@ function ConnectionPage({
 
   // Not known whether the record went: read the saved Hosts again; gone, it is forgotten.
   const reload = (held: boolean, step: ForgetLeft) =>
-    run(async () => {
+    run("reload", async () => {
       try {
         const found = await onReread();
         if (found === null) {
@@ -202,7 +211,7 @@ function ConnectionPage({
   // saved Hosts again; gone, it is forgotten; there still, it is as storage holds it.
   const forgetUnsettled = entry.unsettled === "forget" && forget === null;
   const recheck = () =>
-    run(async () => {
+    run("reload", async () => {
       setUnreadable(false);
       try {
         if ((await onReread()) === null) onForgotten();
@@ -215,23 +224,29 @@ function ConnectionPage({
     const kind = leftBy(error)?.kind;
     setRouteProblem(kind === "exists" ? c.routeExists : kind === "invalid" ? c.routeInvalid : c.routeFailed);
   };
-  const changeRoute = (work: () => Promise<void>, after?: () => void) =>
-    run(async () => {
-      setRouteProblem(null);
-      try {
-        await work();
-        after?.();
-      } catch (error) {
-        routeFailed(error);
-      }
-    });
+  const changeRoute = (work: () => Promise<void>, after?: () => void, address?: string) =>
+    run(
+      "route",
+      async () => {
+        setRouteProblem(null);
+        try {
+          await work();
+          after?.();
+        } catch (error) {
+          routeFailed(error);
+        }
+      },
+      address,
+    );
 
   const forgetDialog = (): { title: string; lead: string; body: ReactNode; action: ButtonProps; cancel: { label: string; onPress: () => void } } | null => {
     if (forget === null) return null;
     const { step, held } = forget;
     const back = { label: f.back, onPress: () => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false }) };
-    const retry = (label: string): ButtonProps => ({ label, primary: true, disabled: busy, onPress: () => void forgetNow(held) });
-    const again = (label: string, left: ForgetLeft): ButtonProps => ({ label, primary: true, disabled: busy, onPress: () => void reload(held, left) });
+    const forgetting = runningOf("forget", local ? w.removing : w.forgetting);
+    const retry = (label: string): ButtonProps => ({ label, primary: true, disabled: busy, busy: forgetting, onPress: () => void forgetNow(held) });
+    const confirm = (label: string): ButtonProps => ({ label, danger: "confirm", disabled: busy, busy: forgetting, onPress: () => void forgetNow(held) });
+    const again = (label: string, left: ForgetLeft): ButtonProps => ({ label, primary: true, disabled: busy, busy: runningOf("reload", w.checking), onPress: () => void reload(held, left) });
     const unreadable = forget.unreadable ? <Body>{f.unreadable}</Body> : null;
     switch (step) {
       case "ask":
@@ -245,7 +260,7 @@ function ConnectionPage({
                   {entry.credential.state === "none" ? null : <FactCard fact={{ caption: f.earlier, title: f.grantTitle, lines: [f.earlierLine] }} />}
                 </>
               ),
-              action: retry(f.localConfirm),
+              action: confirm(f.localConfirm),
               cancel: { label: f.localKeep, onPress: () => setForget(null) },
             }
           : {
@@ -258,7 +273,7 @@ function ConnectionPage({
                   <Body>{f.again}</Body>
                 </>
               ),
-              action: retry(f.confirm),
+              action: confirm(f.confirm),
               cancel: { label: f.keep, onPress: () => setForget(null) },
             };
       case "credential_left":
@@ -284,7 +299,7 @@ function ConnectionPage({
   const taken = connection.route?.address ?? entry.address;
 
   return (
-    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} footer={{ actions: [refreshAction(connection, onRefresh, h)] }}>
+    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} >
       <HostHeading entry={entry} connection={connection} now={now} client={client} />
 
       {forgetUnsettled ? (
@@ -294,7 +309,7 @@ function ConnectionPage({
             {unreadable ? <Body>{f.unreadable}</Body> : null}
           </SettingsGroup>
           <ButtonRow>
-            <Button label={f.recordUnknown.action} primary disabled={busy} onPress={() => void recheck()} />
+            <Button label={f.recordUnknown.action} primary disabled={busy} busy={runningOf("reload", w.checking)} onPress={() => void recheck()} />
           </ButtonRow>
         </View>
       ) : null}
@@ -308,74 +323,84 @@ function ConnectionPage({
             {unreadable ? <Body>{c.checking.unreadable}</Body> : null}
           </SettingsGroup>
           <ButtonRow>
-            <Button label={checking ? c.checking.busy : c.checking.action} primary disabled={busy} onPress={() => void check(change)} />
+            <Button label={c.checking.action} primary disabled={busy} busy={runningOf("check", c.checking.busy)} onPress={() => void check(change)} />
           </ButtonRow>
         </View>
       ) : null}
 
-      <SettingsGroup title={h.pages.connection}>
-        <View style={styles.rows}>
-          <SettingRow label={c.inUse} detail={detail(routesFact(connection, entry, now, client, h.facts))} />
-          <SettingRow label={c.identity} detail={detail(identityFact(connection, entry, now, h.facts))} />
-          <SettingRow label={c.access} detail={detail(authorizationFact(connection, entry, now, h.facts))} />
-          <SettingRow label={c.compatibility} detail={detail(compatibilityFact(connection, now, h.facts))} />
-        </View>
-      </SettingsGroup>
-
+      {/* The connection's evidence (C06): one panel, each fact as its own check says it. */}
       <View style={styles.block}>
-        {entry.disconnected ? (
-          <FactCard fact={{ caption: h.pages.connection, title: c.disconnected, lines: local ? c.disconnectedLocal : c.disconnectedLines, tone: "inactive" }} />
-        ) : (
-          <Body>{local ? c.disconnectNoteLocal : c.disconnectNote}</Body>
-        )}
-        {change === null ? (
-          <ButtonRow>
-            {entry.disconnected ? (
-              <Button label={c.reconnect} primary disabled={busy} onPress={() => void connect(true)} />
+        {/* Checking again sits by what it checks (Figma C04's Refresh). */}
+        <SettingsGroup title={h.pages.connection} action={refreshAction(connection, onRefresh, h)}>
+          <RowGroup>
+            <InfoRow {...info(c.inUse, routesFact(connection, entry, now, client, h.facts))} />
+            {local ? (
+              <InfoRow label={c.address} value={c.localReach} lines={[c.localReachLine, c.separate]} />
             ) : (
-              <Button
-                label={c.disconnect}
-                disabled={busy}
-                onPress={() => {
-                  setDialogProblem(null);
-                  setConnectProblem(null);
-                  setDisconnecting(true);
-                }}
+              <InfoRow
+                label={c.address}
+                value={taken ?? c.noAddress}
+                lines={[transport.title, ...(transport.lines ?? []), ...(client.kind === "browser" ? [c.browser] : []), c.separate]}
               />
             )}
-          </ButtonRow>
-        ) : null}
-        {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
+            <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts))} />
+            <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts))} />
+            <InfoRow {...info(c.access, authorizationFact(connection, entry, now, h.facts))} />
+            <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts))} />
+          </RowGroup>
+        </SettingsGroup>
       </View>
 
-      <SettingsGroup title={c.address}>
-        {local ? (
-          <>
-            <Body>{c.localReach}</Body>
-            <Body>{c.localReachLine}</Body>
-          </>
-        ) : (
-          <>
-            <Body code>{taken ?? c.noAddress}</Body>
-            <Body>{detail(transport)}</Body>
-            {client.kind === "browser" ? <Body>{c.browser}</Body> : null}
-          </>
-        )}
-        <Body>{c.separate}</Body>
-      </SettingsGroup>
+      {/* This Host's pages implemented here (C06 Related pages); Avatar and Doctor come with theirs. */}
+      <View style={styles.block}>
+        <SettingsGroup title={c.related}>
+          <RowGroup>
+            <SettingRow label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />
+          </RowGroup>
+        </SettingsGroup>
+      </View>
 
+      {/* What this device keeps for it, then its actions, apart from the facts (C06 Saved on this
+          device): disconnecting is Secondary, forgetting DangerQuiet. */}
       <View style={styles.block}>
         <SettingsGroup title={c.saved}>
-          {onSaveMode !== undefined && entry.credential.persistence !== null ? (
-            <View style={styles.rows}>
+          {entry.disconnected ? <FactCard fact={{ caption: h.pages.connection, title: c.disconnected, lines: local ? c.disconnectedLocal : c.disconnectedLines, tone: "inactive" }} /> : null}
+          <RowGroup>
+            {onSaveMode !== undefined && entry.credential.persistence !== null ? (
               <SettingRow label={c.saveMode} value={t.saveMode.modes[entry.credential.persistence]} detail={c.saveModeLine} onPress={onSaveMode} />
-            </View>
-          ) : null}
+            ) : null}
+            <InfoRow
+              label={c.savedIdentity}
+              value={entry.identity.state === "confirmed" ? c.confirmed : c.notConfirmed}
+              code={entry.identity.fingerprint}
+              lines={[c.hostId(entry.identity.hostId), ...(entry.identity.confirmedAt === null ? [] : [c.confirmedAt(dateTime(entry.identity.confirmedAt))])]}
+            />
+            {local ? (
+              <InfoRow label={c.localAccess} value={h.facts.authorization.owner} lines={localAccess(entry, c)} />
+            ) : (
+              <InfoRow label={c.savedAccess} value={c.savedAccessStates[entry.credential.state]} lines={savedAccess(entry, c)} />
+            )}
+          </RowGroup>
+          {entry.disconnected ? null : <Body>{local ? c.disconnectNoteLocal : c.disconnectNote}</Body>}
           <Body>{local ? c.savedLineLocal : c.savedLine}</Body>
         </SettingsGroup>
         <ButtonRow>
-          {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
+          {change !== null ? null : entry.disconnected ? (
+            <Button label={c.reconnect} primary disabled={busy} busy={runningOf("reconnect", w.reconnecting)} onPress={() => void connect(true)} />
+          ) : (
+            <Button
+              label={c.disconnect}
+              disabled={busy}
+              onPress={() => {
+                setDialogProblem(null);
+                setConnectProblem(null);
+                setDisconnecting(true);
+              }}
+            />
+          )}
+          {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger="quiet" disabled={busy} onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
         </ButtonRow>
+        {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
       </View>
 
       {/* What the design has no place for yet, kept as it works. */}
@@ -384,56 +409,49 @@ function ConnectionPage({
           <SettingsGroup title={c.routes}>
             <Body>{c.routesNote}</Body>
             {entry.routes.length === 0 ? <FactCard fact={{ caption: c.routes, title: c.noRoutes, lines: [c.noRoutesLine] }} /> : null}
-            {entry.routes.map((route) => {
-              const preferred = Object.entries(entry.preferred)
-                .filter(([, chosen]) => chosen === route.address)
-                .map(([network]) => network);
-              const source = route.source === "manual" ? c.enteredHere : c.listed;
-              return (
-                <FactCard
-                  key={route.address}
-                  fact={{
-                    caption: connection.route?.address === route.address ? c.takenLast(source) : source,
-                    title: route.address,
-                    lines: [route.trust === null ? c.notReached : c.trustedBy[route.trust.kind], ...(preferred.length > 0 ? [c.triedFirst(preferred.join(", "))] : [])],
-                  }}
-                />
-              );
-            })}
+            <RowGroup>
+              {entry.routes.map((route) => {
+                const preferred = Object.entries(entry.preferred)
+                  .filter(([, chosen]) => chosen === route.address)
+                  .map(([network]) => network);
+                const source = route.source === "manual" ? c.enteredHere : c.listed;
+                return (
+                  <InfoRow
+                    key={route.address}
+                    label={connection.route?.address === route.address ? c.takenLast(source) : source}
+                    value={route.address}
+                    lines={[route.trust === null ? c.notReached : c.trustedBy[route.trust.kind], ...(preferred.length > 0 ? [c.triedFirst(preferred.join(", "))] : [])]}
+                  />
+                );
+              })}
+            </RowGroup>
           </SettingsGroup>
           <ButtonRow>
             {entry.routes
               .filter((route) => route.source === "manual" && (manual > 1 || entry.routes.length > 1))
               .map((route) => (
-                <Button key={route.address} label={c.remove(route.address)} disabled={busy} onPress={() => void changeRoute(() => onRemoveRoute(route.address))} />
+                <Button
+                  key={route.address}
+                  label={c.remove(route.address)}
+                  disabled={busy}
+                  busy={runningOf("route", w.saving, route.address)}
+                  onPress={() => void changeRoute(() => onRemoveRoute(route.address), undefined, route.address)}
+                />
               ))}
           </ButtonRow>
           <Field label={c.addRoute} value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note={c.addRouteNote} problem={routeProblem} />
           <ButtonRow>
-            <Button label={c.addRouteButton} disabled={busy || address.trim() === ""} onPress={() => void changeRoute(() => onAddRoute(address.trim()), () => setAddress(""))} />
+            <Button label={c.addRouteButton} disabled={busy || address.trim() === ""} busy={runningOf("route", w.saving)} onPress={() => void changeRoute(() => onAddRoute(address.trim()), () => setAddress(""))} />
           </ButtonRow>
         </View>
       )}
-      <View style={styles.cards}>
-        <FactCard
-          outlined
-          fact={{
-            caption: c.savedIdentity,
-            title: entry.identity.state === "confirmed" ? c.confirmed : c.notConfirmed,
-            code: entry.identity.fingerprint,
-            lines: [c.hostId(entry.identity.hostId), ...(entry.identity.confirmedAt === null ? [] : [c.confirmedAt(dateTime(entry.identity.confirmedAt))])],
-          }}
-        />
-        <FactCard outlined fact={local ? { caption: c.localAccess, title: h.facts.authorization.owner, lines: localAccess(entry, c) } : { caption: c.savedAccess, title: c.savedAccessStates[entry.credential.state], lines: savedAccess(entry, c) }} />
-        <FactCard outlined fact={hostFact(connection, now, h.facts)} />
-      </View>
 
       <Dialog
         visible={disconnecting}
         title={local ? c.dialog.localTitle : c.dialog.title(name)}
         lead={local ? c.dialog.localLead(name) : c.dialog.lead}
         onCancel={{ label: local ? c.dialog.localKeep : c.dialog.keep, onPress: () => setDisconnecting(false) }}
-        actions={[{ label: c.dialog.confirm, primary: true, disabled: busy, onPress: () => void connect(false) }]}
+        actions={[{ label: c.dialog.confirm, disabled: busy, busy: runningOf("disconnect", w.disconnecting), onPress: () => void connect(false) }]}
       >
         {local ? (
           <>
@@ -482,7 +500,4 @@ export function LocalRecordRemoved({ onHosts, onFind }: { readonly onHosts: () =
 
 const styles = StyleSheet.create({
   block: { gap: space.sm, marginTop: space.lg },
-  cards: { gap: space.sm, marginTop: space.lg },
-  // Figma's grouped rows: one surface, the rows joined by their hairlines (as the Hosts' list).
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
 });

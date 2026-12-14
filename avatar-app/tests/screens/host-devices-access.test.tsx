@@ -9,7 +9,7 @@ import { useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
-import { colors, stateColors } from "../../src/theme";
+import { colors } from "../../src/theme";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { TextProvider } from "../../src/i18n";
 import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView } from "../../src/protocol";
@@ -260,8 +260,9 @@ describe("Devices & access of a Host", () => {
     await press(row("Old laptop"));
     const revoke = screen.getByLabelText("Revoke access");
     const label = within(revoke).getByText("Revoke access");
-    expect((StyleSheet.flatten(label.props.style) as { color?: string }).color).toBe(stateColors.failed);
-    expect((StyleSheet.flatten(revoke.props.style) as { backgroundColor?: string }).backgroundColor).not.toBe(colors.primary); // Not the primary fill
+    // Offered on the page as DangerQuiet (red text on the secondary surface), never the primary fill.
+    expect((StyleSheet.flatten(label.props.style) as { color?: string }).color).toBe(colors.dangerQuiet);
+    expect((StyleSheet.flatten(revoke.props.style) as { backgroundColor?: string }).backgroundColor).toBe(colors.action);
     await press(/^Authorization details/);
     expect(screen.getByText("d1")).toBeTruthy(); // Its ID, to match before revoking
     await press("Back to permissions");
@@ -519,14 +520,16 @@ describe("Devices & access of a Host", () => {
     expect(screen.getByText(/still lists this device: the revocation may still be on its way/)).toBeTruthy();
     expect(screen.queryByText(/was not revoked/)).toBeNull();
     const danger = (label: string) => (StyleSheet.flatten(within(screen.getByLabelText(label)).getByText(label).props.style) as { color?: string }).color;
-    expect(danger("Request removal again…")).toBe(stateColors.failed); // Removal, never the main action
-    expect(danger("Continue checking")).not.toBe(stateColors.failed);
+    expect(danger("Request removal again…")).toBe(colors.dangerQuiet); // Removal offered, never the main action
+    expect(danger("Continue checking")).not.toBe(colors.dangerQuiet);
     expect(fill("Continue checking")).toBe(colors.primary); // Checking the same removal stays the main action
     expect(fill("Request removal again…")).not.toBe(colors.primary);
     await press("Request removal again…");
     expect(screen.getByText("Ask to remove access again?")).toBeTruthy();
     expect(given.revoke).toHaveBeenCalledTimes(1); // Only once confirmed
-    expect(danger("Request removal")).toBe(stateColors.failed);
+    // The final confirmation that does it: Danger, its own fill and text, never the primary.
+    expect(danger("Request removal")).toBe(colors.onDestructive);
+    expect(fill("Request removal")).toBe(colors.destructive);
     await press("Request removal");
     expect(given.revoke.mock.calls.map((call) => call[0])).toEqual(["d1", "d1"]);
     expect(screen.getByText("Access revoked")).toBeTruthy();

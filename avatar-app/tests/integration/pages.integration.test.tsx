@@ -300,7 +300,7 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByLabelText(/^Connection in use, Connected\s/)).toBeTruthy();
     expect(screen.getByLabelText(/^Compatibility, Compatible\s/)).toBeTruthy();
     expect(screen.getByLabelText(/^Your access, Management access allowed\s/)).toBeTruthy();
-    expect(screen.getByText(/^Plain HTTP on this device only\s/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Address in use, \S+\sPlain HTTP on this device only\s/)).toBeTruthy(); // Its transport, by its address (C06)
     expect(screen.getByText("Paired")).toBeTruthy();
   });
 
@@ -436,7 +436,7 @@ describe("the App's pages against real Hosts", () => {
     // B's connection page: something typed, B forgotten while storage holds it; A's page in its place.
     mockRouter.replace.mockClear();
     await open(<HostConnection />, { id: b });
-    await find(/^Plain HTTP on this device only\s/);
+    await findLabel(/^Address in use, \S+\sPlain HTTP on this device only\s/);
     await fireEvent.changeText(screen.getByLabelText("Add a route"), "https://typed-for-b.example:8091");
     const forgetting = secrets.faults.hold("delete");
     await fireEvent.press(screen.getByLabelText("Forget this Host…"));
@@ -465,7 +465,7 @@ describe("the App's pages against real Hosts", () => {
 
     await first.halt();
     await checkNow();
-    await find("No route answered");
+    await findAll("No route answered"); // The page's status and the connection in use (C06)
     await findLabel(/^Host identity, Last seen: Host A verified\s/);
 
     // The Overview: the Avatar's state last seen, said not to mean it stopped; never as its state now.
@@ -480,7 +480,7 @@ describe("the App's pages against real Hosts", () => {
     await first.resume();
     await open(<HostConnection />, { id: a.id });
     await checkNow();
-    await find("Connected");
+    await findAll("Connected"); // The page's status and the connection in use (C06)
     await findLabel(/^Host identity, Host A verified\s/);
     await find(/^Restarted 1× while managed/);
 

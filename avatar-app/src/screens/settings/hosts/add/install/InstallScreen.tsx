@@ -11,11 +11,11 @@ import { Linking, StyleSheet, Text, View } from "react-native";
 
 import { Body, PageHeading } from "../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../components/controls/inputs";
-import { ChoiceGroup, ChoiceRow, SettingRow } from "../../../../../components/controls/settings-rows";
+import { ChoiceGroup, ChoiceRow, RowGroup, SettingRow } from "../../../../../components/controls/settings-rows";
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { useText } from "../../../../../i18n";
 import type { ClientProfile } from "../../../../../services/runtime";
-import { colors, radius, space, type } from "../../../../../theme";
+import { colors, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 
 export const QUICK_START = "https://docs.alphaavatar.io/get-started/quickstart";
@@ -64,7 +64,7 @@ export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenP
           <Text style={styles.note}>{where === "here" ? i.hereLead : i.otherLead}</Text>
         </View>
       )}
-      <View style={styles.rows}>
+      <RowGroup>
         {here ? (
           <>
             <SettingRow label={i.install} detail={i.installDetail} />
@@ -76,7 +76,7 @@ export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenP
             <SettingRow label={i.available} detail={i.availableDetail} />
           </>
         )}
-      </View>
+      </RowGroup>
       {phone ? null : <Text style={styles.note}>{i.note}</Text>}
       {shareFailed ? (
         <View style={styles.section} accessibilityLiveRegion="polite">
@@ -92,6 +92,5 @@ const styles = StyleSheet.create({
   section: { gap: space.xs, marginBottom: space.md },
   heading: { ...type.reading, color: colors.text },
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
 });

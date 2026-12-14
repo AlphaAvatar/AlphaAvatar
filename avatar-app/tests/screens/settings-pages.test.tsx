@@ -47,7 +47,7 @@ const zh = (page: ReactElement) => (
   </TextProvider>
 );
 /** Whether `label` is in the page's scroll (after its content), not in a fixed footer. */
-const inScroll = (label: string) => {
+const inScroll = (label: string | RegExp) => {
   let parent = screen.getByLabelText(label).parent;
   while (parent !== null && parent.type !== "RCTScrollView") parent = parent.parent;
   return parent !== null;
@@ -56,21 +56,22 @@ const NONE: RegistrySnapshot = { state: "ready", failure: null, hosts: [], selec
 const UNREADABLE: RegistrySnapshot = { state: "failed", failure: "read_failed", hosts: [], selectedId: null };
 
 describe("Settings itself (Figma S00 3390:53817, 3390:55299, 3390:56845)", () => {
-  it.each([1440, 1024, 390])("at %i: App preferences and Hosts as rows; after them Connect another device (Add a Host) and Set up a Host (Get AlphaAvatar)", async (width) => {
+  it.each([1440, 1024, 390])("at %i (S00 3372:3502): App preferences and Hosts under App and Hosts; after them, under Get started, Connect another device (Add a Host) and Set up a Host (Get AlphaAvatar), each a navigation row", async (width) => {
     mockWidth.value = width;
     await render(<SettingsScreen />);
     expect(screen.getAllByRole("header", { name: "Settings" }).length).toBeGreaterThan(0);
     expect(screen.getByText("Preferences for this device, and access to your Hosts.")).toBeTruthy();
     const all = buttons();
     const rows = [all.indexOf("App preferences, Appearance and language."), all.indexOf("Hosts, Choose a Host to manage. This does not switch execution for the App.")];
-    const actions = ["Connect another device", "Set up a Host"].map((label) => all.indexOf(label));
+    const actions = ["Connect another device, Use an invitation or connect manually.", "Set up a Host, Get AlphaAvatar and choose an installation method."].map((label) => all.indexOf(label));
     expect([...rows, ...actions].every((index) => index >= 0)).toBe(true);
     expect(Math.max(...rows)).toBeLessThan(Math.min(...actions)); // After the rows
-    expect(inScroll("Set up a Host")).toBe(true);
+    expect(inScroll(/^Set up a Host, /)).toBe(true);
+    expect(screen.getAllByRole("header").map((header) => header.props.children)).toEqual(expect.arrayContaining(["App and Hosts", "Get started"]));
 
     // No single merged entry, no version or count it has no place for, no update to run.
     expect(screen.queryByLabelText("Set up a device")).toBeNull();
-    expect(screen.queryByText(/First use|Get started|Version|saved$/)).toBeNull();
+    expect(screen.queryByText(/First use|Version|saved$/)).toBeNull();
     expect(screen.queryByText(/^Updates$/)).toBeNull();
     expect(all.filter((label) => /^(Update|Check for updates|Install)/.test(label))).toEqual([]);
 
@@ -78,9 +79,9 @@ describe("Settings itself (Figma S00 3390:53817, 3390:55299, 3390:56845)", () =>
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
     await press(/^Hosts, /);
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     expect(mockRouter.push).toHaveBeenLastCalledWith("/welcome");
-    await press("Set up a Host");
+    await press(/^Set up a Host, /);
     expect(mockRouter.push).toHaveBeenLastCalledWith("/install");
   });
 });
@@ -162,7 +163,7 @@ describe("in Simplified Chinese", () => {
     expect(screen.getByText("此设备上的偏好，以及你可以访问的 Host。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "App 偏好, 外观和语言。" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hosts, 选择要管理的 Host。这不会切换 App 的执行来源。" })).toBeTruthy();
-    expect(buttons()).toEqual(expect.arrayContaining(["连接另一台设备", "设置一台 Host"]));
+    expect(buttons()).toEqual(expect.arrayContaining(["连接另一台设备, 使用邀请，或手动连接。", "设置一台 Host, 获取 AlphaAvatar，并选择安装方式。"]));
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
 
     const mine = savedHost();

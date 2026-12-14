@@ -3,10 +3,11 @@
  * points to touch, a 2-point blue ring around the one with keyboard focus, a label read by
  * assistive technology, and a disabled state that says so.
  */
-import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, radius, size, space, stateColors, type } from "../../theme";
+import { colors, radius, size, space, type } from "../../theme";
+import { useReducedMotion } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
 
 /** The ring around what has focus: drawn outside it, never by color alone (it is a shape). */
@@ -38,47 +39,91 @@ export interface ButtonProps {
   readonly onPress: () => void;
   readonly primary?: boolean;
   readonly disabled?: boolean;
+  /** Under way: the task in words ("Saving…", "Checking…") in the label's place, a moving bar
+   * under it, and no second press until it ends. Cancelling it is an action of its own. */
+  readonly busy?: string | null;
   readonly icon?: IconName;
   /** Fills its row (a phone's footer). */
   readonly wide?: boolean;
   readonly hint?: string;
   /** The section it opens is the one shown: outlined in the accent color, and said so. */
   readonly current?: boolean;
-  /** It removes something (a device's access): in the failed state's color, never the primary
-   * one, so it is never taken for the page's main action. */
-  readonly danger?: boolean;
+  /** It removes or revokes something, never in the primary color: `quiet` offers it on a page
+   * (Figma DangerQuiet, red text on the secondary surface), `confirm` is the final confirmation
+   * that does it (Danger). */
+  readonly danger?: "quiet" | "confirm";
   /** It shows or hides a section: whether that section is shown, said so. */
   readonly expanded?: boolean;
   readonly testID?: string;
 }
 
-export function Button({ label, onPress, primary = false, disabled = false, icon, wide = false, hint, current = false, danger = false, expanded, testID }: ButtonProps) {
+const SEGMENT = 25;
+
+/** A task under way, without a measure of how far (Figma Progress / Indeterminate): a segment
+ * crossing its track; still where motion is reduced, the words beside it saying the same. */
+function Indeterminate() {
+  const reduced = useReducedMotion();
+  const [width, setWidth] = useState(0);
+  const [at] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (reduced || width === 0) return;
+    const loop = Animated.loop(Animated.timing(at, { toValue: 1, duration: 1200, easing: Easing.inOut(Easing.ease), useNativeDriver: false }));
+    loop.start();
+    return () => loop.stop();
+  }, [at, reduced, width]);
+  const x = at.interpolate({ inputRange: [0, 1], outputRange: [-SEGMENT, Math.max(width, SEGMENT)] });
+  return (
+    <View pointerEvents="none" onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.progressTrack}>
+      <Animated.View style={[styles.progressSegment, reduced ? styles.progressStill : { transform: [{ translateX: x }] }]} />
+    </View>
+  );
+}
+
+/**
+ * An action (Figma App / Button): Primary, Secondary, DangerQuiet or Danger (`danger`), each
+ * at rest, hovered (a light edge), pressed (a shade and a dark edge) and focused (the ring),
+ * disabled (dimmed) or under way (`busy`). Its edges are drawn over its fill, so that none moves
+ * its label; a long label wraps and the button grows, at any text size.
+ */
+export function Button({ label, onPress, primary = false, disabled = false, busy, icon, wide = false, hint, current = false, danger, expanded, testID }: ButtonProps) {
   const { focused, hovered, handlers } = useInteraction();
-  const fill = primary ? (hovered && !disabled ? colors.primaryHover : colors.primary) : hovered && !disabled ? colors.actionHover : colors.action;
+  const working = busy !== undefined && busy !== null;
+  const inactive = disabled || working;
+  const confirm = danger === "confirm";
+  const fill = working ? colors.actionHover : primary ? colors.primary : confirm ? colors.destructive : hovered && !inactive ? colors.actionHover : colors.action;
+  const ink = primary ? colors.onPrimary : confirm ? colors.onDestructive : danger === "quiet" && !working ? colors.dangerQuiet : colors.text;
+  const edge = (pressed: boolean): ViewStyle | null =>
+    pressed && !inactive
+      ? styles.edgePressed
+      : hovered && !inactive
+        ? styles.edgeHovered
+        : current
+          ? styles.edgeCurrent
+          : confirm
+            ? styles.edgeDestructive
+            : null;
+  const shown = working ? busy : label;
   return (
     <Pressable
       {...handlers}
       testID={testID}
       onPress={onPress}
-      disabled={disabled}
+      disabled={inactive}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={shown}
       accessibilityHint={hint}
-      accessibilityState={{ disabled, selected: current }}
+      accessibilityState={{ disabled: inactive, busy: working, selected: current }}
       aria-expanded={expanded}
-      style={({ pressed }) => [
-        styles.button,
-        { backgroundColor: fill, borderColor: primary ? colors.primary : danger ? stateColors.failed : current ? colors.accent : colors.border },
-        wide && styles.wide,
-        pressed && !disabled && styles.pressed,
-        disabled && styles.disabled,
-        focused && FOCUS_RING,
-      ]}
+      style={[styles.button, { backgroundColor: fill }, wide && styles.wide, disabled && !working && styles.disabled, focused && FOCUS_RING]}
     >
-      {icon !== undefined ? <Icon name={icon} /> : null}
-      <Text style={[styles.buttonText, { color: primary ? colors.onPrimary : danger ? stateColors.failed : colors.actionText }]} numberOfLines={2}>
-        {label}
-      </Text>
+      {({ pressed }) => (
+        <>
+          {icon !== undefined ? <Icon name={icon} /> : null}
+          <Text style={[styles.buttonText, { color: ink }]}>{shown}</Text>
+          <View pointerEvents="none" style={[styles.edge, edge(pressed)]} />
+          {working ? <Indeterminate /> : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -294,23 +339,30 @@ const styles = StyleSheet.create({
     minHeight: size.control,
     minWidth: size.control,
     paddingHorizontal: space.md,
-    paddingVertical: space.xs,
+    paddingVertical: space.sm,
     borderRadius: radius.sm,
-    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: space.xs,
   },
   wide: { flexGrow: 1, flexBasis: 0 },
-  buttonText: { ...type.labelMedium, textAlign: "center" },
+  buttonText: { ...type.labelMedium, textAlign: "center", flexShrink: 1 },
+  edge: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.sm },
+  edgeHovered: { borderWidth: 1, borderColor: colors.hoverEdge },
+  edgePressed: { borderWidth: 2, borderColor: colors.pressedEdge, backgroundColor: colors.pressedShade },
+  edgeCurrent: { borderWidth: 1, borderColor: colors.accent },
+  edgeDestructive: { borderWidth: 1, borderColor: colors.destructiveEdge },
+  progressTrack: { position: "absolute", left: space.md, right: space.md, bottom: space.xxs, height: 3, borderRadius: radius.full, backgroundColor: colors.progressTrack, overflow: "hidden" },
+  progressSegment: { width: SEGMENT, height: 3, borderRadius: radius.full, backgroundColor: colors.progress },
+  progressStill: { marginLeft: "auto", marginRight: "auto" },
   pressed: { opacity: 0.8 },
   link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
   linkFlush: { paddingHorizontal: 0 },
   linkPill: { paddingHorizontal: space.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.full, backgroundColor: colors.action },
   linkText: { ...type.labelMedium, color: colors.textSecondary, flexShrink: 1 },
   linkStrong: { color: colors.text },
-  disabled: { opacity: 0.45 },
+  disabled: { opacity: size.disabledOpacity },
   hover: { backgroundColor: colors.actionHover },
   iconButton: {
     width: size.control,

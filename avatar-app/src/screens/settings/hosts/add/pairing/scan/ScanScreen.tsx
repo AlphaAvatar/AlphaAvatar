@@ -17,7 +17,7 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { FactCard, PageHeading, Panel } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
-import { SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
 import { InvitationError, parseInvitation, type InvitationProblem } from "../../../../../../protocol";
 import { colors, radius, space, type } from "../../../../../../theme";
@@ -120,17 +120,17 @@ export function ScanScreen({
   // The other ways in, as rows (C16, C17).
   const both = (
     <SettingsGroup title={s.others}>
-      <View style={styles.rows}>
+      <RowGroup>
         <SettingRow label={s.manual} detail={s.manualDetail} onPress={leave(onManual)} />
         <SettingRow label={s.openInvitation} detail={s.invitationDetail} onPress={leave(onOpenInvitation)} />
-      </View>
+      </RowGroup>
     </SettingsGroup>
   );
   const another = (
     <SettingsGroup title={s.others}>
-      <View style={styles.rows}>
+      <RowGroup>
         <SettingRow label={s.manual} detail={s.denied.other} onPress={leave(onManual)} />
-      </View>
+      </RowGroup>
     </SettingsGroup>
   );
   // O20 has no eyebrow; the others are Add Host's.
@@ -203,5 +203,4 @@ const styles = StyleSheet.create({
   place: { ...type.reading, color: colors.text },
   trust: { ...type.body, color: colors.textSecondary },
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
-  rows: { backgroundColor: colors.choice, borderRadius: radius.md, overflow: "hidden" },
 });

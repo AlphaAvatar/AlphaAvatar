@@ -37,6 +37,9 @@ export const hostWindow = {
     identity: (id: string) => `Host ${id} · identity fingerprint below`,
     stop: "Stop management service",
     start: "Start management service",
+    /** Said on the button while it runs. */
+    stopping: "Stopping…",
+    starting: "Starting…",
     access: "Devices & access",
     openApp: "Open AlphaAvatar",
     review: "Review request",

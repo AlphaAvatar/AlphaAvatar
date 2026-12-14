@@ -18,17 +18,31 @@ export const colors = {
   glassEdge: "#ffffff11",
   card: "#ffffff0b",
   border: "#ffffff1a",
-  /** Secondary actions (and fields). */
-  action: "#ffffff0b",
+  /** Secondary actions (and fields): color/action/secondary-background, and its hover. */
+  action: "#ffffff0d",
   actionHover: "#ffffff1a",
   actionText: "#ffffffe5",
-  /** The primary action: blue-600. */
+  /** The primary action: brand/blue/600. */
   primary: "#2563eb",
   primaryHover: "#1d4ed8",
   onPrimary: "#ffffff",
-  /** The open section's outline (the Settings button in Settings), and the focus ring: blue-400. */
+  /** A pressed action's shade over its fill, and its edge; a hovered one's edge (alpha/white/58). */
+  pressedShade: "#00000033",
+  pressedEdge: "#0000008c",
+  hoverEdge: "#ffffff94",
+  /** Removing or revoking, offered on a page (DangerQuiet: status/red/400 on the secondary
+   * surface), and its final confirmation (Color/Action/Destructive). Never the primary color. */
+  dangerQuiet: "#fb7185",
+  destructive: "#41242d",
+  destructiveEdge: "#ac6272",
+  onDestructive: "#ffd9df",
+  /** The open section's outline (the Settings button in Settings): brand/blue/400. */
   accent: "#60a5fa",
-  focus: "#60a5fa",
+  /** The focus ring: brand/blue/300. */
+  focus: "#93c5fd",
+  /** A task under way's bar (Progress / Indeterminate): its track and its segment. */
+  progressTrack: "#00000033",
+  progress: "#60a5fa",
   scrim: "#000000b3",
   /** A single choice's options (App / Settings / Single choice row): their surface, the chosen
    * one's, and the hairlines between them. */
@@ -94,6 +108,8 @@ export const radius = {
 export const size = {
   /** The least height and width of anything pressed: 44 points. */
   control: 44,
+  /** A disabled control's opacity (App / Button, Disabled). */
+  disabledOpacity: 0.42,
   /** The focus ring's width, and its gap from what it rings. */
   focusRing: 2,
   focusOffset: 2,
@@ -103,4 +119,6 @@ export const size = {
   /** Forms and single-column pages. */
   reading: 760,
   icon: 16,
+  /** A row's symbol (Settings / Symbol): what the row is about, before its name. */
+  symbol: 20,
 } as const;

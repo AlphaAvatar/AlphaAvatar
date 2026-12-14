@@ -42,8 +42,12 @@ export const en = {
       lead: "Preferences for this device, and access to your Hosts.",
       preferencesDetail: "Appearance and language.",
       hostsDetail: "Choose a Host to manage. This does not switch execution for the App.",
+      appAndHosts: "App and Hosts",
+      getStarted: "Get started",
       connect: "Connect another device",
+      connectDetail: "Use an invitation or connect manually.",
       setUp: "Set up a Host",
+      setUpDetail: "Get AlphaAvatar and choose an installation method.",
     },
   },
   /** The Hosts saved on this device (Figma C04, H00), and a Host page without its Host. */

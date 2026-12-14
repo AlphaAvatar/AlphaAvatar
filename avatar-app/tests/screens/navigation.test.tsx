@@ -145,7 +145,7 @@ describe("this computer's page in the desktop application, with the real router"
   it("from Settings, Connect another device is Add a Host there too (Figma D00), never this computer's page: Saved Hosts goes up to the Hosts, Back to app leaves Settings", async () => {
     await app("/workbench", { desktop: true });
     await press("Settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     expect(screen).toHavePathname("/welcome");
     expect(screen.getAllByText("Add a Host").length).toBeGreaterThan(0);
     expect(screen.queryByText("Connected to My Mac")).toBeNull();
@@ -199,7 +199,7 @@ describe("leaving pages with the real router", () => {
     await app("/interaction");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     expect(screen).toHavePathname("/welcome");
     await press(/^Get AlphaAvatar, /);
     expect(screen).toHavePathname("/install");
@@ -213,7 +213,7 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/interaction");
 
     await press("Settings");
-    await press("Set up a Host");
+    await press(/^Set up a Host, /);
     expect(screen).toHavePathname("/install");
     await press("Back to app"); // From inside adding a Host: Settings and it, left together
     expect(screen).toHavePathname("/interaction");
@@ -331,7 +331,7 @@ describe("leaving pages with the real router", () => {
   it("hands getting started's entry to Settings when it ends on the Host just paired", async () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     await press(/^Open invitation, /);
     expect(screen).toHavePathname("/pair");
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
@@ -351,14 +351,14 @@ describe("leaving pages with the real router", () => {
   it("follows the history's Back, and a page reached from outside: a flow left that way is not returned to", async () => {
     await app("/interaction");
     await press("Settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     expect(screen).toHavePathname("/welcome");
     await testRouter.back("/settings");
     await press("Back to app");
     expect(screen).toHavePathname("/interaction");
 
     await press("Settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     await testRouter.navigate("/settings");
     await press("Back to app");
     expect(screen).toHavePathname("/interaction");
@@ -390,7 +390,7 @@ describe("Settings opened from getting started", () => {
     await app("/install");
     await press("Settings");
     expect(screen).toHavePathname("/settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     expect(screen).toHavePathname("/welcome");
     expect(screen.queryByLabelText("Close Onboarding")).toBeNull(); // A page of Settings here
     await press("Back to app");
@@ -504,7 +504,7 @@ describe("links the system opens after going back", () => {
   it("make new entries, not the history's Forward: Back to app returns to Settings' caller", async () => {
     await app("/workbench");
     await press("Settings");
-    await press("Connect another device"); // Adding a Host, over Settings
+    await press(/^Connect another device, /); // Adding a Host, over Settings
     await act(() => router.back());
     expect(screen).toHavePathname("/settings");
     for (const page of ["settings/hosts", "settings/preferences"]) {
@@ -521,7 +521,7 @@ describe("the history's Forward to a Host just paired", () => {
   it("returns to the Settings it was handed to, closing to that Settings' caller", async () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
-    await press("Connect another device");
+    await press(/^Connect another device, /);
     await press(/^Open invitation, /);
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
     await press("Open Host");
