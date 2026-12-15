@@ -20,6 +20,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from ...access.remote.enums import RouteSource
 from ...components.devices.enums import FirstAuthorization
 from ...components.pairing.enums import PairingCodeState, PairingKind, PairingRequestState
 from ...security.enums import Scope
@@ -48,9 +49,19 @@ class PairingCode(Answer):
     expires_at: str
 
 
+class InvitationRoute(Answer):
+    """An address an invitation names, and where it comes from: ``asked`` by whoever made the
+    invitation, ``configured`` by the Host's settings, or ``automatic`` (remote access). A
+    candidate: never one a device is known to reach."""
+
+    address: str
+    source: RouteSource
+
+
 class IssuedCode(PairingCode):
-    """A new code, shown once, with who the Host is and the invitation that carries it; null
-    and ``invitation_problem`` when no address a device reaches is known."""
+    """A new code, shown once, with who the Host is and the invitation that carries it, and the
+    addresses it names (``routes``, in its order); null and ``invitation_problem`` when no
+    address a device reaches is known."""
 
     code: str
     url: str | None
@@ -60,6 +71,7 @@ class IssuedCode(PairingCode):
     invitation: str | None
     invitation_url: str | None
     invitation_problem: str | None
+    routes: list[InvitationRoute]
 
 
 class CodeOperation(Answer):

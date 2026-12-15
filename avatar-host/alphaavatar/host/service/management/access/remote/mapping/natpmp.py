@@ -69,7 +69,7 @@ async def map_tcp(
 ) -> Lease:
     """Ask for a TCP mapping to ``internal_port`` (lifetime 0: remove it): the lease the
     gateway granted, its external port and lifetime its own (they may differ from those asked
-    for), its outside address read alongside."""
+    for). Its outside address is read apart (``external_address``), once the lease is held."""
     request = struct.pack("!BBHHHI", 0, TCP, 0, internal_port, external_port, lifetime)
     data = await exchange(
         gateway, port, request, lambda answer: len(answer) >= 2 and answer[1] == 128 + TCP
@@ -80,13 +80,12 @@ async def map_tcp(
     if granted_internal != internal_port:
         raise Refused("an answer for another port")
 
-    outside = await external_address(gateway, port=port) if lifetime > 0 else None
     return Lease(
         Protocol.NAT_PMP,
         Family.IPV4,
         internal,
         internal_port,
-        outside,
+        None,
         granted_external,
         granted,
         time.time(),

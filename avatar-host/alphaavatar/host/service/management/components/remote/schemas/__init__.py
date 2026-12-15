@@ -11,6 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .remote import Change, Request, Setting
+from .remote import REQUEST_ID, Change, Request, Setting, request_id_of
 
-__all__ = ["Change", "Request", "Setting"]
+__all__ = ["REQUEST_ID", "Change", "Request", "Setting", "request_id_of"]

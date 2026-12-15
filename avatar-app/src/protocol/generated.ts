@@ -5,12 +5,15 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "3878fb4f8f1943bb";
+export const PROTOCOL = "e5fa51a8d80a16ec";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
 export const PROTOCOL_HEADER = "AlphaAvatar-Protocol";
+
+export const addressKindSchema = z.enum(["public", "cgnat", "private", "loopback", "named"]);
+export type AddressKind = z.infer<typeof addressKindSchema>;
 
 export const scopeSchema = z.enum(["manage", "pair"]);
 export type Scope = z.infer<typeof scopeSchema>;
@@ -134,6 +137,15 @@ export const closedLocalSchema = z.strictObject({
 });
 export type ClosedLocal = z.infer<typeof closedLocalSchema>;
 
+export const routeSourceSchema = z.enum(["asked", "configured", "automatic"]);
+export type RouteSource = z.infer<typeof routeSourceSchema>;
+
+export const invitationRouteSchema = z.strictObject({
+  address: z.string(),
+  source: routeSourceSchema,
+});
+export type InvitationRoute = z.infer<typeof invitationRouteSchema>;
+
 export const pairingCodeStateSchema = z.enum(["active", "consumed", "invalidated", "expired"]);
 export type PairingCodeState = z.infer<typeof pairingCodeStateSchema>;
 
@@ -147,6 +159,7 @@ export const issuedCodeSchema = z.strictObject({
   invitation: z.string().nullable(),
   invitation_problem: z.string().nullable(),
   invitation_url: z.string().nullable(),
+  routes: z.array(invitationRouteSchema),
   state: pairingCodeStateSchema,
   tls_spki: z.string().nullable(),
   url: z.string().nullable(),
@@ -509,6 +522,14 @@ export const rejectedSchema = z.strictObject({
 });
 export type Rejected = z.infer<typeof rejectedSchema>;
 
+export const remoteEntrySchema = z.strictObject({
+  address: z.string(),
+  reach: addressKindSchema,
+  source: routeSourceSchema,
+  switched: z.boolean(),
+});
+export type RemoteEntry = z.infer<typeof remoteEntrySchema>;
+
 export const remoteFactSchema = z.strictObject({
   at: z.string(),
   detail: z.string().nullable(),
@@ -566,6 +587,7 @@ export type RemoteState = z.infer<typeof remoteStateSchema>;
 
 export const remoteStatusSchema = z.strictObject({
   checked_at: z.string().nullable(),
+  entries: z.array(remoteEntrySchema),
   facts: z.array(remoteFactSchema),
   host_id: z.string(),
   mappings: z.array(remoteMappingSchema),

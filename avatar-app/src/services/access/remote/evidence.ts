@@ -58,6 +58,25 @@ export type Outside =
   | { readonly state: "failed"; readonly evidence: Evidence }
   | { readonly state: "unknown"; readonly why: "never" | "not_outside"; readonly last: Evidence | null };
 
+/** The latest outside check (over cellular) that reached the Host, and the latest whose routes
+ * all failed: two facts, each with its own time, neither standing for the other. A failure
+ * after a success does not undo that success's history, and a success is never inferred from
+ * a failure's record. */
+export interface OutsideHistory {
+  readonly reached: Evidence | null;
+  readonly failed: Evidence | null;
+}
+
+export function outsideHistory(evidence: readonly Evidence[]): OutsideHistory {
+  const cellular = evidence.filter((one) => one.network === "cellular");
+  const reached = cellular.filter((one) => one.result === "reached").sort((a, b) => b.at - a.at)[0] ?? null;
+  const checks = new Map<string, Evidence[]>();
+  for (const one of cellular) checks.set(one.check, [...(checks.get(one.check) ?? []), one]);
+  const failedChecks = [...checks.values()].filter((tried) => tried.every((one) => one.result === "failed"));
+  const failed = failedChecks.map((tried) => [...tried].sort((a, b) => b.at - a.at)[0]!).sort((a, b) => b.at - a.at)[0] ?? null;
+  return { reached, failed };
+}
+
 /** What `evidence` says of the Host from outside at `now`, its routes published now `routes`. */
 export function outside(evidence: readonly Evidence[], routes: readonly string[], now: number): Outside {
   const cellular = evidence.filter((one) => one.network === "cellular");

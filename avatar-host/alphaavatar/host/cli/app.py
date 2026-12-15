@@ -35,7 +35,7 @@ def _host(args: argparse.Namespace) -> int:
         if args.command == "stop":
             return host.stop()
         if args.action == "start":
-            return host.serve(args.bind, args.port, args.local_port)
+            return host.serve(args.bind, args.port, args.local_port, args.url)
         if args.action == "status":
             return host.status(as_json=args.json)
         if args.action == "stop":
@@ -96,6 +96,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     serve.add_argument("--bind", help="The network entry's address (default: no network entry)")
     serve.add_argument("--port", type=int, help="The network entry's port (default 8092)")
+    serve.add_argument(
+        "--url",
+        metavar="URL",
+        help="Where devices reach the Host from elsewhere, when not where it listens: a public "
+        "IP, an EIP, a name or a forwarder in front (https://ADDRESS:PORT)",
+    )
     host_status = host_actions.add_parser("status", help="Show the running Host and its Avatar")
     host_status.add_argument("--json", action="store_true", help="Print JSON for tools")
     host_actions.add_parser("stop", help="Stop the running Host and its Avatar")

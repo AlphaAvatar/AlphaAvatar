@@ -60,7 +60,9 @@ class PortGateway(asyncio.DatagramProtocol):
     """PCP and NAT-PMP on one port. ``pcp`` False answers PCP as a NAT-PMP-only router does
     (version 0, unsupported version); ``natpmp`` False never answers NAT-PMP. ``refuse``, a
     result code for every mapping; ``external``, the outside address; ``lifetime``, the most
-    it grants."""
+    it grants. ``no_external``: NAT-PMP's outside address never answered (its mapping is);
+    ``protocol``: the protocol PCP's answer names (another than TCP's is no answer to it);
+    ``hold``: PCP's answers held until it is set (the mapping made meanwhile)."""
 
     owned: set
     pcp: bool = True
@@ -68,6 +70,9 @@ class PortGateway(asyncio.DatagramProtocol):
     refuse: int = 0
     external: str = "203.0.113.7"
     lifetime: int | None = None
+    no_external: bool = False
+    protocol: int = 6
+    hold: asyncio.Event | None = None
     asked: list[Asked] = field(default_factory=list)
     nonces: dict[int, bytes] = field(default_factory=dict)  # internal port -> its mapping's
 
@@ -90,11 +95,17 @@ class PortGateway(asyncio.DatagramProtocol):
         granted = min(lifetime, self.lifetime or lifetime)
         external_port = external or internal
         header = struct.pack("!BBBBII", 2, 0x81, 0, code, granted, EPOCH) + bytes(12)
-        body = nonce + struct.pack("!B3xHH", 6, internal, external_port) + _wire(self.external)
+        body = (
+            nonce
+            + struct.pack("!B3xHH", self.protocol, internal, external_port)
+            + _wire(self.external)
+        )
         return header + body
 
     def _natpmp(self, data: bytes) -> bytes | None:
         if data[1] == 0:
+            if self.no_external:
+                return None
             outside = ipaddress.IPv4Address(self.external).packed
             return struct.pack("!BBHI", 0, 128, 0, EPOCH) + outside
         _, opcode, _, internal, external, lifetime = struct.unpack("!BBHHHI", data[:12])
@@ -111,6 +122,15 @@ class PortGateway(asyncio.DatagramProtocol):
             answer: bytes | None = struct.pack("!BBHI", 0, 128 + (data[1] & 0x7F), 1, EPOCH)
         elif data[0] == 2:
             answer = self._pcp(data)
+            if self.hold is not None:
+                hold = self.hold
+
+                async def later() -> None:
+                    await hold.wait()
+                    self.transport.sendto(answer, addr)
+
+                asyncio.ensure_future(later())
+                return
         else:
             answer = self._natpmp(data) if self.natpmp else None
         if answer is not None:
@@ -145,6 +165,8 @@ class Igd:
     external: str = "203.0.113.9"
     control_host: str = "127.0.0.1"
     reserved: int | None = None
+    no_external: bool = False  # GetExternalIPAddress refused (its mappings are made)
+    parts: bool = False  # Answers sent in small parts, a moment apart
     port: int = 0  # Its HTTP server's, once it runs
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
@@ -191,6 +213,8 @@ class Igd:
         self.calls.append((action, arguments))
         service = request.headers["SOAPAction"].strip('"').split("#")[0]
         if action == "GetExternalIPAddress":
+            if self.no_external:
+                return self._fault(501, "ActionFailed")
             return self._answer(service, action, {"NewExternalIPAddress": self.external})
         if action in ("AddPortMapping", "AddAnyPortMapping"):
             if self.refuse:
@@ -204,8 +228,18 @@ class Igd:
             return self._answer(service, action, {"UniqueID": "17"})
         return self._answer(service, action, {})
 
-    async def _describe(self, request: web.Request) -> web.Response:
-        return web.Response(text=self._description(self.port), content_type="text/xml")
+    async def _describe(self, request: web.Request) -> web.StreamResponse:
+        text = self._description(self.port)
+        if not self.parts:
+            return web.Response(text=text, content_type="text/xml")
+
+        response = web.StreamResponse(headers={"Content-Type": "text/xml"})
+        await response.prepare(request)
+        for start in range(0, len(text), 40):
+            await response.write(text[start : start + 40].encode())
+            await asyncio.sleep(0.01)
+        await response.write_eof()
+        return response
 
 
 @dataclass

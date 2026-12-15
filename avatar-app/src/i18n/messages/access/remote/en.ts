@@ -17,7 +17,11 @@ export const remote = {
     onConfirmed: (host: string) => `On · Confirmed by ${host}`,
     offConfirmed: (host: string) => `Off · Confirmed by ${host}`,
     hostSetting: (when: string) => `Host setting · ${when}`,
+    /** Read before, not since (the Host not answering now). */
+    lastConfirmed: (host: string, when: string) => `Last confirmed by ${host} ${when} · not confirmed now`,
   },
+  /** Why turning it on or off is not offered now. */
+  staleAction: (host: string) => `${host}'s setting isn't confirmed now: it can be changed once it is read again.`,
   local: { title: "Local access stays available", line: "Enabling remote access does not confirm that a connection will work." },
   enable: "Enable remote access",
   /** RA01. */
@@ -190,6 +194,25 @@ export const remote = {
     },
     routes: (routes: string) => `Routes: ${routes}`,
     readAt: (when: string) => `Read by the Host · ${when}`,
+    lastRead: (when: string) => `Last read by the Host ${when} · not current`,
+  },
+  /** This device's own results from outside, success and failure apart (RA05, RA14). */
+  history: {
+    reached: "Last verified from outside",
+    failed: "Last failed check from outside",
+    failedValue: (device: string, network: string, when: string) => `${device} · ${network} · ${when} · no route reached`,
+    none: "None on this device",
+  },
+  /** How devices reach the Host, each route with its source: the Host's settings keep some open
+   * whatever remote access is (a public IP, an EIP, a name); remote access opens the others. */
+  entries: {
+    caption: (host: string) => `How devices reach ${host}`,
+    sources: { asked: "Named for an invitation", configured: "Set on the Host", automatic: "Published by remote access" },
+    reach: { public: "public address", named: "name", private: "local network", cgnat: "carrier's network", loopback: "this computer" },
+    line: (address: string, source: string, reach: string) => `${address} · ${source} · ${reach}`,
+    stays: (host: string) => `${host}'s settings keep the routes set on it open, whatever remote access is.`,
+    offOpen: (host: string) => `Remote access is off, but ${host}'s settings keep a route from outside open: turning remote access off does not close it.`,
+    turnOffKeeps: (host: string, routes: string) => `${host}'s settings keep ${routes} open: turning remote access off does not close it, and this computer's own management stays as it is.`,
   },
   refusal: {
     held: (host: string) => `Another change of ${host}'s remote access is still being checked: nothing was sent.`,

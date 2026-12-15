@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/4VYl0_I48oDKeG1jOc02ow",
+  "path": "/api/pairing/requests/NlMlXwHD_DtWVNivEHQDhg",
   "status": 200,
   "body": {
-    "id": "4VYl0_I48oDKeG1jOc02ow",
+    "id": "NlMlXwHD_DtWVNivEHQDhg",
     "state": "approved",
-    "comparison_code": "942041",
-    "device_id": "a9b972163d43cdb5"
+    "comparison_code": "183142",
+    "device_id": "7d243c9a266f4f7c"
   }
 }

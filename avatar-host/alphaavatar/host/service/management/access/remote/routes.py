@@ -42,9 +42,10 @@ from urllib.parse import urlsplit
 from ...security.access import permit
 from ...security.enums import Action
 from ..invitation import address_url, lan_address
-from .enums import Reason, RemoteState
+from .enums import Reason, RemoteState, RouteSource
 from .mapping import Mapper
-from .schemas import Listening, Status
+from .network import reach_of
+from .schemas import Entry, Listening, Status
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -70,13 +71,15 @@ class RemoteRoutes:
         listeners: Listeners,
         config: ManagementConfig,
         certificate: Callable[[], Awaitable[ServedCertificate]],
+        configured: Callable[[], list[Entry]],
         *,
         mapper: Mapper | None = None,
     ) -> None:
         # What it uses: the listeners and their settings, the certificate an entry of its own
-        # serves, and the mapper.
+        # serves, the routes the Host's settings keep open, and the mapper.
         self._listeners, self._config = listeners, config
         self._certificate = certificate
+        self._configured = configured
         self._mapper = mapper or Mapper()
 
         # The setting it keeps (whether enabled, its revision), how it stands, and the entry
@@ -85,6 +88,7 @@ class RemoteRoutes:
         self._revision = 0
         self._status = Status(RemoteState.OFF, 0)
         self._listening: Listening | None = None
+        self._automatic: tuple[str, ...] = ()
 
         # What runs: keeping the network while enabled.
         self._keeping: asyncio.Task[None] | None = None
@@ -115,14 +119,20 @@ class RemoteRoutes:
             ipv6 = False  # A name: taken for IPv4, as it is reached on this network
         return Listening(port, not ipv6, ipv6, own=False)
 
-    def _local_routes(self) -> list[str]:
-        """The routes on this machine's own network of an entry remote access opened: those of
-        an entry set are the Host's routes already."""
-        if self._listening is None or not self._listening.own:
+    def _own_url(self) -> list[Entry]:
+        """``management.url`` for an entry remote access opened, where it says clients reach
+        the Host (a public IP, an EIP, a name, a forwarder in front): open and closed with that
+        entry. For an entry set, it is one of the Host's configured routes already."""
+        url = self._config.url
+        if url is None or self._listening is None or not self._listening.own:
             return []
+        return [Entry(url, RouteSource.CONFIGURED, reach_of(url), switched=True)]
 
-        here = lan_address(socket.AF_INET)
-        return [address_url("https", here, self._listening.port)] if here is not None else []
+    def _outside(self, automatic: tuple[str, ...]) -> tuple[str, ...]:
+        """The routes it publishes from outside: those of the Host's settings and of its own
+        entry that the internet may reach (a public address, a name), then ``automatic``."""
+        configured = [entry for entry in [*self._configured(), *self._own_url()] if entry.outside]
+        return tuple(dict.fromkeys([*(entry.address for entry in configured), *automatic]))
 
     """Keeping"""
 
@@ -140,8 +150,11 @@ class RemoteRoutes:
         published as they are now; a reading that fails is unknown, tried again later."""
         listening = await self._open()
         if listening is None:
-            reason, at = Reason.LISTENER_UNAVAILABLE, time.time()
-            self._status = Status(RemoteState.UNAVAILABLE, self._revision, reason, checked_at=at)
+            # No entry of its own: a configured one (a proxy's address, say) is all there is.
+            routes, at = self._outside(()), time.time()
+            state = RemoteState.CANDIDATE if routes else RemoteState.UNAVAILABLE
+            reason = Reason.LISTENER_UNAVAILABLE
+            self._status = Status(state, self._revision, reason, routes=routes, checked_at=at)
             return
         self._listening = listening
 
@@ -161,12 +174,16 @@ class RemoteRoutes:
                 await asyncio.sleep(self._retry(failures))
                 continue
 
+            # A configured public address (an EIP, a name) is a candidate even when no gateway
+            # maps anything: what backs off is asking gateways again.
             failures = 0 if outcome.routes else failures + 1
+            self._automatic = outcome.routes
+            routes = self._outside(outcome.routes)
             self._status = Status(
-                RemoteState.CANDIDATE if outcome.routes else RemoteState.UNAVAILABLE,
+                RemoteState.CANDIDATE if routes else RemoteState.UNAVAILABLE,
                 self._revision,
                 reason=outcome.reason,
-                routes=outcome.routes,
+                routes=routes,
                 facts=outcome.facts,
                 leases=outcome.leases,
                 checked_at=time.time(),
@@ -189,7 +206,7 @@ class RemoteRoutes:
                 await keeping
 
         await self._mapper.close()
-        self._listening = None
+        self._listening, self._automatic = None, ()
         await self._listeners.close_remote()
 
     async def apply(self, enabled: bool | None, revision: int) -> None:
@@ -223,13 +240,24 @@ class RemoteRoutes:
         permit(principal, Action.REMOTE_READ)
         return self._status
 
-    def routes(self) -> list[str]:
-        """The routes it publishes while enabled and listening: those on this machine's own
-        network of an entry it opened, then those from outside (candidates until a device
-        reaches one). Reads this machine's address: a call for a thread."""
+    def entries(self) -> list[Entry]:
+        """The routes it publishes while enabled and listening, each opened and closed with
+        remote access: those of an entry it opened (``management.url``, then this machine's on
+        its own network), then those a gateway mapped or this machine's IPv6 address
+        (candidates until a device reaches one). Reads this machine's address: a call for a
+        thread."""
         if not self._enabled or self._listening is None:
             return []
-        return [*self._local_routes(), *self._status.routes]
+
+        found = self._own_url()
+        if self._listening.own and (here := lan_address(socket.AF_INET)) is not None:
+            route = address_url("https", here, self._listening.port)
+            found.append(Entry(route, RouteSource.AUTOMATIC, reach_of(route), switched=True))
+        automatic = [
+            Entry(route, RouteSource.AUTOMATIC, reach_of(route), switched=True)
+            for route in self._automatic
+        ]
+        return [*found, *automatic]
 
     """Lifecycle"""
 

@@ -28,16 +28,14 @@ import asyncio
 import contextlib
 import ipaddress
 import time
-from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
+import aiohttp
+
 from ..enums import Family, Protocol
 from ..schemas import Gateway, Lease
-
-if TYPE_CHECKING:
-    import aiohttp
 
 SSDP = ("239.255.255.250", 1900)
 DEVICES = (
@@ -98,14 +96,18 @@ def _envelope(service: str, action: str, arguments: dict[str, str]) -> bytes:
 async def _read(
     session: aiohttp.ClientSession, method: str, url: str, **kwargs: object
 ) -> tuple[int, bytes]:
-    """An answer's status and body, refused past ``LIMIT``; never a redirect followed."""
+    """An answer's status and its whole body, however it arrives (in parts, chunked), read
+    within ``TIMEOUT`` in all and refused past ``LIMIT``; never a redirect followed."""
+    timeout = aiohttp.ClientTimeout(total=TIMEOUT)
     async with session.request(
-        method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs
+        method, url, timeout=timeout, allow_redirects=False, **kwargs
     ) as response:
-        body = await response.content.read(LIMIT + 1)
-        if len(body) > LIMIT:
-            raise Refused("an answer too large")
-        return response.status, body
+        body = bytearray()
+        while chunk := await response.content.read(LIMIT + 1 - len(body)):
+            body += chunk
+            if len(body) > LIMIT:
+                raise Refused("an answer too large")
+        return response.status, bytes(body)
 
 
 async def discover(*, target: tuple[str, int] = SSDP, wait: float = 2.0) -> list[str]:
@@ -211,8 +213,8 @@ async def map_tcp(
     external_port: int,
     lifetime: int,
 ) -> Lease:
-    """A TCP port mapping (IGDv2: any port, the gateway's choice when the one asked is taken),
-    with the outside address read after it."""
+    """A TCP port mapping (IGDv2: any port, the gateway's choice when the one asked is taken).
+    Its outside address is read apart (``external_address``), once the lease is held."""
     arguments = {
         "NewRemoteHost": "",
         "NewExternalPort": str(external_port),
@@ -232,13 +234,12 @@ async def map_tcp(
         await call(session, gateway.control, gateway.service, "AddPortMapping", arguments)
         granted = external_port
 
-    outside = await external_address(session, gateway)
     return Lease(
         Protocol.UPNP,
         Family.IPV4,
         internal,
         internal_port,
-        outside,
+        None,
         granted,
         lifetime,
         time.time(),

@@ -13,6 +13,6 @@
 # limitations under the License.
 from .mapping import Gateway, Outcome, Ports
 from .network import Listening, Local
-from .remote import Fact, Lease, Status
+from .remote import Entry, Fact, Lease, Status
 
-__all__ = ["Fact", "Gateway", "Lease", "Listening", "Local", "Outcome", "Ports", "Status"]
+__all__ = ["Entry", "Fact", "Gateway", "Lease", "Listening", "Local", "Outcome", "Ports", "Status"]

@@ -1880,11 +1880,21 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "3878fb4f8f1943bb",
+  "protocol": "e5fa51a8d80a16ec",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
   "schemas": {
+    "AddressKind": {
+      "enum": [
+        "public",
+        "cgnat",
+        "private",
+        "loopback",
+        "named"
+      ],
+      "type": "string"
+    },
     "ApprovePairing": {
       "additionalProperties": false,
       "properties": {
@@ -3003,6 +3013,22 @@
       ],
       "type": "object"
     },
+    "InvitationRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/schemas/RouteSource"
+        }
+      },
+      "required": [
+        "address",
+        "source"
+      ],
+      "type": "object"
+    },
     "IssuedCode": {
       "additionalProperties": false,
       "properties": {
@@ -3054,6 +3080,12 @@
             }
           ]
         },
+        "routes": {
+          "items": {
+            "$ref": "#/schemas/InvitationRoute"
+          },
+          "type": "array"
+        },
         "state": {
           "$ref": "#/schemas/PairingCodeState"
         },
@@ -3090,7 +3122,8 @@
         "tls_spki",
         "invitation",
         "invitation_url",
-        "invitation_problem"
+        "invitation_problem",
+        "routes"
       ],
       "type": "object"
     },
@@ -3979,6 +4012,30 @@
       ],
       "type": "object"
     },
+    "RemoteEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "reach": {
+          "$ref": "#/schemas/AddressKind"
+        },
+        "source": {
+          "$ref": "#/schemas/RouteSource"
+        },
+        "switched": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "address",
+        "source",
+        "reach",
+        "switched"
+      ],
+      "type": "object"
+    },
     "RemoteFact": {
       "additionalProperties": false,
       "properties": {
@@ -4220,6 +4277,12 @@
             }
           ]
         },
+        "entries": {
+          "items": {
+            "$ref": "#/schemas/RemoteEntry"
+          },
+          "type": "array"
+        },
         "facts": {
           "items": {
             "$ref": "#/schemas/RemoteFact"
@@ -4272,6 +4335,7 @@
         "host_id",
         "state",
         "revision",
+        "entries",
         "reason",
         "routes",
         "facts",
@@ -4286,6 +4350,14 @@
         "applied",
         "not_applied",
         "unknown"
+      ],
+      "type": "string"
+    },
+    "RouteSource": {
+      "enum": [
+        "asked",
+        "configured",
+        "automatic"
       ],
       "type": "string"
     },

@@ -42,6 +42,7 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   revision: 1,
   reason,
   routes,
+  entries: routes.map((address) => ({ address, source: "automatic" as const, reach: "public" as const, switched: true })),
   facts: [],
   mappings: [],
   checked_at: new Date(NOW - 60_000).toISOString(),
@@ -65,7 +66,7 @@ function supervisorOf(answers: ReturnType<typeof host>, network: "cellular" | "w
     operate: jest.fn(async <T,>(work: (c: HostClient, signal: AbortSignal) => Promise<T>): Promise<T> => {
       return work(answers as unknown as HostClient, new AbortController().signal);
     }),
-    reachOver: jest.fn(async () => ({ network, changed: false })),
+    reachOver: jest.fn(async () => ({ network, changed: false, reached: true, problem: null })),
   } as unknown as BorrowedSupervisor;
 }
 
@@ -75,7 +76,7 @@ function made(supervisor: BorrowedSupervisor, { scopes = ["manage", "pair"] as (
   const lock = runtimeLock(`remote-page-${locks}`);
   const entry = savedHost({ credential: { scopes } });
   let requests = 0;
-  const remote = new HostRemoteAccess(entry, supervisor, new HeldChanges({ records, lock }).scope(entry.id), new ReachEvidence({ records, lock }), {
+  const remote = new HostRemoteAccess(() => entry, supervisor, new HeldChanges({ records, lock }).scope(entry.id), new ReachEvidence({ records, lock }), {
     device: "AlphaAvatar on iPhone",
     browser: false,
     clock: still,
@@ -178,7 +179,7 @@ describe("Remote access of a Host", () => {
     await act(() => given.remote.check());
     await open(given, lost(connected(given.entry)));
     expect(screen.getByRole("header", { name: "Host is not responding" })).toBeTruthy();
-    expect(screen.getByLabelText(/^Last remote state, AlphaAvatar on iPhone verified access · just now\sHistory only · Current remote connection unknown/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Last verified from outside, AlphaAvatar on iPhone · Cellular · just now\sHistory only · Current remote connection unknown/)).toBeTruthy();
   });
 
   it("RA07: a change whose answer was lost is read back by the same request, never sent again", async () => {
@@ -217,5 +218,55 @@ describe("Remote access of a Host", () => {
     await open(made(supervisorOf(host(false))), undefined, "zh-Hans");
     expect(screen.getAllByRole("header", { name: "远程访问" }).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("开启远程访问")).toBeTruthy();
+  });
+});
+
+describe("review of 074984cd", () => {
+  it("R11: RA05 with only a failed check from outside never says access was verified", async () => {
+    const answers = host(true);
+    const supervisor = supervisorOf(answers, "cellular");
+    (supervisor.reachOver as jest.Mock).mockImplementation(async () => ({ network: "cellular", changed: false, reached: false, problem: "timeout" }));
+    const given = made(supervisor);
+    await open(given);
+    await act(() => given.remote.check());
+    await open(given, lost(connected(given.entry)));
+    expect(screen.getByRole("header", { name: "Host is not responding" })).toBeTruthy();
+    expect(screen.queryByText(/verified access/)).toBeNull();
+    expect(screen.getByLabelText(/^Last verified from outside, None on this device/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Last failed check from outside, AlphaAvatar on iPhone · Cellular · just now · no route reached/)).toBeTruthy();
+  });
+
+  it("R12: a setting read before and not since is said so wherever it shows, and changing it waits with its reason", async () => {
+    const answers = host(false, statusOf("off", [], null));
+    const supervisor = supervisorOf(answers);
+    const given = made(supervisor);
+    await open(given);
+    (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await act(() => given.remote.load());
+    expect(screen.getByLabelText(/^Remote access, Off\sLast confirmed by My Mac just now · not confirmed now/)).toBeTruthy();
+    expect(screen.getByLabelText("Enable remote access").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByText("My Mac's setting isn't confirmed now: it can be changed once it is read again.")).toBeTruthy();
+
+    // View only, and the Host's network: each says it was read before, not now.
+    const viewing = supervisorOf(host(true));
+    const viewer = made(viewing, { scopes: ["manage"] });
+    await open(viewer);
+    (viewing.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await act(() => viewer.remote.load());
+    expect(screen.getByText("Last confirmed by My Mac just now · not confirmed now")).toBeTruthy();
+    expect(screen.getByText("Last read by the Host just now · not current")).toBeTruthy();
+  });
+
+  it("a route the Host's settings keep open (a public IP, an EIP) is said while remote access is off, and when turning it off", async () => {
+    const EIP = "https://47.100.1.2:8092";
+    const status = { ...statusOf("off"), entries: [{ address: EIP, source: "configured" as const, reach: "public" as const, switched: false }] };
+    await open(made(supervisorOf(host(false, status))));
+    expect(screen.getByText("Remote access is off, but My Mac's settings keep a route from outside open: turning remote access off does not close it.", { exact: false })).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${EIP.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · Set on the Host · public address`))).toBeTruthy();
+
+    const on = { ...statusOf("candidate", [EIP]), entries: [{ address: EIP, source: "configured" as const, reach: "public" as const, switched: false }] };
+    await open(made(supervisorOf(host(true, on))));
+    await press("Turn off");
+    expect(screen.getByText(/keep https:\/\/47\.100\.1\.2:8092 open: turning remote access off does not close it/)).toBeTruthy();
   });
 });

@@ -17,7 +17,7 @@ import { Body, FactCard, Notice, PageHeading, type FactModel } from "../../../..
 import { Dialog } from "../../../../../../components/controls/dialog";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup } from "../../../../../../components/controls/settings-rows";
-import { ago, dateTime } from "../../../../../../components/host/facts";
+import { ago } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { RemoteStatus } from "../../../../../../protocol";
 import type { Outside } from "../../../../../../services/access/remote/evidence";
@@ -62,19 +62,42 @@ function networkName(kind: keyof Text["networks"], r: Text): string {
   return r.networks[kind];
 }
 
-/** The setting as a row: on or off, confirmed by the Host when (RA00, RA03). */
+/** The setting as a row: on or off, confirmed by the Host when (RA00, RA03); read before and
+ * not since, said so in either form, with when. */
 function settingRow(c: Ctx, long = false): { label: string; value: string; lines: string[] } {
   const { r, host, state, when } = c;
   const label = long ? r.setting.long : r.setting.caption;
   if (state.setting.freshness === "unknown") return { label, value: r.reading, lines: [] };
   const { value, at } = state.setting;
   const said = value.enabled ? r.setting.onConfirmed(host) : r.setting.offConfirmed(host);
-  const lines = state.setting.freshness === "current" ? [r.setting.hostSetting(when(at))] : [r.stale(host, dateTime(new Date(at).toISOString()))];
-  return { label, value: long ? said : value.enabled ? r.setting.on : r.setting.off, lines: long ? lines : [r.setting.confirmed(host, when(at))] };
+  if (state.setting.freshness !== "current") return { label, value: long ? said : value.enabled ? r.setting.on : r.setting.off, lines: [r.setting.lastConfirmed(host, when(at))] };
+  return { label, value: long ? said : value.enabled ? r.setting.on : r.setting.off, lines: [long ? r.setting.hostSetting(when(at)) : r.setting.confirmed(host, when(at))] };
 }
 
-/** What the Host says of its own network while remote access is on: routes published, or why
- * none, read when. */
+/** The Host's routes as its status names them, each with its source and what it reaches;
+ * `which`: those the Host's settings keep open (whatever remote access is), or all. */
+function entryLines(c: Ctx, which: "kept" | "all"): string[] {
+  const { r, state } = c;
+  if (state.status.freshness === "unknown") return [];
+  const e = r.entries;
+  return state.status.value.entries
+    .filter((entry) => which === "all" || (!entry.switched && (entry.reach === "public" || entry.reach === "named")))
+    .map((entry) => e.line(entry.address, e.sources[entry.source], e.reach[entry.reach]));
+}
+
+/** RA00, RA06, RA08: routes from outside the Host's settings keep open while remote access is
+ * off, so that off is never said of every way in. */
+function keptOpen(c: Ctx): FactModel | null {
+  const lines = entryLines(c, "kept");
+  if (lines.length === 0) return null;
+  const { r, host, state, when } = c;
+  const at = state.status.freshness === "unknown" ? null : state.status.at;
+  const read = at === null ? [] : [state.status.freshness === "current" ? r.hostNetwork.readAt(when(at)) : r.hostNetwork.lastRead(when(at))];
+  return { caption: r.entries.caption(host), title: r.entries.sources.configured, lines: [...lines, r.entries.offOpen(host), ...read], tone: "running", testID: "remote-kept-open" };
+}
+
+/** What the Host says of its own network while remote access is on: each route with its
+ * source, or why none, read when; read before and not since, said so. */
 function hostNetwork(c: Ctx): FactModel | null {
   const { r, state, when } = c;
   if (state.status.freshness === "unknown" || state.status.value.state === "off") return null;
@@ -82,10 +105,24 @@ function hostNetwork(c: Ctx): FactModel | null {
   const n = r.hostNetwork;
   const lines: string[] = [];
   if (status.reason !== null) lines.push(n.reasons[status.reason]);
-  if (status.routes.length > 0) lines.push(n.routes(status.routes.join(", ")));
-  if (status.checked_at !== null) lines.push(n.readAt(when(Date.parse(status.checked_at))));
-  const tone = status.state === "candidate" ? "running" : status.state === "unavailable" ? "failed" : status.state === "off" ? "inactive" : "waiting";
+  lines.push(...entryLines(c, "all"));
+  const read = status.checked_at === null ? state.status.at : Date.parse(status.checked_at);
+  lines.push(state.status.freshness === "current" ? n.readAt(when(read)) : n.lastRead(when(state.status.at)));
+  const stale = state.status.freshness !== "current";
+  const tone = stale ? "inactive" : status.state === "candidate" ? "running" : status.state === "unavailable" ? "failed" : "waiting";
   return { caption: n.caption, title: n.states[status.state], lines, tone, testID: "remote-host-network" };
+}
+
+/** This device's latest success from outside and its latest failure, each its own row: a
+ * failure never shown as a success, nor a success inferred (RA05, RA14). */
+function historyRows(c: Ctx): { label: string; value: string; lines: string[] }[] {
+  const { r, remote, when } = c;
+  const { reached, failed } = remote.history();
+  const h = r.history;
+  return [
+    reached === null ? { label: h.reached, value: h.none, lines: [] } : { label: h.reached, value: r.verified.value(reached.device, networkName(reached.network, r), when(reached.at)), lines: [r.notResponding.history] },
+    ...(failed === null ? [] : [{ label: h.failed, value: h.failedValue(failed.device, networkName(failed.network, r), when(failed.at)), lines: [] }]),
+  ];
 }
 
 /** This device's last verification from outside, as a row (RA03, RA05, RA13, RA14). */
@@ -162,14 +199,15 @@ function factsPage(c: Ctx, entry: HostEntry, connection: ConnectionState, outsid
       : { label: f.current, value: f.notConnected, lines: [r.cannotConfirm.noFresh] };
   const check = state.check;
   const results = check.step === "done" ? [{ label: f.results, value: `${networkName(check.network, r)} · ${c.when(check.at)}`, lines: check.results.map((one) => (one.reached ? f.reached(one.route) : f.missed(one.route, one.problem))) }] : [];
-  const network = hostNetwork(c);
+  const network = hostNetwork(c) ?? keptOpen(c);
   return {
     title: f.title,
     lead: f.lead,
     notice: checkNotice(c),
     rows: [
       settingRow(c, true),
-      verificationRow(c, outside),
+      ...(outside.state === "verified" ? [verificationRow(c, outside)] : []),
+      ...historyRows(c),
       current,
       ...results,
       { label: f.identity, value: `${host} · ${entry.identity.hostId ?? ""}`, lines: [f.identityLine] },
@@ -186,6 +224,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   const change = state.change;
   const setting = state.setting;
   const network = hostNetwork(c);
+  const kept = keptOpen(c);
   const cards = network === null ? [] : [network];
   const check = state.check;
   const checkAction = (label: string, primary = true): ButtonProps => ({ label, onPress: () => void remote.check(), primary, busy: check.step === "checking" ? r.checking.busy : null });
@@ -228,34 +267,40 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       actions: failed ? [{ label: r.tryAgain, onPress: () => void remote.load(), primary: true }] : [],
     };
   }
+  // Read before and not since: shown as last confirmed, and changing it waits for a reading.
   const stale = setting.freshness !== "current";
+  const why = stale ? r.staleAction(host) : undefined;
+  const offCards = kept === null ? [] : [kept];
 
   // View only (RA00 paired view-only): a device that does not manage other devices.
   if (!remote.mayChange) {
     const v = r.viewOnly;
+    const line = stale ? r.setting.lastConfirmed(host, c.when(setting.at)) : v.line(host);
     return {
       title: r.page,
       lead: v.only(host),
       notice,
-      cards: [{ caption: v.tag, title: setting.value.enabled ? v.on : v.off, tone: "inactive", lines: [v.line(host)] }, ...cards],
+      cards: [{ caption: v.tag, title: setting.value.enabled ? v.on : v.off, tone: "inactive", lines: [line] }, ...(setting.value.enabled ? cards : offCards)],
       actions: setting.value.enabled ? [checkAction(r.checking.action, false), details] : [],
     };
   }
 
-  // Off: RA08 just after it was turned off here, else RA00.
+  // Off: RA08 just after it was turned off here, else RA00; a route the Host's settings keep
+  // open is said, never "off" of every way in.
   if (!setting.value.enabled) {
     const turnedOff = change.step === "done" && !change.enabled;
     const enable: ButtonProps = { label: r.enable, onPress: () => ask("enable"), primary: true, disabled: stale };
-    if (turnedOff) return { title: r.off.title, lead: r.off.lead(host), notice, rows: [settingRow(c)], note: r.off.note, actions: [enable] };
-    return { title: r.page, lead: r.lead(host), notice, rows: [settingRow(c)], cards: [{ caption: r.local.title, title: r.local.title, lines: [r.local.line] }], actions: [enable] };
+    if (turnedOff) return { title: r.off.title, lead: r.off.lead(host), notice, rows: [settingRow(c)], cards: offCards, note: r.off.note, status: why, actions: [enable] };
+    const local = { caption: r.local.title, title: r.local.title, lines: [r.local.line] };
+    return { title: r.page, lead: r.lead(host), notice, rows: [settingRow(c)], cards: [...offCards, local], status: why, actions: [enable] };
   }
 
   const turnOff: ButtonProps = { label: r.verified.turnOff, onPress: () => ask("disable"), danger: "quiet", disabled: stale };
-  // RA05: the Host answers no route now; what this device verified before is history only.
+  // RA05: the Host answers no route now; this device's latest success and latest failure from
+  // outside are history only, each its own.
   if (connection.link.state === "unreachable") {
     const n = r.notResponding;
-    const last = outside.state === "unknown" ? { label: n.last, value: n.none, lines: [] } : { label: n.last, value: n.verifiedAgo(outside.evidence.device, c.when(outside.evidence.at)), lines: [n.history] };
-    return { title: n.title, lead: n.lead(host), notice, rows: [last], note: n.note(host), actions: [checkAction(r.checking.action)] };
+    return { title: n.title, lead: n.lead(host), notice, rows: [settingRow(c, true), ...historyRows(c)], cards, note: n.note(host), status: why, actions: [checkAction(r.checking.action)] };
   }
   // RA02: being checked.
   if (check.step === "checking") {
@@ -276,7 +321,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   // RA03: verified from outside, by this device, on the network and at the time shown.
   if (outside.state === "verified") {
     const v = r.verified;
-    return { title: v.title, lead: v.lead(host), notice, rows: [settingRow(c, true), verificationRow(c, outside)], cards, note: v.note(host), actions: [turnOff, details] };
+    return { title: v.title, lead: v.lead(host), notice, rows: [settingRow(c, true), verificationRow(c, outside)], cards, note: v.note(host), status: why, actions: [turnOff, details] };
   }
   // RA04: the latest check from outside reached no route.
   if (outside.state === "failed") {
@@ -287,6 +332,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       notice,
       cards: [{ caption: f.tag, title: f.value, tone: "failed", lines: [r.cannotConfirm.lastChecked(c.when(outside.evidence.at))] }, ...cards],
       note: f.note(host),
+      status: why,
       actions: [turnOff, { label: f.details, onPress: openFacts }, checkAction(f.again)],
     };
   }
@@ -300,6 +346,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       rows: [settingRow(c, true), { label: k.external, value: k.notYet, lines: [] }],
       cards,
       note: k.note,
+      status: why,
       actions: [turnOff, checkAction(k.action)],
     };
   }
@@ -311,6 +358,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
     rows: [settingRow(c, true), verificationRow(c, outside), { label: m.current, value: m.unknown, lines: [m.noFresh] }],
     cards,
     note: m.note,
+    status: why,
     actions: [turnOff, details, checkAction(m.again)],
   };
 }
@@ -349,8 +397,10 @@ export function RemoteAccessScreen({
     setDialog(null);
     void remote.change(false);
   };
-  // RA06: this very connection is a remote route: it may close before the answer comes.
+  // RA06: this very connection is a remote route: it may close before the answer comes; routes
+  // the Host's settings keep open stay so.
   const overRemote = connection.route?.kind === "remote";
+  const stays = state.status.freshness === "unknown" ? [] : state.status.value.entries.filter((one) => !one.switched && (one.reach === "public" || one.reach === "named")).map((one) => one.address);
 
   const shown = facts ? factsPage(c, entry, connection, outside) : mainPage(c, connection, outside, setDialog, () => setFacts(true));
   return (
@@ -377,6 +427,7 @@ export function RemoteAccessScreen({
         actions={[{ label: r.turnOffDialog.confirm, onPress: disable, danger: "confirm" }]}
       >
         {overRemote ? <FactCard fact={{ caption: r.turnOffDialog.using, title: r.turnOffDialog.using, lines: [r.turnOffDialog.usingLine], tone: "waiting" }} /> : null}
+        {stays.length > 0 ? <Body>{r.entries.turnOffKeeps(host, stays.join(", "))}</Body> : null}
         <Body>{r.turnOffDialog.restore(host)}</Body>
       </Dialog>
     </>

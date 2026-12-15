@@ -44,6 +44,8 @@ from urllib.parse import urlencode, urlsplit
 from ..errors import ManagementError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..config import ManagementConfig
 
 SCHEME = "alphaavatar"
@@ -157,48 +159,56 @@ def invitation(
     return f"{SCHEME}://pair?{urlencode(fields)}"
 
 
+def no_address(config: ManagementConfig, listen: str | None, tls: bool) -> str:
+    """Why an invitation names no address: none of this machine on its network is known (and
+    which family), or none at all."""
+    _, problem = _here(config, listen, tls)
+    return problem or "No address a device reaches is known"
+
+
 def invite(
     code: str,
     generation: str,
     expires: str,
     url: str | None,
     *,
-    reached: str | None,
-    listen: str | None,
-    config: ManagementConfig,
+    routes: Sequence[tuple[str, str]],
+    problem: str,
     identity_key: str,
     tls_spki: str | None,
 ) -> dict[str, Any]:
-    """The invitation for a pairing code, at ``url`` or the address a device reaches: the
-    Host's URL (``reached``), or on every address this machine's on its network, of the family
-    it listens on (``::`` IPv6, else IPv4). None, and why, when no address is known. After it,
-    the Host's other routes an invitation may name (``routes``): a device tries them all."""
-    address = url
-    if address is None and reached is not None:
-        address = reached
-    if address is None:
-        address, problem = _here(config, listen, tls_spki is not None)
-        if address is None:
-            problem = problem or "No address a device reaches is known"
-            return {"invitation": None, "invitation_url": None, "invitation_problem": problem}
-
-    try:
-        checked = checked_url(address)
-    except ManagementError as error:
-        if url is not None:
-            raise
-        return {"invitation": None, "invitation_url": None, "invitation_problem": str(error)}
-    listed = [checked]
-    for route in routes(reached=reached, listen=listen, config=config, tls=tls_spki is not None):
+    """The invitation for a pairing code: at ``url``, when asked (refused when it is no address
+    an invitation may name), then the Host's ``routes`` (each with its source, as its signed
+    document lists them: the configured first, then remote access's), each address once. A
+    device tries them all; each is a candidate, never one it is known to reach. None, and
+    ``problem``, when there is none. ``routes`` answers each named address with its source."""
+    listed: list[tuple[str, str]] = []
+    if url is not None:
+        listed.append((checked_url(url), "asked"))
+    for address, source in routes:
         with contextlib.suppress(ManagementError):
-            if (other := checked_url(route)) not in listed:
-                listed.append(other)
+            checked = checked_url(address)
+            if all(checked != known for known, _ in listed):
+                listed.append((checked, source))
+    if not listed:
+        return {
+            "invitation": None,
+            "invitation_url": None,
+            "invitation_problem": problem,
+            "routes": [],
+        }
+
     link = invitation(
-        routes=listed,
+        routes=[address for address, _ in listed],
         code=code,
         generation=generation,
         expires=expires,
         identity_key=identity_key,
         spki=tls_spki,
     )
-    return {"invitation": link, "invitation_url": checked, "invitation_problem": None}
+    return {
+        "invitation": link,
+        "invitation_url": listed[0][0],
+        "invitation_problem": None,
+        "routes": [{"address": address, "source": source} for address, source in listed],
+    }

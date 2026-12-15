@@ -35,7 +35,7 @@ function invitation(route: string): string {
 }
 
 function issued(route = "https://192.168.1.20:8091"): IssuedCode {
-  return { code: "ABCD2345", created_at: "2026-12-08T00:00:00Z", expires_at: "2099-01-01T00:10:00Z", generation: GENERATION, host_fingerprint: "FP", host_id: HOST, invitation: invitation(route), invitation_problem: null, invitation_url: null, state: "active", tls_spki: null, url: null };
+  return { code: "ABCD2345", created_at: "2026-12-08T00:00:00Z", expires_at: "2099-01-01T00:10:00Z", generation: GENERATION, host_fingerprint: "FP", host_id: HOST, invitation: invitation(route), invitation_problem: null, invitation_url: null, routes: [{ address: route, source: "configured" }], state: "active", tls_spki: null, url: null };
 }
 
 function request(id: string, name: string): PairingRequest {

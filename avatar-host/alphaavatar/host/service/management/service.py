@@ -47,6 +47,9 @@ from . import layout
 from .access import invitation
 from .access.listeners import Listeners
 from .access.remote import RemoteRoutes
+from .access.remote.enums import RouteSource
+from .access.remote.network import reach_of
+from .access.remote.schemas import Entry
 from .api import ManagementAPI
 from .api.contract import protocol
 from .client import LOCK_FILE, RUN_FILE, running_host
@@ -154,7 +157,7 @@ class HostService:
         self.listeners = Listeners(config, bound=bound)
 
         # Remote access: its setting, and the routes from outside it keeps as the setting says.
-        self.remote_routes = RemoteRoutes(self.listeners, config, self.own_tls)
+        self.remote_routes = RemoteRoutes(self.listeners, config, self.own_tls, self._configured)
         self.remote = RemoteAccess(paths.host.settings_dir, self.remote_routes.apply)
 
         # Lifecycle: the home's lock, when it started and from which build, and its stop request.
@@ -249,15 +252,34 @@ class HostService:
             self._served = await asyncio.to_thread(tls.own_certificate, settings_dir)
         return self._served
 
-    def routes(self) -> list[str]:
-        """The URLs a client reaches this Host by (``access.invitation.routes``): the network
-        entry's, then remote access's (``access.remote``). Never the local entry, which only
-        its own page may use (``challenge``)."""
+    def _configured(self) -> list[Entry]:
+        """The routes of the network entry the Host's settings keep open
+        (``access.invitation.routes``: ``management.url``, else where it listens, and this
+        machine's address on every address): open whatever remote access is."""
         served = self._served is not None
         found = invitation.routes(
             reached=self.url, listen=self.listen, config=self.config, tls=served
         )
-        return [*found, *(route for route in self.remote_routes.routes() if route not in found)]
+        return [
+            Entry(route, RouteSource.CONFIGURED, reach_of(route), switched=False) for route in found
+        ]
+
+    def entries(self) -> list[Entry]:
+        """Every route a client reaches this Host by, with its source: the configured network
+        entry's, then remote access's (``access.remote``), each address once. Never the local
+        entry, which only its own page may use (``challenge``). Reads this machine's
+        addresses: a call for a thread."""
+        configured = self._configured()
+        known = {entry.address for entry in configured}
+        return [
+            *configured,
+            *(entry for entry in self.remote_routes.entries() if entry.address not in known),
+        ]
+
+    def routes(self) -> list[str]:
+        """The URLs of ``entries``, as the Host's signed document and its invitations list
+        them."""
+        return [entry.address for entry in self.entries()]
 
     def signed_document(self) -> tuple[str, str]:
         """The Host's document, signed: who it is, the TLS keys it serves and its routes. Its
@@ -284,15 +306,15 @@ class HostService:
         return self.documents.challenge(nonce, tls_spki=key, origin=named)
 
     def invite(self, code: str, generation: str, expires: str, url: str | None) -> dict[str, Any]:
-        """The invitation for a pairing code (``access.invitation.invite``)."""
+        """The invitation for a pairing code (``access.invitation.invite``), naming the routes
+        the Host's signed document lists, with their sources."""
         return invitation.invite(
             code,
             generation,
             expires,
             url,
-            reached=self.url,
-            listen=self.listen,
-            config=self.config,
+            routes=[(entry.address, entry.source.value) for entry in self.entries()],
+            problem=invitation.no_address(self.config, self.listen, self._served is not None),
             identity_key=self.documents.identity.identity_key,
             tls_spki=self.tls_spki,
         )

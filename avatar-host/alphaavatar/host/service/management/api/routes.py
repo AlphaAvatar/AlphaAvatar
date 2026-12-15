@@ -357,7 +357,7 @@ class ManagementAPI:
         setting = remote.setting(call.principal)
         request = None
         if query.request_id is not None:
-            request = remote.request(call.principal, query.request_id, query.base_revision)
+            request = await remote.request(call.principal, query.request_id, query.base_revision)
         return {
             "host_id": self._service.host_id,
             "setting": setting.to_dict(),
@@ -372,7 +372,7 @@ class ManagementAPI:
             base_revision=body.base_revision,
             request_id=body.request_id,
         )
-        request = remote.request(call.principal, body.request_id, body.base_revision)
+        request = await remote.request(call.principal, body.request_id, body.base_revision)
         return {
             "host_id": self._service.host_id,
             "setting": setting.to_dict(),
@@ -381,7 +381,12 @@ class ManagementAPI:
 
     async def _remote_status(self, call: Call) -> Any:
         status = self._service.remote_routes.status(call.principal)
-        return {"host_id": self._service.host_id, **status.to_dict()}
+        entries = await asyncio.to_thread(self._service.entries)
+        return {
+            "host_id": self._service.host_id,
+            **status.to_dict(),
+            "entries": [entry.to_dict() for entry in entries],
+        }
 
     """Applications"""
 

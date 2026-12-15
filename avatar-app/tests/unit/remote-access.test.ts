@@ -15,6 +15,7 @@ import { HostRemoteAccess } from "../../src/services/access/remote/remote-access
 import { EMPTY_VIEW } from "../../src/services/connection/connection-view";
 import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
 import type { HostClient } from "../../src/services/hosts/host-client";
+import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
 import { savedHost } from "../support/screens";
 import { MemoryRecords } from "../support/stores";
@@ -34,6 +35,7 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   revision: 1,
   reason,
   routes,
+  entries: routes.map((address) => ({ address, source: "automatic" as const, reach: "public" as const, switched: true })),
   facts: [],
   mappings: [],
   checked_at: "2026-12-15T10:29:00+00:00",
@@ -70,7 +72,15 @@ function supervisor(host: ReturnType<typeof client>, reach: (address: string) =>
       }
       return done;
     }),
-    reachOver: jest.fn(reach),
+    // As the supervisor answers: a route not reached is a result on its network, not a throw.
+    reachOver: jest.fn(async (address: string) => {
+      try {
+        return { reached: true, problem: null, ...(await reach(address)) };
+      } catch (error) {
+        const problem = error instanceof HostError ? (error.detail.code ?? error.kind) : "failed";
+        return { network: "cellular" as const, changed: false, reached: false, problem };
+      }
+    }),
   };
   return { borrowed: borrowed as unknown as BorrowedSupervisor & typeof borrowed, state };
 }
@@ -84,16 +94,21 @@ function stores(records = new MemoryRecords()) {
 
 const still = { now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined };
 
-function service(made: ReturnType<typeof supervisor>, kept = stores(), { scopes = ["manage", "pair"] as ("manage" | "pair")[], browser = false } = {}) {
+function service(
+  made: ReturnType<typeof supervisor>,
+  kept = stores(),
+  { scopes = ["manage", "pair"] as ("manage" | "pair")[], browser = false, routes = undefined as HostEntry["routes"] | undefined } = {},
+) {
   let requests = 0;
-  const entry = savedHost({ credential: { scopes } });
-  const remote = new HostRemoteAccess(entry, made.borrowed, kept.held.scope(entry.id), kept.evidence, {
+  // The saved Host as the registry has it now: a test changes it as a newer document would.
+  const saved = { entry: savedHost({ credential: { scopes }, ...(routes === undefined ? {} : { routes }) }) };
+  const remote = new HostRemoteAccess(() => saved.entry, made.borrowed, kept.held.scope(saved.entry.id), kept.evidence, {
     device: "AlphaAvatar on iPhone",
     browser,
     clock: still,
     newRequest: () => `cmVxdWVzdC0wMDAwMDAw${String((requests += 1)).padStart(2, "0")}`,
   });
-  return { remote, kept, entry };
+  return { remote, kept, entry: saved.entry, saved };
 }
 
 describe("reading", () => {
@@ -302,5 +317,55 @@ describe("evidence", () => {
     const kept = await evidence.of("h");
     expect(kept).toHaveLength(24);
     expect(kept[0]!.check).toBe("c6");
+  });
+});
+
+describe("review of 074984cd", () => {
+  it("R08: a check whose page was left keeps nothing, and an earlier success stays the verification", async () => {
+    const host = client({ remoteSetting: jest.fn(async () => settingOf(true, 1)), remoteStatus: jest.fn(async () => statusOf("candidate", [OUTSIDE])) });
+    let blocked = false;
+    const made = supervisor(host, async (_address, ) => {
+      if (!blocked) return { network: "cellular", changed: false };
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new HostError("aborted", "canceled");
+    });
+    const { remote, kept } = service(made);
+    remote.start();
+    await settle();
+    await remote.check();
+    expect(remote.outside(NOW).state).toBe("verified");
+
+    blocked = true;
+    const checking = remote.check();
+    remote.leave(); // The page left while the check ran: its requests canceled
+    await checking;
+    expect(await kept.evidence.of("hostid-a")).toHaveLength(1); // Only the success
+    remote.start();
+    await settle();
+    expect(remote.outside(NOW).state).toBe("verified");
+    remote.leave();
+  });
+
+  it("R10: a route the Host withdrew, or one only a stale status named, verifies nothing now; one entered on this device does", async () => {
+    const A = "https://8.8.4.4:8092";
+    const B = "https://9.9.9.9:8092";
+    const host = client({ remoteSetting: jest.fn(async () => settingOf(true, 1)), remoteStatus: jest.fn(async () => statusOf("candidate", [A])) });
+    const made = supervisor(host);
+    const pinned = { kind: "pinned" as const, pins: ["k"], confirmedAt: "2026-12-01T00:00:00Z" };
+    const { remote, saved } = service(made, stores(), { routes: [{ address: A, source: "host", trust: pinned }] });
+    await remote.load();
+    await remote.check();
+    expect(remote.outside(NOW)).toMatchObject({ state: "verified", evidence: { route: A } });
+
+    // A newer document lists B instead of A, and the Host's status can no longer be read.
+    saved.entry = { ...saved.entry, routes: [{ address: B, source: "host", trust: pinned }] };
+    made.state.fail = { error: new HostError("unreachable", "gone"), sent: false };
+    await remote.load();
+    expect(remote.snapshot().status.freshness).toBe("last_seen");
+    expect(remote.outside(NOW)).toMatchObject({ state: "stale", why: "withdrawn" });
+
+    // An address entered here (a public IP, an EIP) stays a route to verify by.
+    saved.entry = { ...saved.entry, routes: [{ address: A, source: "manual", trust: pinned }] };
+    expect(remote.outside(NOW).state).toBe("verified");
   });
 });

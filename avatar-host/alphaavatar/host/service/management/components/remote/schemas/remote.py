@@ -16,6 +16,8 @@ that wrote it, each read back by its request ID."""
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +25,16 @@ from ....timestamps import stamp
 
 if TYPE_CHECKING:
     from ..enums import RequestState
+
+
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # 22 base64url characters, made by the caller
+
+
+def request_id_of(value: Any) -> str:
+    """A request ID as stored: refused (``ValueError``) when it is none."""
+    if not isinstance(value, str) or REQUEST_ID.fullmatch(value) is None:
+        raise ValueError(f"not a request ID: {value!r}")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,10 +48,21 @@ class Change:
     at: float
 
     @classmethod
-    def from_stored(cls, data: dict[str, Any]) -> Change:
-        return cls(
-            str(data["request_id"]), int(data["revision"]), bool(data["enabled"]), float(data["at"])
-        )
+    def from_stored(cls, data: Any) -> Change:
+        """A change as stored, its fields of their own types only (``ValueError`` otherwise):
+        the text "false" is no boolean, nor ``true`` a revision."""
+        fields = ("request_id", "revision", "enabled", "at")
+        if not isinstance(data, dict) or set(data) != set(fields):
+            raise ValueError("not a change")
+
+        revision, enabled, at = data["revision"], data["enabled"], data["at"]
+        if type(revision) is not int or revision < 1:
+            raise ValueError(f"not a revision: {revision!r}")
+        if type(enabled) is not bool:
+            raise ValueError(f"not a boolean: {enabled!r}")
+        if type(at) not in (int, float) or not math.isfinite(at):
+            raise ValueError(f"not a time: {at!r}")
+        return cls(request_id_of(data["request_id"]), revision, enabled, float(at))
 
     def to_stored(self) -> dict[str, Any]:
         return {

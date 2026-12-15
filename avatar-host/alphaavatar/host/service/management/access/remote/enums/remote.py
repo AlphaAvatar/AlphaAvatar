@@ -62,11 +62,21 @@ class FactState(StrEnum):
 
 
 class AddressKind(StrEnum):
-    """What an outside IPv4 address reaches."""
+    """What an address reaches, as far as the address itself tells."""
 
     PUBLIC = "public"  # Reached from the internet
     CGNAT = "cgnat"  # A carrier's shared space (RFC 6598): its NAT, not this network's, faces out
-    PRIVATE = "private"  # Private: another NAT beyond the gateway
+    PRIVATE = "private"  # A private network's (behind a NAT, or this machine's local network)
+    LOOPBACK = "loopback"  # This machine only
+    NAMED = "named"  # A name: where it leads is its DNS's to say
+
+
+class RouteSource(StrEnum):
+    """Where a route of the Host comes from."""
+
+    ASKED = "asked"  # Named by whoever asked for an invitation (`host pair --url`)
+    CONFIGURED = "configured"  # The Host's settings: `management.url`, or where `bind` listens
+    AUTOMATIC = "automatic"  # Remote access: its own entry, a gateway's mapping, an IPv6 address
 
 
 class Protocol(StrEnum):

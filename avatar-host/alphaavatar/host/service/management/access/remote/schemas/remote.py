@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ....timestamps import stamp
+from ..enums import AddressKind
 
 if TYPE_CHECKING:
-    from ..enums import FactName, FactState, Family, Protocol, Reason, RemoteState
+    from ..enums import FactName, FactState, Family, Protocol, Reason, RemoteState, RouteSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,4 +112,30 @@ class Status:
             "mappings": [lease.to_dict() for lease in self.leases],
             "checked_at": stamp(self.checked_at),
             "problem": self.problem,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """A route the Host is reached by: its address, where it comes from, what the address
+    reaches, and whether the remote access setting opens and closes it (``switched``: its own
+    entry and what remote access published) or not (the Host's settings keep it open, whatever
+    remote access is). A route is a candidate: never one a device is known to reach."""
+
+    address: str
+    source: RouteSource
+    reach: AddressKind
+    switched: bool
+
+    @property
+    def outside(self) -> bool:
+        """Whether its address may be reached from the internet (public, or a name)."""
+        return self.reach in (AddressKind.PUBLIC, AddressKind.NAMED)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "address": self.address,
+            "source": self.source.value,
+            "reach": self.reach.value,
+            "switched": self.switched,
         }

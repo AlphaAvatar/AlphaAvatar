@@ -18,7 +18,9 @@ export const remote: Messages["remote"] = {
     onConfirmed: (host) => `开 · 由 ${host} 确认`,
     offConfirmed: (host) => `关 · 由 ${host} 确认`,
     hostSetting: (when) => `Host 设置 · ${when}`,
+    lastConfirmed: (host, when) => `${host} 最后确认于 ${when} · 现在未确认`,
   },
+  staleAction: (host) => `${host} 的设置现在未确认：重新读取后才能修改。`,
   local: { title: "本地访问保持可用", line: "开启远程访问并不代表连接一定可用。" },
   enable: "开启远程访问",
   enableDialog: {
@@ -176,6 +178,22 @@ export const remote: Messages["remote"] = {
     },
     routes: (routes) => `路线：${routes}`,
     readAt: (when) => `由 Host 读取 · ${when}`,
+    lastRead: (when) => `Host 最后读取于 ${when} · 不是当前状态`,
+  },
+  history: {
+    reached: "最近一次从外部验证成功",
+    failed: "最近一次从外部检查失败",
+    failedValue: (device, network, when) => `${device} · ${network} · ${when} · 没有连上任何路线`,
+    none: "这台设备上没有记录",
+  },
+  entries: {
+    caption: (host) => `设备如何连接 ${host}`,
+    sources: { asked: "为邀请指定", configured: "在 Host 上设置", automatic: "由远程访问发布" },
+    reach: { public: "公网地址", named: "域名", private: "本地网络", cgnat: "运营商网络", loopback: "这台电脑" },
+    line: (address, source, reach) => `${address} · ${source} · ${reach}`,
+    stays: (host) => `${host} 的设置会让在它上面设置的路线保持开放，与远程访问是否开启无关。`,
+    offOpen: (host) => `远程访问已关闭，但 ${host} 的设置仍让一条外部路线保持开放：关闭远程访问不会关闭它。`,
+    turnOffKeeps: (host, routes) => `${host} 的设置让 ${routes} 保持开放：关闭远程访问不会关闭它，这台电脑自己的管理也保持不变。`,
   },
   refusal: {
     held: (host) => `${host} 的另一次远程访问修改仍在检查中，没有发送任何内容。`,

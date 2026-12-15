@@ -126,6 +126,15 @@ async def certificate():
     return object()
 
 
+def nothing() -> list:
+    """No route the Host's settings keep open."""
+    return []
+
+
+def addresses(keeper: RemoteRoutes) -> list[str]:
+    return [entry.address for entry in keeper.entries()]
+
+
 """The setting"""
 
 
@@ -162,19 +171,19 @@ async def test_a_request_is_read_back_as_applied_not_applied_or_unknown(tmp_path
     await remote.load()
     await remote.change(OWNER, enabled=True, base_revision=0, request_id=request_id(1))
 
-    applied = remote.request(OWNER, request_id(1), 0)
+    applied = await remote.request(OWNER, request_id(1), 0)
     assert (applied.state, applied.revision, applied.enabled) == (RequestState.APPLIED, 1, True)
-    assert remote.request(OWNER, request_id(9), 1).state == RequestState.NOT_APPLIED
+    assert (await remote.request(OWNER, request_id(90), 1)).state == RequestState.NOT_APPLIED
 
     # Past the changes kept: one based on a revision before them cannot be told.
     for n in range(2, remote_setting.KEPT + 3):
         await remote.change(
             OWNER, enabled=n % 2 == 1, base_revision=n - 1, request_id=request_id(n)
         )
-    assert remote.request(OWNER, request_id(1), 0).state == RequestState.UNKNOWN
-    assert remote.request(OWNER, request_id(99), 0).state == RequestState.UNKNOWN
+    assert (await remote.request(OWNER, request_id(1), 0)).state == RequestState.UNKNOWN
+    assert (await remote.request(OWNER, request_id(99), 0)).state == RequestState.UNKNOWN
     latest = remote.setting(OWNER).revision
-    assert remote.request(OWNER, request_id(99), latest).state == RequestState.NOT_APPLIED
+    assert (await remote.request(OWNER, request_id(99), latest)).state == RequestState.NOT_APPLIED
     await remote.aclose()
 
 
@@ -187,10 +196,10 @@ async def test_a_caller_canceled_once_its_write_began_still_has_it_written_and_a
     writing, release = threading.Event(), threading.Event()
     write = remote._write
 
-    def slow(changes) -> None:
+    def slow(*stored) -> None:
         writing.set()
         release.wait(5)
-        write(changes)
+        write(*stored)
 
     monkeypatch.setattr(remote, "_write", slow)
     change = asyncio.create_task(
@@ -227,10 +236,12 @@ async def test_a_setting_that_cannot_be_read_is_unknown_and_never_written_over(t
     applied = Applied()
     remote = RemoteAccess(tmp_path, applied)
     await remote.load()
-    for read in (lambda: remote.setting(OWNER), lambda: remote.request(OWNER, request_id(1), 0)):
-        with pytest.raises(ManagementError) as caught:
-            read()
-        assert caught.value.code == "unreadable"
+    with pytest.raises(ManagementError) as caught:
+        remote.setting(OWNER)
+    assert caught.value.code == "unreadable"
+    with pytest.raises(ManagementError) as caught:
+        await remote.request(OWNER, request_id(1), 0)
+    assert caught.value.code == "unreadable"
     with pytest.raises(ManagementError):
         await remote.change(OWNER, enabled=False, base_revision=0, request_id=request_id(1))
     await remote.aclose()
@@ -246,18 +257,20 @@ async def test_enabled_it_opens_its_entry_publishes_candidates_and_disabled_it_r
 ):
     monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: "192.0.2.10")
     listeners, mapper = FakeListeners(), FakeMapper(found())
-    keeper = RemoteRoutes(listeners, ManagementConfig(local_port=0), certificate, mapper=mapper)
+    keeper = RemoteRoutes(
+        listeners, ManagementConfig(local_port=0), certificate, nothing, mapper=mapper
+    )
 
     await keeper.apply(True, 1)
     assert keeper.status(OWNER).state == RemoteState.CHECKING
     await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
     assert mapper.read == [(40000, True, True)]
-    assert keeper.routes() == ["https://192.0.2.10:40000", f"https://{OUTSIDE}:40000"]
+    assert addresses(keeper) == ["https://192.0.2.10:40000", f"https://{OUTSIDE}:40000"]
     status = keeper.status(OWNER)
     assert status.revision == 1 and status.checked_at is not None  # Never "reachable"
 
     await keeper.apply(False, 2)
-    assert keeper.status(OWNER).state == RemoteState.OFF and keeper.routes() == []
+    assert keeper.status(OWNER).state == RemoteState.OFF and addresses(keeper) == []
     assert listeners.events == ["open", "close"] and mapper.closed == 1
     await keeper.aclose()
 
@@ -271,11 +284,11 @@ async def test_an_entry_it_cannot_open_or_one_behind_a_proxy_is_unavailable_for_
         ),
     ):
         mapper = FakeMapper(found())
-        keeper = RemoteRoutes(listeners, config, certificate, mapper=mapper)
+        keeper = RemoteRoutes(listeners, config, certificate, nothing, mapper=mapper)
         await keeper.apply(True, 1)
         await until(lambda keeper=keeper: keeper.status(OWNER).state == RemoteState.UNAVAILABLE)
         assert keeper.status(OWNER).reason == Reason.LISTENER_UNAVAILABLE
-        assert mapper.read == [] and keeper.routes() == []
+        assert mapper.read == [] and addresses(keeper) == []
         await keeper.aclose()
 
 
@@ -283,11 +296,11 @@ async def test_an_entry_set_is_kept_as_it_listens_without_opening_another():
     listeners = FakeListeners(listen="https://[::]:8092")
     mapper = FakeMapper(found(8092))
     config = ManagementConfig(local_port=0, bind="::", port=8092)
-    keeper = RemoteRoutes(listeners, config, certificate, mapper=mapper)
+    keeper = RemoteRoutes(listeners, config, certificate, nothing, mapper=mapper)
     await keeper.apply(True, 1)
     await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
     assert mapper.read == [(8092, False, True)]  # "::" listens on IPv6 alone
-    assert keeper.routes() == [f"https://{OUTSIDE}:8092"]  # Its own routes are the Host's
+    assert addresses(keeper) == [f"https://{OUTSIDE}:8092"]  # Its own routes are the Host's
     await keeper.apply(False, 2)
     assert listeners.events == ["close"]  # Closing one it did not open is the listeners' no-op
     await keeper.aclose()
@@ -300,12 +313,12 @@ async def test_a_failed_reading_is_unknown_then_read_again_and_a_lease_is_renewe
     monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: None)
     mapper = FakeMapper(OSError("route table unreadable"), found(lifetime=2))
     keeper = RemoteRoutes(
-        FakeListeners(), ManagementConfig(local_port=0), certificate, mapper=mapper
+        FakeListeners(), ManagementConfig(local_port=0), certificate, nothing, mapper=mapper
     )
     await keeper.apply(True, 1)
     await until(lambda: keeper.status(OWNER).state == RemoteState.UNKNOWN)
     assert keeper.status(OWNER).problem == "route table unreadable"
-    assert keeper.routes() == []
+    assert addresses(keeper) == []
 
     await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
     await until(lambda: len(mapper.read) >= 3, timeout=3.0)  # Renewed a second in, not later
@@ -315,7 +328,11 @@ async def test_a_failed_reading_is_unknown_then_read_again_and_a_lease_is_renewe
 
 async def test_a_setting_that_cannot_be_read_leaves_the_routes_off_and_unknown():
     keeper = RemoteRoutes(
-        FakeListeners(), ManagementConfig(local_port=0), certificate, mapper=FakeMapper(found())
+        FakeListeners(),
+        ManagementConfig(local_port=0),
+        certificate,
+        nothing,
+        mapper=FakeMapper(found()),
     )
     await keeper.apply(None, 0)
     status = keeper.status(OWNER)
@@ -354,7 +371,7 @@ async def call(session, method: str, path: str, body=None) -> tuple[int, dict]:
 def doubled(paths: ApplicationPaths, mapper: FakeMapper) -> HostService:
     service = HostService(paths, ManagementConfig(local_port=0, port=0), environ={})
     service.remote_routes = RemoteRoutes(
-        service.listeners, service.config, service.own_tls, mapper=mapper
+        service.listeners, service.config, service.own_tls, service._configured, mapper=mapper
     )
     service.remote = RemoteAccess(paths.host.settings_dir, service.remote_routes.apply)
     return service
@@ -453,7 +470,7 @@ async def test_a_host_started_with_remote_access_enabled_keeps_it_again(
     paths.host.settings_dir.mkdir(parents=True)
     change = {"request_id": request_id(1), "revision": 1, "enabled": True, "at": time.time()}
     (paths.host.settings_dir / "remote.json").write_text(
-        json.dumps({"version": 1, "changes": [change]})
+        json.dumps({"version": 2, "changes": [change], "sealed": []})
     )
     mapper = FakeMapper(Outcome((), (), (), Reason.CGNAT))
     service = doubled(paths, mapper)
@@ -544,3 +561,291 @@ async def test_the_network_entry_limits_what_anyone_asks_and_how_much_they_send(
     finally:
         service.request_stop()
         await run
+
+
+"""Review of 074984cd"""
+
+
+async def test_closing_while_ipv4_listens_and_ipv6_still_starts_leaves_nothing_listening(
+    tmp_path, owned_addresses, socket_root, monkeypatch
+):
+    """R01: the remote entry's runner is owned from the moment it is made: an opening canceled
+    while its IPv4 site listens and its IPv6 site still starts (remote access turned off then)
+    closes what listens, and closing returns only once nothing does."""
+    from aiohttp import web
+
+    from alphaavatar.host.service.management.access.listeners import Listeners
+    from alphaavatar.host.service.management.security.tls import own_certificate
+
+    started, release = asyncio.Event(), asyncio.Event()
+    start = web.TCPSite.start
+
+    async def gated(site: web.TCPSite) -> None:
+        if site._host == "::":  # IPv4 listens by now
+            started.set()
+            await release.wait()
+        await start(site)
+
+    monkeypatch.setattr(web.TCPSite, "start", gated)
+    import socket
+
+    with socket.socket() as probe:  # A free port, known before anything listens on it
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    owned_addresses.add(("127.0.0.1", port))
+    listeners = Listeners(ManagementConfig(local_port=0, port=port), bound=False)
+    await listeners.start(lambda channel: web.Application(), None)
+    owned_addresses.add(listeners.socket_path)
+    served = await asyncio.to_thread(own_certificate, tmp_path)
+    try:
+        opening = asyncio.create_task(listeners.open_remote(served))
+        await asyncio.wait_for(started.wait(), 5)
+
+        opening.cancel()
+        await listeners.close_remote()
+        with contextlib.suppress(asyncio.CancelledError):
+            await opening
+        assert listeners._remote is None and listeners.remote is None
+        with pytest.raises(OSError):
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.close()
+    finally:
+        release.set()
+        await listeners.close()
+
+
+async def test_an_invitation_names_the_routes_the_signed_document_lists_with_their_sources(
+    tmp_path, owned_addresses, socket_root, monkeypatch
+):
+    """R02: with no entry set, remote access's own entry and its routes from outside are in the
+    invitation as in the document; with a LAN entry set, the routes from outside follow it."""
+    from alphaavatar.host.service.management.access import invitation
+
+    monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: "192.0.2.10")
+    monkeypatch.setattr(invitation, "lan_address", lambda family=None: "192.0.2.10")
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    service = doubled(paths, FakeMapper(found))
+    async with running(service, owned_addresses) as local:
+        _, code = await call(local, "POST", "/api/pairing/codes", {})
+        assert code["invitation"] is None and code["routes"] == []  # Nothing listens yet
+
+        change = {"enabled": True, "base_revision": 0, "request_id": request_id(1)}
+        await call(local, "PUT", "/api/remote/setting", change)
+        await until(lambda: service.remote_routes.status(OWNER).state == RemoteState.CANDIDATE)
+        port = service.listeners.remote[0]
+        _, code = await call(local, "POST", "/api/pairing/codes", {"replaces": code["generation"]})
+        _, identity = await call(local, "GET", "/api/host/identity")
+        document = json.loads(identity["document"])["routes"]
+        lan, outside = f"https://192.0.2.10:{port}", f"https://{OUTSIDE}:{port}"
+        assert code["routes"] == [
+            {"address": lan, "source": "automatic"},
+            {"address": outside, "source": "automatic"},
+        ]
+        assert {route["address"] for route in code["routes"]} == set(document)
+        assert code["invitation_url"] == lan and code["tls_spki"] == service.tls_spki
+
+    configured = HostService(
+        ApplicationPaths.from_root(tmp_path / "lan"),
+        ManagementConfig(local_port=0, bind="0.0.0.0", port=0),
+        environ={},
+    )
+    configured.remote_routes = RemoteRoutes(
+        configured.listeners,
+        configured.config,
+        configured.own_tls,
+        configured._configured,
+        mapper=FakeMapper(found),
+    )
+    configured.remote = RemoteAccess(
+        configured.paths.host.settings_dir, configured.remote_routes.apply
+    )
+    async with running(configured, owned_addresses) as local:
+        change = {"enabled": True, "base_revision": 0, "request_id": request_id(1)}
+        await call(local, "PUT", "/api/remote/setting", change)
+        await until(lambda: configured.remote_routes.status(OWNER).state == RemoteState.CANDIDATE)
+        port = int(configured.listen.rsplit(":", 1)[1])
+        _, code = await call(local, "POST", "/api/pairing/codes", {})
+        assert code["routes"] == [
+            {"address": f"https://192.0.2.10:{port}", "source": "configured"},
+            {"address": f"https://{OUTSIDE}:{port}", "source": "automatic"},
+        ]
+        _, status = await call(local, "GET", "/api/remote/status")
+        assert [(e["source"], e["switched"]) for e in status["entries"]] == [
+            ("configured", False),
+            ("automatic", True),
+        ]
+
+
+async def test_a_change_being_written_is_read_back_once_written_and_not_applied_stays_so(
+    tmp_path, monkeypatch
+):
+    """R03: reading a change back while it is being written waits for it (applied, never "not
+    applied" first); a request said not applied is sealed, and refused when it arrives late,
+    after a restart too."""
+    applied = Applied()
+    remote = RemoteAccess(tmp_path, applied)
+    await remote.load()
+    writing, release = threading.Event(), threading.Event()
+    write = remote._write
+
+    def slow(*stored) -> None:
+        writing.set()
+        release.wait(5)
+        write(*stored)
+
+    monkeypatch.setattr(remote, "_write", slow)
+    change = asyncio.create_task(
+        remote.change(OWNER, enabled=True, base_revision=0, request_id=request_id(1))
+    )
+    await asyncio.to_thread(writing.wait, 5)
+    reading = asyncio.create_task(remote.request(OWNER, request_id(1), 0))
+    await asyncio.sleep(0.05)
+    assert not reading.done()  # Waits for the write under way
+    release.set()
+    await change
+    assert (await reading).state == RequestState.APPLIED
+    monkeypatch.setattr(remote, "_write", write)
+
+    # Read back before it arrived: not applied, sealed; arriving after, refused.
+    late = request_id(2)
+    assert (await remote.request(OWNER, late, 1)).state == RequestState.NOT_APPLIED
+    with pytest.raises(ManagementError) as caught:
+        await remote.change(OWNER, enabled=False, base_revision=1, request_id=late)
+    assert caught.value.code == "request_conflict"
+    assert remote.setting(OWNER).enabled is True
+    await remote.aclose()
+
+    again = RemoteAccess(tmp_path, Applied())
+    await again.load()
+    assert (await again.request(OWNER, late, 1)).state == RequestState.NOT_APPLIED
+    with pytest.raises(ManagementError):
+        await again.change(OWNER, enabled=False, base_revision=1, request_id=late)
+    assert again.setting(OWNER) == remote.setting(OWNER)
+    await again.aclose()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {
+            "version": 2,
+            "changes": [{"request_id": "r" * 22, "revision": 1, "enabled": "false", "at": 1.0}],
+            "sealed": [],
+        },
+        {
+            "version": 2,
+            "changes": [{"request_id": "r" * 22, "revision": True, "enabled": True, "at": 1.0}],
+            "sealed": [],
+        },
+        {"version": "2", "changes": [], "sealed": []},
+        {"version": 1, "changes": []},
+        {
+            "version": 2,
+            "changes": [{"request_id": "short", "revision": 1, "enabled": True, "at": 1.0}],
+            "sealed": [],
+        },
+        {
+            "version": 2,
+            "changes": [
+                {"request_id": "r" * 22, "revision": 1, "enabled": True, "at": 1.0, "more": 1}
+            ],
+            "sealed": [],
+        },
+        {"version": 2, "changes": [], "sealed": "r" * 22},
+    ],
+)
+async def test_a_store_whose_fields_are_not_of_their_types_is_unknown_never_enabled(
+    tmp_path, stored
+):
+    """R04: valid JSON with a field of another type (the text "false", a boolean revision), or
+    of another version, is no setting: remote access kept closed and unknown, the file kept."""
+    path = tmp_path / "remote.json"
+    path.write_text(json.dumps(stored))
+    applied = Applied()
+    remote = RemoteAccess(tmp_path, applied)
+    await remote.load()
+    with pytest.raises(ManagementError) as caught:
+        remote.setting(OWNER)
+    assert caught.value.code == "unreadable"
+    await remote.aclose()
+    assert applied.calls == [(None, 0)]
+    assert json.loads(path.read_text()) == stored
+
+
+async def test_a_configured_public_address_is_a_route_from_outside_with_or_without_a_gateway(
+    tmp_path, owned_addresses, socket_root, monkeypatch
+):
+    """A server at a public IP or EIP (``management.url``): with an entry set, a candidate route
+    from outside even when no gateway maps anything, and open whatever remote access is; with
+    none set, published with remote access's own entry and closed with it."""
+    from alphaavatar.host.service.management.access import invitation
+
+    monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: "172.30.18.129")
+    monkeypatch.setattr(invitation, "lan_address", lambda family=None: "172.30.18.129")
+    eip = "https://47.100.1.2:8092"
+    nothing_mapped = Outcome((), (), (), Reason.GATEWAY_UNSUPPORTED)
+
+    service = HostService(
+        ApplicationPaths.from_root(tmp_path / "set"),
+        ManagementConfig(local_port=0, bind="0.0.0.0", port=0, url=eip),
+        environ={},
+    )
+    service.remote_routes = RemoteRoutes(
+        service.listeners,
+        service.config,
+        service.own_tls,
+        service._configured,
+        mapper=FakeMapper(nothing_mapped),
+    )
+    service.remote = RemoteAccess(service.paths.host.settings_dir, service.remote_routes.apply)
+    async with running(service, owned_addresses) as local:
+        _, status = await call(local, "GET", "/api/remote/status")
+        assert status["state"] == "off"
+        lan = f"https://172.30.18.129:{int(service.listen.rsplit(':', 1)[1])}"
+        assert status["entries"] == [  # Kept open by the settings, whatever remote access is
+            {"address": eip, "source": "configured", "reach": "public", "switched": False},
+            {"address": lan, "source": "configured", "reach": "private", "switched": False},
+        ]
+        change = {"enabled": True, "base_revision": 0, "request_id": request_id(1)}
+        await call(local, "PUT", "/api/remote/setting", change)
+        await until(lambda: service.remote_routes.status(OWNER).state != RemoteState.CHECKING)
+        _, status = await call(local, "GET", "/api/remote/status")
+        assert (status["state"], status["reason"], status["routes"]) == (
+            "candidate",
+            "gateway_unsupported",
+            [eip],
+        )
+        _, code = await call(local, "POST", "/api/pairing/codes", {})
+        assert code["routes"][0] == {"address": eip, "source": "configured"}
+
+    own = HostService(
+        ApplicationPaths.from_root(tmp_path / "own"),
+        ManagementConfig(local_port=0, port=0, url=eip),
+        environ={},
+    )
+    own.remote_routes = RemoteRoutes(
+        own.listeners, own.config, own.own_tls, own._configured, mapper=FakeMapper(nothing_mapped)
+    )
+    own.remote = RemoteAccess(own.paths.host.settings_dir, own.remote_routes.apply)
+    async with running(own, owned_addresses) as local:
+        _, identity = await call(local, "GET", "/api/host/identity")
+        assert eip not in json.loads(identity["document"])["routes"]  # Nothing listens for it
+        change = {"enabled": True, "base_revision": 0, "request_id": request_id(1)}
+        await call(local, "PUT", "/api/remote/setting", change)
+        await until(lambda: own.remote_routes.status(OWNER).state == RemoteState.CANDIDATE)
+        owned_addresses.add(("127.0.0.1", own.listeners.remote[0]))
+        _, identity = await call(local, "GET", "/api/host/identity")
+        assert eip in json.loads(identity["document"])["routes"]  # The document's set of routes
+        _, status = await call(local, "GET", "/api/remote/status")
+        assert status["entries"][0] == {
+            "address": eip,
+            "source": "configured",
+            "reach": "public",
+            "switched": True,
+        }
+
+        change = {"enabled": False, "base_revision": 1, "request_id": request_id(2)}
+        await call(local, "PUT", "/api/remote/setting", change)
+        await until(lambda: own.remote_routes.status(OWNER).state == RemoteState.OFF)
+        _, identity = await call(local, "GET", "/api/host/identity")
+        assert eip not in json.loads(identity["document"])["routes"]

@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -40,14 +42,14 @@ import aiohttp
 from ...invitation import address_url
 from ..enums import AddressKind, FactName, FactState, Family, Protocol, Reason
 from ..network import classify, read_local
-from ..schemas import Fact, Outcome, Ports
+from ..schemas import Fact, Lease, Outcome, Ports
 from . import natpmp, pcp, upnp
 from .datagram import NoAnswer
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from ..schemas import Gateway, Lease, Local
+    from ..schemas import Gateway, Local
 
 LIFETIME = 7200  # Two hours, renewed halfway (RFC 6886's recommendation)
 RELEASE_WAIT = 3.0
@@ -82,21 +84,45 @@ class Mapper:
         self._ports = ports or Ports()
         self._local, self._clock = local, clock
 
-        # The UPnP gateway found last, asked again before searching anew; and the leases held,
-        # one per family, each kept from when it is granted until it is removed.
+        # The UPnP gateway found last, asked again before searching anew; the leases held, one
+        # per family, each kept from when it is granted until it is removed; and the mappings
+        # being asked for, each kept from before it is asked until an answer says whether it
+        # was made, so that one asked for and canceled, or whose answer was lost after it was
+        # sent, is removed too.
         self._gateway: Gateway | None = None
         self._held: dict[Family, Lease] = {}
+        self._asking: list[Lease] = []
 
     @property
     def held(self) -> tuple[Lease, ...]:
-        """The mappings granted and not removed: removed again by ``close``."""
-        return tuple(self._held.values())
+        """The mappings granted, or asked for and maybe made, not removed: ``close`` removes
+        them."""
+        return (*self._held.values(), *self._asking)
 
     @staticmethod
     def _found(name: FactName, at: float, value: str | None) -> Fact:
         return Fact(name, FactState.FOUND if value else FactState.NONE, at, value)
 
+    @staticmethod
+    def _same_asking(one: Lease, other: Lease) -> bool:
+        """Whether two leases are the same one asked for (its gateway learned meanwhile)."""
+        fields = ("protocol", "family", "internal", "internal_port", "handle")
+        return all(getattr(one, name) == getattr(other, name) for name in fields)
+
     """Gateways"""
+
+    def _settled(self, intent: Lease) -> None:
+        """An answer said whether ``intent`` was made: no longer kept as being asked for."""
+        self._asking = [lease for lease in self._asking if not self._same_asking(lease, intent)]
+
+    async def _gateway_at(
+        self, session: aiohttp.ClientSession, location: str | None
+    ) -> Gateway | None:
+        """The UPnP gateway whose description is at ``location``: the one found last, or read
+        again."""
+        if self._gateway is not None and self._gateway.location == location:
+            return self._gateway
+        return await upnp.describe(session, location) if location is not None else None
 
     async def _found_gateway(self, session: aiohttp.ClientSession) -> Gateway | None:
         """The UPnP gateway found last, or the first one an SSDP search finds now."""
@@ -112,37 +138,66 @@ class Mapper:
 
     """IPv4"""
 
-    async def _pcp(self, local: Local, port: int, held: Lease | None) -> Lease:
+    def _intent(self, protocol: Protocol, local: Local, port: int, held: Lease | None) -> Lease:
+        """What asking ``protocol`` may make, known before it is asked: the lease it holds
+        (renewed), or a new one, PCP's nonce chosen now (what removing it needs)."""
+        if held is not None:
+            return held
+
+        assert local.ipv4 is not None
+        nonce = os.urandom(12).hex() if protocol == Protocol.PCP else None
+        gateway = local.gateway if protocol != Protocol.UPNP else None  # Known once found
+        return Lease(
+            protocol,
+            Family.IPV4,
+            local.ipv4,
+            port,
+            None,
+            port,
+            self._lifetime,
+            self._clock(),
+            nonce,
+            gateway,
+        )
+
+    async def _pcp(self, local: Local, port: int, intent: Lease) -> Lease:
         assert local.gateway is not None and local.ipv4 is not None
         return await pcp.map_tcp(
             local.gateway,
             local.ipv4,
             port,
-            external_port=held.external_port if held is not None else port,
+            external_port=intent.external_port,
             lifetime=self._lifetime,
-            nonce=held.handle if held is not None else None,
+            nonce=intent.handle,
             port=self._ports.pcp,
         )
 
-    async def _natpmp(self, local: Local, port: int, held: Lease | None) -> Lease:
+    async def _natpmp(self, local: Local, port: int, intent: Lease) -> Lease:
         assert local.gateway is not None and local.ipv4 is not None
         return await natpmp.map_tcp(
             local.gateway,
             local.ipv4,
             port,
-            external_port=held.external_port if held is not None else port,
+            external_port=intent.external_port,
             lifetime=self._lifetime,
             port=self._ports.natpmp,
         )
 
-    async def _upnp(self, local: Local, port: int, held: Lease | None) -> Lease:
+    async def _upnp(self, local: Local, port: int, intent: Lease) -> Lease:
         assert local.ipv4 is not None
-        external = held.external_port if held is not None else port
         async with aiohttp.ClientSession() as session:
             gateway = await self._found_gateway(session)
             if gateway is None:
                 raise NoAnswer("No UPnP gateway answered")
 
+            # Where it is asked is where it is removed.
+            self._asking = [
+                replace(lease, gateway=gateway.location)
+                if self._same_asking(lease, intent)
+                else lease
+                for lease in self._asking
+            ]
+            external = intent.external_port
             try:
                 return await upnp.map_tcp(
                     session,
@@ -166,7 +221,9 @@ class Mapper:
         self, local: Local, port: int, held: Lease | None
     ) -> tuple[Lease | None, list[str]]:
         """A mapping, by the protocol that held the last one first (renewing it): the lease, or
-        None and what each protocol that answered refused."""
+        None and what each protocol that answered refused. A new one asked for is kept to be
+        removed (``_asking``) until an answer says it was not made: refused, or no answer at
+        all (no such service); sent and then unanswered, or canceled, it stays kept."""
         order = [Protocol.PCP, Protocol.NAT_PMP, Protocol.UPNP]
         if held is not None:
             order.remove(held.protocol)
@@ -176,13 +233,39 @@ class Mapper:
         refusals: list[str] = []
         for protocol in order:
             same = held if held is not None and held.protocol == protocol else None
+            intent = self._intent(protocol, local, port, same)
+            if same is None:
+                self._asking.append(intent)
             try:
-                return await asks[protocol](local, port, same), refusals
-            except SILENT:
+                lease = await asks[protocol](local, port, intent)
+            except (NoAnswer, pcp.Unsupported):
+                self._settled(intent)  # Nothing answered: nothing made
                 continue
+            except (aiohttp.ClientError, TimeoutError):
+                continue  # Sent, no answer: it may be made, kept to be removed
             except REFUSED as error:
+                self._settled(intent)
                 refusals.append(f"{protocol.value}: {error}")
+                continue
+
+            self._settled(intent)
+            return lease, refusals
         return None, refusals
+
+    async def _outside_address(self, lease: Lease) -> str | None:
+        """The outside address of a mapping held, as its gateway says it (PCP's answer holds
+        it); None when it cannot be read."""
+        if lease.external is not None or lease.gateway is None:
+            return lease.external
+
+        try:
+            if lease.protocol == Protocol.NAT_PMP:
+                return await natpmp.external_address(lease.gateway, port=self._ports.natpmp)
+            async with aiohttp.ClientSession() as session:
+                gateway = await self._gateway_at(session, lease.gateway)
+                return await upnp.external_address(session, gateway) if gateway else None
+        except (NoAnswer, natpmp.Refused, upnp.Refused, aiohttp.ClientError, TimeoutError):
+            return None
 
     """IPv6"""
 
@@ -211,6 +294,21 @@ class Mapper:
         refusals: list[str] = []
         if local.router6 is not None:
             same = held if held is not None and held.protocol == Protocol.PCP else None
+            nonce = same.handle if same is not None else os.urandom(12).hex()
+            intent = Lease(
+                Protocol.PCP,
+                Family.IPV6,
+                local.ipv6,
+                port,
+                None,
+                port,
+                self._lifetime,
+                self._clock(),
+                nonce,
+                local.router6,
+            )
+            if same is None:
+                self._asking.append(intent)
             try:
                 lease = await pcp.map_tcp(
                     local.router6,
@@ -218,13 +316,15 @@ class Mapper:
                     port,
                     external_port=port,
                     lifetime=self._lifetime,
-                    nonce=same.handle if same is not None else None,
+                    nonce=nonce,
                     port=self._ports.pcp,
                 )
+                self._settled(intent)
                 return lease, refusals
             except (NoAnswer, pcp.Unsupported):
-                pass
+                self._settled(intent)
             except pcp.Refused as error:
+                self._settled(intent)
                 refusals.append(f"pcp: {error}")
 
         if local.gateway is not None:
@@ -237,15 +337,6 @@ class Mapper:
         return None, refusals
 
     """Releasing"""
-
-    async def _gateway_at(
-        self, session: aiohttp.ClientSession, location: str | None
-    ) -> Gateway | None:
-        """The UPnP gateway whose description is at ``location``: the one found last, or read
-        again."""
-        if self._gateway is not None and self._gateway.location == location:
-            return self._gateway
-        return await upnp.describe(session, location) if location is not None else None
 
     async def _release_one(self, lease: Lease) -> None:
         """Ask whoever granted ``lease`` to remove it."""
@@ -279,15 +370,16 @@ class Mapper:
                 else:
                     await upnp.unmap_tcp(session, gateway, lease.external_port)
 
-    async def _release(self, family: Family) -> None:
-        """Remove the lease held for ``family``, given a few seconds: one the gateway does not
-        remove ends with its lifetime. No longer held either way."""
-        lease = self._held.pop(family, None)
-        if lease is None:
-            return
-
+    async def _remove(self, lease: Lease) -> None:
+        """Ask for ``lease`` to be removed, given a few seconds: one the gateway does not remove
+        ends with its lifetime."""
         with contextlib.suppress(Exception):
             await asyncio.wait_for(self._release_one(lease), RELEASE_WAIT)
+
+    async def _release(self, family: Family) -> None:
+        """Remove the lease held for ``family``: no longer held either way."""
+        if (lease := self._held.pop(family, None)) is not None:
+            await self._remove(lease)
 
     """Readings"""
 
@@ -302,20 +394,24 @@ class Mapper:
             held = None
 
         lease, refusals = await self._ipv4(local, port, held)
-        done = self._clock()
+        mapped = self._clock()
         if lease is None:
             await self._release(Family.IPV4)
             state = FactState.FAILED if refusals else FactState.NONE
-            facts.append(Fact(FactName.MAPPING, state, done, None, "; ".join(refusals) or None))
+            facts.append(Fact(FactName.MAPPING, state, mapped, None, "; ".join(refusals) or None))
             reason = Reason.MAPPING_REFUSED if refusals else Reason.GATEWAY_UNSUPPORTED
             return None, reason, refusals
 
         if held is not None and (held.protocol, held.gateway) != (lease.protocol, lease.gateway):
             await self._release(Family.IPV4)  # Granted anew by another: the old one removed
-        self._held[Family.IPV4] = lease
+        self._held[Family.IPV4] = lease  # Held before anything more is asked: removed by close
 
+        outside = await self._outside_address(lease)
+        lease = replace(lease, external=outside)
+        self._held[Family.IPV4] = lease
+        done = self._clock()
         kind = classify(lease.external) if lease.external is not None else None
-        facts.append(Fact(FactName.MAPPING, FactState.FOUND, done, lease.protocol.value))
+        facts.append(Fact(FactName.MAPPING, FactState.FOUND, mapped, lease.protocol.value))
         state = FactState.FOUND if kind is not None else FactState.FAILED
         facts.append(Fact(FactName.EXTERNAL_IPV4, state, done, lease.external, kind))
         if kind == AddressKind.PUBLIC and lease.external is not None:
@@ -389,6 +485,10 @@ class Mapper:
         return Outcome(tuple(facts), self.held, tuple(routes), reason, "; ".join(problems) or None)
 
     async def close(self) -> None:
-        """Remove every mapping held, each given a few seconds."""
+        """Remove every mapping held, and every one asked for that may have been made, each
+        given a few seconds."""
         for family in list(self._held):
             await self._release(family)
+        asking, self._asking = self._asking, []
+        for lease in asking:
+            await self._remove(lease)

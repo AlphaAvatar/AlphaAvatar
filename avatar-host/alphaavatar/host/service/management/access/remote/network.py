@@ -25,6 +25,7 @@ import ipaddress
 import socket
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ..invitation import lan_address
 from .enums import AddressKind
@@ -102,6 +103,26 @@ def classify(address: str) -> AddressKind:
     parsed = ipaddress.IPv4Address(address)
     if parsed in CGNAT:
         return AddressKind.CGNAT
+    return AddressKind.PUBLIC if parsed.is_global else AddressKind.PRIVATE
+
+
+def reach_of(url: str) -> AddressKind:
+    """What a route's address reaches: an IPv4 address as ``classify`` says, an IPv6 one by its
+    scope, and a name as its DNS leads (``localhost``, ``.local`` names and names of one label
+    stay on this machine or its network)."""
+    host = (urlsplit(url).hostname or "").lower()
+    try:
+        parsed = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        if host == "localhost":
+            return AddressKind.LOOPBACK
+        local = host.endswith(".local") or "." not in host
+        return AddressKind.PRIVATE if local else AddressKind.NAMED
+
+    if parsed.is_loopback:
+        return AddressKind.LOOPBACK
+    if isinstance(parsed, ipaddress.IPv4Address):
+        return classify(str(parsed))
     return AddressKind.PUBLIC if parsed.is_global else AddressKind.PRIVATE
 
 

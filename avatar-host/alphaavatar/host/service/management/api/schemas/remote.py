@@ -18,11 +18,21 @@ from __future__ import annotations
 
 from pydantic import Field, model_validator
 
-from ...access.remote.enums import FactName, FactState, Family, Protocol, Reason, RemoteState
+from ...access.remote.enums import (
+    AddressKind,
+    FactName,
+    FactState,
+    Family,
+    Protocol,
+    Reason,
+    RemoteState,
+    RouteSource,
+)
 from ...components.remote.enums import RequestState
+from ...components.remote.schemas import REQUEST_ID as STORED_REQUEST_ID
 from .base import Answer, Body, Query
 
-REQUEST_ID = r"^[A-Za-z0-9_-]{22}$"  # 22 base64url characters, made by the caller
+REQUEST_ID = f"^{STORED_REQUEST_ID.pattern}$"  # As the setting keeps it
 
 
 class RemoteSettingView(Answer):
@@ -99,6 +109,17 @@ class RemoteMapping(Answer):
     expires_at: str
 
 
+class RemoteEntry(Answer):
+    """A route the Host is reached by: where it comes from, what its address reaches, and
+    whether remote access opens and closes it (``switched``) or the Host's settings keep it open
+    whatever remote access is (a configured public IP, EIP or name, say)."""
+
+    address: str
+    source: RouteSource
+    reach: AddressKind
+    switched: bool
+
+
 class RemoteStatus(Answer):
     """How remote access stands, as the Host can tell it, for the setting's ``revision``: its
     state and, when unavailable, why; the routes it publishes from outside, candidates until a
@@ -108,6 +129,7 @@ class RemoteStatus(Answer):
     host_id: str
     state: RemoteState
     revision: int
+    entries: list[RemoteEntry]
     reason: Reason | None
     routes: list[str]
     facts: list[RemoteFact]

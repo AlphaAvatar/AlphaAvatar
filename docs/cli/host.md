@@ -3,7 +3,7 @@
 Run the Host management service, and manage the Host that runs for an application home.
 
 ```bash
-alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT]
+alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT] [--url URL]
 alphaavatar host status [--json]
 alphaavatar host stop
 alphaavatar host locate
@@ -58,8 +58,8 @@ service with one lifecycle:
   is, [as its identity signs it](#the-hosts-identity), and how to pair; everything else needs a
   [paired](#pairing-devices) device's credential.
 
-`--local-port`, `--bind` and `--port` override the settings below for this run; port `0` takes a
-free one.
+`--local-port`, `--bind`, `--port` and `--url` override the settings below for this run; port `0`
+takes a free one.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -321,10 +321,14 @@ IPv6 address all keep it from working.
   base64url characters); the Host writes it once, its revision one higher. A request whose answer
   was lost is read back by that ID (`GET /api/remote/setting?request_id=…&base_revision=…`):
   `applied` (at which revision), `not_applied` (every change after its base is kept, and it is
-  none), or `unknown` (older than the 16 changes kept). Sent again, the same request changes
-  nothing; another change under its ID is refused (`request_conflict`), one over a revision no
-  longer held too (`revision_conflict`). A setting that cannot be read leaves remote access off
-  and its setting unknown, never written over; the Host still starts.
+  none), or `unknown` (older than the 16 changes kept). Reading back waits for a change being
+  written; `not_applied` is final: the request is sealed before it is said (the last 64 kept), and
+  should it still arrive late it is refused (`request_conflict`), never applied. Sent again, the
+  same request changes nothing; another change under its ID is refused (`request_conflict`), one
+  over a revision no longer held too (`revision_conflict`). A setting that cannot be read, or
+  whose store is of another version or has a field of another type (the text `"false"` for a
+  boolean, say), leaves remote access off and its setting unknown, never written over; the Host
+  still starts.
 - **While enabled**, the Host listens on its network entry: the one set, or, with no `bind`, one of
   its own on every address at `port` (IPv4, and IPv6 where this machine has it). A `bind` on
   loopback is a TLS proxy's to expose: remote access then has no entry of its own
@@ -340,8 +344,27 @@ IPv6 address all keep it from working.
   address is public (a carrier's, 100.64.0.0/10, or a private one beyond another router reach
   nothing from outside, and their mapping is removed again); and this machine's global IPv6
   address, published as it is, with its router asked to let connections in (PCP, or UPnP IGDv2's
-  firewall control). The Host's document lists them after its other routes, its sequence rising
-  when they change.
+  firewall control). A mapping is the Host's to remove from before it is asked for: one asked for
+  and canceled, or whose outside address could not be read, is removed too. The Host's document
+  lists every route with its others (a set: its sequence rising when they change), and so does
+  every invitation.
+- **Which ways in it opens and closes**: those it published (its own entry, a mapping, the IPv6
+  address), and, with no `bind`, `management.url` with its own entry. A network entry the Host's
+  settings set (`bind`, and `url` with it) stays open whatever remote access is, and so does the
+  local socket and the local entry: turning remote access off never closes them, nor says every
+  way in is closed. The status and every invitation name each route with its source
+  (`configured`, `automatic`, or `asked` for an invitation's own address), what its address
+  reaches (`public`, `private`, `cgnat`, `loopback`, or `named`), and whether remote access opens
+  and closes it (`switched`).
+- **A server at a public IP or EIP** (a cloud machine, say, whose own address is private and
+  whose gateway answers no mapping protocol): its public address is `management.url`, with the
+  network entry set or remote access's own (`alphaavatar host start --bind 0.0.0.0 --url
+  https://203.0.113.10:8092`, or the same in the settings; the provider's firewall or security
+  group lets that port in). It is then a candidate route from outside, in the document, the
+  invitation and the status, whether or not a gateway maps anything; the owner makes an
+  invitation (`alphaavatar host pair`), a phone scans it, proves the Host's identity and pairs, and
+  connects by it from then on. A name, a dynamic DNS name or a forwarder in front is the same
+  `url`.
 - **Its status** (`GET /api/remote/status`) is the Host's word, read apart from the setting:
   `off`, `checking`, `candidate` (routes published), `unavailable` with why (`cgnat`,
   `double_nat`, `gateway_unsupported`, `mapping_refused`, `no_network`, `listener_unavailable`,
@@ -455,7 +478,7 @@ hash of all of it.
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
-| `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given), named by `operation` (22 base64url characters): sent again while the Host keeps it, the code it made, never a second one. With `replaces` (the generation the caller last saw, or null), made only while that is still the current code; else `pairing_code_changed`, nothing made, so a creation arriving late never ends a newer code or its waiting requests. The current one and its requests |
+| `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given, then every route of the Host's document, each answered with its source in `routes`), named by `operation` (22 base64url characters): sent again while the Host keeps it, the code it made, never a second one. With `replaces` (the generation the caller last saw, or null), made only while that is still the current code; else `pairing_code_changed`, nothing made, so a creation arriving late never ends a newer code or its waiting requests. The current one and its requests |
 | `GET /api/pairing/codes/operations/{operation}` | pair | What became of the code asked for as `operation` (`pending`, `done` with the code as it is now, `failed`); never makes one. `not_found`: no record of it now, which says neither that it ended nor that it was never made (it may not have arrived yet); the current code is left as it is |
 | `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
 | `GET`, `DELETE /api/pairing/requests/{id}` | the request's credential | Its state and, once approved, the device's ID; withdraw it |

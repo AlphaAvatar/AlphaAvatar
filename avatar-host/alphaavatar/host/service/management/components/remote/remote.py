@@ -17,12 +17,15 @@ network. How it stands is apart (``access.remote``): this is what was asked for.
 The setting is declarative and versioned (``settings/host/remote.json``): a client writes
 whether it is enabled, naming the revision it read and a request ID of its own, and the Host
 writes it once, its revision one higher. A request whose answer was lost is read back by its ID
-(``request``), never sent again: written (at which revision), not written, or, older than the
-changes kept, unknown. The same request sent again writes nothing.
+(``request``), never sent again, once a change being written has been: written (at which
+revision), not written, or, older than the changes kept, unknown. Not written is final: the
+request is sealed before it is said, and refused should it still arrive (a late answer's
+request on a connection the client gave up). The same request sent again writes nothing.
 
 Each change written is applied after it (``apply``, given by the Host), in the order written,
 whatever happens to the caller once its write began. A setting that cannot be read is unknown,
-never off, and never written over.
+never off, and never written over: a store of another version, or whose fields are not of
+their own types, is not taken for any setting.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import contextlib
 import json
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.cleanup import wait_for_cleanup
 
@@ -40,7 +43,7 @@ from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
 from .enums import RequestState
-from .schemas import Change, Request, Setting
+from .schemas import Change, Request, Setting, request_id_of
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -53,8 +56,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STORE = "remote.json"
-FORMAT = 1
+FORMAT = 2
 KEPT = 16  # The changes kept, for requests read back
+SEALED = 64  # The requests read back as not applied, kept refused
 
 
 class RemoteAccess:
@@ -65,9 +69,11 @@ class RemoteAccess:
         self._path = settings_dir / STORE
         self._apply = apply
 
-        # The changes written, the last one the setting, or why they could not be read (then
-        # never written over); one write at a time.
+        # The changes written, the last one the setting; the requests read back as not
+        # applied, never applied after; or why they could not be read (then never written
+        # over). One write, or reading back, at a time.
         self._changes: tuple[Change, ...] = ()
+        self._sealed: tuple[str, ...] = ()
         self._unread: ManagementError | None = None
         self._writing = asyncio.Lock()
 
@@ -85,26 +91,51 @@ class RemoteAccess:
             "unreadable", f"The remote access setting cannot be read: {self._path} ({why})"
         )
 
-    def _read(self) -> tuple[Change, ...]:
+    @staticmethod
+    def _parsed(data: Any) -> tuple[tuple[Change, ...], tuple[str, ...]]:
+        """The changes and sealed requests a store holds, exactly as this version writes them
+        (``ValueError`` otherwise): its version, each field of its own type, the revisions one
+        after another, each request ID once."""
+        if not isinstance(data, dict) or set(data) != {"version", "changes", "sealed"}:
+            raise ValueError("not a remote access setting")
+        if type(data["version"]) is not int or data["version"] != FORMAT:
+            raise ValueError(f"of another version: {data['version']!r}")
+        if not isinstance(data["changes"], list) or not isinstance(data["sealed"], list):
+            raise ValueError("its changes or sealed requests are not lists")
+
+        changes = tuple(Change.from_stored(item) for item in data["changes"])
+        sealed = tuple(request_id_of(item) for item in data["sealed"])
+        revisions = [change.revision for change in changes]
+        if revisions and revisions != list(range(revisions[0], revisions[0] + len(revisions))):
+            raise ValueError("its revisions are not one after another")
+        ids = [change.request_id for change in changes] + list(sealed)
+        if len(set(ids)) != len(ids) or len(changes) > KEPT or len(sealed) > SEALED:
+            raise ValueError("a request ID twice, or more than are kept")
+        return changes, sealed
+
+    def _read(self) -> tuple[tuple[Change, ...], tuple[str, ...]]:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return ()
+            return (), ()
         except (OSError, ValueError) as error:
             raise self._unreadable(str(error)) from None
-        if not isinstance(data, dict) or data.get("version") != FORMAT:
-            raise self._unreadable("not a remote access setting of this version")
 
         try:
-            return tuple(Change.from_stored(item) for item in data["changes"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise self._unreadable(f"a change unreadable: {error}") from None
+            return self._parsed(data)
+        except ValueError as error:
+            raise self._unreadable(str(error)) from None
 
-    def _write(self, changes: tuple[Change, ...]) -> None:
-        """Replace the kept changes, under the settings lock; the file is private (0600)."""
+    def _write(self, changes: tuple[Change, ...], sealed: tuple[str, ...]) -> None:
+        """Replace the kept changes and sealed requests, under the settings lock; the file is
+        private (0600)."""
         from alphaavatar.agents.utils.files.atomic import locked_directory, write_text_atomic
 
-        stored = {"version": FORMAT, "changes": [change.to_stored() for change in changes]}
+        stored = {
+            "version": FORMAT,
+            "changes": [change.to_stored() for change in changes],
+            "sealed": list(sealed),
+        }
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with locked_directory(self._path.parent):
             write_text_atomic(self._path, json.dumps(stored, indent=2) + "\n")
@@ -142,7 +173,7 @@ class RemoteAccess:
     async def _commit(self, changes: tuple[Change, ...]) -> None:
         """Write ``changes`` and apply the last, as one commit: once its write begins it is
         finished, whatever happens to the caller; a write that fails changes nothing."""
-        await asyncio.to_thread(self._write, changes)
+        await asyncio.to_thread(self._write, changes, self._sealed)
         self._changes = changes
         self._follow(self._setting.enabled, self._setting.revision)
 
@@ -154,18 +185,36 @@ class RemoteAccess:
         self._readable()
         return self._setting
 
-    def request(self, principal: Principal, request_id: str, base_revision: int) -> Request:
+    async def _seal(self, request_id: str) -> None:
+        """Keep ``request_id`` refused from now on (the oldest let go past ``SEALED``), written
+        before it is said not applied: once its write begins it is finished."""
+        sealed = (*self._sealed, request_id)[-SEALED:]
+
+        async def write() -> None:
+            await asyncio.to_thread(self._write, self._changes, sealed)
+            self._sealed = sealed
+
+        await wait_for_cleanup(asyncio.create_task(write(), name="remote_seal"))
+
+    async def request(self, principal: Principal, request_id: str, base_revision: int) -> Request:
         """What became of the change ``request_id`` made on ``base_revision``, read back
-        without sending it again."""
+        without sending it again, once a change being written has been. Not applied is final:
+        the request is sealed first, so that, arriving late, it is refused, never applied."""
         permit(principal, Action.REMOTE_READ)
         self._readable()
-        if (found := self._made(request_id)) is not None:
-            return Request(request_id, RequestState.APPLIED, found.revision, found.enabled)
+        async with self._writing:
+            if (found := self._made(request_id)) is not None:
+                return Request(request_id, RequestState.APPLIED, found.revision, found.enabled)
+            if request_id in self._sealed:
+                return Request(request_id, RequestState.NOT_APPLIED)
 
-        # Not among those kept: not written, when every change after its base is kept.
-        oldest = self._changes[0].revision if self._changes else 1
-        known = oldest <= base_revision + 1
-        return Request(request_id, RequestState.NOT_APPLIED if known else RequestState.UNKNOWN)
+            # Not among those kept: not written, when every change after its base is kept.
+            oldest = self._changes[0].revision if self._changes else 1
+            if oldest > base_revision + 1:
+                return Request(request_id, RequestState.UNKNOWN)
+
+            await self._seal(request_id)
+            return Request(request_id, RequestState.NOT_APPLIED)
 
     async def change(
         self, principal: Principal, *, enabled: bool, base_revision: int, request_id: str
@@ -180,6 +229,10 @@ class RemoteAccess:
                 if (same.enabled, same.revision) != (enabled, base_revision + 1):
                     raise ManagementError("request_conflict", "This request ID made another change")
                 return self._setting
+            if request_id in self._sealed:
+                raise ManagementError(
+                    "request_conflict", "This request was read back as not applied: make a new one"
+                )
 
             held = self._setting
             if held.revision != base_revision:
@@ -200,7 +253,7 @@ class RemoteAccess:
         """Read the setting kept and apply it: once the Host listens. One that cannot be read is
         applied as unknown (the Host still starts)."""
         try:
-            self._changes = await asyncio.to_thread(self._read)
+            self._changes, self._sealed = await asyncio.to_thread(self._read)
         except ManagementError as error:
             logger.error("%s", error.message)
             self._unread = error

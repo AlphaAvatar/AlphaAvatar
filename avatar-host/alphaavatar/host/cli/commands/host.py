@@ -262,7 +262,9 @@ def stop() -> int:
 """Host commands"""
 
 
-def serve(bind: str | None, port: int | None, local_port: int | None = None) -> int:
+def serve(
+    bind: str | None, port: int | None, local_port: int | None = None, url: str | None = None
+) -> int:
     """``alphaavatar host start``: the management service in the foreground, no Avatar yet."""
     import asyncio
 
@@ -288,7 +290,7 @@ def serve(bind: str | None, port: int | None, local_port: int | None = None) -> 
     try:
         logs.activate()
         try:
-            config = management_config(paths, bind=bind, port=port, local_port=local_port)
+            config = management_config(paths, bind=bind, port=port, local_port=local_port, url=url)
             service = HostService(paths, config, environ=environ, logs=logs)
         except ManagementError as error:
             print(f"Cannot start the Host: {error.message}", file=sys.stderr)

@@ -189,6 +189,12 @@ export class RouteProber {
   }
 
   /** The network as the platform tells it now. */
+  /** The device's network, and which one (its `epoch`, changed by every change of network,
+   * one back to the same kind included). */
+  get current(): { readonly kind: NetworkKind; readonly epoch: number } {
+    return this.#network.current();
+  }
+
   get network(): NetworkKind {
     return this.#network.current().kind;
   }

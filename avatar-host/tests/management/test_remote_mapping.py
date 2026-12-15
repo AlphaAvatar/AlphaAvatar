@@ -18,6 +18,9 @@ are the tests' own."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+
 import aiohttp
 import pytest
 from gateway_doubles import IGD2, Igd, PortGateway, closed_port, igd, port_gateway
@@ -372,3 +375,99 @@ async def test_an_answer_too_large_and_an_argument_with_markup_are_kept_in_their
         assert b"<A>&lt;b&gt;&amp;</A>" in received[-1]
     finally:
         await runner.cleanup()
+
+
+"""Review of 074984cd"""
+
+
+async def test_a_mapping_whose_outside_address_cannot_be_read_is_still_removed(
+    owned_addresses, quick
+):
+    """R05: a mapping is held from when the gateway grants it: its outside address unreadable
+    (NAT-PMP's never answered; UPnP's refused, on a router of permanent leases only), it is
+    removed, never left on the gateway."""
+    closed = await closed_port(owned_addresses)
+    nat = PortGateway(owned_addresses, pcp=False, no_external=True)
+    running = await port_gateway(owned_addresses, nat)
+    try:
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=("127.0.0.1", closed), ssdp_wait=0.05)
+        )
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.reason == Reason.ADDRESS_UNKNOWN and outcome.routes == ()
+        assert [(asked.protocol, asked.lifetime) for asked in nat.asked] == [
+            ("nat-pmp", 7200),
+            ("nat-pmp", 0),
+        ]
+        assert made.held == ()
+    finally:
+        await running.close()
+
+    permanent = Igd(owned_addresses, permanent_only=True, no_external=True)
+    running = await igd(owned_addresses, permanent)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.reason == Reason.ADDRESS_UNKNOWN
+        actions = [action for action, _ in permanent.calls]
+        assert actions[-1] == "DeletePortMapping" and made.held == ()
+    finally:
+        await running.close()
+
+
+async def test_a_mapping_asked_for_and_canceled_before_its_answer_is_removed_on_close(
+    owned_addresses,
+):
+    """R05: the gateway made the mapping, the reading was canceled before its answer came:
+    closing removes it, by the nonce it was asked with."""
+    gateway = PortGateway(owned_addresses, external="8.8.4.4", hold=asyncio.Event())
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=running.ssdp, ssdp_wait=0.05)
+        )
+        reading = asyncio.create_task(made.establish(8092, ipv4=True, ipv6=False))
+        while not gateway.asked:
+            await asyncio.sleep(0.01)
+        reading.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reading
+        assert 8092 in gateway.nonces  # Made on the gateway, its answer never read
+
+        held, gateway.hold = gateway.hold, None
+        held.set()  # The answer it held goes to a reading no longer there
+        await asyncio.sleep(0.05)
+        await made.close()
+        removal = gateway.asked[-1]
+        assert (removal.lifetime, removal.nonce) == (0, gateway.asked[0].nonce)
+        assert 8092 not in gateway.nonces and made.held == ()
+    finally:
+        await running.close()
+
+
+async def test_a_description_sent_in_parts_is_read_whole(owned_addresses, quick):
+    """R06: an answer arriving in parts (a moment apart) is read to its end, within the limit
+    and the time."""
+    closed = await closed_port(owned_addresses)
+    gateway = Igd(owned_addresses, external="8.8.4.4", parts=True)
+    running = await igd(owned_addresses, gateway)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        await made.close()
+    finally:
+        await running.close()
+
+
+async def test_a_pcp_answer_for_another_protocol_is_no_answer_to_a_tcp_map(owned_addresses, quick):
+    """R07: an answer with the request's nonce and port but naming UDP answers no TCP MAP."""
+    gateway = PortGateway(owned_addresses, external="8.8.4.4", protocol=17)
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        with pytest.raises(datagram.NoAnswer):
+            await pcp.map_tcp(
+                "127.0.0.1", "127.0.0.1", 8092, external_port=8092, lifetime=7200, port=running.port
+            )
+    finally:
+        await running.close()

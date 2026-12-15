@@ -31,7 +31,7 @@ import type { HostEntry } from "../../hosts/host-registry";
 import { routeKind } from "../../hosts/routes";
 import type { HeldChange, ScopedChanges } from "../held-changes";
 import type { Change } from "../ports";
-import { outside, type Evidence, type Outside, type ReachEvidence } from "./evidence";
+import { outside, outsideHistory, type Evidence, type Outside, type OutsideHistory, type ReachEvidence } from "./evidence";
 
 /** How often the page reads the Host again while it is shown. */
 const POLL_MS = 5_000;
@@ -91,11 +91,13 @@ const INITIAL: RemoteAccessState = {
   evidence: [],
 };
 
-/** The routes the Host publishes from outside: its status's, while current, with the saved
- * routes of another network than this device's own or a local one. */
+/** The routes to try from outside, and to verify by: an address entered on this device (a
+ * public IP, an EIP or a name the person gave), the routes the Host's latest signed document
+ * lists, and those its status says it publishes, only while that status is current. A route
+ * the Host withdrew is none of these: what was found over it is history only. */
 export function outsideRoutes(entry: HostEntry, status: Observed<RemoteStatus>): readonly string[] {
   const saved = entry.routes.map((route) => route.address).filter((address) => routeKind(address) === "remote");
-  const told = status.freshness === "unknown" ? [] : status.value.routes;
+  const told = status.freshness === "current" ? status.value.routes : [];
   return [...new Set([...told, ...saved])];
 }
 
@@ -106,7 +108,8 @@ function problemOf(error: unknown): string {
 }
 
 export class HostRemoteAccess {
-  readonly #entry: HostEntry;
+  /** The saved Host as it is now: its routes follow each document the Host signs. */
+  readonly #entry: () => HostEntry;
   readonly #supervisor: BorrowedSupervisor;
   readonly #held: ScopedChanges;
   readonly #evidence: ReachEvidence;
@@ -127,7 +130,7 @@ export class HostRemoteAccess {
   #checkAfter: number | null = null;
 
   constructor(
-    entry: HostEntry,
+    entry: () => HostEntry,
     supervisor: BorrowedSupervisor,
     held: ScopedChanges,
     evidence: ReachEvidence,
@@ -152,13 +155,18 @@ export class HostRemoteAccess {
 
   /** Whether this device may change it: it holds `pair` (the Host checks again). */
   get mayChange(): boolean {
-    return this.#entry.credential.scopes.includes("pair");
+    return this.#entry().credential.scopes.includes("pair");
   }
 
   /** This device's verification from outside, as its evidence says at `now`. */
   outside(now: number): Outside {
     const state = this.#state;
-    return outside(state.evidence, outsideRoutes(this.#entry, state.status), now);
+    return outside(state.evidence, outsideRoutes(this.#entry(), state.status), now);
+  }
+
+  /** This device's latest success and latest failure from outside, each its own fact. */
+  history(): OutsideHistory {
+    return outsideHistory(this.#state.evidence);
   }
 
   #show(change: Partial<RemoteAccessState> | ((state: RemoteAccessState) => Partial<RemoteAccessState>)): void {
@@ -177,7 +185,8 @@ export class HostRemoteAccess {
   }
 
   #hostId(): string {
-    return this.#entry.identity.hostId ?? this.#entry.id;
+    const entry = this.#entry();
+    return entry.identity.hostId ?? entry.id;
   }
 
   /** A setting the Host answered with, as the fact it is now. */
@@ -335,15 +344,18 @@ export class HostRemoteAccess {
     await this.#held.settle(held).catch(() => undefined); // Let go again at the next showing
   }
 
-  /** Try each route the Host publishes from outside, now, and keep what each found. */
+  /** Try each route the Host publishes from outside, now, and keep what each found. A check
+   * this page no longer shows (left, or the person gone on) keeps nothing: what its canceled
+   * requests "found" is no fact of the network. */
   async check(): Promise<void> {
     if (this.#state.check.step === "checking") return;
     const show = this.#on();
+    const { signal } = this.#controller;
     if (this.#browser) {
       show({ check: { step: "unavailable", why: "not_here" } });
       return;
     }
-    const routes = outsideRoutes(this.#entry, this.#state.status);
+    const routes = outsideRoutes(this.#entry(), this.#state.status);
     if (routes.length === 0) {
       show({ check: { step: "unavailable", why: "no_routes" } });
       return;
@@ -354,14 +366,14 @@ export class HostRemoteAccess {
     const tried = await Promise.all(
       routes.map(async (route) => {
         try {
-          const found = await this.#supervisor.reachOver(route, { signal: this.#controller.signal });
-          return { route, reached: true, problem: null, network: found.network, changed: found.changed, at: this.#clock.now() };
+          const found = await this.#supervisor.reachOver(route, { signal });
+          return { route, reached: found.reached, problem: found.problem, network: found.network, changed: found.changed, at: this.#clock.now() };
         } catch (error) {
           return { route, reached: false, problem: problemOf(error), network: null, changed: false, at: this.#clock.now() };
         }
       }),
     );
-    if (this.#controller.signal.aborted) return;
+    if (signal.aborted) return; // This check's page left: its requests were canceled
 
     const network = tried.find((one) => one.network !== null)?.network ?? this.#supervisor.snapshot().route?.network ?? "unknown";
     const changed = tried.some((one) => one.changed);
@@ -373,6 +385,7 @@ export class HostRemoteAccess {
     }
     const found: Evidence[] = tried.map((one) => ({ check, route: one.route, network, device: this.#device, result: one.reached ? "reached" : "failed", at: one.at, problem: one.problem }));
     try {
+      if (signal.aborted) return;
       const kept = await this.#evidence.record(this.#hostId(), found);
       show({ evidence: kept, check: { step: "done", at, network, changed, results } });
     } catch {

@@ -5864,3 +5864,116 @@ C05 保留图标，C06 不加图标。
   - 按 §110.6 在家庭网络和蜂窝网络上测量，并记录证据；条件不成立时记为「在这个网络上不可达，原因是……」，不算已交付；
   - 第二批最终验收中「蜂窝网络连接真实 Host」的具体表述，按 §61.10 决定 3，在测量之后与你确认。
 - **不在本轮**：阶段 5、STT 有界并发补丁，保持原安排。
+
+## 111. 阶段 4 review 修复：074984cd 的 2 项 P1、10 项 P2 与公网入口（2026-12-15）
+
+### 111.0 基线与 CI
+
+- **基线**：`074984cd`（HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净）。
+- **`074984cd` 自己的 CI**：五项都已实际执行并通过。
+  - Quality 49467448450、Linux 49467448458、macOS 49467448492、Docs 49467448913；
+  - iOS App 49467448411：本轮开始时仍在模拟器冒烟步骤，读取最新结果为 2026-12-15 05:42Z 通过，19 个步骤全部成功。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送或发布。阶段 5 和 STT 补丁未启动。
+
+### 111.1 边界
+
+本轮只做连接与管理的基础：入口、路线、远程访问设置与状态、可达性证据。
+
+- 管理 API 能连通，不等于模型和媒体能力可用；跨设备的 STT、LLM、TTS 调度和手机运行时都不在本轮。
+- 配对不等于拥有全部能力，以后的能力共享仍需相应授权。
+- 身份签名、同一连接上的新挑战、凭据保护、首次本机授权、原请求读回与未知结果恢复、Host 隔离和 R6 连接监督都保持不变。
+
+### 111.2 R01–R12
+
+「在 074984cd 上复现」的做法：把 074984cd 解包到 scratchpad，测试只针对它自己的源码运行（Python 用 `PYTHONPATH` 指向它的 `avatar-host`；App 用它自己的 `src`，借用当前的 `node_modules`），只按旧接口调整测试的构造方式，断言不变。
+
+| # | 问题 | 修复 | 回归测试 | 在 074984cd 上 |
+| --- | --- | --- | --- | --- |
+| R01 P1 | `open_remote` 在 IPv4 已监听、IPv6 尚未完成时被取消，runner 没有登记，关闭后入口仍可连接 | runner 创建后立即登记；启动站点期间失败或被取消时，在 `wait_for_cleanup` 下关闭已启动的部分；开启和关闭共用一把锁，`close_remote` 返回时确实没有任何监听 | `test_closing_while_ipv4_listens_and_ipv6_still_starts_leaves_nothing_listening` | 失败：关闭后仍能连接（DID NOT RAISE OSError） |
+| R02 P1 | `invite()` 只用旧的 url / listen / config，漏掉远程访问的入口和外部路线 | 邀请与签名文档用同一来源：`HostService.entries()`（先是配置的路线，再是远程访问的路线）。答复新增 `routes`，逐条标明来源（`asked` / `configured` / `automatic`）。身份密钥、代次、有效期、TLS 公钥和审批契约不变。邀请中的地址仍只是候选 | `test_an_invitation_names_the_routes_the_signed_document_lists_with_their_sources` | 失败："No address a device reaches is known" |
+| R03 | 写入暂停期间读回答「未应用」，之后原请求仍被保存并开启 | 读回与写入共用一把锁，等正在写入的修改完成。答「未应用」之前先把请求 ID 封存（持久化，保留最近 64 个），迟到的同一请求返回 `request_conflict`，绝不会被应用；Host 重启后同样如此。修复中没有任何重发 | `test_a_change_being_written_is_read_back_once_written_and_not_applied_stays_so` | 两种情况都失败：先答 not_applied 后变 applied；迟到的请求被应用 |
+| R04 | `bool("false")` 被当成启用 | 存储格式改为 2，严格校验：键集合、版本号类型、`revision`（int，不接受 bool，从 1 起连续）、`enabled`（只接受 bool）、时间（有限数值）、请求 ID 格式、无重复、数量上限。不符合时入口保持关闭、状态未知、文件原样保留（不兼容旧格式，按无向后兼容原则） | `test_a_store_whose_fields_are_not_of_their_types_is_unknown_never_enabled`（7 种情况） | 失败：应用了 `(True, 1)` |
+| R05 | 映射成功后读外部地址失败，Lease 没有登记，关闭时无法撤销 | 请求之前先登记打算建立的映射：PCP 用映射器事先选定的 nonce，NAT-PMP、UPnP 记下网关和端口。明确的回应（拒绝，或任何协议都没有应答）才移除；请求已发出但无应答，或被取消时保留，关闭时撤销。网关批准后立即登记租约，之后再读外部地址（NAT-PMP、UPnP 的映射调用不再读地址） | `test_a_mapping_whose_outside_address_cannot_be_read_is_still_removed`；`test_a_mapping_asked_for_and_canceled_before_its_answer_is_removed_on_close` | 两项都失败：映射留在模拟网关上 |
+| R06 | UPnP 只读一次 `read(LIMIT + 1)` | 在 64 KiB 和总超时（`ClientTimeout(total=3s)`）之内循环读到结束 | `test_a_description_sent_in_parts_is_read_whole` | 失败：分片的描述文档被当成无效 |
+| R07 | PCP 答复的协议是 UDP 时也被接受 | 只接受这次 MAP 的答复：版本、操作码、长度、nonce、协议为 TCP、内部端口都要匹配，否则不读 | `test_a_pcp_answer_for_another_protocol_is_no_answer_to_a_tcp_map` | 失败：返回了 Lease |
+| R08 | `leave()` 之后旧检查读到的是新 controller，取消被存成失败证据 | `check()` 记下自己的 signal；取消后不保存，也不显示 | App `R08: a check whose page was left keeps nothing…` | 失败：多存了一条 `aborted` 失败 |
+| R09 | `reachOver()` 只比较首尾的网络类型 | 比较 RouteProber 的网络 epoch，切换后又回到同类网络也算变化；`reachOver` 改为返回成败与网络（失败也带网络），只有无法尝试或调用方取消时才抛错 | 监督器 `…back to cellular says the network changed (R09)` | 失败：`changed: false` |
+| R10 | 服务一直用首次的 entry，合并其中所有 remote 路线 | 服务通过 getter 读取 registry 中当前的 entry。候选路线 = 手工输入的路线 + Host 最新文档列出的路线 + 当前有效状态中的路线（过期的状态不算）。已撤回的路线只作历史，手工路线保留 | App `R10: a route the Host withdrew…` | 失败：只有过期状态提到的路线仍被当作 verified |
+| R11 | RA05 把失败写成「曾验证成功」 | 分成「最近一次从外部验证成功」和「最近一次从外部检查失败」两项事实，各自来源和时间；没有成功时显示「这台设备上没有记录」 | 页面 `R11: RA05 with only a failed check…` | 失败：显示「verified access」 |
+| R12 | RA00 简短信息行、只读卡片和 Host 网络卡片不显示过期状态 | 每处都显示「最后确认于……，现在未确认」或「Host 最后读取于……，不是当前状态」；开启、关闭按钮被禁用时说明原因 | 页面 `R12: a setting read before and not since…` | 失败：过期的设置仍显示为已确认 |
+
+### 111.3 公网入口（阿里云 ECS、EIP、域名、转发）
+
+- **入口分三类**，在状态和邀请中逐条标明来源（`configured` / `automatic` / `asked`）、可达范围（`public` / `private` / `cgnat` / `loopback` / `named`），以及是否随远程访问开关（`switched`）：
+  - 局域网入口：`bind` 设定的网络入口及本机地址；
+  - 家庭网络的 IPv6 或自动映射：远程访问发布；
+  - 显式公网 IP、EIP、域名或已有转发：沿用 `management.url`。
+- **显式公网入口的处理**：
+  - 设置了 `bind` 时，它属于配置的入口，不随远程开关关闭；
+  - 没有 `bind` 时，它随远程访问自己的入口打开和关闭；
+  - 它是外部候选路线，即使网关不响应任何映射协议，状态也是 `candidate`。`reason` 仍如实报告网关的情况（例如 `gateway_unsupported`），映射的退避照常进行。
+- **远程开关控制的范围**：只控制远程访问自己发布的部分。设置中的网络入口、本地 socket 和本机入口都不受影响。关闭状态的页面和关闭对话框会说明仍开放的配置入口，不会说「所有外网访问已关闭」。
+- **所有者的普通流程**：
+  1. `alphaavatar host start --bind 0.0.0.0 --url https://<EIP>:8092`，或写在设置中（`host start` 新增 `--url`，与 `--bind`、`--port` 一样只覆盖本次运行）；云安全组放行该端口；
+  2. `alphaavatar host pair` 生成邀请二维码；
+  3. 手机扫码，验证身份并完成授权；
+  4. 之后自动连接。
+  - 普通使用者只需扫码；YAML 和命令是部署者的高级路径，仍保留。
+  - 部署向导中的入口步骤，以及所有者在 App 中设置公网地址，需要设计，见 §111.6。没有硬编码阿里云。
+- **验证**：Host 测试 `test_a_configured_public_address_is_a_route_from_outside_with_or_without_a_gateway` 覆盖以下情况：
+  - 设置 `bind` 与 `url`：远程访问关闭时，状态的 entries 仍列出公网 EIP（`switched` 为 false）；开启后，即使网关不支持，状态也是 `candidate`，邀请的第一条路线是 EIP；
+  - 没有 `bind`：EIP 随远程访问自己的入口出现在文档中，关闭后撤回。
+  - App 页面测试覆盖关闭状态和关闭对话框中「配置入口仍开放」的说明。
+
+### 111.4 待你决定的事项（未改动）
+
+- **权限**：当前规则是「任何已配对方可读，修改要求 pair」，这是尚未确认的选择，与设计的「仅所有者」措辞不一致。
+  - 影响：只有 `manage` 的设备只能查看；状态中的 entries 会向已配对设备展示 Host 的公网地址（文档本来就列出这些路线）。
+  - 如果改为「仅所有者」（本地 socket 或桌面窗口）：手机将无法开启远程访问，必须先实现桌面窗口路径。
+  - 建议：保留 pair，并请设计把措辞改为「能管理其他设备的设备」；或者以后单设一个 scope。本轮没有叠加 manage+pair。
+- **限流**：本轮没有发现确定的回归，没有改动。真实 Host 集成测试 77 项全部通过，其中包括多次配对轮询。
+
+### 111.5 验证
+
+- **Host**：
+  - `tests/management` 403 项通过；
+  - 本轮新增 11 个测试函数：远程访问 5 个，其中 R04 参数化 7 种情况；映射 4 个；公网入口 1 个；`test_layers` 等现有测试保持通过；
+  - 上表中的关键测试都在 074984cd 上复现了失败。
+- **App**：
+  - `pnpm typecheck`、`pnpm lint` 通过；jest 63 个文件、1218 项通过；
+  - 新增：服务 R08、R10；监督器 R09；页面 R11、R12，以及「配置入口仍开放」；
+  - 真实 Host 集成测试 8 个文件、77 项通过，契约 fixture 已从真实 Host 重新录制（协议修订 e5fa51a8d80a16ec）。
+- **仓库**：`ruff check`、`ruff format --check`、`check_workspace`、`uv lock --check`、`export.py --check`、`protocol.mjs --check`、`git diff --check`、`check_docs.py`（108 个文档，0 个问题）都通过。
+- **全量 pytest**（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1703 项通过（7 分 45 秒）。
+- **本地 docs 站**：从工作区快照的本地克隆构建（`pnpm build`），退出码 0，站点测试 74 项通过，check-export 检查了 834 个地址。
+
+### 111.6 设计缺口（交给设计 agent，未修改 Figma）
+
+| 页面 | 行为 | 现在的实现 |
+| --- | --- | --- |
+| 部署向导、Host 应用 | 公网入口的配置步骤：「这台 Host 在公网地址（IP、EIP、域名）上可达吗？」，以及安全组提示 | 暂无界面，只有 `--url` 和设置文件 |
+| App 远程访问 | 所有者设置或修改 Host 公网地址的页面，以及验证它的流程 | 暂无界面 |
+| RA00 / RA08 / RA06 | 「远程访问已关闭，但配置的外部入口仍开放」的位置和文案 | 用卡片和对话框正文显示 |
+| RA02 / RA14 | 每条路线的来源（在 Host 上设置 / 由远程访问发布）和可达范围（公网地址 / 域名 / 本地网络） | 在「Host 的网络」卡片中逐行列出 |
+| RA05 / RA14 | 「最近一次从外部验证成功」和「最近一次从外部检查失败」分开呈现 | 两行信息 |
+| 过期状态 | 「最后确认于……，现在未确认」，以及按钮禁用的原因文案 | 信息行加底部状态文字 |
+| RA00 只读 | 「只有所有者」与实际规则「持有 pair 的设备」不一致 | 实现的文字按实际规则（§111.4） |
+
+§110.7 中的其余缺口仍然有效。
+
+### 111.7 未测与剩余验收
+
+- **未测**：
+  - 真实家庭网络中的 PCP、NAT-PMP、UPnP 网关，真实 CGNAT 和双重 NAT，IPv6 入站；
+  - 真实阿里云 ECS、EIP 和安全组（本轮按要求没有操作云账号、安全组或路由器）；
+  - 蜂窝网络连接真实 Host，地址变化后从外部重新连接；
+  - iOS 真机、原生焦点与读屏；
+  - 完整能力调用（STT、LLM、TTS、媒体）；
+  - 桌面核验未做。
+- **未实现**：开着 Wi‑Fi 时指定走蜂窝的原生探测；桌面所有者窗口中的远程访问；N00、N03 的专门画面；公网入口的配置界面（§111.6）。
+- **剩余验收**：
+  - 你 review 本节；
+  - 推送后该提交自己的 CI 全部通过；
+  - 按 §110.6 在家庭网络和蜂窝网络上测量；
+  - 如有云主机，按 §111.3 的流程做一次（EIP 加安全组），并记录设备、网络、路线、结果和时间；
+  - 权限规则待确认。

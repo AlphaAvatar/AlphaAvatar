@@ -39,6 +39,7 @@ function issued(generation = "0123456789abcdef", routes: readonly string[] | nul
     invitation: routes === null ? null : link(routes, generation),
     invitation_problem: routes === null ? "No address a device reaches is known" : null,
     invitation_url: null,
+    routes: (routes ?? []).map((address) => ({ address, source: "configured" as const })),
     state: "active",
     tls_spki: null,
     url: null,

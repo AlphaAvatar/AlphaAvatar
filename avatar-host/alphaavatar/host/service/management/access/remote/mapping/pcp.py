@@ -91,23 +91,23 @@ async def map_tcp(
     body = mapping + struct.pack("!B3xHH", TCP, internal_port, external_port) + _wire(suggested)
 
     def ours(answer: bytes) -> bool:
-        # A NAT-PMP-only gateway's "unsupported version", or our own MAP answer (its nonce).
-        return len(answer) >= 4 and (
-            answer[0] != VERSION or (answer[1] == 0x80 | MAP and answer[24:36] == mapping)
-        )
+        """A NAT-PMP-only gateway's "unsupported version", or the answer to this very MAP: its
+        nonce, protocol and internal port (RFC 6887 §11.4); any other is not read."""
+        if len(answer) < 4 or answer[0] != VERSION:
+            return len(answer) >= 4
+        if len(answer) < 60 or answer[1] != 0x80 | MAP:
+            return False
+        protocol, answered_port = struct.unpack_from("!B3xH", answer, 36)
+        return answer[24:36] == mapping and protocol == TCP and answered_port == internal_port
 
     data = await exchange(gateway, port, header + body, ours)
     if data[0] != VERSION:
         raise Unsupported(f"version {data[0]}")
-    if len(data) < 60:
-        raise Refused("a short answer")
     if (code := data[3]) != 0:
         raise Refused(RESULTS.get(code, f"result {code}"))
 
     (granted,) = struct.unpack_from("!I", data, 4)
-    _, granted_internal, granted_external = struct.unpack_from("!B3xHH", data, 36)
-    if granted_internal != internal_port:
-        raise Refused("an answer for another port")
+    _, _, granted_external = struct.unpack_from("!B3xHH", data, 36)
 
     outside = _unwire(data[44:60]) if lifetime > 0 else None
     return Lease(

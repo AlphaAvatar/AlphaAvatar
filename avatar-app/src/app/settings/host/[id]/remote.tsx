@@ -16,15 +16,16 @@ import { useRemoteAccess, useServices } from "../../../../services/react";
  * pool). Read by any paired device; changed by one holding `pair`, which the Host checks again.
  * A change sent from here is kept under its saved entry, whatever page comes and goes. */
 function RemotePage({ entry, connection, problem, onRetry }: { readonly entry: HostEntry; readonly connection: ConnectionState; readonly problem: string | null; readonly onRetry: () => void }) {
-  const { connections, changes, evidence, client } = useServices();
+  const { connections, changes, evidence, client, registry } = useServices();
   const navigate = useNavigate();
   const now = useNow(1000);
   const { id, credential } = entry;
   const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
   const remote = useMemo(
-    () => new HostRemoteAccess(entry, connections.of(id), changes.scope(id), evidence, { device: client.deviceName, browser: client.kind === "browser" }),
+    // The saved Host as it is now, each time it is asked: its routes follow its documents.
+    () => new HostRemoteAccess(() => registry.snapshot().hosts.find((host) => host.id === id) ?? entry, connections.of(id), changes.scope(id), evidence, { device: client.deviceName, browser: client.kind === "browser" }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
-    [changes, client, connections, evidence, id, grant],
+    [changes, client, connections, evidence, id, grant, registry],
   );
   const state = useRemoteAccess(remote);
   // Up from the page goes to Access; from Connection facts, back to the page.

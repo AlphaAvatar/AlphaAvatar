@@ -11,6 +11,24 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .remote import AddressKind, FactName, FactState, Family, Protocol, Reason, RemoteState
+from .remote import (
+    AddressKind,
+    FactName,
+    FactState,
+    Family,
+    Protocol,
+    Reason,
+    RemoteState,
+    RouteSource,
+)
 
-__all__ = ["AddressKind", "FactName", "FactState", "Family", "Protocol", "Reason", "RemoteState"]
+__all__ = [
+    "AddressKind",
+    "FactName",
+    "FactState",
+    "Family",
+    "Protocol",
+    "Reason",
+    "RemoteState",
+    "RouteSource",
+]

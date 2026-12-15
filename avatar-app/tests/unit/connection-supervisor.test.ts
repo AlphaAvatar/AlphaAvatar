@@ -1321,6 +1321,22 @@ describe("routes", () => {
     expect(value(view().authorization)).toMatchObject({ state: "authorized" });
     await supervisor.stop();
   });
+
+  it("a check of one route made while the network went to Wi-Fi and back to cellular says the network changed (review of 074984cd, R09)", async () => {
+    await twoRoutes("cellular");
+    supervisor.start();
+    await settle();
+
+    expect(await supervisor.reachOver(REMOTE)).toEqual({ network: "cellular", changed: false, reached: true, problem: null });
+    const release = network.hold(`${REMOTE}/hello`);
+    const checking = supervisor.reachOver(REMOTE);
+    await settle();
+    device.change("wifi");
+    device.change("cellular"); // Back to the same kind: another network all the same
+    release();
+    expect(await checking).toMatchObject({ network: "cellular", changed: true });
+    await supervisor.stop();
+  });
 });
 
 describe("an operation on the Host (Devices & access)", () => {

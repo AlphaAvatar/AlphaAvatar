@@ -61,6 +61,7 @@ from .pairing import (
     ClosedLocal,
     CodeOperation,
     DecisionQuery,
+    InvitationRoute,
     IssuedCode,
     LocalOperation,
     LocalOperationBody,
@@ -80,6 +81,7 @@ from .pairing import (
 )
 from .remote import (
     ChangeRemote,
+    RemoteEntry,
     RemoteFact,
     RemoteMapping,
     RemoteRequest,
@@ -90,6 +92,8 @@ from .remote import (
 )
 
 __all__ = [
+    "InvitationRoute",
+    "RemoteEntry",
     "RateLimited",
     "ChangeRemote",
     "RemoteFact",

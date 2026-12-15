@@ -111,6 +111,15 @@ const ALWAYS_ACTIVE: AppActivity = { active: () => true, subscribe: () => () => 
  * never start or stop it (the runtime does). */
 export type BorrowedSupervisor = Omit<ConnectionSupervisor, "start" | "stop">;
 
+/** One route tried (`reachOver`): reached or not (the failure's kind), on which network, and
+ * whether the network changed meanwhile. */
+export interface ReachedOver {
+  readonly network: NetworkKind;
+  readonly changed: boolean;
+  readonly reached: boolean;
+  readonly problem: string | null;
+}
+
 export interface ConnectionSupervisorOptions {
   readonly registry: BorrowedRegistry;
   /** The saved Host it supervises, whichever is chosen (a connection pool's, one per Host);
@@ -1011,11 +1020,13 @@ export class ConnectionSupervisor {
    * Whether this Host is reached now over its one route `address` (remote access's check, log
    * §110): its version, its signed document over that route's own connection (a certificate
    * nothing vouches for observed, as for any check), and a fresh challenge proved over that very
-   * connection. Nothing secret is sent and nothing recorded: a read, whatever it finds. The
-   * network it was made on, as the device reported it when it began; `changed`: another by the
-   * time it ended, so it says nothing of either.
+   * connection. Nothing secret is sent and nothing recorded: a read, whatever it finds. Whether
+   * it reached the Host (else the failure's kind), on the network the device reported when it
+   * began; `changed`: the device's network changed meanwhile (its epoch: there and back again
+   * counts), so it says nothing of either. Throws only when nothing could be tried (no Host, a
+   * Host disconnected here, no transport) or the caller canceled it.
    */
-  async reachOver(address: string, { signal }: { readonly signal?: AbortSignal } = {}): Promise<{ readonly network: NetworkKind; readonly changed: boolean }> {
+  async reachOver(address: string, { signal }: { readonly signal?: AbortSignal } = {}): Promise<ReachedOver> {
     const entry = this.#entry;
     if (entry === null) throw new HostError("not_found", "No Host is supervised here");
     if (entry.local) throw new HostError("forbidden", "This computer's Host is reached over its own link", { code: "owner_window" });
@@ -1024,12 +1035,18 @@ export class ConnectionSupervisor {
     const { identityKey, hostId } = entry.identity;
     if (identityKey === null || hostId === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
 
-    const network = this.#routes.network;
+    const { kind: network, epoch } = this.#routes.current;
     const client = new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
     const expected = { identityKey, sequence: entry.identity.sequence };
-    const { reached } = await reachRoute(client, expected, this.#crypto, () => this.#clock.now(), { observe: true, signal });
-    await prove(reached.sending, { identityKey, hostId }, this.#crypto, this.#newKey(32), { signal });
-    return { network, changed: this.#routes.network !== network };
+    let problem: string | null = null;
+    try {
+      const { reached } = await reachRoute(client, expected, this.#crypto, () => this.#clock.now(), { observe: true, signal });
+      await prove(reached.sending, { identityKey, hostId }, this.#crypto, this.#newKey(32), { signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      problem = error instanceof HostError ? (error.detail.code ?? error.kind) : error instanceof IdentityError ? "identity" : "failed";
+    }
+    return { network, changed: this.#routes.current.epoch !== epoch, reached: problem === null, problem };
   }
 
   // Lifecycle
