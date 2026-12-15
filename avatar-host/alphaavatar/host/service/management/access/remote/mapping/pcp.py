@@ -54,8 +54,17 @@ class Unsupported(Exception):
     """The gateway answered, but speaks no PCP."""
 
 
+NOT_AUTHORIZED = 2  # Another nonce holds that mapping, or none of this one is there to change
+
+
 class Refused(Exception):
-    """A PCP server refused the mapping: its result code, in words."""
+    """A PCP server refused the request: its result code, in words, and the code itself, which
+    says whether anything is known by it (``NOT_AUTHORIZED``) or the server failed this once
+    (``network failure``, ``no resources``: nothing known of the mapping)."""
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _wire(address: str) -> bytes:
@@ -105,7 +114,7 @@ async def map_tcp(
     if data[0] != VERSION:
         raise Unsupported(f"version {data[0]}")
     if (code := data[3]) != 0:
-        raise Refused(RESULTS.get(code, f"result {code}"))
+        raise Refused(RESULTS.get(code, f"result {code}"), code)
 
     (granted,) = struct.unpack_from("!I", data, 4)
     _, _, granted_external = struct.unpack_from("!B3xHH", data, 36)

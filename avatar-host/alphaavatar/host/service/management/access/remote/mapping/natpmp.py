@@ -36,7 +36,12 @@ RESULTS = {
 
 
 class Refused(Exception):
-    """The gateway answered and refused: its result code, in words."""
+    """The gateway answered and refused: its result code, in words, and the code itself (None
+    for an answer that is no NAT-PMP answer to the request)."""
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _result(data: bytes, opcode: int, size: int) -> None:
@@ -46,7 +51,7 @@ def _result(data: bytes, opcode: int, size: int) -> None:
 
     (code,) = struct.unpack_from("!H", data, 2)
     if code != 0:
-        raise Refused(RESULTS.get(code, f"result {code}"))
+        raise Refused(RESULTS.get(code, f"result {code}"), code)
 
 
 async def external_address(gateway: str, *, port: int = PORT) -> str:

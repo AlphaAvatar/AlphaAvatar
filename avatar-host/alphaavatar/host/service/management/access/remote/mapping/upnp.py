@@ -55,7 +55,6 @@ DESCRIPTION = "AlphaAvatar"
 
 NO_SUCH_ENTRY = "714"  # GetSpecificPortMappingEntry: no mapping at that port
 NO_MORE_ENTRIES = "713"  # GetGenericPortMappingEntry: past the last entry
-LISTED = 128  # The most entries a gateway's list is read for
 
 
 class Refused(Exception):
@@ -297,10 +296,14 @@ async def mapping_at(
     return _mapping(fields, external_port, "TCP")
 
 
-async def mappings(session: aiohttp.ClientSession, gateway: Gateway) -> list[PortMapping]:
-    """The mappings the gateway lists, by index, up to ``LISTED``."""
+async def mappings(
+    session: aiohttp.ClientSession, gateway: Gateway, start: int, count: int
+) -> tuple[list[PortMapping], bool]:
+    """The mappings the gateway lists from index ``start``, at most ``count``, one per index
+    (one it lists unreadably, as no one's), and whether its list ended there: a list read up to
+    ``count`` without its end proves nothing of what comes after it."""
     found: list[PortMapping] = []
-    for index in range(LISTED):
+    for index in range(start, start + count):
         try:
             fields = await call(
                 session,
@@ -311,14 +314,14 @@ async def mappings(session: aiohttp.ClientSession, gateway: Gateway) -> list[Por
             )
         except Refused as error:
             if error.code == NO_MORE_ENTRIES:
-                break
+                return found, True
             raise
         try:
             external_port = int(fields.get("NewExternalPort", ""))
         except ValueError:
-            continue
+            external_port = -1  # Unreadable: kept in its place, never taken for this Host's
         found.append(_mapping(fields, external_port, fields.get("NewProtocol", "")))
-    return found
+    return found, False
 
 
 async def unmap_tcp(session: aiohttp.ClientSession, gateway: Gateway, external_port: int) -> None:

@@ -174,6 +174,7 @@ class Igd:
     table: dict[int, tuple[str, int, str]] = field(default_factory=dict)
     drop: bool = False
     unlisted: int = 0  # Its list refused this many times (501) before it is read again
+    hold: asyncio.Event | None = None  # A mapping made, its answer held until it is set
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
     def _add(self, action: str, arguments: dict[str, str]) -> int | None:
@@ -249,6 +250,8 @@ class Igd:
                 return self._fault(725, "OnlyPermanentLeasesSupported")
             if (port := self._add(action, arguments)) is None:
                 return self._fault(718, "ConflictInMappingEntry")
+            if self.hold is not None:
+                await self.hold.wait()
             if self.drop:  # Made, and its answer lost
                 self.drop = False
                 assert request.transport is not None
@@ -317,11 +320,14 @@ class Running:
                 await result
 
 
-async def port_gateway(owned: set, gateway: PortGateway) -> Running:
+async def port_gateway(
+    owned: set, gateway: PortGateway, *, host: str = "127.0.0.1", port: int = 0
+) -> Running:
+    """``gateway`` on ``host`` (another gateway than 127.0.0.1's: ``::1``), at ``port``."""
     loop = asyncio.get_running_loop()
-    transport, _ = await loop.create_datagram_endpoint(lambda: gateway, local_addr=("127.0.0.1", 0))
+    transport, _ = await loop.create_datagram_endpoint(lambda: gateway, local_addr=(host, port))
     port = transport.get_extra_info("sockname")[1]
-    owned.add(("127.0.0.1", port))
+    owned.add((host, port))
     return Running(port, ("127.0.0.1", 9), [transport.close])
 
 
