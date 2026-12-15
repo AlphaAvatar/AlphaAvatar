@@ -5,6 +5,7 @@ import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork, LocalNetwork } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { HeldChanges } from "./access/held-changes";
+import { ReachEvidence } from "./access/remote/evidence";
 import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
 import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
@@ -74,6 +75,8 @@ export interface AppServices {
   /** Changes sent to Hosts from Devices & access whose outcome is not known yet, kept apart
    * from any page. */
   readonly changes: HeldChanges;
+  /** What this device found when it tried Hosts' routes from outside (remote access). */
+  readonly evidence: ReachEvidence;
   /** This App's own preferences on this device (its interface language). */
   readonly preferences: BorrowedPreferences;
   /** Save-mode moves of the saved Hosts' credentials (the Web: this tab, or remembered). */
@@ -145,6 +148,7 @@ export class AppRuntime {
       localHost: this.#localHost,
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
+      evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),
       client: {

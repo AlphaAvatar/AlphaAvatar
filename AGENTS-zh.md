@@ -22,6 +22,7 @@
 | 已知缺陷在哪里？ | [缺陷登记](docs/bugs-zh.md)；根据当前源码核实各条记录。 |
 | 为什么做出某项修改？ | 按相关日期／任务查阅 [Agent 工作记录](docs/agent-logs/)。 |
 
+编写代码前，先阅读 [docs/coding-conventions.md](docs/coding-conventions.md) 和[编码规则](#18-编码规则)。
 修改代码时，同时定位其公开契约和所有受影响的消费者。
 进行审查时，先确认要求审查的提交／引用，并区分源码审查与运行时验证。
 工作区中已有的改动属于各自作者；保留无关工作。
@@ -105,7 +106,7 @@ Ruff 明确禁止导入这一已移除的 SDK API。
 
 | 所属组件 | 管理内容 | 实现入口 |
 | --- | --- | --- |
-| Host management | Host 的最外层：Host 的身份、操作、Avatar 启停、配对、设备和管理 API。 | [service/management/](avatar-host/alphaavatar/host/service/management/)。 |
+| Host management | Host 的最外层：Host 的身份、操作、Avatar 启停、配对、设备、远程访问和管理 API。 | [service/management/](avatar-host/alphaavatar/host/service/management/)。 |
 | Host application | 共享服务、执行监督、健康状态和信号。 | [service/application/](avatar-host/alphaavatar/host/service/application/)。 |
 | Host execution | 子执行实例的 Engine 和 AvatarRuntime 生命周期。 | [service/execution/](avatar-host/alphaavatar/host/service/execution/)。 |
 | Session attachment | 输入／输出适配器、订阅和连接附着。 | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/)。 |
@@ -462,7 +463,7 @@ InferenceExecutor 拥有客户端连接，Host 负责监督服务。
 
 ## 18. 编码规则
 
-代码顺序以 [docs/coding-conventions.md](docs/coding-conventions.md) 为准。
+编写代码前先阅读 [docs/coding-conventions.md](docs/coding-conventions.md)；代码顺序以它为准。
 将 `core/perception/runtime.py` 与该文档列出的 Memory 模块作为风格示例。
 
 - 遵循仓库的 Python 版本与 Ruff 配置，当前为 Python 3.13 和 Ruff 0.12.9。

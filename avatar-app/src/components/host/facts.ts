@@ -183,6 +183,8 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
         break;
       }
       if (route !== null) lines.push(r.current(r.taken(route.address, text.routeKinds[route.kind])));
+      // On which network (N01: cellular, a direct internet connection; N02: back on Wi-Fi).
+      if (route !== null && route.kind !== "local" && text.onNetwork[route.network] !== null) lines.push(text.onNetwork[route.network]!);
       if (state.identity.freshness === "current" && state.identity.value.state === "verified") lines.push(r.sameIdentity);
       break;
     case "unreachable":

@@ -26,6 +26,8 @@ import {
   type PairingPoll,
   type PairingRequest,
   type PairingView,
+  type RemoteSetting,
+  type RemoteStatus,
   type SignedChallenge,
   type SignedDocument,
   type Scope,
@@ -476,6 +478,26 @@ export class HostClient {
   /** `POST /api/devices/self/confirm`: this device holds its credential (again: no change). */
   confirmSelf(options: CallOptions = {}): Promise<DeviceView> {
     return this.#call("devices.confirm_self", this.#timeouts.pairing, { ...options, auth: true }).then((answer) => answer.device);
+  }
+
+  /** `GET /api/remote/setting`: remote access's setting; with `request`, what became of that
+   * change (its ID and the revision it was made on), read back: never sent again. */
+  remoteSetting(request: { readonly id: string; readonly baseRevision: number } | null, options: CallOptions = {}): Promise<RemoteSetting> {
+    const query = request === null ? undefined : { request_id: request.id, base_revision: String(request.baseRevision) };
+    return this.#call("remote.setting", this.#timeouts.read, { ...options, auth: true, ...(query === undefined ? {} : { query }) });
+  }
+
+  /** `PUT /api/remote/setting`: enable remote access or not, over the revision read, under a
+   * request ID of this App's (22 base64url characters), sent once. */
+  changeRemote(change: { readonly enabled: boolean; readonly baseRevision: number; readonly requestId: string }, options: CallOptions = {}): Promise<RemoteSetting> {
+    const body = { enabled: change.enabled, base_revision: change.baseRevision, request_id: change.requestId };
+    return this.#call("remote.change", this.#timeouts.pairing, { ...options, auth: true, body });
+  }
+
+  /** `GET /api/remote/status`: how remote access stands, as the Host can tell it (never that
+   * a route reaches it: only a device can). */
+  remoteStatus(options: CallOptions = {}): Promise<RemoteStatus> {
+    return this.#call("remote.status", this.#timeouts.read, { ...options, auth: true });
   }
 
   /** `DELETE /api/devices/self`: this device stops being authorized, as it leaves. */

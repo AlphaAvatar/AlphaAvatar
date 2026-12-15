@@ -30,7 +30,7 @@ from .credentials import Credential, Credentials, UpdateCredentials
 from .devices import DeviceAnswer, DeviceList, DeviceView
 from .doctor import DoctorCheck, DoctorChecks, RunDoctor
 from .endpoint import Endpoint, Header
-from .errors import ErrorEnvelope, Refusal, VersionMismatch, Versions
+from .errors import ErrorEnvelope, RateLimited, Refusal, VersionMismatch, Versions
 from .hello import Build, Hello
 from .host import (
     Challenge,
@@ -78,8 +78,27 @@ from .pairing import (
     SubmitPairing,
     WindowShown,
 )
+from .remote import (
+    ChangeRemote,
+    RemoteFact,
+    RemoteMapping,
+    RemoteRequest,
+    RemoteSetting,
+    RemoteSettingQuery,
+    RemoteSettingView,
+    RemoteStatus,
+)
 
 __all__ = [
+    "RateLimited",
+    "ChangeRemote",
+    "RemoteFact",
+    "RemoteMapping",
+    "RemoteRequest",
+    "RemoteSetting",
+    "RemoteSettingQuery",
+    "RemoteSettingView",
+    "RemoteStatus",
     "ApprovePairing",
     "ClosedLocal",
     "CodeOperation",

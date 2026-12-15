@@ -1,4 +1,5 @@
 import { access } from "./access/en";
+import { remote } from "./access/remote/en";
 import { add } from "./add/en";
 import { connection, host, saveMode } from "./host/en";
 import { hostWindow } from "./window/en";
@@ -7,6 +8,7 @@ import { hostWindow } from "./window/en";
  * A function's own text (a Host's pages, Access, adding a Host, the Host window) is in its folder. */
 export const en = {
   access,
+  remote,
   add,
   host,
   connection,

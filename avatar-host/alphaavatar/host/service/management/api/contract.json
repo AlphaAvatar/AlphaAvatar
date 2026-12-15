@@ -12,6 +12,7 @@
       "cancellation": null,
       "errors": [
         "misdirected",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -38,6 +39,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -65,10 +67,12 @@
         "invalid_request",
         "version_required",
         "origin_refused",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -98,6 +102,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -125,10 +130,12 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -159,6 +166,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -192,6 +200,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -234,10 +243,12 @@
         "not_found",
         "not_cancellable",
         "operation_ended",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -276,6 +287,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -315,10 +327,12 @@
         "origin_refused",
         "avatar_running",
         "operation_in_progress",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal",
         "host_stopping"
       ],
@@ -369,10 +383,12 @@
         "avatar_changed",
         "avatar_not_running",
         "operation_in_progress",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal",
         "host_stopping"
       ],
@@ -416,6 +432,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -447,10 +464,12 @@
         "forbidden",
         "origin_refused",
         "exists",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -482,10 +501,12 @@
         "forbidden",
         "origin_refused",
         "not_found",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -523,10 +544,12 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal",
         "host_stopping"
       ],
@@ -573,6 +596,7 @@
         "other_host",
         "config_not_yaml",
         "version_mismatch",
+        "rate_limited",
         "internal",
         "unreadable"
       ],
@@ -625,11 +649,13 @@
         "not_found",
         "exists",
         "revision_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "invalid_config_text",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -676,6 +702,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -706,11 +733,13 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "invalid_credentials",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -740,6 +769,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -778,10 +808,12 @@
         "forbidden",
         "origin_refused",
         "operation_in_progress",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal",
         "host_stopping"
       ],
@@ -828,10 +860,12 @@
         "origin_refused",
         "pairing_code_changed",
         "request_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -866,6 +900,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -904,6 +939,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -935,10 +971,12 @@
         "already_paired",
         "pairing_unavailable",
         "request_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -980,6 +1018,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [
@@ -1021,10 +1060,12 @@
         "origin_refused",
         "not_found",
         "already_approved",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [
@@ -1069,6 +1110,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1113,10 +1155,12 @@
         "not_found",
         "pairing_decided",
         "pairing_mismatch",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1156,10 +1200,12 @@
         "origin_refused",
         "not_found",
         "pairing_decided",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1197,6 +1243,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1230,10 +1277,12 @@
         "bootstrap_closed",
         "local_request_pending",
         "request_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1277,10 +1326,12 @@
         "forbidden",
         "origin_refused",
         "request_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1315,10 +1366,12 @@
         "forbidden",
         "origin_refused",
         "request_conflict",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1352,6 +1405,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1390,10 +1444,12 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1422,10 +1478,12 @@
         "forbidden",
         "origin_refused",
         "not_found",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1454,10 +1512,12 @@
         "forbidden",
         "origin_refused",
         "not_found",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1487,6 +1547,7 @@
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1516,10 +1577,12 @@
         "forbidden",
         "origin_refused",
         "not_found",
+        "too_large",
         "invalid_media_type",
         "misdirected",
         "other_host",
         "version_mismatch",
+        "rate_limited",
         "internal"
       ],
       "headers": [],
@@ -1537,6 +1600,107 @@
           "segments": "one"
         }
       ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "paired"
+      },
+      "answer": {
+        "$ref": "#/schemas/RemoteSetting"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable"
+      ],
+      "headers": [],
+      "id": "remote.setting",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/remote/setting",
+      "path_params": [],
+      "query": {
+        "$ref": "#/schemas/RemoteSettingQuery"
+      },
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "pair"
+      },
+      "answer": {
+        "$ref": "#/schemas/RemoteSetting"
+      },
+      "body": {
+        "$ref": "#/schemas/ChangeRemote"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "request_conflict",
+        "revision_conflict",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable"
+      ],
+      "headers": [],
+      "id": "remote.change",
+      "idempotency": null,
+      "method": "PUT",
+      "path": "/api/remote/setting",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "paired"
+      },
+      "answer": {
+        "$ref": "#/schemas/RemoteStatus"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "remote.status",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/remote/status",
+      "path_params": [],
       "query": null,
       "status": 200,
       "versioned": true
@@ -1659,6 +1823,12 @@
       "details": null,
       "status": 409
     },
+    "rate_limited": {
+      "details": {
+        "$ref": "#/schemas/RateLimited"
+      },
+      "status": 429
+    },
     "request_conflict": {
       "details": null,
       "status": 409
@@ -1666,6 +1836,10 @@
     "revision_conflict": {
       "details": null,
       "status": 409
+    },
+    "too_large": {
+      "details": null,
+      "status": 413
     },
     "unauthorized": {
       "details": null,
@@ -1706,7 +1880,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "45e958deb430c6d5",
+  "protocol": "3878fb4f8f1943bb",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2077,6 +2251,28 @@
       },
       "required": [
         "nonce"
+      ],
+      "type": "object"
+    },
+    "ChangeRemote": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "base_revision",
+        "request_id"
       ],
       "type": "object"
     },
@@ -2586,6 +2782,32 @@
         "error"
       ],
       "type": "object"
+    },
+    "FactName": {
+      "enum": [
+        "ipv4",
+        "gateway",
+        "ipv6",
+        "mapping",
+        "external_ipv4",
+        "ipv6_inbound"
+      ],
+      "type": "string"
+    },
+    "FactState": {
+      "enum": [
+        "found",
+        "none",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Family": {
+      "enum": [
+        "ipv4",
+        "ipv6"
+      ],
+      "type": "string"
     },
     "FirstAuthorization": {
       "enum": [
@@ -3695,6 +3917,38 @@
       ],
       "type": "object"
     },
+    "Protocol": {
+      "enum": [
+        "pcp",
+        "nat-pmp",
+        "upnp-igd"
+      ],
+      "type": "string"
+    },
+    "RateLimited": {
+      "additionalProperties": false,
+      "properties": {
+        "retry_after": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "retry_after"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "enum": [
+        "cgnat",
+        "double_nat",
+        "gateway_unsupported",
+        "mapping_refused",
+        "no_network",
+        "listener_unavailable",
+        "address_unknown"
+      ],
+      "type": "string"
+    },
     "Refusal": {
       "additionalProperties": false,
       "properties": {
@@ -3724,6 +3978,316 @@
         "request"
       ],
       "type": "object"
+    },
+    "RemoteFact": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/schemas/FactName"
+        },
+        "state": {
+          "$ref": "#/schemas/FactState"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "value",
+        "detail",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RemoteMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at": {
+          "type": "string"
+        },
+        "external": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "external_port": {
+          "type": "integer"
+        },
+        "family": {
+          "$ref": "#/schemas/Family"
+        },
+        "granted_at": {
+          "type": "string"
+        },
+        "internal_port": {
+          "type": "integer"
+        },
+        "protocol": {
+          "$ref": "#/schemas/Protocol"
+        }
+      },
+      "required": [
+        "protocol",
+        "family",
+        "external",
+        "external_port",
+        "internal_port",
+        "granted_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "RemoteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/RequestState"
+        }
+      },
+      "required": [
+        "request_id",
+        "state",
+        "revision",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "RemoteSetting": {
+      "additionalProperties": false,
+      "properties": {
+        "host_id": {
+          "type": "string"
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RemoteRequest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setting": {
+          "$ref": "#/schemas/RemoteSettingView"
+        }
+      },
+      "required": [
+        "host_id",
+        "setting",
+        "request"
+      ],
+      "type": "object"
+    },
+    "RemoteSettingQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "RemoteSettingView": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "revision",
+        "request_id",
+        "changed_at"
+      ],
+      "type": "object"
+    },
+    "RemoteState": {
+      "enum": [
+        "off",
+        "checking",
+        "candidate",
+        "unavailable",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "RemoteStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/schemas/RemoteFact"
+          },
+          "type": "array"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "mappings": {
+          "items": {
+            "$ref": "#/schemas/RemoteMapping"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "routes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/schemas/RemoteState"
+        }
+      },
+      "required": [
+        "host_id",
+        "state",
+        "revision",
+        "reason",
+        "routes",
+        "facts",
+        "mappings",
+        "checked_at",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "RequestState": {
+      "enum": [
+        "applied",
+        "not_applied",
+        "unknown"
+      ],
+      "type": "string"
     },
     "RunDoctor": {
       "additionalProperties": false,

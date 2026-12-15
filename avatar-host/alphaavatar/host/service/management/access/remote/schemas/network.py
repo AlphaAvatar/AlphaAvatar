@@ -1,0 +1,40 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""This machine on its network, as remote access reads it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Local:
+    """This machine's IPv4 address on the local network and its default gateway, its global
+    IPv6 address and its IPv6 router: None for what it has not."""
+
+    ipv4: str | None
+    gateway: str | None
+    ipv6: str | None
+    router6: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Listening:
+    """The network entry remote access is reached by: its port, the address families it takes
+    connections on, and whether remote access opened it (none was set)."""
+
+    port: int
+    ipv4: bool
+    ipv6: bool
+    own: bool

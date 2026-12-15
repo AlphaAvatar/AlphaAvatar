@@ -584,7 +584,7 @@ export class HostAccess {
         // Taken up when this page shows none of its own (made, under way, or another not known):
         // the newest held, the one last asked for; the others are asked about with it.
         if (["none", "refused", "untold"].includes(state.invite.step)) taken = change;
-      } else {
+      } else if (change.kind === "revoke") {
         const now = revocations[change.deviceId];
         if (now?.step === "revoking" || now?.step === "unknown") continue;
         if (running !== null) this.#await(change, running, key);

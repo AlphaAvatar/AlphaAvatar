@@ -97,6 +97,13 @@ def test_each_action_is_allowed_to_whom_the_policy_says(action):
         assert refused(lambda: permit(OWNER, action)) == "forbidden"
         assert refused(lambda: permit(ANONYMOUS, action)) == "unauthorized"
         return
+    if needs == Requirement.PAIRED:
+        # Anyone paired: the Host's user, and a device of any scopes; no one else.
+        for paired in (OWNER, MANAGING, PAIRING, BOTH):
+            permit(paired, action)
+        assert refused(lambda: permit(ANONYMOUS, action)) == "unauthorized"
+        assert refused(lambda: permit(VISITOR, action)) == "unauthorized"
+        return
 
     permit(OWNER, action)  # The Host's own user: every other action.
 
@@ -159,8 +166,15 @@ async def test_components_refuse_callers_the_policy_does_not_allow_without_http(
     assert await refused_async(lambda: service.devices.revoke(ANONYMOUS, "any")) == "unauthorized"
     assert await refused_async(lambda: service.status(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.stop(BOTH)) == "forbidden"  # The Host's own user's alone.
+    # Remote access: read by anyone paired, changed with pairing's scope only.
+    assert refused(lambda: service.remote.setting(ANONYMOUS)) == "unauthorized"
+    assert refused(lambda: service.remote_routes.status(VISITOR)) == "unauthorized"
+    change = service.remote.change(MANAGING, enabled=True, base_revision=0, request_id="r" * 22)
+    assert await refused_async(lambda: change) == "forbidden"
 
     # What the policy allows runs, whoever asks through whichever way.
     assert service.devices.listed(PAIRING) == []
     assert service.operations.listed(MANAGING) == []
     assert (await service.status(MANAGING))["host_id"] == service.host_id
+    assert service.remote.setting(MANAGING).revision == 0
+    assert service.remote_routes.status(MANAGING).state == "off"

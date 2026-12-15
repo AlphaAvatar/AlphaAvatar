@@ -72,6 +72,10 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.DEVICES_READ: Scope.PAIR,
     Action.DEVICES_REVOKE: Scope.PAIR,
     Action.DEVICES_SELF: Requirement.DEVICE,
+    # Remote access: read by anyone paired (a device shows it, view only); changed, since it
+    # opens the Host to connections from outside, by those who manage which devices reach it.
+    Action.REMOTE_READ: Requirement.PAIRED,
+    Action.REMOTE_WRITE: Scope.PAIR,
 }
 
 
@@ -130,5 +134,7 @@ def permit(principal: Principal, action: Action) -> None:
         return
     if principal.kind in (PrincipalKind.ANONYMOUS, PrincipalKind.VISITOR):
         raise ManagementError("unauthorized", "This route needs a paired device")
+    if needs == Requirement.PAIRED:
+        return
     if needs == Requirement.OWNER or needs not in principal.scopes:
         raise ManagementError("forbidden", f"This route needs {needs}")

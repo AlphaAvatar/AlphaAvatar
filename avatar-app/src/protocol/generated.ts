@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "45e958deb430c6d5";
+export const PROTOCOL = "3878fb4f8f1943bb";
 export const SEMANTIC_REVISION = 3;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -107,6 +107,13 @@ export const challengeRequestSchema = z.strictObject({
   tls_spki: z.string().regex(new RegExp("^[A-Za-z0-9_-]{43}$", "u")).nullable().optional(),
 });
 export type ChallengeRequest = z.infer<typeof challengeRequestSchema>;
+
+export const changeRemoteSchema = z.strictObject({
+  base_revision: z.number().int().min(0),
+  enabled: z.boolean(),
+  request_id: z.string().regex(new RegExp("^[A-Za-z0-9_-]{22}$", "u")),
+});
+export type ChangeRemote = z.infer<typeof changeRemoteSchema>;
 
 export const chooseDefaultSchema = z.strictObject({
   bundle: z.string().min(1),
@@ -256,6 +263,15 @@ export const errorEnvelopeSchema = z.strictObject({
   error: refusalSchema,
 });
 export type ErrorEnvelope = z.infer<typeof errorEnvelopeSchema>;
+
+export const factNameSchema = z.enum(["ipv4", "gateway", "ipv6", "mapping", "external_ipv4", "ipv6_inbound"]);
+export type FactName = z.infer<typeof factNameSchema>;
+
+export const factStateSchema = z.enum(["found", "none", "failed"]);
+export type FactState = z.infer<typeof factStateSchema>;
+
+export const familySchema = z.enum(["ipv4", "ipv6"]);
+export type Family = z.infer<typeof familySchema>;
 
 export const firstAuthorizationSchema = z.enum(["open", "closed"]);
 export type FirstAuthorization = z.infer<typeof firstAuthorizationSchema>;
@@ -477,10 +493,89 @@ export const pairingViewSchema = z.strictObject({
 });
 export type PairingView = z.infer<typeof pairingViewSchema>;
 
+export const protocolSchema = z.enum(["pcp", "nat-pmp", "upnp-igd"]);
+export type Protocol = z.infer<typeof protocolSchema>;
+
+export const rateLimitedSchema = z.strictObject({
+  retry_after: z.number().int(),
+});
+export type RateLimited = z.infer<typeof rateLimitedSchema>;
+
+export const reasonSchema = z.enum(["cgnat", "double_nat", "gateway_unsupported", "mapping_refused", "no_network", "listener_unavailable", "address_unknown"]);
+export type Reason = z.infer<typeof reasonSchema>;
+
 export const rejectedSchema = z.strictObject({
   request: pairingRequestSchema,
 });
 export type Rejected = z.infer<typeof rejectedSchema>;
+
+export const remoteFactSchema = z.strictObject({
+  at: z.string(),
+  detail: z.string().nullable(),
+  name: factNameSchema,
+  state: factStateSchema,
+  value: z.string().nullable(),
+});
+export type RemoteFact = z.infer<typeof remoteFactSchema>;
+
+export const remoteMappingSchema = z.strictObject({
+  expires_at: z.string(),
+  external: z.string().nullable(),
+  external_port: z.number().int(),
+  family: familySchema,
+  granted_at: z.string(),
+  internal_port: z.number().int(),
+  protocol: protocolSchema,
+});
+export type RemoteMapping = z.infer<typeof remoteMappingSchema>;
+
+export const requestStateSchema = z.enum(["applied", "not_applied", "unknown"]);
+export type RequestState = z.infer<typeof requestStateSchema>;
+
+export const remoteRequestSchema = z.strictObject({
+  enabled: z.boolean().nullable(),
+  request_id: z.string(),
+  revision: z.number().int().nullable(),
+  state: requestStateSchema,
+});
+export type RemoteRequest = z.infer<typeof remoteRequestSchema>;
+
+export const remoteSettingViewSchema = z.strictObject({
+  changed_at: z.string().nullable(),
+  enabled: z.boolean(),
+  request_id: z.string().nullable(),
+  revision: z.number().int(),
+});
+export type RemoteSettingView = z.infer<typeof remoteSettingViewSchema>;
+
+export const remoteSettingSchema = z.strictObject({
+  host_id: z.string(),
+  request: remoteRequestSchema.nullable(),
+  setting: remoteSettingViewSchema,
+});
+export type RemoteSetting = z.infer<typeof remoteSettingSchema>;
+
+export const remoteSettingQuerySchema = z.strictObject({
+  base_revision: z.number().int().min(0).nullable().optional(),
+  request_id: z.string().regex(new RegExp("^[A-Za-z0-9_-]{22}$", "u")).nullable().optional(),
+});
+export type RemoteSettingQuery = z.infer<typeof remoteSettingQuerySchema>;
+
+export const remoteStateSchema = z.enum(["off", "checking", "candidate", "unavailable", "unknown"]);
+export type RemoteState = z.infer<typeof remoteStateSchema>;
+
+export const remoteStatusSchema = z.strictObject({
+  checked_at: z.string().nullable(),
+  facts: z.array(remoteFactSchema),
+  host_id: z.string(),
+  mappings: z.array(remoteMappingSchema),
+  problem: z.string().nullable(),
+  reason: reasonSchema.nullable(),
+  revision: z.number().int(),
+  routes: z.array(z.string()),
+  state: remoteStateSchema,
+});
+export type RemoteStatus = z.infer<typeof remoteStatusSchema>;
 
 export const runDoctorSchema = z.strictObject({
   authorize: z.boolean().optional(),
@@ -579,6 +674,7 @@ export const ENDPOINTS = {
     "status": 200,
     "errors": [
       "misdirected",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -599,6 +695,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -618,10 +715,12 @@ export const ENDPOINTS = {
       "invalid_request",
       "version_required",
       "origin_refused",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -645,6 +744,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -666,10 +766,12 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -694,6 +796,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -728,6 +831,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -762,10 +866,12 @@ export const ENDPOINTS = {
       "not_found",
       "not_cancellable",
       "operation_ended",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -789,6 +895,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -818,10 +925,12 @@ export const ENDPOINTS = {
       "origin_refused",
       "avatar_running",
       "operation_in_progress",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal",
       "host_stopping"
     ],
@@ -868,10 +977,12 @@ export const ENDPOINTS = {
       "avatar_changed",
       "avatar_not_running",
       "operation_in_progress",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal",
       "host_stopping"
     ],
@@ -907,6 +1018,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -930,10 +1042,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "exists",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -957,10 +1071,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "not_found",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -988,10 +1104,12 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal",
       "host_stopping"
     ],
@@ -1051,6 +1169,7 @@ export const ENDPOINTS = {
       "other_host",
       "config_not_yaml",
       "version_mismatch",
+      "rate_limited",
       "internal",
       "unreadable"
     ],
@@ -1095,11 +1214,13 @@ export const ENDPOINTS = {
       "not_found",
       "exists",
       "revision_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "invalid_config_text",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1123,6 +1244,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1145,11 +1267,13 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "invalid_credentials",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1173,6 +1297,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1201,10 +1326,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "operation_in_progress",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal",
       "host_stopping"
     ],
@@ -1245,10 +1372,12 @@ export const ENDPOINTS = {
       "origin_refused",
       "pairing_code_changed",
       "request_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": {
@@ -1286,6 +1415,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1309,6 +1439,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1341,10 +1472,12 @@ export const ENDPOINTS = {
       "already_paired",
       "pairing_unavailable",
       "request_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": {
@@ -1385,6 +1518,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1420,10 +1554,12 @@ export const ENDPOINTS = {
       "origin_refused",
       "not_found",
       "already_approved",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1457,6 +1593,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1491,10 +1628,12 @@ export const ENDPOINTS = {
       "not_found",
       "pairing_decided",
       "pairing_mismatch",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1528,10 +1667,12 @@ export const ENDPOINTS = {
       "origin_refused",
       "not_found",
       "pairing_decided",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1554,6 +1695,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1588,10 +1730,12 @@ export const ENDPOINTS = {
       "bootstrap_closed",
       "local_request_pending",
       "request_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": {
@@ -1618,10 +1762,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "request_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": {
@@ -1648,10 +1794,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "request_conflict",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": {
@@ -1688,6 +1836,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1709,10 +1858,12 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1735,10 +1886,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "not_found",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1761,10 +1914,12 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "not_found",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1788,6 +1943,7 @@ export const ENDPOINTS = {
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1820,10 +1976,91 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "not_found",
+      "too_large",
       "invalid_media_type",
       "misdirected",
       "other_host",
       "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "remote.setting": {
+    "method": "GET",
+    "path": "/api/remote/setting",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "paired"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "unreadable"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "remote.change": {
+    "method": "PUT",
+    "path": "/api/remote/setting",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "pair"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "request_conflict",
+      "revision_conflict",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "unreadable"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "remote.status": {
+    "method": "GET",
+    "path": "/api/remote/status",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "paired"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
       "internal"
     ],
     "idempotency": null,
@@ -1874,6 +2111,9 @@ export const ANSWERS = {
   "devices.revoke_self": deviceAnswerSchema,
   "devices.list": deviceListSchema,
   "devices.revoke": deviceAnswerSchema,
+  "remote.setting": remoteSettingSchema,
+  "remote.change": remoteSettingSchema,
+  "remote.status": remoteStatusSchema,
 } as const satisfies Record<EndpointId, z.ZodType>;
 
 /** What each endpoint reads as its body, if anything. */
@@ -1918,6 +2158,9 @@ export const BODIES = {
   "devices.revoke_self": null,
   "devices.list": null,
   "devices.revoke": null,
+  "remote.setting": null,
+  "remote.change": changeRemoteSchema,
+  "remote.status": null,
 } as const satisfies Record<EndpointId, z.ZodType | null>;
 
 /** The status each refusal code answers with. */
@@ -1951,8 +2194,10 @@ export const ERRORS = {
   pairing_mismatch: 409,
   pairing_refused: 403,
   pairing_unavailable: 409,
+  rate_limited: 429,
   request_conflict: 409,
   revision_conflict: 409,
+  too_large: 413,
   unauthorized: 401,
   unreadable: 500,
   version_mismatch: 426,
@@ -1962,5 +2207,6 @@ export type RefusalCode = keyof typeof ERRORS;
 
 /** The refusals whose details have a shape of their own. */
 export const DETAILS = {
+  rate_limited: rateLimitedSchema,
   version_mismatch: versionMismatchSchema,
 } as const;

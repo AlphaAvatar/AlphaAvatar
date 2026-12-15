@@ -35,7 +35,18 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       {children}
     </HostShell>
   );
-  return <AccessScreen state={state} access={access} host={entry.name} now={now} out={out} frame={frame} onConnection={() => navigate.replace(paths.hostConnection(id))} />;
+  return (
+    <AccessScreen
+      state={state}
+      access={access}
+      host={entry.name}
+      now={now}
+      out={out}
+      frame={frame}
+      onConnection={() => navigate.replace(paths.hostConnection(id))}
+      onRemote={() => navigate.go(paths.hostRemote(id))}
+    />
+  );
 }
 
 export default function HostAccessPage() {

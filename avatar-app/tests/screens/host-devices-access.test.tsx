@@ -80,10 +80,10 @@ const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
   </Shell>
 );
 
-function Page({ given, out, onReview, made, now = NOW, onConnection }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number; readonly onConnection?: () => void }) {
+function Page({ given, out, onReview, made, now = NOW, onConnection, onRemote }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number; readonly onConnection?: () => void; readonly onRemote?: () => void }) {
   const access = useMemo(() => made ?? new HostAccess(given, { clock: still, newOperation }), [given, made]);
   const state = useAccess(access);
-  return <AccessScreen state={state} access={access} host="Studio Mac" now={now} out={out} frame={frame} onReview={onReview} onConnection={onConnection} />;
+  return <AccessScreen state={state} access={access} host="Studio Mac" now={now} out={out} frame={frame} onReview={onReview} onConnection={onConnection} onRemote={onRemote} />;
 }
 
 const NONE: TextOut = { copy: null, share: null };
@@ -1001,5 +1001,18 @@ describe("a request decided on the Host's computer, as last confirmed (review of
     expect(screen.getByLabelText("Try again")).toBeTruthy();
     expect(screen.queryByLabelText("Codes match · Approve")).toBeNull();
     expect(screen.queryByLabelText("Reject")).toBeNull();
+  });
+});
+
+describe("Remote access from Access (log §110)", () => {
+  it("is a row of Access for any paired device, one that may not manage access included", async () => {
+    for (const allowed of [true, false]) {
+      const onRemote = jest.fn();
+      await render(<Page given={port({ allowed })} out={NONE} onRemote={onRemote} />);
+      await act(() => settle());
+      await fireEvent.press(screen.getByLabelText(/^Remote access, Reach Studio Mac from outside its network/));
+      expect(onRemote).toHaveBeenCalledTimes(1);
+      screen.unmount();
+    }
   });
 });

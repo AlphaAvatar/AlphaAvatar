@@ -30,6 +30,7 @@ const NONE: BorrowedSupervisor = {
   refresh: () => undefined,
   toJSON: () => IDLE,
   operate: () => Promise.reject(new HostError("not_found", "This Host is not connected here")),
+  reachOver: () => Promise.reject(new HostError("not_found", "This Host is not connected here")),
 };
 
 /** The chosen Host's connection, as one supervisor shows it: the supervisor of whichever Host
@@ -63,6 +64,10 @@ class ChosenConnection implements BorrowedSupervisor {
 
   operate<T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, options?: { readonly signal?: AbortSignal }): Promise<T> {
     return this.#shown?.operate(work, options) ?? Promise.reject(new HostError("not_found", "No Host is chosen"));
+  }
+
+  reachOver(address: string, options?: { readonly signal?: AbortSignal }): ReturnType<BorrowedSupervisor["reachOver"]> {
+    return this.#shown?.reachOver(address, options) ?? Promise.reject(new HostError("not_found", "No Host is chosen"));
   }
 
   toJSON(): ConnectionView {

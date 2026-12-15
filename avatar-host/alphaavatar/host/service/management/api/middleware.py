@@ -16,7 +16,8 @@ local entry, where a request comes from (``local_entry``); the browsers of the c
 origins allowed (network entry); a modifying request read as JSON only (``json_only``); the
 release version and protocol revision checked under ``/api/`` before anything else, and the Host
 a request names, if it names one (``addressed``); and the caller authenticated and checked against the security policy before the route reads anything of
-the request."""
+the request, what anyone may ask the network entry counted against its peer's requests and
+read small (``guarded``)."""
 
 from __future__ import annotations
 
@@ -28,8 +29,9 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 
 from ..errors import ManagementError
-from ..security.access import authenticate, permit
-from ..security.enums import Channel
+from ..security.access import POLICY, authenticate, permit
+from ..security.enums import Action, Channel, Requirement
+from ..security.limits import GUESS, RateLimit
 from .compatibility import relation
 from .contract import HELLO, HOST_HEADER, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
 from .responses import refusal
@@ -39,13 +41,14 @@ if TYPE_CHECKING:
     from aiohttp.typedefs import Middleware
 
     from ..security.access import DeviceLookup
-    from ..security.enums import Action
     from ..security.schemas import Principal
 
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 CHANNEL = web.AppKey("channel", Channel)
+LIMIT = web.AppKey("limit", RateLimit)  # The network entry's alone
+PUBLIC_BODY = 16 * 1024  # What anyone may send the network entry: a pairing request is far less
 # What a browser may send: the version headers too, which its preflight names but never holds.
 _HEADERS = (
     f"Authorization, Content-Type, Idempotency-Key, X-Device-Key, {VERSION_HEADER}, "
@@ -77,6 +80,8 @@ async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
         return await handler(request)
     except ManagementError as error:
         return refusal(error)
+    except web.HTTPRequestEntityTooLarge:
+        return refusal(ManagementError("too_large", "This request's body is too large"))
     except web.HTTPException:
         raise
     except Exception:
@@ -210,12 +215,27 @@ def addressed(host_id: str) -> Middleware:
 
 def guarded(handler: Handler, action: Action, devices: DeviceLookup) -> Handler:
     """``handler``, for callers the policy allows ``action``: who calls, from the channel and
-    the bearer credential, is the request's ``principal``."""
+    the bearer credential, is the request's ``principal``. On the network entry, what anyone
+    may ask, and a credential refused, count against the peer's requests (``LIMIT``), and what
+    anyone may send is small (``PUBLIC_BODY``)."""
+    public = POLICY[action] == Requirement.PUBLIC
+    cost = GUESS if action == Action.PAIRING_SUBMIT else 1.0
 
     async def guard(request: web.Request) -> web.StreamResponse:
+        limit = request.app.get(LIMIT)
+        if limit is not None and public:
+            limit.take(request.remote, cost)
+            request = request.clone(client_max_size=PUBLIC_BODY)
+
         authorization = request.headers.get("Authorization", "")
         principal = authenticate(request.app[CHANNEL], authorization, devices)
-        permit(principal, action)
+        try:
+            permit(principal, action)
+        except ManagementError as error:
+            if limit is not None and error.code == "unauthorized":
+                limit.take(request.remote, GUESS)
+            raise
+
         request["principal"] = principal
         return await handler(request)
 

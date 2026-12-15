@@ -21,9 +21,10 @@ until it is stopped; one that ``alphaavatar start`` began (``bound``) ends with 
 start always has, and answers with start's exit code.
 
 This module assembles the Host and owns its lifecycle; what it is made of lives beside it:
-``components`` (operations, the Avatar, configuration, pairing, devices), ``security`` (who
+``components`` (operations, the Avatar, configuration, pairing, devices, remote access's
+setting), ``security`` (who
 calls, what each action needs, TLS), ``api`` (the HTTP routes) and ``access`` (the listeners
-and invitations).
+and invitations, and the routes from outside that remote access keeps).
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from alphaavatar.host.version import __version__
 from . import layout
 from .access import invitation
 from .access.listeners import Listeners
+from .access.remote import RemoteRoutes
 from .api import ManagementAPI
 from .api.contract import protocol
 from .client import LOCK_FILE, RUN_FILE, running_host
@@ -54,6 +56,7 @@ from .components.configuration import ConfigurationService
 from .components.devices import Devices
 from .components.operations import Operations
 from .components.pairing import Pairing
+from .components.remote import RemoteAccess
 from .errors import ManagementError
 from .security import tls
 from .security.access import OWNER, permit
@@ -73,6 +76,7 @@ if TYPE_CHECKING:
     from .components.avatar import Runtime
     from .config import ManagementConfig
     from .security.schemas import Principal
+    from .security.tls import ServedCertificate
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +152,10 @@ class HostService:
         # own, made when it starts; none on loopback. And its listeners.
         self._served = tls.configured_certificate(config.tls) if config.tls is not None else None
         self.listeners = Listeners(config, bound=bound)
+
+        # Remote access: its setting, and the routes from outside it keeps as the setting says.
+        self.remote_routes = RemoteRoutes(self.listeners, config, self.own_tls)
+        self.remote = RemoteAccess(paths.host.settings_dir, self.remote_routes.apply)
 
         # Lifecycle: the home's lock, when it started and from which build, and its stop request.
         self._lock: int | None = None
@@ -233,13 +241,23 @@ class HostService:
             "pairing": {"active": self.pairing.active()},
         }
 
+    async def own_tls(self) -> ServedCertificate:
+        """The certificate the network entry serves: the one configured, else the Host's own,
+        made (or renewed) now if it has none yet."""
+        if self._served is None:
+            settings_dir = self.paths.host.settings_dir
+            self._served = await asyncio.to_thread(tls.own_certificate, settings_dir)
+        return self._served
+
     def routes(self) -> list[str]:
         """The URLs a client reaches this Host by (``access.invitation.routes``): the network
-        entry's. Never the local entry, which only its own page may use (``challenge``)."""
+        entry's, then remote access's (``access.remote``). Never the local entry, which only
+        its own page may use (``challenge``)."""
         served = self._served is not None
-        return invitation.routes(
+        found = invitation.routes(
             reached=self.url, listen=self.listen, config=self.config, tls=served
         )
+        return [*found, *(route for route in self.remote_routes.routes() if route not in found)]
 
     def signed_document(self) -> tuple[str, str]:
         """The Host's document, signed: who it is, the TLS keys it serves and its routes. Its
@@ -400,11 +418,11 @@ class HostService:
             self.started_at = time.time()
             self.build = await asyncio.to_thread(_build)
             if self.config.own_tls:
-                settings_dir = self.paths.host.settings_dir
-                self._served = await asyncio.to_thread(tls.own_certificate, settings_dir)
+                await self.own_tls()
             await self.prepare()
             await self.devices.load()
             await self.listeners.start(ManagementAPI(self).application, self._served)
+            await self.remote.load()
             await asyncio.to_thread(self._write_run_file)
         except BaseException:
             await self._close()
@@ -422,10 +440,13 @@ class HostService:
         await self.operations.aclose()
         await self.avatar.aclose()
 
-        # The run file first, so that it never names a socket already gone; the lock last.
+        # The run file first, so that it never names a socket already gone; remote access's
+        # mappings removed before the listeners close; the lock last.
         if self._lock is not None:
             with contextlib.suppress(OSError):
                 (self.paths.host.run_dir / RUN_FILE).unlink()
+        await self.remote.aclose()
+        await self.remote_routes.aclose()
         await self.listeners.close()
         if self._lock is not None:
             os.close(self._lock)  # The lock files stay: see client.lock_file.

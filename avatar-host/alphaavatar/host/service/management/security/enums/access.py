@@ -28,13 +28,15 @@ class Scope(StrEnum):
 
 class Requirement(StrEnum):
     """What an action needs beside a scope: anyone may take it, the Host's own user alone, a
-    paired device (any, whatever its scopes: what it does is its own), or a visitor of the local
-    entry (whoever uses this computer's browser, before any device is theirs)."""
+    paired device (any, whatever its scopes: what it does is its own), a visitor of the local
+    entry (whoever uses this computer's browser, before any device is theirs), or anyone paired
+    (the Host's own user, or a device of any scopes)."""
 
     PUBLIC = "public"
     OWNER = "owner"
     DEVICE = "device"
     VISITOR = "visitor"
+    PAIRED = "paired"
 
 
 class Action(StrEnum):
@@ -69,6 +71,8 @@ class Action(StrEnum):
     DEVICES_READ = "devices.read"
     DEVICES_REVOKE = "devices.revoke"
     DEVICES_SELF = "devices.self"
+    REMOTE_READ = "remote.read"
+    REMOTE_WRITE = "remote.write"
 
 
 class Channel(StrEnum):

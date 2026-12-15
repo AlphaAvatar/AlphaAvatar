@@ -54,6 +54,7 @@ from .schemas import (
     AvatarView,
     Challenge,
     ChallengeRequest,
+    ChangeRemote,
     ChooseDefault,
     ClosedLocal,
     CodeOperation,
@@ -86,7 +87,11 @@ from .schemas import (
     PairingPoll,
     PairingRequest,
     PairingView,
+    RateLimited,
     Rejected,
+    RemoteSetting,
+    RemoteSettingQuery,
+    RemoteStatus,
     RunDoctor,
     SaveConfig,
     SavedConfig,
@@ -145,6 +150,7 @@ ERRORS: dict[str, int] = {
     "pairing_code_changed": 409,
     "bootstrap_closed": 409,
     "local_request_pending": 409,
+    "too_large": 413,
     "invalid_media_type": 415,
     "misdirected": 421,
     "other_host": 421,
@@ -152,12 +158,16 @@ ERRORS: dict[str, int] = {
     "config_not_yaml": 422,
     "invalid_credentials": 422,
     "version_mismatch": 426,
+    "rate_limited": 429,
     "internal": 500,
     "unreadable": 500,
     "host_stopping": 503,
 }
 # Refusals whose details have a shape of their own; every other code's are its own JSON.
-DETAILS: dict[str, type[BaseModel]] = {"version_mismatch": VersionMismatch}
+DETAILS: dict[str, type[BaseModel]] = {
+    "version_mismatch": VersionMismatch,
+    "rate_limited": RateLimited,
+}
 # What the Host signs, as the texts its signed answers carry: a client parses each after it
 # verified the signature over its bytes.
 SIGNED: dict[str, type[BaseModel]] = {"host_document": HostDocument, "challenge": Challenge}
@@ -495,6 +505,26 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         DeviceAnswer,
         errors=("not_found",),
     ),
+    # Remote access
+    Endpoint(
+        "remote.setting",
+        "GET",
+        "/api/remote/setting",
+        Action.REMOTE_READ,
+        RemoteSetting,
+        query=RemoteSettingQuery,
+        errors=("unreadable",),
+    ),
+    Endpoint(
+        "remote.change",
+        "PUT",
+        "/api/remote/setting",
+        Action.REMOTE_WRITE,
+        RemoteSetting,
+        body=ChangeRemote,
+        errors=("revision_conflict", "request_conflict", "unreadable"),
+    ),
+    Endpoint("remote.status", "GET", "/api/remote/status", Action.REMOTE_READ, RemoteStatus),
 )
 
 _PARAMETER = re.compile(r"\{(\w+)(?::([^}]*))?\}")
@@ -530,6 +560,8 @@ def _access(action: Action) -> dict[str, Any]:
         return {"requires": "device"}
     if needs == Requirement.VISITOR:
         return {"requires": "visitor"}
+    if needs == Requirement.PAIRED:
+        return {"requires": "paired"}
     return {"requires": "scope", "scope": Scope(needs).value}
 
 
@@ -537,9 +569,10 @@ def _errors(endpoint: Endpoint) -> list[str]:
     """Its refusals: its own, and those every endpoint like it can give."""
     # The local entry answers its own Host name only; there, a modifying request comes from its
     # own origin. Everywhere, a modifying request is JSON (``api/middleware.py``).
-    found = {*endpoint.errors, "internal", "misdirected"}
+    # On the network entry, a peer asking too often is told to wait (``security/limits.py``).
+    found = {*endpoint.errors, "internal", "misdirected", "rate_limited"}
     if endpoint.method != "GET":
-        found |= {"origin_refused", "invalid_media_type", "invalid_request"}
+        found |= {"origin_refused", "invalid_media_type", "invalid_request", "too_large"}
     if endpoint.versioned:
         found |= {"version_required", "version_mismatch", "other_host"}
     if POLICY[endpoint.action] != Requirement.PUBLIC:

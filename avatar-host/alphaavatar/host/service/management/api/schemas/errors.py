@@ -43,3 +43,9 @@ class VersionMismatch(Answer):
 
     host: Versions
     client: Versions
+
+
+class RateLimited(Answer):
+    """A ``rate_limited``'s details: in how many seconds to ask again (``Retry-After`` too)."""
+
+    retry_after: int

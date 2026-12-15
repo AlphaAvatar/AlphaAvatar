@@ -33,6 +33,8 @@ def refusal(error: ManagementError) -> web.Response:
     if error.code == "version_mismatch":
         # A 426 names the protocol to change to: this Host's release.
         response.headers["Upgrade"] = f"AlphaAvatar/{error.result['host']['version']}"
+    if error.code == "rate_limited":
+        response.headers["Retry-After"] = str(error.result["retry_after"])
     return response
 
 

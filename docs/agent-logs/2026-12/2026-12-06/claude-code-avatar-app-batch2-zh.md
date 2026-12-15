@@ -5689,3 +5689,178 @@ C05 保留图标，C06 不加图标。
 - **验收**：真机、原生焦点、原生大字号、读屏、真实远程网络，见「验收边界」。
 - **CI**：今后每次推送都核对该提交自己的结果；macOS 运行器容量紧张时，如实记录「未分配运行器」，不写成通过。
 - **不在本轮**：阶段 4、STT 有界并发补丁，保持原安排。
+
+## 110. 阶段 4：外网直接连接（2026-12-15）
+
+### 110.0 基线、CI 与设计参照
+
+- **基线**：`6bc37bd3`（HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净）。
+- **`6bc37bd3` 自己的 CI**：这次提交只改了工作日志。Quality 49373273978 通过（build、lint、install、app）；iOS、Linux、macOS、Docs 按路径过滤没有触发，没有用历史提交的结果代替。
+- **设计参照**：当前交接版本 2432925598312745218。Figma 文件 WuFvjjtdGfjuVLSPXl6Rfr，Access 页 4754:3414：RA00–RA08、RA10、RA13–RA15、N00–N03，只读。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送或发布。
+
+### 110.1 决定
+
+- **权限**：
+  - 读取设置和状态：任何已配对方，新增 `Requirement.PAIRED`（契约中为 `requires: "paired"`）；
+  - 修改：`Scope.PAIR`；没有 `pair` 的设备只能查看（RA00 只读），修改被拒为 RA10。
+  - 这一条请你确认：备选做法是修改要求 `manage + pair`。
+- **分层**：现有分层测试规定 components 不导入 `aiohttp`，也不导入 `access`。因此拆为两部分，由 `service.py` 组装：
+  - `components/remote/`：设置本身，包括版本化写入、按请求读回、按写入顺序应用；
+  - `access/remote/`：Host 如何被外部到达，包括网络读取、PCP、NAT-PMP、UPnP-IGD、映射生命周期、状态和路线。
+- **普通用户路径**：开启远程访问时，如果没有设置 `bind`，Host 自己打开网络入口：`port`（8092）上的 0.0.0.0，加上 `::`（只监听 IPv6），使用 Host 自己的证书（按需生成）。已设置 `bind` 时沿用它；`bind` 在环回地址上（由代理对外）时报 `listener_unavailable`。
+- **外部路线的去向**：只写进签名文档，交给已配对的设备，然后进入 App 现有的 R6 路线；邀请链接仍只含本地网络路线；首台授权仍只走本机入口。
+- **公共入口限流**：
+  - 初版是每个对端 60 次突发、之后每秒 1 次。在真实 Host 集成测试中，它挡住了正常的配对轮询：设备每 1–5 秒检查一次，每次都要 hello、身份和挑战三个请求。
+  - 已改为按成本计费：读取一次计 1，突发 200、每秒恢复 10；提交配对码或凭据被拒一次计 20。对端按 IPv4 地址或 IPv6 /64 计算。超过后返回 429，带 `Retry-After`。公共请求的正文上限 16 KiB（413）。
+- **蜂窝网络验证**：
+  - 只有设备当前网络为蜂窝时的成功才算「从外部验证」。在 Wi‑Fi 或有线网络上的成功可能来自同网或路由器回环，记录下来，但不算验证。
+  - §61.6 计划的「开着 Wi‑Fi 时用 Network.framework 指定走蜂窝」没有实现：现有原生传输基于 URLSession，无法指定接口；改用 NWConnection 需要自己实现 TLS 和 HTTP，这里既不能运行也无法类型检查。这一项记为待办，目前要关掉 Wi‑Fi 才能检查。
+
+### 110.2 Host
+
+**新增 `access/remote/`**：
+- `network.py`：读取本机 IPv4、默认网关、全局 IPv6 和 IPv6 路由器（Linux 读 `/proc`，macOS 用 `route -n get`，都不阻塞事件循环）；`classify` 判断外部地址是公网、CGNAT（100.64/10）还是私有地址。
+- `mapping/`：
+  - `datagram.py`：发往网关的 UDP 交换，250 ms 起倍增，重试 4 次；ICMP 端口不可达立即结束。
+  - `natpmp.py`、`pcp.py`：PCP 续租和删除时沿用映射自己的 nonce（RFC 6887 §11.3）；NAT-PMP 网关对 PCP 回 version 0 时，判为不支持 PCP。
+  - `upnp.py`：
+    - 发现与解析：SSDP 发现；描述最大 64 KiB，控制 URL 必须在网关自己的地址上；
+    - 映射：IGDv1 用 AddPortMapping，IGDv2 用 AddAnyPortMapping；错误 725（只支持永久租约）时改用 0 重试；
+    - 读外部地址；IPv6 pinhole 的打开、续租和关闭；
+    - SOAP 参数做转义；不跟随重定向。
+  - `mapper.py`：
+    - 顺序：PCP → NAT-PMP → UPnP，上次持有映射的协议优先；
+    - 地址变化时先删旧映射再重新映射；外部地址是 CGNAT 或私有地址时不发布，并删掉映射；
+    - IPv6 全局地址直接发布，同时请路由器放行；
+    - 映射器自己持有租约，`close()` 删除全部映射，每个最多等 3 秒。
+- `routes.py`（`RemoteRoutes`）：
+  - 开启时打开入口，后台循环 `_consume_network` 按半个租期续租、每 5 分钟重读网络，没有路线时按 30 秒到 15 分钟退避；
+  - 读取失败为 `unknown`，不是 `unavailable`；
+  - 关闭或 Host 停止时删除映射、关闭自己打开的入口；
+  - `routes()` 返回本机网络路线加外部候选路线。
+- `enums/`、`schemas/`：`RemoteState`、`Reason`、`FactName`、`FactState`、`AddressKind`、`Protocol`、`Family`；`Fact`、`Lease`、`Status`、`Local`、`Listening`、`Ports`、`Gateway`、`Outcome`。
+
+**新增 `components/remote/`（`RemoteAccess`）**：
+- 存储与写入：
+  - `settings/host/remote.json`（0600），保留最近 16 次修改；
+  - `change()` 基于 `base_revision` 只写一次：同一请求再发不写；用同一 ID 做别的修改返回 `request_conflict`；版本已变返回 `revision_conflict`；
+  - 写入和应用作为一个整体提交：一旦开始写入，调用方被取消也会写完并应用。
+- 读回：`request()` 返回 `applied`、`not_applied` 或 `unknown`。
+- 应用：按写入顺序，前一次应用完再应用下一次。
+- 读取失败：远程访问保持关闭、设置显示为未知，文件不覆盖，Host 照常启动。
+
+**修改**：
+- `access/listeners.py`：`open_remote` / `close_remote`。
+- `service.py`：组装；`own_tls()` 按需生成证书；`routes()` 加入外部路线，文档序号随之递增；启动时 `load`，停止时先删映射再关监听。
+- `security/`：`Requirement.PAIRED`、`Action.REMOTE_READ` / `REMOTE_WRITE`；新增 `limits.py`（`RateLimit`）。
+- `api/`：
+  - 三个端点：`GET` / `PUT /api/remote/setting`、`GET /api/remote/status`；
+  - 新错误码 `too_large`（413）和 `rate_limited`（429，带 `details.retry_after` 和 `Retry-After`）；
+  - 公共路线限流和正文上限；
+  - `contract.json` 已重新生成，协议修订为 3878fb4f8f1943bb。
+
+### 110.3 App
+
+- **协议与客户端**：`generated.ts` 已重新生成；HostClient 增加 `remoteSetting(request)`、`changeRemote`、`remoteStatus`。
+- **连接监督**：新增 `reachOver(address)`。它只验证一条路线：hello、签名文档、在同一条连接上的新挑战，不发送秘密也不记录；返回开始时的网络，以及检查期间网络是否变化。
+- **保留到有结果的修改**：新增 `kind: "remote"`（请求 ID、启用与否、基准版本）。同一台 Host 一次只允许一个远程访问修改；Devices & access 忽略这一类。
+- **`services/access/remote/`**：
+  - `evidence.ts`：`ReachEvidence`，记录每次尝试的检查 ID、路线、网络、设备、结果、时间和问题，每台 Host 保留 24 条。`outside()` 的规则：
+    - 只看蜂窝网络上的证据；
+    - 最近一次检查有路线连上，且在一天内、路线仍在发布，为 `verified`；
+    - 过期或路线已撤回为 `stale`；最近一次检查全失败为 `failed`；
+    - 没有记录或只有 Wi‑Fi 证据为 `unknown`。
+  - `remote-access.ts`：`HostRemoteAccess`。
+    - 设置和状态分开、各带读取时间；读取失败时显示为上次确认的内容。
+    - 修改先记录再发送，只发一次；结果未知为 RA07，用 `checkOriginal()` 读回，绝不重发，页面离开或 App 重启后仍能找到。
+    - `check()` 逐条验证外部路线并保存证据；网络在检查中变化时不保存；浏览器不检查。
+    - `checkWhenRead()`：等 Host 为新版本读完网络后再检查一次（RA01「开启并检查」）。
+- **页面**：
+  - `screens/settings/hosts/host/access/remote/RemoteAccessScreen.tsx`，路由 `/settings/host/<id>/remote`；
+  - 标题按状态显示 RA00、RA02、RA03、RA04、RA05、RA07、RA08、RA10、RA13、RA15 和只读视图；RA01、RA06 是对话框，RA06 在当前连接本身是远程路线时显示提示；RA14「连接情况」是页内视图；
+  - 「Host 的网络」单独作为 Host 的说法显示：路线，或没有路线的原因；
+  - Access 页新增「远程访问」一行，不能管理访问权限的设备也能看到；
+  - 文案在 `i18n/messages/access/remote/`，含英文和中文。
+- **N01、N02**：C06「使用中的连接」写出路线类型和网络，例如「直接互联网连接」「通过蜂窝网络」。
+
+### 110.4 验证
+
+**Host**：
+- 新测试 `test_remote_mapping.py` 13 项：在本机上运行 PCP/NAT-PMP 端口和 SSDP+HTTP IGD 的模拟网关；覆盖协议、顺序、续租、nonce、删除、地址变化、CGNAT 和双重 NAT、IGDv2、725、IPv6 pinhole、描述校验与转义。
+- 新测试 `test_remote_access.py` 14 项：
+  - 设置的写入、冲突、读回和 16 条上限；调用方取消；按写入顺序应用；无法读取的设置；
+  - 入口打开与关闭、`listener_unavailable`、`::` 只走 IPv6、失败后未知再重试、半租期续租；
+  - 真实 Host：开启后自己的入口用自己的证书监听，文档路线和序号随之变化，状态为 `candidate`，读回为 `applied`；关闭后入口关闭、映射删除、路线撤回；再开启后停止 Host 会删映射、设置保留；带着开启的设置启动时继续保持；
+  - 限流与 413。
+- `test_security.py` 增加 PAIRED 与组件级检查。
+- `tests/management` 共 388 项通过。
+- **变异检查**（每次改完都已恢复）：去掉 PCP nonce 续租、停止时不删映射、不计数公共请求、读回判断恒为已知，相应测试都会失败。
+
+**App**：
+- `pnpm typecheck`、`pnpm lint` 通过；jest 63 个文件、1212 项通过，其中新增：
+  - 服务 10 项；
+  - 页面 9 项：RA00/RA01、RA03/RA06、RA13（Wi‑Fi）、CGNAT、RA05、RA07、只读、RA14、中文；
+  - Access 入口 1 项。
+- 变异检查：把 Wi‑Fi 证据也算作外部验证，有 2 项失败。
+- 真实 Host 集成测试 8 个文件、77 项通过，契约 fixture 已按 `ALPHAAVATAR_RECORD_FIXTURES=1` 重新录制（协议修订变化所致）。
+
+**仓库**：`ruff check`、`ruff format --check`、`check_workspace`、`uv lock --check`、`export.py --check`、`protocol.mjs --check`、`git diff --check`、`check_docs.py`（108 个文档，0 个问题）都通过。全量 pytest（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）1688 项通过（7 分 49 秒）。
+
+### 110.5 实际网络测量（这台开发机，只读）
+
+2026-12-15 04:38 CST，阿里云 ECS：
+- IPv4 172.30.18.129，网关 172.30.31.253，没有全局 IPv6；
+- NAT-PMP 查询外部地址：没有应答；SSDP：没有 UPnP 网关应答。
+
+结论：这里属于 `gateway_unsupported`。这台机器不是你的家庭网络，不能代表外网直连的可行性。测量时没有发送任何映射请求。
+
+### 110.6 需要你在家庭网络和 iPhone 上做的（真实网络验收）
+
+最少步骤：
+1. **Mac（运行 Host）**：
+   - 记录 Host 版本和 macOS 版本；
+   - 在 iPhone 的 App 中进入「远程访问」，点「开启并检查」（iPhone 需要持有 `pair`）；
+   - 30 秒后在「连接情况」中记录「Host 的网络」的状态、原因和路线，或用 `curl --unix-socket` 读 `GET /api/remote/status`。
+2. **路由器**：记录型号，以及 UPnP、NAT-PMP、PCP 是否开启（不必修改）；记录路由器 WAN 口地址，判断是否为 100.64/10 或私有地址。
+3. **iPhone**：
+   - 关闭 Wi‑Fi，只用蜂窝网络，点「检查连接」；
+   - 记录页面标题（RA03、RA04 或 RA13）以及「最近一次外部验证」一行；
+   - 也可以记录蜂窝网络是否支持 IPv6，例如运营商名称。
+4. **地址变化**：重启路由器或重新拨号后，再用蜂窝网络检查一次；记录新路线，以及 App 是否跟随新文档重新连上。
+
+每条证据记录：设备、网络（蜂窝或 Wi‑Fi）、路线、结果（verified、failed、stale 或 unknown）、时间。外部地址、映射成功或局域网可访问都不算外网已验证可达。在完成上述步骤之前，「蜂窝网络连接真实 Host」记为未测。
+
+### 110.7 设计缺口（交给设计 agent）
+
+| 页面 | 状态 | 影响 |
+| --- | --- | --- |
+| RA00–RA05、RA13、RA14 | Host 对自身网络的说法（已发布候选路线；没有路线的原因：CGNAT、双重 NAT、路由器不支持映射或拒绝映射、无法监听、外部地址未知）没有位置 | 实现以「Host 的网络」卡片显示，作为 Host 的说法，不作为可达性 |
+| RA13 / RA03 | 「在 Wi‑Fi 上连上，不算外部验证，请改用蜂窝网络检查」没有对应文案 | 实现用提示条加 RA13 显示 |
+| RA07 读回之后 | 「未应用」「已无法判断」这两种结果没有画面 | 实现回到当前设置的画面，用提示条说明 |
+| RA02 / RA04 | 浏览器中不能检查直连、Host 尚未发布外部路线、检查期间网络变化，这三种情况没有画面 | 实现用提示条 |
+| RA00 只读 | 设计写「只有所有者能修改」，实际规则是「持有管理其他设备权限（pair）的设备」 | 实现的文字按实际规则；请设计确认措辞 |
+| N00、N03 | 「切换网络中」「重新打开后检查已保存的 Host」没有专门画面 | 现有连接检查状态（检查中、重新连接）沿用 C05/C06；N01、N02 只在 C06 补了路线类型和网络 |
+| 这台电脑的 Host | 桌面应用自己的窗口中没有远程访问 | 本轮没有实现，需要桌面桥接 |
+
+### 110.8 未测与遗留，剩余验收条件
+
+- **未测**：
+  - 真实家庭网络的 PCP、NAT-PMP、UPnP 网关；
+  - 真实 CGNAT 和双重 NAT；
+  - 真实 IPv6 入站；
+  - 蜂窝网络连接真实 Host；
+  - 地址变化后从外部重新连接；
+  - iOS 真机与原生焦点、读屏；
+  - 桌面核验未做。
+- **未实现**：
+  - 开着 Wi‑Fi 时指定走蜂窝的原生探测（NWConnection）；
+  - 这台电脑的 Host 在所有者窗口中管理远程访问；
+  - N00、N03 的专门画面。
+- **待你确认**：权限规则（读取：任何已配对方；修改：pair）；限流参数。
+- **剩余验收条件**：
+  - 你 review 本节的改动；
+  - 推送后该提交自己的 CI 全部通过：Quality、Linux、iOS、macOS，Docs 如果触发也包括在内；
+  - 按 §110.6 在家庭网络和蜂窝网络上测量，并记录证据；条件不成立时记为「在这个网络上不可达，原因是……」，不算已交付；
+  - 第二批最终验收中「蜂窝网络连接真实 Host」的具体表述，按 §61.10 决定 3，在测量之后与你确认。
+- **不在本轮**：阶段 5、STT 有界并发补丁，保持原安排。

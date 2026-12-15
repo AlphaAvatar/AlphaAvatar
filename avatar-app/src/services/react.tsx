@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import type { AccessState, HostAccess } from "./access/host-access";
+import type { HostRemoteAccess, RemoteAccessState } from "./access/remote/remote-access";
 import type { BorrowedConnections } from "./connection/connection-pool";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { connectionState, type ConnectionState, type ConnectionView } from "./connection/connection-view";
@@ -89,6 +90,15 @@ export function useAccess(access: HostAccess): AccessState {
     return () => access.leave();
   }, [access]);
   return useSyncExternalStore(access.subscribe, access.snapshot, access.snapshot);
+}
+
+/** A Host's remote access while its page is shown: read now and again, left when it goes. */
+export function useRemoteAccess(remote: HostRemoteAccess): RemoteAccessState {
+  useEffect(() => {
+    remote.start();
+    return () => remote.leave();
+  }, [remote]);
+  return useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
 }
 
 /** This App's preferences (its language, chosen and saved); rendered again when they change. */

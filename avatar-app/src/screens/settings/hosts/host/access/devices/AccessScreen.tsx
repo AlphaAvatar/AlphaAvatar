@@ -653,6 +653,7 @@ export function AccessScreen({
   onReview,
   onRecover,
   onConnection,
+  onRemote,
 }: {
   readonly state: AccessState;
   readonly access: HostAccess;
@@ -670,6 +671,9 @@ export function AccessScreen({
   readonly onRecover?: () => void;
   /** Settings: the Host's Connection page (a request's connection details). */
   readonly onConnection?: () => void;
+  /** Settings: the Host's Remote access, which any paired device reads (RA00), whatever it may
+   * manage here. */
+  readonly onRemote?: () => void;
 }) {
   const t = useText();
   const a = t.access;
@@ -704,7 +708,15 @@ export function AccessScreen({
     void (another ? access.inviteAnother() : access.invite());
   };
 
-  if (state.load === "forbidden") return <Page shown={{ title: a.forbidden.title, lead: a.forbidden.lead, note: a.forbidden.note }} frame={frame} />;
+  const remoteRow =
+    onRemote === undefined ? null : (
+      <SettingsGroup title={t.remote.page}>
+        <RowGroup>
+          <SettingRow label={t.remote.page} detail={t.remote.entryDetail(host)} onPress={onRemote} />
+        </RowGroup>
+      </SettingsGroup>
+    );
+  if (state.load === "forbidden") return <Page shown={{ title: a.forbidden.title, lead: a.forbidden.lead, note: a.forbidden.note, body: remoteRow }} frame={frame} />;
   if (state.load === "elsewhere") {
     const e = a.elsewhere;
     return <Page shown={{ title: e.title, lead: e.lead(host), note: e.note, actions: [{ label: e.follow, onPress: () => void access.follow(), primary: true }] }} frame={frame} />;
@@ -790,7 +802,12 @@ export function AccessScreen({
     title: t.host.pages.access,
     lead: access.kind === "owner" ? a.home.lead(host) : a.home.pairedLead(host),
     notice: state.clearing ? a.clearing : staleNotice,
-    body: <Home c={c} onReview={onReview} />,
+    body: (
+      <>
+        <Home c={c} onReview={onReview} />
+        {remoteRow}
+      </>
+    ),
     actions,
   };
   return <Page shown={shown} frame={frame} />;

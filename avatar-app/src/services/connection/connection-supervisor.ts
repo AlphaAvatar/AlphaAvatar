@@ -49,7 +49,7 @@
 import type { PlatformCrypto } from "../../platform/crypto";
 import { systemClock, type AppActivity, type Clock } from "../../platform/environment";
 import type { HttpTransport } from "../../platform/http";
-import { unchangingNetwork, type DeviceNetwork } from "../../platform/network";
+import { unchangingNetwork, type DeviceNetwork, type NetworkKind } from "../../platform/network";
 import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions } from "../../protocol";
 import { HostClient, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
@@ -1005,6 +1005,31 @@ export class ConnectionSupervisor {
     await prove(sending, held, this.#crypto, this.#newKey(32), { signal: own });
     stillConnected();
     return work(sending.withCredential(held.credential), own);
+  }
+
+  /**
+   * Whether this Host is reached now over its one route `address` (remote access's check, log
+   * §110): its version, its signed document over that route's own connection (a certificate
+   * nothing vouches for observed, as for any check), and a fresh challenge proved over that very
+   * connection. Nothing secret is sent and nothing recorded: a read, whatever it finds. The
+   * network it was made on, as the device reported it when it began; `changed`: another by the
+   * time it ended, so it says nothing of either.
+   */
+  async reachOver(address: string, { signal }: { readonly signal?: AbortSignal } = {}): Promise<{ readonly network: NetworkKind; readonly changed: boolean }> {
+    const entry = this.#entry;
+    if (entry === null) throw new HostError("not_found", "No Host is supervised here");
+    if (entry.local) throw new HostError("forbidden", "This computer's Host is reached over its own link", { code: "owner_window" });
+    if (entry.disconnected) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
+    if (this.#transport === null || this.#crypto === null) throw new HostError("unreachable", "This platform has no Host transport yet");
+    const { identityKey, hostId } = entry.identity;
+    if (identityKey === null || hostId === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
+
+    const network = this.#routes.network;
+    const client = new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
+    const expected = { identityKey, sequence: entry.identity.sequence };
+    const { reached } = await reachRoute(client, expected, this.#crypto, () => this.#clock.now(), { observe: true, signal });
+    await prove(reached.sending, { identityKey, hostId }, this.#crypto, this.#newKey(32), { signal });
+    return { network, changed: this.#routes.network !== network };
   }
 
   // Lifecycle

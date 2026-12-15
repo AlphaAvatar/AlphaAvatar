@@ -1,0 +1,266 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Gateways of the tests' own on loopback, answering as routers do: one UDP port speaking PCP
+(RFC 6887) and NAT-PMP (RFC 6886), as port 5351 does; an SSDP responder and the UPnP IGD's
+description and SOAP control over HTTP. Each records what it was asked."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import struct
+from dataclasses import dataclass, field
+from xml.etree import ElementTree
+
+from aiohttp import web
+
+EPOCH = 1000
+IGD1 = "urn:schemas-upnp-org:service:WANIPConnection:1"
+IGD2 = "urn:schemas-upnp-org:service:WANIPConnection:2"
+FIREWALL = "urn:schemas-upnp-org:service:WANIPv6FirewallControl:1"
+
+
+def _unwire(data: bytes) -> str:
+    parsed = ipaddress.IPv6Address(data)
+    return str(parsed.ipv4_mapped) if parsed.ipv4_mapped is not None else str(parsed)
+
+
+def _wire(address: str) -> bytes:
+    parsed = ipaddress.ip_address(address)
+    if isinstance(parsed, ipaddress.IPv4Address):
+        return ipaddress.IPv6Address(f"::ffff:{parsed}").packed
+    return parsed.packed
+
+
+@dataclass
+class Asked:
+    """One mapping request: its protocol, the ports and lifetime asked, and PCP's nonce."""
+
+    protocol: str
+    internal: str | None
+    internal_port: int
+    external_port: int
+    lifetime: int
+    nonce: bytes | None = None
+
+
+@dataclass
+class PortGateway(asyncio.DatagramProtocol):
+    """PCP and NAT-PMP on one port. ``pcp`` False answers PCP as a NAT-PMP-only router does
+    (version 0, unsupported version); ``natpmp`` False never answers NAT-PMP. ``refuse``, a
+    result code for every mapping; ``external``, the outside address; ``lifetime``, the most
+    it grants."""
+
+    owned: set
+    pcp: bool = True
+    natpmp: bool = True
+    refuse: int = 0
+    external: str = "203.0.113.7"
+    lifetime: int | None = None
+    asked: list[Asked] = field(default_factory=list)
+    nonces: dict[int, bytes] = field(default_factory=dict)  # internal port -> its mapping's
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport
+
+    def _pcp(self, data: bytes) -> bytes:
+        (lifetime,) = struct.unpack_from("!I", data, 4)
+        client, nonce = _unwire(data[8:24]), data[24:36]
+        _, internal, external = struct.unpack_from("!B3xHH", data, 36)
+        self.asked.append(Asked("pcp", client, internal, external, lifetime, nonce))
+        known = self.nonces.get(internal)
+        code = self.refuse
+        if known is not None and known != nonce:
+            code = 2  # NOT_AUTHORIZED: another mapping's nonce
+        elif code == 0 and lifetime > 0:
+            self.nonces[internal] = nonce
+        elif code == 0:
+            self.nonces.pop(internal, None)
+        granted = min(lifetime, self.lifetime or lifetime)
+        external_port = external or internal
+        header = struct.pack("!BBBBII", 2, 0x81, 0, code, granted, EPOCH) + bytes(12)
+        body = nonce + struct.pack("!B3xHH", 6, internal, external_port) + _wire(self.external)
+        return header + body
+
+    def _natpmp(self, data: bytes) -> bytes | None:
+        if data[1] == 0:
+            outside = ipaddress.IPv4Address(self.external).packed
+            return struct.pack("!BBHI", 0, 128, 0, EPOCH) + outside
+        _, opcode, _, internal, external, lifetime = struct.unpack("!BBHHHI", data[:12])
+        self.asked.append(Asked("nat-pmp", None, internal, external, lifetime))
+        granted = min(lifetime, self.lifetime or lifetime)
+        mapped = external or internal
+        return struct.pack(
+            "!BBHIHHI", 0, 128 + opcode, self.refuse, EPOCH, internal, mapped, granted
+        )
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self.owned.add(addr[:2])  # The client's port: this test's own
+        if data[0] == 2 and not self.pcp:
+            answer: bytes | None = struct.pack("!BBHI", 0, 128 + (data[1] & 0x7F), 1, EPOCH)
+        elif data[0] == 2:
+            answer = self._pcp(data)
+        else:
+            answer = self._natpmp(data) if self.natpmp else None
+        if answer is not None:
+            self.transport.sendto(answer, addr)
+
+
+class _Ssdp(asyncio.DatagramProtocol):
+    def __init__(self, owned: set, location: str) -> None:
+        self.owned, self.location, self.searched = owned, location, 0
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self.searched += 1
+        self.owned.add(addr[:2])
+        answer = f"HTTP/1.1 200 OK\r\nST: x\r\nLOCATION: {self.location}\r\n\r\n"
+        self.transport.sendto(answer.encode(), addr)
+
+
+@dataclass
+class Igd:
+    """A UPnP IGD: ``service`` its connection service (IGDv1 or v2), ``firewall`` whether it has
+    IPv6 firewall control, ``permanent_only`` refusing leases (725), ``refuse`` every mapping
+    (718, conflict), ``control_host`` the host its description names for control."""
+
+    owned: set
+    service: str = IGD1
+    firewall: bool = False
+    permanent_only: bool = False
+    refuse: bool = False
+    external: str = "203.0.113.9"
+    control_host: str = "127.0.0.1"
+    reserved: int | None = None
+    port: int = 0  # Its HTTP server's, once it runs
+    calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+
+    def _description(self, port: int) -> str:
+        firewall = (
+            f"<service><serviceType>{FIREWALL}</serviceType>"
+            "<controlURL>/firewall</controlURL></service>"
+            if self.firewall
+            else ""
+        )
+        return (
+            '<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>'
+            "<deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>"
+            f"<serviceList><service><serviceType>{self.service}</serviceType>"
+            f"<controlURL>http://{self.control_host}:{port}/control</controlURL></service>"
+            f"{firewall}</serviceList></device></root>"
+        )
+
+    @staticmethod
+    def _fault(code: int, words: str) -> web.Response:
+        body = (
+            '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
+            '<s:Body><s:Fault><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0">'
+            f"<errorCode>{code}</errorCode><errorDescription>{words}</errorDescription>"
+            "</UPnPError></detail></s:Fault></s:Body></s:Envelope>"
+        )
+        return web.Response(status=500, text=body, content_type="text/xml")
+
+    @staticmethod
+    def _answer(service: str, action: str, fields: dict[str, str]) -> web.Response:
+        inner = "".join(f"<{name}>{value}</{name}>" for name, value in fields.items())
+        body = (
+            '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
+            f'<s:Body><u:{action}Response xmlns:u="{service}">{inner}</u:{action}Response>'
+            "</s:Body></s:Envelope>"
+        )
+        return web.Response(text=body, content_type="text/xml")
+
+    async def _control(self, request: web.Request) -> web.Response:
+        action = request.headers["SOAPAction"].strip('"').split("#")[1]
+        root = ElementTree.fromstring(await request.read())
+        call = next(el for el in root.iter() if el.tag.endswith("}" + action))
+        arguments = {child.tag: child.text or "" for child in call}
+        self.calls.append((action, arguments))
+        service = request.headers["SOAPAction"].strip('"').split("#")[0]
+        if action == "GetExternalIPAddress":
+            return self._answer(service, action, {"NewExternalIPAddress": self.external})
+        if action in ("AddPortMapping", "AddAnyPortMapping"):
+            if self.refuse:
+                return self._fault(718, "ConflictInMappingEntry")
+            if self.permanent_only and arguments["NewLeaseDuration"] != "0":
+                return self._fault(725, "OnlyPermanentLeasesSupported")
+            if action == "AddAnyPortMapping":
+                port = self.reserved or int(arguments["NewExternalPort"])
+                return self._answer(service, action, {"NewReservedPort": str(port)})
+        if action == "AddPinhole":
+            return self._answer(service, action, {"UniqueID": "17"})
+        return self._answer(service, action, {})
+
+    async def _describe(self, request: web.Request) -> web.Response:
+        return web.Response(text=self._description(self.port), content_type="text/xml")
+
+
+@dataclass
+class Running:
+    """A gateway running on loopback: where its PCP/NAT-PMP port and SSDP search are."""
+
+    port: int
+    ssdp: tuple[str, int]
+    closers: list = field(default_factory=list)
+
+    async def close(self) -> None:
+        for close in reversed(self.closers):
+            result = close()
+            if asyncio.iscoroutine(result):
+                await result
+
+
+async def port_gateway(owned: set, gateway: PortGateway) -> Running:
+    loop = asyncio.get_running_loop()
+    transport, _ = await loop.create_datagram_endpoint(lambda: gateway, local_addr=("127.0.0.1", 0))
+    port = transport.get_extra_info("sockname")[1]
+    owned.add(("127.0.0.1", port))
+    return Running(port, ("127.0.0.1", 9), [transport.close])
+
+
+async def igd(owned: set, gateway: Igd) -> Running:
+    """The IGD's HTTP server and its SSDP responder."""
+    app = web.Application()
+    app.router.add_get("/description.xml", gateway._describe)
+    app.router.add_post("/control", gateway._control)
+    app.router.add_post("/firewall", gateway._control)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    gateway.port = runner.addresses[0][1]
+    owned.add(("127.0.0.1", gateway.port))
+
+    loop = asyncio.get_running_loop()
+    location = f"http://127.0.0.1:{gateway.port}/description.xml"
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: _Ssdp(owned, location), local_addr=("127.0.0.1", 0)
+    )
+    ssdp = transport.get_extra_info("sockname")[:2]
+    owned.add(ssdp)
+    return Running(0, ssdp, [runner.cleanup, transport.close])
+
+
+async def closed_port(owned: set) -> int:
+    """A loopback UDP port nothing listens on: asked, it answers at once that none does."""
+    loop = asyncio.get_running_loop()
+    transport, _ = await loop.create_datagram_endpoint(
+        asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0)
+    )
+    port = transport.get_extra_info("sockname")[1]
+    transport.close()
+    owned.add(("127.0.0.1", port))
+    return port

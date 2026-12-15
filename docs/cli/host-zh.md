@@ -35,7 +35,7 @@ alphaavatar stop
 
 - **本地 socket**，位于一个私有目录中，由应用主目录的 `run/host/host.json` 指明。能访问它的就是 Host 自己的用户：下面的 CLI 命令都通过它访问。
 - **本机入口**，默认 `http://127.0.0.1:8091`（`local_port`），供这台电脑上的浏览器使用。它提供 App 的 Web 导出（安装包自带的，在包自己的 Python 旁边找到）。它的页面只运行自身的脚本、不能被嵌入，只连接自身的来源和用户在那里添加的 Host：HTTPS，或这台电脑上 `127.0.0.1`、`localhost` 的 HTTP。其他回环地址（`127.0.0.2`，以及策略无法写出的 `[::1]`）不在这种页面的访问范围内：App 在发送任何内容之前就会说明。它还接受[首台设备](#host-所在电脑上的首台设备)不带配对码的请求；除此之外，它的应答与网络入口相同。
-- **网络入口**，`bind` 指明地址后才有（默认没有；端口 8092）。通过它访问的任何人只能得知这是哪个 Host（由它的[身份签名](#host-的身份)）、如何配对；其余操作都需要已[配对](#配对设备)设备的凭据。
+- **网络入口**，`bind` 指明地址后才有（默认没有；端口 8092）；没有设置 `bind` 时，[远程访问](#远程访问)开启期间由 Host 自己在 `port` 上监听所有 IPv4 和 IPv6 地址，使用 Host 自己的证书。通过它访问的任何人只能得知这是哪个 Host（由它的[身份签名](#host-的身份)）、如何配对；其余操作都需要已[配对](#配对设备)设备的凭据。
 
 `--local-port`、`--bind` 和 `--port` 只对本次运行覆盖下面的设置；端口 `0` 表示使用任意空闲端口。
 
@@ -124,6 +124,17 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 - **请求的结果：** `GET /api/pairing/requests/{id}/decision?credential_sha256=`（由决定请求的人调用）返回两项不同的事实。一是请求本身：Host 以该 ID 和哈希保留其记录期间（直到 Host 重启）可读到，它的状态就是决定的历史，因此设备之后被吊销，批准仍有记录。二是现在持有该凭据的设备，即当前授权。Host 重启后只知道设备；两者都没有时，无法据此判断此前是否批准过。它只读取，绝不再次决定。
 - 每次批准都在所有批准共用的同一把决定锁中重新检查以上条件。
 
+## 远程访问
+
+让已配对的设备在网络条件允许时，从 Host 所在网络之外直接连接它。不使用中继、隧道或发现服务：Host 把找到的路线写进它的[签名文档](#host-的身份)，设备像尝试其他路线一样尝试这些路线，在发送任何秘密之前先在每条路线上验证 Host 身份。是否有网络允许入站连接无法保证：路由器位于运营商级 NAT（CGNAT）之后、路由器不响应任何映射协议、运营商封锁入站连接、手机网络无法访问 IPv6 地址，都会让它无法工作。
+
+- **设置**（`settings/host/remote.json`）是声明式、带版本的：客户端基于读到的版本号写入是否开启，并带上自己生成的请求 ID（22 个 base64url 字符）；Host 只写入一次，版本号加一。回复丢失的请求按这个 ID 读回（`GET /api/remote/setting?request_id=…&base_revision=…`）：`applied`（写入时的版本号）、`not_applied`（基准版本之后的修改都还保留，其中没有它），或 `unknown`（比保留的 16 次修改更早）。同一请求再次发送不会改变任何东西；用同一 ID 发起别的修改会被拒绝（`request_conflict`），基于已不是当前版本的修改也会被拒绝（`revision_conflict`）。设置无法读取时，远程访问保持关闭、设置显示为未知，文件不会被覆盖；Host 仍然启动。
+- **开启期间**，Host 在网络入口上监听：已设置的那个，或者在没有 `bind` 时，在 `port` 上监听所有地址（IPv4，以及本机有 IPv6 时的 IPv6）。`bind` 在环回地址上时，由前面的 TLS 代理负责对外，远程访问没有自己的入口（`listener_unavailable`）。之后它请求网关放行入站连接：依次使用 PCP（RFC 6887）、NAT-PMP（RFC 6886）、UPnP-IGD，上次持有映射的协议优先。每个映射在租期过半时续租（申请两小时）；每五分钟重新读取网络，跟随新的地址或前缀（删除已经无效的映射并重新映射）；无法发布任何路线时，重试间隔逐步拉长（30 秒到 15 分钟）。关闭或 Host 停止时，它删除自己的映射（每个最多等几秒，没删掉的会在租期结束时失效），并关闭自己打开的入口。设置保持不变：Host 再次启动时按设置继续保持远程访问。
+- **路线**：网关映射的外部 IPv4 地址和端口，只有地址是公网地址时才发布（运营商的 100.64.0.0/10 地址或另一台路由器之后的私有地址从外部无法访问，相应映射会被删除）；以及本机的全局 IPv6 地址，原样发布，同时请路由器放行入站连接（PCP，或 UPnP IGDv2 的防火墙控制）。Host 的文档把它们列在其他路线之后，路线变化时文档序号随之递增。
+- **状态**（`GET /api/remote/status`）是 Host 自己的说法，与设置分开读取：`off`、`checking`、`candidate`（已发布路线）、`unavailable` 及原因（`cgnat`、`double_nat`、`gateway_unsupported`、`mapping_refused`、`no_network`、`listener_unavailable`、`address_unknown`），或 `unknown`（读取失败）；还包括它读到的网络情况（每项都有各自的时间）以及它持有的映射。它从不说某条路线可达：映射成功、找到地址或 Host 自己的读取都只是候选。只有从另一个网络连上路线的设备才能验证，App 把这份证据保存在设备上（网络、路线、结果和时间）。
+- **任何人可以向网络入口发出的请求受到限制**，按对端计算（一个 IPv4 地址，或一个 IPv6 /64）：低成本的读取（`/hello`、身份、挑战、配对请求的进度）一次最多 200 个，之后每秒 10 个；提交一次配对码或一次凭据被拒绝，各消耗 20 个。超过后返回 `429`（`rate_limited`）并带 `Retry-After`。这类请求的正文最多 16 KiB（`413`，`too_large`）。本地 socket 和本机入口从不计入，首台设备不带配对码的请求也从不经过网络入口。
+- **自己的域名**（动态 DNS 名称、由证书机构签发的证书、前置代理）属于高级配置，通过 `url`、`tls` 和 `proxy_certificate` 设置；普通路径不需要这些。
+
 ## macOS 桌面应用
 
 适用于 Apple 芯片 Mac 的 AlphaAvatar（`packaging/macos`）是 App 自己的桌面应用：自带运行环境（Python、Host 及其基础包）和 App 的 Web 导出，用户不需要终端、Python、Node 或浏览器。它是普通用户 Host 的首发平台，不是永久的平台限制；Linux 保留本命令行路径，用于服务器；Web 版本用于 Linux 开发者和 Demo。
@@ -143,7 +154,7 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 - **每个 `/api/` 请求**都携带 `AlphaAvatar-Version` 和 `AlphaAvatar-Protocol`，两项都与 Host 相同才会处理：缺少时以 400（`version_required`）拒绝；不同时以 426（`version_mismatch`，`details` 给出双方的版本和协议修订）拒绝，任何处理都不会执行。本地 socket 上 CLI 的请求同样检查。发布版本不同时无论哪一方较旧都会拒绝：没有兼容层，也没有 `/v1/` 路径。
 - **请求可以写明目标 Host：** 请求头 `AlphaAvatar-Host` 带上 `host_id`。另一台 Host 在执行任何处理之前以 421（`other_host`）拒绝，这样调用方即使连到的是此刻应答某个 socket 的另一台 Host（例如这台电脑的 Host 被换掉之后的桌面应用），也不会改动或读取它并不想要的 Host。不写明目标的请求照旧处理。
 - **每个修改都是 JSON：** `POST`、`PUT`、`PATCH` 和 `DELETE` 都带 `Content-Type: application/json` 和一个对象，没有字段的修改发送 `{}`；其他请求在读取之前就被拒绝（415，`invalid_media_type`），在所有通道上都是如此。
-- 通过网络访问时，已配对的设备发送 `Authorization: Bearer <credential>`，即配对时它自己生成的凭据，并在同一连接上先完成[挑战](#host-的身份)。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、422 或 426，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409。
+- 通过网络访问时，已配对的设备发送 `Authorization: Bearer <credential>`，即配对时它自己生成的凭据，并在同一连接上先完成[挑战](#host-的身份)。被拒绝时返回 `{"error": {"code", "message", "details"}}`，状态码按错误码取 400、401、403、404、409、413、422、426 或 429，例如 `avatar_running`、`revision_conflict` 和 `operation_in_progress` 都是 409；`rate_limited` 是 429，带 `Retry-After`，`details` 中给出秒数。
 
 | 路由 | 权限范围 | 作用 |
 | --- | --- | --- |
@@ -175,6 +186,9 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `PUT /api/pairing/local/window` | 本地用户 | Host 应用的窗口是否显示 |
 | `GET /api/devices`、`DELETE /api/devices/{id}` | pair | 已配对的设备；吊销其中一台（再次请求：吊销，或在已不存在时返回 `not_found`） |
 | `POST /api/devices/self/confirm`、`DELETE /api/devices/self` | 已配对的设备 | 确认自己持有凭据；吊销自己 |
+| `GET /api/remote/setting` | 任何已配对方 | [远程访问](#远程访问)的设置（`enabled`、`revision`、写入它的请求）；带 `request_id` 和 `base_revision` 时，返回那次修改的结果 |
+| `PUT /api/remote/setting` | pair | 开启或关闭远程访问（`enabled`、`base_revision`、`request_id`），只写入一次 |
+| `GET /api/remote/status` | 任何已配对方 | Host 能说明的远程访问情况：状态及原因、发布的路线、读到的网络情况和持有的映射 |
 | `POST /api/host/stop` | 本地用户 | 停止 Host |
 
 - **操作。** 启动或停止 Avatar、检查配置和运行 Doctor 都返回 `202` 和一个操作：先是 `queued`、`running`，再到 `succeeded`、`failed` 或 `canceled`。

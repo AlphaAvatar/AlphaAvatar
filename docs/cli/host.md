@@ -52,9 +52,11 @@ service with one lifecycle:
   connect to their own origin and to the Hosts a person adds there: HTTPS, or plain HTTP on this
   computer at `127.0.0.1` or `localhost`. Other loopback addresses (`127.0.0.2`, `[::1]`, which a
   policy cannot name) are beyond such a page: the App says so before sending anything.
-- **A network entry**, once `bind` names an address (none by default; port 8092). Anyone reaching
-  it learns only who the Host is, [as its identity signs it](#the-hosts-identity), and how to pair;
-  everything else needs a [paired](#pairing-devices) device's credential.
+- **A network entry**, once `bind` names an address (none by default; port 8092), or, with none
+  set, while [remote access](#remote-access) is on: then one of its own on every IPv4 and IPv6
+  address at `port`, over the Host's own certificate. Anyone reaching it learns only who the Host
+  is, [as its identity signs it](#the-hosts-identity), and how to pair; everything else needs a
+  [paired](#pairing-devices) device's credential.
 
 `--local-port`, `--bind` and `--port` override the settings below for this run; port `0` takes a
 free one.
@@ -304,6 +306,59 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
   it was approved before. It reads; it never decides again.
 - An approval rechecks all of it under the one decision lock every approval takes.
 
+## Remote access
+
+Paired devices reaching the Host directly from outside its network, as far as that network
+allows. There is no relay, tunnel or discovery service: the Host publishes the routes it found in
+its [signed document](#the-hosts-identity), and a device tries them as it tries any other route,
+proving the Host's identity over each before anything secret is sent. Whether any network lets a
+connection in cannot be promised: a router behind the carrier's NAT (CGNAT), one that answers no
+mapping protocol, a provider that blocks incoming connections, or a phone network that reaches no
+IPv6 address all keep it from working.
+
+- **The setting** (`settings/host/remote.json`) is declarative and versioned: a client writes
+  whether remote access is enabled over the revision it read, under a request ID of its own (22
+  base64url characters); the Host writes it once, its revision one higher. A request whose answer
+  was lost is read back by that ID (`GET /api/remote/setting?request_id=…&base_revision=…`):
+  `applied` (at which revision), `not_applied` (every change after its base is kept, and it is
+  none), or `unknown` (older than the 16 changes kept). Sent again, the same request changes
+  nothing; another change under its ID is refused (`request_conflict`), one over a revision no
+  longer held too (`revision_conflict`). A setting that cannot be read leaves remote access off
+  and its setting unknown, never written over; the Host still starts.
+- **While enabled**, the Host listens on its network entry: the one set, or, with no `bind`, one of
+  its own on every address at `port` (IPv4, and IPv6 where this machine has it). A `bind` on
+  loopback is a TLS proxy's to expose: remote access then has no entry of its own
+  (`listener_unavailable`). It then asks the gateway to let connections in, by PCP (RFC 6887),
+  then NAT-PMP (RFC 6886), then UPnP-IGD, the protocol that held the last mapping first. It renews
+  each mapping halfway through its lifetime (two hours asked), reads the network again every five
+  minutes to follow a new address or prefix (removing a mapping that leads nowhere and mapping
+  again), and tries again later and later (30 seconds up to 15 minutes) when nothing could be
+  published. Disabled, or the Host stopping, it removes its mappings (each given a few seconds; one
+  not removed ends with its lifetime) and closes the entry it opened. The setting stays: a Host
+  started again keeps remote access as it says.
+- **Its routes**: the outside IPv4 address and port a gateway mapped, published only when that
+  address is public (a carrier's, 100.64.0.0/10, or a private one beyond another router reach
+  nothing from outside, and their mapping is removed again); and this machine's global IPv6
+  address, published as it is, with its router asked to let connections in (PCP, or UPnP IGDv2's
+  firewall control). The Host's document lists them after its other routes, its sequence rising
+  when they change.
+- **Its status** (`GET /api/remote/status`) is the Host's word, read apart from the setting:
+  `off`, `checking`, `candidate` (routes published), `unavailable` with why (`cgnat`,
+  `double_nat`, `gateway_unsupported`, `mapping_refused`, `no_network`, `listener_unavailable`,
+  `address_unknown`), or `unknown` (a reading failed); what it read of the network, each fact with
+  its own time; the mappings it holds. It never says a route is reachable: a mapping granted, an
+  address found or the Host's own reading are candidates only. Only a device that reached a route
+  from another network can verify it, and the App keeps that evidence on the device (its network,
+  the route, the result and the time).
+- **What anyone may ask the network entry is limited**, per peer (an IPv4 address, or an IPv6
+  /64): cheap reads (`/hello`, the identity, a challenge, a pairing request's progress) 200 at
+  once then 10 a second; a pairing code submitted, or a credential refused, costs 20 of them. Past
+  that, `429` (`rate_limited`) with `Retry-After`. Such a request's body is at most 16 KiB (`413`,
+  `too_large`). The local socket and the local entry are never counted, and the first device's
+  request without a code is never taken over the network entry.
+- **Your own domain** (a dynamic DNS name, a certificate an authority signs, a proxy in front) is
+  advanced, through `url`, `tls` and `proxy_certificate`; the ordinary path needs none of it.
+
 ## The macOS desktop application
 
 AlphaAvatar for Macs with Apple silicon (`packaging/macos`) is the App in a desktop application of
@@ -380,8 +435,9 @@ hash of all of it.
 - Over the network, a paired device sends `Authorization: Bearer <credential>`, the credential it
   made when it paired, after a [challenge](#the-hosts-identity) on the same connection. A refusal
   answers
-  `{"error": {"code", "message", "details"}}`, with 400, 401, 403, 404, 409, 422 or 426 as its code
-  says: `avatar_running`, `revision_conflict` and `operation_in_progress` are 409, for instance.
+  `{"error": {"code", "message", "details"}}`, with 400, 401, 403, 404, 409, 413, 422, 426 or 429
+  as its code says: `avatar_running`, `revision_conflict` and `operation_in_progress` are 409, for
+  instance; `rate_limited` is 429, with `Retry-After` and its `details` saying the seconds.
 
 | Route | Scope | Does |
 | --- | --- | --- |
@@ -413,6 +469,9 @@ hash of all of it.
 | `PUT /api/pairing/local/window` | the local user | Whether the Host application's window is shown |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one (asked again: revoked, or `not_found` once gone) |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
+| `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`enabled`, `revision`, the request that wrote it); with `request_id` and `base_revision`, what became of that change |
+| `PUT /api/remote/setting` | pair | Enable remote access or not (`enabled`, `base_revision`, `request_id`), written once |
+| `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: its state and why, the routes it publishes, what it read and the mappings it holds |
 | `POST /api/host/stop` | the local user | Stop the Host |
 
 - **Operations.** Starting or stopping the Avatar, a check and Doctor answer `202` with an

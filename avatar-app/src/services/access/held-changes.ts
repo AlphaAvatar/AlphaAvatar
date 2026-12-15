@@ -1,6 +1,6 @@
 /**
  * Changes sent to a Host whose outcome is not known yet, kept apart from any page (log §75): an
- * approval or a rejection, an invitation, a revocation. Each is written down before it is sent and
+ * approval or a rejection, an invitation, a revocation, a change of remote access (log §110). Each is written down before it is sent and
  * kept until what the Host says settles it: its answer, or a reading that proves what became of
  * it. A page left, or the App restarted, keeps it; a page shown again finds it, checks the original
  * change and makes no other meanwhile. Still being sent in this runtime, a page shown again waits
@@ -27,12 +27,16 @@ export type HeldChange =
    * only while that is still its current code. Made, it is kept until its page has read what
    * became of it (`settle`). */
   | { readonly kind: "invite"; readonly hostId: string; readonly operation: string; readonly before: string | null }
-  | { readonly kind: "revoke"; readonly hostId: string; readonly deviceId: string };
+  | { readonly kind: "revoke"; readonly hostId: string; readonly deviceId: string }
+  /** Remote access enabled or not (`enabled`), over the setting's revision `baseRevision`, under
+   * this App's `requestId`: read back by it (`remote.setting`), never sent again. */
+  | { readonly kind: "remote"; readonly hostId: string; readonly requestId: string; readonly enabled: boolean; readonly baseRevision: number };
 
 const heldSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.enum(["approve", "reject"]), hostId: z.string(), request: pairingRequestSchema }),
   z.strictObject({ kind: z.literal("invite"), hostId: z.string(), operation: z.string(), before: z.string().nullable() }),
   z.strictObject({ kind: z.literal("revoke"), hostId: z.string(), deviceId: z.string() }),
+  z.strictObject({ kind: z.literal("remote"), hostId: z.string(), requestId: z.string(), enabled: z.boolean(), baseRevision: z.number().int().nonnegative() }),
 ]);
 const storedSchema = z.strictObject({ version: z.literal(1), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
@@ -47,17 +51,20 @@ export function keyOf(change: HeldChange): string {
       return `invite:${change.hostId}:${change.operation}`;
     case "revoke":
       return `revoke:${change.hostId}:${change.deviceId}`;
+    case "remote":
+      return `remote:${change.hostId}:${change.requestId}`;
   }
 }
 
-/** Whether `held` stops `change` being sent: one decision at a time on a Host. Invitations do not
+/** Whether `held` stops `change` being sent: one decision at a time on a Host, and one change of
+ * its remote access (another waits until what became of the first is read). Invitations do not
  * stop one another: the Host makes one only while the code it replaces is still current, so one
  * arriving late never ends a newer one. The same device's revocation is sent again (the Host
  * revokes once however often it is asked). */
 function blocks(held: HeldChange, change: HeldChange): boolean {
   if (held.hostId !== change.hostId) return false;
   const decision = (one: HeldChange) => one.kind === "approve" || one.kind === "reject";
-  return decision(held) && decision(change);
+  return (decision(held) && decision(change)) || (held.kind === "remote" && change.kind === "remote");
 }
 
 /** A held change sent: its `outcome`; `resent`: it was held already (its first outcome not known:

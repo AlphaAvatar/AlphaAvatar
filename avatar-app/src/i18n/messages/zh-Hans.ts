@@ -1,4 +1,5 @@
 import { access } from "./access/zh-Hans";
+import { remote } from "./access/remote/zh-Hans";
 import { add } from "./add/zh-Hans";
 import type { Messages } from "./en";
 import { connection, host, saveMode } from "./host/zh-Hans";
@@ -7,6 +8,7 @@ import { hostWindow } from "./window/zh-Hans";
 /** The App's interface text in Simplified Chinese (Figma S01–S07's, where they give it). */
 export const zhHans: Messages = {
   access,
+  remote,
   add,
   host,
   connection,

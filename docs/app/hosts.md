@@ -254,10 +254,23 @@ Leaving the page or restarting the App keeps it, and the page shown again checks
 - **A decision** whose answer was lost is read by its request (`GET /api/pairing/requests/{id}/decision`), never made again; meanwhile no other request is decided. After a Host restart only the device holding its credential is known, which is said as unknown, never as rejected.
 - **An invitation** is sent as an operation the page names, replacing the invitation the page read: the Host makes it only while that is still its current one, so a creation arriving late never ends a newer invitation. One whose answer was lost is asked about by that operation, never made again, and is shown not confirmed (not offered for sharing) until a reading begun after the asking says it is current. Another invitation is made only when the person asks for it and confirms; it ends the current one and its waiting requests, and devices already allowed keep their access.
 - **A revocation** whose answer was lost is settled by the device gone from the list; still listed proves nothing, and revoking again, only when asked, is the same revocation.
+- **A change of remote access** whose answer was lost is read back by its request ID over the revision it was made on, never sent again: applied, not applied, or no longer to be told (see Remote access below).
 
 An invitation is offered only when it names a route another device can use: one on this computer's loopback only, or none, is said to need the Host on the network, never shown as a link or a QR code.
 A recovery that could not be made (another Host answered, the verification ended, no Host answered), or a revocation sent again and refused, says nothing of the original change: it stays held, with its way back.
 What a page shows is as the Host last said, and said to be: after a reading that failed it stays marked as last confirmed, never as current.
+
+### Remote access
+
+A remote Host's Remote access (Figma RA00–RA08, RA10, RA13–RA15; `services/access/remote/`), opened from Access, over this device's own connection to it.
+Any paired device reads it; one holding `pair` changes it, which the Host checks again (RA10 otherwise; a device without it sees it view only).
+The Host's side is in the [Host guide](../cli/host.md#remote-access).
+
+- **Four facts, each with its source and time:** the setting, as the Host confirmed it; the Host's status (routes published from outside, or why none: CGNAT, double NAT, a router answering no mapping protocol); this device's verification from outside; and the connection in use (its route kind and network). None stands for another: on, a route published, or a mapping held, is never said to be reachable.
+- **Turning it on or off** asks first (RA01, RA06: when this very connection is a remote route, it may close before the answer comes). The change is written down first, sent once over the revision read, and settled by the Host's answer (RA02, RA08). Sent with no answer, it is not known (RA07): Check original change reads it back by its request ID, never sending it again; until then no other change is made, across a page left or the App restarted. "Enable & check" checks the connection once the Host has read its network for the new setting.
+- **Checking the connection** tries each route the Host publishes from outside, each over its own connection, the Host's identity proved by its signed document and a fresh challenge over that connection, nothing secret sent. What each found is kept on this device: the route, the network, this device, reached or not, and when.
+- **Only a check over cellular verifies from outside.** On Wi-Fi or a wired network the device may share the Host's network (a router can loop an outside address back), so a route reached there proves nothing of the Internet, and the page says so (RA13). A verification is current for a day and for a route the Host still publishes; then it is history (RA05, RA14). A check whose network changed meanwhile keeps nothing. A browser cannot check: it trusts no Host's own certificate.
+- **Not here yet:** a check that uses cellular while Wi-Fi is on (Network.framework's required interface) is not implemented, so the person turns Wi-Fi off to check from outside; this computer's Host is not managed from its own window's Remote access yet.
 
 ### The Host window's own rules
 

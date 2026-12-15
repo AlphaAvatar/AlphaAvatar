@@ -1,0 +1,50 @@
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, type ReactNode } from "react";
+
+import { paths, useNavigate } from "../../../../components/shell/navigation";
+import { RemoteAccessScreen, type RemoteFrame } from "../../../../screens/settings/hosts/host/access/remote/RemoteAccessScreen";
+import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
+import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
+import { useNow } from "../../../../screens/settings/hosts/host/now";
+import { HostShell } from "../../../../screens/settings/shells";
+import { HostRemoteAccess } from "../../../../services/access/remote/remote-access";
+import type { ConnectionState } from "../../../../services/connection/connection-view";
+import type { HostEntry } from "../../../../services/hosts/host-registry";
+import { useRemoteAccess, useServices } from "../../../../services/react";
+
+/** A remote Host's Remote access, over this device's own connection to it (its supervisor in the
+ * pool). Read by any paired device; changed by one holding `pair`, which the Host checks again.
+ * A change sent from here is kept under its saved entry, whatever page comes and goes. */
+function RemotePage({ entry, connection, problem, onRetry }: { readonly entry: HostEntry; readonly connection: ConnectionState; readonly problem: string | null; readonly onRetry: () => void }) {
+  const { connections, changes, evidence, client } = useServices();
+  const navigate = useNavigate();
+  const now = useNow(1000);
+  const { id, credential } = entry;
+  const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
+  const remote = useMemo(
+    () => new HostRemoteAccess(entry, connections.of(id), changes.scope(id), evidence, { device: client.deviceName, browser: client.kind === "browser" }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
+    [changes, client, connections, evidence, id, grant],
+  );
+  const state = useRemoteAccess(remote);
+  // Up from the page goes to Access; from Connection facts, back to the page.
+  const frame = ({ inner, up, footer, children }: RemoteFrame): ReactNode => (
+    <HostShell entry={entry} page="access" inner={inner} up={up ?? (() => navigate.replace(paths.hostAccess(id)))} problem={problem} onRetry={onRetry} footer={footer}>
+      {children}
+    </HostShell>
+  );
+  return <RemoteAccessScreen entry={entry} state={state} remote={remote} connection={connection} now={now} frame={frame} />;
+}
+
+export default function HostRemoteAccessPage() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const navigate = useNavigate();
+  const managed = useManagedHost(id);
+  const local = managed.entry?.local === true;
+  // This computer's Host is managed in the application's own window, never from here.
+  useEffect(() => {
+    if (local) navigate.replace(paths.host(id));
+  }, [id, local, navigate]);
+  if (managed.entry === null || managed.connection === null || local) return <HostMissing list={managed.list} />;
+  return <RemotePage key={managed.entry.id} entry={managed.entry} connection={managed.connection} problem={managed.problem} onRetry={managed.retry} />;
+}

@@ -1,0 +1,76 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""One request to a gateway over UDP, sent again as RFC 6886 and RFC 6887 ask while no answer
+comes (250 ms, doubling), on a socket connected to the gateway: an answer from anywhere else is
+never read. A few tries only: a gateway that does not answer within them has no such service."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+FIRST_WAIT = 0.25
+TRIES = 4
+
+
+class NoAnswer(Exception):
+    """The gateway did not answer: it has no such service, or nothing reached it."""
+
+
+class _Exchange(asyncio.DatagramProtocol):
+    """The first answer ``accept`` takes, as a future."""
+
+    def __init__(self, accept: Callable[[bytes], bool]) -> None:
+        self._accept = accept
+        self.answer: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
+    def datagram_received(self, data: bytes, addr: object) -> None:
+        if not self.answer.done() and self._accept(data):
+            self.answer.set_result(data)
+
+    def error_received(self, exc: Exception) -> None:
+        # An ICMP port unreachable: nothing listens there. Said at once, never waited out.
+        if not self.answer.done():
+            self.answer.set_exception(NoAnswer(str(exc)))
+
+
+async def exchange(
+    gateway: str, port: int, request: bytes, accept: Callable[[bytes], bool], *, tries: int = TRIES
+) -> bytes:
+    """Send ``request`` to the gateway until an answer it ``accept``s comes, waiting 250 ms,
+    then twice as long each time; ``NoAnswer`` once ``tries`` have gone unanswered."""
+    loop = asyncio.get_running_loop()
+    try:
+        transport, protocol = await loop.create_datagram_endpoint(
+            lambda: _Exchange(accept), remote_addr=(gateway, port)
+        )
+    except OSError as error:
+        raise NoAnswer(str(error)) from None
+
+    try:
+        wait = FIRST_WAIT
+        for _ in range(tries):
+            transport.sendto(request)
+            with contextlib.suppress(TimeoutError):
+                return await asyncio.wait_for(asyncio.shield(protocol.answer), wait)
+            wait *= 2
+        raise NoAnswer(f"No answer from {gateway}:{port}")
+    finally:
+        transport.close()
+        if not protocol.answer.done():
+            protocol.answer.cancel()

@@ -41,6 +41,7 @@ export const paths = {
   /** Where the Host's credential is kept on this device (the Web): a page of its Connection's. */
   hostSaveMode: (id: string) => `/settings/host/${encodeURIComponent(id)}/save-mode`,
   hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
+  hostRemote: (id: string) => `/settings/host/${encodeURIComponent(id)}/remote`,
   // The Host application's own pages (its window only).
   hostApp: "/host-window",
   hostRequest: "/host-window/request",

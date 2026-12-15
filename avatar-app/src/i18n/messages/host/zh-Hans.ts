@@ -60,7 +60,8 @@ export const host: Messages["host"] = {
       not_listed: "这个连接的 TLS 公钥不在它列出的范围内",
       unsupported: "此平台无法核对它",
     },
-    routeKinds: { local: "本设备", lan: "局域网", remote: "远程" },
+    routeKinds: { local: "本设备", lan: "局域网", remote: "直接互联网连接" },
+    onNetwork: { wifi: "通过 Wi-Fi。", wired: "通过有线网络。", cellular: "通过蜂窝网络。", none: "离线。", unknown: null },
     storage: {
       unavailable: "这里没有可用的安全存储",
       read_failed: "无法读取安全存储",

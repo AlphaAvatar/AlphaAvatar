@@ -1,0 +1,374 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Letting connections in from outside: PCP, NAT-PMP and UPnP-IGD as gateways on loopback answer
+them, and the mapper's lifecycle over them (the protocol order, renewal with the same mapping,
+removal, a changed address, outside addresses that reach nothing). No real network: the gateways
+are the tests' own."""
+
+from __future__ import annotations
+
+import aiohttp
+import pytest
+from gateway_doubles import IGD2, Igd, PortGateway, closed_port, igd, port_gateway
+
+from alphaavatar.host.service.management.access.remote.enums import (
+    AddressKind,
+    FactName,
+    FactState,
+    Family,
+    Protocol,
+    Reason,
+)
+from alphaavatar.host.service.management.access.remote.mapping import Mapper, datagram, pcp, upnp
+from alphaavatar.host.service.management.access.remote.network import classify
+from alphaavatar.host.service.management.access.remote.schemas import Local, Ports
+
+HERE = Local(ipv4="127.0.0.1", gateway="127.0.0.1", ipv6=None, router6=None)
+
+
+def mapper(ports: Ports, *, local: Local = HERE, lifetime: int = 7200) -> Mapper:
+    async def read() -> Local:
+        return reads[-1]
+
+    reads = [local]
+    made = Mapper(ports=ports, local=read, lifetime=lifetime)
+    made.reads = reads  # The tests move this machine by appending to it
+    return made
+
+
+def facts(outcome) -> dict:
+    return {fact.name: fact for fact in outcome.facts}
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(datagram, "FIRST_WAIT", 0.01)
+
+
+def test_an_outside_address_is_told_by_what_it_reaches():
+    assert classify("203.0.113.7") == AddressKind.PRIVATE  # Documentation space: not global
+    assert classify("8.8.8.8") == AddressKind.PUBLIC
+    assert classify("100.64.1.2") == AddressKind.CGNAT
+    assert classify("192.168.1.1") == AddressKind.PRIVATE
+    assert classify("10.0.0.1") == AddressKind.PRIVATE
+
+
+async def test_pcp_maps_and_renews_and_removes_by_the_same_mapping_nonce(owned_addresses):
+    gateway = PortGateway(owned_addresses, external="8.8.4.4")
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        lease = await pcp.map_tcp(
+            "127.0.0.1", "127.0.0.1", 8092, external_port=8092, lifetime=7200, port=running.port
+        )
+        assert (lease.protocol, lease.family, lease.external, lease.external_port) == (
+            Protocol.PCP,
+            Family.IPV4,
+            "8.8.4.4",
+            8092,
+        )
+        assert lease.handle == gateway.asked[0].nonce.hex()
+        assert lease.gateway == "127.0.0.1"
+
+        # Renewed with its nonce; another nonce for the same port is refused, as RFC 6887 says.
+        renewed = await pcp.map_tcp(
+            "127.0.0.1",
+            "127.0.0.1",
+            8092,
+            external_port=8092,
+            lifetime=7200,
+            nonce=lease.handle,
+            port=running.port,
+        )
+        assert renewed.handle == lease.handle
+        with pytest.raises(pcp.Refused, match="not authorized"):
+            await pcp.map_tcp(
+                "127.0.0.1", "127.0.0.1", 8092, external_port=8092, lifetime=7200, port=running.port
+            )
+
+        removed = await pcp.map_tcp(
+            "127.0.0.1",
+            "127.0.0.1",
+            8092,
+            external_port=0,
+            lifetime=0,
+            nonce=lease.handle,
+            port=running.port,
+        )
+        assert removed.external is None and gateway.asked[-1].lifetime == 0
+        assert 8092 not in gateway.nonces
+    finally:
+        await running.close()
+
+
+async def test_a_nat_pmp_only_gateway_is_no_pcp_server_and_the_mapper_asks_nat_pmp(owned_addresses):
+    gateway = PortGateway(owned_addresses, pcp=False, external="8.8.4.4", lifetime=3600)
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        with pytest.raises(pcp.Unsupported):
+            await pcp.map_tcp(
+                "127.0.0.1", "127.0.0.1", 8092, external_port=8092, lifetime=7200, port=running.port
+            )
+
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=running.ssdp, ssdp_wait=0.05)
+        )
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        assert outcome.reason is None
+        (lease,) = outcome.leases
+        assert (lease.protocol, lease.lifetime) == (Protocol.NAT_PMP, 3600)  # The gateway's own
+        assert facts(outcome)[FactName.MAPPING].value == "nat-pmp"
+        assert facts(outcome)[FactName.EXTERNAL_IPV4].detail == AddressKind.PUBLIC
+
+        await made.close()
+        assert gateway.asked[-1].lifetime == 0 and made.held == ()
+    finally:
+        await running.close()
+
+
+async def test_the_protocol_that_held_the_mapping_is_asked_first_and_keeps_it(owned_addresses):
+    gateway = PortGateway(owned_addresses, external="8.8.4.4")
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=running.ssdp, ssdp_wait=0.05)
+        )
+        first = await made.establish(8092, ipv4=True, ipv6=False)
+        second = await made.establish(8092, ipv4=True, ipv6=False)
+        assert [asked.protocol for asked in gateway.asked] == ["pcp", "pcp"]
+        assert gateway.asked[0].nonce == gateway.asked[1].nonce  # Renewed, not a new mapping
+        assert first.leases[0].handle == second.leases[0].handle
+        await made.close()
+    finally:
+        await running.close()
+
+
+@pytest.mark.parametrize(
+    ("outside", "reason", "kind"),
+    [
+        ("100.64.0.9", Reason.CGNAT, AddressKind.CGNAT),
+        ("192.168.0.2", Reason.DOUBLE_NAT, AddressKind.PRIVATE),
+    ],
+)
+async def test_an_outside_address_that_reaches_nothing_publishes_nothing_and_its_mapping_goes(
+    owned_addresses, outside, reason, kind
+):
+    gateway = PortGateway(owned_addresses, external=outside)
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=running.ssdp, ssdp_wait=0.05)
+        )
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == () and outcome.reason == reason
+        assert facts(outcome)[FactName.EXTERNAL_IPV4].detail == kind
+        assert made.held == () and gateway.asked[-1].lifetime == 0  # Removed again
+    finally:
+        await running.close()
+
+
+async def test_no_gateway_answering_is_unsupported_and_one_refusing_is_refused(
+    owned_addresses, quick
+):
+    closed = await closed_port(owned_addresses)
+    nothing = mapper(Ports(pcp=closed, natpmp=closed, ssdp=("127.0.0.1", closed), ssdp_wait=0.05))
+    outcome = await nothing.establish(8092, ipv4=True, ipv6=False)
+    assert outcome.reason == Reason.GATEWAY_UNSUPPORTED and outcome.routes == ()
+    assert facts(outcome)[FactName.MAPPING].state == FactState.NONE
+
+    gateway = PortGateway(owned_addresses, refuse=2)
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        refusing = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=("127.0.0.1", closed), ssdp_wait=0.05)
+        )
+        outcome = await refusing.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.reason == Reason.MAPPING_REFUSED
+        mapping = facts(outcome)[FactName.MAPPING]
+        assert mapping.state == FactState.FAILED and "not authorized" in mapping.detail
+    finally:
+        await running.close()
+
+
+async def test_a_changed_address_removes_the_mapping_that_leads_nowhere_then_maps_again(
+    owned_addresses,
+):
+    gateway = PortGateway(owned_addresses, external="8.8.4.4")
+    running = await port_gateway(owned_addresses, gateway)
+    try:
+        made = mapper(
+            Ports(pcp=running.port, natpmp=running.port, ssdp=running.ssdp, ssdp_wait=0.05)
+        )
+        await made.establish(8092, ipv4=True, ipv6=False)
+        made.reads.append(Local("127.0.0.2", "127.0.0.1", None, None))  # A new DHCP lease
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+
+        removal, again = gateway.asked[1], gateway.asked[2]
+        assert (removal.internal, removal.lifetime) == ("127.0.0.1", 0)
+        assert again.internal == "127.0.0.2" and again.nonce != removal.nonce
+        assert outcome.leases[0].internal == "127.0.0.2"
+
+        # Off the network: nothing to map, and what was held removed.
+        made.reads.append(Local(None, None, None, None))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.reason == Reason.NO_NETWORK and made.held == ()
+        assert gateway.asked[-1].lifetime == 0
+    finally:
+        await running.close()
+
+
+async def test_upnp_maps_through_the_gateway_ssdp_finds_and_removes_it_after(
+    owned_addresses, quick
+):
+    closed = await closed_port(owned_addresses)
+    gateway = Igd(owned_addresses, external="8.8.4.4")
+    running = await igd(owned_addresses, gateway)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        actions = [action for action, _ in gateway.calls]
+        assert actions == ["AddPortMapping", "GetExternalIPAddress"]
+        added = gateway.calls[0][1]
+        assert (added["NewInternalClient"], added["NewInternalPort"], added["NewProtocol"]) == (
+            "127.0.0.1",
+            "8092",
+            "TCP",
+        )
+        assert added["NewLeaseDuration"] == "7200"
+
+        await made.close()
+        assert gateway.calls[-1] == (
+            "DeletePortMapping",
+            {"NewRemoteHost": "", "NewExternalPort": "8092", "NewProtocol": "TCP"},
+        )
+    finally:
+        await running.close()
+
+
+async def test_upnp_igd2_takes_the_port_the_gateway_reserves_and_v1_permanent_only_is_asked_again(
+    owned_addresses, quick
+):
+    closed = await closed_port(owned_addresses)
+    second = Igd(owned_addresses, service=IGD2, external="8.8.4.4", reserved=40123)
+    running = await igd(owned_addresses, second)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:40123",)
+        assert second.calls[0][0] == "AddAnyPortMapping"
+        await made.close()
+    finally:
+        await running.close()
+
+    permanent = Igd(owned_addresses, permanent_only=True, external="8.8.4.4")
+    running = await igd(owned_addresses, permanent)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        durations = [
+            args["NewLeaseDuration"]
+            for action, args in permanent.calls
+            if action == "AddPortMapping"
+        ]
+        assert durations == ["7200", "0"] and outcome.leases[0].lifetime == 0
+        await made.close()
+    finally:
+        await running.close()
+
+
+async def test_ipv6_is_published_as_it_is_and_its_router_asked_to_let_connections_in(
+    owned_addresses, quick
+):
+    closed = await closed_port(owned_addresses)
+    gateway = Igd(owned_addresses, firewall=True)
+    running = await igd(owned_addresses, gateway)
+    here = Local(ipv4=None, gateway="127.0.0.1", ipv6="2001:db8::5", router6=None)
+    try:
+        made = mapper(
+            Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1), local=here
+        )
+        outcome = await made.establish(8092, ipv4=False, ipv6=True)
+        assert outcome.routes == ("https://[2001:db8::5]:8092",)
+        assert gateway.calls[0][0] == "AddPinhole"
+        assert gateway.calls[0][1]["InternalClient"] == "2001:db8::5"
+        assert facts(outcome)[FactName.IPV6_INBOUND].state == FactState.FOUND
+
+        await made.establish(8092, ipv4=False, ipv6=True)
+        assert gateway.calls[1] == ("UpdatePinhole", {"UniqueID": "17", "NewLeaseTime": "7200"})
+        await made.close()
+        assert gateway.calls[-1] == ("DeletePinhole", {"UniqueID": "17"})
+    finally:
+        await running.close()
+
+
+async def test_an_ipv6_router_that_is_not_asked_successfully_still_leaves_the_route_a_candidate(
+    owned_addresses, quick
+):
+    closed = await closed_port(owned_addresses)
+    here = Local(ipv4=None, gateway=None, ipv6="2001:db8::5", router6="127.0.0.1")
+    made = mapper(
+        Ports(pcp=closed, natpmp=closed, ssdp=("127.0.0.1", closed), ssdp_wait=0.05), local=here
+    )
+    outcome = await made.establish(8092, ipv4=False, ipv6=True)
+    assert outcome.routes == ("https://[2001:db8::5]:8092",) and outcome.reason is None
+    assert facts(outcome)[FactName.IPV6_INBOUND].state == FactState.NONE
+
+
+def test_a_description_names_control_only_on_the_gateway_itself():
+    location = "http://192.168.1.1:5000/description.xml"
+
+    def description(control: str) -> bytes:
+        return (
+            "<root><device><serviceList><service>"
+            "<serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>"
+            f"<controlURL>{control}</controlURL></service></serviceList></device></root>"
+        ).encode()
+
+    found = upnp.parse_description(location, description("/ctl"))
+    assert found is not None and found.control == "http://192.168.1.1:5000/ctl"
+    assert upnp.parse_description(location, description("http://198.51.100.1/ctl")) is None
+    assert upnp.parse_description(location, description("https://192.168.1.1/ctl")) is None
+    assert upnp.parse_description(location, b"<not xml") is None
+
+
+async def test_an_answer_too_large_and_an_argument_with_markup_are_kept_in_their_place(
+    owned_addresses,
+):
+    from aiohttp import web
+
+    received: list[bytes] = []
+
+    async def large(request: web.Request) -> web.Response:
+        received.append(await request.read())
+        return web.Response(body=b"x" * (upnp.LIMIT + 10))
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", large)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    port = runner.addresses[0][1]
+    owned_addresses.add(("127.0.0.1", port))
+    try:
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(upnp.Refused, match="too large"):
+                await upnp.describe(session, f"http://127.0.0.1:{port}/d.xml")
+            with pytest.raises(upnp.Refused):
+                await upnp.call(
+                    session, f"http://127.0.0.1:{port}/c", "urn:x", "Act", {"A": "<b>&"}
+                )
+        assert b"<A>&lt;b&gt;&amp;</A>" in received[-1]
+    finally:
+        await runner.cleanup()

@@ -22,6 +22,7 @@ Read only the parts needed for the task, then follow the implementation and its 
 | Where are known defects? | [Bug register](docs/bugs.md); verify each entry against current source. |
 | Why was something changed? | [Agent work records](docs/agent-logs/), scoped to the relevant date/task. |
 
+Before writing code, read [docs/coding-conventions.md](docs/coding-conventions.md) and the [coding rules](#18-coding-rules).
 For a code change, locate both its public contract and all affected consumers.
 For a review, establish the requested commit/ref and distinguish source review from runtime validation.
 Existing working-tree changes belong to their authors; preserve unrelated work.
@@ -105,7 +106,7 @@ Find the owner before adding state, a background task or a close operation.
 
 | Owner | What it owns | Implementation entry |
 | --- | --- | --- |
-| Host management | The outermost Host layer: the Host's identity, operations, Avatar start/stop, pairing, devices and the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
+| Host management | The outermost Host layer: the Host's identity, operations, Avatar start/stop, pairing, devices, remote access and the management API. | [service/management/](avatar-host/alphaavatar/host/service/management/). |
 | Host application | Shared services, execution supervision, health and signals. | [service/application/](avatar-host/alphaavatar/host/service/application/). |
 | Host execution | A child execution's Engine and AvatarRuntime lifecycle. | [service/execution/](avatar-host/alphaavatar/host/service/execution/). |
 | Session attachment | Input/output adapters, subscriptions and connection attachment. | [service/sessions/](avatar-host/alphaavatar/host/service/sessions/). |
@@ -462,7 +463,7 @@ Use the linked path APIs instead of duplicating directory construction in a plug
 
 ## 18. Coding rules
 
-The authoritative ordering reference is [docs/coding-conventions.md](docs/coding-conventions.md).
+Read [docs/coding-conventions.md](docs/coding-conventions.md) before writing code; it is the authoritative ordering reference.
 Use `core/perception/runtime.py` and the named Memory modules there as style examples.
 
 - Target the repository's Python version and Ruff configuration, currently Python 3.13 and Ruff 0.12.9.

@@ -14,7 +14,9 @@
 """How the management service is reached: its local socket, in a private directory, for the
 Host's own user; its local entry, ``http://127.0.0.1:<local_port>``, for this computer's browser
 (and a first device's request); and its network entry, when set, over TLS off loopback, for
-paired devices and for anyone asking who the Host is. They serve what they are given (one
+paired devices and for anyone asking who the Host is. Remote access, when no network entry is set,
+opens one of its own (``open_remote``) on every address, IPv4 and IPv6, and closes it when it is
+turned off. They serve what they are given (one
 application per channel); which calls are allowed is the API's and the security policy's, not
 theirs."""
 
@@ -73,6 +75,18 @@ def _url(bind: str, port: int, tls: bool) -> str:
     return f"{'https' if tls else 'http'}://{host}:{port}"
 
 
+def _context(served: ServedCertificate) -> ssl.SSLContext:
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(served.certificate, served.key)
+    return context
+
+
+def _access_log() -> logging.Logger | None:
+    return (
+        logging.getLogger(f"{__name__}.access") if os.environ.get(ACCESS_LOG_ENV) == "1" else None
+    )
+
+
 class Listeners:
     """The local socket, the local entry and the network entry of one Host, and the addresses
     they are reached at: ``socket_path``; ``local``, the local entry's one origin; ``listen``,
@@ -84,9 +98,16 @@ class Listeners:
         # without a network listener it cannot open).
         self._config, self._bound = config, bound
 
-        # What runs: each listener's runner, and the socket's private directory.
+        # What runs: each listener's runner, and the socket's private directory; what serves
+        # each channel, once started.
         self._runners: list[web.AppRunner] = []
         self._socket_dir: str | None = None
+        self._application: Callable[[Channel], web.Application] | None = None
+
+        # Remote access's own network entry, while it is open: its runner, and its port and
+        # whether it listens on IPv6 too.
+        self._remote: web.AppRunner | None = None
+        self.remote: tuple[int, bool] | None = None
 
         # Where they are reached.
         self.socket_path: str | None = None
@@ -114,6 +135,7 @@ class Listeners:
         ``served`` when there is a certificate). What started is closed by ``close``, however
         far this got."""
         # The local socket: the Host's own user, every scope.
+        self._application = application
         self._socket_dir, self.socket_path = private_socket_path("alphaavatar-host-", "host.sock")
         local = web.AppRunner(application(Channel.LOCAL), access_log=None, shutdown_timeout=5.0)
         self._runners.append(local)
@@ -132,18 +154,10 @@ class Listeners:
         # The network entry: identity and pairing for anyone, the rest for paired devices.
         if config.bind is None:
             return
-        context = None
-        if served is not None:
-            context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-            context.load_cert_chain(served.certificate, served.key)
-        accessed = (
-            logging.getLogger(f"{__name__}.access")
-            if os.environ.get(ACCESS_LOG_ENV) == "1"
-            else None
-        )
+        context = _context(served) if served is not None else None
         network = web.AppRunner(
             application(Channel.NETWORK),
-            access_log=accessed,
+            access_log=_access_log(),
             access_log_class=_Accessed,
             shutdown_timeout=5.0,
         )
@@ -159,9 +173,56 @@ class Listeners:
         elif not config.every_address:
             self.url = self.listen
 
+    async def open_remote(self, served: ServedCertificate) -> tuple[int, bool] | None:
+        """Remote access's network entry, when none is set: every IPv4 address at ``port`` (its
+        own TLS), and every IPv6 address at the same port where this machine has IPv6. Its port
+        and whether IPv6 listens; None when it cannot listen (the port taken, say), nothing left
+        open. Open already: the same."""
+        if self.remote is not None:
+            return self.remote
+        if self._application is None:
+            raise RuntimeError("The listeners open remote access's entry once they started")
+
+        context = _context(served)
+        runner = web.AppRunner(
+            self._application(Channel.NETWORK),
+            access_log=_access_log(),
+            access_log_class=_Accessed,
+            shutdown_timeout=5.0,
+        )
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "0.0.0.0", self._config.port, ssl_context=context).start()
+        except OSError as error:
+            logger.warning(
+                "Remote access cannot listen on port %s: %s",
+                self._config.port,
+                error.strerror or error,
+            )
+            await runner.cleanup()
+            return None
+
+        port = runner.addresses[0][1]
+        ipv6 = True
+        try:
+            await web.TCPSite(runner, "::", port, ssl_context=context).start()
+        except OSError as error:  # No IPv6 here, or its port taken: IPv4 alone
+            logger.info("Remote access listens on IPv4 only: %s", error.strerror or error)
+            ipv6 = False
+        self._remote, self.remote = runner, (port, ipv6)
+        return self.remote
+
+    async def close_remote(self) -> None:
+        """Close remote access's network entry, if open: its connections end with it."""
+        runner, self._remote, self.remote = self._remote, None, None
+        if runner is not None:
+            with contextlib.suppress(Exception):
+                await runner.cleanup()
+
     async def close(self) -> None:
-        """Stop listening, the network entry first, then the local entry and the socket, and
-        remove the socket's directory."""
+        """Stop listening, the network entry first (remote access's, then the one set), then
+        the local entry and the socket, and remove the socket's directory."""
+        await self.close_remote()
         for runner in reversed(self._runners):
             with contextlib.suppress(Exception):
                 await runner.cleanup()

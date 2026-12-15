@@ -26,10 +26,12 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Its Connection details | `/settings/host/<id>/connection` | the Host's Overview | This Host: Overview |
 | Its save mode | `/settings/host/<id>/save-mode` | the Host's Connection details | This Host: Overview |
 | Its Access | `/settings/host/<id>/access` | the Host's Overview | This Host: Access |
+| Its Remote access | `/settings/host/<id>/remote` | the Host's Access | This Host: Access |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
 
 - Connection details is a page of Overview's (Figma C05: the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
 - Access is listed for a remote Host once this device is paired and confirmed with it; for this computer's Host, Access opens the desktop application's Host window.
+- Remote access is a page of Access's (Figma RA00): a row of Access for any paired device, one that may not manage access included (it sees it view only); the path goes up to Access, and its Connection facts (RA14) add themselves after it.
 - Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
 - Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair` and `/scan`. Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
@@ -80,7 +82,7 @@ The pairing page remembers which invitation each history entry took: coming back
 ### Cancelling, and results not known
 
 - **Pairing.** Leaving or closing the pairing page withdraws nothing: coming back resumes the same request. Only Cancel request (or Withdraw request) withdraws it; if the Host approved it first, this device's access is removed instead (it revokes itself; other devices keep theirs). Choosing the paired Host as the one this App manages belongs to the pairing page: left before that choice is written, it is not written, and it finishes when the page is shown again, asking the Host nothing again. A withdrawal asked about is of that request: once it ends, or another is made for the same Host, the question goes, and the confirmation is checked against the request shown before anything is sent; with no request held for the Host (its credential gone) no withdrawal is offered, and the service withdraws nothing when asked about no request, in this tab or another.
-- **Access.** A change sent (a decision, an invitation, a revocation) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
+- **Access.** A change sent (a decision, an invitation, a revocation, a change of remote access) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
 - **Disconnect, Forget and Revoke** each change one thing ([Hosts in the App](hosts.md#disconnect-forget-and-revoke)): disconnecting and forgetting are asked on the Host's Connection page, revoking is the Host's, from Access.
 - **Save mode.** Leaving the page keeps a move as it stands; Check local save reads back the same move, and Retry local move is a new attempt only after one that did not move.
 - **App preferences.** Keep checking reads back the same save; choosing again is never needed.

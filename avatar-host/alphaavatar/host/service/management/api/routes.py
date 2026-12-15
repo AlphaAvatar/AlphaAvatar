@@ -41,10 +41,12 @@ from ..access import invitation
 from ..access.web_app import WebApp, app_root
 from ..components.pairing.schemas import Replacing
 from ..security.enums import Channel
+from ..security.limits import RateLimit
 from . import parsing
 from .contract import ENDPOINTS, protocol
 from .middleware import (
     CHANNEL,
+    LIMIT,
     MODIFYING,
     Handler,
     addressed,
@@ -85,7 +87,10 @@ class ManagementAPI:
     """The routes of one Host's management service."""
 
     def __init__(self, service: HostService) -> None:
+        # The Host it serves, and how often a peer may ask its network entries (one count for
+        # them all: the one set and remote access's own).
         self._service = service
+        self._limit = RateLimit()
 
     """Host"""
 
@@ -345,6 +350,39 @@ class ManagementAPI:
     async def _revoke_self(self, call: Call) -> Any:
         return {"device": (await self._service.devices.revoke_self(call.principal)).to_dict()}
 
+    """Remote access"""
+
+    async def _remote_setting(self, call: Call) -> Any:
+        remote, query = self._service.remote, call.query
+        setting = remote.setting(call.principal)
+        request = None
+        if query.request_id is not None:
+            request = remote.request(call.principal, query.request_id, query.base_revision)
+        return {
+            "host_id": self._service.host_id,
+            "setting": setting.to_dict(),
+            "request": request.to_dict() if request is not None else None,
+        }
+
+    async def _change_remote(self, call: Call) -> Any:
+        remote, body = self._service.remote, call.body
+        setting = await remote.change(
+            call.principal,
+            enabled=body.enabled,
+            base_revision=body.base_revision,
+            request_id=body.request_id,
+        )
+        request = remote.request(call.principal, body.request_id, body.base_revision)
+        return {
+            "host_id": self._service.host_id,
+            "setting": setting.to_dict(),
+            "request": request.to_dict(),
+        }
+
+    async def _remote_status(self, call: Call) -> Any:
+        status = self._service.remote_routes.status(call.principal)
+        return {"host_id": self._service.host_id, **status.to_dict()}
+
     """Applications"""
 
     def _handlers(self) -> dict[str, Route]:
@@ -389,6 +427,9 @@ class ManagementAPI:
             "devices.revoke_self": self._revoke_self,
             "devices.list": self._devices,
             "devices.revoke": self._revoke,
+            "remote.setting": self._remote_setting,
+            "remote.change": self._change_remote,
+            "remote.status": self._remote_status,
         }
 
     @staticmethod
@@ -439,6 +480,8 @@ class ManagementAPI:
             middlewares.insert(0, cors(origins))
         app = web.Application(middlewares=middlewares, client_max_size=1024 * 1024)
         app[CHANNEL] = channel
+        if channel == Channel.NETWORK:
+            app[LIMIT] = self._limit
         devices = self._service.devices
         for endpoint, handler in self.routes():
             app.router.add_route(

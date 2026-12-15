@@ -15,7 +15,7 @@ alphaavatar/host/
 ├── workspace/          # Application, config and cache paths; Workspace continuity.
 ├── log/                # Console, JSONL, previews and optional event diagnostics.
 ├── service/            # The running Host.
-│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, the management API.
+│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, remote access, the management API.
 │   ├── application/    # Bootstrap, shared services, health and signals.
 │   ├── execution/      # Hosted execution ownership and end policies.
 │   ├── processes/      # Execution subprocesses, IPC and bounded cleanup.
