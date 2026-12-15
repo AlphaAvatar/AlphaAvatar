@@ -70,13 +70,16 @@ async def map_tcp(
 ) -> Lease:
     """Ask for a TCP mapping to ``internal_port`` (lifetime 0: remove it): the lease the
     gateway granted, its external port and lifetime its own (they may differ from those asked
-    for). Its outside address is read apart (``external_address``), once the lease is held."""
+    for). Sent from ``internal``, as NAT-PMP's client is the address a request comes from (RFC
+    6886 §3.3): never from another of this machine's. Its outside address is read apart
+    (``external_address``), once the lease is held."""
     request = struct.pack("!BBHHHI", 0, TCP, 0, internal_port, external_port, lifetime)
     data = await exchange(
         gateway,
         port,
         request,
         lambda answer: len(answer) >= 2 and answer[1] == 128 + TCP,
+        source=internal,
         tries=tries,
     )
     _result(data, TCP, 16)

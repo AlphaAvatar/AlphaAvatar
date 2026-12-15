@@ -348,24 +348,29 @@ IPv6 address all keep it from working.
   nothing from outside, and their mapping is removed again); and this machine's global IPv6
   address, published as it is, with its router asked to let connections in (PCP, or UPnP IGDv2's
   firewall control). A mapping is the Host's to remove from before anything is awaited for it
-  (asking for it or removing it: canceled meanwhile, it stays owed), kept by its gateway and
-  what removing it needs, until proof clears it: never made (a request never sent, sent where
-  nothing listens, or refused when nothing was owed there before); held (a grant, PCP's by its
-  nonce, NAT-PMP's by this machine's port; for UPnP only when nothing was owed there before, as
-  AddAnyPortMapping may have made another); or removed (an answer removing it, which PCP and
-  NAT-PMP also give for one they do not hold, or a pass through the UPnP gateway's list from
-  its start to its end). A refusal proves nothing, "not authorized" included (it may be the
-  gateway's policy or a static mapping, RFC 6887 §7.4), and neither does a gateway's own
-  failure, an unanswered or canceled request, or a list read to a step's bound: what is owed is
-  kept and removed at the next reading of that gateway or the next close. A gateway asked again
-  is asked by what it is owed (PCP by the same nonce, renewing the mapping it holds), and
-  another gateway's answer never settles what the first is owed. A pass is bounded and goes on
-  from where it stopped, each entry checked against the one read before it: a list that moved
-  (an entry removed or added by this Host or another device) starts the pass again. UPnP mappings are removed only where the gateway lists them as this Host's (TCP to this
-  machine's address and port, under the Host's description), never by the port asked for alone,
-  which another device may hold; this Host's mappings an earlier run left there are owed a pass
-  the first time the gateway is asked. The Host's document
-  lists every route with its others (a set: its sequence rising when they change), and so does
+  (asking for it, renewing it or removing it: canceled meanwhile, it stays owed), kept by the
+  network it is on, its gateway and what removing it needs, until proof clears it: never made
+  (a request never sent, sent where nothing listens, or refused when nothing was owed there
+  before); held (a grant, PCP's by its nonce, NAT-PMP's by this machine's port; for UPnP only
+  when nothing was owed there before, as AddAnyPortMapping may have made another, a renewal's
+  too); or removed (an answer removing it, which PCP and NAT-PMP also give for one they do not
+  hold, or two passes in a row through the UPnP gateway's whole list reading the same entries in
+  the same order with nothing of the Host's in them beside the one held: a gateway keeps its
+  list contiguous, not in order, and may fill a removed entry's place with any other). A refusal
+  proves nothing, "not authorized" included (it may be the gateway's policy or a static mapping,
+  RFC 6887 §7.4), and neither does a gateway's own failure, an unanswered or canceled request, or
+  passes that differ or stop at a step's bound: what is owed is kept and removed at the next
+  reading of that gateway or the next close there. A network is told by its gateway's address
+  and link-layer address (one address is many networks' gateway: 192.168.1.1), else by readings
+  that found nothing changed; another network's gateway is never asked about what is owed on
+  the first (it would answer "removed" of a mapping it never held), and a gateway is asked only
+  from the address a mapping is for (an address no longer the machine's: nothing is sent). Back
+  on a network, its gateway is asked by what it is owed (PCP by the same nonce, renewing the
+  mapping it holds). UPnP mappings are removed only where the gateway lists them as this Host's
+  (TCP to this machine's address and port, under the Host's description), never by the port
+  asked for alone, which another device may hold; this Host's mappings an earlier run left
+  there are owed passes the first time the gateway is asked. The Host's document lists every
+  route with its others (a set: its sequence rising when they change), and so does
   every invitation.
 - **Which ways in it opens and closes**: those it published (its own entry, a mapping, the IPv6
   address), and, with no `bind`, `management.url` with its own entry. A network entry the Host's

@@ -87,7 +87,9 @@ async def map_tcp(
     tries: int = TRIES,
 ) -> Lease:
     """Ask the PCP server at ``gateway`` to map TCP to ``internal``:``internal_port``: a new
-    mapping, or with the ``nonce`` of one it granted (hex), that mapping renewed or removed."""
+    mapping, or with the ``nonce`` of one it granted (hex), that mapping renewed or removed.
+    Sent from ``internal``, the client address it names (a server refuses one sent from
+    another: RFC 6887 §8.1), never from another of this machine's."""
     family = Family.IPV6 if ":" in internal else Family.IPV4
     mapping = bytes.fromhex(nonce) if nonce is not None else os.urandom(12)
     suggested = "::" if family == Family.IPV6 else "0.0.0.0"
@@ -104,7 +106,7 @@ async def map_tcp(
         protocol, answered_port = struct.unpack_from("!B3xH", answer, 36)
         return answer[24:36] == mapping and protocol == TCP and answered_port == internal_port
 
-    data = await exchange(gateway, port, header + body, ours, tries=tries)
+    data = await exchange(gateway, port, header + body, ours, source=internal, tries=tries)
     if data[0] != VERSION:
         raise Unsupported(f"version {data[0]}")
     if (code := data[3]) != 0:

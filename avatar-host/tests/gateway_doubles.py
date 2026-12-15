@@ -63,8 +63,10 @@ class PortGateway(asyncio.DatagramProtocol):
     result code for every mapping; ``external``, the outside address; ``lifetime``, the most
     it grants. ``no_external``: NAT-PMP's outside address never answered (its mapping is);
     ``protocol``: the protocol PCP's answer names (another than TCP's is no answer to it);
-    ``hold``: PCP's answers held until it is set (the mapping made meanwhile); ``deaf``: every
-    request heard (recorded) and neither acted on nor answered."""
+    ``hold``: PCP's answers held until it is set (the mapping made meanwhile); ``deaf``, the
+    requests it hears (records) and neither acts on nor answers. NAT-PMP's client is the
+    address a request comes from (``mapped``: its mappings by that address and internal port,
+    and ``Asked.internal`` that address)."""
 
     owned: set
     pcp: bool = True
@@ -75,9 +77,10 @@ class PortGateway(asyncio.DatagramProtocol):
     no_external: bool = False
     protocol: int = 6
     hold: asyncio.Event | None = None
-    deaf: bool = False
+    deaf: Callable[[Asked], bool] | None = None
     asked: list[Asked] = field(default_factory=list)
     nonces: dict[int, bytes] = field(default_factory=dict)  # internal port -> its mapping's
+    mapped: set[tuple[str, int]] = field(default_factory=set)  # NAT-PMP's: (client, port)
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
@@ -87,7 +90,7 @@ class PortGateway(asyncio.DatagramProtocol):
         client, nonce = _unwire(data[8:24]), data[24:36]
         _, internal, external = struct.unpack_from("!B3xHH", data, 36)
         self.asked.append(Asked("pcp", client, internal, external, lifetime, nonce))
-        if self.deaf:
+        if self.deaf is not None and self.deaf(self.asked[-1]):
             return None
         known = self.nonces.get(internal)
         code = self.refuse
@@ -107,14 +110,20 @@ class PortGateway(asyncio.DatagramProtocol):
         )
         return header + body
 
-    def _natpmp(self, data: bytes) -> bytes | None:
+    def _natpmp(self, data: bytes, client: str) -> bytes | None:
         if data[1] == 0:
             if self.no_external:
                 return None
             outside = ipaddress.IPv4Address(self.external).packed
             return struct.pack("!BBHI", 0, 128, 0, EPOCH) + outside
         _, opcode, _, internal, external, lifetime = struct.unpack("!BBHHHI", data[:12])
-        self.asked.append(Asked("nat-pmp", None, internal, external, lifetime))
+        self.asked.append(Asked("nat-pmp", client, internal, external, lifetime))
+        if self.deaf is not None and self.deaf(self.asked[-1]):
+            return None
+        if self.refuse == 0 and lifetime > 0:
+            self.mapped.add((client, internal))
+        elif self.refuse == 0:
+            self.mapped.discard((client, internal))
         granted = min(lifetime, self.lifetime or lifetime)
         mapped = external or internal
         return struct.pack(
@@ -137,7 +146,7 @@ class PortGateway(asyncio.DatagramProtocol):
                 asyncio.ensure_future(later())
                 return
         else:
-            answer = self._natpmp(data) if self.natpmp else None
+            answer = self._natpmp(data, addr[0]) if self.natpmp else None
         if answer is not None:
             self.transport.sendto(answer, addr)
 
@@ -180,6 +189,9 @@ class Igd:
     drop: bool = False
     unlisted: int = 0  # Its list refused this many times (501) before it is read again
     hold: asyncio.Event | None = None  # A mapping made, its answer held until it is set
+    # Its list's order, when given (new mappings added at its end, a removed one's place filled
+    # by its last, as a gateway may keep it contiguous); else in port order.
+    listed: list[int] | None = None
     listing: Callable[[int], None] | None = None  # Called with each list index asked, first
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
@@ -200,8 +212,18 @@ class Igd:
             )
         else:
             return None
+        if port not in self.table and self.listed is not None:
+            self.listed.append(port)
         self.table[port] = mine
         return port
+
+    def remove(self, port: int) -> None:
+        """Remove the mapping at ``port`` (as asked, or as another device asks)."""
+        del self.table[port]
+        if self.listed is not None:
+            place, last = self.listed.index(port), self.listed.pop()
+            if place < len(self.listed):
+                self.listed[place] = last
 
     def _description(self, port: int) -> str:
         firewall = (
@@ -266,8 +288,9 @@ class Igd:
             if action == "AddAnyPortMapping":
                 return self._answer(service, action, {"NewReservedPort": str(port)})
         if action == "DeletePortMapping":
-            if self.table.pop(int(arguments["NewExternalPort"]), None) is None:
+            if int(arguments["NewExternalPort"]) not in self.table:
                 return self._fault(714, "NoSuchEntryInArray")
+            self.remove(int(arguments["NewExternalPort"]))
         if action == "GetSpecificPortMappingEntry":
             if (found := self.table.get(int(arguments["NewExternalPort"]))) is None:
                 return self._fault(714, "NoSuchEntryInArray")
@@ -284,9 +307,10 @@ class Igd:
             index = int(arguments["NewPortMappingIndex"])
             if self.listing is not None:
                 self.listing(index)  # The list as another device changes it meanwhile
-            if index >= len(self.table):
+            ports = self.listed if self.listed is not None else sorted(self.table)
+            if index >= len(ports):
                 return self._fault(713, "SpecifiedArrayIndexInvalid")
-            port, found = sorted(self.table.items())[index]
+            port, found = ports[index], self.table[ports[index]]
             fields = {
                 "NewExternalPort": str(port),
                 "NewProtocol": "TCP",
@@ -328,10 +352,26 @@ class Running:
                 await result
 
 
+@dataclass
+class Networks(asyncio.DatagramProtocol):
+    """The gateways of several networks at one address (as 192.168.1.1 is many networks'): the
+    one this machine is ``on`` answers what comes; the others hear nothing meanwhile."""
+
+    gateways: dict[str, PortGateway]
+    on: str
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        for gateway in self.gateways.values():
+            gateway.connection_made(transport)
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self.gateways[self.on].datagram_received(data, addr)
+
+
 async def port_gateway(
-    owned: set, gateway: PortGateway, *, host: str = "127.0.0.1", port: int = 0
+    owned: set, gateway: PortGateway | Networks, *, host: str = "127.0.0.1", port: int = 0
 ) -> Running:
-    """``gateway`` on ``host`` (another gateway than 127.0.0.1's: ``::1``), at ``port``."""
+    """``gateway`` on ``host`` (an IPv6 one: ``::1``), at ``port``."""
     loop = asyncio.get_running_loop()
     transport, _ = await loop.create_datagram_endpoint(lambda: gateway, local_addr=(host, port))
     port = transport.get_extra_info("sockname")[1]

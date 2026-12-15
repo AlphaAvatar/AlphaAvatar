@@ -21,12 +21,15 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class Local:
     """This machine's IPv4 address on the local network and its default gateway, its global
-    IPv6 address and its IPv6 router: None for what it has not."""
+    IPv6 address and its IPv6 router: None for what it has not. ``gateway_mac``, the gateway's
+    link-layer address as this machine's neighbor table holds it (None when it holds none):
+    what tells one network's gateway from another's at the same address."""
 
     ipv4: str | None
     gateway: str | None
     ipv6: str | None
     router6: str | None
+    gateway_mac: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

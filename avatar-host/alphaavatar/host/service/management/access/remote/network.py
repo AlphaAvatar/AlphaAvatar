@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """What this machine's network is, as remote access needs it: its IPv4 address on the local
-network and its default gateway (whom NAT-PMP, PCP and UPnP are asked), its global IPv6 address
+network and its default gateway (whom NAT-PMP, PCP and UPnP are asked, and its link-layer
+address, which tells it from another network's at the same address), its global IPv6 address
 (reached from outside where the router lets connections in) and its IPv6 router, and what kind
 of address a gateway says it has outside (``classify``): a public one, a carrier's (behind
 carrier-grade NAT, RFC 6598) or a private one (another NAT beyond it). Reading it sends nothing
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import sys
 from pathlib import Path
@@ -33,6 +35,8 @@ from .schemas import Local
 
 CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 ROUTE_WAIT = 3.0
+COMPLETE = 0x2  # Linux's ATF_COM: a neighbor entry whose link-layer address is known
+MAC = re.compile(r"^[0-9a-f]{1,2}(:[0-9a-f]{1,2}){5}$")
 
 
 def _linux_gateway() -> str | None:
@@ -64,6 +68,51 @@ def _linux_router6() -> str | None:
             router = ipaddress.IPv6Address(bytes.fromhex(fields[4]))
             return f"{router}%{fields[9]}" if router.is_link_local else str(router)
     return None
+
+
+def _mac(text: str) -> str | None:
+    """A link-layer address as ``aa:bb:cc:dd:ee:ff``; None for one unread or all zeros."""
+    text = text.strip().lower()
+    if not MAC.match(text):
+        return None
+    mac = ":".join(part.zfill(2) for part in text.split(":"))
+    return None if mac == "00:00:00:00:00:00" else mac
+
+
+def neighbor(table: str, address: str) -> str | None:
+    """The link-layer address Linux's IPv4 neighbor table (``/proc/net/arp``, as text) holds
+    for ``address``: only a complete entry's (an incomplete one's is all zeros)."""
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 4 and fields[0] == address and int(fields[2], 16) & COMPLETE:
+            return _mac(fields[3])
+    return None
+
+
+def _linux_neighbor(address: str) -> str | None:
+    try:
+        return neighbor(Path("/proc/net/arp").read_text(), address)
+    except OSError:
+        return None
+
+
+async def _darwin_neighbor(address: str) -> str | None:
+    """The link-layer address macOS's neighbor table holds for an IPv4 neighbor
+    (``arp -n``: "? (192.168.1.1) at a4:2b:b0:1:2:3 on en0 ...")."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "/usr/sbin/arp",
+            "-n",
+            address,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await asyncio.wait_for(process.communicate(), ROUTE_WAIT)
+    except (OSError, TimeoutError):
+        return None
+
+    found = re.search(r" at (\S+) on ", out.decode("utf-8", "replace"))
+    return _mac(found.group(1)) if found else None
 
 
 async def _route_get(*arguments: str) -> dict[str, str]:
@@ -152,4 +201,10 @@ async def read_local() -> Local:
         gateway = str(ipaddress.IPv4Address(gateway)) if gateway else None
     except ValueError:
         gateway = None  # Not an IPv4 address (a link name, say): no gateway to ask
-    return Local(ipv4=ipv4, gateway=gateway, ipv6=ipv6, router6=router6)
+
+    mac = None
+    if gateway is not None and sys.platform == "darwin":
+        mac = await _darwin_neighbor(gateway)
+    elif gateway is not None:
+        mac = await asyncio.to_thread(_linux_neighbor, gateway)
+    return Local(ipv4=ipv4, gateway=gateway, ipv6=ipv6, router6=router6, gateway_mac=mac)

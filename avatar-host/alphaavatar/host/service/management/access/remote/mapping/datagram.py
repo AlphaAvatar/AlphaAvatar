@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -64,18 +65,34 @@ class _Exchange(asyncio.DatagramProtocol):
 
 
 async def exchange(
-    gateway: str, port: int, request: bytes, accept: Callable[[bytes], bool], *, tries: int = TRIES
+    gateway: str,
+    port: int,
+    request: bytes,
+    accept: Callable[[bytes], bool],
+    *,
+    source: str | None = None,
+    tries: int = TRIES,
 ) -> bytes:
     """Send ``request`` to the gateway until an answer it ``accept``s comes, waiting 250 ms,
     then twice as long each time: ``NotSent``, ``Unreachable``, or ``Unanswered`` once ``tries``
-    have gone unanswered."""
+    have gone unanswered. ``source``: the address it is sent from, for a request whose meaning
+    is its sender's (a gateway takes the client for the address a request comes from): never
+    sent when that address is not this machine's (``NotSent``)."""
     loop = asyncio.get_running_loop()
+    local = (source, 0) if source is not None else None
     try:
         transport, protocol = await loop.create_datagram_endpoint(
-            lambda: _Exchange(accept), remote_addr=(gateway, port)
+            lambda: _Exchange(accept), local_addr=local, remote_addr=(gateway, port)
         )
-    except OSError as error:
+    except (OSError, ValueError) as error:  # ValueError: a source of another family
         raise NotSent(str(error)) from None
+
+    sent_from = transport.get_extra_info("sockname")
+    if source is not None and (
+        not sent_from or ipaddress.ip_address(sent_from[0]) != ipaddress.ip_address(source)
+    ):
+        transport.close()
+        raise NotSent(f"Not sent from {source}")
 
     try:
         wait = FIRST_WAIT
