@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from xml.etree import ElementTree
 
@@ -62,7 +63,8 @@ class PortGateway(asyncio.DatagramProtocol):
     result code for every mapping; ``external``, the outside address; ``lifetime``, the most
     it grants. ``no_external``: NAT-PMP's outside address never answered (its mapping is);
     ``protocol``: the protocol PCP's answer names (another than TCP's is no answer to it);
-    ``hold``: PCP's answers held until it is set (the mapping made meanwhile)."""
+    ``hold``: PCP's answers held until it is set (the mapping made meanwhile); ``deaf``: every
+    request heard (recorded) and neither acted on nor answered."""
 
     owned: set
     pcp: bool = True
@@ -73,17 +75,20 @@ class PortGateway(asyncio.DatagramProtocol):
     no_external: bool = False
     protocol: int = 6
     hold: asyncio.Event | None = None
+    deaf: bool = False
     asked: list[Asked] = field(default_factory=list)
     nonces: dict[int, bytes] = field(default_factory=dict)  # internal port -> its mapping's
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
 
-    def _pcp(self, data: bytes) -> bytes:
+    def _pcp(self, data: bytes) -> bytes | None:
         (lifetime,) = struct.unpack_from("!I", data, 4)
         client, nonce = _unwire(data[8:24]), data[24:36]
         _, internal, external = struct.unpack_from("!B3xHH", data, 36)
         self.asked.append(Asked("pcp", client, internal, external, lifetime, nonce))
+        if self.deaf:
+            return None
         known = self.nonces.get(internal)
         code = self.refuse
         if known is not None and known != nonce:
@@ -122,7 +127,7 @@ class PortGateway(asyncio.DatagramProtocol):
             answer: bytes | None = struct.pack("!BBHI", 0, 128 + (data[1] & 0x7F), 1, EPOCH)
         elif data[0] == 2:
             answer = self._pcp(data)
-            if self.hold is not None:
+            if answer is not None and self.hold is not None:
                 hold = self.hold
 
                 async def later() -> None:
@@ -175,6 +180,7 @@ class Igd:
     drop: bool = False
     unlisted: int = 0  # Its list refused this many times (501) before it is read again
     hold: asyncio.Event | None = None  # A mapping made, its answer held until it is set
+    listing: Callable[[int], None] | None = None  # Called with each list index asked, first
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
     def _add(self, action: str, arguments: dict[str, str]) -> int | None:
@@ -276,6 +282,8 @@ class Igd:
                 self.unlisted -= 1
                 return self._fault(501, "ActionFailed")
             index = int(arguments["NewPortMappingIndex"])
+            if self.listing is not None:
+                self.listing(index)  # The list as another device changes it meanwhile
             if index >= len(self.table):
                 return self._fault(713, "SpecifiedArrayIndexInvalid")
             port, found = sorted(self.table.items())[index]

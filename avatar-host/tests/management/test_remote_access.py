@@ -28,6 +28,7 @@ from collections.abc import AsyncIterator
 
 import aiohttp
 import pytest
+from gateway_doubles import PortGateway, closed_port, port_gateway
 
 from alphaavatar.host.service.management.access.remote import RemoteRoutes, routes as remote_routes
 from alphaavatar.host.service.management.access.remote.enums import (
@@ -36,7 +37,8 @@ from alphaavatar.host.service.management.access.remote.enums import (
     Reason,
     RemoteState,
 )
-from alphaavatar.host.service.management.access.remote.schemas import Lease, Outcome
+from alphaavatar.host.service.management.access.remote.mapping import Mapper, datagram
+from alphaavatar.host.service.management.access.remote.schemas import Lease, Local, Outcome, Ports
 from alphaavatar.host.service.management.api.contract import (
     PROTOCOL_HEADER,
     VERSION_HEADER,
@@ -970,3 +972,51 @@ async def test_a_read_back_through_the_api_answers_the_setting_after_its_answer(
         "enabled": True,
     }
     assert (answer["setting"]["enabled"], answer["setting"]["revision"]) == (True, 1)
+
+
+"""Review of 544df8a2"""
+
+
+async def test_turned_off_while_the_old_gateway_s_removal_waits_it_stays_owed_and_goes_later(
+    owned_addresses, monkeypatch
+):
+    """H4: a reading finds another gateway and asks the old one to remove its mapping; remote
+    access is turned off while that removal waits for an answer, the reading canceled with it.
+    The mapping stays owed: the close asks again (unanswered still: kept), and a later one,
+    the old gateway answering again, removes it by its nonce."""
+    monkeypatch.setattr(datagram, "FIRST_WAIT", 0.1)
+    old = PortGateway(owned_addresses, natpmp=False, external=OUTSIDE)
+    first = await port_gateway(owned_addresses, old)
+    new = PortGateway(owned_addresses, natpmp=False, external="9.9.9.9")
+    second = await port_gateway(owned_addresses, new, host="::1", port=first.port)
+    nowhere = ("127.0.0.1", await closed_port(owned_addresses))
+    here = [Local("127.0.0.1", "127.0.0.1", None, None)]
+
+    async def read() -> Local:
+        return here[-1]
+
+    ports = Ports(pcp=first.port, natpmp=first.port, ssdp=nowhere, ssdp_wait=0.01)
+    mapper = Mapper(ports=ports, local=read, lifetime=2)  # Read again a second later
+    keeper = RemoteRoutes(
+        FakeListeners(), ManagementConfig(local_port=0), certificate, nothing, mapper=mapper
+    )
+    try:
+        await keeper.apply(True, 1)
+        await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
+        nonce = old.nonces[40000]
+
+        old.deaf = True
+        here.append(Local("127.0.0.1", "::1", None, None))  # Another gateway, the same address
+        await until(lambda: any(asked.lifetime == 0 for asked in old.asked))
+        await keeper.apply(False, 2)  # While that removal waits
+        assert old.nonces == {40000: nonce}  # Still mapped there, and still owed
+        assert [lease.handle for lease in mapper.held] == [nonce.hex()]
+
+        old.deaf = False
+        await keeper.aclose()
+        assert old.nonces == {} and mapper.held == ()
+        assert old.asked[-1].lifetime == 0 and old.asked[-1].nonce == nonce
+    finally:
+        await keeper.aclose()
+        await second.close()
+        await first.close()

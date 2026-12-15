@@ -6038,7 +6038,7 @@ C05 保留图标，C06 不加图标。
 
 - **没有建立**：从未发出、发往无人监听的地址、不是 PCP 服务器，或被拒绝。被拒绝只说明这一次请求，只有此前没有无回复的请求时才算。
 - **已持有**：网关批准。PCP 以 nonce、NAT-PMP 以本机端口确认，指的都是同一个映射。UPnP 只有在此前没有无回复请求时才算，因为 AddAnyPortMapping 可能另建了一个。
-- **已删除**：网关答复删除；PCP 返回 "not authorized"（这个 nonce 没有映射）；或者完整遍历了 UPnP 列表，删除了其中属于本 Host、且不是当前持有的映射。
+- **已删除**：网关答复删除；~~PCP 返回 "not authorized"（这个 nonce 没有映射）；~~或者完整遍历了 UPnP 列表，删除了其中属于本 Host、且不是当前持有的映射。（§114 更正：这里把 "not authorized" 当作证据是错的。按 RFC 6887 §7.4、§15.1，它也可能表示操作被禁用、安全策略拒绝或静态映射，不能证明映射不存在；见 §114 的 H1。）
 
 网关自身的失败（network failure、no resources 等错误码）、无回复、被取消、读到单步上限而不是列表末尾，都不能作为证据。这些记录保留，按原样重新请求（PCP 用同一个 nonce），在下次读取或关闭时删除。另一个网关的答复不能了结前一个网关的记录。
 
@@ -6050,7 +6050,7 @@ C05 保留图标，C06 不加图标。
 | --- | --- | --- | --- | --- |
 | G1 | UPnP 列表读到 128 条上限时被当成已完整检查，记录被清除 | `upnp.mappings(start, count)` 返回 `(列表, 是否已到末尾)`，限定条数读取，单步上限为 `PASS_ENTRIES`（64）。遍历从上次停下的位置继续（删除后相应前移），只有读到列表末尾才清除记录；没读完就保留记录和停下的位置，下一次读取或关闭时接着读 | `test_a_list_read_to_its_bound_proves_nothing_and_the_next_pass_goes_on_from_there`：本 Host 的映射分别在第 127、128、129 位，单步上限 128。第一次关闭后记录保留，第二次读到末尾才清除，其他设备的记录不变 | 三种位置都失败：第一次关闭后记录就被清空 |
 | G2 | 取消后再次启用，新的 AddAny 成功时，旧的待处理记录被清除 | 不再依赖 `_strays` 这类在某个异常分支中设置的标志。所有尝试都经过 `_attempt`：发出之前先登记，取消、无回复或失败时都保留。UPnP 的成功只证明新的那个映射，此前有无回复请求时记录保留，在持有新映射后接着遍历列表删除旧的 | `test_a_canceled_upnp_request_stays_owed_across_a_failed_close_and_another_mapping`：取消，第一次关闭读不到列表，重新开启拿到 40001，遍历删除 40000，关闭删除 40001，其他设备的 8092 不变 | 失败：40000 留在网关上 |
-| G3 | PCP、NAT-PMP 的所有 Refused 都被当成已删除或没有建立 | Refused 带上协议结果码。删除时只有 PCP 的 `NOT_AUTHORIZED`（2）算证据，其他错误码（如 network failure）保留记录；NAT-PMP 删除被拒也保留。创建时被拒，只有此前没有无回复的请求才清除记录 | `test_a_gateway_failing_a_request_proves_nothing_and_what_is_owed_stays`：(A) 已持有的映射删除时返回 network failure，记录保留，网关恢复后删除；(B) 先无回复，再用同一 nonce 重试时返回 network failure，记录仍在，恢复后按 nonce 删除 | 失败：删除失败后记录被清空 |
+| G3 | PCP、NAT-PMP 的所有 Refused 都被当成已删除或没有建立 | Refused 带上协议结果码。删除时只有 PCP 的 `NOT_AUTHORIZED`（2）算证据（§114 更正：这一条是错的，见 H1；现在任何拒绝都不算证据，结果码也已移除），其他错误码（如 network failure）保留记录；NAT-PMP 删除被拒也保留。创建时被拒，只有此前没有无回复的请求才清除记录 | `test_a_gateway_failing_a_request_proves_nothing_and_what_is_owed_stays`：(A) 已持有的映射删除时返回 network failure，记录保留，网关恢复后删除；(B) 先无回复，再用同一 nonce 重试时返回 network failure，记录仍在，恢复后按 nonce 删除 | 失败：删除失败后记录被清空 |
 | G4 | 待处理记录不区分网关，换网关后覆盖了旧网关的清理责任 | 记录的键包含网关；换网关时新网关用新的 nonce；读取时如果默认网关变了，就在旧网关上释放已持有的映射（不成功则保留），UPnP 网关重新发现；IPv6 的 PCP 路由器变化同样处理 | `test_another_gateway_s_answer_never_settles_what_the_first_is_owed`：A 在 127.0.0.1，B 在 ::1，本机地址不变。B 的成功只了结 B，A 恢复后按 A 自己的 nonce 删除 | 失败：B 被沿用了 A 的 nonce |
 
 ### 113.3 验证
@@ -6070,3 +6070,54 @@ C05 保留图标，C06 不加图标。
 - **崩溃后的恢复**：映射清理信息只保存在内存中，不能据此宣称任意崩溃后都能恢复清理。
   - UPnP：只有本 Host 描述的映射，会在下次第一次询问该网关时完整遍历并删除；
   - PCP、NAT-PMP：在租期内（最长 2 小时）自然失效。
+
+## 114. 阶段 4 第四次 review 修复：544df8a2 的 H1–H4（2026-12-15）
+
+### 114.0 基线与 CI
+
+- **基线**：`544df8a2`（父提交 `bc9582e8`），HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净。`544df8a2` 就是 §113 的 G1–G4。
+- **`544df8a2` 自己的 CI**：开始本轮时 Quality 49566095491、Docs 49566096300、Linux 49566095594、macOS 49566095416 已通过；iOS 49566095343 于 2026-12-15 15:39Z 通过，19 个步骤全部成功。五项都已实际执行并通过。
+- **复核结论**：G1–G4 原场景通过，H1–H4 是额外验证发现的 4 项 P2。本轮只改映射清理（Host 的 `access/remote/mapping`），App、协议和契约都没有变化（仍为 d0846407dcb073e1，`SEMANTIC_REVISION=4`）。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送或发布。阶段 5 和 STT 补丁未启动。
+
+### 114.1 统一后的规则
+
+§113.1 的规则保留，但改成一处记录、一种清除方式：
+
+- **只有一种记录**：已持有映射的「删除未确认」（原来的 `_leftover`）并入「欠删记录」（`_owed`）。记录按协议、地址族、网关、本机地址和端口区分，UPnP 的 IPv6 pinhole 另按 ID 区分。
+- **先记录再等待**：无论是请求映射还是删除映射，都在任何等待之前登记，取消也不会丢失；只有证据才能清除。
+- **哪些答复算证据**：
+  - PCP、NAT-PMP、pinhole 的键只对应一个映射，所以对它的答复就能了结这个键；
+  - UPnP IPv4 的键可能对应多个映射（AddAny 由网关选端口），只有一次完整遍历才能了结。
+- **删除时什么算证据**：只有网关答复删除。PCP 和 NAT-PMP 对不存在的映射也答复成功（RFC 6887 §15.1、RFC 6886 §3.4），所以成功答复本身就够了。
+- **拒绝不算证据**：任何拒绝都不算，包括 "not authorized"。按 RFC 6887 §7.4、§15.1，它可能是操作被禁用、安全策略拒绝或静态映射。
+- **再次询问同一网关时**：按该处已有的记录询问。PCP 沿用原 nonce，续期网关上仍持有的那个映射，而不是新 nonce 被拒。
+
+### 114.2 H1–H4
+
+「在 544df8a2 上复现」：把当前测试文件和测试替身放进 `544df8a2` 的 `git archive` 副本，只运行新增的这几项，代码用它自己的源码。
+
+| # | 问题 | 修复 | 回归测试 | 在 544df8a2 上 |
+| --- | --- | --- | --- | --- |
+| H1 | 删除 PCP 映射时，把 NOT_AUTHORIZED 当作映射不存在的证明，记录被清空 | 删除只有成功答复才算证据，所有拒绝都保留记录，在下次读取该网关或下次关闭时重试，仍受 `RELEASE_WAIT` 与退避限制。PCP、NAT-PMP 的 `Refused` 恢复为不带结果码（G3 加的结果码已没有用处），PCP 注释写明拒绝只回答这一次请求 | `test_a_refusal_proves_nothing_of_a_mapping_and_what_is_owed_stays` 增加 `not-authorized` 参数（与 `network-failure` 并列）：(A) 已持有的映射删除被拒，记录保留，网关允许后按同一 nonce 删除；(B) 无回复后同一 nonce 被拒，记录仍在 | not-authorized 失败：记录被清空、映射仍在；network-failure 通过（G3 已修） |
+| H2 | 分页游标只扣除本批次内删除的条数；批次之间列表前部有变动时，旧索引读到末尾就被当成完整遍历 | `upnp.mappings` 改为 `upnp.entry(index)`。遍历每读一项，都重读前一项并核对是否还是上次读到的那一项（端口和协议唯一）。核对不符说明列表在遍历位置之前变动过（本 Host 或其他设备删除、添加条目），遍历从头开始；持有的映射集合变了也从头开始。进度逐项保存，单步仍以 `PASS_ENTRIES` 为上限；读取时的遍历现在也受 `RELEASE_WAIT` 限制 | `test_a_pass_whose_list_moved_behind_it_starts_again_and_never_takes_the_end_for_proof`，三种情况：关闭时本 Host 删除前面的 8092；两步之间其他设备删除前部条目；一步之内其他设备删除前部条目（替身新增 `listing` 钩子）。每一步都检查「40000 还在时记录不能清空」，最终 40000 被删除，其他设备的条目不变 | 三种都失败：记录清空，40000 留在网关上 |
+| H3 | 切回旧网关时，`_intent()` 不查 `_leftover`，新 nonce 被旧网关拒绝，路线为空 | 并入 `_owed` 后，切回旧网关时 `_intent` 找到原 nonce N，用它请求（续期），成功后记录了结、成为持有；离开 B 时 B 的映射按自己的 nonce 删除 | `test_a_gateway_returned_to_is_asked_by_the_nonce_it_still_holds`：A 授予 N；A 不再应答（替身新增 `deaf`）时切到 B，读取 3 次；A 恢复后切回，A 只收到过 N，路线重新发布，B 已删除，关闭后 A 也删除 | 失败：切回 A 后路线为空 |
+| H4 | `_release()` 先把映射移出持有，再等待删除；删除被取消时（`CancelledError` 不会被 `except Exception` 捕获），映射既不在持有中也不在待删中 | `_release(lease)` 在等待之前先登记到 `_owed`，有证据才清除；`_read_ipv4`/`_read_ipv6` 先持有新映射，再释放旧映射，所以中途取消新旧都不会丢 | `test_turned_off_while_the_old_gateway_s_removal_waits_it_stays_owed_and_goes_later`（test_remote_access.py）走真实入口 `RemoteRoutes.apply(False)` 和真实 `Mapper`，只替换 PCP 网关：读取发现网关变化，旧网关的删除在等待回复时被关闭远程访问取消；关闭后记录仍在（旧网关仍未应答），之后 `aclose()` 在旧网关恢复后按原 nonce 删除 | 失败：关闭后记录为 () |
+
+### 114.3 验证
+
+- **Host**：`tests/management` 421 项通过。新增 H1（参数）、H2（3 种情况）、H3、H4；原 UPnP 测试的调用顺序断言更新为「映射、遍历 3 次读取（持有项、末尾、重读前一项）、读外部地址」。
+- **在 544df8a2 上**：上表 6 项失败、1 项（network-failure）通过，与预期一致。
+- **App**：本轮没有改动，协议不变。
+- **全量 pytest**（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1721 项通过（7 分 58 秒）。
+- **仓库检查**：`ruff check`、`ruff format --check`、`git diff --check`、`export.py --check`（d0846407dcb073e1）、`check_workspace.py`、`uv lock --check`、`check_docs.py`（108 个文档，0 个问题）都通过。
+- **本地 docs 站**：从工作区快照构建，退出码 0，站点测试 74 项通过、0 项失败，check-export 检查了 834 个地址。
+
+### 114.4 仍未完成与已知边界
+
+- **不同网络的网关地址相同**：网关按地址识别。两个网络的网关地址相同时（常见如 192.168.1.1），会被当作同一个网关。PCP、NAT-PMP 删除一个它不持有的映射也会答复成功，因此这种情况下记录可能被提前清除。网络归属目前无法从这些协议的答复中得到。
+- **其他网关的记录**：只在再次询问该网关时或关闭时重试，不在每次读取时向已离开网络的网关发送请求，以保证读取有界、不向新网络里同地址的设备发请求。
+- **崩溃后的恢复**：记录只保存在内存中，范围同 §113.4。
+- **权限措辞**：与设计的「仅所有者」措辞不一致，仍待你决定产品规则。
+- **普通用户的公网入口设置与部署向导**：未完成。
+- **未实测**：真实 ECS、EIP 和安全组，蜂窝网络，家庭网关，地址变化后重连，以及完整的 STT、LLM、TTS 调用。

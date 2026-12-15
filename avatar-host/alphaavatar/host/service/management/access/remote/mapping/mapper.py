@@ -24,19 +24,24 @@ address (a new lease, another IPv6 prefix, another network, another gateway) is 
   to let connections in (PCP, or UPnP IGDv2's firewall control); a router that does not answer
   may still let them in, which only a device reaching it can tell.
 
-A mapping that may exist on a gateway is this Host's to remove from before it is asked for, kept
-by what removing it needs (its gateway, PCP's nonce), until proof clears it:
+A mapping that may exist on a gateway is this Host's to remove from before anything is awaited
+for it (asking for it, removing it: canceled meanwhile, it stays owed), kept by its gateway and
+what removing it needs (PCP's nonce, a pinhole's ID), until proof clears it:
 
 - never made: a request never sent, sent where nothing listens, answered by no PCP server, or
-  refused, when no earlier request for it went unanswered (a refusal answers that request only);
-- held: an answer granting it (PCP's by its nonce, NAT-PMP's by this machine's port: the same
-  mapping), unless an earlier UPnP request went unanswered (AddAnyPortMapping may have made
-  another, at a port of the gateway's choosing);
-- removed: an answer removing it, PCP's "not authorized" (none by its nonce is there), or a pass
-  through the UPnP gateway's whole list removing what it lists as this Host's beside the one
-  held. A pass is bounded and goes on from where it stopped: its end, never its bound, proves
-  nothing of this Host's is left. A gateway's own failure ("network failure", "no resources")
-  proves nothing.
+  refused, when nothing was owed by its key before (a refusal answers that request only);
+- held: an answer granting it (PCP's by its nonce, NAT-PMP's by this machine's port: the one
+  owed), unless UPnP owed something there before (AddAnyPortMapping may have made another, at a
+  port of the gateway's choosing). A gateway asked again is asked by what it is owed: PCP by the
+  same nonce, so that it renews the mapping rather than refuse another;
+- removed: an answer removing it (PCP and NAT-PMP answer so for one they do not hold too: RFC
+  6887 §15.1, RFC 6886 §3.4), or a pass through the UPnP gateway's list, from its start to its end, removing what it lists as
+  this Host's beside the one held. A pass is bounded and goes on from where it stopped, each
+  entry checked against the one read before it; one whose list moved starts again.
+
+A refusal never proves a mapping gone: "not authorized" may be the server's policy or a static
+mapping (RFC 6887 §7.4, §15.1), and a gateway's own failure ("network failure", "no
+resources") says nothing of what it holds.
 
 Nothing here says a route is reachable: a mapping granted, an address found, a reply from the
 gateway are candidates only, verified by a device that reaches them from another network.
@@ -56,7 +61,7 @@ import aiohttp
 from ...invitation import address_url
 from ..enums import AddressKind, FactName, FactState, Family, Protocol, Reason
 from ..network import classify, read_local
-from ..schemas import Fact, Lease, Outcome, Ports
+from ..schemas import Fact, Lease, Outcome, PortMapping, Ports
 from . import natpmp, pcp, upnp
 from .datagram import NoAnswer, NotSent, Unanswered, Unreachable
 
@@ -69,7 +74,7 @@ LIFETIME = 7200  # Two hours, renewed halfway (RFC 6886's recommendation)
 RELEASE_WAIT = 3.0
 DELETE_TRIES = 3  # A removal's tries: 250, 500 and 1000 ms, within RELEASE_WAIT
 ONLY_PERMANENT = "725"  # UPnP: OnlyPermanentLeasesSupported
-PASS_ENTRIES = 64  # UPnP list entries read by one step of a pass, which goes on from there
+PASS_ENTRIES = 64  # UPnP list entries one step of a pass reads (each with the one before)
 # What says a request was acted on by no one: never sent, sent where nothing listens, or
 # answered by no PCP server. Anything else unanswered may have made a mapping.
 NOT_MADE = (NotSent, Unreachable, pcp.Unsupported)
@@ -85,7 +90,9 @@ REASONS = (
 )
 UNREACHED = {AddressKind.CGNAT: Reason.CGNAT, AddressKind.PRIVATE: Reason.DOUBLE_NAT}
 
-type Key = tuple[Protocol, Family, str | None, str, int]
+type Key = tuple[Protocol, Family, str | None, str, int, str | None]
+# A pass's place: the index it goes on from, the entry read just before it, the ports held then.
+type Place = tuple[int, PortMapping | None, frozenset[int]]
 
 
 class Mapper:
@@ -109,23 +116,22 @@ class Mapper:
         self._router: str | None = None
         self._gateway: Gateway | None = None
 
-        # What is this Host's to remove: the leases held, one per family; the mappings asked
-        # for whose outcome is not known, by gateway, protocol, family, address and port
-        # (``_owed``); and leases granted whose removal is not confirmed.
+        # What is this Host's to remove: the leases held, one per family, and what is owed by
+        # key (``_key``): asked for with no answer known, or no longer held and not proven
+        # removed.
         self._held: dict[Family, Lease] = {}
         self._owed: dict[Key, Lease] = {}
-        self._leftover: list[Lease] = []
 
         # UPnP: the gateways asked for this Host's mappings an earlier run left, and where each
-        # pass through a gateway's list stopped (by gateway, address and port).
+        # pass through a gateway's list is.
         self._recovering: set[str] = set()
-        self._passes: dict[tuple[str, str, int], int] = {}
+        self._passes: dict[Key, Place] = {}
 
     @property
     def held(self) -> tuple[Lease, ...]:
-        """The mappings granted, asked for and maybe made, or whose removal was never
-        confirmed: ``close`` removes them, and keeps those still not confirmed removed."""
-        return (*self._held.values(), *self._owed.values(), *self._leftover)
+        """The mappings held and those owed (asked for and maybe made, or not proven removed):
+        ``close`` removes them, and keeps owed those still not proven removed."""
+        return (*self._held.values(), *self._owed.values())
 
     @staticmethod
     def _found(name: FactName, at: float, value: str | None) -> Fact:
@@ -133,7 +139,24 @@ class Mapper:
 
     @staticmethod
     def _key(lease: Lease) -> Key:
-        return (lease.protocol, lease.family, lease.gateway, lease.internal, lease.internal_port)
+        """What a mapping is owed by: its protocol, family, gateway, this machine's address and
+        port, and a pinhole's ID (each its own; PCP's nonce is not part of it: one per key)."""
+        pinhole = lease.protocol == Protocol.UPNP and lease.family == Family.IPV6
+        return (
+            lease.protocol,
+            lease.family,
+            lease.gateway,
+            lease.internal,
+            lease.internal_port,
+            lease.handle if pinhole else None,
+        )
+
+    @staticmethod
+    def _one_per_key(lease: Lease) -> bool:
+        """Whether what ``lease``'s key owes is that one mapping (PCP's by its nonce, NAT-PMP's by
+        this machine's port, a pinhole by its ID), so that an answer about it settles the key.
+        UPnP IPv4's may be several, wherever the gateway put each: only a pass settles those."""
+        return lease.protocol != Protocol.UPNP or lease.family == Family.IPV6
 
     """Gateways"""
 
@@ -161,10 +184,10 @@ class Mapper:
     def _intent(
         self, protocol: Protocol, family: Family, gateway: str, internal: str, port: int
     ) -> Lease:
-        """What asking ``gateway`` for a mapping may make: the one owed by an earlier request
-        (asked for again as it was: PCP by its nonce, so that the gateway renews rather than
-        makes another), or a new one, PCP's nonce chosen now."""
-        key: Key = (protocol, family, gateway, internal, port)
+        """What asking ``gateway`` for a mapping may make: the one owed there (asked for again as
+        it is: PCP by its nonce, so that the gateway renews it rather than refuse another), or a
+        new one, PCP's nonce chosen now."""
+        key: Key = (protocol, family, gateway, internal, port, None)
         if (owed := self._owed.get(key)) is not None:
             return owed
         nonce = os.urandom(12).hex() if protocol == Protocol.PCP else None
@@ -182,79 +205,72 @@ class Mapper:
         )
 
     async def _attempt(self, intent: Lease, ask: Callable[[], Awaitable[Lease]]) -> Lease:
-        """Ask for the mapping ``intent`` names, owing its removal from before it is asked:
-        cleared by an answer granting it (for UPnP only when no earlier request went
-        unanswered), or by one saying this request made nothing when no earlier one went
-        unanswered. Unanswered, canceled or failed meanwhile, it stays owed."""
+        """Ask for the mapping ``intent`` names, owing it from before it is asked: cleared by an
+        answer granting it (``_one_per_key``, or nothing owed there before), or by one saying
+        this request made nothing when nothing was owed there before. Unanswered, canceled or
+        failed meanwhile, it stays owed."""
         key = self._key(intent)
         earlier = key in self._owed
-        self._owed[key] = self._owed.get(key, intent)
+        self._owed.setdefault(key, intent)
         try:
             lease = await ask()
         except (*NOT_MADE, *REFUSED):
             if not earlier:
-                del self._owed[key]
+                self._owed.pop(key, None)
             raise
 
-        if intent.protocol != Protocol.UPNP or not earlier:
+        if self._one_per_key(intent) or not earlier:
             self._owed.pop(key, None)
         return lease
 
     """UPnP lists"""
 
-    async def _step(
-        self, session: aiohttp.ClientSession, gateway: Gateway, internal: str, port: int
-    ) -> bool:
-        """One step of a pass through the gateway's list, from where the last stopped: removes
-        what it lists as this Host's (``upnp.owned``) beside the one held; True once the list's
-        end was read (nothing of this Host's left), False when the step's bound came first
-        (where it stopped kept). An outside port asked for is never proof: another device may
-        hold it, and IGDv2 may give this Host another."""
-        pass_key = (gateway.location, internal, port)
-        held = {
+    async def _step(self, session: aiohttp.ClientSession, gateway: Gateway, key: Key) -> bool:
+        """One step of the pass through the gateway's list for what ``key`` owes, from where the
+        last stopped: what it lists as this Host's (``upnp.owned``) beside the one held is
+        removed. True once the list's end is read with the entry before it still the one read
+        there; False when the step's bound comes first, its place kept.
+
+        Each entry read, the one before it is read again: another there than the one read last
+        means the list moved behind the pass (an entry removed or added, by this Host or another
+        device), so that one moved up would be passed over, and the pass starts again; so does
+        one begun with other mappings held. An outside port asked for is never proof: another
+        device may hold it, and IGDv2 may give this Host another."""
+        _, _, _, internal, port, _ = key
+        held = frozenset(
             lease.external_port
             for lease in self._held.values()
             if lease.protocol == Protocol.UPNP and lease.family == Family.IPV4
-        }
-        index = self._passes.get(pass_key, 0)
-        listed, ended = await upnp.mappings(session, gateway, index, PASS_ENTRIES)
-        removed = 0
-        for found in listed:
-            if not upnp.owned(found, internal, port) or found.external_port in held:
-                continue
+        )
+        index, before, kept = self._passes.get(key, (0, None, held))
+        if kept != held:
+            index, before = 0, None
 
-            try:
-                await upnp.unmap_tcp(session, gateway, found.external_port)
-            except upnp.Refused as error:
-                if error.code != upnp.NO_SUCH_ENTRY:
-                    raise
-            removed += 1  # Removed, or gone meanwhile: either way out of the list
-        if ended:
-            self._passes.pop(pass_key, None)
-            return True
-
-        self._passes[pass_key] = index + len(listed) - removed  # Those after a removal moved up
+        for _ in range(PASS_ENTRIES):
+            found = await upnp.entry(session, gateway, index)
+            if index > 0 and await upnp.entry(session, gateway, index - 1) != before:
+                index, before = 0, None  # The list moved: from its start again
+            elif found is None:
+                self._passes.pop(key, None)
+                return True
+            elif upnp.owned(found, internal, port) and found.external_port not in held:
+                try:  # What follows moves up to ``index``
+                    await upnp.unmap_tcp(session, gateway, found.external_port)
+                except upnp.Refused as error:
+                    if error.code != upnp.NO_SUCH_ENTRY:  # Gone meanwhile: moved up all the same
+                        raise
+            else:
+                index, before = index + 1, found
+            self._passes[key] = (index, before, held)
         return False
 
-    async def _pass(self, location: str | None, internal: str, port: int) -> bool:
-        """A step of the pass through the list of the UPnP gateway at ``location``: True once
-        nothing of this Host's is left there beside the one held."""
+    async def _pass(self, key: Key) -> bool:
+        """A step of the pass for what ``key`` owes at its UPnP gateway: True once through."""
         async with aiohttp.ClientSession() as session:
-            gateway = await self._gateway_at(session, location)
+            gateway = await self._gateway_at(session, key[2])
             if gateway is None:
                 raise NotSent("No UPnP gateway to ask")
-            return await self._step(session, gateway, internal, port)
-
-    async def _passed(self, lease: Lease) -> None:
-        """With a UPnP mapping held: go on with what an unanswered request, or an earlier run,
-        left owed at its gateway, clearing it once a pass reached the list's end."""
-        key = self._key(lease)
-        if key not in self._owed:
-            return
-
-        with contextlib.suppress(upnp.Refused, NoAnswer, aiohttp.ClientError, TimeoutError):
-            if await self._pass(lease.gateway, lease.internal, lease.internal_port):
-                self._owed.pop(key, None)
+            return await self._step(session, gateway, key)
 
     """IPv4"""
 
@@ -440,9 +456,9 @@ class Mapper:
     async def _removed_upnp(self, lease: Lease, *, granted: bool) -> bool:
         """Whether a UPnP mapping is removed, removing it only where the gateway lists it as
         this Host's: one granted, at its outside port (gone already, or another's now: none of
-        this Host's to remove); one owed, by a step of the pass through the list."""
-        if not granted:
-            return await self._pass(lease.gateway, lease.internal, lease.internal_port)
+        this Host's to remove); what a key owes, by a step of the pass; a pinhole by its ID."""
+        if lease.family == Family.IPV4 and not granted:
+            return await self._pass(self._key(lease))
 
         async with aiohttp.ClientSession() as session:
             gateway = await self._gateway_at(session, lease.gateway)
@@ -464,22 +480,20 @@ class Mapper:
 
     async def _removed_one(self, lease: Lease, *, granted: bool) -> bool:
         """Ask whoever granted ``lease`` (or was asked for it) to remove it: whether that is
-        proven. PCP by its nonce ("not authorized": none by it is there), NAT-PMP by this
-        machine's port (an answer removing it), UPnP where it lists it as this Host's."""
+        proven. PCP by its nonce, NAT-PMP by this machine's port (an answer removing it: either
+        says so of one it does not hold too; a refusal proves nothing), UPnP where it lists it
+        as this Host's."""
         if lease.protocol == Protocol.PCP and lease.gateway is not None:
-            try:
-                await pcp.map_tcp(
-                    lease.gateway,
-                    lease.internal,
-                    lease.internal_port,
-                    external_port=0,
-                    lifetime=0,
-                    nonce=lease.handle,
-                    port=self._ports.pcp,
-                    tries=DELETE_TRIES,
-                )
-            except pcp.Refused as error:
-                return error.code == pcp.NOT_AUTHORIZED
+            await pcp.map_tcp(
+                lease.gateway,
+                lease.internal,
+                lease.internal_port,
+                external_port=0,
+                lifetime=0,
+                nonce=lease.handle,
+                port=self._ports.pcp,
+                tries=DELETE_TRIES,
+            )
             return True
 
         if lease.protocol == Protocol.NAT_PMP and lease.gateway is not None:
@@ -498,31 +512,39 @@ class Mapper:
 
     async def _remove(self, lease: Lease, *, granted: bool) -> bool:
         """Remove ``lease``, given a few seconds: True once its removal is proven, False when
-        not (no answer, the gateway's own failure, a list not read to its end): kept to be
-        removed again (a mapping with a lifetime ends with it meanwhile)."""
+        not (no answer, a refusal, a pass not through): owed still, removed again (a mapping with
+        a lifetime ends with it meanwhile)."""
         try:
             async with asyncio.timeout(RELEASE_WAIT):
                 return await self._removed_one(lease, granted=granted)
         except Exception:
             return False
 
-    async def _release(self, family: Family) -> None:
-        """Remove the lease held for ``family``: no longer held, and kept to be removed again
-        when its removal is not proven."""
-        lease = self._held.pop(family, None)
-        if lease is not None and not await self._remove(lease, granted=True):
-            self._leftover.append(lease)
+    async def _release(self, lease: Lease | None) -> None:
+        """Remove ``lease``, no longer held: owed from before its removal is asked (canceled
+        meanwhile, it stays owed), cleared by proof of it (``_one_per_key``, or nothing owed
+        there before)."""
+        if lease is None:
+            return
+
+        key = self._key(lease)
+        earlier = key in self._owed
+        self._owed.setdefault(key, lease)
+        if await self._remove(lease, granted=True) and (self._one_per_key(lease) or not earlier):
+            self._owed.pop(key, None)
+
+    async def _passed(self, lease: Lease) -> None:
+        """With a UPnP mapping held: a step of the pass for what its key owes beside it (an
+        unanswered request's, an earlier run's), cleared once the pass is through."""
+        key = self._key(lease)
+        if (owed := self._owed.get(key)) is not None and await self._remove(owed, granted=False):
+            self._owed.pop(key, None)
 
     async def _remove_owed(self) -> None:
-        """Remove, at once, what is owed and what was not confirmed removed: what still is not,
-        kept for the next time."""
-        leftover, owed = self._leftover, list(self._owed.items())
-        removed = await asyncio.gather(
-            *(self._remove(lease, granted=True) for lease in leftover),
-            *(self._remove(lease, granted=False) for _, lease in owed),
-        )
-        self._leftover = [lease for lease, done in zip(leftover, removed, strict=False) if not done]
-        for (key, _), done in zip(owed, removed[len(leftover) :], strict=False):
+        """Remove, at once, everything owed: what is not proven removed stays owed."""
+        owed = list(self._owed.items())
+        removed = await asyncio.gather(*(self._remove(lease, granted=False) for _, lease in owed))
+        for (key, _), done in zip(owed, removed, strict=True):
             if done:
                 self._owed.pop(key, None)
 
@@ -536,24 +558,24 @@ class Mapper:
         address is public; else why there is none."""
         if local.gateway != self._router:
             self._router, self._gateway = local.gateway, None  # Another gateway: UPnP found anew
-            await self._release(Family.IPV4)  # The old gateway's: removed there, or kept
+            await self._release(self._held.pop(Family.IPV4, None))  # The old one's: owed there
         held = self._held.get(Family.IPV4)
         if held is not None and held.internal != local.ipv4:
-            await self._release(Family.IPV4)  # This machine's address changed: it leads nowhere
+            await self._release(self._held.pop(Family.IPV4))  # This machine's address changed
             held = None
 
         lease, refusals = await self._ipv4(local, port, held)
         mapped = self._clock()
         if lease is None:
-            await self._release(Family.IPV4)
+            await self._release(self._held.pop(Family.IPV4, None))
             state = FactState.FAILED if refusals else FactState.NONE
             facts.append(Fact(FactName.MAPPING, state, mapped, None, "; ".join(refusals) or None))
             reason = Reason.MAPPING_REFUSED if refusals else Reason.GATEWAY_UNSUPPORTED
             return None, reason, refusals
 
-        if held is not None and (held.protocol, held.gateway) != (lease.protocol, lease.gateway):
-            await self._release(Family.IPV4)  # Granted anew by another: the old one removed
         self._held[Family.IPV4] = lease  # Held before anything more is asked: removed by close
+        if held is not None and (held.protocol, held.gateway) != (lease.protocol, lease.gateway):
+            await self._release(held)  # Granted anew by another: the old one removed
         if lease.protocol == Protocol.UPNP:
             await self._passed(lease)
 
@@ -568,7 +590,7 @@ class Mapper:
         if kind == AddressKind.PUBLIC and lease.external is not None:
             return address_url("https", lease.external, lease.external_port), None, refusals
 
-        await self._release(Family.IPV4)  # It reaches nothing from outside
+        await self._release(self._held.pop(Family.IPV4))  # It reaches nothing from outside
         reason = UNREACHED.get(kind, Reason.ADDRESS_UNKNOWN) if kind else Reason.ADDRESS_UNKNOWN
         return None, reason, refusals
 
@@ -579,24 +601,24 @@ class Mapper:
         held = self._held.get(Family.IPV6)
         router = local.router6 if held is not None and held.protocol == Protocol.PCP else None
         if held is not None and (held.internal != local.ipv6 or router not in (None, held.gateway)):
-            await self._release(Family.IPV6)  # Another address, or another router's
+            await self._release(self._held.pop(Family.IPV6))  # Another address, or router's
             held = None
 
         pinhole, refusals = await self._ipv6(local, port, held)
         done = self._clock()
         if pinhole is None:
-            await self._release(Family.IPV6)
+            await self._release(self._held.pop(Family.IPV6, None))
             state = FactState.FAILED if refusals else FactState.NONE
             detail = "; ".join(refusals) or None
             facts.append(Fact(FactName.IPV6_INBOUND, state, done, None, detail))
             return refusals
 
+        self._held[Family.IPV6] = pinhole  # Held before the old one's removal is asked
         if held is not None and (held.protocol, held.gateway) != (
             pinhole.protocol,
             pinhole.gateway,
         ):
-            await self._release(Family.IPV6)
-        self._held[Family.IPV6] = pinhole
+            await self._release(held)
         facts.append(Fact(FactName.IPV6_INBOUND, FactState.FOUND, done, pinhole.protocol.value))
         return refusals
 
@@ -621,13 +643,13 @@ class Mapper:
             reasons += [reason] if reason is not None else []
             problems += refusals
         else:
-            await self._release(Family.IPV4)
+            await self._release(self._held.pop(Family.IPV4, None))
 
         if ipv6 and local.ipv6 is not None:
             routes.append(address_url("https", local.ipv6, port))
             problems += await self._read_ipv6(local, port, facts)
         else:
-            await self._release(Family.IPV6)
+            await self._release(self._held.pop(Family.IPV6, None))
 
         reason = None
         if not routes and local.ipv4 is None and local.ipv6 is None:
@@ -637,9 +659,8 @@ class Mapper:
         return Outcome(tuple(facts), self.held, tuple(routes), reason, "; ".join(problems) or None)
 
     async def close(self) -> None:
-        """Remove every mapping held, every one owed, and every one not confirmed removed
-        before; those whose removal still is not proven are kept, removed again at the next
-        close."""
+        """Remove every mapping held and everything owed: what is not proven removed stays owed,
+        removed again at the next reading of its gateway or the next close."""
         for family in list(self._held):
-            await self._release(family)
+            await self._release(self._held.pop(family))
         await self._remove_owed()

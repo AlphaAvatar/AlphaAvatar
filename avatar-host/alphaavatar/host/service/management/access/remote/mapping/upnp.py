@@ -296,32 +296,27 @@ async def mapping_at(
     return _mapping(fields, external_port, "TCP")
 
 
-async def mappings(
-    session: aiohttp.ClientSession, gateway: Gateway, start: int, count: int
-) -> tuple[list[PortMapping], bool]:
-    """The mappings the gateway lists from index ``start``, at most ``count``, one per index
-    (one it lists unreadably, as no one's), and whether its list ended there: a list read up to
-    ``count`` without its end proves nothing of what comes after it."""
-    found: list[PortMapping] = []
-    for index in range(start, start + count):
-        try:
-            fields = await call(
-                session,
-                gateway.control,
-                gateway.service,
-                "GetGenericPortMappingEntry",
-                {"NewPortMappingIndex": str(index)},
-            )
-        except Refused as error:
-            if error.code == NO_MORE_ENTRIES:
-                return found, True
-            raise
-        try:
-            external_port = int(fields.get("NewExternalPort", ""))
-        except ValueError:
-            external_port = -1  # Unreadable: kept in its place, never taken for this Host's
-        found.append(_mapping(fields, external_port, fields.get("NewProtocol", "")))
-    return found, False
+async def entry(session: aiohttp.ClientSession, gateway: Gateway, index: int) -> PortMapping | None:
+    """The mapping the gateway lists at ``index`` (one it lists unreadably, as no one's); None
+    past its list's end. An index is a place in a list that moves as mappings are added and
+    removed: who reads it entry by entry checks the entry before is still the one read there."""
+    try:
+        fields = await call(
+            session,
+            gateway.control,
+            gateway.service,
+            "GetGenericPortMappingEntry",
+            {"NewPortMappingIndex": str(index)},
+        )
+    except Refused as error:
+        if error.code == NO_MORE_ENTRIES:
+            return None
+        raise
+    try:
+        external_port = int(fields.get("NewExternalPort", ""))
+    except ValueError:
+        external_port = -1  # Unreadable: kept in its place, never taken for this Host's
+    return _mapping(fields, external_port, fields.get("NewProtocol", ""))
 
 
 async def unmap_tcp(session: aiohttp.ClientSession, gateway: Gateway, external_port: int) -> None:

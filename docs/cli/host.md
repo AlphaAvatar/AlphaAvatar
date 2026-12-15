@@ -347,17 +347,21 @@ IPv6 address all keep it from working.
   address is public (a carrier's, 100.64.0.0/10, or a private one beyond another router reach
   nothing from outside, and their mapping is removed again); and this machine's global IPv6
   address, published as it is, with its router asked to let connections in (PCP, or UPnP IGDv2's
-  firewall control). A mapping is the Host's to remove from before it is asked for, kept by its
-  gateway and what removing it needs, until proof clears it: never made (a request never sent,
-  sent where nothing listens, or refused when no earlier request for it went unanswered); held
-  (a grant, PCP's by its nonce, NAT-PMP's by this machine's port; for UPnP only when no earlier
-  request went unanswered, as AddAnyPortMapping may have made another); or removed (an answer
-  removing it, PCP's "not authorized", or a pass through the UPnP gateway's whole list). A
-  gateway's own failure ("network failure", "no resources"), an unanswered or canceled request,
-  or a list read to a step's bound rather than its end proves nothing: what is owed is kept,
-  asked for again as it was (PCP by the same nonce), and removed at the next reading or close; a
-  pass goes on from where it stopped. Another gateway's answer never settles what the first is
-  owed. UPnP mappings are removed only where the gateway lists them as this Host's (TCP to this
+  firewall control). A mapping is the Host's to remove from before anything is awaited for it
+  (asking for it or removing it: canceled meanwhile, it stays owed), kept by its gateway and
+  what removing it needs, until proof clears it: never made (a request never sent, sent where
+  nothing listens, or refused when nothing was owed there before); held (a grant, PCP's by its
+  nonce, NAT-PMP's by this machine's port; for UPnP only when nothing was owed there before, as
+  AddAnyPortMapping may have made another); or removed (an answer removing it, which PCP and
+  NAT-PMP also give for one they do not hold, or a pass through the UPnP gateway's list from
+  its start to its end). A refusal proves nothing, "not authorized" included (it may be the
+  gateway's policy or a static mapping, RFC 6887 §7.4), and neither does a gateway's own
+  failure, an unanswered or canceled request, or a list read to a step's bound: what is owed is
+  kept and removed at the next reading of that gateway or the next close. A gateway asked again
+  is asked by what it is owed (PCP by the same nonce, renewing the mapping it holds), and
+  another gateway's answer never settles what the first is owed. A pass is bounded and goes on
+  from where it stopped, each entry checked against the one read before it: a list that moved
+  (an entry removed or added by this Host or another device) starts the pass again. UPnP mappings are removed only where the gateway lists them as this Host's (TCP to this
   machine's address and port, under the Host's description), never by the port asked for alone,
   which another device may hold; this Host's mappings an earlier run left there are owed a pass
   the first time the gateway is asked. The Host's document

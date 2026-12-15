@@ -242,12 +242,12 @@ async def test_upnp_maps_through_the_gateway_ssdp_finds_and_removes_it_after(
         outcome = await made.establish(8092, ipv4=True, ipv6=False)
         assert outcome.routes == ("https://8.8.4.4:8092",)
         actions = [action for action, _ in gateway.calls]
-        # The mapping asked for, then a pass through the list (what an earlier run left: none
-        # beside it, read to the list's end), then the outside address.
+        # The mapping asked for, then a pass through the list for what an earlier run left
+        # (the one held, then the end, its entry before read again: none beside it), then the
+        # outside address.
         assert actions == [
             "AddPortMapping",
-            "GetGenericPortMappingEntry",
-            "GetGenericPortMappingEntry",
+            *["GetGenericPortMappingEntry"] * 3,
             "GetExternalIPAddress",
         ]
         added = gateway.calls[0][1]
@@ -640,12 +640,14 @@ async def test_a_canceled_upnp_request_stays_owed_across_a_failed_close_and_anot
         await running.close()
 
 
-async def test_a_gateway_failing_a_request_proves_nothing_and_what_is_owed_stays(
-    owned_addresses, quick
+@pytest.mark.parametrize("code", [2, 7], ids=["not-authorized", "network-failure"])
+async def test_a_refusal_proves_nothing_of_a_mapping_and_what_is_owed_stays(
+    owned_addresses, quick, code
 ):
-    """G3: (A) a mapping granted, its removal answered "network failure": kept, removed once
-    the gateway recovers; (B) a request unanswered, then the same nonce refused with "network
-    failure": still owed, removed by that nonce once the gateway recovers."""
+    """G3, H1: a PCP refusal answers its request only. "Not authorized" may be the server's
+    policy (RFC 6887 §7.4), "network failure" its own failure: (A) a mapping granted, its
+    removal refused, stays owed and is removed by its nonce once the gateway allows it; (B) a
+    request unanswered, then the same nonce refused: still owed, removed once allowed."""
     gateway = PortGateway(owned_addresses, natpmp=False, external="8.8.4.4")
     running = await port_gateway(owned_addresses, gateway)
     nowhere = ("127.0.0.1", await closed_port(owned_addresses))
@@ -653,7 +655,7 @@ async def test_a_gateway_failing_a_request_proves_nothing_and_what_is_owed_stays
         made = mapper(Ports(pcp=running.port, natpmp=running.port, ssdp=nowhere, ssdp_wait=0.01))
         await made.establish(8092, ipv4=True, ipv6=False)
         assert 8092 in gateway.nonces
-        gateway.refuse = 7  # Network failure, removal included
+        gateway.refuse = code  # Every request refused, removal included
         await made.close()
         assert 8092 in gateway.nonces and len(made.held) == 1
         gateway.refuse = 0
@@ -664,7 +666,7 @@ async def test_a_gateway_failing_a_request_proves_nothing_and_what_is_owed_stays
         gateway.hold = silent
         await made.establish(8092, ipv4=True, ipv6=False)  # Made, unanswered
         nonce = gateway.nonces[8092]
-        gateway.hold, gateway.refuse = None, 7
+        gateway.hold, gateway.refuse = None, code
         silent.set()
         await made.establish(8092, ipv4=True, ipv6=False)  # The same nonce, refused
         pcp_owed = [lease for lease in made.held if lease.protocol == Protocol.PCP]
@@ -709,5 +711,97 @@ async def test_another_gateway_s_answer_never_settles_what_the_first_is_owed(
         assert [lease for lease in made.held if lease.protocol == Protocol.PCP] == []
     finally:
         first_silent.set()
+        await second.close()
+        await first.close()
+
+
+"""Review of 544df8a2"""
+
+
+@pytest.mark.parametrize("change", ["own-removal", "another-between-steps", "another-in-a-step"])
+async def test_a_pass_whose_list_moved_behind_it_starts_again_and_never_takes_the_end_for_proof(
+    owned_addresses, quick, monkeypatch, change
+):
+    """H2: a pass stands at index 4 (the entry before it 8092, held) with an earlier run's 40000
+    just after it, when an entry behind it goes and 40000 moves up where the pass already was:
+    this Host's own removal of 8092 at close, another device's mapping removed between two
+    steps, or during one. The list's end read from there proves nothing: the pass starts again,
+    and what is owed stays until 40000 is removed. The other devices' mappings stay."""
+    from alphaavatar.host.service.management.access.remote.mapping import mapper as mapping
+
+    monkeypatch.setattr(mapping, "PASS_ENTRIES", 64 if change == "another-in-a-step" else 4)
+    closed = await closed_port(owned_addresses)
+    others = {port: ("192.0.2.77", port, "other-device") for port in (1000, 1001, 1002)}
+    left = ("127.0.0.1", 8092, "AlphaAvatar")  # What an earlier run of this Host left
+    table = {**others, 40000: left}
+    gateway = Igd(owned_addresses, service=IGD2, external="8.8.4.4", table=table)
+    if change == "another-in-a-step":
+
+        def another(index: int) -> None:
+            if index == 4:
+                gateway.table.pop(1000, None)
+
+        gateway.listing = another
+    running = await igd(owned_addresses, gateway)
+    try:
+        made = mapper(Ports(pcp=closed, natpmp=closed, ssdp=running.ssdp, ssdp_wait=0.1))
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        if change == "another-between-steps":
+            del gateway.table[1000]
+
+        owed = len(made.held) - 1  # Beside the mapping held
+        for _ in range(3):
+            assert owed or 40000 not in gateway.table  # Never cleared while it is there
+            if change == "own-removal":
+                await made.close()
+                owed = len(made.held)
+            else:
+                await made.establish(8092, ipv4=True, ipv6=False)
+                owed = len(made.held) - 1
+        assert 40000 not in gateway.table and owed == 0
+
+        await made.close()
+        kept = others if change == "own-removal" else {p: m for p, m in others.items() if p != 1000}
+        assert gateway.table == kept and made.held == ()
+    finally:
+        await running.close()
+
+
+async def test_a_gateway_returned_to_is_asked_by_the_nonce_it_still_holds(owned_addresses, quick):
+    """H3: gateway A grants nonce N; this machine moves to gateway B while A hears nothing (its
+    removal unanswered: owed still, A still maps it), and B maps by a nonce of its own. Back at
+    A, A is asked by N, the one it holds: renewed, the route published again, nothing more owed
+    there; B's is removed on the way, and N at the close."""
+    a = PortGateway(owned_addresses, natpmp=False, external="8.8.4.4")
+    first = await port_gateway(owned_addresses, a)
+    b = PortGateway(owned_addresses, natpmp=False, external="9.9.9.9")
+    second = await port_gateway(owned_addresses, b, host="::1", port=first.port)
+    nowhere = ("127.0.0.1", await closed_port(owned_addresses))
+    try:
+        made = mapper(Ports(pcp=first.port, natpmp=first.port, ssdp=nowhere, ssdp_wait=0.01))
+        await made.establish(8092, ipv4=True, ipv6=False)
+        nonce = a.nonces[8092]
+
+        a.deaf = True
+        made.reads.append(Local("127.0.0.1", "::1", None, None))
+        for _ in range(3):
+            outcome = await made.establish(8092, ipv4=True, ipv6=False)
+            assert outcome.routes == ("https://9.9.9.9:8092",)
+        assert a.nonces == {8092: nonce} and b.nonces[8092] != nonce
+        assert [lease.handle for lease in made.held if lease.gateway == "127.0.0.1"] == [
+            nonce.hex()
+        ]
+
+        a.deaf = False
+        made.reads.append(HERE)
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        assert {asked.nonce for asked in a.asked} == {nonce}  # Never another nonce
+        assert b.nonces == {} and [lease.handle for lease in made.held] == [nonce.hex()]
+
+        await made.close()
+        assert a.nonces == {} and made.held == ()
+    finally:
         await second.close()
         await first.close()
