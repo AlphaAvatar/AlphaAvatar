@@ -16,7 +16,6 @@ that wrote it, each read back by its request ID."""
 
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -28,6 +27,7 @@ if TYPE_CHECKING:
 
 
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # 22 base64url characters, made by the caller
+LATEST_TIME = 253402300799  # 9999-12-31T23:59:59Z: the last a stored time may be, as stamped
 
 
 def request_id_of(value: Any) -> str:
@@ -37,32 +37,43 @@ def request_id_of(value: Any) -> str:
     return value
 
 
+def time_of(value: Any) -> float:
+    """A stored time, in seconds since the epoch: refused (``ValueError``) unless a number
+    between the epoch and the year 9999 (milliseconds taken for seconds are past it)."""
+    if type(value) not in (int, float) or not 0 <= value <= LATEST_TIME:
+        raise ValueError(f"not a time: {value!r}")
+    return float(value)
+
+
 @dataclass(frozen=True, slots=True)
 class Change:
     """One write of the setting: the request that made it (the client's own ID), the revision
-    it made and whether it enabled remote access, and when."""
+    it made and whether it enabled remote access, and when. ``sealed``: a change of no effect
+    the Host wrote over a request read back as not applied, so that its base revision is gone
+    and it can never be written."""
 
     request_id: str
     revision: int
     enabled: bool
     at: float
+    sealed: bool = False
 
     @classmethod
     def from_stored(cls, data: Any) -> Change:
         """A change as stored, its fields of their own types only (``ValueError`` otherwise):
         the text "false" is no boolean, nor ``true`` a revision."""
-        fields = ("request_id", "revision", "enabled", "at")
+        fields = ("request_id", "revision", "enabled", "at", "sealed")
         if not isinstance(data, dict) or set(data) != set(fields):
             raise ValueError("not a change")
 
-        revision, enabled, at = data["revision"], data["enabled"], data["at"]
+        revision, enabled, sealed = data["revision"], data["enabled"], data["sealed"]
         if type(revision) is not int or revision < 1:
             raise ValueError(f"not a revision: {revision!r}")
-        if type(enabled) is not bool:
-            raise ValueError(f"not a boolean: {enabled!r}")
-        if type(at) not in (int, float) or not math.isfinite(at):
-            raise ValueError(f"not a time: {at!r}")
-        return cls(request_id_of(data["request_id"]), revision, enabled, float(at))
+        if type(enabled) is not bool or type(sealed) is not bool:
+            raise ValueError(f"not a boolean: {enabled!r}, {sealed!r}")
+        return cls(
+            request_id_of(data["request_id"]), revision, enabled, time_of(data["at"]), sealed
+        )
 
     def to_stored(self) -> dict[str, Any]:
         return {
@@ -70,6 +81,7 @@ class Change:
             "revision": self.revision,
             "enabled": self.enabled,
             "at": self.at,
+            "sealed": self.sealed,
         }
 
 
@@ -88,7 +100,8 @@ class Setting:
         """The setting the last change made; never written, off."""
         if change is None:
             return cls()
-        return cls(change.enabled, change.revision, change.request_id, change.at)
+        request_id = None if change.sealed else change.request_id  # No client's write
+        return cls(change.enabled, change.revision, request_id, change.at)
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -20,6 +20,7 @@ import { HostRemoteAccess } from "../../src/services/access/remote/remote-access
 import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
 import type { ConnectionState } from "../../src/services/connection/connection-view";
 import type { HostClient } from "../../src/services/hosts/host-client";
+import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { useRemoteAccess } from "../../src/services/react";
 import { settle } from "../support/clock";
 import { NOW, connected, lost, savedHost } from "../support/screens";
@@ -71,10 +72,13 @@ function supervisorOf(answers: ReturnType<typeof host>, network: "cellular" | "w
 }
 
 let locks = 0;
-function made(supervisor: BorrowedSupervisor, { scopes = ["manage", "pair"] as ("manage" | "pair")[], records = new MemoryRecords() } = {}) {
+function made(
+  supervisor: BorrowedSupervisor,
+  { scopes = ["manage", "pair"] as ("manage" | "pair")[], records = new MemoryRecords(), routes = undefined as HostEntry["routes"] | undefined } = {},
+) {
   locks += 1;
   const lock = runtimeLock(`remote-page-${locks}`);
-  const entry = savedHost({ credential: { scopes } });
+  const entry = savedHost({ credential: { scopes }, ...(routes === undefined ? {} : { routes }) });
   let requests = 0;
   const remote = new HostRemoteAccess(() => entry, supervisor, new HeldChanges({ records, lock }).scope(entry.id), new ReachEvidence({ records, lock }), {
     device: "AlphaAvatar on iPhone",
@@ -254,7 +258,7 @@ describe("review of 074984cd", () => {
     (viewing.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
     await act(() => viewer.remote.load());
     expect(screen.getByText("Last confirmed by My Mac just now · not confirmed now")).toBeTruthy();
-    expect(screen.getByText("Last read by the Host just now · not current")).toBeTruthy();
+    expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
   });
 
   it("a route the Host's settings keep open (a public IP, an EIP) is said while remote access is off, and when turning it off", async () => {
@@ -268,5 +272,40 @@ describe("review of 074984cd", () => {
     await open(made(supervisorOf(host(true, on))));
     await press("Turn off");
     expect(screen.getByText(/keep https:\/\/47\.100\.1\.2:8092 open: turning remote access off does not close it/)).toBeTruthy();
+  });
+});
+
+describe("review of 7206f47c", () => {
+  const PUBLISHED = [{ address: OUTSIDE, source: "host" as const, trust: { kind: "pinned" as const, pins: ["k"], confirmedAt: "2026-12-01T00:00:00Z" } }];
+
+  it("F6: while a check runs, a setting read before and not since is still said so, apart from the check's progress", async () => {
+    const supervisor = supervisorOf(host(true));
+    let reached: (value: unknown) => void = () => undefined;
+    (supervisor.reachOver as jest.Mock).mockImplementation(() => new Promise((resolve) => (reached = resolve)));
+    const given = made(supervisor, { routes: PUBLISHED });
+    await open(given);
+    (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await act(() => given.remote.load());
+    const checking = given.remote.check();
+    await act(() => settle());
+
+    expect(screen.getByRole("header", { name: "Checking remote access" })).toBeTruthy();
+    expect(screen.getByLabelText(/^Remote access setting, On · Confirmed by My Mac\sLast confirmed by My Mac just now · not confirmed now/)).toBeTruthy();
+    expect(screen.getByLabelText(/^External connection, Trying a direct connection from this device\sIn progress\sPending/)).toBeTruthy();
+    reached({ network: "cellular", changed: false, reached: true, problem: null });
+    await act(() => checking);
+  });
+
+  it("F7: the Host's own time of reading its network and this device's time of its answer are each named for their source", async () => {
+    const status = { ...statusOf("candidate", [OUTSIDE]), checked_at: new Date(NOW - 10 * 60_000).toISOString() };
+    const supervisor = supervisorOf(host(true, status));
+    const given = made(supervisor);
+    await open(given);
+    expect(screen.getByText("Read by the Host · 10 min ago")).toBeTruthy();
+    (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await act(() => given.remote.load());
+    expect(screen.getByText("Read by the Host · 10 min ago")).toBeTruthy();
+    expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
+    expect(screen.queryByText(/Last read by the Host/)).toBeNull();
   });
 });

@@ -22,7 +22,7 @@ import time
 
 from ..enums import Family, Protocol
 from ..schemas import Lease
-from .datagram import exchange
+from .datagram import TRIES, exchange
 
 PORT = 5351
 TCP = 2
@@ -66,13 +66,18 @@ async def map_tcp(
     external_port: int,
     lifetime: int,
     port: int = PORT,
+    tries: int = TRIES,
 ) -> Lease:
     """Ask for a TCP mapping to ``internal_port`` (lifetime 0: remove it): the lease the
     gateway granted, its external port and lifetime its own (they may differ from those asked
     for). Its outside address is read apart (``external_address``), once the lease is held."""
     request = struct.pack("!BBHHHI", 0, TCP, 0, internal_port, external_port, lifetime)
     data = await exchange(
-        gateway, port, request, lambda answer: len(answer) >= 2 and answer[1] == 128 + TCP
+        gateway,
+        port,
+        request,
+        lambda answer: len(answer) >= 2 and answer[1] == 128 + TCP,
+        tries=tries,
     )
     _result(data, TCP, 16)
 

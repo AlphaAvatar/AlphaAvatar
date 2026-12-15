@@ -35,7 +35,7 @@ from xml.sax.saxutils import escape
 import aiohttp
 
 from ..enums import Family, Protocol
-from ..schemas import Gateway, Lease
+from ..schemas import Gateway, Lease, PortMapping
 
 SSDP = ("239.255.255.250", 1900)
 DEVICES = (
@@ -53,8 +53,17 @@ TIMEOUT = 3.0
 DESCRIPTION = "AlphaAvatar"
 
 
+NO_SUCH_ENTRY = "714"  # GetSpecificPortMappingEntry: no mapping at that port
+NO_MORE_ENTRIES = "713"  # GetGenericPortMappingEntry: past the last entry
+LISTED = 128  # The most entries a gateway's list is read for
+
+
 class Refused(Exception):
-    """The gateway answered and refused: its UPnP error, in words."""
+    """The gateway answered and refused: its UPnP error, in words, and its code."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class _Search(asyncio.DatagramProtocol):
@@ -187,7 +196,7 @@ async def call(
     if status != 200:
         code = next((el.text for el in root.iter() if _local(el.tag) == "errorCode"), None)
         words = next((el.text for el in root.iter() if _local(el.tag) == "errorDescription"), None)
-        raise Refused(f"{action}: {words or 'refused'} ({code or status})")
+        raise Refused(f"{action}: {words or 'refused'} ({code or status})", code)
 
     answer = next((el for el in root.iter() if _local(el.tag) == f"{action}Response"), None)
     if answer is None:
@@ -245,6 +254,71 @@ async def map_tcp(
         time.time(),
         gateway=gateway.location,
     )
+
+
+def _mapping(fields: dict[str, str], external_port: int, protocol: str) -> PortMapping:
+    try:
+        internal_port = int(fields.get("NewInternalPort", ""))
+    except ValueError:
+        internal_port = -1  # Unreadable: never taken for anyone's
+    return PortMapping(
+        external_port,
+        protocol,
+        fields.get("NewInternalClient", ""),
+        internal_port,
+        fields.get("NewPortMappingDescription", ""),
+    )
+
+
+def owned(mapping: PortMapping, internal: str, internal_port: int) -> bool:
+    """Whether ``mapping`` is one this Host made: TCP to its own address and port, under its
+    description. An outside port asked for proves nothing: another device may hold it."""
+    return (
+        mapping.protocol.upper(),
+        mapping.internal,
+        mapping.internal_port,
+        mapping.description,
+    ) == ("TCP", internal, internal_port, DESCRIPTION)
+
+
+async def mapping_at(
+    session: aiohttp.ClientSession, gateway: Gateway, external_port: int
+) -> PortMapping | None:
+    """The TCP mapping at ``external_port``, as the gateway lists it; None when there is none."""
+    arguments = {"NewRemoteHost": "", "NewExternalPort": str(external_port), "NewProtocol": "TCP"}
+    try:
+        fields = await call(
+            session, gateway.control, gateway.service, "GetSpecificPortMappingEntry", arguments
+        )
+    except Refused as error:
+        if error.code == NO_SUCH_ENTRY:
+            return None
+        raise
+    return _mapping(fields, external_port, "TCP")
+
+
+async def mappings(session: aiohttp.ClientSession, gateway: Gateway) -> list[PortMapping]:
+    """The mappings the gateway lists, by index, up to ``LISTED``."""
+    found: list[PortMapping] = []
+    for index in range(LISTED):
+        try:
+            fields = await call(
+                session,
+                gateway.control,
+                gateway.service,
+                "GetGenericPortMappingEntry",
+                {"NewPortMappingIndex": str(index)},
+            )
+        except Refused as error:
+            if error.code == NO_MORE_ENTRIES:
+                break
+            raise
+        try:
+            external_port = int(fields.get("NewExternalPort", ""))
+        except ValueError:
+            continue
+        found.append(_mapping(fields, external_port, fields.get("NewProtocol", "")))
+    return found
 
 
 async def unmap_tcp(session: aiohttp.ClientSession, gateway: Gateway, external_port: int) -> None:

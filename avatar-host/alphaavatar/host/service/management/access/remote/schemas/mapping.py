@@ -47,6 +47,18 @@ class Gateway:
 
 
 @dataclass(frozen=True, slots=True)
+class PortMapping:
+    """A port mapping as a UPnP gateway lists it: its outside port and protocol, the address
+    and port inside it leads to, and its description (who made it, as its maker said)."""
+
+    external_port: int
+    protocol: str
+    internal: str
+    internal_port: int
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
 class Outcome:
     """One reading of the network: what it found, each fact at its own time; the mappings now
     held; the routes from outside to publish; and, when there is none, why."""

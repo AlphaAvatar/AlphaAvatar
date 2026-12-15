@@ -27,7 +27,7 @@ import time
 
 from ..enums import Family, Protocol
 from ..schemas import Lease
-from .datagram import exchange
+from .datagram import TRIES, exchange
 
 PORT = 5351
 VERSION = 2
@@ -81,6 +81,7 @@ async def map_tcp(
     lifetime: int,
     nonce: str | None = None,
     port: int = PORT,
+    tries: int = TRIES,
 ) -> Lease:
     """Ask the PCP server at ``gateway`` to map TCP to ``internal``:``internal_port``: a new
     mapping, or with the ``nonce`` of one it granted (hex), that mapping renewed or removed."""
@@ -100,7 +101,7 @@ async def map_tcp(
         protocol, answered_port = struct.unpack_from("!B3xH", answer, 36)
         return answer[24:36] == mapping and protocol == TCP and answered_port == internal_port
 
-    data = await exchange(gateway, port, header + body, ours)
+    data = await exchange(gateway, port, header + body, ours, tries=tries)
     if data[0] != VERSION:
         raise Unsupported(f"version {data[0]}")
     if (code := data[3]) != 0:

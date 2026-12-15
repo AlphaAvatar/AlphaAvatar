@@ -116,7 +116,9 @@ if TYPE_CHECKING:
 # 2: every modifying request is JSON (an operation of no fields sends {}); the local entry
 #    checks where a request comes from (``api/middleware.py``).
 # 3: a request naming another Host (``AlphaAvatar-Host``) is refused (``other_host``).
-SEMANTIC_REVISION = 3
+# 4: reading a remote access change back needs ``pair`` and may seal it by a change of no
+#    effect (the setting's revision rises), answering the setting as it is after.
+SEMANTIC_REVISION = 4
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

@@ -321,14 +321,17 @@ IPv6 address all keep it from working.
   base64url characters); the Host writes it once, its revision one higher. A request whose answer
   was lost is read back by that ID (`GET /api/remote/setting?request_id=…&base_revision=…`):
   `applied` (at which revision), `not_applied` (every change after its base is kept, and it is
-  none), or `unknown` (older than the 16 changes kept). Reading back waits for a change being
-  written; `not_applied` is final: the request is sealed before it is said (the last 64 kept), and
-  should it still arrive late it is refused (`request_conflict`), never applied. Sent again, the
-  same request changes nothing; another change under its ID is refused (`request_conflict`), one
+  none), or `unknown` (older than the 16 changes kept), with the setting as it is after that
+  answer. Reading back waits for a change being written, and is for devices that may change the
+  setting (`pair`), as it may write: `not_applied` is final. A request whose base revision is
+  still the setting's is sealed first, by a change of no effect at the next revision, so that,
+  arriving late, it meets `revision_conflict`, however many requests are read back and however
+  often the Host restarts; one whose base is gone already never needs it. Sent again, the same
+  request changes nothing; another change under its ID is refused (`request_conflict`), one
   over a revision no longer held too (`revision_conflict`). A setting that cannot be read, or
-  whose store is of another version or has a field of another type (the text `"false"` for a
-  boolean, say), leaves remote access off and its setting unknown, never written over; the Host
-  still starts.
+  whose store is of another version or has a field of another type or range (the text `"false"`
+  for a boolean, a time in milliseconds), leaves remote access off and its setting unknown,
+  never written over; the Host still starts.
 - **While enabled**, the Host listens on its network entry: the one set, or, with no `bind`, one of
   its own on every address at `port` (IPv4, and IPv6 where this machine has it). A `bind` on
   loopback is a TLS proxy's to expose: remote access then has no entry of its own
@@ -345,7 +348,15 @@ IPv6 address all keep it from working.
   nothing from outside, and their mapping is removed again); and this machine's global IPv6
   address, published as it is, with its router asked to let connections in (PCP, or UPnP IGDv2's
   firewall control). A mapping is the Host's to remove from before it is asked for: one asked for
-  and canceled, or whose outside address could not be read, is removed too. The Host's document
+  and canceled, sent and never answered (its answers lost), or whose outside address could not
+  be read, is removed too; only a request never sent, sent where nothing listens, or refused is
+  taken for none made. PCP's is removed by the nonce it was asked with (asked for again by the
+  same, so that the gateway renews rather than makes another), NAT-PMP's by this machine's port,
+  and UPnP's only where the gateway lists it as this Host's (TCP to this machine's address and
+  port, under the Host's description): never by the port asked for alone, which another device
+  may hold, as IGDv2 may give this Host another. A removal not confirmed is kept and tried again
+  at the next close; this Host's UPnP mappings an earlier run left are removed the first time
+  the gateway is asked. The Host's document
   lists every route with its others (a set: its sequence rising when they change), and so does
   every invitation.
 - **Which ways in it opens and closes**: those it published (its own entry, a mapping, the IPv6

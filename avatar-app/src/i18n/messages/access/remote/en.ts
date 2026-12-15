@@ -193,8 +193,10 @@ export const remote = {
       address_unknown: "Its outside address couldn't be read",
     },
     routes: (routes: string) => `Routes: ${routes}`,
+    /** When the Host itself read its network (its status says so). */
     readAt: (when: string) => `Read by the Host · ${when}`,
-    lastRead: (when: string) => `Last read by the Host ${when} · not current`,
+    /** When this device last had the Host's status, as it is not now. */
+    received: (host: string, when: string) => `Last answered by ${host} ${when} · not current`,
   },
   /** This device's own results from outside, success and failure apart (RA05, RA14). */
   history: {

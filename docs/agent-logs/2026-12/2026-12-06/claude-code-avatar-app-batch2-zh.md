@@ -5977,3 +5977,48 @@ C05 保留图标，C06 不加图标。
   - 按 §110.6 在家庭网络和蜂窝网络上测量；
   - 如有云主机，按 §111.3 的流程做一次（EIP 加安全组），并记录设备、网络、路线、结果和时间；
   - 权限规则待确认。
+
+## 112. 阶段 4 第二次 review 修复：7206f47c 的 F1–F7（2026-12-15）
+
+### 112.0 基线与 CI
+
+- **基线**：`7206f47c`（父提交 `074984cd`）。HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净。
+- **`7206f47c` 自己的 CI**：Quality 49495724316、Docs 49495725066、Linux 49495724345、macOS 49495724335 都已通过；iOS 49495724375 于 2026-12-15 09:19Z 通过，19 个步骤全部成功。五项都已实际执行并通过。
+- **依据**：复核报告 `AlphaAvatar-Stage4-Review-7206f47c.md`。附件路径不在这台机器上，正文在对话中给出。报告认定 R01、R02、R06–R11 已可关闭；R03、R04、R05、R12 还有下面的缺口。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送或发布。阶段 5 和 STT 补丁未启动。
+
+### 112.1 F1–F7
+
+「在 7206f47c 上复现」的做法同 §111.2：把 7206f47c 解包，只针对它自己的源码运行，测试仅按旧接口调整构造方式（读回的返回值形式、存储格式 2）。
+
+| # | 问题 | 修复 | 回归测试 | 在 7206f47c 上 |
+| --- | --- | --- | --- | --- |
+| F1 P1 | UPnP 回复丢失后，关闭时按请求的端口删除，可能删掉其他设备的映射 | 请求的端口不能证明归属。只删除网关列表中属于本 Host 的映射：TCP、本机地址和端口、本 Host 的描述。已确认的映射先按外部端口查 GetSpecificPortMappingEntry，核实归属后再删；未确认的请求在 GetGenericPortMappingEntry 列表中按归属查找后删除，且跳过当前持有的映射。列表读不到时不删，记录保留，下次关闭再试。回复丢失后又拿到新映射时，清除同一请求可能留下的映射；第一次询问网关时，清除上次运行遗留的本 Host 映射 | `test_an_unanswered_upnp_mapping_is_removed_where_the_gateway_put_it_never_by_the_port_asked`：回复丢失与取消两种情况，第一次关闭时列表读不到，第二次关闭成功 | 失败：别人的 8092 被删，40000 留下，记录为空 |
+| F2 P2 | PCP 已建立但回复全部丢失，被当成「未建立」，清理记录被丢弃 | UDP 交换区分三种结果：未发出（`NotSent`）、发往无人监听的地址（`Unreachable`，ICMP）、已发出但无回复（`Unanswered`）。只有未发出、无人监听、被拒绝或 PCP 不支持才算没有建立；无回复保留记录，重试时沿用同一个 nonce，关闭时按 nonce 撤销（3 次尝试，并发进行），撤销本身也无回复时继续保留到下次关闭。IPv6 分支同样处理 | `test_a_pcp_mapping_made_with_its_answers_lost_is_removed_by_its_nonce`（IPv4、IPv6） | 失败：出现两个 nonce，记录被丢弃 |
+| F3 P2 | 封存只保留 64 条，被淘汰的「未应用」请求重启后仍能迟到生效 | 不再依赖封存列表。答「未应用」时，如果请求的基准版本仍是当前版本，先写一次不改变设置的封存修改（`sealed`，版本号加一），使它的基准版本永久失效；迟到的请求只会得到 `revision_conflict`，读回多少其他请求、重启多少次都一样。基准版本已经过去的请求不必写入。读回可能写入，因此要求 `pair`（REMOTE_WRITE），只有 manage 的设备读回会被拒绝。存储格式改为 3 | `test_not_applied_stays_final_past_any_number_of_read_backs_and_restarts`：70 次读回、重启、不同权限 | 失败：重启后迟到的请求开启了远程访问 |
+| F4 P2 | 读回等待写入完成后，仍返回写入前的设置 | `RemoteAccess.request()` 在同一把锁内返回设置和请求结果；API 读回和修改答复都用这一对结果 | `test_a_read_back_through_the_api_answers_the_setting_after_its_answer`：真实 Host、经本地 socket、写入被挂起 | 失败：返回 `(enabled, revision) = (False, 0)` |
+| F5 P2 | 时间以毫秒误当秒时被当成开启；超大整数让加载直接抛错 | `time_of`：只接受 int 或 float，范围在 0 到 9999 年末之间，用整数比较，不转换成 float；`_read` 把 `ValueError`、`TypeError`、`OverflowError` 都归为不可读：入口保持关闭、状态未知、文件保留、Host 正常启动 | R04 参数化测试改为格式 3，并加入毫秒、`10**400`、负数三种情况 | 失败：毫秒时间被应用为 `(True, 1)`；`10**400` 抛出 OverflowError |
+| F6 P3 | 检查进行中的页面把过期设置写成已确认 | RA02 检查中的视图复用 `settingRow`（同一套新旧规则），检查进度单独成行 | 页面 `F6: while a check runs…` | 失败：检查中看不到「现在未确认」 |
+| F7 P3 | 过期的网络证据把 App 收到答复的时间写成 Host 检查网络的时间 | 「由 Host 读取」只用 `status.checked_at`（Host 自己的时间），没有就不显示；App 最后收到答复的时间写成「My Mac 最后答复于……，不是当前状态」；配置入口卡片同样按来源命名 | 页面 `F7: the Host's own time…` | 失败：显示「Last read by the Host just now」 |
+
+**协议**：读回要求 pair 并可能写入封存修改，结构上看不出这一变化，因此 `SEMANTIC_REVISION` 从 3 改为 4，协议修订变为 d0846407dcb073e1；App 已重新生成协议，契约 fixture 已从真实 Host 重新录制。
+
+### 112.2 验证
+
+- **Host**：
+  - `tests/management` 409 项通过，新增与修改的测试见上表；
+  - F1–F5 的测试在 7206f47c 上都复现了失败，F1、F2 用本机的 UPnP、UDP 网关替身，F3 用真实原子文件写入并重启，F4 经真实 API，F5 用损坏的临时文件。
+- **App**：
+  - `pnpm typecheck`、`pnpm lint` 通过；jest 63 个文件、1220 项通过；
+  - F6、F7 在 7206f47c 的 App 源码上复现了失败；
+  - 真实 Host 集成测试 8 个文件、77 项通过；契约测试 7 项通过。
+- **仓库**：`ruff check`、`ruff format --check`、`check_workspace`、`uv lock --check`、`export.py --check`、`protocol.mjs --check`、`git diff --check`、`check_docs.py`（108 个文档，0 个问题）都通过。
+- **全量 pytest**（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1709 项通过（7 分 50 秒）。
+- **本地 docs 站**：从工作区快照构建，退出码 0，站点测试 74 项通过、0 项失败，check-export 检查了 834 个地址。
+
+### 112.3 仍未完成，未改动
+
+- **权限**：「已配对可读，持有 pair 可修改；读回需要 pair」与设计的「仅所有者」措辞不一致，需要你明确产品规则后统一（§111.4）。
+- **普通用户的公网配置流程**：目前仍依赖管理员命令行或设置文件，加上云安全组；部署向导和 App 内的公网入口配置界面尚未实现，需要设计（§111.6）。
+- **未实测**：真实 ECS 加 EIP 和安全组、蜂窝网络连接、地址变化后重连、真实家庭网关、iOS 真机、完整能力调用（STT、LLM、TTS），以及同一 runtime 在移动端本地执行、能力协商与多设备共享。桌面核验未做。
+- **崩溃之后的残留**：在内存之外没有记录映射的清理信息。崩溃后 PCP、NAT-PMP 映射在租期（2 小时）结束时失效；UPnP 永久租约在下次询问网关时，按归属清除。

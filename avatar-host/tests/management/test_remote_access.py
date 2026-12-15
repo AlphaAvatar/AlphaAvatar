@@ -50,7 +50,9 @@ from alphaavatar.host.service.management.components.remote.enums import RequestS
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
+from alphaavatar.host.service.management.security.enums import PrincipalKind, Scope
 from alphaavatar.host.service.management.security.limits import RateLimit
+from alphaavatar.host.service.management.security.schemas import Principal
 from alphaavatar.host.service.management.service import HostService
 from alphaavatar.host.version import __version__
 from alphaavatar.host.workspace import ApplicationPaths
@@ -166,24 +168,30 @@ async def test_a_change_is_written_once_by_revision_and_applied(tmp_path):
     assert applied.calls == [(False, 0), (True, 1)]
 
 
+async def read_back(remote: RemoteAccess, request: str, base: int):
+    """What became of ``request``, as its read-back answers it (the setting answered beside)."""
+    _, found = await remote.request(OWNER, request, base)
+    return found
+
+
 async def test_a_request_is_read_back_as_applied_not_applied_or_unknown(tmp_path):
     remote = RemoteAccess(tmp_path, Applied())
     await remote.load()
     await remote.change(OWNER, enabled=True, base_revision=0, request_id=request_id(1))
 
-    applied = await remote.request(OWNER, request_id(1), 0)
+    applied = await read_back(remote, request_id(1), 0)
     assert (applied.state, applied.revision, applied.enabled) == (RequestState.APPLIED, 1, True)
-    assert (await remote.request(OWNER, request_id(90), 1)).state == RequestState.NOT_APPLIED
+    # Based on revision 0, long gone: not applied, and nothing written for it.
+    assert (await read_back(remote, request_id(90), 0)).state == RequestState.NOT_APPLIED
+    assert remote.setting(OWNER).revision == 1
 
     # Past the changes kept: one based on a revision before them cannot be told.
     for n in range(2, remote_setting.KEPT + 3):
         await remote.change(
             OWNER, enabled=n % 2 == 1, base_revision=n - 1, request_id=request_id(n)
         )
-    assert (await remote.request(OWNER, request_id(1), 0)).state == RequestState.UNKNOWN
-    assert (await remote.request(OWNER, request_id(99), 0)).state == RequestState.UNKNOWN
-    latest = remote.setting(OWNER).revision
-    assert (await remote.request(OWNER, request_id(99), latest)).state == RequestState.NOT_APPLIED
+    assert (await read_back(remote, request_id(1), 0)).state == RequestState.UNKNOWN
+    assert (await read_back(remote, request_id(99), 0)).state == RequestState.UNKNOWN
     await remote.aclose()
 
 
@@ -468,9 +476,15 @@ async def test_a_host_started_with_remote_access_enabled_keeps_it_again(
     monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: None)
     paths = ApplicationPaths.from_root(tmp_path / "home")
     paths.host.settings_dir.mkdir(parents=True)
-    change = {"request_id": request_id(1), "revision": 1, "enabled": True, "at": time.time()}
+    change = {
+        "request_id": request_id(1),
+        "revision": 1,
+        "enabled": True,
+        "at": time.time(),
+        "sealed": False,
+    }
     (paths.host.settings_dir / "remote.json").write_text(
-        json.dumps({"version": 2, "changes": [change], "sealed": []})
+        json.dumps({"version": 3, "changes": [change]})
     )
     mapper = FakeMapper(Outcome((), (), (), Reason.CGNAT))
     service = doubled(paths, mapper)
@@ -680,8 +694,7 @@ async def test_a_change_being_written_is_read_back_once_written_and_not_applied_
     tmp_path, monkeypatch
 ):
     """R03: reading a change back while it is being written waits for it (applied, never "not
-    applied" first); a request said not applied is sealed, and refused when it arrives late,
-    after a restart too."""
+    applied" first), and answers the setting as it is after it."""
     applied = Applied()
     remote = RemoteAccess(tmp_path, applied)
     await remote.load()
@@ -703,55 +716,125 @@ async def test_a_change_being_written_is_read_back_once_written_and_not_applied_
     assert not reading.done()  # Waits for the write under way
     release.set()
     await change
-    assert (await reading).state == RequestState.APPLIED
-    monkeypatch.setattr(remote, "_write", write)
+    setting, found = await reading
+    assert found.state == RequestState.APPLIED
+    assert (setting.enabled, setting.revision) == (True, 1)
+    await remote.aclose()
 
-    # Read back before it arrived: not applied, sealed; arriving after, refused.
-    late = request_id(2)
-    assert (await remote.request(OWNER, late, 1)).state == RequestState.NOT_APPLIED
+
+async def test_not_applied_stays_final_past_any_number_of_read_backs_and_restarts(tmp_path):
+    """F3: a request said not applied while it could still be written is sealed by a change of
+    no effect over its base; seventy read-backs later and after a restart it still never
+    writes, and its read-back still says so. Reading back needs what changing does."""
+    applied = Applied()
+    remote = RemoteAccess(tmp_path, applied)
+    await remote.load()
+    late = request_id(0)
+    setting, found = await remote.request(OWNER, late, 0)
+    assert found.state == RequestState.NOT_APPLIED
+    assert (setting.enabled, setting.revision, setting.request_id) == (False, 1, None)
+
+    pairing = Principal(PrincipalKind.DEVICE, "device-pair", (Scope.PAIR,))
+    managing = Principal(PrincipalKind.DEVICE, "device-manage", (Scope.MANAGE,))
     with pytest.raises(ManagementError) as caught:
-        await remote.change(OWNER, enabled=False, base_revision=1, request_id=late)
-    assert caught.value.code == "request_conflict"
-    assert remote.setting(OWNER).enabled is True
+        await remote.request(managing, request_id(500), 1)
+    assert caught.value.code == "forbidden"
+    for n in range(1, 71):
+        await remote.request(pairing, request_id(n), remote.setting(OWNER).revision)
     await remote.aclose()
 
     again = RemoteAccess(tmp_path, Applied())
     await again.load()
-    assert (await again.request(OWNER, late, 1)).state == RequestState.NOT_APPLIED
-    with pytest.raises(ManagementError):
-        await again.change(OWNER, enabled=False, base_revision=1, request_id=late)
-    assert again.setting(OWNER) == remote.setting(OWNER)
+    with pytest.raises(ManagementError) as caught:
+        await again.change(pairing, enabled=True, base_revision=0, request_id=late)
+    assert caught.value.code == "revision_conflict"
+    assert again.setting(OWNER).enabled is False
+    assert (await read_back(again, late, 0)).state in (
+        RequestState.NOT_APPLIED,
+        RequestState.UNKNOWN,
+    )
     await again.aclose()
+    assert all(enabled is False for enabled, _ in applied.calls)
 
 
 @pytest.mark.parametrize(
     "stored",
     [
         {
-            "version": 2,
-            "changes": [{"request_id": "r" * 22, "revision": 1, "enabled": "false", "at": 1.0}],
-            "sealed": [],
-        },
-        {
-            "version": 2,
-            "changes": [{"request_id": "r" * 22, "revision": True, "enabled": True, "at": 1.0}],
-            "sealed": [],
-        },
-        {"version": "2", "changes": [], "sealed": []},
-        {"version": 1, "changes": []},
-        {
-            "version": 2,
-            "changes": [{"request_id": "short", "revision": 1, "enabled": True, "at": 1.0}],
-            "sealed": [],
-        },
-        {
-            "version": 2,
+            "version": 3,
             "changes": [
-                {"request_id": "r" * 22, "revision": 1, "enabled": True, "at": 1.0, "more": 1}
+                {
+                    "request_id": "r" * 22,
+                    "revision": 1,
+                    "enabled": "false",
+                    "at": 1.0,
+                    "sealed": False,
+                }
             ],
-            "sealed": [],
         },
-        {"version": 2, "changes": [], "sealed": "r" * 22},
+        {
+            "version": 3,
+            "changes": [
+                {
+                    "request_id": "r" * 22,
+                    "revision": True,
+                    "enabled": True,
+                    "at": 1.0,
+                    "sealed": False,
+                }
+            ],
+        },
+        {
+            "version": 3,
+            "changes": [
+                {
+                    "request_id": "r" * 22,
+                    "revision": 1,
+                    "enabled": True,
+                    "at": 1765800000000,
+                    "sealed": False,
+                }
+            ],
+        },
+        {
+            "version": 3,
+            "changes": [
+                {
+                    "request_id": "r" * 22,
+                    "revision": 1,
+                    "enabled": True,
+                    "at": 10**400,
+                    "sealed": False,
+                }
+            ],
+        },
+        {
+            "version": 3,
+            "changes": [
+                {"request_id": "r" * 22, "revision": 1, "enabled": True, "at": -1, "sealed": False}
+            ],
+        },
+        {
+            "version": 3,
+            "changes": [
+                {"request_id": "short", "revision": 1, "enabled": True, "at": 1.0, "sealed": False}
+            ],
+        },
+        {
+            "version": 3,
+            "changes": [
+                {
+                    "request_id": "r" * 22,
+                    "revision": 1,
+                    "enabled": True,
+                    "at": 1.0,
+                    "sealed": False,
+                    "more": 1,
+                }
+            ],
+        },
+        {"version": "3", "changes": []},
+        {"version": 2, "changes": [], "sealed": []},
     ],
 )
 async def test_a_store_whose_fields_are_not_of_their_types_is_unknown_never_enabled(
@@ -849,3 +932,41 @@ async def test_a_configured_public_address_is_a_route_from_outside_with_or_witho
         await until(lambda: own.remote_routes.status(OWNER).state == RemoteState.OFF)
         _, identity = await call(local, "GET", "/api/host/identity")
         assert eip not in json.loads(identity["document"])["routes"]
+
+
+async def test_a_read_back_through_the_api_answers_the_setting_after_its_answer(
+    tmp_path, owned_addresses, socket_root
+):
+    """F4: a change being written, its read-back sent meanwhile through the API: the answer
+    waits for the write and names the setting as it is after it, never the one before."""
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    service = doubled(paths, FakeMapper(Outcome((), (), (), Reason.GATEWAY_UNSUPPORTED)))
+    writing, release = threading.Event(), threading.Event()
+    write = service.remote._write
+
+    def slow(*stored) -> None:
+        writing.set()
+        release.wait(5)
+        write(*stored)
+
+    service.remote._write = slow
+    async with running(service, owned_addresses) as local:
+        body = {"enabled": True, "base_revision": 0, "request_id": request_id(1)}
+        sending = asyncio.create_task(call(local, "PUT", "/api/remote/setting", body))
+        await asyncio.to_thread(writing.wait, 5)
+        path = f"/api/remote/setting?request_id={request_id(1)}&base_revision=0"
+        reading = asyncio.create_task(call(local, "GET", path))
+        await asyncio.sleep(0.05)
+        assert not reading.done()
+        release.set()
+        status, answer = await reading
+        await sending
+
+    assert status == 200
+    assert answer["request"] == {
+        "request_id": request_id(1),
+        "state": "applied",
+        "revision": 1,
+        "enabled": True,
+    }
+    assert (answer["setting"]["enabled"], answer["setting"]["revision"]) == (True, 1)

@@ -91,23 +91,25 @@ function keptOpen(c: Ctx): FactModel | null {
   const lines = entryLines(c, "kept");
   if (lines.length === 0) return null;
   const { r, host, state, when } = c;
+  // When this device had the Host's word: confirmed now, or last answered and not current.
   const at = state.status.freshness === "unknown" ? null : state.status.at;
-  const read = at === null ? [] : [state.status.freshness === "current" ? r.hostNetwork.readAt(when(at)) : r.hostNetwork.lastRead(when(at))];
+  const read = at === null ? [] : [state.status.freshness === "current" ? r.setting.confirmed(host, when(at)) : r.hostNetwork.received(host, when(at))];
   return { caption: r.entries.caption(host), title: r.entries.sources.configured, lines: [...lines, r.entries.offOpen(host), ...read], tone: "running", testID: "remote-kept-open" };
 }
 
 /** What the Host says of its own network while remote access is on: each route with its
- * source, or why none, read when; read before and not since, said so. */
+ * source, or why none; when the Host read its network (its own time, when it says it), and,
+ * not current, when this device last had its answer: two times, each named for its source. */
 function hostNetwork(c: Ctx): FactModel | null {
-  const { r, state, when } = c;
+  const { r, host, state, when } = c;
   if (state.status.freshness === "unknown" || state.status.value.state === "off") return null;
   const status: RemoteStatus = state.status.value;
   const n = r.hostNetwork;
   const lines: string[] = [];
   if (status.reason !== null) lines.push(n.reasons[status.reason]);
   lines.push(...entryLines(c, "all"));
-  const read = status.checked_at === null ? state.status.at : Date.parse(status.checked_at);
-  lines.push(state.status.freshness === "current" ? n.readAt(when(read)) : n.lastRead(when(state.status.at)));
+  if (status.checked_at !== null) lines.push(n.readAt(when(Date.parse(status.checked_at))));
+  if (state.status.freshness !== "current") lines.push(n.received(host, when(state.status.at)));
   const stale = state.status.freshness !== "current";
   const tone = stale ? "inactive" : status.state === "candidate" ? "running" : status.state === "unavailable" ? "failed" : "waiting";
   return { caption: n.caption, title: n.states[status.state], lines, tone, testID: "remote-host-network" };
@@ -308,10 +310,8 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
     return {
       title: k.title,
       lead: k.lead,
-      rows: [
-        { label: r.setting.long, value: r.setting.onConfirmed(host), lines: [k.inProgress] },
-        { label: k.external, value: k.trying, lines: [k.pending] },
-      ],
+      // The setting as its own evidence says (stale or not), the check's progress apart.
+      rows: [settingRow(c, true), { label: k.external, value: k.trying, lines: [k.inProgress, k.pending] }],
       cards,
       note: k.note,
       status: k.busy,

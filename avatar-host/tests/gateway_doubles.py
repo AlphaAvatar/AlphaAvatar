@@ -155,7 +155,10 @@ class _Ssdp(asyncio.DatagramProtocol):
 class Igd:
     """A UPnP IGD: ``service`` its connection service (IGDv1 or v2), ``firewall`` whether it has
     IPv6 firewall control, ``permanent_only`` refusing leases (725), ``refuse`` every mapping
-    (718, conflict), ``control_host`` the host its description names for control."""
+    (718, conflict), ``control_host`` the host its description names for control. ``table`` its
+    mappings by outside port (internal client, internal port, description), others' included;
+    IGDv1 refuses a port another holds (718), IGDv2's AddAnyPortMapping takes ``reserved`` or the
+    next free one. ``drop``: the next mapping is made, then the connection dropped unanswered."""
 
     owned: set
     service: str = IGD1
@@ -168,7 +171,30 @@ class Igd:
     no_external: bool = False  # GetExternalIPAddress refused (its mappings are made)
     parts: bool = False  # Answers sent in small parts, a moment apart
     port: int = 0  # Its HTTP server's, once it runs
+    table: dict[int, tuple[str, int, str]] = field(default_factory=dict)
+    drop: bool = False
+    unlisted: int = 0  # Its list refused this many times (501) before it is read again
     calls: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+
+    def _add(self, action: str, arguments: dict[str, str]) -> int | None:
+        """Make a mapping as asked; its outside port, or None when another holds the one asked."""
+        asked = int(arguments["NewExternalPort"])
+        mine = (
+            arguments["NewInternalClient"],
+            int(arguments["NewInternalPort"]),
+            arguments["NewPortMappingDescription"],
+        )
+        held = self.table.get(asked)
+        if held is None or held == mine:
+            port = asked if self.reserved is None or action == "AddPortMapping" else self.reserved
+        elif action == "AddAnyPortMapping":
+            port = self.reserved or next(
+                free for free in range(40000, 65535) if free not in self.table
+            )
+        else:
+            return None
+        self.table[port] = mine
+        return port
 
     def _description(self, port: int) -> str:
         firewall = (
@@ -221,9 +247,43 @@ class Igd:
                 return self._fault(718, "ConflictInMappingEntry")
             if self.permanent_only and arguments["NewLeaseDuration"] != "0":
                 return self._fault(725, "OnlyPermanentLeasesSupported")
+            if (port := self._add(action, arguments)) is None:
+                return self._fault(718, "ConflictInMappingEntry")
+            if self.drop:  # Made, and its answer lost
+                self.drop = False
+                assert request.transport is not None
+                request.transport.abort()
+                return self._answer(service, action, {})
             if action == "AddAnyPortMapping":
-                port = self.reserved or int(arguments["NewExternalPort"])
                 return self._answer(service, action, {"NewReservedPort": str(port)})
+        if action == "DeletePortMapping":
+            if self.table.pop(int(arguments["NewExternalPort"]), None) is None:
+                return self._fault(714, "NoSuchEntryInArray")
+        if action == "GetSpecificPortMappingEntry":
+            if (found := self.table.get(int(arguments["NewExternalPort"]))) is None:
+                return self._fault(714, "NoSuchEntryInArray")
+            fields = {
+                "NewInternalClient": found[0],
+                "NewInternalPort": str(found[1]),
+                "NewPortMappingDescription": found[2],
+            }
+            return self._answer(service, action, fields)
+        if action == "GetGenericPortMappingEntry":
+            if self.unlisted:
+                self.unlisted -= 1
+                return self._fault(501, "ActionFailed")
+            index = int(arguments["NewPortMappingIndex"])
+            if index >= len(self.table):
+                return self._fault(713, "SpecifiedArrayIndexInvalid")
+            port, found = sorted(self.table.items())[index]
+            fields = {
+                "NewExternalPort": str(port),
+                "NewProtocol": "TCP",
+                "NewInternalClient": found[0],
+                "NewInternalPort": str(found[1]),
+                "NewPortMappingDescription": found[2],
+            }
+            return self._answer(service, action, fields)
         if action == "AddPinhole":
             return self._answer(service, action, {"UniqueID": "17"})
         return self._answer(service, action, {})

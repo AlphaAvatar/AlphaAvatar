@@ -178,7 +178,7 @@ export const remote: Messages["remote"] = {
     },
     routes: (routes) => `路线：${routes}`,
     readAt: (when) => `由 Host 读取 · ${when}`,
-    lastRead: (when) => `Host 最后读取于 ${when} · 不是当前状态`,
+    received: (host, when) => `${host} 最后答复于 ${when} · 不是当前状态`,
   },
   history: {
     reached: "最近一次从外部验证成功",

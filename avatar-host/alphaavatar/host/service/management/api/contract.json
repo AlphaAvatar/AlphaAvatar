@@ -1880,7 +1880,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "e5fa51a8d80a16ec",
+  "protocol": "d0846407dcb073e1",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -4649,7 +4649,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 3,
+  "semantic_revision": 4,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

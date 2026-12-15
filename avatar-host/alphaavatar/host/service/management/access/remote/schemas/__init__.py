@@ -11,8 +11,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .mapping import Gateway, Outcome, Ports
+from .mapping import Gateway, Outcome, PortMapping, Ports
 from .network import Listening, Local
 from .remote import Entry, Fact, Lease, Status
 
-__all__ = ["Entry", "Fact", "Gateway", "Lease", "Listening", "Local", "Outcome", "Ports", "Status"]
+__all__ = [
+    "Entry",
+    "Fact",
+    "Gateway",
+    "Lease",
+    "Listening",
+    "Local",
+    "Outcome",
+    "PortMapping",
+    "Ports",
+    "Status",
+]

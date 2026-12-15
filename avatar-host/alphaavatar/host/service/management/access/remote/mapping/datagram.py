@@ -13,7 +13,9 @@
 # limitations under the License.
 """One request to a gateway over UDP, sent again as RFC 6886 and RFC 6887 ask while no answer
 comes (250 ms, doubling), on a socket connected to the gateway: an answer from anywhere else is
-never read. A few tries only: a gateway that does not answer within them has no such service."""
+never read. A few tries only. How it ends without an answer says what is known of the request:
+never sent (``NotSent``), sent where nothing listens (``Unreachable``, the network said so), or
+sent and unanswered (``Unanswered``): then the gateway may have acted on it, its answers lost."""
 
 from __future__ import annotations
 
@@ -29,7 +31,19 @@ TRIES = 4
 
 
 class NoAnswer(Exception):
-    """The gateway did not answer: it has no such service, or nothing reached it."""
+    """The gateway did not answer."""
+
+
+class NotSent(NoAnswer):
+    """Nothing was sent: no socket to the gateway could be made."""
+
+
+class Unreachable(NoAnswer):
+    """Nothing listens there (an ICMP port unreachable): the request was acted on by no one."""
+
+
+class Unanswered(NoAnswer):
+    """Sent, and no answer came within the tries: whether the gateway acted on it is not known."""
 
 
 class _Exchange(asyncio.DatagramProtocol):
@@ -46,21 +60,22 @@ class _Exchange(asyncio.DatagramProtocol):
     def error_received(self, exc: Exception) -> None:
         # An ICMP port unreachable: nothing listens there. Said at once, never waited out.
         if not self.answer.done():
-            self.answer.set_exception(NoAnswer(str(exc)))
+            self.answer.set_exception(Unreachable(str(exc)))
 
 
 async def exchange(
     gateway: str, port: int, request: bytes, accept: Callable[[bytes], bool], *, tries: int = TRIES
 ) -> bytes:
     """Send ``request`` to the gateway until an answer it ``accept``s comes, waiting 250 ms,
-    then twice as long each time; ``NoAnswer`` once ``tries`` have gone unanswered."""
+    then twice as long each time: ``NotSent``, ``Unreachable``, or ``Unanswered`` once ``tries``
+    have gone unanswered."""
     loop = asyncio.get_running_loop()
     try:
         transport, protocol = await loop.create_datagram_endpoint(
             lambda: _Exchange(accept), remote_addr=(gateway, port)
         )
     except OSError as error:
-        raise NoAnswer(str(error)) from None
+        raise NotSent(str(error)) from None
 
     try:
         wait = FIRST_WAIT
@@ -69,7 +84,7 @@ async def exchange(
             with contextlib.suppress(TimeoutError):
                 return await asyncio.wait_for(asyncio.shield(protocol.answer), wait)
             wait *= 2
-        raise NoAnswer(f"No answer from {gateway}:{port}")
+        raise Unanswered(f"No answer from {gateway}:{port}")
     finally:
         transport.close()
         if not protocol.answer.done():
