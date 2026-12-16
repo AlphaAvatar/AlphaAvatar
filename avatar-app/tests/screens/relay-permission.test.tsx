@@ -8,10 +8,12 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import type { RemoteStatus } from "../../src/protocol";
+import type { HostDocument, RemoteStatus } from "../../src/protocol";
 import { RelayPermissionScreen } from "../../src/screens/settings/hosts/host/access/relay/RelayPermissionScreen";
 import type { Observed } from "../../src/services/connection/connection-view";
+import type { HostClient } from "../../src/services/hosts/host-client";
 import { HostRegistry, type ConfirmedIdentity, type HostEntry, type HostRoute } from "../../src/services/hosts/host-registry";
+import { recordReached, type Reached } from "../../src/services/hosts/reach";
 import { settle } from "../support/clock";
 import { FakeIdentity } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
@@ -172,5 +174,81 @@ describe("Relay use on this device", () => {
     await shownWith(entry, { freshness: "last_seen", value: statusOf(), at: NOW - 60_000 });
     expect(screen.getByText(`${RELAY} · entered here or from an invitation · not listed by signed document #3, verified here 1 min ago`)).toBeTruthy();
     expect(screen.getByText("As last read · Off")).toBeTruthy();
+  });
+
+  it("review of 2e5cf685, N2: a record from before the document's evidence gets it once the same document is verified again, kept through a reload; never rewritten after", async () => {
+    const identity = new FakeIdentity();
+    const LAN = "https://my-mac.local:8091";
+    const records = new MemoryRecords();
+    let clock = Date.parse("2026-12-01T10:30:00Z");
+    let locks = 0;
+    const registry = async () => {
+      locks += 1;
+      const made = new HostRegistry({ records, secrets: new MemorySecrets(), newId: () => "host-a", now: () => new Date(clock), lock: runtimeLock(`relay-permission-n2-upgrade-${locks}`) });
+      await made.load();
+      return made;
+    };
+    const document: HostDocument = {
+      v: 1,
+      host_id: identity.hostId,
+      identity_key: identity.identityKey,
+      sequence: 1,
+      routes: [LAN, RELAY],
+      tls_spki: ["k"],
+      issued_at: "2026-12-01T00:00:00Z",
+      expires_at: "2027-12-01T00:00:00Z",
+      protocol: "p",
+      version: "0.7.0",
+    };
+    const shownWith = async (entry: HostEntry) => {
+      const shown = await render(<RelayPermissionScreen entry={entry} connection={connected(entry)} status={UNKNOWN} now={NOW} client={MOBILE} page="access" problem={null} onRetry={jest.fn()} onAllow={jest.fn(async () => undefined)} onUp={jest.fn()} />);
+      await act(() => settle());
+      return shown;
+    };
+
+    // Saved by a check of document #1, then stored as a version before the evidence wrote it.
+    const first = await registry();
+    await first.confirmIdentity({
+      address: LAN,
+      manual: true,
+      record: null,
+      identity: { hostId: identity.hostId, identityKey: identity.identityKey, fingerprint: identity.fingerprint, sequence: 1 },
+      trust: { kind: "pinned", pins: ["k"] },
+      listed: { routes: document.routes, tlsSpki: document.tls_spki },
+      network: null,
+    });
+    for (const [key, text] of records.values) {
+      const stored = JSON.parse(text) as { hosts?: Record<string, unknown>[] };
+      if (stored.hosts === undefined) continue;
+      for (const host of stored.hosts) delete host.documented;
+      records.values.set(key, JSON.stringify(stored));
+    }
+    const upgraded = await registry();
+    const before = upgraded.snapshot().hosts[0]!;
+    expect(before.documented).toBeNull();
+    const old = await shownWith(before);
+    expect(screen.getByText(`${RELAY} · taken from its signed document · no signed document verified here yet`)).toBeTruthy();
+    old.unmount();
+
+    // Reached again over the LAN, the same document verified: its evidence is recorded.
+    clock = Date.parse("2026-12-01T10:31:00Z");
+    const reached: Reached = { verified: { document, tls: null, spki: "k" }, observed: false, held: true, trust: { kind: "pinned", pins: ["k"] }, sending: {} as HostClient };
+    await recordReached(upgraded, before, LAN, reached, null);
+
+    // Read again from storage: the page says it is listed, verified then.
+    const reloaded = (await registry()).snapshot().hosts[0]!;
+    expect(reloaded.documented).toEqual({ routes: [LAN, RELAY], at: "2026-12-01T10:31:00.000Z" });
+    const after = await shownWith(reloaded);
+    expect(screen.getByText(`${RELAY} · taken from its signed document · listed by signed document #1, verified here 11 min ago`)).toBeTruthy();
+    after.unmount();
+
+    // Verified again later, the same document: nothing is written, its time is kept.
+    clock = Date.parse("2026-12-01T10:40:00Z");
+    const again = await registry();
+    await recordReached(again, again.snapshot().hosts[0]!, LAN, reached, null);
+    const kept = (await registry()).snapshot().hosts[0]!;
+    expect(kept.documented?.at).toBe("2026-12-01T10:31:00.000Z");
+    await shownWith(kept);
+    expect(screen.getByText(`${RELAY} · taken from its signed document · listed by signed document #1, verified here 11 min ago`)).toBeTruthy();
   });
 });

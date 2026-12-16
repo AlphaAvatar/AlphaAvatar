@@ -168,7 +168,8 @@ function listedRoutes(routes: readonly string[]): string[] {
 
 /**
  * Record on the saved Host `entry` what reaching it over `address` found that it does not have:
- * a newer document's sequence, the routes and keys it lists, how that route is trusted, and the
+ * a newer document's sequence, the routes and keys it lists (and that this device verified it,
+ * when the record has no such evidence yet), how that route is trusted, and the
  * route, as the one to try first on `network`. A change of the key requests are held to changes
  * the connection, which supervision follows. A failure to record changes nothing: the next
  * reach records it again.
@@ -185,8 +186,13 @@ export async function recordReached(
   const route = entry.routes.find((known) => known.address === address);
   const listed = listedRoutes(document.routes);
   const keys = new Set(document.tls_spki);
+  // Nothing to record only when the saved Host has all of it already, the document's own
+  // evidence too (N2): a record from before it (`documented` null), or one with another list, is
+  // recorded once this document is verified again; the same evidence is never written again.
   const same =
     entry.identity.sequence === document.sequence &&
+    entry.documented !== null &&
+    JSON.stringify(entry.documented.routes) === JSON.stringify(listed) &&
     route?.trust?.kind === kind &&
     JSON.stringify(route.trust.pins) === JSON.stringify(pins) &&
     (network === null || network === "none" || entry.preferred[network] === address) &&
