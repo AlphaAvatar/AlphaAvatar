@@ -8,9 +8,10 @@
  * borrowed: when this choice was saved here, the connection as this device last checked it, the
  * relay service as the Host's own status says it (read over this device's connection: current, as
  * last read, or not known, with the Host's time and this device's), and the relay addresses saved
- * here, each as what it is: listed by the Host's latest signed document this device verified, or
- * saved here and not listed there (entered, or from an invitation; kept, never taken as the
- * service being on).
+ * here, each with two facts apart (N2): how it was saved here (entered or from an invitation, or
+ * taken from a signed document), and whether the latest signed document verified here lists it,
+ * with that document's sequence and when it was verified, or that no document was verified here
+ * yet. Neither is ever taken as the service being on.
  */
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -82,8 +83,15 @@ export function RelayPermissionScreen({
   const chosenAt = entry.relayChangedAt === null ? null : Date.parse(entry.relayChangedAt);
   // Never chosen here: asked before its first use (CP); chosen off: off (COff).
   const first = !allowed && chosenAt === null;
-  // Relay addresses saved here: listed by the latest signed document verified, or saved here only.
+  // Relay addresses saved here: how each was saved, and whether the latest verified document lists it.
   const relays = entry.routes.filter((route) => relayRoute(route.address) !== null);
+  const documented = entry.documented;
+  const verifiedAt = documented === null ? Number.NaN : Date.parse(documented.at);
+  const listing = (address: string): string => {
+    if (documented === null || Number.isNaN(verifiedAt)) return p.documentNone;
+    const verified = when(verifiedAt);
+    return documented.routes.includes(address) ? p.documentListed(sequence, verified) : p.documentNotListed(sequence, verified);
+  };
   const service = serviceRow(status, name, when, t.remote);
   const sequence = entry.identity.sequence;
   const title = allowed ? p.allowedTitle : first ? p.askTitle(name) : p.offTitle;
@@ -120,7 +128,7 @@ export function RelayPermissionScreen({
             <InfoRow
               label={p.addresses}
               value={relays.map((route) => route.address).join("\n")}
-              lines={relays.map((route) => (route.source === "host" ? p.listed(route.address, sequence) : p.savedOnly(route.address, sequence)))}
+              lines={relays.map((route) => `${route.address} · ${route.source === "manual" ? p.savedManual : p.savedDocument} · ${listing(route.address)}`)}
             />
           ) : null}
         </RowGroup>

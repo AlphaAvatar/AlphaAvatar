@@ -129,6 +129,11 @@ const recordSchema = z.object({
   /** When this device's relay choice was last changed here (`allowRelay`, or a pairing asked
    * through the relay); null when never (a record from before it, too). */
   relayChangedAt: timestamp.nullable().default(null),
+  /** The routes the latest signed document this device verified lists (those this App can
+   * reach), and when this device verified that document (KD-63 N2): a fact of the document's,
+   * apart from how each route was saved here (`source`). Null before any (a record from before
+   * it, too): no evidence either way. */
+  documented: z.object({ routes: z.array(z.string()), at: timestamp }).nullable().default(null),
 });
 type HostRecord = z.infer<typeof recordSchema>;
 type Route = z.infer<typeof routeSchema>;
@@ -245,6 +250,10 @@ export interface HostEntry {
   readonly relayAllowed: boolean;
   /** When that choice was last saved on this device (ISO); null when never made here. */
   readonly relayChangedAt: string | null;
+  /** The routes the latest signed document verified here lists, and when it was verified (ISO);
+   * null when no document was verified here yet. Whether a route is listed is this; how it was
+   * saved here (`HostRoute.source`) is another fact. */
+  readonly documented: { readonly routes: readonly string[]; readonly at: string } | null;
   /** A change of it made here whose saving could not be told, until storage is read again. */
   readonly unsettled: Unsettled | null;
   readonly identity: {
@@ -482,6 +491,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     disconnected: record.disconnected,
     relayAllowed: record.relayAllowed,
     relayChangedAt: record.relayChangedAt,
+    documented: record.documented,
     unsettled: held.unsettled,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
@@ -522,6 +532,27 @@ function checkAddress(address: string): string {
   }
 }
 
+/** The routes a verified document lists that this App can reach, as their addresses are kept. */
+function reachable(listed: ConfirmedIdentity["listed"]): string[] {
+  const hosts: string[] = [];
+  for (const route of listed.routes) {
+    try {
+      hosts.push(checkAddress(route));
+    } catch {
+      // Not one this App can reach: not kept.
+    }
+  }
+  return hosts;
+}
+
+/** What a record says of the latest verified document, the one listing `routes` at `sequence`:
+ * the same as before while it is the same document, else these routes, verified `now`. */
+function documentedOf(saved: HostRecord | undefined, sameSequence: boolean, routes: readonly string[], now: string): HostRecord["documented"] {
+  const before = saved?.documented ?? null;
+  if (before !== null && sameSequence && JSON.stringify(before.routes) === JSON.stringify(routes)) return before;
+  return { routes: [...routes], at: now };
+}
+
 /** `routes` as a verified document lists the Host's (`listed`): those given here kept, the
  * Host's it no longer lists dropped (its last too: the Host withdrew it), those it lists added,
  * and a key it no longer vouches for unpinned from every route. */
@@ -533,14 +564,7 @@ function listedOn(routes: readonly Route[], listed: ConfirmedIdentity["listed"])
     const pins = found.pins.filter((pin) => keys.has(pin));
     return pins.length === found.pins.length ? found : { ...found, pins };
   };
-  const hosts: string[] = [];
-  for (const route of listed.routes) {
-    try {
-      hosts.push(checkAddress(route));
-    } catch {
-      // Not one this App can reach: not kept.
-    }
-  }
+  const hosts = reachable(listed);
   const kept: Route[] = routes
     .filter((route) => route.source === "manual" || hosts.includes(route.address))
     .map((route) => ({ ...route, trust: vouched(route.trust) }));
@@ -920,6 +944,7 @@ export class HostRegistry {
         disconnected: false,
         relayAllowed: false,
         relayChangedAt: null,
+        documented: null,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
       return this.#entry(record);
@@ -1126,6 +1151,7 @@ export class HostRegistry {
       disconnected: false,
       relayAllowed: false,
       relayChangedAt: null,
+      documented: null,
     };
 
     let routes = listedOn(base.routes, listed);
@@ -1154,12 +1180,14 @@ export class HostRegistry {
     const sameIdentity =
       saved?.identity != null && saved.identity.sequence === identity.sequence && saved.identity.fingerprint === identity.fingerprint;
     const confirmed = sameIdentity ? saved!.identity : { ...identity, confirmedAt: now };
+    const documented = documentedOf(saved, sameIdentity, reachable(listed), now);
 
     const changed =
       saved === undefined ||
       !sameIdentity ||
+      documented !== saved.documented ||
       JSON.stringify([routes, preferred]) !== JSON.stringify([base.routes, base.preferred]);
-    const record: HostRecord = changed ? { ...base, routes, preferred, identity: confirmed, updatedAt: now } : base;
+    const record: HostRecord = changed ? { ...base, routes, preferred, identity: confirmed, documented, updatedAt: now } : base;
     return { record, known: saved !== undefined, changed };
   }
 
@@ -1198,10 +1226,11 @@ export class HostRegistry {
       const routes = ordered(listedOn(saved.routes, target.listed));
       const preferred: HostRecord["preferred"] = Object.fromEntries(Object.entries(saved.preferred).filter(([, route]) => routes.some((known) => known.address === route)));
       const newer = target.identity.sequence > saved.identity.sequence;
-      if (!newer && JSON.stringify([routes, preferred]) === JSON.stringify([saved.routes, saved.preferred])) return this.#entry(saved);
       const now = this.#stamp();
+      const documented = documentedOf(saved, !newer, reachable(target.listed), now);
+      if (!newer && documented === saved.documented && JSON.stringify([routes, preferred]) === JSON.stringify([saved.routes, saved.preferred])) return this.#entry(saved);
       const identity = newer ? { ...saved.identity, sequence: target.identity.sequence, confirmedAt: now } : saved.identity;
-      const next: HostRecord = { ...saved, routes, preferred, identity, updatedAt: now };
+      const next: HostRecord = { ...saved, routes, preferred, identity, documented, updatedAt: now };
       await this.#commit(data, replace(data, next), "Following the Host's routes");
       return this.#entry(next);
     });
@@ -1269,6 +1298,7 @@ export class HostRegistry {
         disconnected: false,
         relayAllowed: false,
         relayChangedAt: null,
+        documented: null,
       };
       const selected = data.selected ?? record.id;
       await this.#commit(data, { ...data, hosts: [...data.hosts, record], selected }, "Saving this computer's Host");
@@ -1309,7 +1339,7 @@ export class HostRegistry {
       const record: HostRecord =
         paired !== undefined
           ? { ...paired, local: true, identity: paired.identity === null || sequence > paired.identity.sequence ? identity : paired.identity, updatedAt: now }
-          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false, relayAllowed: false, relayChangedAt: null };
+          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false, relayAllowed: false, relayChangedAt: null, documented: null };
       const kept = data.hosts.filter((host) => host.id !== old.id);
       const next: Records = {
         ...data,

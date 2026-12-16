@@ -7,11 +7,14 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
+import { runtimeLock } from "../../src/platform/storage/lock";
 import type { RemoteStatus } from "../../src/protocol";
 import { RelayPermissionScreen } from "../../src/screens/settings/hosts/host/access/relay/RelayPermissionScreen";
 import type { Observed } from "../../src/services/connection/connection-view";
-import type { HostEntry, HostRoute } from "../../src/services/hosts/host-registry";
+import { HostRegistry, type ConfirmedIdentity, type HostEntry, type HostRoute } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
+import { FakeIdentity } from "../support/fake-hosts";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { BROWSER, MOBILE, NOW, connected, savedHost } from "../support/screens";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }), usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({}) }));
@@ -99,28 +102,75 @@ describe("Relay use on this device", () => {
   it("review of 4e4f2ac9, M3: the relay service is the Host's status, current, as last read or not known, each with its time; never inferred from an address saved here", async () => {
     // Only a relay address entered here, never verified, and no status read: nothing is "offered".
     const manual: HostRoute = { address: RELAY, source: "manual", trust: null };
-    const unverified = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, manual], identity: { ...savedHost().identity, sequence: 0 } });
+    const unverified = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, manual], identity: { ...savedHost().identity, sequence: 0 }, documented: null });
     const { shown } = await open(unverified, undefined, MOBILE, UNKNOWN);
     expect(screen.queryByText("Offered")).toBeNull();
     expect(screen.getByText("Not known")).toBeTruthy();
     expect(screen.getByText("My Mac hasn't answered this page yet.")).toBeTruthy();
-    expect(screen.getByText(`${RELAY} · saved on this device, not verified by a signed document`)).toBeTruthy();
+    expect(screen.getByText(`${RELAY} · entered here or from an invitation · no signed document verified here yet`)).toBeTruthy();
 
     // Document #1 listed the relay, #2 withdrew it; the address entered here is kept, said as such.
-    const withdrawn = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, manual], identity: { ...savedHost().identity, sequence: 2 } });
+    const withdrawn = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, manual], identity: { ...savedHost().identity, sequence: 2 }, documented: { routes: ["https://my-mac.local:8091"], at: new Date(NOW - 60_000).toISOString() } });
     await shown.rerender(<RelayPermissionScreen entry={withdrawn} connection={connected(withdrawn)} status={{ freshness: "current", value: statusOf(), at: NOW }} now={NOW} client={MOBILE} page="access" problem={null} onRetry={jest.fn()} onAllow={jest.fn(async () => undefined)} onUp={jest.fn()} />);
-    expect(screen.getByText(`${RELAY} · saved on this device, not listed by its signed document #2`)).toBeTruthy();
+    expect(screen.getByText(`${RELAY} · entered here or from an invitation · not listed by signed document #2, verified here 1 min ago`)).toBeTruthy();
     // The service as the Host says it now: its own time, and this device's.
     expect(screen.getByText("Off")).toBeTruthy();
     expect(screen.getByText(/by the Host's clock$/)).toBeTruthy();
     expect(screen.getByText("Read by this device · just now")).toBeTruthy();
 
     // Listed by the latest document; the Host not answering now: as last read, with when.
-    const listed = offering(false, null);
+    const listed = savedHost({ ...offering(false, null), documented: { routes: ["https://my-mac.local:8091", RELAY], at: new Date(NOW - 60_000).toISOString() } });
     await shown.rerender(<RelayPermissionScreen entry={listed} connection={connected(listed)} status={{ freshness: "last_seen", value: statusOf({ state: "linked", service: "https://relay.example.org", route: RELAY }), at: NOW }} now={NOW} client={MOBILE} page="access" problem={null} onRetry={jest.fn()} onAllow={jest.fn(async () => undefined)} onUp={jest.fn()} />);
-    expect(screen.getByText(`${RELAY} · listed by its signed document #1, as this device verified it`)).toBeTruthy();
+    expect(screen.getByText(`${RELAY} · taken from its signed document · listed by signed document #1, verified here 1 min ago`)).toBeTruthy();
     expect(screen.getByText("As last read · On · linked")).toBeTruthy();
     expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
     expect(screen.queryByText("On · linked")).toBeNull();
+  });
+
+  it("review of 4549edd9, N2: through the real registry, how an address was saved and whether the latest verified document lists it are two facts", async () => {
+    const identity = new FakeIdentity();
+    const LAN = "https://my-mac.local:8091";
+    let clock = Date.parse("2026-12-01T10:30:00Z");
+    const hosts = new HostRegistry({ records: new MemoryRecords(), secrets: new MemorySecrets(), newId: () => "host-a", now: () => new Date(clock), lock: runtimeLock("relay-permission-n2") });
+    await hosts.load();
+    const verified = (address: string, sequence: number, routes: string[], record: string | null): ConfirmedIdentity => ({
+      address,
+      manual: true,
+      record,
+      identity: { hostId: identity.hostId, identityKey: identity.identityKey, fingerprint: identity.fingerprint, sequence },
+      trust: { kind: "pinned", pins: ["k"] },
+      listed: { routes, tlsSpki: ["k"] },
+      network: null,
+    });
+    const shownWith = async (entry: HostEntry, status: Observed<RemoteStatus>) => {
+      await render(<RelayPermissionScreen entry={entry} connection={connected(entry)} status={status} now={NOW} client={MOBILE} page="access" problem={null} onRetry={jest.fn()} onAllow={jest.fn(async () => undefined)} onUp={jest.fn()} />);
+      await act(() => settle());
+    };
+
+    // Saved by checking the LAN address (document #1 lists it only), then the relay address
+    // given here (an invitation's): no evidence yet that a document lists that one.
+    const host = await hosts.confirmIdentity(verified(LAN, 1, [LAN], null));
+    let entry = await hosts.addRoute(host.id, RELAY);
+    await shownWith(entry, UNKNOWN);
+    expect(screen.getByText(`${RELAY} · entered here or from an invitation · not listed by signed document #1, verified here 12 min ago`)).toBeTruthy();
+
+    // Document #2 lists the address given here: listed, still saved as given here.
+    clock = Date.parse("2026-12-01T10:40:00Z");
+    entry = await hosts.followDocument({ record: host.id, identity: { identityKey: identity.identityKey, sequence: 2 }, listed: { routes: [LAN, RELAY], tlsSpki: ["k"] } });
+    expect(entry.routes.find((route) => route.address === RELAY)?.source).toBe("manual");
+    await shownWith(entry, { freshness: "current", value: statusOf({ state: "linked", service: "https://relay.example.org", route: RELAY }), at: NOW });
+    expect(screen.getByText(`${RELAY} · entered here or from an invitation · listed by signed document #2, verified here 2 min ago`)).toBeTruthy();
+    expect(screen.queryByText(/not listed by signed document #2/)).toBeNull();
+    // The service as the Host's status says it, with its own times.
+    expect(screen.getByText("On · linked")).toBeTruthy();
+    expect(screen.getByText("Read by this device · just now")).toBeTruthy();
+
+    // Document #3 withdraws it: the address given here is kept, and said not listed.
+    clock = Date.parse("2026-12-01T10:41:00Z");
+    entry = await hosts.followDocument({ record: host.id, identity: { identityKey: identity.identityKey, sequence: 3 }, listed: { routes: [LAN], tlsSpki: ["k"] } });
+    expect(entry.routes.map((route) => route.address)).toContain(RELAY);
+    await shownWith(entry, { freshness: "last_seen", value: statusOf(), at: NOW - 60_000 });
+    expect(screen.getByText(`${RELAY} · entered here or from an invitation · not listed by signed document #3, verified here 1 min ago`)).toBeTruthy();
+    expect(screen.getByText("As last read · Off")).toBeTruthy();
   });
 });
