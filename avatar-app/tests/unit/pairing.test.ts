@@ -2442,3 +2442,67 @@ describe("a request the relay's withdrawal kept from going (KD-63 review)", () =
     expect(step(service)).toMatchObject({ step: "waiting" });
   });
 });
+
+describe("the relay's permission read by the route each request takes (KD-63 review 2)", () => {
+  const relayOf = () => `https://relay.example.org/v1/hosts/${host.hostId}`;
+  const tunnelOf = () => `https://${host.hostId}.relay.invalid`;
+
+  /** Paired through the Host's relay (its direct address answering nothing then), the request
+   * waiting there. */
+  async function waitingThroughRelay(service: PairingService): Promise<string> {
+    host.routes = [HTTPS, relayOf()];
+    network.hosts.delete(HTTPS);
+    network.hosts.set(tunnelOf(), host);
+    await service.begin(invited(HTTPS, { routes: [HTTPS, relayOf()] }));
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting" });
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+    return entryId();
+  }
+
+  it("the same service, its relay turned off once its direct route answers again, withdraws the request over that direct route", async () => {
+    const service = pairing();
+    const id = await waitingThroughRelay(service);
+    network.hosts.set(HTTPS, host); // Its direct route answers again
+    await registry.allowRelay(id, false);
+    const through = network.at(tunnelOf()).length;
+
+    await service.withdraw(id);
+    await settle();
+    expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
+    expect(network.at(HTTPS).map((request) => [request.method, request.path])).toContainEqual(["DELETE", `/api/pairing/requests/${host.lastRequest}`]);
+    expect(network.at(tunnelOf())).toHaveLength(through); // Nothing more through the relay
+    expect(step(service)).toMatchObject({ step: "withdrawn" });
+    expect(await registry.credential(id)).toBeNull(); // Its request's own credential, let go as ever
+  });
+
+  it("withdrawn while its direct route is still awaited, no request of the relay's starts, its probe's included", async () => {
+    const service = pairing();
+    const id = await waitingThroughRelay(service);
+    network.hosts.set(HTTPS, host);
+    network.silent.add(HTTPS); // Taking requests, answering none
+    const leaving = service.withdraw(id);
+    await clock.advance(500); // The direct route awaited, the relay's waiting for it
+    await registry.allowRelay(id, false);
+    const through = network.at(tunnelOf()).length;
+    await clock.advance(3_000); // The direct route's time spent: the relay's would start now
+    await leaving;
+    await settle();
+    expect(network.at(tunnelOf())).toHaveLength(through); // No new request through the relay
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending"); // Kept, never sent
+    expect(await registry.credential(id)).toMatchObject({ stage: "leaving" });
+  });
+
+  it("allowed throughout, the same withdrawal goes through the relay, once", async () => {
+    const service = pairing();
+    const id = await waitingThroughRelay(service);
+    await service.withdraw(id);
+    await settle();
+    expect(network.at(tunnelOf()).filter((request) => request.method === "DELETE")).toHaveLength(1);
+    expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
+  });
+});

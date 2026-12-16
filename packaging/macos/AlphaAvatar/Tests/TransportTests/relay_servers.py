@@ -14,7 +14,8 @@
 """The servers RelayTransportTests.swift connects the shared transport to, over loopback.
 
 A Host's TLS entry with its own self-signed certificate (``host``), answering any request with
-one small JSON body; and two relays speaking HTTP CONNECT over TLS, as a relay service does:
+one small JSON body, reached by its address or by a name the workflow points at loopback
+(NamedRouteTests); and two relays speaking HTTP CONNECT over TLS, as a relay service does:
 ``relay``, its certificate signed by the authority the workflow trusts for the run, and
 ``rogue``, its certificate signed by one no system trusts. A relay accepts only
 ``CONNECT <name>.relay.invalid:443`` and splices it to the Host's entry, carrying bytes it cannot
@@ -63,9 +64,20 @@ class Servers:
 
     """The Host's entry"""
 
+    @staticmethod
+    def _fields(head: bytes) -> dict[str, str]:
+        """A request head's fields, their names lowercased; an authorization only as present."""
+        fields = {}
+        for line in head.split(b"\r\n")[1:]:
+            name, colon, value = line.decode("latin-1").partition(":")
+            if colon:
+                name = name.strip().lower()
+                fields[name] = "present" if name == "authorization" else value.strip()
+        return fields
+
     async def _host(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """One connection to the Host, its handshake done: what it receives counted, then one
-        answer to the first request head."""
+        answer to the first request head (its line and fields noted: which client sent it)."""
         self._note(kind="host-handshake")
         head = b""
         try:
@@ -77,8 +89,9 @@ class Servers:
                 head += chunk
             if b"\r\n\r\n" not in head:
                 return
-            line = head.split(b"\r\n", 1)[0].decode("latin-1")
-            self._note(kind="host-request", line=line)
+            request = head.split(b"\r\n\r\n", 1)[0]
+            line = request.split(b"\r\n", 1)[0].decode("latin-1")
+            self._note(kind="host-request", line=line, fields=self._fields(request))
             body = b'{"probe":"host"}'
             writer.write(
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"

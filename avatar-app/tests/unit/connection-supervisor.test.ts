@@ -1818,3 +1818,84 @@ describe("relay-only routes, candidates tried again, and the relay withdrawn und
     expect(network.at(TUNNEL).filter((request) => request.method === "DELETE")).toHaveLength(1); // None more
   });
 });
+
+describe("the relay's permission read as each request goes, and a candidate's own retry (KD-63 review 2)", () => {
+  const LAN = "https://192.168.1.20:8092";
+  const MOVED = "https://192.168.1.31:8092";
+  const RELAY = `https://relay.example.org/v1/hosts/${HOST_A}`;
+  const TUNNEL = `https://${HOST_A}.relay.invalid`;
+
+  function superviseOn(nearby: FakeNearby | null = null): ConnectionSupervisor {
+    supervisor = new ConnectionSupervisor({ registry, transport: network, crypto: testCrypto, newKey: counterKey(), clock, activity, random: () => 1, nearby });
+    return supervisor;
+  }
+
+  /** The Host saved paired at `LAN` listing its relay too, the relay allowed here, its direct
+   * route taking every request and answering none; supervision paused (no check runs). */
+  async function relayedAndSilent() {
+    const host = new FakeHost(ID_A);
+    host.routes = [LAN, RELAY];
+    network.hosts.set(LAN, host);
+    network.hosts.set(TUNNEL, host);
+    const entry = await savePaired(registry, host, LAN, CRED_A);
+    await registry.select(entry.id);
+    await registry.allowRelay(entry.id, true);
+    network.silent.add(LAN);
+    activity.set(false);
+    superviseOn().start();
+    await settle();
+    return { host, entry };
+  }
+
+  it("withdrawn while the direct route is still awaited, no request of the relay's starts, its probe's included", async () => {
+    const { entry } = await relayedAndSilent();
+    const operation = supervisor.operate((client, signal) => client.revokeSelf({ signal }));
+    operation.catch(() => undefined);
+    await clock.advance(500); // The direct route awaited, the relay's waiting for it
+    await registry.allowRelay(entry.id, false);
+    const before = network.at(TUNNEL).length;
+    await clock.advance(3_000); // The direct route's time spent: the relay's would start now
+    await expect(operation).rejects.toBeDefined();
+    expect(network.at(TUNNEL)).toHaveLength(before); // No new request through the relay
+    expect(before).toBe(0);
+    expect(network.at(LAN).length).toBeGreaterThan(0); // The direct route was tried as ever
+  });
+
+  it("allowed throughout, the same operation goes through the relay once", async () => {
+    await relayedAndSilent();
+    const operation = supervisor.operate((client, signal) => client.revokeSelf({ signal }));
+    await clock.advance(3_500);
+    await expect(operation).resolves.toBeDefined();
+    expect(network.at(TUNNEL).map((request) => [request.method, request.path])).toContainEqual(["DELETE", "/api/devices/self"]);
+    expect(network.at(TUNNEL).filter((request) => request.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("an address announced once the ordinary check backed off to a minute is tried again on its own backoff, not the check's", async () => {
+    const host = new FakeHost(ID_A);
+    host.routes = [LAN];
+    network.hosts.set(LAN, host);
+    const entry = await savePaired(registry, host, LAN, CRED_A);
+    await registry.select(entry.id);
+    network.hosts.delete(LAN);
+    const nearby = new FakeNearby();
+    superviseOn(nearby).start(); // The defaults: checks backing off to 60 s, candidates from 5 s
+    await settle();
+    for (let second = 0; second < 64; second += 1) await clock.advance(1_000); // Failures at 0, 1, 3, …, 63 s
+    expect(delay()).toBeGreaterThanOrEqual(55_000); // The next ordinary check ~a minute away
+    const ordinary = view().link.nextCheckAt!;
+
+    host.routes = [MOVED];
+    host.sequence = 2;
+    network.hosts.set(MOVED, host);
+    network.fail(`${MOVED}/api/host/identity`, "network"); // Its first try fails, once
+    nearby.found([{ name: "Studio", hostId: HOST_A, address: MOVED, resolution: "resolved", saved: null }]);
+    await settle();
+    expect(network.at(MOVED).filter((request) => request.path === "/api/host/identity")).toHaveLength(1);
+    expect(view().link.state).toBe("unreachable");
+
+    await clock.advance(5_000); // Its own backoff: no new announcement, no ordinary check
+    expect(clock.now()).toBeLessThan(ordinary); // Well before the ordinary check was due
+    expect(view().route?.address).toBe(MOVED);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+  });
+});

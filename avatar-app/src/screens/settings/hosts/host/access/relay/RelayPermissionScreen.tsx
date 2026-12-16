@@ -6,7 +6,11 @@
  * relay sees); turning it off asks too, and changes nothing on the Host: its relay service stays
  * as its owner set it, for other devices. Each fact says its own source and time, and none is
  * borrowed: when this choice was saved here, the connection as this device last checked it, the
- * relay service as the Host's signed document lists it.
+ * relay service as the Host's own status says it (read over this device's connection: current, as
+ * last read, or not known, with the Host's time and this device's), and the relay addresses saved
+ * here, each as what it is: listed by the Host's latest signed document this device verified, or
+ * saved here and not listed there (entered, or from an invitation; kept, never taken as the
+ * service being on).
  */
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -16,19 +20,34 @@ import { Dialog } from "../../../../../../components/controls/dialog";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup } from "../../../../../../components/controls/settings-rows";
 import { ago, routesFact } from "../../../../../../components/host/facts";
-import { useText } from "../../../../../../i18n";
-import { relayRoute } from "../../../../../../protocol";
-import type { ConnectionState } from "../../../../../../services/connection/connection-view";
+import { useText, type Messages } from "../../../../../../i18n";
+import { relayRoute, type RemoteStatus } from "../../../../../../protocol";
+import type { ConnectionState, Observed } from "../../../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import type { ClientProfile } from "../../../../../../services/runtime";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 
+/** The relay service as the Host's status says it: its state, the Host's own time for it, and
+ * when this device had it (current, as last read) or that it never had it. */
+function serviceRow(status: Observed<RemoteStatus>, name: string, when: (at: number) => string, r: Messages["remote"]): { readonly value: string; readonly lines: string[] } {
+  const p = r.parts;
+  if (status.freshness === "unknown") return { value: p.settingUnknown, lines: [p.notRead(name)] };
+  const relay = status.value.relay;
+  const at = relay.at === null ? Number.NaN : Date.parse(relay.at);
+  const hostLine = Number.isNaN(at) ? [] : [p.since(when(at))];
+  const state = p.relay.states[relay.state];
+  if (status.freshness === "last_seen") return { value: p.lastRead(state), lines: [r.hostNetwork.received(name, when(status.at)), ...hostLine] };
+  return { value: state, lines: [...hostLine, p.readNow(when(status.at))] };
+}
+
 export function RelayPermissionScreen({
   entry,
   connection,
+  status,
   now,
   client,
+  page,
   problem,
   onRetry,
   onAllow,
@@ -36,8 +55,12 @@ export function RelayPermissionScreen({
 }: {
   readonly entry: HostEntry;
   readonly connection: ConnectionState;
+  /** The Host's remote access status as this device read it: its relay service in it. */
+  readonly status: Observed<RemoteStatus>;
   readonly now: number;
   readonly client: ClientProfile;
+  /** The Host page it belongs to here: Connection details (opened from there) or Access. */
+  readonly page: "connection" | "access";
   readonly problem: string | null;
   readonly onRetry: () => void;
   /** Save this device's choice for this Host (nothing is sent to it). */
@@ -47,6 +70,7 @@ export function RelayPermissionScreen({
 }) {
   const t = useText();
   const h = t.host;
+  const when = (at: number) => ago(at, now, h.facts);
   const r = t.connection.relay;
   const p = r.permission;
   const { name } = entry;
@@ -58,7 +82,10 @@ export function RelayPermissionScreen({
   const chosenAt = entry.relayChangedAt === null ? null : Date.parse(entry.relayChangedAt);
   // Never chosen here: asked before its first use (CP); chosen off: off (COff).
   const first = !allowed && chosenAt === null;
-  const offered = entry.routes.some((route) => relayRoute(route.address) !== null);
+  // Relay addresses saved here: listed by the latest signed document verified, or saved here only.
+  const relays = entry.routes.filter((route) => relayRoute(route.address) !== null);
+  const service = serviceRow(status, name, when, t.remote);
+  const sequence = entry.identity.sequence;
   const title = allowed ? p.allowedTitle : first ? p.askTitle(name) : p.offTitle;
   const lead = allowed ? p.allowedLead(name) : first ? p.askLead : p.offLead(name);
   const saved = chosenAt === null || Number.isNaN(chosenAt) ? p.savedHere(name) : p.saved(ago(chosenAt, now, h.facts));
@@ -82,13 +109,20 @@ export function RelayPermissionScreen({
     : [{ label: p.allow, onPress: () => setAsked("allow"), primary: true, disabled: saving }, ...(first ? [{ label: p.keepOff, onPress: onUp }] : [])];
 
   return (
-    <HostShell entry={entry} page="access" inner={p.entry} up={onUp} problem={problem} onRetry={onRetry} footer={{ actions }}>
+    <HostShell entry={entry} page={page} inner={p.entry} up={onUp} problem={problem} onRetry={onRetry} footer={{ actions }}>
       <PageHeading title={title} lead={lead} />
       <View style={styles.blocks}>
         <RowGroup>
           <InfoRow label={p.scope(name)} value={allowed ? p.allowedValue : first ? p.askValue : p.offValue} lines={[saved]} />
           {allowed ? <InfoRow label={p.current} value={current.title} lines={[...(current.lines ?? [])]} /> : null}
-          <InfoRow label={p.service(name)} value={offered ? p.serviceOffered : p.serviceNone} lines={[p.serviceSource(name), p.serviceLine]} />
+          <InfoRow label={p.service(name)} value={service.value} lines={[...service.lines, p.serviceLine]} />
+          {relays.length > 0 ? (
+            <InfoRow
+              label={p.addresses}
+              value={relays.map((route) => route.address).join("\n")}
+              lines={relays.map((route) => (route.source === "host" ? p.listed(route.address, sequence) : p.savedOnly(route.address, sequence)))}
+            />
+          ) : null}
         </RowGroup>
         {allowed ? null : <Body>{p.privacy}</Body>}
         {client.kind === "browser" ? <Body>{p.browser}</Body> : null}

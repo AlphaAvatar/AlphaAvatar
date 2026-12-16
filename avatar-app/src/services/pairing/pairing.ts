@@ -418,9 +418,6 @@ export class PairingService {
   #found: Found | null = null;
   #pending: Waiting | null = null;
   #queued: PairingTarget | null = null;
-  // The saved Hosts whose route last taken was a relay's: their requests go only while this
-  // device still allows it.
-  readonly #relayed = new Set<string>();
 
   // Choosing the Host here is the pairing page's intent: only while one shows it
   /** Pairing pages shown now (`attach`, `detach`). */
@@ -519,22 +516,33 @@ export class PairingService {
     return { generation, signal: this.#controller.signal, fresh: () => generation === this.#generation };
   }
 
+  /** Refuse (nothing sent) a request through the saved Host `entryId`'s relay once this device no
+   * longer allows it: read as it is now, right before each goes, a probe's too. */
+  #relayStill(entryId: string): void {
+    const saved = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+    if (saved !== undefined && !saved.relayAllowed) throw new HostError("forbidden", "This device no longer connects to this Host through its relay", { code: "relay_not_allowed" });
+  }
+
   #client(address: string, pin: string | null): HostClient {
     if (this.#transport === null) throw new HostError("unreachable", "This platform has no Host transport yet");
     return new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin });
   }
 
   /** Probe `routes` (`reachRoute` over each, the one `preferred` on this network first): the
-   * first that proves the identity `expected`. A relay's route only where this device allows it
-   * for the saved Host (`relay`, KD-63): never for one not saved yet. */
+   * first that proves the identity `expected`. A relay's route only by the person's choice
+   * (`relay`, KD-63): this attempt's own, or the saved Host's (`of`), which each of its requests
+   * reads again as it goes (`#relayStill`): withdrawn meanwhile, none goes through it. */
   #probe(
     routes: readonly string[],
     pinOf: (address: string) => string | null,
     expected: Expected,
-    { askHello, preferred = null, signal, relay }: { readonly askHello: boolean; readonly preferred?: string | null; readonly signal: AbortSignal; readonly relay: boolean },
+    { askHello, preferred = null, signal, relay, of = null }: { readonly askHello: boolean; readonly preferred?: string | null; readonly signal: AbortSignal; readonly relay: boolean; readonly of?: string | null },
   ): Promise<Taken<RouteReached>> {
-    const attempt = (address: string, probing: AbortSignal) =>
-      reachRoute(this.#client(address, pinOf(address)), expected, this.#crypto!, () => this.#clock.now(), { observe: true, askHello, signal: probing });
+    const clientOf = (address: string) => {
+      const client = this.#client(address, pinOf(address));
+      return of !== null && routeKind(address) === "relay" ? client.guarded(() => this.#relayStill(of)) : client;
+    };
+    const attempt = (address: string, probing: AbortSignal) => reachRoute(clientOf(address), expected, this.#crypto!, () => this.#clock.now(), { observe: true, askHello, signal: probing });
     return this.#routes.probe(routes, attempt, { preferred, signal, relay });
   }
 
@@ -554,19 +562,11 @@ export class PairingService {
   }
 
   /** Nothing goes to a Host disconnected here: a step about to send ends as one with no answer
-   * (what it needs is kept), and goes on once the Host is connected again. */
-  /** Nothing more goes to a saved Host disconnected here, nor through its relay once this device
-   * withdrew it (its route last taken a relay's: `#relayed`). */
+   * (what it needs is kept), and goes on once the Host is connected again. Whether a request may
+   * go through the Host's relay is the route's own question, asked as each goes (`#relayStill`):
+   * a route taken before (the relay's) never keeps a step from its direct routes. */
   #stillConnected(entryId: string): void {
     if (this.#disconnected(entryId)) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
-    if (this.#relayed.has(entryId)) this.#relayStill(entryId);
-  }
-
-  /** Refuse (nothing sent) a request through the saved Host's relay once this device no longer
-   * allows it: read at once, right before each goes. */
-  #relayStill(entryId: string): void {
-    const saved = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
-    if (saved !== undefined && !saved.relayAllowed) throw new HostError("forbidden", "This device no longer connects to this Host through its relay", { code: "relay_not_allowed" });
   }
 
   async #reach(
@@ -590,16 +590,14 @@ export class PairingService {
     }
     let taken: Taken<RouteReached>;
     try {
-      taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal, relay: entry.relayAllowed });
+      taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal, relay: entry.relayAllowed, of: entryId });
     } catch (error) {
       throw unwrapped(error);
     }
     const { reached, versions } = taken.value;
-    if (taken.kind === "relay") this.#relayed.add(entryId);
-    else this.#relayed.delete(entryId);
     await recordReached(this.#registry, entry, taken.address, reached, taken.network);
-    // Disconnected while it was probed (or, through its relay, the relay withdrawn): nothing
-    // more goes to it, not even a challenge. Through its relay, each request asks again first.
+    // Disconnected while it was probed: nothing more goes to it, not even a challenge. Through
+    // its relay (the route this step takes), each request asks again first whether it may.
     this.#stillConnected(entryId);
     const via = { address: taken.address, epoch: taken.epoch };
     const sending = taken.kind === "relay" ? reached.sending.guarded(() => this.#relayStill(entryId)) : reached.sending;
@@ -788,10 +786,11 @@ export class PairingService {
     // (native): trusted only if the identity's signed document lists the key it shows
     // (`reachRoute`).
     let taken: Taken<RouteReached>;
-    // A relay's route only by the person's choice: the saved Host's, or this attempt's.
+    // A relay's route only by the person's choice: this attempt's, or the saved Host's (read
+    // again as each of its requests goes).
     const relay = target.relay === true || (entry?.relayAllowed ?? false);
     try {
-      taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal, relay });
+      taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal, relay, of: target.relay === true ? null : (entry?.id ?? null) });
     } catch (error) {
       const failed = await this.#localNetworkOf(this.#relayOf(this.#checkFailed(error, target), error, relay));
       if (fresh()) this.#showFailed(failed);

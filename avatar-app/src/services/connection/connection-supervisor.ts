@@ -850,6 +850,21 @@ export class ConnectionSupervisor {
     return this.#stableDelay;
   }
 
+  /** Refuse, nothing sent, a request through `entryId`'s relay once this device no longer allows
+   * it: read as it is now, right before each request goes (a probe's too), never as it was when
+   * the routes were chosen. */
+  #relayStill(entryId: string): void {
+    const now = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+    if (now?.relayAllowed !== true) throw new HostError("forbidden", "This device does not connect to this Host through its relay", { code: "relay_not_allowed" });
+  }
+
+  /** A client for `entry`'s route `address`: through its relay, each request asking first whether
+   * this device still allows it (`#relayStill`). */
+  #client(entry: HostEntry, address: string): HostClient {
+    const client = new HostClient({ baseUrl: address, transport: this.#transport!, timeouts: this.#timeouts, pin: pinOf(entry, address) });
+    return routeKind(address) === "relay" ? client.guarded(() => this.#relayStill(entry.id)) : client;
+  }
+
   /** Over a relay's route, its direct routes probed again once due (`directFirst`, doubling with
    * each failure up to `directMax`): the first that proves the identity, or null (none due, none
    * there, or none proved it). Nothing secret goes: what is then sent over it is the check's. */
@@ -898,14 +913,12 @@ export class ConnectionSupervisor {
    * are probed again once due (`#direct`), and one that proves the identity taken instead. */
   async #probe(entry: HostEntry, expected: Expected, signal: AbortSignal, { checking = false }: { readonly checking?: boolean } = {}): Promise<Taken<RouteReached>> {
     const crypto = this.#crypto!;
-    const transport = this.#transport!;
     // A certificate nothing vouches for (another key than the one held to, say) is observed
-    // (native), for a Host whose identity is known: what it says counts only once signed.
+    // (native), for a Host whose identity is known: what it says counts only once signed. A
+    // relay's route is planned where this device allowed it when the probe began; each of its
+    // requests asks again as it goes (`#client`).
     const observe = expected.identityKey !== null;
-    const attempt = (address: string, probing: AbortSignal) => {
-      const client = new HostClient({ baseUrl: address, transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
-      return reachRoute(client, expected, crypto, () => this.#clock.now(), { observe, signal: probing });
-    };
+    const attempt = (address: string, probing: AbortSignal) => reachRoute(this.#client(entry, address), expected, crypto, () => this.#clock.now(), { observe, signal: probing });
     const relay = entry.relayAllowed;
 
     const taken = this.#route;
@@ -939,6 +952,7 @@ export class ConnectionSupervisor {
     if (relay === null || identityKey === null || (this.#documentAt !== null && now - this.#documentAt < this.#timing.documentEvery)) return;
     this.#documentAt = now;
     try {
+      this.#relayStill(entry.id); // As it is now, right before the read goes
       const answer = await relayDocument(this.#transport!, relay, this.#timeouts?.identity ?? DEFAULT_TIMEOUTS.identity, { signal });
       const { document } = await verifyDocument(answer, { identityKey, sequence: entry.identity.sequence }, this.#crypto!, this.#clock.now());
       if (generation !== this.#generation) return;
@@ -968,15 +982,18 @@ export class ConnectionSupervisor {
       const { document } = reached.verified;
       await this.#registry.followDocument({ record: entry.id, identity: { identityKey, sequence: document.sequence }, listed: { routes: document.routes, tlsSpki: document.tls_spki } });
     } catch (error) {
+      this.#trying.delete(key);
       if (signal.aborted || this.#routes.current.epoch !== epoch) return;
       const mismatch = (error instanceof IdentityError && error.problem === "identity") || (error instanceof HostRegistryError && error.kind === "identity_changed");
       const failures = (this.#candidates.get(key)?.failures ?? 0) + 1;
       const wait = Math.min(this.#timing.candidateMax, this.#timing.candidateRetry * 2 ** (failures - 1));
       this.#candidates.set(key, { mismatch, failures, retryAt: this.#clock.now() + wait });
+      // No longer being tried: its own backoff is waited for now (`#nearbyChanged` passes over
+      // the candidates being tried), whatever the ordinary check's cadence.
       if (!mismatch && !stale()) this.#nearbyChanged(entry, generation);
       return;
     } finally {
-      this.#trying.delete(key);
+      this.#trying.delete(key); // However it ended (a stale try too)
     }
     this.#candidates.delete(key);
     if (!stale()) this.refresh();
@@ -1328,7 +1345,7 @@ export class ConnectionSupervisor {
     if (routeKind(address) === "relay" && !entry.relayAllowed) throw new HostError("forbidden", "This device does not connect to this Host through its relay", { code: "relay_not_allowed" });
 
     const { kind: network, epoch } = this.#routes.current;
-    const client = new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
+    const client = this.#client(entry, address);
     const expected = { identityKey, sequence: entry.identity.sequence };
     let problem: string | null = null;
     try {

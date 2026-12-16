@@ -10,6 +10,11 @@ import Foundation
 //
 //   TransportProbe send URL [--pin-of CERT.pem] [--relay HOST:PORT] [--header NAME:VALUE]... [--body TEXT]
 //   TransportProbe observe URL [--relay HOST:PORT]
+//   TransportProbe session URL --pin-of CERT.pem
+//
+// `session` is test code only, never the App's path: one exchange by URLSession alone, pinned in
+// its delegate, as the transport made every exchange before KD-64, to show what App Transport
+// Security does with it at a qualified name.
 
 /// The pin of the certificate in the PEM file at `path`, as the App pins a Host's.
 private func pin(ofCertificateAt path: String) -> String? {
@@ -45,9 +50,68 @@ private func usage(_ why: String) -> Never {
   exit(2)
 }
 
+/// `session`'s delegate: the server's certificate accepted only when its key is the pinned one,
+/// as the transport's URLSession delegate does; whether it was asked, and whether the key matched.
+private final class PinOnly: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private let pin: String
+  private let lock = NSLock()
+  private var asked = false
+  private var matched = false
+
+  init(pin: String) {
+    self.pin = pin
+  }
+
+  var judged: (asked: Bool, matched: Bool) { lock.withLock { (asked, matched) } }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+      let trust = challenge.protectionSpace.serverTrust
+    else {
+      completionHandler(.performDefaultHandling, nil)
+      return
+    }
+    let same = leafPin(trust) == pin
+    lock.withLock {
+      asked = true
+      matched = same
+    }
+    completionHandler(same ? .useCredential : .cancelAuthenticationChallenge, same ? URLCredential(trust: trust) : nil)
+  }
+}
+
+/// `session`: one GET of `url` by URLSession alone, pinned to `pin`.
+private func session(_ url: String, pin: String) async -> [String: Any] {
+  guard let target = URL(string: url) else { usage("not a URL: \(url)") }
+  let delegate = PinOnly(pin: pin)
+  let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+  defer { session.invalidateAndCancel() }
+  var request = URLRequest(url: target)
+  request.timeoutInterval = 15
+  do {
+    let (_, response) = try await session.data(for: request)
+    let judged = delegate.judged
+    return [
+      "ok": true, "status": (response as? HTTPURLResponse)?.statusCode ?? 0, "asked": judged.asked,
+      "matched": judged.matched,
+    ]
+  } catch {
+    let failure = error as NSError
+    let judged = delegate.judged
+    return [
+      "ok": false, "failure": "\(failure.domain) \(failure.code)", "asked": judged.asked, "matched": judged.matched,
+    ]
+  }
+}
+
 var arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.count >= 2, ["send", "observe"].contains(arguments[0]) else {
-  usage("send|observe URL [--pin-of CERT.pem] [--relay HOST:PORT] [--header NAME:VALUE] [--body TEXT]")
+guard arguments.count >= 2, ["send", "observe", "session"].contains(arguments[0]) else {
+  usage("send|observe|session URL [--pin-of CERT.pem] [--relay HOST:PORT] [--header NAME:VALUE] [--body TEXT]")
 }
 let mode = arguments.removeFirst()
 let url = arguments.removeFirst()
@@ -81,6 +145,15 @@ DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
   printed(["ok": false, "failure": "probe-timeout", "message": "The probe ran past \(Int(limit)) s"])
   exit(3)
 }
+if mode == "session" {
+  guard let pinned else { usage("session takes --pin-of") }
+  var found = await session(url, pin: pinned)
+  found["pin"] = pinned
+  found["exceptions"] = exceptionDomains()
+  printed(found)
+  exit(0)
+}
+
 PinningTransport.shared.open(runtime: "probe", owner: "probe")
 let outcome: TransportOutcome
 if mode == "send" {

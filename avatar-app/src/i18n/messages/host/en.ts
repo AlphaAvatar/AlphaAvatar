@@ -443,10 +443,13 @@ export const connection = {
       savedHere: (name: string) => `Saved here for ${name} only`,
       current: "Current connection",
       service: (name: string) => `Relay service on ${name}`,
-      serviceOffered: "Offered",
-      serviceNone: "Not offered · Set up separately",
-      serviceSource: (name: string) => `As ${name}'s signed document lists its routes`,
       serviceLine: "This choice does not change the service.",
+      /** Relay addresses saved here, each as what it is: listed by the latest signed document this
+       * device verified, or saved here only (never taken as the service being on). */
+      addresses: "Relay addresses saved here",
+      listed: (address: string, sequence: number) => `${address} · listed by its signed document #${sequence}, as this device verified it`,
+      savedOnly: (address: string, sequence: number) =>
+        sequence > 0 ? `${address} · saved on this device, not listed by its signed document #${sequence}` : `${address} · saved on this device, not verified by a signed document`,
       privacy: "End-to-end encryption keeps your content private. The relay can see who connects and how much data is sent. You can change your choice later.",
       browser: "In a browser, only the relay's copy of the Host's route document is read; connecting through the relay needs the App on iPhone (iOS 17) or Mac (macOS 14).",
       allow: "Allow on this device",

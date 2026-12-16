@@ -27,7 +27,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 它的保存方式 | `/settings/host/<id>/save-mode` | Host 的连接详情 | 这台 Host：总览 |
 | 它的访问权限 | `/settings/host/<id>/access` | Host 的总览 | 这台 Host：访问权限 |
 | 它的远程访问 | `/settings/host/<id>/remote` | Host 的访问权限 | 这台 Host：访问权限 |
-| 这台设备对它的中继使用 | `/settings/host/<id>/relay` | 它的远程访问、它的连接详情 | 这台 Host：访问权限 |
+| 这台设备对它的中继使用 | `/settings/host/<id>/relay`（`?from=connection` 或 `?from=remote`：返回进入它的页面；默认返回远程访问） | 它的远程访问、它的连接详情 | 这台 Host：访问权限；从连接详情进入时为总览 |
 | 它的 Setup | `/settings/host/<id>/setup` | Host 的总览 | 这台 Host：Setup |
 
 - 连接详情是总览下的页面（Figma C05：总览中的"连接详情"一行）：在连接详情页上，列表中选中的仍是总览，路径返回上级到总览。不论本设备有什么访问权限，都能从总览进入它，因此未配对、不可达或身份异常的 Host 都可以在这里查看和修复（它的路线、身份、在本机忘记它）。它从不套用访问页面的权限门槛。

@@ -68,7 +68,7 @@ export default function HostConnection() {
       onRemoveRoute={async (address) => {
         await registry.removeRoute(id, address);
       }}
-      onRelayUse={() => navigate.replace(paths.hostRelay(id))}
+      onRelayUse={() => navigate.replace(paths.hostRelay(id, "connection"))}
       copy={copy}
     />
   );

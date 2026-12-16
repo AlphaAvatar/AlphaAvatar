@@ -67,13 +67,14 @@ private func connectProxy(_ relay: RelayEndpoint) -> ProxyConfiguration? {
 }
 
 /// How a certificate was trusted: by the system, by the pin, or only observed; and its own pin.
-private struct Trust {
+struct Trust {
   let kind: String
   let spki: String?
 }
 
-/// How a session judges the certificates its connections show: one policy per session, never two.
-private enum Policy: Equatable {
+/// How a session (or a named route's exchange) judges the certificates its connections show: one
+/// policy per session, never two.
+enum Policy: Equatable {
   /// Only a certificate with this key, whoever vouches for it.
   case pinned(String)
   /// What the system trusts: chain and host name.
@@ -85,7 +86,7 @@ private enum Policy: Equatable {
 /// What one exchange learned while it ran: how it ended early, how its certificate was
 /// trusted, or the certificate it refused. Read and written from several queues, under its lock
 /// only, hence `@unchecked Sendable`.
-private final class Exchange: @unchecked Sendable {
+final class Exchange: @unchecked Sendable {
   enum Ending { case timedOut, aborted }
 
   private let lock = NSLock()
@@ -117,7 +118,7 @@ private final class Exchange: @unchecked Sendable {
 }
 
 /// The pin of the certificate that answered: the first of the chain the server sent.
-private func leafPin(_ trust: SecTrust) -> String? {
+func leafPin(_ trust: SecTrust) -> String? {
   guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first
   else { return nil }
   return SubjectPublicKeyInfo.pin(certificate: SecCertificateCopyData(leaf) as Data)
@@ -267,6 +268,14 @@ private enum Admission {
   case running(URLSessionTask)
 }
 
+/// An exchange under way: what it learns, how it is ended (its URLSession task cancelled, or its
+/// named route's connection), and its name in diagnostics.
+private struct Running {
+  let exchange: Exchange
+  let cancel: () -> Void
+  let label: String
+}
+
 /// One JS transport instance: its exchanges and URLSessions, which only it cancels or closes.
 /// Read and written under `PinningTransport`'s lock.
 private final class Owner {
@@ -274,7 +283,7 @@ private final class Owner {
   let runtime: String
   /// One session per address and way there (direct, or each relay); a new pin replaces it.
   var sessions: [String: TrustingSession] = [:]
-  var running: [String: (task: URLSessionTask, exchange: Exchange)] = [:]
+  var running: [String: Running] = [:]
   /// A cancel can come before its send has begun (the two cross the bridge on different
   /// queues): the send then ends at once.
   var cancelledEarly: Set<String> = []
@@ -287,8 +296,11 @@ private final class Owner {
 /// The App's transport on iOS, one for the process: every owner (a JS transport instance) with
 /// its exchanges and URLSessions. One JS runtime runs at a time, so a new one opening means
 /// every other runtime is gone (reloaded): its owners are reclaimed, not left to a cleanup its
-/// JS can no longer run. A second owner of the same runtime leaves the first alone. Its owners
-/// are read and written under its lock only, hence `@unchecked Sendable`.
+/// JS can no longer run. A second owner of the same runtime leaves the first alone. An exchange
+/// pinned to, or observing, a direct route whose address is a DNS name goes by a TLS connection
+/// of its own instead of a URLSession (`NamedRoute`, KD-64: ATS lets no pin accept the Host's own
+/// certificate there). Its owners are read and written under its lock only, hence
+/// `@unchecked Sendable`.
 final class PinningTransport: @unchecked Sendable {
   static let shared = PinningTransport()
 
@@ -303,10 +315,10 @@ final class PinningTransport: @unchecked Sendable {
     url: URL,
     timeoutMs: Double,
     exchange: Exchange,
-    session: TrustingSession
+    relayed: Bool,
+    kept: Trust?
   ) -> TransportOutcome {
-    let unreached =
-      session.relay == nil ? "The Host could not be reached" : "The Host could not be reached through its relay"
+    let unreached = relayed ? "The Host could not be reached through its relay" : "The Host could not be reached"
     switch exchange.endedAs {
     case .timedOut: return .failed("timeout", "No answer within \(Int(timeoutMs)) ms")
     case .aborted: return .failed("aborted", "Canceled")
@@ -344,7 +356,7 @@ final class PinningTransport: @unchecked Sendable {
     }
 
     let text = String(decoding: data ?? Data(), as: UTF8.self)
-    let trust = url.scheme?.lowercased() == "https" ? (exchange.trustedAs ?? session.lastTrust) : nil
+    let trust = url.scheme?.lowercased() == "https" ? (exchange.trustedAs ?? kept) : nil
     return .answer(status: http.statusCode, text: text, tls: trust?.kind, spki: trust?.spki)
   }
 
@@ -361,9 +373,9 @@ final class PinningTransport: @unchecked Sendable {
     for (_, owner) in removed {
       // No longer listed: nothing adds to them any more.
       let (running, sessions) = lock.withLock { (Array(owner.running.values), Array(owner.sessions.values)) }
-      for (task, exchange) in running {
-        exchange.end(.aborted)
-        task.cancel()
+      for one in running {
+        one.exchange.end(.aborted)
+        one.cancel()
       }
       for trusting in sessions { trusting.session.invalidateAndCancel() }
       log.info(
@@ -420,6 +432,59 @@ final class PinningTransport: @unchecked Sendable {
     return nil
   }
 
+  /// An exchange by a named route (`NamedRoute`, KD-64) for `owner`, named `id`: over its own
+  /// TLS connection, its certificate judged by `policy` in the handshake, under the same owner,
+  /// cancellation, deadline and outcomes as one by URLSession. `observing`: its answer is the key
+  /// it saw, never a trust.
+  private func named(
+    owner ownerId: String, id: String, url: URL, method: String, headers: [String: String], body: Data?,
+    policy: Policy, timeoutMs: Double
+  ) async -> TransportOutcome {
+    let exchange = Exchange()
+    guard
+      let named = NamedRouteExchange(
+        url: url, method: method, headers: headers, body: body, policy: policy, exchange: exchange)
+    else { return .failed("network", "The request cannot be written for this Host's address") }
+
+    return await withCheckedContinuation { (continuation: CheckedContinuation<TransportOutcome, Never>) in
+      let admission = lock.withLock { () -> Admission? in
+        guard let owner = owners[ownerId] else { return .unknownOwner }
+        if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
+        owner.running[id] = Running(exchange: exchange, cancel: { named.cancel() }, label: "named")
+        return nil
+      }
+      switch admission {
+      case .unknownOwner?:
+        continuation.resume(returning: .failed("aborted", "The transport was closed"))
+        return
+      case .cancelledEarly?:
+        continuation.resume(returning: .failed("aborted", "Canceled before it was sent"))
+        return
+      default:
+        break
+      }
+      Diagnostics.note("named id=\(id) observing=\(policy == .observing)")
+      exchange.start(deadline: timeoutMs) {
+        Diagnostics.note("deadline id=\(id)")
+        named.cancel()
+      }
+      named.start { [weak self] data, response, error in
+        Self.finished(id, -1, response, error)
+        exchange.finished()
+        self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
+        let outcome = Self.outcome(
+          data, response, error, url: url, timeoutMs: timeoutMs, exchange: exchange, relayed: false, kept: nil)
+        guard policy == .observing, outcome.ok else {
+          continuation.resume(returning: outcome)
+          return
+        }
+        // Observed, not trusted: the key it saw, and no trust.
+        continuation.resume(
+          returning: .answer(status: outcome.status, text: outcome.text, tls: nil, spki: outcome.spki))
+      }
+    }
+  }
+
   /// The session key of an origin reached `relay`'s way: a relayed session is never a direct one.
   private static func key(_ origin: String, _ relay: RelayEndpoint?) -> String {
     relay.map { "\(origin) via \($0.host):\($0.port)" } ?? origin
@@ -431,6 +496,12 @@ final class PinningTransport: @unchecked Sendable {
     else { return .failed("network", "The Host's address cannot be used") }
     let relay = request.relayEndpoint
     if let refused = Self.refusal(relay, scheme: scheme, host: host) { return refused }
+    // Pinned, direct, to a name ATS guards: by the named route, where the pin can judge (KD-64).
+    if relay == nil, scheme == "https", let pin = request.pin, NamedRoute.takes(host) {
+      return await named(
+        owner: ownerId, id: id, url: url, method: request.method, headers: request.headers,
+        body: request.body.map { Data($0.utf8) }, policy: .pinned(pin), timeoutMs: request.timeoutMs)
+    }
 
     var made = URLRequest(url: url)
     made.httpMethod = request.method
@@ -470,11 +541,11 @@ final class PinningTransport: @unchecked Sendable {
           continuation.resume(
             returning: Self.outcome(
               data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
-              session: trusting))
+              relayed: trusting.relay != nil, kept: trusting.lastTrust))
         }
         reference.identifier = task.taskIdentifier
         trusting.register(task.taskIdentifier, exchange)
-        owner.running[id] = (task, exchange)
+        owner.running[id] = Running(exchange: exchange, cancel: { task.cancel() }, label: "task=\(task.taskIdentifier)")
         Diagnostics.note("task id=\(id) session=\(trusting.serial) task=\(task.taskIdentifier)")
         return .running(task)
       }
@@ -509,6 +580,13 @@ final class PinningTransport: @unchecked Sendable {
     else { return .failed("aborted", "Only a Host's identity is observed") }
     let relay = request.relayEndpoint
     if let refused = Self.refusal(relay, scheme: scheme, host: host) { return refused }
+    // Observing, direct, a name ATS guards: by the named route, where its key can be read (KD-64).
+    if relay == nil, scheme == "https", NamedRoute.takes(host) {
+      return await named(
+        owner: ownerId, id: id, url: url, method: "GET",
+        headers: ["AlphaAvatar-Version": request.version, "AlphaAvatar-Protocol": request.protocol], body: nil,
+        policy: .observing, timeoutMs: request.timeoutMs)
+    }
 
     var made = URLRequest(url: url)
     made.httpMethod = "GET"
@@ -535,7 +613,7 @@ final class PinningTransport: @unchecked Sendable {
           self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
           let outcome = Self.outcome(
             data, response, error, url: url, timeoutMs: request.timeoutMs, exchange: exchange,
-            session: trusting)
+            relayed: trusting.relay != nil, kept: trusting.lastTrust)
           // Observed, not trusted: the key it saw, and no trust. Made anew, never changed in
           // place: the platform's outcome type may be a value (macOS) or a record (iOS).
           continuation.resume(
@@ -545,7 +623,7 @@ final class PinningTransport: @unchecked Sendable {
         }
         reference.identifier = task.taskIdentifier
         trusting.register(task.taskIdentifier, exchange)
-        owner.running[id] = (task, exchange)
+        owner.running[id] = Running(exchange: exchange, cancel: { task.cancel() }, label: "task=\(task.taskIdentifier)")
         Diagnostics.note("task id=\(id) session=\(trusting.serial) task=\(task.taskIdentifier)")
         return .running(task)
       }
@@ -571,7 +649,7 @@ final class PinningTransport: @unchecked Sendable {
   /// End `owner`'s exchange `id`; another owner's is never touched.
   func cancel(owner ownerId: String, id: String) {
     Diagnostics.note("cancel id=\(id)")
-    let found = lock.withLock { () -> (task: URLSessionTask, exchange: Exchange)? in
+    let found = lock.withLock { () -> Running? in
       guard let owner = owners[ownerId] else { return nil }
       if let found = owner.running[id] { return found }
       owner.cancelledEarly.insert(id)
@@ -582,7 +660,7 @@ final class PinningTransport: @unchecked Sendable {
       return
     }
     found.exchange.end(.aborted)
-    found.task.cancel()
-    Diagnostics.note("cancelled id=\(id) task=\(found.task.taskIdentifier)")
+    found.cancel()
+    Diagnostics.note("cancelled id=\(id) \(found.label)")
   }
 }

@@ -27,7 +27,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Its save mode | `/settings/host/<id>/save-mode` | the Host's Connection details | This Host: Overview |
 | Its Access | `/settings/host/<id>/access` | the Host's Overview | This Host: Access |
 | Its Remote access | `/settings/host/<id>/remote` | the Host's Access | This Host: Access |
-| This device's relay use for it | `/settings/host/<id>/relay` | its Remote access, its Connection details | This Host: Access |
+| This device's relay use for it | `/settings/host/<id>/relay` (`?from=connection` or `?from=remote`: Back returns there; Remote access by default) | its Remote access, its Connection details | This Host: Access, or Overview from Connection details |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
 
 - Connection details is a page of Overview's (Figma C05: the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.

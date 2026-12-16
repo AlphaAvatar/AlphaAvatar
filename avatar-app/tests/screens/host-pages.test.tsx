@@ -11,6 +11,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react-n
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
+import HostRelayUse from "../../src/app/settings/host/[id]/relay";
+import HostRemote from "../../src/app/settings/host/[id]/remote";
+import { HeldChanges } from "../../src/services/access/held-changes";
+import { ReachEvidence } from "../../src/services/access/remote/evidence";
+import { HostError } from "../../src/protocol";
 import { clockTime } from "../../src/components/host/facts";
 import { TextProvider } from "../../src/i18n";
 import { runtimeLock } from "../../src/platform/storage/lock";
@@ -28,7 +33,7 @@ import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { FINGERPRINT, NOW, avatarView, configList, connected, lost, recordedConfigs, rowGroupOf, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
-const mockParams: { id: string } = { id: "host-b" };
+const mockParams: { id: string; from?: string } = { id: "host-b" };
 // The window's width where a test sets one (the four sizes); the test window's otherwise.
 const mockWidth: { value: number | null } = { value: null };
 const mockServices: { current: unknown } = { current: null };
@@ -1384,5 +1389,70 @@ describe("a Host's save mode page (O42–O47)", () => {
     await render(page({ step: "idle" }, actions(), false));
     expect(screen.getByText("This platform keeps credentials one way only: there is no save mode to change.")).toBeTruthy();
     expect(screen.queryByLabelText("Move saved access")).toBeNull();
+  });
+});
+
+describe("This device's relay use, back to the page it was opened from (review of 4e4f2ac9, M5)", () => {
+  const RELAY = `https://relay.example.org/v1/hosts/${"a".repeat(32)}`;
+  const entry = savedHost({ id: "host-a", routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: RELAY, source: "host", trust: null }] });
+  let locks = 0;
+  /** The page above in the path (its crumb, said to go up), not the sidebar's item of that name. */
+  const up = async (label: string) => {
+    const crumb = screen.getAllByLabelText(label).find((element) => typeof element.props.accessibilityHint === "string" && element.props.accessibilityHint.length > 0);
+    expect(crumb).toBeTruthy();
+    await act(() => fireEvent.press(crumb!));
+  };
+
+  /** The routes' services: the Host saved and checked, its remote status never answering. */
+  function services() {
+    locks += 1;
+    const records = new MemoryRecords();
+    const lock = runtimeLock(`relay-route-${locks}`);
+    const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [entry], selectedId: "host-a" });
+    const silent = { ...store<ConnectionView>(connected(entry)), refresh: jest.fn(), operate: jest.fn(async () => Promise.reject(new HostError("unreachable", "No answer"))), reachOver: jest.fn() };
+    mockServices.current = {
+      client: MOBILE,
+      registry: { ...registry, select: jest.fn(async () => undefined), allowRelay: jest.fn(async () => entry) },
+      supervisor: { ...store<ConnectionView>(connected(entry)), refresh: jest.fn() },
+      connections: { of: () => silent },
+      changes: new HeldChanges({ records, lock }),
+      evidence: new ReachEvidence({ records, lock }),
+      localHost: {},
+      pairing: {},
+    };
+  }
+
+  it("Connection details opens it saying so", async () => {
+    services();
+    mockParams.id = "host-a";
+    delete mockParams.from;
+    await render(<HostConnection />);
+    await act(() => fireEvent.press(screen.getByLabelText(/^Relay use on this device/)));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/relay?from=connection");
+  });
+
+  it("Remote access opens it saying so", async () => {
+    services();
+    mockParams.id = "host-a";
+    delete mockParams.from;
+    await render(<HostRemote />);
+    await act(() => settle());
+    await act(() => fireEvent.press(screen.getByLabelText(/^Relay use on this device/)));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/relay?from=remote");
+  });
+
+  it.each([
+    ["from Connection details", "connection", "Connection details", "/settings/host/host-a/connection"],
+    ["from Remote access", "remote", "Access", "/settings/host/host-a/remote"],
+    ["opened directly (a link, the address typed)", undefined, "Access", "/settings/host/host-a/remote"],
+  ])("opened %s, Back returns to its page", async (_, from, crumb, path) => {
+    services();
+    mockParams.id = "host-a";
+    if (from === undefined) delete mockParams.from;
+    else mockParams.from = from;
+    await render(<HostRelayUse />);
+    await act(() => settle());
+    await up(crumb);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(path);
   });
 });

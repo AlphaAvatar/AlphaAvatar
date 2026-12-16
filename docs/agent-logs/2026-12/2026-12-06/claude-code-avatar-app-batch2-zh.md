@@ -6631,3 +6631,129 @@ C05 保留图标，C06 不加图标。
   - 保存失败时说明“这个选择没有保存”；浏览器中说明它能做什么。
   - 连接状态分三种：离线、等待这台设备选择（`relay_only`）、不支持（`relay_unsupported`）。配对中被撤回许可时显示“未发送”。
 - **平台支持**不变，见 §117.5 的平台支持表。经中继连接仍需要 iOS 17 或 macOS 14。
+
+## 119. KD-63 复核修复：4e4f2ac9 的 M1–M5（2026-12-16）
+
+### 119.0 基线、CI 与范围
+
+- **基线**：`4e4f2ac9`（§118 的内容，按用户要求由我提交并推送，提交信息 `update`）。HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净。
+- **上轮结论**：L1、L4、L5 关闭；L2、L3 各余下一处边界，即本轮的 M4、M1／M2。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送、发布或部署。阶段 5 和 STT 补丁未动；没有做桌面核验，也没有请求桌面授权。
+- **`4e4f2ac9` 自己的 CI**（重新核对，五项都是第 1 次运行、分到了运行器、实际执行）：
+  - Quality 49790328220：通过，四个 job（app、build、install、lint）。
+  - iOS App 49790327940：通过，simulator 19 个步骤，11:58Z 开始，12:30Z 结束。
+  - macOS package 49790328212：通过。
+  - Linux package 49790327825、Docs site 49790328798：通过。
+- **K2 已通过的范围**（macOS 49790328212 的日志）：
+  - 运行器上的 openssl 是 OpenSSL 1.1.1w，测试证书生成成功。
+  - 测试 CA 由 `add-trusted-cert` 设为受信，`verify-cert` 通过。
+  - `RelayTransportTests` 6 项实际执行，全部通过，零跳过：中继证书不受信时什么都不发送；pin 错误时握手之后不发送；经受信中继 observe 读到 Host 公钥；`.relay.invalid` 只能经中继、只能用 HTTPS；pin 正确时经受信中继得到应答；不带 `relay.invalid` 例外时，ATS 拒绝固定公钥的 Host（复现了 K2 指出的问题）。
+  - 清理步骤 31 秒结束：`remove-trusted-cert` 在无界面环境下 30 秒后被强制结束，留下警告 "Its trust could not be removed"；之后删除证书没有报警。清理只是有了时限，撤销信任仍然做不到，运行器用完即弃。
+  - 这只是 CI 运行器上的自动化测试，不是真机或已部署中继的验收。
+- **`064a3582` 那次失败的原因仍然只是推测**：那次的日志 GitHub 没有保留。这次运行器用的不是 LibreSSL，所以 §118.4 中“LibreSSL 下失败”的推测不成立；改过的证书脚本这次通过了，但原来失败在哪一行无法确认。
+- **分工**：M1、M2、M4 交给 C 子任务（它写的连接和配对代码）；M3、M5、文档和本记录由我完成。
+
+### 119.1 M1–M5
+
+| 编号 | 根因 | 修复 | 回归测试 → 在 4e4f2ac9 上的结果 |
+| --- | --- | --- | --- |
+| M1 P2 | 连接监督和配对的探测只在选择路线时读一次许可；直连超时后才开始的中继探测，用的是旧的许可 | 每个经中继路线的客户端，在每个请求发出前都按注册表中保存的最新许可检查，包括探测、单路线检查和读取中继上的文档；拒绝时什么都不发送（`relay_not_allowed`）。配对探测按已保存 Host 的许可同样检查；只用于这一次尝试的选择不重新读取注册表。直连不受影响；已经发送的保留原结果，不重发 | supervisor：撤回后不再有新的隧道请求，直连仍会尝试 → 4e4f2ac9 第 152 行失败（出现了新的隧道请求）；对照（一直允许时，DELETE 经中继发送一次）通过。pairing：等待直连期间撤回，之后不再有隧道请求 → 第 165 行失败；对照通过 |
+| M2 P2 | `#stillConnected` 只要 Host 上次走的是中继，就在任何探测之前拒绝每一步，所以同一个服务实例从不尝试已恢复的直连 | 去掉这一标记；许可检查绑定到每个请求实际使用的路线，只有经中继的请求才检查。身份、凭据、请求 ID 和结果恢复契约不变，不需要重新配对 | 同一服务实例：经中继配对 → 直连恢复 → 关闭中继 → 撤回，DELETE 经直连发出、请求被撤回、不再经隧道发送 → 4e4f2ac9 第 146 行失败（请求一直 pending） |
+| M3 P2 | 许可页根据 `entry.routes` 中有没有中继地址就显示“Offered”，来源写成 Host 的签名文档；但手动或来自邀请的地址可能从未验证过，也可能在新文档撤回后仍合法保留 | 服务事实只来自 Host 自己的状态（经这台设备的连接读取，复用远程访问页的读取方式）：当前（Host 的时间和这台设备的读取时间）、上次读到（上次答复的时间，不是当前）、不知道。保存在这里的中继地址单独一行，各自注明“由这台设备验证的签名文档 #N 列出”或“保存在这台设备上，签名文档 #N 没有列出／未经签名文档验证”；从不据此推断服务已开启或关闭。没有删除手动地址 | `relay-permission` M3：只有未验证的手动中继地址时，4e4f2ac9 显示 “Offered”（失败）；另覆盖序号 1 列出、序号 2 撤回而手动地址保留，以及当前、上次读到、不知道三种状态各自的时间 |
+| M4 P3 | 候选地址失败时，在它仍处于 `#trying` 中就安排重试，结果被跳过；普通检查退避到 60 秒后，还要再等约 55 秒 | 候选离开 `#trying` 之后才安排它自己的退避计时器。退避上限、取消和换网隔离、身份不符的处理、“立即检查”都不变 | 默认参数，普通检查退避到 1 分钟；新候选失败一次后 5 秒自行恢复，不依赖新的发现通知或普通检查 → 4e4f2ac9 第 191 行失败（没有恢复） |
+| M5 P3 | 中继使用页一律返回远程访问 | 路径带上进入来源（`?from=connection`／`?from=remote`，沿用现有的查询参数导航）。从连接详情进入时属于总览下的连接详情页并返回那里，从远程访问进入时返回远程访问，直接打开时默认返回远程访问 | 路由级测试：C06 和远程访问的实际入口行、中继使用页的实际返回路径 → 4e4f2ac9 上 3 项失败（入口路径没有来源；从连接详情进入时返回了远程访问），另 2 项（从远程访问进入、直接打开）作为对照通过 |
+
+**保留的已通过内容**：C05 的功能图标；C06 的无图标信息行；完整公钥和身份指纹及各自的证据时间，分别复制；本机管理的三条导航行；系统验证取消后不发送；中继许可不修改 Host 的服务。
+
+### 119.1a 本节的改动边界（KD-64 之前）
+
+M1–M5 只改了下列文件；之后的 KD-64（§120）改的是 Apple 传输、它的测试和 CI，以及相应文档，两部分没有交叉：
+
+- **App 代码**：`src/services/connection/connection-supervisor.ts`、`src/services/pairing/pairing.ts`、`src/screens/settings/hosts/host/access/relay/RelayPermissionScreen.tsx`、`src/app/settings/host/[id]/{relay,connection,remote}.tsx`、`src/components/shell/navigation.tsx`、`src/i18n/messages/host/{en,zh-Hans}.ts`。
+- **测试**：`tests/unit/connection-supervisor.test.ts`、`tests/unit/pairing.test.ts`、`tests/screens/host-pages.test.tsx`、`tests/screens/relay-permission.test.tsx`。
+- **文档**：`docs/app/{hosts,navigation}(-zh).md`、`docs/bugs(-zh).md`（KD-63 一行），以及本节。
+
+### 119.2 验证
+
+| 范围 | 命令／方式 | 结果 |
+| --- | --- | --- |
+| App | `pnpm typecheck`、`pnpm lint`、`pnpm test` | 通过；jest 68 个套件、1302 项 |
+| 文档 | `check_docs.py` | 108 个文档，0 个问题 |
+| 本地 docs 站 | 从工作区快照构建 alphaavatar-docs | 退出码 0，站点测试 74 项、0 项失败 |
+
+- **没有重跑的**：Python 全量（本轮没有改 Host 或 Python 代码；上一次全量 1762 项通过，在 §118）、Swift 检查（本轮没有改 Swift）、App 集成测试（没有改 Host API，契约测试数据不变）。
+- **证据的性质**：App 测试都使用替身；没有真机、真实网络或已部署中继的验收。
+
+### 119.3 仍未完成
+
+- **待你决定**：设备端远程访问页的“其他访问方式”是否也改为导航行（§118.5）；§117.4 中的各项业务规则。
+- **KD-64 未解决**：按域名访问、使用 Host 自签证书的直连路线，在 Apple 平台上不算已交付的能力。
+- **CI 上做不到的**：撤销测试 CA 的信任（运行器用完即弃）。
+- **本轮改动的 CI**：等推送后按新提交自己的结果核对。
+
+## 120. KD-64：Apple 平台按域名直连、使用 Host 自签证书（2026-12-16）
+
+### 120.0 授权、范围与边界
+
+- **授权**：用户授权在 M1–M5（§119）完成之后立即处理 KD-64，属于阶段 4 的连接能力缺陷，不顺延到阶段 5，也不必等待设计 agent 或真实家庭网络的验收。
+- **基线**：仍是 `4e4f2ac9`。M1–M5 的改动在工作区，边界见 §119.1a。
+- **本节改动的文件**（与 M1–M5 没有交叉；由 S 子任务实现，我审阅后接入）：
+  - `avatar-app/modules/alphaavatar-transport/apple/NamedRoute.swift`（新增）、`apple/PinningTransport.swift`、`AlphaAvatarTransport.podspec`（只改说明文字）；
+  - `packaging/macos/AlphaAvatar/Sources/TransportProbe/main.swift`；
+  - `Tests/TransportTests/TransportCase.swift`（新增，共用夹具）、`NamedRouteTests.swift`（新增）、`RelayTransportTests.swift`、`relay_servers.py`；
+  - `.github/workflows/macos-package.yml`；
+  - 文档 `docs/app/hosts(-zh).md`、`docs/bugs(-zh).md`（KD-64 一行），以及本节。
+- **改动状态**：没有暂存、提交、推送、发布或部署；没有做桌面核验，也没有请求桌面授权；阶段 5 和 STT 补丁未动。
+
+### 120.1 失败路径与依据
+
+- **Apple 文档原文**：
+  - "ATS doesn't apply to … the Network framework"；
+  - "You cannot loosen server trust requirements for an ATS-protected domain"；
+  - `NSAllowsLocalNetworking` 只覆盖 unqualified domains、`.local` 和 IP 地址。
+  - S 子任务还从 Apple 文档的 JSON 逐个核对了要用到的 API 声明（`sec_protocol_options_set_verify_block` 等）。
+- **实测**：`4e4f2ac9` 的 macOS run 49790328212 中，`testWithoutTheExceptionATSRefusesThePinnedHost` 通过。也就是说，没有例外时，URLSession 在限定名（中继名）上拒绝了 pin 命中的自签证书，机制与 KD-64 相同。
+- **推断**：直连域名时，URLSession 的委托在 pin 命中后返回 `.useCredential`，属于放宽信任，被 ATS 拒绝。observe 时接受任意证书来读取公钥，同样会被拒绝。直连域名上的这一失败尚未实测，由新增的复现用例在 CI 上验证。
+
+### 120.2 方案
+
+- **不用 ATS 例外的原因**：用户的域名构建时无法知道，不能写进 Info.plist；`NSAllowsArbitraryLoads` 是全局放宽，不允许。
+- **新路径**：目标是带点的 DNS 名（不是 IP，也不是 `.local`、不带点的名字或 `relay.invalid`）的固定公钥发送和 observe，改经 Network.framework（`NamedRoute.swift`）：
+  - TLS 在 `sec_protocol_options_set_verify_block` 中判断：只有叶证书公钥等于固定的那把才继续握手，否则拒绝，什么都不发送；observe 只记录公钥，不带凭据。
+  - TLS 至少 1.2，使用 ATS 认可的密码套件，SNI 填该名字，不走代理。
+  - 自带一个小的 HTTP/1.1 客户端：
+    - 请求：自管 Host、Content-Length、`Accept-Encoding: identity`、`Connection: close`；字段里有换行或 NUL 一律拒绝。
+    - 响应：按 Content-Length、chunked 或读到连接关闭结束；跳过 1xx；响应头最多 64 KiB，正文最多 16 MiB。
+    - 不跟随重定向，不保存 cookie。
+  - 每次交换单独一条连接，不复用、不重试，只发一次。截止时间、取消、owner 关闭流程、结果和错误码，都与 URLSession 路径一致。
+- **不变的路径**：IP、本地地址、中继路线，以及按系统信任校验的请求，仍走原来的 URLSession，不改动。
+- **保留的契约**：Host 身份核验、公钥固定、首次配对与所有者批准、换公钥时必须先 observe 并由签名文档列出、直连优先、设备端中继许可（TS 侧的检查不变）、可选的加密中继、切换路线不重复发送。
+- **代价**：每次请求一次新的 TLS 握手，没有 HTTP/2，不读系统代理，没有 gzip；遇到等待网络（waiting）状态立即算失败。
+
+### 120.3 测试与验证
+
+- **新增的 Apple 连接测试**（`NamedRouteTests`，在带 App ATS 配置的应用包里由 probe 运行；推送后在 macOS CI 首次运行）：
+  - 按名 + 正确 pin → 成功；Host 收到的请求头说明走的是新路径。
+  - 按名 + 错误 pin → `untrusted`；Host 在握手之后收到 0 字节，所以没有发送秘密或业务请求。
+  - 按名 observe → 读到公钥，请求里没有 Authorization。
+  - IP + 正确 pin → 成功，仍走 URLSession。
+  - 复现根因：纯 URLSession 加 pin，在 IP 上成功，在名字上被拒绝，且不发送任何内容。如果 ATS 实际并不拒绝，这一项会失败，提醒重新审视 KD-64 的分析。
+  - 原来的 6 个中继用例保留。
+- **CI 需要提供的条件**：
+  - 用 `sudo -n`、经 `bounded.pl` 限时，往 `/etc/hosts` 写入 `127.0.0.1 host.alphaavatar.test` 并留下标记；写入后核对必须解析到 127.0.0.1，否则步骤失败；清理只删本次写入的条目。
+  - 设置 `ALPHAAVATAR_TRANSPORT_TESTS_REQUIRED=1`：任何用例无法运行都算失败，不会跳过。
+- **在 Linux 上做过的**（都不是 Apple 连接验证）：
+  - Swift 类型检查（iOS 模块、macOS App 层、probe、测试，`-swift-version` 5 和 6），以及 HostCore 的 `swift test`。
+  - 用真实源码在 Linux 上执行：路由判定 17 例、HTTP 读取 30 余例（按 1/3/7 字节拆包）、请求写出 7 例。
+  - 拿真实的请求写出和读取代码，经 Python TLS 连接测试服务器和真实 aiohttp 服务：Content-Length、chunked、302 都读对了。
+  - 用假的 `sudo`、`security`、`swift`、`python3` 模拟工作流，包括 `/etc/hosts` 的写入、核对和清理。
+  - Ruff、`perl -c`、`bash -n`、YAML 解析通过。
+- **我这边的检查**：`ruff check`／`ruff format --check` 通过，`check_docs.py` 108 个文档、0 个问题。App 的 TS 没有改动（仍是 §119 的 1302 项）。
+- **执行过程中的违规，如实记录**：S 子任务在 Linux 上验证时，用 `ps | grep | kill` 按命令行文本结束进程，结束了它自己的 shell，违反了“只按 PID 结束进程”的规则。没有影响其他进程，之后没有再这样做。
+
+### 120.4 尚未验证
+
+- **Apple 编译与连接**：要等推送后的 macOS CI（`NamedRouteTests` 加中继用例）和 iOS CI（模块编译）。在那之前不能说 KD-64 已通过连接验证。
+- **CI 运行器上的前提**：`/etc/hosts` 能否由 `sudo -n` 写入，以及 Network.framework 能否立即用上这个条目，都未验证；工作流会先核对解析结果，不通过就失败。
+- **真实环境**：真实域名或动态 DNS 名称、真机、家庭网络、蜂窝网络都未测试。
+- **KD-64 条目**保留到上述 CI 通过为止。
