@@ -117,6 +117,7 @@ jobs:
           cp "$plist" ios-ci/Info.plist
           plutil -extract NSCameraUsageDescription raw "$plist"
           plutil -extract NSLocalNetworkUsageDescription raw "$plist"
+          [[ "$(plutil -extract NSBonjourServices.0 raw "$plist")" == "_alphaavatar._tcp" ]]
           [[ "$(plutil -extract AlphaAvatarDiagnostics raw "$plist")" == "true" ]]
           if plutil -extract NSMicrophoneUsageDescription raw "$plist" >/dev/null 2>&1; then
             echo "A microphone usage description: scanning never records" >&2

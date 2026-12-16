@@ -146,3 +146,12 @@ describe("a page's fetch transport", () => {
     expect(fetchTransport(jest.fn<typeof fetch>()).reaches).toBeUndefined(); // No page: no policy
   });
 });
+
+describe("a relay in a browser (KD-63)", () => {
+  it("is not reached: unsupported, nothing fetched", async () => {
+    const fake = jest.fn();
+    const error = await failure(fetchTransport(fake as unknown as typeof fetch).send({ ...REQUEST, url: `https://${"a".repeat(32)}.relay.invalid/hello`, relay: { host: "relay.example.org", port: 443 } }));
+    expect(error.failure).toBe("unsupported");
+    expect(fake).not.toHaveBeenCalled();
+  });
+});

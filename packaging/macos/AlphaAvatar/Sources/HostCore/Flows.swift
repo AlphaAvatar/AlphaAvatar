@@ -212,6 +212,35 @@ public final class Recovery: @unchecked Sendable {
         await changed(host) { try await $0.revoke(deviceId) }
     }
 
+    /// Host `host`'s remote access, verified only: its setting (with `requestId` and
+    /// `baseRevision`, what became of that change, read back, never sent again) and how it stands,
+    /// as `{"outcome": "done", "setting", "status"}`; refused (the Host's code: `other_host` when
+    /// another Host answers here now, nothing read), or not known.
+    public func remote(host: String, requestId: String?, baseRevision: Int?) async -> JSONObject {
+        guard await session.valid() else { return ["outcome": "not_verified"] }
+        guard let api = await api()?.addressed(to: host) else { return ["outcome": "refused", "code": "host_unavailable"] }
+        do {
+            let setting = try await api.remoteSetting(requestId: requestId, baseRevision: baseRevision)
+            let status = try await api.remoteStatus()
+            return ["outcome": "done", "setting": setting, "status": status]
+        } catch let refusal as HostRefusal {
+            return ["outcome": "refused", "code": refusal.code]
+        } catch {
+            return ["outcome": "unknown"]
+        }
+    }
+
+    /// Set Host `host`'s remote access (each way in: on its network, from outside, by a relay),
+    /// verified only, over `baseRevision` under the page's `requestId`: sent once, what the Host
+    /// answered, or not known (read back with `remote`, never sent again).
+    public func changeRemote(
+        host: String, nearby: Bool, outside: Bool, relay: Bool, baseRevision: Int, requestId: String
+    ) async -> JSONObject {
+        await changed(host) {
+            try await $0.changeRemote(nearby: nearby, outside: outside, relay: relay, baseRevision: baseRevision, requestId: requestId)
+        }
+    }
+
     /// Host `host`'s devices, as its own user reads them, verified only: a protected review, read
     /// from the Host only while the verification lasts (`not_verified`, `lapsed` when it ended
     /// since; nothing sent). `{"other_host": true}` when another Host answers here now. Throws

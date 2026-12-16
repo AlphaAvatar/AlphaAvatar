@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from ...invitation import address_url
+from ...pairing.invitation import address_url
 from ..enums import AddressKind, FactName, FactState, Family, Protocol, Reason
 from ..network import classify, read_local
 from ..schemas import Fact, Lease, Outcome, Ports
@@ -126,12 +126,14 @@ class Mapper:
         self._local, self._clock = local, clock
 
         # The network this machine is on (a number of this Mapper's: ``_observe``), the networks
-        # a gateway's address and link-layer address named, and what the last reading found;
+        # a gateway's address and link-layer address named, this machine's address and gateway
+        # as the last reading found them, and whether that reading read no link-layer address;
         # and the UPnP gateway found last (asked again before searching anew, on that network).
         self._network = 0
         self._numbers = itertools.count(1)
         self._named: dict[tuple[str, str], int] = {}
-        self._seen: tuple[str | None, str | None, str | None] | None = None
+        self._seen: tuple[str | None, str | None] | None = None
+        self._unnamed = False
         self._gateway: Gateway | None = None
 
         # What is this Host's to remove: the leases held on this network, one per family, and
@@ -154,15 +156,6 @@ class Mapper:
     @staticmethod
     def _found(name: FactName, at: float, value: str | None) -> Fact:
         return Fact(name, FactState.FOUND if value else FactState.NONE, at, value)
-
-    @staticmethod
-    def _still(seen: tuple[str | None, str | None, str | None], local: Local) -> bool:
-        """Whether a reading finds this machine where ``seen`` was: its address and gateway the
-        same, the gateway's link-layer address not read otherwise."""
-        mac = local.gateway_mac
-        return seen[:2] == (local.ipv4, local.gateway) and (
-            None in (seen[2], mac) or seen[2] == mac
-        )
 
     def _key(self, lease: Lease) -> Key:
         """What a mapping is owed by: the network it is on (this one), its protocol, family,
@@ -198,19 +191,23 @@ class Mapper:
 
     def _observe(self, local: Local) -> None:
         """Which network a reading finds this machine on: the one its gateway's address and
-        link-layer address name, when that is read; else the last reading's, while ``_still``;
-        else a new one, whatever its addresses (an address alone never names a network)."""
+        link-layer address name, when that is read. When it is not read, the last reading's
+        only if that one read none either and this machine's address and gateway are the same
+        (nothing was ever known to differ); else a new one. An unread link-layer address is
+        never taken for a network named by one, before or after it: A, then none read, then B
+        are three networks, and A's is never asked about on the others. An address alone never
+        names a network: 192.168.1.1 is many networks' gateway."""
+        seen = (local.ipv4, local.gateway)
         named = (local.gateway, local.gateway_mac) if local.gateway and local.gateway_mac else None
-        if named is not None and named in self._named:
-            network = self._named[named]
-        elif self._seen is not None and self._still(self._seen, local):
+        if named is not None:
+            network = self._named.get(named) or next(self._numbers)
+            self._named.setdefault(named, network)
+        elif self._unnamed and self._seen == seen:
             network = self._network
         else:
             network = next(self._numbers)
 
-        if named is not None:
-            self._named.setdefault(named, network)
-        self._seen = (local.ipv4, local.gateway, local.gateway_mac)
+        self._seen, self._unnamed = seen, named is None
         if network != self._network:
             self._moved(network)
 
@@ -712,7 +709,10 @@ class Mapper:
             reason = Reason.NO_NETWORK
         elif not routes:
             reason = next((r for r in REASONS if r in reasons), Reason.GATEWAY_UNSUPPORTED)
-        return Outcome(tuple(facts), self.held, tuple(routes), reason, "; ".join(problems) or None)
+        # The leases held on this network: what is owed (here or on another network) is no lease
+        # to renew, and never times the next reading.
+        leases = tuple(self._held.values())
+        return Outcome(tuple(facts), leases, tuple(routes), reason, "; ".join(problems) or None)
 
     async def close(self) -> None:
         """Remove every mapping held and everything owed on the network this machine is on now

@@ -41,12 +41,12 @@ import socket
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
-from ..errors import ManagementError
+from ...errors import ManagementError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ..config import ManagementConfig
+    from ...config import ManagementConfig
 
 SCHEME = "alphaavatar"
 VERSION = 2

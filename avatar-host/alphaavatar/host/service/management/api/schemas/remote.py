@@ -11,49 +11,65 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Remote access: its setting, written by revision under a request ID of the caller's and read
-back by it, and how it stands, read apart."""
+"""Remote access: its setting (the access it allows: on the Host's network, from outside it, by a
+relay), written whole by revision under a request ID of the caller's and read back by it, and
+how it stands, read apart."""
 
 from __future__ import annotations
 
 from pydantic import Field, model_validator
 
-from ...access.remote.enums import (
+from ...components.remote.enums import (
     AddressKind,
     FactName,
     FactState,
     Family,
+    NearbyReason,
+    NearbyState,
     Protocol,
     Reason,
+    RelayState,
     RemoteState,
+    RequestState,
     RouteSource,
 )
-from ...components.remote.enums import RequestState
 from ...components.remote.schemas import REQUEST_ID as STORED_REQUEST_ID
 from .base import Answer, Body, Query
 
 REQUEST_ID = f"^{STORED_REQUEST_ID.pattern}$"  # As the setting keeps it
 
 
+class RemoteAccess(Answer):
+    """The access allowed: ``nearby``, devices on the Host's network (its entry open there and
+    announced); ``outside``, from outside it (gateway mappings, the routes found published);
+    ``relay``, through the relay service the Host's settings name, when direct routes fail."""
+
+    nearby: bool
+    outside: bool
+    relay: bool
+
+
 class RemoteSettingView(Answer):
-    """Whether remote access is enabled, as last written: its revision (0: never written), the
+    """The access allowed, as last written: its revision (0: never written, all off), the
     request that wrote it and when."""
 
-    enabled: bool
+    nearby: bool
+    outside: bool
+    relay: bool
     revision: int
     request_id: str | None
     changed_at: str | None
 
 
 class RemoteRequest(Answer):
-    """What became of one change, read back by its request ID: applied (at revision, to
-    enabled; the setting may have changed since), not_applied, or unknown (older than
-    the changes the Host keeps)."""
+    """What became of one change, read back by its request ID: applied (at revision, the access
+    it set; the setting may have changed since), not_applied, or unknown (older than the changes
+    the Host keeps)."""
 
     request_id: str
     state: RequestState
     revision: int | None
-    enabled: bool | None
+    access: RemoteAccess | None
 
 
 class RemoteSetting(Answer):
@@ -78,11 +94,13 @@ class RemoteSettingQuery(Query):
 
 
 class ChangeRemote(Body):
-    """Enable remote access or not, over base_revision, under the caller's request_id:
-    sent again after a lost answer, it answers what it wrote; read back with the setting's
-    query rather than sent again."""
+    """Set the access allowed, whole, over base_revision, under the caller's request_id: sent
+    again after a lost answer, it answers what it wrote; read back with the setting's query
+    rather than sent again."""
 
-    enabled: bool
+    nearby: bool
+    outside: bool
+    relay: bool
     base_revision: int = Field(ge=0)
     request_id: str = Field(pattern=REQUEST_ID)
 
@@ -120,11 +138,33 @@ class RemoteEntry(Answer):
     switched: bool
 
 
+class RemoteNearby(Answer):
+    """How the Host stands for devices on its network: announced (under ``name``, DNS-SD) or not,
+    and why not. Being announced makes it a candidate there, never anyone's to trust."""
+
+    state: NearbyState
+    reason: NearbyReason | None
+    name: str | None
+
+
+class RemoteRelay(Answer):
+    """How the Host stands with its relay service: its state, the service its settings name, the
+    route it publishes while linked (end to end over TLS: the relay sees no content), why the
+    last link failed, and when it last changed."""
+
+    state: RelayState
+    service: str | None
+    route: str | None
+    problem: str | None
+    at: str | None
+
+
 class RemoteStatus(Answer):
     """How remote access stands, as the Host can tell it, for the setting's ``revision``: its
     state and, when unavailable, why; the routes it publishes from outside, candidates until a
     device reaches one (never "reachable" on the Host's word); what it read, each fact at its
-    own time; the mappings it holds; and when it last read the network."""
+    own time; the mappings it holds; and when it last read the network. Then how it stands on its
+    network (``nearby``) and with its relay service (``relay``)."""
 
     host_id: str
     state: RemoteState
@@ -136,3 +176,5 @@ class RemoteStatus(Answer):
     mappings: list[RemoteMapping]
     checked_at: str | None
     problem: str | None
+    nearby: RemoteNearby
+    relay: RemoteRelay

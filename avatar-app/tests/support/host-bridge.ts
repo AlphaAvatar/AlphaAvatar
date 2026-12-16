@@ -7,7 +7,7 @@
 import { jest } from "@jest/globals";
 
 import type { HostInfo, HostWindowBridge, HostWindowOutcome, LocalChange, OwnerChange, OwnerSession, Verification } from "../../src/platform/desktop";
-import type { CodeOperation, DeviceView, IssuedCode, LocalOperation } from "../../src/protocol";
+import type { CodeOperation, DeviceView, IssuedCode, LocalOperation, RemoteAccess, RemoteSetting, RemoteStatus } from "../../src/protocol";
 
 export const HOST_INFO: HostInfo = {
   name: "Studio Mac",
@@ -27,6 +27,14 @@ export function nativeRest(more: { readonly verification?: Verification; readonl
     held: jest.fn(async (): ReturnType<HostWindowBridge["held"]> => null),
     outcome: jest.fn(async (): Promise<HostWindowOutcome> => ({ outcome: "unknown" })),
     cancelAuthentication: jest.fn(async () => undefined),
+    remote: jest.fn(
+      async (_hostId: string, _request: { readonly id: string; readonly baseRevision: number } | null): Promise<OwnerChange<{ readonly setting: RemoteSetting; readonly status: RemoteStatus }>> => ({
+        outcome: "unknown",
+      }),
+    ),
+    changeRemote: jest.fn(
+      async (_hostId: string, _change: { readonly access: RemoteAccess; readonly baseRevision: number; readonly requestId: string }): Promise<OwnerChange<RemoteSetting>> => ({ outcome: "unknown" }),
+    ),
     settled: jest.fn(async (_requestId: string, _hostId: string | null) => undefined),
     host: jest.fn(async () => HOST_INFO),
     service: jest.fn(async (_action: "start" | "stop") => HOST_INFO),

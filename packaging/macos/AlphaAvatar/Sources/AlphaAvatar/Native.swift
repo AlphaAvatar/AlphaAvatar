@@ -16,6 +16,7 @@ struct TransportRequest {
     var body: String?
     var timeoutMs: Double = 10_000
     var pin: String?
+    var relayEndpoint: RelayEndpoint?
 }
 
 /// An observing exchange's request: nothing in it can carry a secret.
@@ -24,6 +25,15 @@ struct ObserveRequest {
     var version = ""
     var `protocol` = ""
     var timeoutMs: Double = 5_000
+    var relayEndpoint: RelayEndpoint?
+}
+
+/// The relay a request names (`{host, port}`, checked by the bridge: `AppBridgeRouter.request`);
+/// nil for none.
+private func relayOf(_ request: JSONObject) -> RelayEndpoint? {
+    guard let relay = request["relay"] as? JSONObject, let host = relay["host"] as? String, let port = relay["port"] as? Int
+    else { return nil }
+    return RelayEndpoint(host: host, port: port)
 }
 
 /// An exchange's result: an answer (`ok`), or the failure and why; never thrown.
@@ -66,6 +76,7 @@ struct PinningPort: TransportPort {
         made.body = request["body"] as? String
         made.timeoutMs = request["timeoutMs"] as? Double ?? 10_000
         made.pin = request["pin"] as? String
+        made.relayEndpoint = relayOf(request)
         return await PinningTransport.shared.send(owner: owner, id: id, request: made).json
     }
 
@@ -79,6 +90,7 @@ struct PinningPort: TransportPort {
         made.version = request["version"] as? String ?? ""
         made.protocol = request["protocol"] as? String ?? ""
         made.timeoutMs = request["timeoutMs"] as? Double ?? 5_000
+        made.relayEndpoint = relayOf(request)
         return await PinningTransport.shared.observe(owner: owner, id: id, request: made).json
     }
 

@@ -87,6 +87,7 @@ describe("the native transport", () => {
       body: REQUEST.body,
       timeoutMs: 10_000,
       pin: "k".repeat(43),
+      relay: null,
     });
     expect(answer).toEqual({ status: 201, text: "{}", tls: "pinned", spki: "k".repeat(43) });
   });
@@ -315,7 +316,7 @@ describe("observing a Host's identity", () => {
     await settle();
 
     expect(module.observed).toEqual([
-      { owner: "owner-a", id: "owner-a/1", request: { url: "https://192.168.1.20:8091/api/host/identity", version: "0.7.0", protocol: "0123456789abcdef", timeoutMs: 5_000 } },
+      { owner: "owner-a", id: "owner-a/1", request: { url: "https://192.168.1.20:8091/api/host/identity", version: "0.7.0", protocol: "0123456789abcdef", timeoutMs: 5_000, relay: null } },
     ]);
     expect(module.sent).toEqual([]); // Not an ordinary exchange: no session of the owner's made.
     module.answer("owner-a/1", answered({ tls: null, spki: "n".repeat(43), text: '{"ok":true}' }));

@@ -107,6 +107,26 @@ public struct HostAPI: Sendable {
         try await call("DELETE", "/api/devices/\(deviceId)")
     }
 
+    /// Remote access's setting (`RemoteSetting`); with `requestId` and `baseRevision`, what became
+    /// of the change made under that request ID, read back (never sent again; reading back may seal
+    /// a change not applied, the Host's own write of no effect).
+    public func remoteSetting(requestId: String?, baseRevision: Int?) async throws -> JSONObject {
+        guard let requestId, let baseRevision else { return try await call("GET", "/api/remote/setting") }
+        return try await call("GET", "/api/remote/setting?request_id=\(requestId)&base_revision=\(baseRevision)")
+    }
+
+    /// How remote access stands (`RemoteStatus`).
+    public func remoteStatus() async throws -> JSONObject { try await call("GET", "/api/remote/status") }
+
+    /// Set remote access's whole setting over `baseRevision`, under the page's `requestId`
+    /// (`RemoteSetting`): sent once; an answer lost is read back by `requestId`.
+    public func changeRemote(nearby: Bool, outside: Bool, relay: Bool, baseRevision: Int, requestId: String) async throws -> JSONObject {
+        let body: JSONObject = [
+            "nearby": nearby, "outside": outside, "relay": relay, "base_revision": baseRevision, "request_id": requestId,
+        ]
+        return try await call("PUT", "/api/remote/setting", body)
+    }
+
     public func windowShown(_ shown: Bool) async throws {
         _ = try await call("PUT", "/api/pairing/local/window", ["shown": shown])
     }

@@ -21,10 +21,10 @@ until it is stopped; one that ``alphaavatar start`` began (``bound``) ends with 
 start always has, and answers with start's exit code.
 
 This module assembles the Host and owns its lifecycle; what it is made of lives beside it:
-``components`` (operations, the Avatar, configuration, pairing, devices, remote access's
-setting), ``security`` (who
-calls, what each action needs, TLS), ``api`` (the HTTP routes) and ``access`` (the listeners
-and invitations, and the routes from outside that remote access keeps).
+``components``, by function (operations, the Avatar, configuration, pairing and its invitations,
+devices, the entries the Host is reached by, remote access: its setting, the network kept as it
+says, the relay), ``security`` (who calls, what each action needs, TLS) and ``api`` (the HTTP
+routes).
 """
 
 from __future__ import annotations
@@ -38,18 +38,13 @@ import logging
 import os
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.agents.utils.files.atomic import write_text_atomic
 from alphaavatar.host.version import __version__
 
 from . import layout
-from .access import invitation
-from .access.listeners import Listeners
-from .access.remote import RemoteRoutes
-from .access.remote.enums import RouteSource
-from .access.remote.network import reach_of
-from .access.remote.schemas import Entry
 from .api import ManagementAPI
 from .api.contract import protocol
 from .client import LOCK_FILE, RUN_FILE, running_host
@@ -57,9 +52,15 @@ from .components.avatar import AvatarService
 from .components.avatar.enums import AvatarState
 from .components.configuration import ConfigurationService
 from .components.devices import Devices
+from .components.entries import Listeners
 from .components.operations import Operations
-from .components.pairing import Pairing
-from .components.remote import RemoteAccess
+from .components.pairing import Pairing, invitation
+from .components.remote import RemoteAccess, RemoteRoutes
+from .components.remote.enums import RouteSource
+from .components.remote.nearby import Announcer
+from .components.remote.network import reach_of
+from .components.remote.relay import RelayLink
+from .components.remote.schemas import Entry
 from .errors import ManagementError
 from .security import tls
 from .security.access import OWNER, permit
@@ -69,7 +70,6 @@ from .timestamps import stamp
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
 
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
     from alphaavatar.host.log.log_config import LogConfig
@@ -156,8 +156,17 @@ class HostService:
         self._served = tls.configured_certificate(config.tls) if config.tls is not None else None
         self.listeners = Listeners(config, bound=bound)
 
-        # Remote access: its setting, and the routes from outside it keeps as the setting says.
-        self.remote_routes = RemoteRoutes(self.listeners, config, self.own_tls, self._configured)
+        # Remote access: its setting, and what it keeps as the setting says (the entry, its
+        # announcement on this network, the routes from outside, the relay link).
+        announcer = Announcer(lambda: self.host_id)
+        self.remote_routes = RemoteRoutes(
+            self.listeners,
+            config,
+            self.own_tls,
+            self._configured,
+            announcer=announcer,
+            relay=self._relay_link,
+        )
         self.remote = RemoteAccess(paths.host.settings_dir, self.remote_routes.apply)
 
         # Lifecycle: the home's lock, when it started and from which build, and its stop request.
@@ -252,9 +261,32 @@ class HostService:
             self._served = await asyncio.to_thread(tls.own_certificate, settings_dir)
         return self._served
 
+    def _relay_link(self) -> RelayLink | None:
+        """The link to the relay service the Host's settings name (``management.relay``), made
+        once its identity is read; None when none is set."""
+        relay = self.config.relay
+        if relay is None:
+            return None
+
+        identity = self.documents.identity
+
+        async def document() -> tuple[str, str]:
+            return await asyncio.to_thread(self.signed_document)
+
+        return RelayLink(
+            relay.url,
+            token=relay.token,
+            ca_file=Path(relay.ca) if relay.ca is not None else None,
+            identity_key=identity.identity_key,
+            host_id=identity.host_id,
+            sign=identity.sign,
+            document=document,
+            changed=lambda: None,  # Its routes and status are read when asked: nothing kept
+        )
+
     def _configured(self) -> list[Entry]:
         """The routes of the network entry the Host's settings keep open
-        (``access.invitation.routes``: ``management.url``, else where it listens, and this
+        (``components.pairing.invitation.routes``: ``management.url``, else where it listens, and this
         machine's address on every address): open whatever remote access is."""
         served = self._served is not None
         found = invitation.routes(
@@ -266,7 +298,7 @@ class HostService:
 
     def entries(self) -> list[Entry]:
         """Every route a client reaches this Host by, with its source: the configured network
-        entry's, then remote access's (``access.remote``), each address once. Never the local
+        entry's, then remote access's (``components.remote``), each address once. Never the local
         entry, which only its own page may use (``challenge``). Reads this machine's
         addresses: a call for a thread."""
         configured = self._configured()
@@ -306,7 +338,7 @@ class HostService:
         return self.documents.challenge(nonce, tls_spki=key, origin=named)
 
     def invite(self, code: str, generation: str, expires: str, url: str | None) -> dict[str, Any]:
-        """The invitation for a pairing code (``access.invitation.invite``), naming the routes
+        """The invitation for a pairing code (``components.pairing.invitation.invite``), naming the routes
         the Host's signed document lists, with their sources."""
         return invitation.invite(
             code,

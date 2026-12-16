@@ -11,121 +11,198 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Remote access's setting as the Host keeps it: written whole with a revision, by the changes
-that wrote it, each read back by its request ID."""
+"""How remote access stands, as the Host says it: what it read of the network, each fact with its
+own time; the mappings it holds; and its status."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ....timestamps import stamp
+from ..enums import AddressKind, NearbyState, RelayState
 
 if TYPE_CHECKING:
-    from ..enums import RequestState
-
-
-REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # 22 base64url characters, made by the caller
-LATEST_TIME = 253402300799  # 9999-12-31T23:59:59Z: the last a stored time may be, as stamped
-
-
-def request_id_of(value: Any) -> str:
-    """A request ID as stored: refused (``ValueError``) when it is none."""
-    if not isinstance(value, str) or REQUEST_ID.fullmatch(value) is None:
-        raise ValueError(f"not a request ID: {value!r}")
-    return value
-
-
-def time_of(value: Any) -> float:
-    """A stored time, in seconds since the epoch: refused (``ValueError``) unless a number
-    between the epoch and the year 9999 (milliseconds taken for seconds are past it)."""
-    if type(value) not in (int, float) or not 0 <= value <= LATEST_TIME:
-        raise ValueError(f"not a time: {value!r}")
-    return float(value)
+    from ..enums import (
+        FactName,
+        FactState,
+        Family,
+        NearbyReason,
+        Protocol,
+        Reason,
+        RemoteState,
+        RouteSource,
+    )
 
 
 @dataclass(frozen=True, slots=True)
-class Change:
-    """One write of the setting: the request that made it (the client's own ID), the revision
-    it made and whether it enabled remote access, and when. ``sealed``: a change of no effect
-    the Host wrote over a request read back as not applied, so that its base revision is gone
-    and it can never be written."""
+class Fact:
+    """One thing read of the network, at its own time, as it was read; its value when found,
+    and what refused or why when it failed."""
 
-    request_id: str
-    revision: int
-    enabled: bool
+    name: FactName
+    state: FactState
     at: float
-    sealed: bool = False
+    value: str | None = None
+    detail: str | None = None
 
-    @classmethod
-    def from_stored(cls, data: Any) -> Change:
-        """A change as stored, its fields of their own types only (``ValueError`` otherwise):
-        the text "false" is no boolean, nor ``true`` a revision."""
-        fields = ("request_id", "revision", "enabled", "at", "sealed")
-        if not isinstance(data, dict) or set(data) != set(fields):
-            raise ValueError("not a change")
-
-        revision, enabled, sealed = data["revision"], data["enabled"], data["sealed"]
-        if type(revision) is not int or revision < 1:
-            raise ValueError(f"not a revision: {revision!r}")
-        if type(enabled) is not bool or type(sealed) is not bool:
-            raise ValueError(f"not a boolean: {enabled!r}, {sealed!r}")
-        return cls(
-            request_id_of(data["request_id"]), revision, enabled, time_of(data["at"]), sealed
-        )
-
-    def to_stored(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
-            "request_id": self.request_id,
-            "revision": self.revision,
-            "enabled": self.enabled,
-            "at": self.at,
-            "sealed": self.sealed,
+            "name": self.name.value,
+            "state": self.state.value,
+            "value": self.value,
+            "detail": self.detail,
+            "at": stamp(self.at),
         }
 
 
 @dataclass(frozen=True, slots=True)
-class Setting:
-    """Whether remote access is enabled, as last written: its revision rises with each write
-    (0: never written, off), and it names the request that wrote it and when."""
+class Lease:
+    """A mapping a gateway granted: from outside (``external``, its port) to this machine's
+    network entry, until ``expires_at``; renewed halfway, removed when remote access stops.
+    ``handle`` is what renewing or removing it needs beyond the ports (a PCP mapping's nonce, a
+    UPnP pinhole's ID); ``gateway``, who granted it (its address, or a UPnP gateway's
+    description URL), asked again to remove it wherever this machine is now."""
 
-    enabled: bool = False
-    revision: int = 0
-    request_id: str | None = None
-    changed_at: float | None = None
+    protocol: Protocol
+    family: Family
+    internal: str
+    internal_port: int
+    external: str | None
+    external_port: int
+    lifetime: int
+    granted_at: float
+    handle: str | None = None
+    gateway: str | None = None
 
-    @classmethod
-    def of(cls, change: Change | None) -> Setting:
-        """The setting the last change made; never written, off."""
-        if change is None:
-            return cls()
-        request_id = None if change.sealed else change.request_id  # No client's write
-        return cls(change.enabled, change.revision, request_id, change.at)
+    @property
+    def expires_at(self) -> float:
+        return self.granted_at + self.lifetime
+
+    @property
+    def renew_at(self) -> float:
+        return self.granted_at + self.lifetime / 2
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "enabled": self.enabled,
-            "revision": self.revision,
-            "request_id": self.request_id,
-            "changed_at": stamp(self.changed_at),
+            "protocol": self.protocol.value,
+            "family": self.family.value,
+            "external": self.external,
+            "external_port": self.external_port,
+            "internal_port": self.internal_port,
+            "granted_at": stamp(self.granted_at),
+            "expires_at": stamp(self.expires_at),
         }
 
 
 @dataclass(frozen=True, slots=True)
-class Request:
-    """What became of one change, read back by its request ID: written (at its revision, to
-    enable or not), not written, or unknown."""
+class Wanted:
+    """The access remote access is to keep, as its setting says: ``nearby``, devices on this
+    network; ``outside``, from outside it; ``relay``, through the relay service."""
 
-    request_id: str
-    state: RequestState
-    revision: int | None = None
-    enabled: bool | None = None
+    nearby: bool = False
+    outside: bool = False
+    relay: bool = False
+
+    @property
+    def any(self) -> bool:
+        return self.nearby or self.outside or self.relay
+
+
+@dataclass(frozen=True, slots=True)
+class NearbyStatus:
+    """How the Host stands for devices on its network: announced (DNS-SD, under ``name``) or not,
+    and why not."""
+
+    state: NearbyState = NearbyState.OFF
+    reason: NearbyReason | None = None
+    name: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "request_id": self.request_id,
+            "state": self.state.value,
+            "reason": self.reason.value if self.reason is not None else None,
+            "name": self.name,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RelayStatus:
+    """How the Host stands with its relay service: its state, the service (its URL, as the Host's
+    settings name it), the route it publishes while linked, why the last link failed, and when
+    it last changed."""
+
+    state: RelayState = RelayState.OFF
+    service: str | None = None
+    route: str | None = None
+    problem: str | None = None
+    at: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "service": self.service,
+            "route": self.route,
+            "problem": self.problem,
+            "at": stamp(self.at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Status:
+    """How remote access stands, as the Host can tell it: from outside, its state (and why it is
+    unavailable), the routes it publishes (candidates until a device reaches one), what it read
+    of the network, each fact with its own time, and the mappings it holds; on its network
+    (``nearby``); and with its relay service (``relay``). Apart from the setting, which is read
+    on its own."""
+
+    state: RemoteState
+    revision: int
+    reason: Reason | None = None
+    routes: tuple[str, ...] = ()
+    facts: tuple[Fact, ...] = ()
+    leases: tuple[Lease, ...] = ()
+    checked_at: float | None = None
+    problem: str | None = None
+    nearby: NearbyStatus = NearbyStatus()
+    relay: RelayStatus = RelayStatus()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
             "state": self.state.value,
             "revision": self.revision,
-            "enabled": self.enabled,
+            "reason": self.reason.value if self.reason is not None else None,
+            "routes": list(self.routes),
+            "facts": [fact.to_dict() for fact in self.facts],
+            "mappings": [lease.to_dict() for lease in self.leases],
+            "checked_at": stamp(self.checked_at),
+            "problem": self.problem,
+            "nearby": self.nearby.to_dict(),
+            "relay": self.relay.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """A route the Host is reached by: its address, where it comes from, what the address
+    reaches, and whether the remote access setting opens and closes it (``switched``: its own
+    entry and what remote access published) or not (the Host's settings keep it open, whatever
+    remote access is). A route is a candidate: never one a device is known to reach."""
+
+    address: str
+    source: RouteSource
+    reach: AddressKind
+    switched: bool
+
+    @property
+    def outside(self) -> bool:
+        """Whether its address may be reached from the internet (public, or a name)."""
+        return self.reach in (AddressKind.PUBLIC, AddressKind.NAMED)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "address": self.address,
+            "source": self.source.value,
+            "reach": self.reach.value,
+            "switched": self.switched,
         }

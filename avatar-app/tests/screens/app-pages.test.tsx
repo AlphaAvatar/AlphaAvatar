@@ -305,7 +305,7 @@ describe("first use", () => {
   const rows = () => screen.getAllByRole("button").map((button) => (button.props.accessibilityLabel as string).split(", ")[0]!).filter((label) => label !== "Close Onboarding" && !/^(Interaction|Workbench|Settings)$/.test(label));
 
   it("D00: Add a Host's ways in as rows, each to its page; no CLI step", async () => {
-    await render(<WelcomeScreen hasHosts={false} scans={false} />);
+    await render(<WelcomeScreen hasHosts={false} scans={false} finds={false} />);
     expect(screen.getByText("Add a Host")).toBeTruthy();
     expect(screen.getByText("STEP 1 OF 3 · CONNECT")).toBeTruthy();
     expect(rows()).toEqual(["Open invitation", "Get AlphaAvatar", "Advanced connection"]);
@@ -320,7 +320,7 @@ describe("first use", () => {
   });
 
   it("D00: Scan an invitation only where this App has a code scanner; Saved Hosts only once Hosts are saved", async () => {
-    await render(<WelcomeScreen hasHosts scans />);
+    await render(<WelcomeScreen hasHosts scans finds={false} />);
     expect(rows()).toEqual(["Open invitation", "Scan an invitation", "Get AlphaAvatar", "Advanced connection", "Saved Hosts"]);
     await fireEvent.press(screen.getByLabelText(/^Scan an invitation, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/scan");
@@ -388,7 +388,7 @@ describe("first use", () => {
   it("in Chinese: Add a Host and Get AlphaAvatar in Chinese, AlphaAvatar and Host kept", async () => {
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
-        <WelcomeScreen hasHosts={false} scans={false} />
+        <WelcomeScreen hasHosts={false} scans={false} finds={false} />
       </TextProvider>,
     );
     expect(screen.getAllByText("添加 Host").length).toBeGreaterThan(0);
@@ -425,7 +425,7 @@ describe("leaving a page shown alone", () => {
     const shown = await render(<SettingsScreen />);
     await fireEvent.press(screen.getByLabelText("Back to app"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/"); // Where the App opens decides
-    await shown.rerender(<WelcomeScreen hasHosts={false} scans={false} />);
+    await shown.rerender(<WelcomeScreen hasHosts={false} scans={false} finds={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     expect(mockRouter.back).not.toHaveBeenCalled();

@@ -28,7 +28,8 @@ export const DESKTOP_SCHEME = "alphaavatar-app:";
 /** The native message handler's name, as the application registers it on that window only. */
 const HANDLER = "alphaavatarApp";
 /** The event the native side dispatches on the window: `{ type: "network", kind }` as the
- * network path changes, `{ type: "local" }` as this computer's Host service changes. */
+ * network path changes, `{ type: "local" }` as this computer's Host service changes, and
+ * `{ type: "nearby", id, state, problem, found }` as a browse of this network finds Hosts. */
 const EVENT = "alphaavatar-app";
 
 /** WKWebView's handler with a reply: `postMessage` answers with what the native side returns,
@@ -54,7 +55,7 @@ const outcomeSchema = z.strictObject({
   text: z.string(),
   tls: z.enum(["system", "pinned"]).nullable(),
   spki: z.string().nullable(),
-  failure: z.enum(["network", "timeout", "aborted", "redirected", "untrusted"]).nullable(),
+  failure: z.enum(["network", "timeout", "aborted", "redirected", "untrusted", "unsupported"]).nullable(),
   message: z.string().nullable(),
 });
 const serviceSchema = z.strictObject({
@@ -69,6 +70,13 @@ const linkSchema = z.discriminatedUnion("ok", [
 const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("network"), kind: z.string() }),
   z.strictObject({ type: z.literal("local") }),
+  z.strictObject({
+    type: z.literal("nearby"),
+    id: z.string(),
+    state: z.enum(["ready", "blocked", "failed"]),
+    problem: z.string().nullable(),
+    found: z.array(z.strictObject({ name: z.string(), hostId: z.string().nullable(), address: z.string().nullable() })),
+  }),
 ]);
 const nothing = z.strictObject({});
 const text = z.string().nullable();
@@ -157,10 +165,21 @@ export function desktopOver(handler: ReplyingHandler, events: EventTarget, compu
     observe: (owner: string, id: string, request: NativeObserve) => ask("transport.observe", outcomeSchema, { owner, id, request: { ...request } }).catch(() => UNANSWERED),
     verifyP256: (spki, signature, data) => ask("crypto.verifyP256", z.boolean(), { spki, signature, data }),
     networkKind: () => kind,
-    // Only the network path is told here (no Local Network setting on the desktop): the listener
-    // is called for `onNetworkChange` alone, so it is one of that event's.
-    addListener: ((name: string, listener: (change: { readonly kind: string }) => void) => ({
-      remove: name === "onNetworkChange" ? on((event) => event.type === "network" && listener({ kind: event.kind })) : () => undefined,
+    browse: (id) => tell("nearby.browse", { id }),
+    endBrowse: (id) => tell("nearby.end", { id }),
+    // The network path and the browses of this network (no Local Network setting on the
+    // desktop): each listener is called for its own event alone.
+    addListener: ((name: string, listener: (body: unknown) => void) => ({
+      remove:
+        name === "onNetworkChange"
+          ? on((event) => event.type === "network" && listener({ kind: event.kind }))
+          : name === "onNearby"
+            ? on((event) => {
+                if (event.type !== "nearby") return;
+                const { type: _type, ...told } = event;
+                listener(told);
+              })
+            : () => undefined,
     })) as NativeTransportModule["addListener"],
   };
 

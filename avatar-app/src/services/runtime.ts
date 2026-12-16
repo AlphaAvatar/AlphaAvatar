@@ -2,7 +2,7 @@ import type { PlatformCrypto } from "../platform/crypto";
 import type { LocalHostLink } from "../platform/desktop";
 import { systemClock, type AppActivity, type ClientKind, type Clock, type Diagnostics } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
-import type { DeviceNetwork, LocalNetwork } from "../platform/network";
+import type { DeviceNetwork, LocalNetwork, NearbyBrowser } from "../platform/network";
 import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
 import { HeldChanges } from "./access/held-changes";
 import { ReachEvidence } from "./access/remote/evidence";
@@ -10,6 +10,7 @@ import { ConnectionPool, type BorrowedConnections } from "./connection/connectio
 import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
+import { NearbyHosts, type BorrowedNearby } from "./hosts/nearby";
 import { RouteProber } from "./hosts/routes";
 import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
 import { SaveModes, type BorrowedSaveModes } from "./hosts/save-mode";
@@ -41,6 +42,8 @@ export interface AppPlatform {
   readonly client?: ClientKind;
   /** The platform's Local Network setting (iOS); none elsewhere. */
   readonly localNetwork?: LocalNetwork | null;
+  /** Browsing this network for announced Hosts (iOS); none where the platform cannot. */
+  readonly nearby?: NearbyBrowser | null;
   /** Diagnostics on demand (an iOS build made for them); none elsewhere. */
   readonly diagnostics?: Diagnostics | null;
 }
@@ -81,6 +84,8 @@ export interface AppServices {
   readonly preferences: BorrowedPreferences;
   /** Save-mode moves of the saved Hosts' credentials (the Web: this tab, or remembered). */
   readonly saveModes: BorrowedSaveModes;
+  /** Hosts announced on this device's network: candidates for Add Host. */
+  readonly nearby: BorrowedNearby;
 }
 
 /** Closing ended with parts that failed to close; the others were closed all the same. */
@@ -123,6 +128,7 @@ export class AppRuntime {
   readonly #pairing: PairingService;
   readonly #localHost: LocalHostService;
   readonly #preferences: AppPreferences;
+  readonly #nearby: NearbyHosts;
 
   #starting: Promise<void> | null = null;
   #closing: Promise<void> | null = null;
@@ -130,7 +136,7 @@ export class AppRuntime {
 
   /** `after`: the close of the runtimes this one replaces, which it waits for before starting. */
   constructor(platform: AppPlatform, { after = null }: { readonly after?: Promise<unknown> | null } = {}) {
-    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null, client = "browser", localNetwork = null } = platform;
+    const { records, secrets, lock, transport, activity, network, newId, newKey, sha256, crypto, clock, pageOrigin = null, localHost = null, client = "browser", localNetwork = null, nearby = null } = platform;
     this.#platform = platform;
     this.#after = after;
     this.#registry = new HostRegistry({ records, secrets, newId, lock });
@@ -141,6 +147,7 @@ export class AppRuntime {
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });
     this.#preferences = new AppPreferences({ records });
+    this.#nearby = new NearbyHosts({ browser: nearby, registry });
     this.services = {
       registry: this.#registry,
       supervisor: this.#connections.chosen,
@@ -151,6 +158,7 @@ export class AppRuntime {
       evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),
+      nearby: this.#nearby,
       client: {
         kind: client,
         sessionSecrets: secrets.persistences.includes("session"),
@@ -201,6 +209,7 @@ export class AppRuntime {
       }
     };
 
+    await end(() => this.#nearby.close());
     await end(() => this.#pairing.close());
     await end(() => this.#localHost.stop());
     await end(() => this.#connections.stop());

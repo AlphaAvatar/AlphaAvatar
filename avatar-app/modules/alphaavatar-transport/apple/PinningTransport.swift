@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Security
 import os
 
@@ -6,7 +7,38 @@ import os
 // module's pod; macOS: its Sources/AlphaAvatar/Shared links here). Each platform supplies
 // `TransportRequest`, `ObserveRequest` and `TransportOutcome` (iOS: the Expo records in
 // ios/AlphaAvatarTransportModule.swift; macOS: packaging/macos/AlphaAvatar/Sources/AlphaAvatar/Native.swift):
-// read here, never changed in place, an outcome made only by `.answer` or `.failed`.
+// read here, never changed in place, an outcome made only by `.answer` or `.failed`. Each
+// request's relay, if any, is its `relayEndpoint`.
+
+/// A relay a request goes through (KD-63): an HTTPS proxy at `host`:`port` speaking HTTP/1.1
+/// CONNECT, its own certificate trusted by the system. Inside the tunnel the exchange's TLS is
+/// the Host's own, judged by the exchange's policy (its pin) as on any route: the relay carries
+/// bytes it cannot read. The request's URL names the Host (`<host_id>.relay.invalid`), which the
+/// relay reads from CONNECT only to find the Host linked to it.
+struct RelayEndpoint: Hashable, Sendable {
+  let host: String
+  let port: Int
+
+  /// Usable: a host named, a port in range.
+  var valid: Bool { !host.isEmpty && (1...65_535).contains(port) }
+}
+
+/// Whether this system can send through a relay: Network.framework's CONNECT proxy for
+/// URLSession is iOS 17 and macOS 14 (the App declares iOS 16.4 and macOS 13).
+private func relaySupported() -> Bool {
+  if #available(iOS 17.0, macOS 14.0, *) { return true }
+  return false
+}
+
+/// The proxy configuration that sends a session's connections through `relay`: CONNECT over TLS
+/// to the relay, verified by the system's trust (the default TLS options), the relay's name its
+/// server name.
+@available(iOS 17.0, macOS 14.0, *)
+private func connectProxy(_ relay: RelayEndpoint) -> ProxyConfiguration? {
+  guard let port = NWEndpoint.Port(rawValue: UInt16(relay.port)) else { return nil }
+  let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(relay.host), port: port)
+  return ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: NWProtocolTLS.Options())
+}
 
 /// How a certificate was trusted: by the system, by the pin, or only observed; and its own pin.
 private struct Trust {
@@ -65,12 +97,15 @@ private func leafPin(_ trust: SecTrust) -> String? {
   return SubjectPublicKeyInfo.pin(certificate: SecCertificateCopyData(leaf) as Data)
 }
 
-/// One URLSession for one address and one policy. A connection is reused, and its certificate
-/// is judged when the connection is made, not for each request on it: every connection of this
-/// session is judged by its one policy, and the session keeps how it last trusted one. Its
-/// mutable state is read and written under its lock only, hence `@unchecked Sendable`.
+/// One URLSession for one address, one policy and one way there (direct, or through one relay).
+/// A connection is reused, and its certificate is judged when the connection is made, not for
+/// each request on it: every connection of this session is judged by its one policy, and the
+/// session keeps how it last trusted one. Its mutable state is read and written under its lock
+/// only, hence `@unchecked Sendable`.
 private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let policy: Policy
+  /// The relay its connections go through; nil: direct.
+  let relay: RelayEndpoint?
   /// Its number in diagnostics' lines.
   let serial = Diagnostics.serial()
 
@@ -84,13 +119,19 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     configuration.httpCookieAcceptPolicy = .never
     configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    // Through a relay: every connection a CONNECT tunnel there (admitted only where the system
+    // has it: `relaySupported`). Never a proxy otherwise, whatever the system's settings say.
+    if let relay, #available(iOS 17.0, macOS 14.0, *), let proxy = connectProxy(relay) {
+      configuration.proxyConfigurations = [proxy]
+    }
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
     return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
   }()
 
-  init(policy: Policy) {
+  init(policy: Policy, relay: RelayEndpoint? = nil) {
     self.policy = policy
+    self.relay = relay
     super.init()
   }
 
@@ -112,7 +153,10 @@ private final class TrustingSession: NSObject, URLSessionTaskDelegate, @unchecke
     didReceive challenge: URLAuthenticationChallenge,
     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
   ) {
-    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+    // The relay's own certificate is the system's to judge (its default handling): the policy
+    // here is the Host's, for the TLS inside the tunnel.
+    guard !challenge.protectionSpace.isProxy(),
+      challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
       let trust = challenge.protectionSpace.serverTrust
     else {
       completionHandler(.performDefaultHandling, nil)
@@ -202,7 +246,7 @@ private enum Admission {
 private final class Owner {
   /// The JS runtime that opened it.
   let runtime: String
-  /// One session per address; a new pin replaces the address's session.
+  /// One session per address and way there (direct, or each relay); a new pin replaces it.
   var sessions: [String: TrustingSession] = [:]
   var running: [String: (task: URLSessionTask, exchange: Exchange)] = [:]
   /// A cancel can come before its send has begun (the two cross the bridge on different
@@ -235,6 +279,8 @@ final class PinningTransport: @unchecked Sendable {
     exchange: Exchange,
     session: TrustingSession
   ) -> TransportOutcome {
+    let unreached =
+      session.relay == nil ? "The Host could not be reached" : "The Host could not be reached through its relay"
     switch exchange.endedAs {
     case .timedOut: return .failed("timeout", "No answer within \(Int(timeoutMs)) ms")
     case .aborted: return .failed("aborted", "Canceled")
@@ -257,7 +303,7 @@ final class PinningTransport: @unchecked Sendable {
         return .failed("aborted", "Canceled")
       default:
         // The underlying error is not passed on: it can quote the request.
-        return .failed("network", "The Host could not be reached")
+        return .failed("network", unreached)
       }
     }
     guard let http = response as? HTTPURLResponse else {
@@ -327,10 +373,29 @@ final class PinningTransport: @unchecked Sendable {
     end([(id: id, owner: removed)], "closed")
   }
 
+  /// Whether a request may go through `relay` here: nil when it may (or goes direct), else the
+  /// failure it ends with, unsent: the system has no CONNECT proxy for URLSession
+  /// (`unsupported`), or the relay or the request cannot be used (only HTTPS goes through one).
+  private static func refusal(_ relay: RelayEndpoint?, scheme: String) -> TransportOutcome? {
+    guard let relay else { return nil }
+    guard relaySupported() else {
+      return .failed("unsupported", "This system cannot reach a Host through a relay (iOS 17 or macOS 14 needed)")
+    }
+    guard relay.valid, scheme == "https" else { return .failed("network", "The relay's address cannot be used") }
+    return nil
+  }
+
+  /// The session key of an origin reached `relay`'s way: a relayed session is never a direct one.
+  private static func key(_ origin: String, _ relay: RelayEndpoint?) -> String {
+    relay.map { "\(origin) via \($0.host):\($0.port)" } ?? origin
+  }
+
   func send(owner ownerId: String, id: String, request: TransportRequest) async -> TransportOutcome {
     guard let url = URL(string: request.url), let scheme = url.scheme?.lowercased(),
       scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty
     else { return .failed("network", "The Host's address cannot be used") }
+    let relay = request.relayEndpoint
+    if let refused = Self.refusal(relay, scheme: scheme) { return refused }
 
     var made = URLRequest(url: url)
     made.httpMethod = request.method
@@ -341,7 +406,7 @@ final class PinningTransport: @unchecked Sendable {
     // URLSession's own timer is per pause in the data; the exchange's deadline covers it all.
     made.timeoutInterval = max(request.timeoutMs / 1000, 1)
 
-    let origin = "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    let origin = Self.key("\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))", relay)
     let exchange = Exchange()
     let reference = TaskReference()
     return await withCheckedContinuation { (continuation: CheckedContinuation<TransportOutcome, Never>) in
@@ -358,7 +423,7 @@ final class PinningTransport: @unchecked Sendable {
         } else {
           // Connections the old session made were judged by its pin: it ends with its tasks.
           owner.sessions[origin]?.session.finishTasksAndInvalidate()
-          trusting = TrustingSession(policy: policy)
+          trusting = TrustingSession(policy: policy, relay: relay)
           owner.sessions[origin] = trusting
           Diagnostics.note("send id=\(id) session=\(trusting.serial) new")
         }
@@ -407,6 +472,8 @@ final class PinningTransport: @unchecked Sendable {
       scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty,
       Self.observedPaths.contains(url.path), url.query == nil, url.fragment == nil, url.user == nil
     else { return .failed("aborted", "Only a Host's identity is observed") }
+    let relay = request.relayEndpoint
+    if let refused = Self.refusal(relay, scheme: scheme) { return refused }
 
     var made = URLRequest(url: url)
     made.httpMethod = "GET"
@@ -418,7 +485,7 @@ final class PinningTransport: @unchecked Sendable {
 
     let exchange = Exchange()
     let reference = TaskReference()
-    let trusting = TrustingSession(policy: .observing)
+    let trusting = TrustingSession(policy: .observing, relay: relay)
     return await withCheckedContinuation { (continuation: CheckedContinuation<TransportOutcome, Never>) in
       let admission = lock.withLock { () -> Admission in
         guard let owner = owners[ownerId] else { return .unknownOwner }

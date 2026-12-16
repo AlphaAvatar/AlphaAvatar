@@ -32,11 +32,15 @@
  */
 import type { Clock, Diagnostics } from "../../platform/environment";
 import type { DeviceNetwork, NetworkKind } from "../../platform/network";
-import { HostError } from "../../protocol";
+import { HostError, relayRoute } from "../../protocol";
 import { IdentityError } from "./verify";
 
-/** `local`: this device (loopback); `lan`: a local network's; `remote`: any other. */
-export type RouteKind = "local" | "lan" | "remote";
+/** `local`: this device (loopback); `lan`: a local network's; `remote`: any other direct one;
+ * `relay`: through a relay service (`relayRoute`), tried only after the direct ones. */
+export type RouteKind = "local" | "lan" | "remote" | "relay";
+
+/** Whether a route of `kind` is of no local network: it takes the time and place a far one does. */
+const far = (kind: RouteKind) => kind === "remote" || kind === "relay";
 
 export interface RouteTiming {
   /** How long a route of this device or a local network has to prove the identity. */
@@ -45,11 +49,14 @@ export interface RouteTiming {
   readonly remote: number;
   /** How long the other routes wait for those of a local network, unless one failed. */
   readonly stagger: number;
+  /** How long a relay route waits for the direct ones, unless they all failed: a direct route
+   * that answers is taken first. */
+  readonly relay: number;
   /** At most this many routes tried at once. */
   readonly parallel: number;
 }
 
-export const ROUTE_TIMING: RouteTiming = { lan: 1_500, remote: 10_000, stagger: 250, parallel: 4 };
+export const ROUTE_TIMING: RouteTiming = { lan: 1_500, remote: 10_000, stagger: 250, relay: 2_000, parallel: 4 };
 
 /** The networks a route is remembered as preferred on: every one but offline. */
 export type PreferredNetwork = Exclude<NetworkKind, "none">;
@@ -97,6 +104,7 @@ function ipv4(host: string): readonly number[] | null {
  * address: never a name that only begins like one); a private or link-local address, a `.local`
  * name or a single-label one; or any other. */
 export function routeKind(address: string): RouteKind {
+  if (relayRoute(address) !== null) return "relay";
   let host: string;
   try {
     host = new URL(address).hostname.toLowerCase();
@@ -218,18 +226,20 @@ export class RouteProber {
       .map((address) => ({ address, kind: routeKind(address) }))
       .filter(({ kind }) => (network === "none" ? kind === "local" : network !== "cellular" || kind !== "lan"));
 
-    // The route last taken on this network first; then this device's, a local network's, others.
-    const order: Record<RouteKind, number> = { local: 0, lan: 1, remote: 2 };
+    // The route last taken on this network first; then this device's, a local network's, others,
+    // and a relay's last: it waits for the direct ones even when it was taken last (a direct
+    // route that answers again is taken over it).
+    const order: Record<RouteKind, number> = { local: 0, lan: 1, remote: 2, relay: 3 };
     allowed.sort((a, b) => Number(b.address === preferred) - Number(a.address === preferred) || order[a.kind] - order[b.kind]);
-    const near = allowed.some(({ kind }) => kind !== "remote");
+    const near = allowed.some(({ kind }) => !far(kind));
+    const direct = allowed.some(({ kind }) => kind !== "relay");
     const failed = allowed.some(({ address, kind }) => kind === "lan" && this.#failed.get(address) === epoch);
-    const { lan, remote, stagger } = this.#timing;
-    return allowed.map(({ address, kind }) => ({
-      address,
-      kind,
-      at: kind !== "remote" || address === preferred || !near || failed ? 0 : stagger,
-      budget: kind === "remote" ? remote : lan,
-    }));
+    const { lan, remote, stagger, relay } = this.#timing;
+    const at = (address: string, kind: RouteKind) => {
+      if (kind === "relay") return direct ? relay : 0;
+      return kind !== "remote" || address === preferred || !near || failed ? 0 : stagger;
+    };
+    return allowed.map(({ address, kind }) => ({ address, kind, at: at(address, kind), budget: far(kind) ? remote : lan }));
   }
 
   /** One round over `planned`: the first that proves the identity, or why each failed. */
@@ -248,7 +258,7 @@ export class RouteProber {
     const note = (index: number, what: string) => diagnostics?.note(`probe ${trace}.${index} ${what}`);
     const { parallel } = this.#timing;
     // One place kept for the others, so that a local network's routes never fill them all.
-    const others = planned.some(({ kind }) => kind === "remote");
+    const others = planned.some(({ kind }) => far(kind));
     const nearLimit = Math.max(1, parallel - (others ? 1 : 0));
 
     return new Promise<Taken<T>>((resolve, reject) => {
@@ -275,15 +285,20 @@ export class RouteProber {
       const stopped = () => finish(() => reject(new HostError("aborted", "The probe was ended")), "stopped");
       signal?.addEventListener("abort", stopped, { once: true });
 
-      // A local network's route failed: the routes waiting for it start now.
-      const hurry = () => {
-        const now = [...waiting.keys()];
-        waiting.forEach((timer) => clock.clearTimeout(timer));
-        waiting.clear();
+      // The direct routes left to end: once none is, a relay's waits no more.
+      let direct = planned.filter(({ kind }) => kind !== "relay").length;
+
+      // Start the routes waiting now (`relays`: the relay's too, all direct ones having failed).
+      const hurry = (relays: boolean) => {
+        const now = [...waiting.keys()].filter((index) => relays || planned[index]!.kind !== "relay");
+        now.forEach((index) => {
+          clock.clearTimeout(waiting.get(index));
+          waiting.delete(index);
+        });
         now.forEach((index) => run(index));
       };
 
-      const fits = (index: number) => running < parallel && (planned[index]!.kind === "remote" || runningNear < nearLimit);
+      const fits = (index: number) => running < parallel && (far(planned[index]!.kind) || runningNear < nearLimit);
       const next = () => {
         const at = queued.findIndex(fits);
         if (at >= 0) run(queued.splice(at, 1)[0]!);
@@ -297,7 +312,7 @@ export class RouteProber {
           return;
         }
         const route = planned[index]!;
-        const near = route.kind !== "remote";
+        const near = !far(route.kind);
         running += 1;
         if (near) runningNear += 1;
         const controller = new AbortController();
@@ -322,8 +337,9 @@ export class RouteProber {
           failures[index] = { address: route.address, kind: route.kind, error };
           if (route.kind === "lan") {
             this.#failed.set(route.address, epoch);
-            hurry();
+            hurry(false);
           }
+          if (route.kind !== "relay" && --direct === 0) hurry(true);
           ended += 1;
           if (ended === planned.length) {
             const all = failures.filter((failure): failure is RouteFailure => failure !== undefined);

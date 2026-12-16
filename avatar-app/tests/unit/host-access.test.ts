@@ -8,12 +8,12 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView } from "../../src/protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView, type RemoteSetting } from "../../src/protocol";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges, type ScopedChanges } from "../../src/services/access/held-changes";
 import { HostAccess, invitationState } from "../../src/services/access/host-access";
-import { devicePort, type AccessPort, type Change } from "../../src/services/access/ports";
+import { devicePort, type AccessPort, type Change, type RemoteChange, type RemoteRead } from "../../src/services/access/ports";
 import { FakeClock, settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
@@ -101,6 +101,8 @@ function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store()
     invite: jest.fn(async (_hostId: string, _operation: string, _replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId) })),
+    remote: jest.fn(async (_hostId: string, _request: { readonly id: string; readonly baseRevision: number } | null, _signal: AbortSignal): Promise<Change<RemoteRead>> => ({ outcome: "unknown" })),
+    changeRemote: jest.fn(async (_hostId: string, _change: RemoteChange, _signal: AbortSignal): Promise<Change<RemoteSetting>> => ({ outcome: "unknown" })),
     decides,
     verification: null as AccessPort["verification"],
   };

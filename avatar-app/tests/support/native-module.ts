@@ -10,7 +10,7 @@
  */
 import { createPublicKey, verify } from "node:crypto";
 
-import type { NativeObserve, NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
+import type { NativeNearby, NativeObserve, NativeOutcome, NativeRequest, NativeTransportModule } from "../../modules/alphaavatar-transport";
 
 interface Running {
   readonly request: NativeRequest | NativeObserve;
@@ -122,10 +122,34 @@ export class FakeNativeModule implements NativeTransportModule {
     return this.kind;
   }
 
-  // The network path only: this stand-in has no Local Network setting (local-network.test.ts).
+  /** The browses of this network running now, by ID. */
+  readonly browses = new Set<string>();
+  readonly #nearbyListeners = new Set<(event: NativeNearby) => void>();
+
+  browse(id: string): void {
+    this.browses.add(id);
+  }
+
+  endBrowse(id: string): void {
+    this.browses.delete(id);
+  }
+
+  /** Each browse running finds what `view` says, as NWBrowser reports it. */
+  found(view: Omit<NativeNearby, "id">): void {
+    this.browses.forEach((id) => this.#nearbyListeners.forEach((listener) => listener({ id, ...view })));
+  }
+
+  // The network path and browses only: this stand-in has no Local Network setting
+  // (local-network.test.ts).
   addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };
   addListener(event: "onLocalNetwork", listener: (end: { readonly id: string; readonly said: string }) => void): { remove(): void };
+  addListener(event: "onNearby", listener: (event: NativeNearby) => void): { remove(): void };
   addListener(event: string, listener: (body: never) => void): { remove(): void } {
+    if (event === "onNearby") {
+      const heard = listener as (event: NativeNearby) => void;
+      this.#nearbyListeners.add(heard);
+      return { remove: () => this.#nearbyListeners.delete(heard) };
+    }
     if (event !== "onNetworkChange") return { remove: () => undefined };
     const told = listener as (change: { readonly kind: string }) => void;
     this.#networkListeners.add(told);

@@ -67,7 +67,7 @@ export const host = {
       not_listed: "this connection's TLS key is not one it lists",
       unsupported: "this platform cannot check it",
     },
-    routeKinds: { local: "this device", lan: "local network", remote: "direct internet connection" },
+    routeKinds: { local: "this device", lan: "local network", remote: "direct internet connection", relay: "through the encrypted relay" },
     /** The network a route was taken on (N01, N02), as the device told it. */
     onNetwork: { wifi: "On Wi-Fi.", wired: "On a wired network.", cellular: "On cellular.", none: "Offline.", unknown: null as string | null },
     storage: {

@@ -10,6 +10,8 @@
 // - `secrets.*`: the Keychain (`SecretVault`), this device only; never the records.
 // - `local.*`: this computer's Host: the management service as the application runs it, and its
 //   link (`LocalLink`: the reads a managing App makes, over the Host's local socket).
+// - `nearby.*`: the Hosts announced on this network (`NearbyPort`: the shared DNS-SD browse),
+//   candidates only, each change of what a browse found sent to the page by the application.
 import Foundation
 
 /// The native transport, as the iOS module's contract has it, in JSON.
@@ -20,6 +22,14 @@ public protocol TransportPort: Sendable {
     func close(owner: String) async
     func observe(owner: String, id: String, request: JSONObject) async -> JSONObject
     func networkKind() -> String
+}
+
+/// Browsing the Hosts announced on this network (DNS-SD `_alphaavatar._tcp`), as the iOS module's
+/// `browse`/`endBrowse` do: a browse named by the page, its findings sent to the page as events by
+/// the application around it (`{type: "nearby", ...}`), until it is ended.
+public protocol NearbyPort: Sendable {
+    func browse(id: String)
+    func end(id: String)
 }
 
 /// The Host identity's cryptography, natively (CryptoKit on macOS).
@@ -89,11 +99,14 @@ public struct AppBridgeContext: Sendable {
     /// The management service, as `ServiceState.json` has it (`start`: started first, if needed).
     public let service: @Sendable (_ start: Bool) async -> JSONObject
     public let devicesAndAccess: @Sendable () async -> Void
+    /// Browsing this network; nil where the application gives none (`nearby.*` then unsupported).
+    public let nearby: NearbyPort?
 
     public init(
         transport: TransportPort, crypto: CryptoPort, records: RecordFile, secrets: SecretVault, link: LocalLink,
         service: @escaping @Sendable (_ start: Bool) async -> JSONObject,
-        devicesAndAccess: @escaping @Sendable () async -> Void
+        devicesAndAccess: @escaping @Sendable () async -> Void,
+        nearby: NearbyPort? = nil
     ) {
         self.transport = transport
         self.crypto = crypto
@@ -102,6 +115,7 @@ public struct AppBridgeContext: Sendable {
         self.link = link
         self.service = service
         self.devicesAndAccess = devicesAndAccess
+        self.nearby = nearby
     }
 }
 
@@ -112,6 +126,7 @@ public final class AppBridgeRouter: @unchecked Sendable {
         "records.get", "records.set", "records.delete",
         "secrets.get", "secrets.set", "secrets.delete",
         "local.service", "local.start", "local.send", "local.devicesAndAccess",
+        "nearby.browse", "nearby.end",
     ]
     static let methods: Set<String> = ["GET", "POST", "PUT", "PATCH", "DELETE"]
     /// A record or a secret is at most this long (the saved Hosts are far smaller).
@@ -138,12 +153,24 @@ public final class AppBridgeRouter: @unchecked Sendable {
         return value
     }
 
+    /// A relay as a request names it: absent or null (direct), or `{host, port}` (a host of at most
+    /// 253 characters, a port in range), nothing else.
+    static func relayValid(_ request: JSONObject) -> Bool {
+        guard let relay = request["relay"], !(relay is NSNull) else { return true }
+        guard let relay = relay as? JSONObject, Set(relay.keys) == ["host", "port"],
+              let host = relay["host"] as? String, !host.isEmpty, host.utf8.count <= 253,
+              let port = relay["port"] as? Int, (1...65_535).contains(port)
+        else { return false }
+        return true
+    }
+
     /// A transport request as the iOS module takes it: an http(s) URL, a known method, headers and
-    /// a body of strings, a deadline, at most a pin.
+    /// a body of strings, a deadline, at most a pin and a relay.
     static func request(_ args: JSONObject, observing: Bool) throws -> JSONObject {
         guard let request = args["request"] as? JSONObject, let url = request["url"] as? String,
               let scheme = URL(string: url)?.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let timeout = request["timeoutMs"] as? Double, timeout > 0, timeout <= 120_000
+              let timeout = request["timeoutMs"] as? Double, timeout > 0, timeout <= 120_000,
+              relayValid(request)
         else { throw BridgeError.invalid("request") }
         if observing {
             guard request["version"] is String, request["protocol"] is String else { throw BridgeError.invalid("request") }
@@ -208,6 +235,14 @@ public final class AppBridgeRouter: @unchecked Sendable {
             return await send(args)
         case "local.devicesAndAccess":
             await context.devicesAndAccess()
+            return [:] as JSONObject
+        case "nearby.browse":
+            guard let nearby = context.nearby else { throw BridgeError.unsupported(op) }
+            nearby.browse(id: try Self.owner(args, "id"))
+            return [:] as JSONObject
+        case "nearby.end":
+            guard let nearby = context.nearby else { throw BridgeError.unsupported(op) }
+            nearby.end(id: try Self.owner(args, "id"))
             return [:] as JSONObject
         default:
             throw BridgeError.unsupported(op)

@@ -14,7 +14,19 @@
  * Host's code, or nothing sent at all), or not known (sent, no answer: kept, and checked).
  */
 import type { HostWindowBridge, OwnerChange, OwnerSession, Unverified, Verification } from "../../platform/desktop";
-import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingDecision, type PairingKind, type PairingRequest, type PairingView } from "../../protocol";
+import {
+  HostError,
+  type CodeOperation,
+  type DeviceView,
+  type IssuedCode,
+  type PairingDecision,
+  type PairingKind,
+  type PairingRequest,
+  type PairingView,
+  type RemoteAccess,
+  type RemoteSetting,
+  type RemoteStatus,
+} from "../../protocol";
 import type { BorrowedSupervisor } from "../connection/connection-supervisor";
 import type { HostClient } from "../hosts/host-client";
 import type { HostEntry } from "../hosts/host-registry";
@@ -27,6 +39,18 @@ export type Change<T> =
   | { readonly outcome: "not_verified" };
 
 export type OtherHost = "other_host";
+
+/** Remote access's setting (with the request read back, if one was) and how it stands. */
+export interface RemoteRead {
+  readonly setting: RemoteSetting;
+  readonly status: RemoteStatus;
+}
+
+export interface RemoteChange {
+  readonly access: RemoteAccess;
+  readonly baseRevision: number;
+  readonly requestId: string;
+}
 
 export interface AccessPort {
   readonly kind: "device" | "owner";
@@ -47,6 +71,11 @@ export interface AccessPort {
   recover(hostId: string, operation: string, signal: AbortSignal): Promise<CodeOperation | null | OtherHost | Unverified>;
   /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
+  /** Remote access's setting and how it stands (KD-63): read (`done`), or not; with `request`,
+   * what became of the change that request made, read back, never sent again. */
+  remote(hostId: string, request: { readonly id: string; readonly baseRevision: number } | null, signal: AbortSignal): Promise<Change<RemoteRead>>;
+  /** The access remote access allows, set whole over `baseRevision` under `requestId`: sent once. */
+  changeRemote(hostId: string, change: RemoteChange, signal: AbortSignal): Promise<Change<RemoteSetting>>;
   /** Deciding here (`device` only; the owner decides on the window's request page), the requests
    * of `kinds` only: a device, those made with an invitation (one made at the Host's own computer
    * is its own user's to decide, there). */
@@ -103,6 +132,12 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
         { signal },
       ),
     revoke: (deviceId, _hostId, signal) => change((client, own) => client.revokeDevice(deviceId, { signal: own }), signal),
+    remote: (_hostId, request, signal) =>
+      change(async (client, own) => {
+        const [setting, status] = await Promise.all([client.remoteSetting(request, { signal: own }), client.remoteStatus({ signal: own })]);
+        return { setting, status };
+      }, signal),
+    changeRemote: (_hostId, remote, signal) => change((client, own) => client.changeRemote(remote, { signal: own }), signal),
     decides: {
       kinds: ["invitation"],
       approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
@@ -141,6 +176,20 @@ export function ownerPort(bridge: HostWindowBridge, held: ScopedChanges): Access
       }
     },
     recover: (hostId, operation) => bridge.codeOperation(operation, hostId),
+    remote: async (hostId, request) => {
+      try {
+        return ownerChange(await bridge.remote(hostId, request));
+      } catch {
+        return { outcome: "unknown" }; // Not read: read again
+      }
+    },
+    changeRemote: async (hostId, change) => {
+      try {
+        return ownerChange(await bridge.changeRemote(hostId, change));
+      } catch {
+        return { outcome: "unknown" }; // The bridge's answer lost: read back by its request
+      }
+    },
     decides: null,
     verification: {
       verify: () => bridge.verify().catch((): Verification => "not_verified"),

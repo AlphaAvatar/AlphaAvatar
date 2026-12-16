@@ -169,3 +169,27 @@ describe("the desktop application's bridge, as the App window sees it", () => {
     off();
   });
 });
+
+describe("the desktop application's browse of this network (KD-63)", () => {
+  it("starts and ends a browse by its ID, and tells each browse's findings as the module's own event", async () => {
+    const native = handler(() => ({}));
+    const events = new EventTarget();
+    const { transport } = desktopOver(native, events, "Test Mac");
+    const told: unknown[] = [];
+    const subscription = transport.addListener("onNearby", (found) => told.push(found));
+
+    transport.browse!("b1");
+    const found = [{ name: "Studio", hostId: "a".repeat(32), address: "https://192.168.1.20:8092" }];
+    events.dispatchEvent(event({ type: "nearby", id: "b1", state: "ready", problem: null, found }));
+    events.dispatchEvent(event({ type: "nearby", id: "b1", state: "ready" })); // Not as its schema says: dropped
+    events.dispatchEvent(event({ type: "network", kind: "wifi" })); // Another event's
+    transport.endBrowse!("b1");
+    subscription.remove();
+    events.dispatchEvent(event({ type: "nearby", id: "b1", state: "blocked", problem: null, found: [] }));
+
+    await Promise.resolve();
+    expect(ops(native)).toEqual(expect.arrayContaining(["nearby.browse", "nearby.end"]));
+    expect(native.postMessage).toHaveBeenCalledWith({ op: "nearby.browse", args: { id: "b1" } });
+    expect(told).toEqual([{ id: "b1", state: "ready", problem: null, found }]);
+  });
+});

@@ -272,7 +272,7 @@ async def test_the_network_entry_notes_each_request_only_when_asked_and_never_it
 ):
     # Diagnosis on demand (ALPHAAVATAR_HOST_ACCESS_LOG=1, as the iOS App workflow runs it): one
     # line per request, timed as the App's diagnostics are, its path without the query.
-    accessed = "alphaavatar.host.service.management.access.listeners.access"
+    accessed = "alphaavatar.host.service.management.components.entries.listeners.access"
     caplog.set_level(logging.INFO, logger=accessed)
     lines = lambda: [r.getMessage() for r in caplog.records if r.name == accessed]  # noqa: E731
 
@@ -398,7 +398,7 @@ def test_the_package_s_export_is_found_beside_its_own_python_however_it_lies(
     import sys
 
     from alphaavatar.host.service.management import service
-    from alphaavatar.host.service.management.access import web_app
+    from alphaavatar.host.service.management.components.entries import web_app
 
     base = tmp_path / python
     base.mkdir(parents=True)

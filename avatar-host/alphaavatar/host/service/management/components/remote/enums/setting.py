@@ -11,5 +11,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""How the management service is reached: its listeners and the invitations that name them.
-Connection facilities only: no management rule lives here."""
+"""Remote access's setting, as the Host keeps it."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class RequestState(StrEnum):
+    """What became of a change to the setting, read back by its request ID."""
+
+    APPLIED = "applied"  # Written at its revision (the setting may have changed since)
+    NOT_APPLIED = "not_applied"  # Every change after its base revision is known; it is none
+    UNKNOWN = "unknown"  # Older than the changes kept: whether it was written cannot be told

@@ -12,7 +12,7 @@ import { useMemo, type ReactNode } from "react";
 import { Shell } from "../../src/components/shell/shell";
 import { TextProvider } from "../../src/i18n";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HostError, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
+import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
 import { RemoteAccessScreen, type RemoteFrame } from "../../src/screens/settings/hosts/host/access/remote/RemoteAccessScreen";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { ReachEvidence } from "../../src/services/access/remote/evidence";
@@ -34,7 +34,7 @@ const still = { now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefin
 
 const settingOf = (enabled: boolean, revision: number, request: RemoteSetting["request"] = null): RemoteSetting => ({
   host_id: "hostid-a",
-  setting: { enabled, revision, request_id: null, changed_at: null },
+  setting: { nearby: false, outside: enabled, relay: false, revision, request_id: null, changed_at: null },
   request,
 });
 const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: RemoteStatus["reason"] = null): RemoteStatus => ({
@@ -48,13 +48,15 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   mappings: [],
   checked_at: new Date(NOW - 60_000).toISOString(),
   problem: null,
+  nearby: { state: "off", reason: null, name: null },
+  relay: { state: "off", service: null, route: null, problem: null, at: null },
 });
 
 function host(enabled: boolean, status: RemoteStatus = statusOf(enabled ? "candidate" : "off", enabled ? [OUTSIDE] : [])) {
   return {
-    remoteSetting: jest.fn(async (request: { id: string; baseRevision: number } | null): Promise<RemoteSetting> => settingOf(enabled, enabled ? 1 : 0, request === null ? null : { request_id: request.id, state: "applied", revision: 1, enabled })),
+    remoteSetting: jest.fn(async (request: { id: string; baseRevision: number } | null): Promise<RemoteSetting> => settingOf(enabled, enabled ? 1 : 0, request === null ? null : { request_id: request.id, state: "applied", revision: 1, access: { nearby: false, outside: enabled, relay: false } })),
     remoteStatus: jest.fn(async (): Promise<RemoteStatus> => status),
-    changeRemote: jest.fn(async (change: { enabled: boolean; baseRevision: number; requestId: string }): Promise<RemoteSetting> => settingOf(change.enabled, change.baseRevision + 1, { request_id: change.requestId, state: "applied", revision: change.baseRevision + 1, enabled: change.enabled })),
+    changeRemote: jest.fn(async (change: { access: RemoteAccess; baseRevision: number; requestId: string }): Promise<RemoteSetting> => settingOf(change.access.outside, change.baseRevision + 1, { request_id: change.requestId, state: "applied", revision: change.baseRevision + 1, access: change.access })),
   };
 }
 
@@ -137,7 +139,7 @@ describe("Remote access of a Host", () => {
     answers.remoteStatus.mockResolvedValue(statusOf("candidate", [OUTSIDE])); // Published once it is on
     await press("Enable & check");
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
-    expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ enabled: true, baseRevision: 0 });
+    expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ access: { nearby: false, outside: true, relay: false }, baseRevision: 0 });
     expect(supervisor.reachOver).toHaveBeenCalled(); // "& check"
   });
 
@@ -307,5 +309,51 @@ describe("review of 7206f47c", () => {
     expect(screen.getByText("Read by the Host · 10 min ago")).toBeTruthy();
     expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
     expect(screen.queryByText(/Last read by the Host/)).toBeNull();
+  });
+});
+
+describe("Other ways in: on this network and the relay (KD-63)", () => {
+  const pressAt = async (label: string, index: number) => {
+    await fireEvent.press(screen.getAllByLabelText(label)[index]!);
+    await act(() => settle());
+  };
+
+  it("devices on this network: asked first, then the whole access sent once, the other parts as read", async () => {
+    const answers = host(true);
+    await open(made(supervisorOf(answers)));
+    expect(screen.getByRole("header", { name: "OTHER WAYS IN" })).toBeTruthy();
+    expect(screen.getAllByText("Off").length).toBeGreaterThanOrEqual(2); // Neither allowed yet
+
+    await pressAt("Turn on", 0);
+    expect(screen.getByText("Allow devices on this network?")).toBeTruthy();
+    expect(screen.getByText(/being found grants nothing/)).toBeTruthy();
+    expect(answers.changeRemote).not.toHaveBeenCalled(); // Asked, nothing sent
+    await press("Allow");
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ access: { nearby: true, outside: true, relay: false }, baseRevision: 1 });
+  });
+
+  it("the relay on, with no relay service set on the Host: said so, and who sets one up", async () => {
+    const answers = host(false);
+    answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: false, outside: false, relay: true, revision: 1, request_id: null, changed_at: null }, request: null });
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("off"), relay: { state: "unconfigured", service: null, route: null, problem: null, at: null } });
+    await open(made(supervisorOf(answers)));
+    expect(screen.getByText("On · no relay service is set on this Host")).toBeTruthy();
+    expect(screen.getByText(/deployed and set on the Host by whoever runs it/)).toBeTruthy();
+    expect(screen.getByText(/never the content/)).toBeTruthy();
+  });
+
+  it("a part's change whose answer was lost names that part, and is read back, never sent again", async () => {
+    const answers = host(false);
+    answers.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer")));
+    await open(made(supervisorOf(answers)));
+    await pressAt("Turn on", 0);
+    await press("Allow");
+    expect(screen.getByText("Do not assume access on this network is on")).toBeTruthy();
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+
+    await press("Check original change");
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1); // Read back by its request, never resent
+    expect(answers.remoteSetting.mock.calls.at(-1)![0]).toMatchObject({ id: "cmVxdWVzdC0wMDAwMDAw01", baseRevision: 0 });
   });
 });

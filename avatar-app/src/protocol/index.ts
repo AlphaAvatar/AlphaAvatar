@@ -1,4 +1,5 @@
-export { HostAddressError, normalizeHostAddress } from "./address";
+export { HostAddressError, normalizeHostAddress, relayRoute } from "./address";
+export type { RelayRoute } from "./address";
 export { HostError, refusal } from "./errors";
 export type { HostErrorDetail, HostErrorKind } from "./errors";
 export {

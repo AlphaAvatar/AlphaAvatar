@@ -20,6 +20,14 @@
  */
 import { requireOptionalNativeModule } from "expo-modules-core";
 
+/** A relay a request goes through (KD-63): an HTTPS proxy speaking HTTP/1.1 CONNECT at
+ * `host`:`port`, its certificate trusted by the system. The request's TLS inside the tunnel is
+ * the Host's own, judged by its pin as on any route. */
+export interface NativeRelay {
+  readonly host: string;
+  readonly port: number;
+}
+
 export interface NativeRequest {
   readonly method: string;
   readonly url: string;
@@ -27,6 +35,8 @@ export interface NativeRequest {
   readonly body: string | null;
   readonly timeoutMs: number;
   readonly pin: string | null;
+  /** Through a relay (iOS 17 and later; earlier: `unsupported`, unsent); null or absent: direct. */
+  readonly relay?: NativeRelay | null;
 }
 
 /** One exchange's result: an answer, or why there is none. It never rejects. */
@@ -38,7 +48,8 @@ export interface NativeOutcome {
   readonly tls: "system" | "pinned" | null;
   /** The answering certificate's SPKI pin; for `untrusted`, the one it showed. */
   readonly spki: string | null;
-  readonly failure: "network" | "timeout" | "aborted" | "redirected" | "untrusted" | null;
+  /** `unsupported`: this system cannot send it that way (a relay before iOS 17), nothing sent. */
+  readonly failure: "network" | "timeout" | "aborted" | "redirected" | "untrusted" | "unsupported" | null;
   readonly message: string | null;
 }
 
@@ -93,6 +104,32 @@ export interface NativeTransportModule {
   addListener(event: "onNetworkChange", listener: (change: { readonly kind: string }) => void): { remove(): void };
   /** `onLocalNetwork`: a watch's end (`watchLocalNetwork`), once. */
   addListener(event: "onLocalNetwork", listener: (end: { readonly id: string; readonly said: string }) => void): { remove(): void };
+  /** Browse as `id` the Hosts announced on this network (DNS-SD `_alphaavatar._tcp`), registered
+   * and started before this returns (a browse of that ID already running is ended first); each
+   * change of what it found comes as `onNearby`, until `endBrowse`. Candidates only: nothing found
+   * is trusted or fetched. Absent where the platform has no browsing. */
+  browse?(id: string): void;
+  endBrowse?(id: string): void;
+  /** `onNearby`: what a browse found, each time it changes. */
+  addListener(event: "onNearby", listener: (event: NativeNearby) => void): { remove(): void };
+}
+
+/** One Host announced on this network, as announced: `hostId` the announcement's `id` when it
+ * has a Host ID's form; `address` an `https://` address where it answered a TCP connection
+ * (nothing sent), null until resolved or when it could not be. */
+export interface NativeNearbyFound {
+  readonly name: string;
+  readonly hostId: string | null;
+  readonly address: string | null;
+}
+
+/** What a browse found: `ready` (browsing), `blocked` (the Local Network privacy setting refuses
+ * it) or `failed` (`problem`). At most 32 Hosts. */
+export interface NativeNearby {
+  readonly id: string;
+  readonly state: "ready" | "blocked" | "failed";
+  readonly problem: string | null;
+  readonly found: readonly NativeNearbyFound[];
 }
 
 /** An observing exchange's request: nothing in it can carry a secret. */
@@ -101,6 +138,8 @@ export interface NativeObserve {
   readonly version: string;
   readonly protocol: string;
   readonly timeoutMs: number;
+  /** Through a relay, as `NativeRequest.relay`. */
+  readonly relay?: NativeRelay | null;
 }
 
 /** The module, when this build of the App has it (an iOS build made with `pnpm ios`); null in

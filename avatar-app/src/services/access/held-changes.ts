@@ -16,7 +16,7 @@ import { z } from "zod";
 
 import type { StorageLock } from "../../platform/storage/lock";
 import { StorageError, type KeyValueStore } from "../../platform/storage/types";
-import { pairingRequestSchema, type PairingRequest } from "../../protocol";
+import { pairingRequestSchema, remoteAccessSchema, type PairingRequest, type RemoteAccess } from "../../protocol";
 import type { Change } from "./ports";
 
 const KEY = "alphaavatar.access";
@@ -28,17 +28,29 @@ export type HeldChange =
    * became of it (`settle`). */
   | { readonly kind: "invite"; readonly hostId: string; readonly operation: string; readonly before: string | null }
   | { readonly kind: "revoke"; readonly hostId: string; readonly deviceId: string }
-  /** Remote access enabled or not (`enabled`), over the setting's revision `baseRevision`, under
-   * this App's `requestId`: read back by it (`remote.setting`), never sent again. */
-  | { readonly kind: "remote"; readonly hostId: string; readonly requestId: string; readonly enabled: boolean; readonly baseRevision: number };
+  /** The access remote access allows, whole (`access`, its part `what` the one changed), over
+   * the setting's revision `baseRevision`, under this App's `requestId`: read back by it
+   * (`remote.setting`), never sent again. */
+  | { readonly kind: "remote"; readonly hostId: string; readonly requestId: string; readonly access: RemoteAccess; readonly what: AccessPart; readonly baseRevision: number };
+
+/** A part of what remote access allows: devices on the Host's network, from outside it, through
+ * its relay service. */
+export type AccessPart = keyof RemoteAccess;
 
 const heldSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.enum(["approve", "reject"]), hostId: z.string(), request: pairingRequestSchema }),
   z.strictObject({ kind: z.literal("invite"), hostId: z.string(), operation: z.string(), before: z.string().nullable() }),
   z.strictObject({ kind: z.literal("revoke"), hostId: z.string(), deviceId: z.string() }),
-  z.strictObject({ kind: z.literal("remote"), hostId: z.string(), requestId: z.string(), enabled: z.boolean(), baseRevision: z.number().int().nonnegative() }),
+  z.strictObject({
+    kind: z.literal("remote"),
+    hostId: z.string(),
+    requestId: z.string(),
+    access: remoteAccessSchema,
+    what: z.enum(["nearby", "outside", "relay"]),
+    baseRevision: z.number().int().nonnegative(),
+  }),
 ]);
-const storedSchema = z.strictObject({ version: z.literal(1), held: z.record(z.string(), z.array(heldSchema)) });
+const storedSchema = z.strictObject({ version: z.literal(2), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
 
 /** One change, by what it is about: a decision of a request, an invitation, a device. */
@@ -104,7 +116,7 @@ export class HeldChanges {
 
   async #read(): Promise<Stored> {
     const text = await this.#records.get(KEY);
-    if (text === null) return { version: 1, held: {} };
+    if (text === null) return { version: 2, held: {} };
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -125,7 +137,7 @@ export class HeldChanges {
       if (!("held" in made)) return made.result;
       const held = { ...stored.held, [scope]: [...made.held] };
       if (made.held.length === 0) delete held[scope];
-      await this.#records.set(KEY, JSON.stringify({ version: 1, held }));
+      await this.#records.set(KEY, JSON.stringify({ version: 2, held }));
       return made.result;
     });
   }

@@ -118,7 +118,11 @@ if TYPE_CHECKING:
 # 3: a request naming another Host (``AlphaAvatar-Host``) is refused (``other_host``).
 # 4: reading a remote access change back needs ``pair`` and may seal it by a change of no
 #    effect (the setting's revision rises), answering the setting as it is after.
-SEMANTIC_REVISION = 4
+# 5: a route of the Host's document may be a relay service's (``https://<relay>/v1/hosts/
+#    <host_id>``), reached through it by HTTP CONNECT to ``<host_id>.relay.invalid:443``, end to
+#    end over TLS to the Host's own key; the Host may be announced on its network (DNS-SD,
+#    ``_alphaavatar._tcp``), a candidate only.
+SEMANTIC_REVISION = 5
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

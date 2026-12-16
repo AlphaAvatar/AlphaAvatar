@@ -8,7 +8,7 @@
 import { describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HostError, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
+import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { FRESH_MS, ReachEvidence, outside, type Evidence } from "../../src/services/access/remote/evidence";
 import { HostRemoteAccess } from "../../src/services/access/remote/remote-access";
@@ -25,7 +25,7 @@ const NOW = Date.parse("2026-12-15T10:30:00Z");
 
 const settingOf = (enabled: boolean, revision: number, request: RemoteSetting["request"] = null): RemoteSetting => ({
   host_id: "hostid-a",
-  setting: { enabled, revision, request_id: revision === 0 ? null : `request-${revision}`, changed_at: revision === 0 ? null : "2026-12-15T10:00:00+00:00" },
+  setting: { nearby: false, outside: enabled, relay: false, revision, request_id: revision === 0 ? null : `request-${revision}`, changed_at: revision === 0 ? null : "2026-12-15T10:00:00+00:00" },
   request,
 });
 
@@ -40,6 +40,8 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   mappings: [],
   checked_at: "2026-12-15T10:29:00+00:00",
   problem: null,
+  nearby: { state: "off", reason: null, name: null },
+  relay: { state: "off", service: null, route: null, problem: null, at: null },
 });
 
 /** A Host's answers, each test's own; every change sent counted. */
@@ -47,8 +49,8 @@ function client(more: Partial<Record<"remoteSetting" | "remoteStatus" | "changeR
   const base = {
     remoteSetting: jest.fn(async (_request: { id: string; baseRevision: number } | null, _options?: unknown): Promise<RemoteSetting> => settingOf(false, 0)),
     remoteStatus: jest.fn(async (): Promise<RemoteStatus> => statusOf("off")),
-    changeRemote: jest.fn(async (change: { enabled: boolean; baseRevision: number; requestId: string }): Promise<RemoteSetting> =>
-      settingOf(change.enabled, change.baseRevision + 1, { request_id: change.requestId, state: "applied", revision: change.baseRevision + 1, enabled: change.enabled }),
+    changeRemote: jest.fn(async (change: { access: RemoteAccess; baseRevision: number; requestId: string }): Promise<RemoteSetting> =>
+      settingOf(change.access.outside, change.baseRevision + 1, { request_id: change.requestId, state: "applied", revision: change.baseRevision + 1, access: change.access }),
     ),
   };
   return { ...base, ...more } as typeof base; // Each override is a stand-in too
@@ -138,15 +140,15 @@ describe("changing", () => {
     let heldWhileSending: unknown[] = [];
     host.changeRemote.mockImplementationOnce(async (change) => {
       heldWhileSending = [...(await kept.held.scope(entry.id).list())];
-      return settingOf(true, 1, { request_id: change.requestId, state: "applied", revision: 1, enabled: true });
+      return settingOf(true, 1, { request_id: change.requestId, state: "applied", revision: 1, access: { nearby: false, outside: true, relay: false } });
     });
 
-    await remote.change(true);
+    await remote.change("outside", true);
     expect(host.changeRemote).toHaveBeenCalledTimes(1);
-    expect(host.changeRemote.mock.calls[0]![0]).toEqual({ enabled: true, baseRevision: 0, requestId: "cmVxdWVzdC0wMDAwMDAw01" });
-    expect(heldWhileSending).toEqual([{ kind: "remote", hostId: "hostid-a", requestId: "cmVxdWVzdC0wMDAwMDAw01", enabled: true, baseRevision: 0 }]);
-    expect(remote.snapshot().change).toEqual({ step: "done", enabled: true, revision: 1 });
-    expect(remote.snapshot().setting.freshness === "current" && remote.snapshot().setting).toMatchObject({ value: { enabled: true, revision: 1 } });
+    expect(host.changeRemote.mock.calls[0]![0]).toEqual({ access: { nearby: false, outside: true, relay: false }, baseRevision: 0, requestId: "cmVxdWVzdC0wMDAwMDAw01" });
+    expect(heldWhileSending).toEqual([{ kind: "remote", hostId: "hostid-a", requestId: "cmVxdWVzdC0wMDAwMDAw01", access: { nearby: false, outside: true, relay: false }, what: "outside", baseRevision: 0 }]);
+    expect(remote.snapshot().change).toEqual({ step: "done", access: { nearby: false, outside: true, relay: false }, what: "outside", revision: 1 });
+    expect(remote.snapshot().setting.freshness === "current" && remote.snapshot().setting).toMatchObject({ value: { outside: true, revision: 1 } });
     expect(await kept.held.scope(entry.id).list()).toEqual([]);
   });
 
@@ -156,13 +158,13 @@ describe("changing", () => {
     const { remote, kept, entry } = service(made, stores(), { scopes: ["manage"] });
     await remote.load();
     expect(remote.mayChange).toBe(false);
-    await remote.change(true);
+    await remote.change("outside", true);
     expect(remote.snapshot().change).toEqual({ step: "refused", code: "forbidden" });
     expect(await kept.held.scope(entry.id).list()).toEqual([]);
 
     host.changeRemote = jest.fn(async () => Promise.reject(new HostError("conflict", "changed", { status: 409, code: "revision_conflict" })));
     const reads = host.remoteSetting.mock.calls.length;
-    await remote.change(true);
+    await remote.change("outside", true);
     await settle();
     expect(remote.snapshot().change).toEqual({ step: "refused", code: "revision_conflict" });
     expect(host.remoteSetting.mock.calls.length).toBeGreaterThan(reads);
@@ -175,13 +177,13 @@ describe("changing", () => {
     const first = service(made, kept);
     await first.remote.load();
     made.state.fail = { error: new HostError("timeout", "no answer"), sent: true };
-    await first.remote.change(false);
+    await first.remote.change("outside", false);
     const unknown = first.remote.snapshot().change;
-    expect(unknown).toMatchObject({ step: "unknown", checking: false, unread: false, held: { enabled: false, baseRevision: 0 } });
+    expect(unknown).toMatchObject({ step: "unknown", checking: false, unread: false, held: { access: { nearby: false, outside: false, relay: false }, baseRevision: 0 } });
     expect(host.changeRemote).toHaveBeenCalledTimes(1);
 
     // Another change meanwhile is not made.
-    await first.remote.change(true);
+    await first.remote.change("outside", true);
     expect(host.changeRemote).toHaveBeenCalledTimes(1);
 
     // The page left, the App restarted: the same change is found, not known.
@@ -199,10 +201,10 @@ describe("changing", () => {
 
     // Read back by its request ID, over the revision it was made on: applied.
     const requestId = step.step === "unknown" ? step.held.requestId : "";
-    host.remoteSetting.mockImplementation(async (request) => settingOf(false, 1, request === null ? null : { request_id: request.id, state: "applied", revision: 1, enabled: false }));
+    host.remoteSetting.mockImplementation(async (request) => settingOf(false, 1, request === null ? null : { request_id: request.id, state: "applied", revision: 1, access: { nearby: false, outside: false, relay: false } }));
     await restarted.remote.checkOriginal();
     expect(host.remoteSetting).toHaveBeenLastCalledWith({ id: requestId, baseRevision: 0 }, expect.anything());
-    expect(restarted.remote.snapshot().change).toEqual({ step: "done", enabled: false, revision: 1 });
+    expect(restarted.remote.snapshot().change).toEqual({ step: "done", access: { nearby: false, outside: false, relay: false }, what: "outside", revision: 1 });
     expect(host.changeRemote).toHaveBeenCalledTimes(1); // Never sent again
     expect(await kept.held.scope(restarted.entry.id).list()).toEqual([]);
     restarted.remote.leave();
@@ -210,15 +212,15 @@ describe("changing", () => {
 
   it("reads back a change never applied, or one that can no longer be told, and one unread stays held", async () => {
     for (const [answer, shown] of [
-      [{ state: "not_applied", revision: null, enabled: null }, { step: "not_applied", enabled: true }],
-      [{ state: "unknown", revision: null, enabled: null }, { step: "untold" }],
+      [{ state: "not_applied", revision: null, access: null }, { step: "not_applied", access: { nearby: false, outside: true, relay: false }, what: "outside" }],
+      [{ state: "unknown", revision: null, access: null }, { step: "untold" }],
     ] as const) {
       const host = client();
       const made = supervisor(host);
       const { remote, kept, entry } = service(made);
       await remote.load();
       made.state.fail = { error: new HostError("unreachable", "closed"), sent: true };
-      await remote.change(true);
+      await remote.change("outside", true);
       made.state.fail = { error: new HostError("unreachable", "gone"), sent: false };
       await remote.checkOriginal();
       expect(remote.snapshot().change).toMatchObject({ step: "unknown", unread: true });
@@ -286,7 +288,7 @@ describe("enabling and checking", () => {
     const made = supervisor(host);
     const { remote } = service(made);
     await remote.load();
-    await remote.change(true);
+    await remote.change("outside", true);
     remote.checkWhenRead();
     await settle();
     expect(made.borrowed.reachOver).not.toHaveBeenCalled(); // Still checking at revision 1

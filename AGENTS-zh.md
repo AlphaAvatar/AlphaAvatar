@@ -638,7 +638,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | [cli/doctor.md](docs/cli/doctor.md) | 静态与运行时诊断、外部服务控制、报告、证据和计时指标。 |
 | [cli/dev.md](docs/cli/dev.md) | 开发模式启动、默认值、日志和支持的选项。 |
 | [cli/start.md](docs/cli/start.md) | 服务模式启动、配置覆盖和运行行为。 |
-| [cli/host.md](docs/cli/host.md) | Host 管理服务：谁启动、停止什么，设置，Host 的身份，设备配对和管理 API。 |
+| [cli/host.md](docs/cli/host.md) | Host 管理服务：谁启动、停止什么，设置，Host 的身份，设备配对、远程访问与可自托管的中继（`host relay`：由谁运行、部署、上限），以及管理 API。 |
 | [cli/test.md](docs/cli/test.md) | 能力测试命令的方案；尚不可用，是否提供未定（路线图 QA-06）。 |
 | [cli/cli.html](docs/cli/cli.html) | 已记录的 CLI 展示图集；属于示例输出，不是实时服务或基准测试证据。 |
 | [cli/cli-output.json](docs/cli/cli-output.json) | 两种语言的 CLI 输出页共用的录制屏幕、各语言文字及 4 位颜色码的配色（文档站也使用），两页都由它生成；文档中的 `terminal NAME` 代码块显示面板 NAME（`scripts/docs/cli_preview.py`）。 |

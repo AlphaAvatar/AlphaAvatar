@@ -267,7 +267,7 @@ describe("pairing v2", () => {
     const answer = await client(observing, CREDENTIAL).observeIdentity();
     expect(answer).toEqual({ signed: SIGNED, tls: null, spki: "n".repeat(43) });
     expect(observed).toEqual([
-      { origin: "http://127.0.0.1:8091", path: "/api/host/identity", version: RELEASE_VERSION, protocol: PROTOCOL, timeoutMs: 5_000, signal: undefined },
+      { origin: "http://127.0.0.1:8091", path: "/api/host/identity", version: RELEASE_VERSION, protocol: PROTOCOL, timeoutMs: 5_000, signal: undefined, relay: null },
     ]);
   });
 });
@@ -365,5 +365,19 @@ describe("the bootstrap", () => {
 
     expect(error.kind).toBe("version_mismatch");
     expect(error.detail.versions).toEqual(details);
+  });
+});
+
+describe("a relay's route (KD-63)", () => {
+  it("is reached through its service: the request to the Host's tunnel name, the service its relay", async () => {
+    const hostId = "a".repeat(32);
+    const { transport, sent } = scripted(() => ({ status: 200, body: { status: "ok", version: RELEASE_VERSION, protocol: PROTOCOL, host_id: hostId } }));
+    const relayed = new HostClient({ baseUrl: `https://relay.example.org:8443/v1/hosts/${hostId}`, transport });
+    await relayed.hello().catch(() => undefined);
+    expect(sent[0]).toMatchObject({ url: `https://${hostId}.relay.invalid/hello`, relay: { host: "relay.example.org", port: 8443 } });
+
+    const direct = new HostClient({ baseUrl: "https://192.168.1.20:8092", transport });
+    await direct.hello().catch(() => undefined);
+    expect(sent[1]).toMatchObject({ url: "https://192.168.1.20:8092/hello", relay: null });
   });
 });

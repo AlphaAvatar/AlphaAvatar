@@ -10,8 +10,9 @@ import { useNow } from "../../../../screens/settings/hosts/host/now";
 import { HostShell } from "../../../../screens/settings/shells";
 import { HostAccess } from "../../../../services/access/host-access";
 import { devicePort } from "../../../../services/access/ports";
+import { AccessSwitch } from "../../../../services/access/remote/access-switch";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
-import { useAccess, useServices } from "../../../../services/react";
+import { useAccess, useServices, useSwitch } from "../../../../services/react";
 
 /** A remote Host's Access, over this device's own connection to it (its supervisor in
  * the pool: choosing it to manage disconnects no other Host). Its access to this Host decides
@@ -26,8 +27,16 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
   const { id, credential } = entry;
   const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
-  const access = useMemo(() => new HostAccess(devicePort(entry, connections.of(id), changes.scope(id))), [changes, connections, id, grant]);
+  const port = useMemo(() => devicePort(entry, connections.of(id), changes.scope(id)), [changes, connections, id, grant]);
+  const access = useMemo(() => new HostAccess(port), [port]);
   const state = useAccess(access);
+  // Devices on this network, offered when an invitation reaches no other device (KD-63).
+  const nearby = useMemo(() => new AccessSwitch(port, () => access.snapshot().hostId), [port, access]);
+  const switched = useSwitch(nearby);
+  const unreachable = state.invite.step === "unreachable";
+  useEffect(() => {
+    if (unreachable) void nearby.load();
+  }, [nearby, unreachable]);
   // No Back of its own: the page's path goes up to the Host's Overview, and from a view of its
   // own (a request, a device, the invitation) to its list.
   const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
@@ -45,6 +54,7 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       frame={frame}
       onConnection={() => navigate.replace(paths.hostConnection(id))}
       onRemote={() => navigate.go(paths.hostRemote(id))}
+      nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal() }}
     />
   );
 }

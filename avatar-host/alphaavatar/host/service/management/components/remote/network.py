@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..invitation import lan_address
+from ..pairing.invitation import lan_address
 from .enums import AddressKind
 from .schemas import Local
 

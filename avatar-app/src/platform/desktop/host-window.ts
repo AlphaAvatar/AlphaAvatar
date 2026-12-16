@@ -23,11 +23,16 @@ import {
   pairingDecisionSchema,
   pairingRequestSchema,
   pairingViewSchema,
+  remoteSettingSchema,
+  remoteStatusSchema,
   type CodeOperation,
   type DeviceView,
   type IssuedCode,
   type LocalOperation,
   type LocalWindow,
+  type RemoteAccess,
+  type RemoteSetting,
+  type RemoteStatus,
   type PairingDecision,
   type PairingRequest,
   type PairingView,
@@ -180,6 +185,12 @@ export interface HostWindowBridge {
   devices(hostId: string): Promise<readonly DeviceView[] | OtherHost | Unverified>;
   /** Revoke device `deviceId` on Host `hostId` (verified only). */
   revoke(deviceId: string, hostId: string): Promise<OwnerChange<DeviceView>>;
+  /** Host `hostId`'s remote access, verified only (KD-63): its setting and how it stands; with
+   * `request`, what became of the change that request made, read back, never sent again. */
+  remote(hostId: string, request: { readonly id: string; readonly baseRevision: number } | null): Promise<OwnerChange<{ readonly setting: RemoteSetting; readonly status: RemoteStatus }>>;
+  /** The access remote access allows, set whole over `baseRevision` under `requestId`, verified
+   * only, sent once: not known, it is read back (`remote` with its request). */
+  changeRemote(hostId: string, change: { readonly access: RemoteAccess; readonly baseRevision: number; readonly requestId: string }): Promise<OwnerChange<RemoteSetting>>;
   /** Told when something the pages show changed on the native side (its service, a decision's
    * phase): they read again. */
   subscribe(listener: () => void): () => void;
@@ -220,6 +231,13 @@ function ownerChangeSchema<T>(value: z.ZodType<T>) {
   ]);
 }
 const invitedSchema = ownerChangeSchema(issuedCodeSchema);
+const remoteChangedSchema = ownerChangeSchema(remoteSettingSchema);
+const remoteReadSchema = z.discriminatedUnion("outcome", [
+  z.strictObject({ outcome: z.literal("done"), setting: remoteSettingSchema, status: remoteStatusSchema }).transform(({ setting, status }) => ({ outcome: "done" as const, answer: { setting, status } })),
+  z.strictObject({ outcome: z.literal("not_verified") }),
+  z.strictObject({ outcome: z.literal("refused"), code: z.string() }),
+  z.strictObject({ outcome: z.literal("unknown") }),
+]);
 const revokedSchema = ownerChangeSchema(deviceAnswerSchema.transform((answer) => answer.device));
 const unverifiedSchema = z.strictObject({ outcome: z.literal("not_verified"), lapsed: z.boolean() }).transform(({ lapsed }): Unverified => (lapsed ? "lapsed" : "unverified"));
 const devicesSchema = z.union([otherHostSchema, unverifiedSchema, deviceListSchema.transform((listed) => listed.devices)]);
@@ -328,6 +346,12 @@ export function bridgeOver(handler: ReplyingHandler, events: EventTarget): HostW
     invite: (hostId, operation, replaces) => ask("invite", invitedSchema, { hostId, operation, replaces }) as Promise<OwnerChange<IssuedCode>>,
     devices: (hostId) => ask("devices", devicesSchema, { hostId }),
     revoke: (deviceId, hostId) => ask("revoke", revokedSchema, { deviceId, hostId }) as Promise<OwnerChange<DeviceView>>,
+    remote: (hostId, request) =>
+      ask("remote", remoteReadSchema, request === null ? { hostId } : { hostId, requestId: request.id, baseRevision: request.baseRevision }) as Promise<
+        OwnerChange<{ readonly setting: RemoteSetting; readonly status: RemoteStatus }>
+      >,
+    changeRemote: (hostId, change) =>
+      ask("changeRemote", remoteChangedSchema, { hostId, ...change.access, baseRevision: change.baseRevision, requestId: change.requestId }) as Promise<OwnerChange<RemoteSetting>>,
     subscribe: (listener) => on((event) => event.type === "changed" && listener()),
     shown: (listener) => on((event) => event.type === "shown" && listener()),
     waiting: (listener) => on((event) => event.type === "request" && listener(event.requestId)),

@@ -20,6 +20,10 @@ import Foundation
 /// tells whether the Local Network privacy setting lets the App reach an address now, and
 /// `watchLocalNetwork` waits until it does (`LocalNetwork`): registered and started before it
 /// returns, its end sent as `onLocalNetwork` (`{id, said}`); `endLocalNetwork` ends it.
+///
+/// A request may go through a relay (`relay`, KD-63: an HTTPS proxy speaking CONNECT; iOS 17
+/// and later, else `unsupported`, unsent). `browse` lists the Hosts announced on this network
+/// (`Discovery`), each change sent as `onNearby`, until `endBrowse`: candidates only.
 public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   private let lock = NSLock()
   private var served: Set<String> = []
@@ -28,7 +32,7 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
   public func definition() -> ModuleDefinition {
     Name("AlphaAvatarTransport")
 
-    Events("onNetworkChange", "onLocalNetwork")
+    Events("onNetworkChange", "onLocalNetwork", "onNearby")
 
     OnCreate {
       self.network.start { [weak self] kind in
@@ -90,13 +94,32 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
       LocalNetwork.end(id: id)
     }
 
+    // Synchronous, as `endBrowse` is: an end called after a browse always reaches it.
+    Function("browse") { (id: String) in
+      Discovery.browse(id: id) { [weak self] event in
+        let found: [[String: Any?]] = event.found.map { ["name": $0.name, "hostId": $0.hostId, "address": $0.address] }
+        self?.sendEvent("onNearby", ["id": event.id, "state": event.state, "problem": event.problem, "found": found])
+      }
+    }
+
+    Function("endBrowse") { (id: String) in
+      Discovery.end(id: id)
+    }
+
     OnDestroy {
       self.network.stop()
       LocalNetwork.endAll()
+      Discovery.endAll()
       let runtimes = self.lock.withLock { self.served }
       PinningTransport.shared.reclaim(runtimes: runtimes)
     }
   }
+}
+
+/// A relay as the JavaScript side names it: the proxy's host and port.
+struct RelayRecord: Record {
+  @Field var host: String = ""
+  @Field var port: Int = 0
 }
 
 /// A request as the JavaScript side gives it.
@@ -107,6 +130,9 @@ struct TransportRequest: Record {
   @Field var body: String? = nil
   @Field var timeoutMs: Double = 10_000
   @Field var pin: String? = nil
+  @Field var relay: RelayRecord? = nil
+
+  var relayEndpoint: RelayEndpoint? { relay.map { RelayEndpoint(host: $0.host, port: $0.port) } }
 }
 
 /// An observing exchange as the JavaScript side gives it: nothing in it can carry a secret.
@@ -115,6 +141,9 @@ struct ObserveRequest: Record {
   @Field var version: String = ""
   @Field var `protocol`: String = ""
   @Field var timeoutMs: Double = 5_000
+  @Field var relay: RelayRecord? = nil
+
+  var relayEndpoint: RelayEndpoint? { relay.map { RelayEndpoint(host: $0.host, port: $0.port) } }
 }
 
 /// An exchange's result: an answer (`ok`), or the failure and why. Never thrown: every

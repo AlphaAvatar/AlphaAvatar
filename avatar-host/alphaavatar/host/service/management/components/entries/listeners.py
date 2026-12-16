@@ -37,13 +37,13 @@ from aiohttp.abc import AbstractAccessLogger
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.ipc import private_socket_path
 
-from ..security.enums import Channel
+from ...security.enums import Channel
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..config import ManagementConfig
-    from ..security.tls import ServedCertificate
+    from ...config import ManagementConfig
+    from ...security.tls import ServedCertificate
 
 logger = logging.getLogger(__name__)
 

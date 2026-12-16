@@ -83,6 +83,29 @@ export const access = {
   },
   /** P01, P06, P09, P11, P18 */
   invite: {
+    /** Devices on this network allowed from here, when an invitation names no route another
+     * device can use (KD-63; pending the new design's review). */
+    nearby: {
+      caption: "Devices on this network",
+      line: "Allow devices on this network to reach this Host: it then listens on this network and announces itself. Being found grants nothing: a device still pairs with the code and your approval.",
+      allow: "Allow devices on this network",
+      allowing: "Allowing devices on this network…",
+      allowed: "Devices on this network are allowed. Create the invitation again: it then names an address they can reach.",
+      again: "Create invitation",
+      on: "Devices on this network are allowed, but this Host has no address another device on this network can reach yet.",
+      unknown: "Do not assume devices on this network are allowed",
+      unknownLine: (host: string) => `The answer was lost. Read the same change on ${host}: nothing is sent again.`,
+      check: "Check original change",
+      checking: "Reading the change…",
+      refused: (code: string) => `Nothing was changed (${code}).`,
+      notApplied: (host: string) => `${host} never applied that change, and nothing was sent again.`,
+      untold: (host: string) => `Whether ${host} applied that change can't be told any more.`,
+      dialogTitle: "Allow devices on this network?",
+      dialogLead: (host: string) => `${host} will listen on this network and announce itself, so that nearby devices can find it and use the invitation.`,
+      dialogLine: "A device still pairs with the Host's code and your approval: being found grants nothing.",
+      confirm: "Allow",
+      cancel: "Cancel",
+    },
     startAnother: "Start another invitation…",
     checking: "Checking invitation result",
     unknownLead: (host: string) => `We haven't confirmed whether ${host} created the new invitation or ended the previous invitation and its waiting requests.`,

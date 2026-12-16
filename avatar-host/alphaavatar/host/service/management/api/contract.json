@@ -1880,7 +1880,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "d0846407dcb073e1",
+  "protocol": "13fa761500dbaa93",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2271,7 +2271,13 @@
           "minimum": 0,
           "type": "integer"
         },
-        "enabled": {
+        "nearby": {
+          "type": "boolean"
+        },
+        "outside": {
+          "type": "boolean"
+        },
+        "relay": {
           "type": "boolean"
         },
         "request_id": {
@@ -2280,7 +2286,9 @@
         }
       },
       "required": [
-        "enabled",
+        "nearby",
+        "outside",
+        "relay",
         "base_revision",
         "request_id"
       ],
@@ -3336,6 +3344,22 @@
       ],
       "type": "object"
     },
+    "NearbyReason": {
+      "enum": [
+        "no_responder",
+        "responder_failed"
+      ],
+      "type": "string"
+    },
+    "NearbyState": {
+      "enum": [
+        "off",
+        "announced",
+        "unannounced",
+        "unavailable"
+      ],
+      "type": "string"
+    },
     "NewCode": {
       "additionalProperties": false,
       "properties": {
@@ -4012,6 +4036,36 @@
       ],
       "type": "object"
     },
+    "RelayState": {
+      "enum": [
+        "off",
+        "unconfigured",
+        "linking",
+        "linked",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "RemoteAccess": {
+      "additionalProperties": false,
+      "properties": {
+        "nearby": {
+          "type": "boolean"
+        },
+        "outside": {
+          "type": "boolean"
+        },
+        "relay": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "nearby",
+        "outside",
+        "relay"
+      ],
+      "type": "object"
+    },
     "RemoteEntry": {
       "additionalProperties": false,
       "properties": {
@@ -4121,13 +4175,103 @@
       ],
       "type": "object"
     },
+    "RemoteNearby": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/NearbyReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/NearbyState"
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "name"
+      ],
+      "type": "object"
+    },
+    "RemoteRelay": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/RelayState"
+        }
+      },
+      "required": [
+        "state",
+        "service",
+        "route",
+        "problem",
+        "at"
+      ],
+      "type": "object"
+    },
     "RemoteRequest": {
       "additionalProperties": false,
       "properties": {
-        "enabled": {
+        "access": {
           "anyOf": [
             {
-              "type": "boolean"
+              "$ref": "#/schemas/RemoteAccess"
             },
             {
               "type": "null"
@@ -4155,7 +4299,7 @@
         "request_id",
         "state",
         "revision",
-        "enabled"
+        "access"
       ],
       "type": "object"
     },
@@ -4229,7 +4373,13 @@
             }
           ]
         },
-        "enabled": {
+        "nearby": {
+          "type": "boolean"
+        },
+        "outside": {
+          "type": "boolean"
+        },
+        "relay": {
           "type": "boolean"
         },
         "request_id": {
@@ -4247,7 +4397,9 @@
         }
       },
       "required": [
-        "enabled",
+        "nearby",
+        "outside",
+        "relay",
         "revision",
         "request_id",
         "changed_at"
@@ -4298,6 +4450,9 @@
           },
           "type": "array"
         },
+        "nearby": {
+          "$ref": "#/schemas/RemoteNearby"
+        },
         "problem": {
           "anyOf": [
             {
@@ -4317,6 +4472,9 @@
               "type": "null"
             }
           ]
+        },
+        "relay": {
+          "$ref": "#/schemas/RemoteRelay"
         },
         "revision": {
           "type": "integer"
@@ -4341,7 +4499,9 @@
         "facts",
         "mappings",
         "checked_at",
-        "problem"
+        "problem",
+        "nearby",
+        "relay"
       ],
       "type": "object"
     },
@@ -4357,7 +4517,8 @@
       "enum": [
         "asked",
         "configured",
-        "automatic"
+        "automatic",
+        "relay"
       ],
       "type": "string"
     },
@@ -4649,7 +4810,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 4,
+  "semantic_revision": 5,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

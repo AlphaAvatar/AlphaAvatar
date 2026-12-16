@@ -28,12 +28,12 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from ..errors import ManagementError
+from ...errors import ManagementError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ..config import ManagementConfig
+    from ...config import ManagementConfig
 
 # Scripts and styles from the page's own origin only; React Native Web's styles are inline.
 # The page runs only its own scripts, in no frame. It connects to its own origin and to whichever

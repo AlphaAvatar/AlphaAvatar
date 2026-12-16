@@ -22,5 +22,11 @@
   <string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>AlphaAvatar connects to AlphaAvatar Hosts on your network, and finds the ones announced there.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_alphaavatar._tcp</string>
+  </array>
 </dict>
 </plist>

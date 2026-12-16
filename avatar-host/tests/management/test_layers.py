@@ -11,10 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The management service's layers depend in one direction: ``api`` and ``access`` on the
-components and ``security``, the components on ``security`` and each other without cycles,
-``security`` on nothing of theirs; the components know nothing of HTTP; and no module reaches
-into another's private names. Checked on the source's imports."""
+"""The management service's layers depend in one direction: ``api`` on the components and
+``security``, the components (by function) on ``security`` and each other without cycles,
+``security`` on nothing of theirs. Among the components, what decides (a setting, a pairing, a
+device, an operation) knows nothing of the network: only what connects imports aiohttp
+(``NETWORKED``: the entries the Host is reached by, a gateway's mappings, the relay). No module
+reaches into another's private names. Checked on the source's imports."""
 
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ import alphaavatar.host.service.management as management
 
 ROOT = Path(management.__file__).parent
 PACKAGE = "alphaavatar.host.service.management"
+# The components that connect: they alone may use aiohttp (a server, a client).
+NETWORKED = ("components.entries", "components.remote.mapping", "components.remote.relay")
 
 
 def _module(path: Path) -> str:
@@ -71,7 +75,7 @@ def _imports(path: Path) -> list[tuple[str, tuple[str, ...], bool]]:
 
 
 def _layer(module: str) -> str:
-    """``components.<name>``, ``security``, ``api``, ``access``, or a root module's name."""
+    """``components.<name>``, ``security``, ``api``, or a root module's name."""
     parts = module.removeprefix(PACKAGE + ".").split(".")
     return ".".join(parts[:2]) if parts[0] == "components" else parts[0]
 
@@ -80,10 +84,15 @@ SOURCES = sorted(ROOT.rglob("*.py"))
 # What each layer may not import from the management service (any import, typing included,
 # unless the rule says runtime).
 FORBIDDEN = {
-    "components": {"api", "access", "service", "client"},
-    "security": {"components", "api", "access", "service", "client"},
-    "access": {"components", "api", "service", "client"},
+    "components": {"api", "service", "client"},
+    "security": {"components", "api", "service", "client"},
 }
+
+
+def _networked(path: Path) -> bool:
+    """Whether the module at ``path`` connects (``NETWORKED``)."""
+    module = _module(path).removeprefix(PACKAGE + ".")
+    return any(module == part or module.startswith(part + ".") for part in NETWORKED)
 
 
 def _ours(imported: str) -> str | None:
@@ -95,7 +104,7 @@ def test_each_layer_imports_only_what_lies_beneath_it(path):
     layer = _layer(_module(path)) if path != ROOT / "__init__.py" else "__init__"
     top = layer.split(".")[0]
     for imported, names, typing_only in _imports(path):
-        if top == "components":
+        if top == "components" and not _networked(path):
             assert not imported.startswith("aiohttp"), f"{path}: a component imports {imported}"
         theirs = _ours(imported)
         if theirs is None:

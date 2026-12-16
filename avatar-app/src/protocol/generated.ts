@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "d0846407dcb073e1";
-export const SEMANTIC_REVISION = 4;
+export const PROTOCOL = "13fa761500dbaa93";
+export const SEMANTIC_REVISION = 5;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -113,7 +113,9 @@ export type ChallengeRequest = z.infer<typeof challengeRequestSchema>;
 
 export const changeRemoteSchema = z.strictObject({
   base_revision: z.number().int().min(0),
-  enabled: z.boolean(),
+  nearby: z.boolean(),
+  outside: z.boolean(),
+  relay: z.boolean(),
   request_id: z.string().regex(new RegExp("^[A-Za-z0-9_-]{22}$", "u")),
 });
 export type ChangeRemote = z.infer<typeof changeRemoteSchema>;
@@ -137,7 +139,7 @@ export const closedLocalSchema = z.strictObject({
 });
 export type ClosedLocal = z.infer<typeof closedLocalSchema>;
 
-export const routeSourceSchema = z.enum(["asked", "configured", "automatic"]);
+export const routeSourceSchema = z.enum(["asked", "configured", "automatic", "relay"]);
 export type RouteSource = z.infer<typeof routeSourceSchema>;
 
 export const invitationRouteSchema = z.strictObject({
@@ -424,6 +426,12 @@ export const localStateSchema = z.strictObject({
 });
 export type LocalState = z.infer<typeof localStateSchema>;
 
+export const nearbyReasonSchema = z.enum(["no_responder", "responder_failed"]);
+export type NearbyReason = z.infer<typeof nearbyReasonSchema>;
+
+export const nearbyStateSchema = z.enum(["off", "announced", "unannounced", "unavailable"]);
+export type NearbyState = z.infer<typeof nearbyStateSchema>;
+
 export const newCodeSchema = z.strictObject({
   operation: z.string().nullable().optional(),
   replaces: z.string().nullable().optional(),
@@ -522,6 +530,16 @@ export const rejectedSchema = z.strictObject({
 });
 export type Rejected = z.infer<typeof rejectedSchema>;
 
+export const relayStateSchema = z.enum(["off", "unconfigured", "linking", "linked", "unavailable"]);
+export type RelayState = z.infer<typeof relayStateSchema>;
+
+export const remoteAccessSchema = z.strictObject({
+  nearby: z.boolean(),
+  outside: z.boolean(),
+  relay: z.boolean(),
+});
+export type RemoteAccess = z.infer<typeof remoteAccessSchema>;
+
 export const remoteEntrySchema = z.strictObject({
   address: z.string(),
   reach: addressKindSchema,
@@ -550,11 +568,27 @@ export const remoteMappingSchema = z.strictObject({
 });
 export type RemoteMapping = z.infer<typeof remoteMappingSchema>;
 
+export const remoteNearbySchema = z.strictObject({
+  name: z.string().nullable(),
+  reason: nearbyReasonSchema.nullable(),
+  state: nearbyStateSchema,
+});
+export type RemoteNearby = z.infer<typeof remoteNearbySchema>;
+
+export const remoteRelaySchema = z.strictObject({
+  at: z.string().nullable(),
+  problem: z.string().nullable(),
+  route: z.string().nullable(),
+  service: z.string().nullable(),
+  state: relayStateSchema,
+});
+export type RemoteRelay = z.infer<typeof remoteRelaySchema>;
+
 export const requestStateSchema = z.enum(["applied", "not_applied", "unknown"]);
 export type RequestState = z.infer<typeof requestStateSchema>;
 
 export const remoteRequestSchema = z.strictObject({
-  enabled: z.boolean().nullable(),
+  access: remoteAccessSchema.nullable(),
   request_id: z.string(),
   revision: z.number().int().nullable(),
   state: requestStateSchema,
@@ -563,7 +597,9 @@ export type RemoteRequest = z.infer<typeof remoteRequestSchema>;
 
 export const remoteSettingViewSchema = z.strictObject({
   changed_at: z.string().nullable(),
-  enabled: z.boolean(),
+  nearby: z.boolean(),
+  outside: z.boolean(),
+  relay: z.boolean(),
   request_id: z.string().nullable(),
   revision: z.number().int(),
 });
@@ -591,8 +627,10 @@ export const remoteStatusSchema = z.strictObject({
   facts: z.array(remoteFactSchema),
   host_id: z.string(),
   mappings: z.array(remoteMappingSchema),
+  nearby: remoteNearbySchema,
   problem: z.string().nullable(),
   reason: reasonSchema.nullable(),
+  relay: remoteRelaySchema,
   revision: z.number().int(),
   routes: z.array(z.string()),
   state: remoteStateSchema,

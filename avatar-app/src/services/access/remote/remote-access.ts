@@ -23,13 +23,13 @@ import { randomKey } from "../../../platform/crypto";
 import type { Clock } from "../../../platform/environment";
 import { systemClock } from "../../../platform/environment";
 import type { NetworkKind } from "../../../platform/network";
-import { HostError, type RemoteSetting, type RemoteSettingView, type RemoteStatus } from "../../../protocol";
+import { HostError, type RemoteAccess, type RemoteSetting, type RemoteSettingView, type RemoteStatus } from "../../../protocol";
 import type { BorrowedSupervisor } from "../../connection/connection-supervisor";
 import { current, lastSeen, UNKNOWN, type Observed } from "../../connection/connection-view";
 import type { HostClient } from "../../hosts/host-client";
 import type { HostEntry } from "../../hosts/host-registry";
 import { routeKind } from "../../hosts/routes";
-import type { HeldChange, ScopedChanges } from "../held-changes";
+import type { AccessPart, HeldChange, ScopedChanges } from "../held-changes";
 import type { Change } from "../ports";
 import { outside, outsideHistory, type Evidence, type Outside, type OutsideHistory, type ReachEvidence } from "./evidence";
 
@@ -41,10 +41,10 @@ type Show = (change: Partial<RemoteAccessState> | ((state: RemoteAccessState) =>
 
 export type ChangeStep =
   | { readonly step: "none" }
-  /** RA15: sent, the Host's answer not had yet. */
-  | { readonly step: "sending"; readonly enabled: boolean }
+  /** RA15: sent, the Host's answer not had yet: the access asked for, and the part changed. */
+  | { readonly step: "sending"; readonly access: RemoteAccess; readonly what: AccessPart }
   /** The Host confirmed it: at `revision`. */
-  | { readonly step: "done"; readonly enabled: boolean; readonly revision: number }
+  | { readonly step: "done"; readonly access: RemoteAccess; readonly what: AccessPart; readonly revision: number }
   /** The Host refused it (its code), or it was not sent (`held`: another change is held;
    * `storage`: it could not be written down first; `not_read`: the setting is not read yet). */
   | { readonly step: "refused"; readonly code: string }
@@ -52,7 +52,7 @@ export type ChangeStep =
    * Host either. */
   | { readonly step: "unknown"; readonly held: HeldRemote; readonly checking: boolean; readonly unread: boolean }
   /** Read back: the Host never wrote it. */
-  | { readonly step: "not_applied"; readonly enabled: boolean }
+  | { readonly step: "not_applied"; readonly access: RemoteAccess; readonly what: AccessPart }
   /** Read back: older than the changes the Host keeps, whether it was written cannot be told. */
   | { readonly step: "untold" };
 
@@ -255,7 +255,7 @@ export class HostRemoteAccess {
       show({ change: { step: "unknown", held: mine, checking: false, unread: false } });
       return;
     }
-    show({ change: { step: "sending", enabled: mine.enabled } });
+    show({ change: { step: "sending", access: mine.access, what: mine.what } });
     const sent = await running;
     if (sent === "held") return;
     this.#settled(show, mine, sent.outcome as Change<RemoteSetting>);
@@ -264,7 +264,8 @@ export class HostRemoteAccess {
   /** What an answer to `change` shows. */
   #settled(show: Show, change: HeldRemote, outcome: Change<RemoteSetting>): void {
     if (outcome.outcome === "done") {
-      show({ ...this.#confirmed(outcome.value), change: { step: "done", enabled: change.enabled, revision: outcome.value.request?.revision ?? outcome.value.setting.revision } });
+      const revision = outcome.value.request?.revision ?? outcome.value.setting.revision;
+      show({ ...this.#confirmed(outcome.value), change: { step: "done", access: change.access, what: change.what, revision } });
     } else if (outcome.outcome === "unknown") {
       show({ change: { step: "unknown", held: change, checking: false, unread: false } });
     } else {
@@ -279,8 +280,9 @@ export class HostRemoteAccess {
     return this.#reading;
   }
 
-  /** Turn remote access on or off, over the setting read: written down first, sent once. */
-  async change(enabled: boolean): Promise<void> {
+  /** Turn a part of remote access (`what`) on or off, the others as read: the whole setting,
+   * over the setting read, written down first, sent once. */
+  async change(what: AccessPart, on: boolean): Promise<void> {
     const show = this.#on();
     const setting = this.#state.setting;
     const step = this.#state.change.step;
@@ -290,12 +292,14 @@ export class HostRemoteAccess {
       return;
     }
 
-    const change: HeldRemote = { kind: "remote", hostId: this.#hostId(), requestId: this.#newRequest(), enabled, baseRevision: setting.value.revision };
-    show({ change: { step: "sending", enabled } });
+    const { nearby, outside, relay } = setting.value;
+    const access: RemoteAccess = { nearby, outside, relay, [what]: on };
+    const change: HeldRemote = { kind: "remote", hostId: this.#hostId(), requestId: this.#newRequest(), access, what, baseRevision: setting.value.revision };
+    show({ change: { step: "sending", access, what } });
     let sent;
     try {
       sent = await this.#held.send(change, () =>
-        this.#send((client, signal) => client.changeRemote({ enabled, baseRevision: change.baseRevision, requestId: change.requestId }, { signal })),
+        this.#send((client, signal) => client.changeRemote({ access, baseRevision: change.baseRevision, requestId: change.requestId }, { signal })),
       );
     } catch {
       show({ change: { step: "refused", code: "storage" } }); // Not written down: nothing sent
@@ -313,7 +317,7 @@ export class HostRemoteAccess {
    * status no longer `checking`), reading it until then. */
   checkWhenRead(): void {
     const setting = this.#state.setting;
-    if (setting.freshness === "unknown" || !setting.value.enabled) return;
+    if (setting.freshness === "unknown" || !setting.value.outside) return;
     this.#checkAfter = setting.value.revision;
     void this.load();
   }
@@ -336,9 +340,9 @@ export class HostRemoteAccess {
     const request = answer.request;
     const next: ChangeStep =
       request?.state === "applied"
-        ? { step: "done", enabled: request.enabled ?? held.enabled, revision: request.revision ?? answer.setting.revision }
+        ? { step: "done", access: request.access ?? held.access, what: held.what, revision: request.revision ?? answer.setting.revision }
         : request?.state === "not_applied"
-          ? { step: "not_applied", enabled: held.enabled }
+          ? { step: "not_applied", access: held.access, what: held.what }
           : { step: "untold" };
     show({ ...this.#confirmed(answer), change: next });
     await this.#held.settle(held).catch(() => undefined); // Let go again at the next showing

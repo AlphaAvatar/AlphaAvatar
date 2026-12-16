@@ -92,9 +92,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     return state.forApp
                 },
-                devicesAndAccess: { [weak self] in await self?.owner.show("/host-window/recovery") }
+                devicesAndAccess: { [weak self] in await self?.owner.show("/host-window/recovery") },
+                nearby: NearbyBrowsing(found: { [weak self] event in
+                    DispatchQueue.main.async { [self] in self?.nearbyFound(event) }
+                })
             )
         )
+    }
+
+    /// What a browse of this network found, sent to the App page as it sends the network path:
+    /// `{"type": "nearby", "id", "state", "problem", "found": [{"name", "hostId", "address"}]}`.
+    private func nearbyFound(_ event: NearbyEvent) {
+        var detail = event.json
+        detail["type"] = "nearby"
+        app.dispatch(detail)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -192,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         watching?.cancel()
         network.stop()
+        Discovery.endAll()
         Task {
             try? await api()?.windowShown(false)
             await supervisor.quit() // Its own service only

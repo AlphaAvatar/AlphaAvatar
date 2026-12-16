@@ -1,3 +1,5 @@
+import { relayRoute } from "../../protocol/address";
+
 import { Exchanges, TransportError, type HttpRequest, type HttpResponse, type OwnedTransport } from "./types";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -57,11 +59,12 @@ function reactNative(): boolean {
 /**
  * The origins the Web App's page connects to, as the page a Host serves allows them
  * (`connect-src 'self' https: http://127.0.0.1:* http://localhost:*`, avatar-host
- * management/access/web_app.py): its own, any over HTTPS, and plain HTTP on this computer at
+ * management/components/entries/web_app.py): its own, any over HTTPS, and plain HTTP on this computer at
  * 127.0.0.1 or localhost only. Not another 127.x address, nor [::1] (which a policy cannot name):
  * the browser would refuse them before sending anything.
  */
 function pageReaches(origin: string): boolean {
+  if (relayRoute(origin) !== null) return false; // A page makes no CONNECT through a relay
   const url = new URL(origin);
   if (url.protocol === "https:" || url.origin === globalThis.location?.origin) return true;
   return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
@@ -93,6 +96,9 @@ export function fetchTransport(fetchImpl?: typeof fetch): OwnedTransport {
     async send(request: HttpRequest): Promise<HttpResponse> {
       if (request.signal?.aborted) {
         throw new TransportError("aborted", "Canceled before it was sent");
+      }
+      if (request.relay != null) {
+        throw new TransportError("unsupported", "A browser cannot reach a Host through a relay");
       }
 
       const controller = new AbortController();

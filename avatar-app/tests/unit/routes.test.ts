@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import type { Diagnostics } from "../../src/platform/environment";
 import type { DeviceNetwork } from "../../src/platform/network";
-import { HostError } from "../../src/protocol";
+import { HostError, relayRoute } from "../../src/protocol";
 import { RouteProber, RoutesFailed, mostTelling, plainLoopback, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
 import { IdentityError } from "../../src/services/hosts/verify";
 import { FakeClock, settle } from "../support/clock";
@@ -469,5 +469,56 @@ describe("the device's network on iOS", () => {
     const device = made! as DeviceNetwork;
     expect(device.current()).toEqual({ kind: "unknown", epoch: 0 });
     expect(() => device.subscribe(() => undefined)()).not.toThrow();
+  });
+});
+
+describe("a relay's route (KD-63)", () => {
+  const RELAY = `https://relay.example.org/v1/hosts/${"a".repeat(32)}`;
+  const NOT_RELAY = `https://relay.example.org/v1/hosts/${"A".repeat(32)}`;
+
+  it("is told by its form alone: a relay service's route to a host_id, over HTTPS", () => {
+    expect(routeKind(RELAY)).toBe("relay");
+    expect(routeKind(NOT_RELAY)).toBe("remote"); // Not a host_id's form: a path like any other
+    expect(routeKind(`http://relay.example.org/v1/hosts/${"a".repeat(32)}`)).toBe("remote");
+  });
+
+  it("waits for the direct routes: one that answers is taken over the relay, even the relay taken last", async () => {
+    const probing = routes({ [REMOTE]: { after: 1_500 }, [RELAY]: { after: 100 } });
+    const seen = outcome(prober().probe([RELAY, REMOTE], probing.attempt, { preferred: RELAY }));
+    await clock.advance(1_500);
+    await settle();
+    expect(seen.value?.address).toBe(REMOTE);
+    expect(probing.started.map(([address]) => address)).toEqual([REMOTE]); // The relay never began
+  });
+
+  it("starts at once once every direct route failed, and after its wait when one says nothing", async () => {
+    const start = clock.now();
+    const failing = routes({ [LAN]: { after: 300, fails: new HostError("unreachable", "No") }, [RELAY]: { after: 100 } });
+    const first = outcome(prober().probe([LAN, RELAY], failing.attempt));
+    await clock.advance(400);
+    await settle();
+    expect(first.value?.address).toBe(RELAY);
+    expect(failing.started.map(([address, at]) => [address, at - start])).toEqual([
+      [LAN, 0],
+      [RELAY, 300],
+    ]);
+
+    const again = clock.now();
+    const silent = routes({ [REMOTE]: "silent", [RELAY]: { after: 100 } });
+    const second = outcome(prober().probe([REMOTE, RELAY], silent.attempt));
+    await clock.advance(2_100);
+    await settle();
+    expect(second.value?.address).toBe(RELAY);
+    expect(silent.started.find(([address]) => address === RELAY)![1] - again).toBe(2_000);
+  });
+
+  it("is never tried offline, and its service is the relay's own origin", async () => {
+    const offline = routes({ [RELAY]: { after: 100 } });
+    const seen = outcome(prober({}, new FakeDeviceNetwork("none")).probe([RELAY], offline.attempt));
+    await clock.advance(200);
+    await settle();
+    expect(seen.error).toBeInstanceOf(RoutesFailed);
+    expect(offline.started).toEqual([]);
+    expect(relayRoute(RELAY)).toEqual({ service: "https://relay.example.org", hostId: "a".repeat(32), host: "relay.example.org", port: 443, tunnel: `https://${"a".repeat(32)}.relay.invalid` });
   });
 });

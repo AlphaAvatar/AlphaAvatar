@@ -9,6 +9,7 @@ alphaavatar host stop
 alphaavatar host locate
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
+alphaavatar host relay --config FILE
 alphaavatar stop
 ```
 
@@ -126,16 +127,84 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 
 ## 远程访问
 
-让已配对的设备在网络条件允许时，从 Host 所在网络之外直接连接它。不使用中继、隧道或发现服务：Host 把找到的路线写进它的[签名文档](#host-的身份)，设备像尝试其他路线一样尝试这些路线，在发送任何秘密之前先在每条路线上验证 Host 身份。是否有网络允许入站连接无法保证：路由器位于运营商级 NAT（CGNAT）之后、路由器不响应任何映射协议、运营商封锁入站连接、手机网络无法访问 IPv6 地址，都会让它无法工作。
+已配对设备从别处访问 Host 的三种方式，各是同一个设置中的一个开关：
 
-- **设置**（`settings/host/remote.json`）是声明式、带版本的：客户端基于读到的版本号写入是否开启，并带上自己生成的请求 ID（22 个 base64url 字符）；Host 只写入一次，版本号加一。回复丢失的请求按这个 ID 读回（`GET /api/remote/setting?request_id=…&base_revision=…`）：`applied`（写入时的版本号）、`not_applied`（基准版本之后的修改都还保留，其中没有它），或 `unknown`（比保留的 16 次修改更早），同时返回这个答复之后的设置。读回会等正在写入的修改完成；由于读回可能写入，它只供能修改设置的设备（`pair`）使用。`not_applied` 是最终结果：如果请求的基准版本仍是当前版本，Host 会先在下一个版本写入一次不改变设置的修改加以封存，这样它即使之后才到达，也只会得到 `revision_conflict`，无论读回了多少其他请求、Host 重启多少次；基准版本已经过去的请求不需要封存。同一请求再次发送不会改变任何东西；用同一 ID 发起别的修改会被拒绝（`request_conflict`），基于已不是当前版本的修改也会被拒绝（`revision_conflict`）。设置无法读取，或存储的版本不同、某个字段的类型或范围不对（例如布尔值写成文本 `"false"`、时间用了毫秒）时，远程访问保持关闭、设置显示为未知，文件不会被覆盖；Host 仍然启动。
-- **开启期间**，Host 在网络入口上监听：已设置的那个，或者在没有 `bind` 时，在 `port` 上监听所有地址（IPv4，以及本机有 IPv6 时的 IPv6）。`bind` 在环回地址上时，由前面的 TLS 代理负责对外，远程访问没有自己的入口（`listener_unavailable`）。之后它请求网关放行入站连接：依次使用 PCP（RFC 6887）、NAT-PMP（RFC 6886）、UPnP-IGD，上次持有映射的协议优先。每个映射在租期过半时续租（申请两小时）；每五分钟重新读取网络，跟随新的地址或前缀（删除已经无效的映射并重新映射）；无法发布任何路线时，重试间隔逐步拉长（30 秒到 15 分钟）。关闭或 Host 停止时，它删除自己的映射（每个最多等几秒，没删掉的会在租期结束时失效），并关闭自己打开的入口。设置保持不变：Host 再次启动时按设置继续保持远程访问。
+- **同一网络中的设备**（`nearby`）：Host 在网络入口上监听，并通过系统自己的发布服务在这个网络中发布它（DNS-SD，`_alphaavatar._tcp`，`id` 为 Host 的 host_id）：macOS 上用 `dns-sd`，Linux 上用 `avahi-publish`（没有时不发布并说明原因，设备仍可使用邀请）。被发布只让 Host 成为候选：找到它的设备仍要验证它的身份，并像使用任何地址一样配对（配对码、所有者批准）。
+- **从网络之外**（`outside`）：请求网关映射，见下文。
+- **经由中继**（`relay`）：Host 连接到它的设置指定的中继服务（`management.relay`；[`host relay`](#host-relay) 运行中继，由运营它的人部署），连接期间发布中继路线（`https://<中继>/v1/hosts/<host_id>`）。设备只在直连路线都失败后才使用它：经由中继发起 HTTP CONNECT，TLS 仍然终止在 Host 自己的密钥上；中继能看到谁在连接、流量多少，看不到内容，也不能作为身份来源。没有设置中继服务时，开关为开、状态为 `unconfigured`。
+
+Host 把每种方式打开的路线写进它的[签名文档](#host-的身份)，设备像尝试其他路线一样尝试这些路线，在发送任何秘密之前先在每条路线上验证 Host 身份。是否有网络允许入站连接无法保证：路由器位于运营商级 NAT（CGNAT）之后、路由器不响应任何映射协议、运营商封锁入站连接、手机网络无法访问 IPv6 地址，都会让直连方式无法工作，此时剩下的是中继。
+
+- **设置**（`settings/host/remote.json`）是声明式、带版本的：客户端基于读到的版本号写入允许的全部访问方式（`nearby`、`outside`、`relay`），并带上自己生成的请求 ID（22 个 base64url 字符）；Host 只写入一次，版本号加一。回复丢失的请求按这个 ID 读回（`GET /api/remote/setting?request_id=…&base_revision=…`）：`applied`（写入时的版本号）、`not_applied`（基准版本之后的修改都还保留，其中没有它），或 `unknown`（比保留的 16 次修改更早），同时返回这个答复之后的设置。读回会等正在写入的修改完成；由于读回可能写入，它只供能修改设置的设备（`pair`）使用。`not_applied` 是最终结果：如果请求的基准版本仍是当前版本，Host 会先在下一个版本写入一次不改变设置的修改加以封存，这样它即使之后才到达，也只会得到 `revision_conflict`，无论读回了多少其他请求、Host 重启多少次；基准版本已经过去的请求不需要封存。同一请求再次发送不会改变任何东西；用同一 ID 发起别的修改会被拒绝（`request_conflict`），基于已不是当前版本的修改也会被拒绝（`revision_conflict`）。设置无法读取，或存储的版本不同、某个字段的类型或范围不对（例如布尔值写成文本 `"false"`、时间用了毫秒）时，远程访问保持关闭、设置显示为未知，文件不会被覆盖；Host 仍然启动。
+- **允许任一方式期间**，Host 在网络入口上监听：已设置的那个，或者在没有 `bind` 时，在 `port` 上监听所有地址（IPv4，以及本机有 IPv6 时的 IPv6）。`bind` 在环回地址上时，由前面的 TLS 代理负责对外，远程访问没有自己的入口（`listener_unavailable`）。允许从网络之外访问时，它请求网关放行入站连接：依次使用 PCP（RFC 6887）、NAT-PMP（RFC 6886）、UPnP-IGD，上次持有映射的协议优先。每个映射在租期过半时续租（申请两小时）；每五分钟重新读取网络，跟随新的地址或前缀（删除已经无效的映射并重新映射）；无法发布任何路线时，重试间隔逐步拉长（30 秒到 15 分钟）。关闭或 Host 停止时，它删除自己的映射（每个最多等几秒，没删掉的会在租期结束时失效），并关闭自己打开的入口。设置保持不变：Host 再次启动时按设置继续保持远程访问。
 - **路线**：网关映射的外部 IPv4 地址和端口，只有地址是公网地址时才发布（运营商的 100.64.0.0/10 地址或另一台路由器之后的私有地址从外部无法访问，相应映射会被删除）；以及本机的全局 IPv6 地址，原样发布，同时请路由器放行入站连接（PCP，或 UPnP IGDv2 的防火墙控制）。映射在为它等待任何结果之前（请求、续期或删除）就由 Host 负责删除，期间被取消也保留记录；记录按所在网络、网关和删除所需的信息保存，直到有证据才清除：没有建立（从未发出、发往无人监听的地址，或在该处此前没有记录时被拒绝）；已持有（网关批准，PCP 按 nonce、NAT-PMP 按本机端口确认；UPnP 只有在该处此前没有记录时才算，因为 AddAnyPortMapping 可能另建了一个，续期也一样）；已删除（网关答复删除，PCP 和 NAT-PMP 对不存在的映射也这样答复；或连续两次完整读完 UPnP 网关列表，两次读到的条目和顺序完全相同，其中除当前持有的之外没有本 Host 的映射：网关只保证列表连续、不保证顺序，删除后可能用任意一项填补空位）。拒绝不能作为证据，"not authorized" 也一样（它可能是网关的策略或静态映射，RFC 6887 §7.4）；网关自身的失败、无回复或被取消的请求、两次读取不一致或停在单步上限，也都不能作为证据：记录保留，在下次读取该网关或下次在该网络关闭时删除。网络按网关的地址和链路层地址区分（同一个地址可能是很多网络的网关，例如 192.168.1.1），读不到链路层地址时按「读取未发现变化」判断；不会向另一个网络的网关询问前一个网络的记录（它对自己没有的映射也会答复"已删除"），也只从映射所属的地址发出请求（这个地址已不属于本机时什么都不发）。回到某个网络后，按该网络的记录询问其网关（PCP 用同一个 nonce，续期它持有的映射）。UPnP 只删除网关列表中属于本 Host 的映射（指向本机地址和端口的 TCP 映射，带本 Host 的描述），绝不只按请求的端口删除，因为该端口可能被其他设备占用；上次运行在该网关遗留的本 Host 映射，在第一次询问网关时也要按上面的方式完整遍历。Host 的文档列出全部路线（作为集合，路线变化时文档序号递增），每个邀请也列出全部路线。
 - **它开启和关闭哪些入口**：它自己发布的（自己的入口、映射、IPv6 地址），以及没有设置 `bind` 时随它自己的入口一起的 `management.url`。Host 设置中设定的网络入口（`bind`，以及与它一起的 `url`）不受远程访问影响，始终开放，本地 socket 和本机入口也一样：关闭远程访问从不关闭它们，也不会说所有入口都已关闭。状态和每个邀请都为每条路线标明来源（`configured`、`automatic`，或邀请自己指定的 `asked`）、地址的可达范围（`public`、`private`、`cgnat`、`loopback` 或 `named`），以及它是否由远程访问开启和关闭（`switched`）。
 - **公网 IP 或 EIP 上的服务器**（例如云主机：本机地址是私网地址，网关不响应任何映射协议）：它的公网地址就是 `management.url`，配合设定的网络入口或远程访问自己的入口（`alphaavatar host start --bind 0.0.0.0 --url https://203.0.113.10:8092`，或写在设置中；云服务商的防火墙或安全组需要放行该端口）。之后它就是一条外部候选路线，出现在文档、邀请和状态中，与网关是否映射无关；所有者创建邀请（`alphaavatar host pair`），手机扫码、验证 Host 身份并配对，此后就通过它连接。域名、动态 DNS 名称或前置转发同样用 `url`。
-- **状态**（`GET /api/remote/status`）是 Host 自己的说法，与设置分开读取：`off`、`checking`、`candidate`（已发布路线）、`unavailable` 及原因（`cgnat`、`double_nat`、`gateway_unsupported`、`mapping_refused`、`no_network`、`listener_unavailable`、`address_unknown`），或 `unknown`（读取失败）；还包括它读到的网络情况（每项都有各自的时间）以及它持有的映射。它从不说某条路线可达：映射成功、找到地址或 Host 自己的读取都只是候选。只有从另一个网络连上路线的设备才能验证，App 把这份证据保存在设备上（网络、路线、结果和时间）。
+- **状态**（`GET /api/remote/status`）是 Host 自己的说法，与设置分开读取：`off`、`checking`、`candidate`（已发布路线）、`unavailable` 及原因（`cgnat`、`double_nat`、`gateway_unsupported`、`mapping_refused`、`no_network`、`listener_unavailable`、`address_unknown`），或 `unknown`（读取失败）；还包括它读到的网络情况（每项都有各自的时间）、它在当前网络中持有的映射、`nearby`（是否已发布及原因）和 `relay`（状态、服务、路线、上次的问题）。它从不说某条路线可达：映射成功、找到地址或 Host 自己的读取都只是候选。只有从另一个网络连上路线的设备才能验证，App 把这份证据保存在设备上（网络、路线、结果和时间）。
 - **任何人可以向网络入口发出的请求受到限制**，按对端计算（一个 IPv4 地址，或一个 IPv6 /64）：低成本的读取（`/hello`、身份、挑战、配对请求的进度）一次最多 200 个，之后每秒 10 个；提交一次配对码或一次凭据被拒绝，各消耗 20 个。超过后返回 `429`（`rate_limited`）并带 `Retry-After`。这类请求的正文最多 16 KiB（`413`，`too_large`）。本地 socket 和本机入口从不计入，首台设备不带配对码的请求也从不经过网络入口。
 - **自己的域名**（动态 DNS 名称、由证书机构签发的证书、前置代理）属于高级配置，通过 `url`、`tls` 和 `proxy_certificate` 设置；普通路径不需要这些。
+
+## `host relay`
+
+中继用于设备无法直接访问 Host 的情况（比如 Host 在运营商 NAT 之后）：设备和 Host 都主动连接到中继，中继把两条连接对接起来。它也保存每个已连接 Host 最新的签名文档，设备保存的路线全部失效时，可以从这里读到 Host 现在在哪里。
+
+中继既不负责身份，也看不到内容。设备到 Host 的连接与任何路线上一样，是终止于 Host 本身、固定 Host 公钥的 TLS：中继转发的只是密文。从中继读到的文档，要经设备用它保存的 Host 身份验证之后才算数。中继能看到的是：哪个 Host 已连接、哪些地址在向它建立隧道、什么时间、传输了多少数据。
+
+### 谁来运行，需要做什么
+
+中继是单独的部署，由运行它的人一次性完成，不是把设备与 Host 配对的人要做的步骤。Host 不会部署它，也没有任何东西替它配置云服务器、DNS 记录或安全组。运行者需要：
+
+1. 在设备和 Host 都能访问的服务器上运行它：一个公网地址（比如 EIP），以及指向它的 DNS 名称。
+2. 为这个名称申请由系统证书机构签发的证书（比如 Let's Encrypt）：设备按系统的方式检查中继的证书。
+3. 在服务器的防火墙和云服务商的安全组中，对互联网开放中继的端口（默认 443）。
+4. 编写设置文件（见下文），运行 `alphaavatar host relay --config FILE`，用自己选择的服务管理器托管（目前没有为它打包的服务单元）。
+5. 把中继的 URL，以及中继要求时的令牌，交给每个 Host 的所有者。Host 的设置写明它们：
+
+   ```yaml
+   management:
+     relay:
+       url: https://relay.example.org   # https，只含主机和端口
+       token: …                         # 中继只接受带令牌的 Host 时
+       ca: /path/to/ca.pem              # 仅当中继的证书不是系统证书机构签发时
+   ```
+
+   然后在 App 中打开远程访问的中继开关，Host 就会连接到它。
+
+### 设置
+
+```yaml
+url: https://relay.example.org     # Host 和设备访问它的地址（Host 签名的内容）
+listen: 0.0.0.0                    # 监听地址（默认 0.0.0.0）
+port: 443                          # 端口（默认 443）
+tls:                               # PEM 文件：由系统证书机构为 url 签发的证书
+  certificate: /etc/alphaavatar-relay/fullchain.pem
+  key: /etc/alphaavatar-relay/privkey.pem
+tokens: []                         # Host 连接所需的运行者令牌；为空：接受任何 Host
+keep_days: 30                      # Host 的连接结束后，其文档保留多久
+limits:
+  hosts: 1000                      # 同时连接的 Host 数
+  streams_per_host: 16             # 同时通往一个 Host 的隧道数
+  connections_per_address: 32      # 一个设备地址同时的隧道和读取数
+  connections: 4096                # 同时的各类连接总数
+```
+
+没有 `tls` 时它使用明文 HTTP，供同一台机器上它前面的 TLS 代理使用：这时只能监听回环地址，除非 `plain: true` 说明代理在私有网络的其他机器上。无法接受的设置会使它在监听之前停止，并说明是哪一项（退出码 2）；无法监听的地址，退出码 1；收到 SIGINT 或 SIGTERM 时结束（0）。
+
+### 工作方式
+
+- **Host 连接**：`GET /v1/hosts/<host_id>/link`，带 `Upgrade: alphaavatar-relay-link/1`，之后每行一个 JSON 对象。中继发出挑战；Host 回复它的身份公钥，以及对挑战、host_id 和中继 URL 的签名（为一个中继做的签名不能用于另一个中继），中继要求时再附上令牌。中继核对公钥的哈希就是这个 host_id、签名出自这个公钥：其他人为这个 host_id 建立的连接一律拒绝。同一个 Host 新的连接会取代旧的。
+- **设备建立隧道**：`CONNECT <host_id>.relay.invalid:443 HTTP/1.1`，即标准的 HTTPS 代理请求。中继通过连接通知 Host；Host 为它打开一条流（`GET /v1/hosts/<host_id>/streams/<id>`），中继把这条流与设备的隧道对接。Host 把这条流接到自己的网络入口，所以设备的 TLS 终止于 Host。
+- **设备读取文档**：`GET /v1/hosts/<host_id>/document`，返回 Host 最近发布的文档及其签名，或 `404`。Host 在连接时、路线变化时以及每 6 小时发布一次；中继保留 Host 为自己签名的最高序号的那份。
+- **Host 重新连接**：连接失败后重新连接，间隔逐次加长（1 秒到 60 秒，带随机抖动）；只在连接期间发布它的中继路线（`https://relay.example.org/v1/hosts/<host_id>`）。
+
+答复：Host 未连接时 `404`；超过一个设备地址或一个 Host 的隧道上限时 `429`；Host 的连接已结束、或无法再接受更多 Host 时 `503`；Host 在 10 秒内没有打开流时 `504`。超时：请求头、TLS 握手、Host 对挑战的回复各 10 秒；连接上 90 秒收不到 Host 的任何消息（中继每 30 秒发一次 ping），隧道两个方向 300 秒都没有数据。
+
+### 尚未实现
+
+- 文档只保存在内存中：中继重启后没有任何文档，直到各 Host 再次连接。
+- 没有为它提供服务单元、安装包或容器镜像，也没有任何东西为它申请证书：服务器、域名、证书和端口由运行者自己配置。
+- 它的上限按连接计，不按带宽：没有针对每个 Host 的速率或配额。
+- 没有零配置的路径：App 和 Host 都不会替你部署中继或为它准备云服务器。
 
 ## macOS 桌面应用
 
@@ -188,8 +257,8 @@ Host 自身的生命周期（`host stop`）只由其本地用户控制。
 | `PUT /api/pairing/local/window` | 本地用户 | Host 应用的窗口是否显示 |
 | `GET /api/devices`、`DELETE /api/devices/{id}` | pair | 已配对的设备；吊销其中一台（再次请求：吊销，或在已不存在时返回 `not_found`） |
 | `POST /api/devices/self/confirm`、`DELETE /api/devices/self` | 已配对的设备 | 确认自己持有凭据；吊销自己 |
-| `GET /api/remote/setting` | 任何已配对方 | [远程访问](#远程访问)的设置（`enabled`、`revision`、写入它的请求）；带 `request_id` 和 `base_revision` 时，返回那次修改的结果 |
-| `PUT /api/remote/setting` | pair | 开启或关闭远程访问（`enabled`、`base_revision`、`request_id`），只写入一次 |
+| `GET /api/remote/setting` | 任何已配对方 | [远程访问](#远程访问)的设置（`nearby`、`outside`、`relay`、`revision`、写入它的请求）；带 `request_id` 和 `base_revision` 时，返回那次修改的结果（`access` 为它设置的访问方式） |
+| `PUT /api/remote/setting` | pair | 允许的全部访问方式（`nearby`、`outside`、`relay`、`base_revision`、`request_id`），只写入一次 |
 | `GET /api/remote/status` | 任何已配对方 | Host 能说明的远程访问情况：状态及原因、发布的路线、读到的网络情况和持有的映射 |
 | `POST /api/host/stop` | 本地用户 | 停止 Host |
 

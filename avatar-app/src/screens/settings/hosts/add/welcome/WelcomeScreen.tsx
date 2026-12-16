@@ -19,9 +19,11 @@ export interface WelcomeScreenProps {
   readonly hasHosts: boolean;
   /** This App has a code scanner here (iOS): scanning an invitation's code is offered. */
   readonly scans: boolean;
+  /** This App can look for Hosts on its network (iOS): they are offered (KD-63). */
+  readonly finds: boolean;
 }
 
-export function WelcomeScreen({ hasHosts, scans }: WelcomeScreenProps) {
+export function WelcomeScreen({ hasHosts, scans, finds }: WelcomeScreenProps) {
   const navigate = useNavigate();
   const w = useText().add.welcome;
   // Saved Hosts: up to them when Settings opened this page (closing it there), else Settings
@@ -33,6 +35,7 @@ export function WelcomeScreen({ hasHosts, scans }: WelcomeScreenProps) {
       <RowGroup>
         <SettingRow label={w.invitation} detail={w.invitationDetail} onPress={() => navigate.replace(paths.pair())} />
         {scans ? <SettingRow label={w.scan} detail={w.scanDetail} onPress={() => navigate.replace(paths.scan)} /> : null}
+        {finds ? <SettingRow label={w.nearby} detail={w.nearbyDetail} onPress={() => navigate.replace(paths.nearby)} /> : null}
         <SettingRow label={w.install} detail={w.installDetail} onPress={() => navigate.replace(paths.install)} />
         <SettingRow label={w.manual} detail={w.manualDetail} onPress={() => navigate.replace(paths.pair({}))} />
         {hasHosts ? <SettingRow label={w.saved} detail={w.savedDetail} onPress={saved} /> : null}

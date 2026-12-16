@@ -11,11 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Remote access's setting: whether paired devices may reach the Host directly from outside its
-network. How it stands is apart (``access.remote``): this is what was asked for.
+"""Remote access's setting: how paired devices may reach the Host from elsewhere (``Access``: on
+its network, from outside it, by a relay). How it stands is apart (``routes``): this is
+what was asked for.
 
-The setting is declarative and versioned (``settings/host/remote.json``): a client writes
-whether it is enabled, naming the revision it read and a request ID of its own, and the Host
+The setting is declarative and versioned (``settings/host/remote.json``): a client writes the
+whole access it allows, naming the revision it read and a request ID of its own, and the Host
 writes it once, its revision one higher. A request whose answer was lost is read back by its ID
 (``request``), never sent again, once a change being written has been: written (at which
 revision), not written, or, older than the changes kept, unknown; the setting answered with it
@@ -46,7 +47,7 @@ from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
 from .enums import RequestState
-from .schemas import Change, Request, Setting
+from .schemas import Access, Change, Request, Setting
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -54,12 +55,12 @@ if TYPE_CHECKING:
 
     from ...security.schemas import Principal
 
-    Apply = Callable[[bool | None, int], Awaitable[None]]
+    Apply = Callable[[Access | None, int], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
 STORE = "remote.json"
-FORMAT = 3
+FORMAT = 4
 KEPT = 16  # The changes kept, for requests read back
 
 
@@ -67,7 +68,8 @@ class RemoteAccess:
     """Remote access's setting: written by revision, read back by request, applied in order."""
 
     def __init__(self, settings_dir: Path, apply: Apply) -> None:
-        # Where it is kept, and what keeps remote access as it says (enabled, or None: unknown).
+        # Where it is kept, and what keeps remote access as it says (the access, or None:
+        # unknown).
         self._path = settings_dir / STORE
         self._apply = apply
 
@@ -150,17 +152,17 @@ class RemoteAccess:
             logger.error("Remote access could not apply its setting: %s", error, exc_info=error)
 
     async def _applied(
-        self, enabled: bool | None, revision: int, after: asyncio.Task[None] | None
+        self, access: Access | None, revision: int, after: asyncio.Task[None] | None
     ) -> None:
         if after is not None:
             with contextlib.suppress(Exception):
                 await after
-        await self._apply(enabled, revision)
+        await self._apply(access, revision)
 
-    def _follow(self, enabled: bool | None, revision: int) -> None:
+    def _follow(self, access: Access | None, revision: int) -> None:
         """Apply the setting at ``revision`` after the change before it was applied."""
         self._applying = asyncio.create_task(
-            self._applied(enabled, revision, self._applying), name="remote_apply"
+            self._applied(access, revision, self._applying), name="remote_apply"
         )
         self._applying.add_done_callback(self._applying_done)
 
@@ -169,7 +171,7 @@ class RemoteAccess:
         finished, whatever happens to the caller; a write that fails changes nothing."""
         await asyncio.to_thread(self._write, changes)
         self._changes = changes
-        self._follow(self._setting.enabled, self._setting.revision)
+        self._follow(self._setting.access, self._setting.revision)
 
     """Setting"""
 
@@ -194,7 +196,7 @@ class RemoteAccess:
             if (found := self._made(request_id)) is not None:
                 if found.sealed:
                     return self._setting, Request(request_id, RequestState.NOT_APPLIED)
-                applied = Request(request_id, RequestState.APPLIED, found.revision, found.enabled)
+                applied = Request(request_id, RequestState.APPLIED, found.revision, found.access)
                 return self._setting, applied
 
             # Not among those kept: unknown when changes after its base were let go.
@@ -205,13 +207,13 @@ class RemoteAccess:
             if base_revision < held.revision:  # Its base is gone already: never written now
                 return held, Request(request_id, RequestState.NOT_APPLIED)
 
-            seal = Change(request_id, base_revision + 1, held.enabled, time.time(), sealed=True)
+            seal = Change(request_id, base_revision + 1, held.access, time.time(), sealed=True)
             changes = (*self._changes, seal)[-KEPT:]
             await wait_for_cleanup(asyncio.create_task(self._commit(changes), name="remote_seal"))
             return self._setting, Request(request_id, RequestState.NOT_APPLIED)
 
     async def change(
-        self, principal: Principal, *, enabled: bool, base_revision: int, request_id: str
+        self, principal: Principal, *, access: Access, base_revision: int, request_id: str
     ) -> Setting:
         """Write the setting once, and answer it as it is then: ``revision_conflict`` when it is
         no longer at the revision read. The same request again writes nothing (another change
@@ -225,7 +227,7 @@ class RemoteAccess:
                         "request_conflict",
                         "This request was read back as not applied: make a new one",
                     )
-                if (same.enabled, same.revision) != (enabled, base_revision + 1):
+                if (same.access, same.revision) != (access, base_revision + 1):
                     raise ManagementError("request_conflict", "This request ID made another change")
                 return self._setting
 
@@ -237,7 +239,7 @@ class RemoteAccess:
                     f"it is at {held.revision}",
                 )
 
-            change = Change(request_id, held.revision + 1, enabled, time.time())
+            change = Change(request_id, held.revision + 1, access, time.time())
             changes = (*self._changes, change)[-KEPT:]
             await wait_for_cleanup(asyncio.create_task(self._commit(changes), name="remote_write"))
             return self._setting
@@ -254,7 +256,7 @@ class RemoteAccess:
             self._unread = error
             self._follow(None, 0)
             return
-        self._follow(self._setting.enabled, self._setting.revision)
+        self._follow(self._setting.access, self._setting.revision)
 
     async def aclose(self) -> None:
         """Let the change being applied finish: the setting stays as written."""

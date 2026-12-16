@@ -11,24 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .remote import (
-    AddressKind,
-    FactName,
-    FactState,
-    Family,
-    Protocol,
-    Reason,
-    RemoteState,
-    RouteSource,
-)
+"""How the management service is reached: its listeners (the local socket, the local entry, the
+network entry) and the Web App the local entry serves. Connection facilities only: which calls
+are allowed is the API's and the security policy's."""
 
-__all__ = [
-    "AddressKind",
-    "FactName",
-    "FactState",
-    "Family",
-    "Protocol",
-    "Reason",
-    "RemoteState",
-    "RouteSource",
-]
+from .listeners import Listeners
+from .web_app import WebApp, app_root
+
+__all__ = ["Listeners", "WebApp", "app_root"]

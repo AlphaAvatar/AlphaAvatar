@@ -141,6 +141,13 @@ export const NO_LOCAL_HOST = {
   devicesAndAccess: async () => undefined,
 };
 
+/** This network's announced Hosts as the services lend them where none can be found (a browser). */
+export const NO_NEARBY = {
+  subscribe: () => () => undefined,
+  snapshot: () => UNSUPPORTED,
+  watch: () => () => undefined,
+};
+
 /** Every saved Host's connection, as one stand-in supervisor's (the managed Host's). */
 export function connectionsOf<T>(supervisor: T) {
   return { chosen: supervisor, of: () => supervisor, supervised: () => [] };

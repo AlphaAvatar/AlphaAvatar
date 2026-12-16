@@ -5,6 +5,14 @@
  */
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+/** A relay service, as an HTTPS proxy a request is sent through (HTTP CONNECT to the request's
+ * own host, `<host_id>.relay.invalid`): TLS to the service as the system trusts it, then end
+ * to end to the Host, pinned as on any route. */
+export interface HttpRelay {
+  readonly host: string;
+  readonly port: number;
+}
+
 export interface HttpRequest {
   readonly method: HttpMethod;
   readonly url: string;
@@ -18,6 +26,8 @@ export interface HttpRequest {
   readonly signal?: AbortSignal;
   /** The whole exchange, answer body included, ends as `timeout` after this long. */
   readonly timeoutMs: number;
+  /** Through a relay service, for a relay route (`relayRoute`); none: directly. */
+  readonly relay?: HttpRelay | null;
 }
 
 /** How the TLS server that answered was trusted: `system` (a certificate the system or
@@ -37,9 +47,11 @@ export interface HttpResponse {
  * No usable HTTP answer: `network` (refused, unreachable; in a browser also CORS and any TLS
  * failure), `timeout`, `aborted` by the caller, `redirected` (the address answered with a
  * redirect, which a transport never follows), or `untrusted`: a certificate neither the system
- * trusts nor matching the pin (native only; `spki` is its pin, for the user to compare).
+ * trusts nor matching the pin (native only; `spki` is its pin, for the user to compare); or
+ * `unsupported`: what was asked this transport cannot do (a relay in a browser, or on a system
+ * too old for one), nothing sent.
  */
-export type TransportFailure = "network" | "timeout" | "aborted" | "redirected" | "untrusted";
+export type TransportFailure = "network" | "timeout" | "aborted" | "redirected" | "untrusted" | "unsupported";
 
 export class TransportError extends Error {
   override readonly name = "TransportError";
@@ -69,6 +81,8 @@ export interface ObserveRequest {
   readonly protocol: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /** Through a relay service, as for any request. */
+  readonly relay?: HttpRelay | null;
 }
 
 /** A transport as the services borrow it: they send through it, and never close it. */

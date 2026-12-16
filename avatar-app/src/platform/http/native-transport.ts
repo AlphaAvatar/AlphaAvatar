@@ -126,6 +126,7 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
         body: request.body ?? null,
         timeoutMs: request.timeoutMs,
         pin: request.pin ?? null,
+        relay: request.relay ?? null,
       };
 
       noted(id, request.signal, request.method, request.url, request.timeoutMs);
@@ -151,6 +152,7 @@ export function nativeTransport(module: NativeTransportModule, runtime: string, 
         version: request.version,
         protocol: request.protocol,
         timeoutMs: request.timeoutMs,
+        relay: request.relay ?? null,
       };
       noted(id, request.signal, "OBSERVE", given.url, request.timeoutMs);
       const outcome = await exchange(id, module.observe(owner, id, given), request.timeoutMs, request.signal);

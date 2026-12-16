@@ -11,6 +11,35 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .remote import RequestState
+"""Remote access's enums: how it stands and what it reads of the network (``remote``), and what
+became of a change of its setting (``setting``)."""
 
-__all__ = ["RequestState"]
+from .remote import (
+    AddressKind,
+    FactName,
+    FactState,
+    Family,
+    NearbyReason,
+    NearbyState,
+    Protocol,
+    Reason,
+    RelayState,
+    RemoteState,
+    RouteSource,
+)
+from .setting import RequestState
+
+__all__ = [
+    "AddressKind",
+    "FactName",
+    "FactState",
+    "Family",
+    "NearbyReason",
+    "NearbyState",
+    "Protocol",
+    "Reason",
+    "RelayState",
+    "RemoteState",
+    "RequestState",
+    "RouteSource",
+]

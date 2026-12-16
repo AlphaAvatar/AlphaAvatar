@@ -14,7 +14,8 @@
 """The Host management service: the Host's outermost layer, reached through its local socket by
 its own user and over the network by paired devices.
 
-``service`` assembles it and owns its lifecycle; ``components`` hold its business (the Avatar,
-pairing, devices, configuration, operations) without HTTP; ``security`` decides who calls and
-what each action needs; ``api`` adapts HTTP to the components; ``access`` holds the listeners and
-invitations; ``client`` is the local CLI's way in."""
+``service`` assembles it and owns its lifecycle; ``components`` hold what it is made of, by
+function (the Avatar, configuration, operations, pairing and its invitations, devices, the
+entries it is reached by, remote access and its relay), what decides knowing nothing of the
+network; ``security`` decides who calls and what each action needs; ``api`` adapts HTTP to the
+components; ``client`` is the local CLI's way in."""

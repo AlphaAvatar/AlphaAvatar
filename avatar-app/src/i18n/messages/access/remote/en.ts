@@ -97,8 +97,7 @@ export const remote = {
     title: "Remote-access result unknown",
     lead: (host: string) => `The route closed before ${host} confirmed the change.`,
     tag: "Unknown",
-    valueOff: "Do not assume remote access is off",
-    valueOn: "Do not assume remote access is on",
+    value: (part: string, on: boolean) => `Do not assume ${part} is ${on ? "on" : "off"}`,
     note: "Check the Host through an available route. If none is available, use a local authorized device.",
     action: "Check original change",
     busy: "Reading the change…",
@@ -143,7 +142,7 @@ export const remote = {
     check: "Check connection",
     connected: (route: string, network: string) => `Connected · ${route} · ${network}`,
     notConnected: "Not connected now",
-    routes: { local: "This device", lan: "Local network", remote: "Direct internet connection" },
+    routes: { local: "This device", lan: "Local network", remote: "Direct internet connection", relay: "Through the relay" },
     results: "This check",
     reached: (route: string) => `Reached · ${route}`,
     missed: (route: string, problem: string | null) => `Not reached · ${route}${problem === null ? "" : ` (${problem})`}`,
@@ -209,12 +208,68 @@ export const remote = {
    * whatever remote access is (a public IP, an EIP, a name); remote access opens the others. */
   entries: {
     caption: (host: string) => `How devices reach ${host}`,
-    sources: { asked: "Named for an invitation", configured: "Set on the Host", automatic: "Published by remote access" },
+    sources: { asked: "Named for an invitation", configured: "Set on the Host", automatic: "Published by remote access", relay: "Relay service, end to end encrypted" },
     reach: { public: "public address", named: "name", private: "local network", cgnat: "carrier's network", loopback: "this computer" },
     line: (address: string, source: string, reach: string) => `${address} · ${source} · ${reach}`,
     stays: (host: string) => `${host}'s settings keep the routes set on it open, whatever remote access is.`,
     offOpen: (host: string) => `Remote access is off, but ${host}'s settings keep a route from outside open: turning remote access off does not close it.`,
     turnOffKeeps: (host: string, routes: string) => `${host}'s settings keep ${routes} open: turning remote access off does not close it, and this computer's own management stays as it is.`,
+  },
+  /** The ways in besides from outside: devices on the Host's network, and the relay. Each is
+   * its own switch of the same setting, changed and read back as one. */
+  parts: {
+    caption: "Other ways in",
+    names: { nearby: "access on this network", outside: "remote access", relay: "the relay" },
+    on: "On",
+    off: "Off",
+    turnOn: "Turn on",
+    turnOff: "Turn off",
+    nearby: {
+      label: "Devices on this network",
+      note: "Devices on the same network can find this Host. Finding it grants nothing: a device still pairs with the Host's code and your approval.",
+      announced: (name: string) => `On · announced as "${name}"`,
+      unannounced: "On · not announced",
+      reasons: {
+        no_responder: "This system has no announcement service (on Linux, Avahi): devices on this network can still connect by an invitation.",
+        responder_failed: "The announcement stopped: it is tried again.",
+      },
+      unavailable: "On · its network entry could not listen",
+    },
+    relay: {
+      label: "Encrypted relay",
+      note: "Used only when no direct route works. The connection stays encrypted end to end with the Host's own key: the relay service sees who connects and how much, never the content.",
+      states: { off: "Off", unconfigured: "On · no relay service is set on this Host", linking: "On · linking to the relay…", linked: "On · linked", unavailable: "On · its network entry could not listen" },
+      service: (url: string) => `Relay service: ${url}`,
+      problem: (problem: string) => `Last problem: ${problem}`,
+      setup: "A relay service is deployed and set on the Host by whoever runs it (see the relay guide). Devices on this network do not need one.",
+    },
+  },
+  partDialog: {
+    cancel: "Cancel",
+    nearbyOn: {
+      title: "Allow devices on this network?",
+      lead: (host: string) => `${host} will listen on this network and announce itself, so that nearby devices can find it.`,
+      line: "A device that finds it still pairs with the Host's code and your approval: being found grants nothing.",
+      confirm: "Allow",
+    },
+    nearbyOff: {
+      title: "Stop devices on this network?",
+      lead: (host: string) => `${host} stops announcing itself and closes the entry it opened for this network, unless another way in needs it.`,
+      line: "Paired devices keep their access: they reach the Host by its other routes.",
+      confirm: "Stop",
+    },
+    relayOn: {
+      title: "Use the encrypted relay?",
+      lead: (host: string) => `${host} links to the relay service set on it, so that paired devices can reach it when no direct route works.`,
+      line: "Encrypted end to end with the Host's own key: the relay sees who connects and how much, never the content.",
+      confirm: "Use the relay",
+    },
+    relayOff: {
+      title: "Stop using the relay?",
+      lead: (host: string) => `${host} unlinks from the relay: devices reach it only by direct routes.`,
+      line: "A device connected through the relay now loses that connection.",
+      confirm: "Stop",
+    },
   },
   refusal: {
     held: (host: string) => `Another change of ${host}'s remote access is still being checked: nothing was sent.`,

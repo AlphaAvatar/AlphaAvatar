@@ -638,7 +638,7 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [cli/doctor.md](docs/cli/doctor.md) | Static/runtime diagnosis, external-service controls, reports, evidence and timing metrics. |
 | [cli/dev.md](docs/cli/dev.md) | Development-mode startup, defaults, logging and supported options. |
 | [cli/start.md](docs/cli/start.md) | Service-mode startup, configuration overrides and operating behavior. |
-| [cli/host.md](docs/cli/host.md) | The Host management service: who starts and stops what, settings, the Host's identity, pairing devices and the management API. |
+| [cli/host.md](docs/cli/host.md) | The Host management service: who starts and stops what, settings, the Host's identity, pairing devices, remote access and the self-hostable relay (`host relay`: who operates it, deployment, limits), and the management API. |
 | [cli/test.md](docs/cli/test.md) | Proposed capability-test command; not available, and whether to offer it is undecided (Roadmap QA-06). |
 | [cli/cli.html](docs/cli/cli.html) | Recorded CLI display gallery; illustrative output, not live service or benchmark evidence. |
 | [cli/cli-output.json](docs/cli/cli-output.json) | The recorded screens both CLI output pages are generated from, with their text in each language and the colors of the 4-bit codes (the docs site uses them too); a `terminal NAME` code block in a document shows panel NAME (`scripts/docs/cli_preview.py`). |

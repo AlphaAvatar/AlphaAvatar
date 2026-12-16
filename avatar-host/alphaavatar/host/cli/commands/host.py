@@ -595,3 +595,50 @@ def devices(*, revoke: str | None) -> int:
         )
     report.write()
     return 0
+
+
+def relay(path: Path) -> int:
+    """``alphaavatar host relay``: the relay service in the foreground, as its operator's settings
+    file says (``components.remote.relay.config``), until SIGINT or SIGTERM: 0 then; 2 when its
+    settings or TLS files are refused; 1 when it cannot listen. Run on a server devices and Hosts
+    both reach; a Host links to it when its settings name it and remote access allows it."""
+    import asyncio
+    import ssl
+
+    from alphaavatar.host.service.application.signals import shutdown_signals
+    from alphaavatar.host.service.management.components.remote.relay import (
+        RelayServer,
+        context_of,
+        relay_server_config,
+    )
+
+    try:
+        config = relay_server_config(path)
+        context = None
+        if config.tls is not None:
+            context = context_of(config.tls.certificate, config.tls.key)
+    except (ValueError, OSError, ssl.SSLError) as error:
+        print(f"Cannot start the relay: {error}", file=sys.stderr)
+        return 2
+
+    async def run() -> int:
+        relay = RelayServer(config, context=context)
+        stopped = asyncio.Event()
+        try:
+            await relay.start()
+        except OSError as error:
+            print(
+                f"The relay cannot listen on {config.listen}:{config.port}: {error}",
+                file=sys.stderr,
+            )
+            return 1
+
+        try:
+            print(f"Relay for {config.url}, listening on {config.listen}:{relay.port}", flush=True)
+            with shutdown_signals(stopped.set):
+                await stopped.wait()
+        finally:
+            await relay.close()
+        return 0
+
+    return asyncio.run(run())

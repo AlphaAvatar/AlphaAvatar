@@ -38,6 +38,7 @@ public final class BridgeRouter: @unchecked Sendable {
     static let operations: Set<String> = [
         "pairing", "decision", "held", "approve", "reject", "outcome", "cancelAuthentication", "settled", "close",
         "host", "service", "openApp", "verify", "openLocal", "closeLocal", "localOperation", "session", "codeOperation", "invite", "devices", "revoke",
+        "remote", "changeRemote",
     ]
 
     let context: BridgeContext
@@ -71,6 +72,41 @@ public final class BridgeRouter: @unchecked Sendable {
         guard args.keys.contains("replaces") else { throw BridgeError.invalid("replaces") }
         return args["replaces"] is NSNull ? nil : try string(args, "replaces", "[0-9a-f]{16}")
     }
+    /// A remote access change's request ID (22 base64url characters, the page's own).
+    static func remoteRequest(_ args: JSONObject) throws -> String { try string(args, "requestId", "[A-Za-z0-9_-]{22}") }
+
+    /// A boolean named `name`, a JSON boolean only (never a number standing for one).
+    static func flag(_ args: JSONObject, _ name: String) throws -> Bool {
+        guard let value = args[name] else { throw BridgeError.invalid(name) }
+        #if canImport(Darwin)
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw BridgeError.invalid(name) }
+        return number.boolValue
+        #else
+        guard let flag = value as? Bool else { throw BridgeError.invalid(name) }
+        return flag
+        #endif
+    }
+
+    /// A revision: a whole number, 0 or more (never a boolean standing for one).
+    static func revision(_ args: JSONObject) throws -> Int {
+        guard let value = args["baseRevision"] else { throw BridgeError.invalid("baseRevision") }
+        #if canImport(Darwin)
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { throw BridgeError.invalid("baseRevision") }
+        #endif
+        guard let revision = value as? Int, revision >= 0 else { throw BridgeError.invalid("baseRevision") }
+        return revision
+    }
+
+    /// A change to read back: its request ID and base revision, both or neither (`null` or absent).
+    static func readBack(_ args: JSONObject) throws -> (requestId: String, baseRevision: Int)? {
+        let given = { (name: String) in args[name] != nil && !(args[name] is NSNull) }
+        switch (given("requestId"), given("baseRevision")) {
+        case (false, false): return nil
+        case (true, true): return (try remoteRequest(args), try revision(args))
+        default: throw BridgeError.invalid("requestId")
+        }
+    }
+
     /// A Host ID, or none (`null`: a decision held from before Hosts were named).
     static func optionalHost(_ args: JSONObject) throws -> String? { args["hostId"] is NSNull || args["hostId"] == nil ? nil : try host(args) }
 
@@ -147,6 +183,14 @@ public final class BridgeRouter: @unchecked Sendable {
             return try await recovery.devices(host: try Self.host(args))
         case "revoke":
             return await recovery.revoke(try Self.device(args), host: try Self.host(args))
+        case "remote":
+            let host = try Self.host(args)
+            let read = try Self.readBack(args)
+            return await recovery.remote(host: host, requestId: read?.requestId, baseRevision: read?.baseRevision)
+        case "changeRemote":
+            return await recovery.changeRemote(
+                host: try Self.host(args), nearby: try Self.flag(args, "nearby"), outside: try Self.flag(args, "outside"),
+                relay: try Self.flag(args, "relay"), baseRevision: try Self.revision(args), requestId: try Self.remoteRequest(args))
         default:
             throw BridgeError.unsupported(op)
         }

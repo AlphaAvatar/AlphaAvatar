@@ -13,12 +13,12 @@ import { colors } from "../../src/theme";
 import { rowGroupOf } from "../support/screens";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { TextProvider } from "../../src/i18n";
-import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView } from "../../src/protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView, type RemoteSetting } from "../../src/protocol";
 import { AccessScreen, type AccessFrame, type TextOut } from "../../src/screens/settings/hosts/host/access/devices/AccessScreen";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { HostAccess } from "../../src/services/access/host-access";
-import type { AccessPort, Change } from "../../src/services/access/ports";
+import type { AccessPort, Change, RemoteChange, RemoteRead } from "../../src/services/access/ports";
 import { settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 import { useAccess } from "../../src/services/react";
@@ -58,6 +58,8 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
     invite: jest.fn(async (_hostId: string, _operation: string, _replaces: string | null, _signal: AbortSignal): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued() })),
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId, "Old laptop") })),
+    remote: jest.fn(async (_hostId: string, _request: { readonly id: string; readonly baseRevision: number } | null, _signal: AbortSignal): Promise<Change<RemoteRead>> => ({ outcome: "unknown" })),
+    changeRemote: jest.fn(async (_hostId: string, _change: RemoteChange, _signal: AbortSignal): Promise<Change<RemoteSetting>> => ({ outcome: "unknown" })),
     decides: {
       kinds: ["invitation"] as readonly ("invitation" | "local")[],
       approve: jest.fn(async (_request: PairingRequest, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device("d2", "Studio iPhone") })),
@@ -716,7 +718,7 @@ describe("several invitations held (review of 0ee72b0b, item 2)", () => {
   it("B found made, asking about A stopped: B said not confirmed yet, as last confirmed, A held; Continue checking pressed: A asked, B confirmed and offered (review of ba93b774)", async () => {
     const [A, B] = ["aW52aXRhdGlvbi1hLTAwMDE", "aW52aXRhdGlvbi1iLTAwMDE"];
     const records = new MemoryRecords();
-    records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": [A, B].map((operation) => ({ kind: "invite", hostId: HOST, operation, before: null })) } }));
+    records.values.set("alphaavatar.access", JSON.stringify({ version: 2, held: { "entry-1": [A, B].map((operation) => ({ kind: "invite", hostId: HOST, operation, before: null })) } }));
     const given = port({}, records);
     const kept = () => (JSON.parse(records.values.get("alphaavatar.access") ?? '{"held":{}}') as { held: Record<string, { operation: string }[]> }).held["entry-1"]?.map((change) => change.operation) ?? [];
     given.recover.mockImplementation(async (_hostId: string, operation: string) => {
@@ -746,7 +748,7 @@ describe("several invitations held (review of 0ee72b0b, item 2)", () => {
 describe("a made invitation offered only once the Host's code read after it says so; held ones checked on (review of ba93b774)", () => {
   const [A, B] = ["aW52aXRhdGlvbi1hLTAwMDE", "aW52aXRhdGlvbi1iLTAwMDE"];
   const heldOf = (records: MemoryRecords) => (JSON.parse(records.values.get("alphaavatar.access") ?? '{"held":{}}') as { held: Record<string, { operation: string }[]> }).held["entry-1"]?.map((change) => change.operation) ?? [];
-  const holding = (records: MemoryRecords, changes: { operation: string; before: string | null }[]) => records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": changes.map((change) => ({ kind: "invite", hostId: HOST, ...change })) } }));
+  const holding = (records: MemoryRecords, changes: { operation: string; before: string | null }[]) => records.values.set("alphaavatar.access", JSON.stringify({ version: 2, held: { "entry-1": changes.map((change) => ({ kind: "invite", hostId: HOST, ...change })) } }));
 
   it("item 1: B found made after the page read A: offered as current at once, before any later reading; nothing to create over it, nothing made", async () => {
     const [G_A, G_B] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];

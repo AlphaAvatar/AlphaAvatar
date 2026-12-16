@@ -13,6 +13,7 @@ import {
   helloSchema,
   normalizeHostAddress,
   refusal,
+  relayRoute,
   type AvatarView,
   type CodeOperation,
   type ConfigList,
@@ -26,6 +27,7 @@ import {
   type PairingPoll,
   type PairingRequest,
   type PairingView,
+  type RemoteAccess,
   type RemoteSetting,
   type RemoteStatus,
   type SignedChallenge,
@@ -103,6 +105,9 @@ const TRANSPORT_KINDS = {
   aborted: "aborted",
   redirected: "redirected",
   untrusted: "untrusted",
+  // A route this platform cannot take (a relay in a browser): that route not reached, the others
+  // tried as ever.
+  unsupported: "unreachable",
 } as const;
 
 /** The error a transport's failure stands for. */
@@ -217,16 +222,19 @@ export class HostClient {
       body = JSON.stringify(options.body ?? {});
     }
 
+    // A relay route is reached through its service, by CONNECT to the Host's tunnel name.
+    const relay = relayRoute(this.baseUrl);
     let response;
     try {
       response = await this.#transport.send({
         method,
-        url: `${this.baseUrl}${path}`,
+        url: `${relay?.tunnel ?? this.baseUrl}${path}`,
         headers,
         body,
         signal: options.signal,
         timeoutMs,
         pin: this.#pin,
+        relay: relay === null ? null : { host: relay.host, port: relay.port },
       });
     } catch (error) {
       throw failed(error);
@@ -328,10 +336,12 @@ export class HostClient {
     const observe = this.#transport.observe;
     if (observe === undefined) return null;
     const path = ENDPOINTS["host.identity"].path;
+    const relay = relayRoute(this.baseUrl);
     let response: HttpResponse;
     try {
       response = await observe.call(this.#transport, {
-        origin: this.baseUrl,
+        origin: relay?.tunnel ?? this.baseUrl,
+        relay: relay === null ? null : { host: relay.host, port: relay.port },
         path: "/api/host/identity",
         version: APP_VERSIONS.version,
         protocol: APP_VERSIONS.protocol,
@@ -489,8 +499,9 @@ export class HostClient {
 
   /** `PUT /api/remote/setting`: enable remote access or not, over the revision read, under a
    * request ID of this App's (22 base64url characters), sent once. */
-  changeRemote(change: { readonly enabled: boolean; readonly baseRevision: number; readonly requestId: string }, options: CallOptions = {}): Promise<RemoteSetting> {
-    const body = { enabled: change.enabled, base_revision: change.baseRevision, request_id: change.requestId };
+  changeRemote(change: { readonly access: RemoteAccess; readonly baseRevision: number; readonly requestId: string }, options: CallOptions = {}): Promise<RemoteSetting> {
+    const { nearby, outside, relay } = change.access;
+    const body = { nearby, outside, relay, base_revision: change.baseRevision, request_id: change.requestId };
     return this.#call("remote.change", this.#timeouts.pairing, { ...options, auth: true, body });
   }
 

@@ -1,5 +1,5 @@
 /**
- * Connection invitations, as a Host makes them (avatar-host management/access/invitation.py):
+ * Connection invitations, as a Host makes them (avatar-host management/components/pairing/invitation.py):
  * one link with what a device needs to reach the Host and ask to pair. Version 2:
  *
  *     alphaavatar://pair?v=2&ik=IDENTITY_KEY&code=CODE&g=GENERATION&expires=TIME&r=ROUTE[&r=ROUTE...][&spki=PIN]

@@ -26,6 +26,10 @@ configuration, which may be missing or invalid.
         key: /path/to/host.key
       proxy_certificate: /path/to/fullchain.pem  # Advanced, off by default: a trusted TLS proxy
       origins: []          # Web App origins a browser may call the network entry from
+      relay:               # A relay service its operator runs (`alphaavatar host relay`)
+        url: https://relay.example.org  # Where it is reached: https, its host and port only
+        token: …           # The operator's token, when the relay links only Hosts with one
+        ca: /path/to/ca.pem  # Only for a relay whose certificate no system CA signs
 
 The local entry is one origin, ``http://127.0.0.1:<local_port>``, whatever the network entry is
 or becomes: what a browser of this computer keeps there (its device's credential, under that
@@ -43,6 +47,11 @@ proxy into what devices trust: it decrypts the management traffic passing throug
 signature says the Host authorized its key, not that the traffic is end-to-end to the Host. The Host's own user reaches it through a local socket
 regardless; the network listener answers paired devices, and anyone only who the Host is and
 how to pair.
+
+``relay`` names a relay service: when remote access allows it, the Host links to it, and devices
+that no direct route reaches reach the Host through it, their TLS still ending at the Host
+(``components/remote/relay``). Its operator runs it and says its URL and token; with no relay
+named, remote access has no relay to use.
 """
 
 from __future__ import annotations
@@ -50,7 +59,7 @@ from __future__ import annotations
 import ipaddress
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .errors import ManagementError
 
@@ -63,6 +72,24 @@ class TLSConfig(BaseModel):
 
     certificate: str
     key: str
+
+
+class RelayConfig(BaseModel):
+    """A relay service: its URL (https, its host and port only), the operator's token when it
+    asks for one, and a CA file only for a relay whose certificate no system CA signs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    token: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._~+/=-]{16,512}$")
+    ca: str | None = Field(default=None, pattern=r"^/")
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, value: str) -> str:
+        from .components.remote.relay.protocol import service_url
+
+        return service_url(value)
 
 
 class ManagementConfig(BaseModel):
@@ -84,6 +111,8 @@ class ManagementConfig(BaseModel):
     # proxy to it; the proxy then sees the management traffic decrypted.
     proxy_certificate: str | None = Field(default=None, min_length=1)
     origins: list[str] = Field(default_factory=list)
+    # A relay service, for devices no direct route reaches: none until named.
+    relay: RelayConfig | None = None
 
     @model_validator(mode="after")
     def _apart(self) -> ManagementConfig:

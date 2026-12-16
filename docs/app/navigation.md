@@ -34,7 +34,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 - Remote access is a page of Access's (Figma RA00): a row of Access for any paired device, one that may not manage access included (it sees it view only); the path goes up to Access, and its Connection facts (RA14) add themselves after it.
 - Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
-- Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair` and `/scan`. Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
+- Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (Hosts on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
 - The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/request` and `/host-window/recovery`.
 
 ## Leaving, going up, closing and cancelling

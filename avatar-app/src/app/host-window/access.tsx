@@ -11,7 +11,8 @@ import { AccessScreen, type AccessFrame } from "../../screens/settings/hosts/hos
 import { useNow } from "../../screens/settings/hosts/host/now";
 import { HostAccess } from "../../services/access/host-access";
 import { ownerPort } from "../../services/access/ports";
-import { useAccess, useServices } from "../../services/react";
+import { AccessSwitch } from "../../services/access/remote/access-switch";
+import { useAccess, useServices, useSwitch } from "../../services/react";
 
 /** This computer's Host's devices, in its application's own window: read as its own user, a
  * protected review shown, and an invitation or a revocation sent, only while the system's
@@ -24,8 +25,17 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
   const { changes } = useServices();
-  const access = useMemo(() => new HostAccess(ownerPort(bridge, changes.scope("owner"))), [bridge, changes]);
+  const port = useMemo(() => ownerPort(bridge, changes.scope("owner")), [bridge, changes]);
+  const access = useMemo(() => new HostAccess(port), [port]);
   const state = useAccess(access);
+  // Devices on this network, offered when an invitation reaches no other device (KD-63): this
+  // computer's Host, its owner verified, as the window's other changes.
+  const nearby = useMemo(() => new AccessSwitch(port, () => access.snapshot().hostId), [port, access]);
+  const switched = useSwitch(nearby);
+  const unreachable = state.invite.step === "unreachable";
+  useEffect(() => {
+    if (unreachable) void nearby.load();
+  }, [nearby, unreachable]);
   // The window shown again: the verification is told again first (it may have ended while hidden).
   useEffect(() => bridge.shown(() => void access.load()), [bridge, access]);
   // The application's name for the Host, read again whenever the page shows another Host.
@@ -64,6 +74,7 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
       start={start}
       onReview={(id) => navigate.replace(paths.hostRequestOf(id))}
       onRecover={() => navigate.replace(paths.hostRecovery)}
+      nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal() }}
     />
   );
 }

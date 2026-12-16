@@ -20,9 +20,9 @@ from typing import Literal
 
 from pydantic import Field
 
-from ...access.remote.enums import RouteSource
 from ...components.devices.enums import FirstAuthorization
 from ...components.pairing.enums import PairingCodeState, PairingKind, PairingRequestState
+from ...components.remote.enums import RouteSource
 from ...security.enums import Scope
 from .base import Answer, Body, Query
 from .devices import DeviceView

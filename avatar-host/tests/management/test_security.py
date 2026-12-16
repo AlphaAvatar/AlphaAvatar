@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from alphaavatar.host.service.management.api import ManagementAPI
+from alphaavatar.host.service.management.components.remote.schemas import Access
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import (
@@ -169,7 +170,9 @@ async def test_components_refuse_callers_the_policy_does_not_allow_without_http(
     # Remote access: read by anyone paired, changed with pairing's scope only.
     assert refused(lambda: service.remote.setting(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.remote_routes.status(VISITOR)) == "unauthorized"
-    change = service.remote.change(MANAGING, enabled=True, base_revision=0, request_id="r" * 22)
+    change = service.remote.change(
+        MANAGING, access=Access(outside=True), base_revision=0, request_id="r" * 22
+    )
     assert await refused_async(lambda: change) == "forbidden"
 
     # What the policy allows runs, whoever asks through whichever way.

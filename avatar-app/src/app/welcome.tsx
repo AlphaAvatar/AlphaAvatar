@@ -8,7 +8,7 @@ import { useHostRegistry, useLocalHost, useServices } from "../services/react";
 
 export default function Welcome() {
   const navigate = useNavigate();
-  const { registry, localHost } = useServices();
+  const { registry, localHost, nearby } = useServices();
   const saved = useHostRegistry(registry);
   // The desktop application: this computer's Host, found by itself. Found while this page is
   // shown, the App goes on into use; already found when it opened, the page says so.
@@ -38,5 +38,5 @@ export default function Welcome() {
       />
     );
   }
-  return <WelcomeScreen hasHosts={saved.hosts.length > 0} scans={scans} />;
+  return <WelcomeScreen hasHosts={saved.hosts.length > 0} scans={scans} finds={nearby.snapshot().step !== "unsupported"} />;
 }

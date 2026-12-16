@@ -20,7 +20,7 @@ own user and holds every scope. The local entry (this computer's browser over lo
 network entry answer anyone only the bootstrap (``/hello``), the Host's signed identity and
 challenges, and pairing requests (a request's progress and withdrawal to the credential it was
 made with); the local entry alone takes a first device's request without a code, and serves the
-App's Web export (``access/web_app.py``). Every other endpoint needs a paired device's
+App's Web export (``components/entries/web_app.py``). Every other endpoint needs a paired device's
 credential (``Authorization: Bearer``) holding what the security policy says its action needs,
 and the Host's own lifecycle stays the local user's. Bodies and answers are JSON, a change of no
 fields included (``{}``); a refusal is ``{"error": {"code", "message", "details"}}`` with the
@@ -37,9 +37,10 @@ from aiohttp import web
 
 from alphaavatar.host.version import __version__
 
-from ..access import invitation
-from ..access.web_app import WebApp, app_root
+from ..components.entries.web_app import WebApp, app_root
+from ..components.pairing import invitation
 from ..components.pairing.schemas import Replacing
+from ..components.remote.schemas import Access
 from ..security.enums import Channel
 from ..security.limits import RateLimit
 from . import parsing
@@ -370,9 +371,10 @@ class ManagementAPI:
 
     async def _change_remote(self, call: Call) -> Any:
         remote, body = self._service.remote, call.body
+        access = Access(body.nearby, body.outside, body.relay)
         await remote.change(
             call.principal,
-            enabled=body.enabled,
+            access=access,
             base_revision=body.base_revision,
             request_id=body.request_id,
         )

@@ -268,7 +268,7 @@ async def test_an_invitation_names_a_remote_https_address_and_refuses_plain_http
 async def test_on_every_address_an_invitation_names_this_machine_on_its_network(
     paths, owned_addresses, socket_root, monkeypatch
 ):
-    from alphaavatar.host.service.management.access import invitation
+    from alphaavatar.host.service.management.components.pairing import invitation
 
     monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
     service = HostService(paths, ManagementConfig(local_port=0, bind="0.0.0.0", port=0), environ={})
@@ -293,7 +293,7 @@ async def test_an_invitation_lists_every_route_of_the_host_the_one_asked_for_fir
     import json
     from urllib.parse import parse_qs, urlsplit
 
-    from alphaavatar.host.service.management.access import invitation
+    from alphaavatar.host.service.management.components.pairing import invitation
 
     monkeypatch.setattr(invitation, "lan_address", lambda family: "192.168.1.20")
     config = ManagementConfig(local_port=0, bind="0.0.0.0", port=0, url="https://host.example:8443")
@@ -326,7 +326,7 @@ async def test_on_every_ipv6_address_an_invitation_names_this_machine_by_ipv6_ne
 ):
     import socket
 
-    from alphaavatar.host.service.management.access import invitation
+    from alphaavatar.host.service.management.components.pairing import invitation
 
     asked = []
 
@@ -627,7 +627,7 @@ async def test_off_loopback_it_serves_its_own_certificate_whose_pin_it_tells(
 ):
     import ssl
 
-    from alphaavatar.host.service.management.access import invitation
+    from alphaavatar.host.service.management.components.pairing import invitation
     from alphaavatar.host.service.management.security.tls import spki_pin
 
     monkeypatch.setattr(invitation, "lan_address", lambda family=None: "192.0.2.10")

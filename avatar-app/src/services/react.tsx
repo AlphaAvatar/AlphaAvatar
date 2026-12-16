@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import type { AccessState, HostAccess } from "./access/host-access";
+import type { AccessSwitch, SwitchState } from "./access/remote/access-switch";
 import type { HostRemoteAccess, RemoteAccessState } from "./access/remote/remote-access";
 import type { BorrowedConnections } from "./connection/connection-pool";
 import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { connectionState, type ConnectionState, type ConnectionView } from "./connection/connection-view";
 import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
+import type { BorrowedNearby, NearbyState } from "./hosts/nearby";
 import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
 import type { BorrowedPreferences, PreferencesSnapshot } from "./preferences/app-preferences";
 import type { BorrowedSaveModes, SaveModeStep } from "./hosts/save-mode";
@@ -67,6 +69,18 @@ export function useConnections(connections: BorrowedConnections, ids: readonly s
 /** This computer's Host, as the desktop application finds it. */
 export function useLocalHost(localHost: BorrowedLocalHost): LocalHostStep {
   return useSyncExternalStore(localHost.subscribe, localHost.snapshot, localHost.snapshot);
+}
+
+/** A part of remote access switched where devices are invited (KD-63); rendered again on each
+ * change. */
+export function useSwitch(control: AccessSwitch): SwitchState {
+  return useSyncExternalStore(control.subscribe, control.snapshot, control.snapshot);
+}
+
+/** What this network announces, while a page watches it (`nearby.watch`); rendered again on each
+ * change. */
+export function useNearby(nearby: BorrowedNearby): NearbyState {
+  return useSyncExternalStore(nearby.subscribe, nearby.snapshot, nearby.snapshot);
 }
 
 /** The registry's current list, for a component; it renders again on each change. */

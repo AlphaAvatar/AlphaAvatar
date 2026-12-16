@@ -9,6 +9,7 @@ alphaavatar host stop
 alphaavatar host locate
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
+alphaavatar host relay --config FILE
 alphaavatar stop
 ```
 
@@ -308,16 +309,30 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
 
 ## Remote access
 
-Paired devices reaching the Host directly from outside its network, as far as that network
-allows. There is no relay, tunnel or discovery service: the Host publishes the routes it found in
-its [signed document](#the-hosts-identity), and a device tries them as it tries any other route,
-proving the Host's identity over each before anything secret is sent. Whether any network lets a
-connection in cannot be promised: a router behind the carrier's NAT (CGNAT), one that answers no
-mapping protocol, a provider that blocks incoming connections, or a phone network that reaches no
-IPv6 address all keep it from working.
+How paired devices reach the Host from elsewhere: three ways, each its own switch of one setting.
+
+- **Devices on this network** (`nearby`): the Host listens on its network entry and announces it
+  there (DNS-SD, `_alphaavatar._tcp`, its `id` the Host's host_id) through the system's own
+  responder: `dns-sd` on macOS, `avahi-publish` on Linux (none: not announced, said so; devices
+  can still use an invitation). Being announced makes the Host a candidate only: a device that
+  finds it proves its identity and pairs as at any address (the code, the owner's approval).
+- **From outside its network** (`outside`): the gateway is asked for mappings, below.
+- **Through a relay** (`relay`): the Host links to the relay service its settings name
+  (`management.relay`; [`host relay`](#host-relay) runs one, deployed by whoever operates it) and publishes the relay's route (`https://<relay>/v1/hosts/<host_id>`) while
+  linked. A device takes it only once its direct routes failed, through the relay by HTTP
+  CONNECT, the TLS still ending at the Host's own key: the relay sees who connects and how much,
+  never the content, and is no source of identity. With no relay named, the switch is on and
+  `unconfigured`.
+
+The Host publishes the routes each way opened in its [signed document](#the-hosts-identity), and
+a device tries them as it tries any other route, proving the Host's identity over each before
+anything secret is sent. Whether any network lets a connection in cannot be promised: a router
+behind the carrier's NAT (CGNAT), one that answers no mapping protocol, a provider that blocks
+incoming connections, or a phone network that reaches no IPv6 address all keep the direct ways
+from working; the relay then is the way left.
 
 - **The setting** (`settings/host/remote.json`) is declarative and versioned: a client writes
-  whether remote access is enabled over the revision it read, under a request ID of its own (22
+  the whole access it allows (`nearby`, `outside`, `relay`) over the revision it read, under a request ID of its own (22
   base64url characters); the Host writes it once, its revision one higher. A request whose answer
   was lost is read back by that ID (`GET /api/remote/setting?request_id=…&base_revision=…`):
   `applied` (at which revision), `not_applied` (every change after its base is kept, and it is
@@ -332,10 +347,10 @@ IPv6 address all keep it from working.
   whose store is of another version or has a field of another type or range (the text `"false"`
   for a boolean, a time in milliseconds), leaves remote access off and its setting unknown,
   never written over; the Host still starts.
-- **While enabled**, the Host listens on its network entry: the one set, or, with no `bind`, one of
-  its own on every address at `port` (IPv4, and IPv6 where this machine has it). A `bind` on
-  loopback is a TLS proxy's to expose: remote access then has no entry of its own
-  (`listener_unavailable`). It then asks the gateway to let connections in, by PCP (RFC 6887),
+- **While any way is allowed**, the Host listens on its network entry: the one set, or, with no
+  `bind`, one of its own on every address at `port` (IPv4, and IPv6 where this machine has it). A
+  `bind` on loopback is a TLS proxy's to expose: remote access then has no entry of its own
+  (`listener_unavailable`). From outside, it asks the gateway to let connections in, by PCP (RFC 6887),
   then NAT-PMP (RFC 6886), then UPnP-IGD, the protocol that held the last mapping first. It renews
   each mapping halfway through its lifetime (two hours asked), reads the network again every five
   minutes to follow a new address or prefix (removing a mapping that leads nowhere and mapping
@@ -393,7 +408,8 @@ IPv6 address all keep it from working.
   `off`, `checking`, `candidate` (routes published), `unavailable` with why (`cgnat`,
   `double_nat`, `gateway_unsupported`, `mapping_refused`, `no_network`, `listener_unavailable`,
   `address_unknown`), or `unknown` (a reading failed); what it read of the network, each fact with
-  its own time; the mappings it holds. It never says a route is reachable: a mapping granted, an
+  its own time; the mappings it holds on its network now; `nearby` (announced or not, and why);
+  and `relay` (its state, service, route, last problem). It never says a route is reachable: a mapping granted, an
   address found or the Host's own reading are candidates only. Only a device that reached a route
   from another network can verify it, and the App keeps that evidence on the device (its network,
   the route, the result and the time).
@@ -405,6 +421,103 @@ IPv6 address all keep it from working.
   request without a code is never taken over the network entry.
 - **Your own domain** (a dynamic DNS name, a certificate an authority signs, a proxy in front) is
   advanced, through `url`, `tls` and `proxy_certificate`; the ordinary path needs none of it.
+
+## `host relay`
+
+A relay is where a device reaches its Host when no direct route does (the Host behind a
+carrier's NAT, say): both connect out to the relay, and the relay splices their connections. It
+also keeps each linked Host's latest signed document, so that a device whose saved routes all
+stopped working can read where the Host is now.
+
+The relay is trusted with neither identity nor content. A device's connection to the Host is
+the same TLS as on any route, ending at the Host and pinned to its key: the relay passes
+ciphertext. A document read from the relay counts only once the device verified it with the
+Host identity it saved. What the relay does see: which Host is linked, which addresses tunnel to
+it, when, and how much passes.
+
+### Who runs it, and what it takes
+
+The relay is a separate deployment, made once by whoever operates it: not a step for the people
+who pair a device with a Host. It is not deployed by the Host, and nothing configures a cloud
+server, a DNS record or a security group for it. Its operator:
+
+1. Runs it on a server both the devices and the Host reach: a public address (an EIP, say), and
+   a name in DNS for it.
+2. Gets a certificate for that name that a system certificate authority signs (Let's Encrypt,
+   say): devices check the relay's certificate as the system does.
+3. Opens the relay's port (443 by default) to the internet in the server's firewall and the
+   cloud provider's security group.
+4. Writes its settings file (below) and runs `alphaavatar host relay --config FILE`, under a
+   service manager of their choice (none is packaged for it yet).
+5. Gives each Host's owner the relay's URL and, when the relay asks for one, a token. The Host's
+   settings name them:
+
+   ```yaml
+   management:
+     relay:
+       url: https://relay.example.org   # https, its host and port only
+       token: …                         # When the relay links only Hosts with a token
+       ca: /path/to/ca.pem              # Only for a relay whose certificate no system CA signs
+   ```
+
+   Then remote access's relay switch, in the App, lets the Host link to it.
+
+### Settings
+
+```yaml
+url: https://relay.example.org     # Where Hosts and devices reach it (what Hosts sign)
+listen: 0.0.0.0                    # The address it listens on (default 0.0.0.0)
+port: 443                          # Its port (default 443)
+tls:                               # PEM files: a certificate a system CA signs for url
+  certificate: /etc/alphaavatar-relay/fullchain.pem
+  key: /etc/alphaavatar-relay/privkey.pem
+tokens: []                         # Operator tokens a Host links with; empty: any Host
+keep_days: 30                      # How long a Host's document is kept after its link ends
+limits:
+  hosts: 1000                      # Hosts linked at once
+  streams_per_host: 16             # Tunnels to one Host at once
+  connections_per_address: 32      # A device address's tunnels and reads at once
+  connections: 4096                # Connections of any kind at once
+```
+
+Without `tls` it speaks plain HTTP, for a TLS proxy in front of it on the same machine: then it
+listens on a loopback address only, unless `plain: true` says the proxy is elsewhere on a
+private network. Settings it cannot take stop it before it listens, saying which (exit code 2);
+an address it cannot listen on, exit code 1; SIGINT or SIGTERM end it (0).
+
+### How it works
+
+- **A Host links** with `GET /v1/hosts/<host_id>/link` and `Upgrade: alphaavatar-relay-link/1`,
+  then one JSON object per line. The relay sends a challenge; the Host answers with its identity
+  key and its signature over the challenge, its host_id and the relay's URL (a signature made
+  for one relay links at no other), and the token when the relay asks for one. The relay checks
+  that the key's hash is the host_id and the signature is the key's: anyone else's link for that
+  host_id is refused. A newer link of the same Host replaces an older one.
+- **A device tunnels** with `CONNECT <host_id>.relay.invalid:443 HTTP/1.1`, the standard HTTPS
+  proxy request. The relay tells the Host over its link; the Host opens a stream for it
+  (`GET /v1/hosts/<host_id>/streams/<id>`), which the relay splices to the device's tunnel. The
+  Host splices its stream to its own network entry, so the device's TLS ends at the Host.
+- **A device reads a document** with `GET /v1/hosts/<host_id>/document`: the document the Host
+  last published and its signature, or `404`. The Host publishes it when it links, when its
+  routes change, and every 6 hours; the relay keeps the highest sequence the Host signed of
+  itself.
+- **The Host links again** after its link fails, later each time (1 s to 60 s, jittered), and
+  publishes its relay route (`https://relay.example.org/v1/hosts/<host_id>`) only while linked.
+
+Answers: `404` for a Host not linked, `429` past a device address's or a Host's tunnels, `503`
+when the Host's link ended or no more Hosts can link, `504` when the Host did not open a stream
+within 10 s. Timeouts: 10 s for a head, a TLS handshake or a Host's answer to its challenge;
+a link with nothing from its Host for 90 s (the relay pings every 30 s), a tunnel with nothing
+either way for 300 s.
+
+### Not done yet
+
+- Documents are kept in memory: a restarted relay has none until each Host links again.
+- No service unit, package or container image is provided for it, and nothing makes its
+  certificate: its operator sets up the server, the name, the certificate and the port.
+- Its limits count connections, not bandwidth: no rate or quota per Host.
+- There is no zero-configuration path: neither the relay nor a cloud server for it is set up by
+  the App or the Host.
 
 ## The macOS desktop application
 
@@ -516,9 +629,9 @@ hash of all of it.
 | `PUT /api/pairing/local/window` | the local user | Whether the Host application's window is shown |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one (asked again: revoked, or `not_found` once gone) |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
-| `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`enabled`, `revision`, the request that wrote it); with `request_id` and `base_revision`, what became of that change |
-| `PUT /api/remote/setting` | pair | Enable remote access or not (`enabled`, `base_revision`, `request_id`), written once |
-| `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: its state and why, the routes it publishes, what it read and the mappings it holds |
+| `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`nearby`, `outside`, `relay`, `revision`, the request that wrote it); with `request_id` and `base_revision`, what became of that change (`access` the one it set) |
+| `PUT /api/remote/setting` | pair | The access allowed, whole (`nearby`, `outside`, `relay`, `base_revision`, `request_id`), written once |
+| `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: from outside its state and why, the routes it publishes, what it read and the mappings it holds on its network now; `nearby` (announced or not, and why); `relay` (its state, service, route, last problem) |
 | `POST /api/host/stop` | the local user | Stop the Host |
 
 - **Operations.** Starting or stopping the Avatar, a check and Doctor answer `202` with an

@@ -10,13 +10,15 @@
  */
 import { useState, type ReactNode } from "react";
 
-import { ButtonRow, FactCard, Grid, GridCell, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
+import { Body, ButtonRow, FactCard, Grid, GridCell, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
 import { QrCode } from "../../../../../../components/content/qr-code";
+import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { DeviceView, PairingRequest } from "../../../../../../protocol";
 import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/access/host-access";
+import type { SwitchState } from "../../../../../../services/access/remote/access-switch";
 
 /** Handing an invitation's link on, each way only where the platform can (from the route). */
 /** Handing the invitation on: copying may still fail where offered; a share sheet closed without
@@ -84,6 +86,58 @@ interface Ctx {
   readonly open: (focus: Focus) => void;
   readonly confirming: boolean;
   readonly setConfirming: (shown: boolean) => void;
+  /** Devices on this network, allowed from here when an invitation reaches no other device. */
+  readonly nearby: NearbyOffer | null;
+}
+
+/** Devices on this network as this page offers them (KD-63): the switch as read and changed, and
+ * whether its confirmation is shown. */
+interface NearbyOffer {
+  readonly state: SwitchState;
+  readonly allow: () => void;
+  readonly check: () => void;
+  readonly asking: boolean;
+  readonly setAsking: (shown: boolean) => void;
+}
+
+/** What the invitation not offered says of devices on this network, and how they are allowed:
+ * asked first, sent once; its answer lost, read back; allowed, the invitation made again. */
+function nearbyOffer(c: Ctx, again: () => void): Partial<Shown> {
+  const offer = c.nearby;
+  if (offer === null || offer.state.setting === null) return {};
+
+  const n = c.a.invite.nearby;
+  const change = offer.state.change;
+  const allow: ButtonProps = { label: n.allow, onPress: () => offer.setAsking(true), primary: true };
+  const dialog = (
+    <Dialog
+      visible={offer.asking}
+      title={n.dialogTitle}
+      lead={n.dialogLead(c.host)}
+      onCancel={{ label: n.cancel, onPress: () => offer.setAsking(false) }}
+      actions={[
+        {
+          label: n.confirm,
+          onPress: () => {
+            offer.setAsking(false);
+            offer.allow();
+          },
+          primary: true,
+        },
+      ]}
+    >
+      <Body>{n.dialogLine}</Body>
+    </Dialog>
+  );
+  if (change.step === "sending") return { status: n.allowing, actions: [] };
+  if (change.step === "done" && change.what === "nearby" && change.on) return { notice: n.allowed, actions: [{ label: n.again, onPress: again, primary: true }] };
+  if (change.step === "unknown") {
+    const card: FactModel = { caption: n.caption, title: n.unknown, tone: "waiting", lines: [n.unknownLine(c.host)] };
+    return { facts: [card], actions: [{ label: n.check, onPress: offer.check, primary: true, busy: change.checking ? n.checking : null }] };
+  }
+  const notice = change.step === "refused" ? n.refused(change.code) : change.step === "not_applied" ? n.notApplied(c.host) : change.step === "untold" ? n.untold(c.host) : undefined;
+  if (offer.state.setting.nearby) return { notice: notice ?? n.on };
+  return { notice, facts: [{ caption: n.caption, title: n.allow, lines: [n.line] }], actions: [allow], body: dialog };
 }
 
 /** Every device uses Avatar; what it was given besides (Figma P00's three permissions). */
@@ -223,8 +277,11 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
         status: a.working,
         actions: [{ label: i.leave, onPress: c.home }],
       };
-    case "unreachable":
-      return { title: i.unreachable, lead: step.problem, facts: [{ caption: i.invitation, title: i.notOffered, lines: [i.notOfferedLine] }], note: i.unreachableNote };
+    case "unreachable": {
+      const notOffered: FactModel = { caption: i.invitation, title: i.notOffered, lines: [i.notOfferedLine] };
+      const offered = nearbyOffer(c, () => openForm("new"));
+      return { title: i.unreachable, lead: step.problem, note: i.unreachableNote, ...offered, facts: [notOffered, ...(offered.facts ?? [])] };
+    }
     case "unknown": {
       // P18, and what the last check could not do (no answer; another Host, or the verification
       // ended); no record yet (`missing`): it may still arrive (the code it replaces still current,
@@ -654,6 +711,7 @@ export function AccessScreen({
   onRecover,
   onConnection,
   onRemote,
+  nearby,
 }: {
   readonly state: AccessState;
   readonly access: HostAccess;
@@ -674,6 +732,9 @@ export function AccessScreen({
   /** Settings: the Host's Remote access, which any paired device reads (RA00), whatever it may
    * manage here. */
   readonly onRemote?: () => void;
+  /** Devices on this network, allowed from here when an invitation reaches no other device
+   * (KD-63): the switch as read, and its actions. */
+  readonly nearby?: { readonly state: SwitchState; readonly allow: () => void; readonly check: () => void };
 }) {
   const t = useText();
   const a = t.access;
@@ -682,6 +743,7 @@ export function AccessScreen({
   const [confirming, setConfirming] = useState(false);
   const [handed, setHanded] = useState<Handed>(null);
   const [linkShown, setLinkShown] = useState(false);
+  const [asking, setAsking] = useState(false);
   const handing: Handing = { handed, setHanded, linkShown, setLinkShown };
   const open = (next: Focus) => {
     setFocus(next);
@@ -694,7 +756,7 @@ export function AccessScreen({
     setHanded(null);
     setLinkShown(false);
   };
-  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming };
+  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming, nearby: nearby === undefined ? null : { ...nearby, asking, setAsking } };
   // An invitation not settled (not known, made but not confirmed current, held beside, or one the
   // Host can no longer make): its page first; another only when asked for and confirmed there.
   const unsettled = ["unknown", "creating", "untold"].includes(state.invite.step) || access.invitation(now) === "unconfirmed" || state.heldInvites > 0;

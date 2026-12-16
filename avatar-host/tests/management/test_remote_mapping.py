@@ -27,7 +27,7 @@ import aiohttp
 import pytest
 from gateway_doubles import IGD2, Igd, Networks, PortGateway, closed_port, igd, port_gateway
 
-from alphaavatar.host.service.management.access.remote.enums import (
+from alphaavatar.host.service.management.components.remote.enums import (
     AddressKind,
     FactName,
     FactState,
@@ -35,9 +35,14 @@ from alphaavatar.host.service.management.access.remote.enums import (
     Protocol,
     Reason,
 )
-from alphaavatar.host.service.management.access.remote.mapping import Mapper, datagram, pcp, upnp
-from alphaavatar.host.service.management.access.remote.network import classify, neighbor
-from alphaavatar.host.service.management.access.remote.schemas import Local, Ports
+from alphaavatar.host.service.management.components.remote.mapping import (
+    Mapper,
+    datagram,
+    pcp,
+    upnp,
+)
+from alphaavatar.host.service.management.components.remote.network import classify, neighbor
+from alphaavatar.host.service.management.components.remote.schemas import Local, Ports
 
 A_MAC, B_MAC = "02:00:00:00:00:0a", "02:00:00:00:00:0b"  # Two networks' gateways
 HERE = Local(ipv4="127.0.0.1", gateway="127.0.0.1", ipv6=None, router6=None, gateway_mac=A_MAC)
@@ -597,7 +602,7 @@ async def test_a_list_read_to_its_bound_proves_nothing_and_the_next_pass_goes_on
     step of a pass (128 entries here): a step that did not read the list's end keeps what is
     owed, and the next goes on from where it stopped until two passes prove nothing is left.
     The other devices' mappings stay."""
-    from alphaavatar.host.service.management.access.remote.mapping import mapper as mapping
+    from alphaavatar.host.service.management.components.remote.mapping import mapper as mapping
 
     monkeypatch.setattr(mapping, "PASS_ENTRIES", 128)
     closed = await closed_port(owned_addresses)
@@ -748,7 +753,7 @@ async def test_a_pass_whose_list_moved_behind_it_starts_again_and_never_takes_th
     this Host's own removal of 8092 at close, another device's mapping removed between two
     steps, or during one. The list's end read from there proves nothing: passes go on until two
     agree, and what is owed stays until 40000 is removed. The other devices' mappings stay."""
-    from alphaavatar.host.service.management.access.remote.mapping import mapper as mapping
+    from alphaavatar.host.service.management.components.remote.mapping import mapper as mapping
 
     monkeypatch.setattr(mapping, "PASS_ENTRIES", 64 if change == "another-in-a-step" else 4)
     closed = await closed_port(owned_addresses)
@@ -802,7 +807,7 @@ async def test_a_list_whose_removed_entry_s_place_its_last_fills_is_passed_until
     place with its last entry: [8092, 1001, 1002, 1003]. Index 4 is the end, the entry before it
     the same 1003: no proof. Passes go on until two read the same list, nothing of this Host's
     in it; what is owed stays until 8092 is removed. The other devices' mappings stay."""
-    from alphaavatar.host.service.management.access.remote.mapping import mapper as mapping
+    from alphaavatar.host.service.management.components.remote.mapping import mapper as mapping
 
     monkeypatch.setattr(mapping, "PASS_ENTRIES", 4)
     closed = await closed_port(owned_addresses)
@@ -942,5 +947,41 @@ async def test_a_nat_pmp_mapping_is_removed_only_from_its_own_address(
         await made.close()
         assert gateway.mapped == set() and made.held == ()
         assert {asked.internal for asked in gateway.asked} == {"127.0.0.1"}
+    finally:
+        await running.close()
+
+
+"""Review of 0276128b"""
+
+
+async def test_an_unread_link_layer_address_never_joins_two_networks(owned_addresses, quick):
+    """J1: the gateway's address and this machine's stay the same while its link-layer address
+    reads A, then none, then B. Three networks: A's nonce is never sent, taken or settled on
+    the other two, and A's mapping and record are kept; back on A, A is asked by that nonce."""
+    a = PortGateway(owned_addresses, natpmp=False, external="8.8.4.4")
+    b = PortGateway(owned_addresses, natpmp=False, external="9.9.9.9")
+    networks = Networks({"a": a, "b": b}, on="a")
+    running = await port_gateway(owned_addresses, networks)
+    nowhere = ("127.0.0.1", await closed_port(owned_addresses))
+    try:
+        made = mapper(Ports(pcp=running.port, natpmp=running.port, ssdp=nowhere, ssdp_wait=0.01))
+        await made.establish(8092, ipv4=True, ipv6=False)
+        nonce = a.nonces[8092]
+
+        networks.on = "b"
+        for here in (Local("127.0.0.1", "127.0.0.1", None, None), ON_B):  # None read, then B
+            made.reads.append(here)
+            await made.establish(8092, ipv4=True, ipv6=False)
+        await made.close()
+        assert nonce not in {asked.nonce for asked in b.asked}
+        assert a.nonces == {8092: nonce} and nonce.hex() in {lease.handle for lease in made.held}
+
+        networks.on = "a"
+        made.reads.append(HERE)
+        outcome = await made.establish(8092, ipv4=True, ipv6=False)
+        assert outcome.routes == ("https://8.8.4.4:8092",)
+        assert {asked.nonce for asked in a.asked} == {nonce}
+        await made.close()
+        assert a.nonces == {}
     finally:
         await running.close()
