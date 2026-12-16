@@ -1,16 +1,19 @@
 /**
- * Remote access of this computer's Host, in its application's own window (KD-63 K5, log §117;
- * pending the new design's review): every way in, from outside its network, devices on it and the
- * encrypted relay, seen and switched by its owner, verified on this computer as for the window's
- * other changes: no pairing with itself, no second device, no command line. Each change is asked
- * first, written down, sent once, and read back by its request when its answer was lost (never
- * sent again). Checking a route from outside is another device's to do: this computer is the Host.
+ * Access on this Mac: remote access of this computer's Host in its application's own window
+ * (KD-63 K5, log §118; Figma This Mac MA, MC0–MC5, MExpired, MCheck). Each way in, from outside
+ * its network, devices on it and the relay service, is a row saying how it stands, with its
+ * evidence, that opens its own page: what it is now, and turning it on or off, whoever is at this
+ * computer verified first by the system, as for the window's other changes: no pairing with
+ * itself, no second device, no command line. A change is written down, sent once, and read back by
+ * its request when its answer was lost (never sent again). Failed, unknown and stale stay on the
+ * main page. Checking a route from outside is another device's to do: this computer is the Host.
  */
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, FactCard, Notice, PageHeading, SectionCaption } from "../../../../../../../components/content/blocks";
-import { Button, type ButtonProps } from "../../../../../../../components/controls/inputs";
+import { Body, FactCard, Notice, PageHeading } from "../../../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../../../components/controls/inputs";
+import { InfoRow, RowGroup, SettingRow } from "../../../../../../../components/controls/settings-rows";
 import { ago } from "../../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../../i18n";
 import type { RemoteSettingView, RemoteStatus } from "../../../../../../../protocol";
@@ -18,8 +21,7 @@ import type { AccessPart } from "../../../../../../../services/access/held-chang
 import type { SwitchState } from "../../../../../../../services/access/remote/access-switch";
 import type { Observed } from "../../../../../../../services/connection/connection-view";
 import { space } from "../../../../../../../theme";
-import { PartDialogs } from "../../remote/part-dialogs";
-import { partModels, type PartDialog } from "../../remote/parts";
+import { partModels, type PartModel } from "../../remote/parts";
 
 export interface HostRemoteActions {
   load(): Promise<void>;
@@ -27,13 +29,18 @@ export interface HostRemoteActions {
   checkOriginal(): Promise<void>;
 }
 
-/** What the page puts in its window's frame. */
+/** What the page puts in its window's frame: `inner`, the title of a setting's own page, and
+ * `up`, back from it to the list. */
 export interface HostRemoteFrame {
+  readonly inner?: string;
+  readonly up?: () => void;
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   readonly children: ReactNode;
 }
 
-const PARTS: readonly AccessPart[] = ["outside", "nearby", "relay"];
+type Text = Messages["remote"];
+
+const PARTS: readonly AccessPart[] = ["nearby", "outside", "relay"];
 
 /** A value as this side last read it: current, or (a reading failed since) as last read. */
 function observed<T>(value: T | null, at: number | null, stale: boolean): Observed<T> {
@@ -42,11 +49,13 @@ function observed<T>(value: T | null, at: number | null, stale: boolean): Observ
 }
 
 /** What the change under way, or the last one, says: a notice, and what may be done about it. */
-function changeShown(state: SwitchState, r: Messages["remote"], host: string, actions: HostRemoteActions): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
+function changeShown(state: SwitchState, r: Text, host: string, actions: HostRemoteActions): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
   const { change } = state;
   const o = r.owner;
-  const named = (what: AccessPart) => r.parts.names[what];
+  const named = (what: AccessPart) => o.rows[what];
   switch (change.step) {
+    case "verifying":
+      return { status: o.verifying };
     case "sending":
       return { status: o.sending(named(change.what), change.on) };
     case "done":
@@ -67,20 +76,28 @@ function changeShown(state: SwitchState, r: Messages["remote"], host: string, ac
       const notice =
         code === "not_verified"
           ? f.notVerified
-          : code === "held"
-            ? f.held(host)
-            : code === "storage"
-              ? f.storage
-              : code === "not_read"
-                ? f.notRead(host)
-                : code === "revision_conflict"
-                  ? f.conflict(host)
-                  : f.other(host, code);
+          : code === "verify_canceled"
+            ? o.verifyCanceled
+            : code === "held"
+              ? f.held(host)
+              : code === "storage"
+                ? f.storage
+                : code === "not_read"
+                  ? f.notRead(host)
+                  : code === "revision_conflict"
+                    ? f.conflict(host)
+                    : f.other(host, code);
       return { notice };
     }
     default:
       return {};
   }
+}
+
+/** Routes the Host's settings keep open whatever remote access is (a public IP or EIP set as its
+ * address): said on the list, managed apart from these switches. */
+function keptOpen(state: SwitchState): readonly string[] {
+  return (state.status?.entries ?? []).filter((entry) => !entry.switched && (entry.reach === "public" || entry.reach === "named")).map((entry) => entry.address);
 }
 
 export function HostRemoteScreen({
@@ -102,59 +119,89 @@ export function HostRemoteScreen({
   const t = useText();
   const r = t.remote;
   const o = r.owner;
-  const [asked, setAsked] = useState<PartDialog | null>(null);
+  const [open, setOpen] = useState<AccessPart | null>(null);
   const when = (at: number) => ago(at, now, t.host.facts);
   const verify: ButtonProps = { label: o.verify, onPress: onVerify, primary: true };
 
   // Never read: not verified, no answer, or reading.
   if (state.setting === null) {
     const title = state.read === "not_verified" ? o.notVerified : state.read === "failed" ? o.unreadable(host) : o.reading;
-    const lead = state.read === "not_verified" ? o.notVerifiedLead : o.lead(host);
+    const lead = state.read === "not_verified" ? o.notVerifiedLead : o.lead;
     const footer = state.read === "not_verified" ? { actions: [verify] } : state.read === "failed" ? { actions: [{ label: o.tryAgain, onPress: () => void actions.load(), primary: true }] } : undefined;
     return frame({ footer, children: <PageHeading title={title} lead={lead} /> });
   }
 
   const setting: Observed<RemoteSettingView> = observed(state.setting, state.readAt, state.stale);
   const status: Observed<RemoteStatus> = observed(state.status, state.readAt, state.stale);
-  const busy = state.change.step === "sending" || state.change.step === "unknown";
+  const busy = state.change.step === "verifying" || state.change.step === "sending" || state.change.step === "unknown";
   const free = !busy && !state.stale && state.read === "ready";
-  const models = partModels({ r, host, setting, status, may: true, free, when, ask: setAsked }, PARTS);
+  const models = partModels({ r, host, setting, status, may: false, free, when, ask: () => undefined }, PARTS);
   const change = changeShown(state, r, host, actions);
   // As last read: a reading failed since (no answer, or the verification ended).
   const stale = state.stale && state.readAt !== null ? (state.read === "not_verified" ? r.refusal.notVerified : o.stale(host, when(state.readAt))) : undefined;
-  const footerActions = [...(change.action === undefined ? [] : [change.action]), ...(state.read === "not_verified" ? [verify] : [])];
-  const confirm = (what: AccessPart, on: boolean) => {
-    setAsked(null);
-    void actions.set(what, on);
-  };
-  return (
+  const notices = (
     <>
-      {frame({
-        footer: footerActions.length === 0 && change.status === undefined ? undefined : { status: change.status, actions: footerActions },
-        children: (
-          <>
-            {stale !== undefined ? <Notice>{stale}</Notice> : null}
-            {change.notice !== undefined ? <Notice>{change.notice}</Notice> : null}
-            <PageHeading title={o.title} lead={o.lead(host)} />
-            <View style={styles.blocks}>
-              <SectionCaption>{o.caption}</SectionCaption>
-              {models.map((part) => (
-                <View key={part.key} style={styles.part}>
-                  <FactCard fact={part.fact} />
-                  {part.action !== undefined ? <Button {...part.action} /> : null}
-                </View>
-              ))}
-              <Body>{r.parts.outside.note}</Body>
-            </View>
-          </>
-        ),
-      })}
-      <PartDialogs r={r} host={host} asked={asked} which={PARTS} onCancel={() => setAsked(null)} onConfirm={confirm} />
+      {stale !== undefined ? <Notice>{stale}</Notice> : null}
+      {change.notice !== undefined ? <Notice>{change.notice}</Notice> : null}
     </>
   );
+
+  // A setting's own page: how it stands, then turning it on or off, verified first.
+  const part: PartModel | undefined = open === null ? undefined : models.find((one) => one.key === open);
+  if (open !== null && part !== undefined) {
+    const on = state.setting[open];
+    const page = o.pages[open][on ? "off" : "on"];
+    const back = () => setOpen(null);
+    const turn: ButtonProps = {
+      label: on ? o.turnOff : o.turnOn,
+      onPress: () => {
+        setOpen(null);
+        void actions.set(open, !on);
+      },
+      primary: !on,
+      danger: on ? "confirm" : undefined,
+      disabled: !free,
+    };
+    return frame({
+      inner: page.title,
+      up: back,
+      footer: { status: change.status, actions: [{ label: o.cancel, onPress: back }, turn] },
+      children: (
+        <>
+          {notices}
+          <PageHeading title={page.title} lead={page.lead} />
+          <View style={styles.blocks}>
+            <FactCard fact={part.fact} />
+            <FactCard fact={{ caption: o.verification.caption, title: o.verification.title, lines: [o.verification.line], tone: "inactive" }} />
+            <Body>{page.line}</Body>
+          </View>
+        </>
+      ),
+    });
+  }
+
+  const kept = keptOpen(state);
+  const footerActions = [...(change.action === undefined ? [] : [change.action]), ...(state.read === "not_verified" ? [verify] : [])];
+  return frame({
+    footer: footerActions.length === 0 && change.status === undefined ? undefined : { status: change.status, actions: footerActions },
+    children: (
+      <>
+        {notices}
+        <PageHeading title={o.title} lead={o.lead} />
+        <View style={styles.blocks}>
+          <RowGroup>
+            {models.map((one) => (
+              <SettingRow key={one.key} label={o.rows[one.key]} detail={one.summary} onPress={() => setOpen(one.key)} />
+            ))}
+            {kept.length > 0 ? <InfoRow label={o.kept.label} value={o.kept.value} lines={[kept.join(", "), ...(state.readAt === null ? [] : [o.kept.read(when(state.readAt))])]} /> : null}
+          </RowGroup>
+          <Body>{o.independent}</Body>
+        </View>
+      </>
+    ),
+  });
 }
 
 const styles = StyleSheet.create({
   blocks: { gap: space.md },
-  part: { gap: space.sm },
 });

@@ -27,6 +27,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Its save mode | `/settings/host/<id>/save-mode` | the Host's Connection details | This Host: Overview |
 | Its Access | `/settings/host/<id>/access` | the Host's Overview | This Host: Access |
 | Its Remote access | `/settings/host/<id>/remote` | the Host's Access | This Host: Access |
+| This device's relay use for it | `/settings/host/<id>/relay` | its Remote access, its Connection details | This Host: Access |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
 
 - Connection details is a page of Overview's (Figma C05: the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
@@ -35,7 +36,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 - Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
 - Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (Hosts on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
-- The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Remote access, from Access), `/host-window/request` and `/host-window/recovery` (`?next=remote`: back to Remote access once verified).
+- The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Access on this Mac, from Access; each setting a view of its own), `/host-window/request` and `/host-window/recovery` (`?next=remote`: back to Remote access once verified).
 
 ## Leaving, going up, closing and cancelling
 

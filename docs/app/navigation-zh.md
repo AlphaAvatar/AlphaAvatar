@@ -27,6 +27,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 它的保存方式 | `/settings/host/<id>/save-mode` | Host 的连接详情 | 这台 Host：总览 |
 | 它的访问权限 | `/settings/host/<id>/access` | Host 的总览 | 这台 Host：访问权限 |
 | 它的远程访问 | `/settings/host/<id>/remote` | Host 的访问权限 | 这台 Host：访问权限 |
+| 这台设备对它的中继使用 | `/settings/host/<id>/relay` | 它的远程访问、它的连接详情 | 这台 Host：访问权限 |
 | 它的 Setup | `/settings/host/<id>/setup` | Host 的总览 | 这台 Host：Setup |
 
 - 连接详情是总览下的页面（Figma C05：总览中的"连接详情"一行）：在连接详情页上，列表中选中的仍是总览，路径返回上级到总览。不论本设备有什么访问权限，都能从总览进入它，因此未配对、不可达或身份异常的 Host 都可以在这里查看和修复（它的路线、身份、在本机忘记它）。它从不套用访问页面的权限门槛。
@@ -35,7 +36,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 - Setup 以只读方式显示 Host 当前的配置；修改它属于后续批次。
 - 打开 Host 的页面，会让它成为设置所管理、连接监督所检查的 Host；这个选择只在页面仍显示该 Host 时有效，Interaction 和 Workbench 不随它改变。
 - 首次使用的页面保持自己的地址：`/welcome`（添加 Host）、`/install`（获取 AlphaAvatar）、`/pair`、`/scan` 和 `/nearby`（这个网络中的 Host）。从设置打开时，它们是设置的页面：路径为 设置 › Hosts › 添加 Host › 当前页面，并有返回 App（Figma Settings entry flows 5520:6868）。
-- Host 窗口的页面是 `/host-window`（窗口首页）、`/host-window/access`、`/host-window/remote`（远程访问，从“访问”页进入）、`/host-window/request` 和 `/host-window/recovery`（`?next=remote`：验证后回到远程访问）。
+- Host 窗口的页面是 `/host-window`（窗口首页）、`/host-window/access`、`/host-window/remote`（这台 Mac 的访问，从“访问”页进入；每项设置有自己的视图）、`/host-window/request` 和 `/host-window/recovery`（`?next=remote`：验证后回到远程访问）。
 
 ## 离开、返回上级、关闭与取消
 

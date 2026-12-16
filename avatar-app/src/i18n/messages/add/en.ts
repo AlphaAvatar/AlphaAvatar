@@ -416,6 +416,9 @@ export const add = {
     /** Its routes list a relay's (KD-63; pending the new design's review): never taken unasked. */
     relay: {
       caption: "Encrypted relay",
+      onlyTitle: (host: string) => `${host} is reached through its relay`,
+      onlyLead: "This invitation lists no direct address, only the Host's encrypted relay. Nothing was sent.",
+      onlyOffered: "You can connect through it: only when you choose to, and its identity is checked first.",
       offered: "This Host offers a relay",
       offeredLine: "Its direct addresses did not answer from here. You can connect through its relay instead: only when you choose to, and its identity is checked first.",
       connect: "Connect through the encrypted relay…",
@@ -544,6 +547,17 @@ export const add = {
       sendingTitle: "Sending saved request",
       sendingLead: "The request and its credential are saved on this device; the Host receives only the credential's hash.",
       sending: "Sending…",
+    },
+    /** A request refused here before it went: the relay turned off on this device (KD-63). */
+    relayOff: {
+      title: "Not sent: relay use was turned off on this device",
+      lead: (host: string) => `Your request was not sent: this device stopped connecting to ${host} through its relay before it went.`,
+      caption: "Request",
+      fact: "Not sent",
+      line: "Kept on this device: sending it later sends this same request, never a second one.",
+      note: "Allow the relay again on this Host's page, or try its direct addresses.",
+      allowAgain: "Open this Host",
+      direct: "Try direct addresses",
     },
     unknownRequest: {
       title: "Request result unknown",

@@ -23,7 +23,7 @@ let transport: [Target] = [
     // Depends on the probe so that it is built before the tests run it (never imported).
     .testTarget(
         name: "TransportTests", dependencies: ["TransportProbe"],
-        exclude: ["relay_servers.py", "relay_certificates.sh"]),
+        exclude: ["relay_servers.py", "relay_certificates.sh", "bounded.pl"]),
 ]
 #else
 let elsewhere = ["Shared"]

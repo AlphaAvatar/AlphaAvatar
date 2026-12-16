@@ -71,13 +71,16 @@ export interface RouteFailure {
 }
 
 /** No route proved the identity: why each tried failed, in the order they were tried; none
- * when this network allows none of the Host's routes (offline, say). */
+ * when this network allows none of the Host's routes (offline, say), or when the only ones are
+ * a relay's the caller did not allow. `withheld`: the relay's routes left out so (KD-63): a
+ * Host reached only through its relay waits for the person's choice, it is not offline. */
 export class RoutesFailed extends Error {
   override readonly name = "RoutesFailed";
 
   constructor(
     readonly failures: readonly RouteFailure[],
     readonly network: NetworkKind,
+    readonly withheld: readonly string[] = [],
   ) {
     super(failures.length === 0 ? "No route of the Host can be tried on this network" : "No route of the Host proved its identity");
   }
@@ -400,7 +403,8 @@ export class RouteProber {
     for (const [address, at] of this.#failed) if (at !== epoch) this.#failed.delete(address);
     for (const [address, { epoch: at }] of this.#demoted) if (at !== epoch) this.#demoted.delete(address);
     const planned = this.#plan(routes, network, epoch, preferred, relay);
-    if (planned.length === 0) throw new RoutesFailed([], network);
+    const withheld = relay ? [] : [...new Set(routes)].filter((address) => routeKind(address) === "relay");
+    if (planned.length === 0) throw new RoutesFailed([], network, withheld);
     if (signal?.aborted) throw new HostError("aborted", "The probe was ended");
 
     // Each round planned from its own routes: one held back never makes another wait. The
@@ -421,6 +425,6 @@ export class RouteProber {
         failures.push(...error.failures);
       }
     }
-    throw new RoutesFailed(failures, network);
+    throw new RoutesFailed(failures, network, withheld);
   }
 }

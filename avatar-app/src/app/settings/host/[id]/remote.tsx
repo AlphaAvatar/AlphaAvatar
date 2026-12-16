@@ -34,7 +34,7 @@ function RemotePage({ entry, connection, problem, onRetry }: { readonly entry: H
       {children}
     </HostShell>
   );
-  return <RemoteAccessScreen entry={entry} state={state} remote={remote} connection={connection} now={now} frame={frame} />;
+  return <RemoteAccessScreen entry={entry} state={state} remote={remote} connection={connection} now={now} frame={frame} onRelayUse={() => navigate.replace(paths.hostRelay(id))} />;
 }
 
 export default function HostRemoteAccessPage() {

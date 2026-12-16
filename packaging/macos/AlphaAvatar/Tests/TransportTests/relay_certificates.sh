@@ -7,13 +7,17 @@
 #   host             a Host's own self-signed certificate, which only a pin accepts
 #   other            another self-signed certificate: a pin of the wrong key
 set -euo pipefail
+# The command that failed, said: its log is then enough to tell which certificate and why.
+trap 'echo "relay_certificates.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 dir="$1"
 mkdir -p "$dir"
 cd "$dir"
 cat > openssl.cnf <<'CNF'
 [req]
+prompt = no
 distinguished_name = dn
 [dn]
+CN = AlphaAvatar transport test
 [ca]
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign

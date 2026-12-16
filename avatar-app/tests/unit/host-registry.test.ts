@@ -498,20 +498,24 @@ describe("connecting through the Host's relay (KD-63)", () => {
     const hosts = await loaded();
     const a = await paired(hosts, "https://a.example", ID_A, CRED_A);
     const b = await paired(hosts, "https://b.example", ID_B, CRED_B, "request-0000000000002");
-    expect([a.relayAllowed, b.relayAllowed]).toEqual([false, false]);
+    expect([a.relayAllowed, b.relayAllowed, a.relayChangedAt, b.relayChangedAt]).toEqual([false, false, null, null]);
 
-    expect((await hosts.allowRelay(a.id, true)).relayAllowed).toBe(true);
+    // When the choice was saved here: its own time, not another fact's (the record's updatedAt
+    // moves with any change).
+    expect(await hosts.allowRelay(a.id, true)).toMatchObject({ relayAllowed: true, relayChangedAt: "2026-11-30T12:00:00.000Z" });
     const again = await loaded();
-    expect(again.snapshot().hosts.map((host) => [host.id, host.relayAllowed])).toEqual([
-      [a.id, true],
-      [b.id, false],
+    expect(again.snapshot().hosts.map((host) => [host.id, host.relayAllowed, host.relayChangedAt])).toEqual([
+      [a.id, true, "2026-11-30T12:00:00.000Z"],
+      [b.id, false, null],
     ]);
     expect(await reveal(again, a.id)).toBe(CRED_A); // Its credential as it was
 
     const written = records.writes;
-    await again.allowRelay(a.id, true); // Already: nothing written
+    await again.allowRelay(a.id, true); // Already: nothing written, its time as it was
     expect(records.writes).toBe(written);
-    expect((await again.allowRelay(a.id, false)).relayAllowed).toBe(false);
+    await again.rename(a.id, "Renamed"); // Another change: the choice's time stays
+    expect(again.snapshot().hosts.find((host) => host.id === a.id)!.relayChangedAt).toBe("2026-11-30T12:00:00.000Z");
+    expect(await again.allowRelay(a.id, false)).toMatchObject({ relayAllowed: false, relayChangedAt: "2026-11-30T12:00:00.000Z" });
     expect((await loaded()).snapshot().hosts.every((host) => !host.relayAllowed)).toBe(true);
   });
 
@@ -520,9 +524,10 @@ describe("connecting through the Host's relay (KD-63)", () => {
     const saved = await paired(hosts, "https://a.example", ID_A, CRED_A);
     const stored = JSON.parse(records.values.get("alphaavatar.hosts")!) as { hosts: Record<string, unknown>[] };
     delete stored.hosts[0]!.relayAllowed; // As the build before it wrote it
+    delete stored.hosts[0]!.relayChangedAt;
     records.values.set("alphaavatar.hosts", JSON.stringify(stored));
     const earlier = await loaded();
-    expect(earlier.snapshot()).toMatchObject({ state: "ready", hosts: [{ id: saved.id, relayAllowed: false }] });
+    expect(earlier.snapshot()).toMatchObject({ state: "ready", hosts: [{ id: saved.id, relayAllowed: false, relayChangedAt: null }] });
     expect(await reveal(earlier, saved.id)).toBe(CRED_A);
 
     const local = await earlier.saveLocal({ name: "This Mac", identity: { hostId: ID_B.hostId, identityKey: ID_B.identityKey, fingerprint: ID_B.fingerprint, sequence: 1 } });

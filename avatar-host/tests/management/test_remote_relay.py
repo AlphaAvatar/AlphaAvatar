@@ -660,6 +660,82 @@ async def test_a_changed_document_reaches_the_relay_within_its_check_with_no_ref
     await _until(lambda: link.status.published_at is not None)
 
 
+async def test_a_document_made_again_that_the_relay_holds_clears_the_failure(world, monkeypatch):
+    monkeypatch.setattr(relay_link, "PUBLISH_RETRY", (0.05, 0.1))
+    monkeypatch.setattr(relay_link, "CHECK_DOCUMENT", 0.05)
+    made = world.document
+    calls, failing = 0, False
+
+    async def flaky() -> tuple[str, str]:
+        nonlocal calls
+        calls += 1
+        if failing:
+            raise OSError("The settings directory is busy")
+        return await made()
+
+    world.document = flaky
+    link = await _linked(world)
+    await _until(lambda: link.status.published_at is not None)
+
+    failing = True
+    link.refresh()
+    await _until(lambda: link.status.publish_problem is not None)
+    assert link.status.published_at is None
+
+    # Made again, four times, each the very document the relay confirmed: nothing is wrong now.
+    failing = False
+    recovered = calls
+    await _until(lambda: calls >= recovered + 4)
+    assert link.status.publish_problem is None
+    assert link.status.published_at is not None
+
+
+async def test_a_different_document_made_after_a_failure_counts_once_the_relay_took_it(
+    world, monkeypatch
+):
+    monkeypatch.setattr(relay_link, "PUBLISH_RETRY", (0.05, 0.1))
+    world.documents = _Routes(world.documents)
+    made = world.document
+    failing = False
+
+    async def flaky() -> tuple[str, str]:
+        if failing:
+            raise OSError("The settings directory is busy")
+        return await made()
+
+    # The relay holds its answer to a document until the test lets it go.
+    gate, arrived = asyncio.Event(), asyncio.Event()
+    gate.set()
+    published = relay_server.RelayServer._published
+
+    async def held(self, link, message) -> None:
+        arrived.set()
+        await gate.wait()
+        await published(self, link, message)
+
+    monkeypatch.setattr(relay_server.RelayServer, "_published", held)
+    world.document = flaky
+    link = await _linked(world)
+    await _until(lambda: link.status.published_at is not None)
+
+    failing = True
+    world.documents.routes = ["https://192.0.2.7:8092"]
+    link.refresh()
+    await _until(lambda: link.status.publish_problem is not None)
+
+    gate.clear()
+    arrived.clear()
+    failing = False
+    await asyncio.wait_for(arrived.wait(), 5.0)  # Made and sent: not answered yet
+    await asyncio.sleep(0.1)
+    assert link.status.published_at is None
+    assert "could not be made" in (link.status.publish_problem or "")
+
+    gate.set()
+    await _until(lambda: link.status.published_at is not None)
+    assert link.status.publish_problem is None
+
+
 async def _document_answer(world: World) -> tuple[bytes, bytes]:
     """A device's (or a page's) read of the Host's document at the relay: its head and body."""
     reader, writer = await asyncio.open_connection(

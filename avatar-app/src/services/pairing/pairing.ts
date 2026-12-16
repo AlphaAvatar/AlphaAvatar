@@ -160,9 +160,11 @@ export type PairingStep =
       readonly step: "unreachable";
       /** `server`: something answered, with an error (the Host failing or restarting, a proxy
        * before it): nothing was sent. `offline`: the device has no network, and no route is of
-       * this device. `unsupported`: this build of the App has no Host transport, or no
-       * cryptography to check a Host by (a page that is not a secure context). */
-      readonly reason: "network" | "timeout" | "server" | "offline" | "unsupported" | "blocked";
+       * this device. `relay_only`: its only routes are a relay's this attempt may not take (the
+       * person's choice: `relay`), so nothing was tried. `unsupported`: this build of the App
+       * has no Host transport, or no cryptography to check a Host by (a page that is not a
+       * secure context). */
+      readonly reason: "network" | "timeout" | "server" | "offline" | "relay_only" | "unsupported" | "blocked";
       readonly target: PairingTarget;
       /** No answer (`network`, `timeout`) where a route is on this device's local network, and
        * the platform has a Local Network setting (iOS): `blocked`, the platform saying the App
@@ -228,9 +230,12 @@ export type PairingStep =
        * its ID), `refused` (invalid), `storage` (the credential could not be kept: nothing was
        * sent), `saved_changed` (the saved Host changed since the check), `closed` / `busy` (a
        * local request: the first authorization closed, or another local request waits, and
-       * the Host refused this credential when asked), or `unknown` (no answer came: the
-       * request may exist; it is kept, and `resume` sends it again as it was). */
-      readonly reason: "wrong_code" | "no_code" | "conflict" | "refused" | "storage" | "saved_changed" | "closed" | "busy" | "unknown";
+       * the Host refused this credential when asked), `relay_off` (it was to go through the
+       * Host's relay, which this device stopped allowing before it went: certainly not sent;
+       * kept, its request ID and credential, so that sending it later is this same request), or
+       * `unknown` (no answer came: the request may exist; it is kept, and `resume` sends it again
+       * as it was). */
+      readonly reason: "wrong_code" | "no_code" | "conflict" | "refused" | "storage" | "saved_changed" | "closed" | "busy" | "relay_off" | "unknown";
       readonly target: PairingTarget | null;
       readonly entryId: string | null;
       /** `storage` only: what storage said failed and what it left (null: not said), and the save
@@ -413,6 +418,9 @@ export class PairingService {
   #found: Found | null = null;
   #pending: Waiting | null = null;
   #queued: PairingTarget | null = null;
+  // The saved Hosts whose route last taken was a relay's: their requests go only while this
+  // device still allows it.
+  readonly #relayed = new Set<string>();
 
   // Choosing the Host here is the pairing page's intent: only while one shows it
   /** Pairing pages shown now (`attach`, `detach`). */
@@ -547,8 +555,18 @@ export class PairingService {
 
   /** Nothing goes to a Host disconnected here: a step about to send ends as one with no answer
    * (what it needs is kept), and goes on once the Host is connected again. */
+  /** Nothing more goes to a saved Host disconnected here, nor through its relay once this device
+   * withdrew it (its route last taken a relay's: `#relayed`). */
   #stillConnected(entryId: string): void {
     if (this.#disconnected(entryId)) throw new HostError("unreachable", "This Host is disconnected on this device", { code: "disconnected" });
+    if (this.#relayed.has(entryId)) this.#relayStill(entryId);
+  }
+
+  /** Refuse (nothing sent) a request through the saved Host's relay once this device no longer
+   * allows it: read at once, right before each goes. */
+  #relayStill(entryId: string): void {
+    const saved = this.#registry.snapshot().hosts.find((host) => host.id === entryId);
+    if (saved !== undefined && !saved.relayAllowed) throw new HostError("forbidden", "This device no longer connects to this Host through its relay", { code: "relay_not_allowed" });
   }
 
   async #reach(
@@ -577,11 +595,15 @@ export class PairingService {
       throw unwrapped(error);
     }
     const { reached, versions } = taken.value;
+    if (taken.kind === "relay") this.#relayed.add(entryId);
+    else this.#relayed.delete(entryId);
     await recordReached(this.#registry, entry, taken.address, reached, taken.network);
-    // Disconnected while it was probed: nothing more goes to it, not even a challenge.
+    // Disconnected while it was probed (or, through its relay, the relay withdrawn): nothing
+    // more goes to it, not even a challenge. Through its relay, each request asks again first.
     this.#stillConnected(entryId);
     const via = { address: taken.address, epoch: taken.epoch };
-    return { sending: reached.sending, compatibility: askHello ? compatibilityOf(versions) : null, via };
+    const sending = taken.kind === "relay" ? reached.sending.guarded(() => this.#relayStill(entryId)) : reached.sending;
+    return { sending, compatibility: askHello ? compatibilityOf(versions) : null, via };
   }
 
   /** A step over the route `via` (null: none taken yet) ended with `error`, or served (`null`):
@@ -617,7 +639,7 @@ export class PairingService {
    * allow it (`relay`), unless this platform has none (a browser); said unsupported when it was
    * tried and this system could not take it (`error`'s failure there). */
   #relayOf(step: PairingStep, error: unknown, relay: boolean): PairingStep {
-    if (step.step !== "unreachable" || !["network", "timeout", "server"].includes(step.reason)) return step;
+    if (step.step !== "unreachable" || !["network", "timeout", "server", "relay_only"].includes(step.reason)) return step;
     if (!step.target.routes.some((route) => routeKind(route) === "relay")) return step;
     if (!relay) return { ...step, relay: this.#transport?.seesKeys === true ? "offered" : "unsupported" };
     const failures = error instanceof RoutesFailed ? error.failures : [];
@@ -679,7 +701,8 @@ export class PairingService {
   #checkFailed(error: unknown, target: PairingTarget): PairingStep {
     if (error instanceof RoutesFailed) {
       const failure = mostTelling(error.failures);
-      if (failure === null) return { step: "unreachable", reason: "offline", target };
+      // Nothing tried: offline, or (online) only a relay's route, waiting for the person.
+      if (failure === null) return { step: "unreachable", reason: error.network !== "none" && error.withheld.length > 0 ? "relay_only" : "offline", target };
       return this.#checkFailed(failure.error, { ...target, address: failure.address });
     }
     const kind = error instanceof HostError ? error.kind : "unreachable";
@@ -939,7 +962,11 @@ export class PairingService {
         return;
       }
       const reason = code === undefined ? undefined : REFUSED[code];
-      if (reason !== undefined) {
+      if (error instanceof HostError && error.detail.code === "relay_not_allowed") {
+        // Refused here before it went (the relay withdrawn on this device): never sent. Kept as
+        // it is, to be sent as this same request (`resume`).
+        this.#show({ step: "not_requested", reason: "relay_off", target, entryId });
+      } else if (reason !== undefined) {
         await this.#registry.clearCredential(entryId, held.requestId).catch(() => undefined);
         if (!fresh()) return;
         this.#show({ step: "not_requested", reason, target, entryId: null });

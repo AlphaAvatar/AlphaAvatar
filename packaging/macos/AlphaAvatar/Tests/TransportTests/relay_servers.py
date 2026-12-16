@@ -26,7 +26,8 @@ DIR holds the certificates (relay_certificates.sh). Once all three listen on 127
 ports are printed as one JSON line; what each saw is written to LOG, one JSON object per line,
 flushed at once: a relay's handshakes and CONNECT lines, and every byte count the Host's entry
 received after its handshake (so a test can say nothing reached it). They run until stdin
-closes.
+closes, or LIFETIME at most. Every read is bounded: a head within WAIT, a tunnel idle in one
+direction past IDLE ends it.
 """
 
 from __future__ import annotations
@@ -35,10 +36,13 @@ import asyncio
 import json
 import ssl
 import sys
+import threading
 from pathlib import Path
 
 HEAD = 64 * 1024  # The most a request's head may take
 WAIT = 15.0  # For a head, or a connection to the Host
+IDLE = 60.0  # A tunnel's direction with nothing to carry for this long ends
+LIFETIME = 900.0  # The most the servers run, stdin closed or not
 
 
 class Servers:
@@ -91,10 +95,10 @@ class Servers:
     @staticmethod
     async def _pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            while chunk := await reader.read(65536):
+            while chunk := await asyncio.wait_for(reader.read(65536), IDLE):
                 writer.write(chunk)
-                await writer.drain()
-        except (OSError, ssl.SSLError):
+                await asyncio.wait_for(writer.drain(), WAIT)
+        except (OSError, TimeoutError, ssl.SSLError):
             pass
         finally:
             if writer.can_write_eof():
@@ -170,7 +174,20 @@ class Servers:
             "rogue": rogue.sockets[0].getsockname()[1],
         }
         print(json.dumps(ports), flush=True)
-        await loop.run_in_executor(None, sys.stdin.read)  # Until the test closes it
+
+        # Until the test closes stdin (read by a daemon thread: never waited for at exit), or
+        # LIFETIME.
+        closed = asyncio.Event()
+
+        def wait_for_stdin() -> None:
+            sys.stdin.read()
+            loop.call_soon_threadsafe(closed.set)
+
+        threading.Thread(target=wait_for_stdin, daemon=True).start()
+        try:
+            await asyncio.wait_for(closed.wait(), LIFETIME)
+        except TimeoutError:
+            self._note(kind="lifetime", seconds=LIFETIME)
         for server in (host, relay, rogue):
             server.close()
 

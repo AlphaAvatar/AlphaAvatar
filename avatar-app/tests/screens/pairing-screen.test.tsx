@@ -824,3 +824,40 @@ describe("a Host offering its relay (KD-63)", () => {
     expect(screen.queryByLabelText("Connect through the encrypted relay…")).toBeNull();
   });
 });
+
+describe("an invitation through the relay only (KD-63 review)", () => {
+  const RELAY = `https://relay.example.org/v1/hosts/${HOST}`;
+  const ONLY: PairingTarget = { ...TARGET, address: RELAY, routes: [RELAY] };
+
+  it("says the Host is reached through its relay, nothing sent, and offers it asked first; never says offline", async () => {
+    const given = await show({ step: "unreachable", reason: "relay_only", target: ONLY, relay: "offered" });
+    expect(screen.getAllByText(`relay.example.org/v1/hosts/${HOST} is reached through its relay`).length).toBeGreaterThan(0);
+    expect(screen.getByText(/lists no direct address, only the Host's encrypted relay/)).toBeTruthy();
+    expect(screen.queryByText(/no network connection/)).toBeNull();
+    await act(() => fireEvent.press(screen.getByLabelText("Connect through the encrypted relay…")));
+    expect(given.connectThroughRelay).not.toHaveBeenCalled();
+    await act(() => fireEvent.press(screen.getByLabelText("Connect through the relay")));
+    expect(given.connectThroughRelay).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it unavailable where this platform has no relay, with no offer", async () => {
+    await show({ step: "unreachable", reason: "relay_only", target: ONLY, relay: "unsupported" }, actions(), { client: BROWSER });
+    expect(screen.getByText("Not available here")).toBeTruthy();
+    expect(screen.queryByLabelText("Connect through the encrypted relay…")).toBeNull();
+  });
+});
+
+describe("a request kept from going by the relay's withdrawal (KD-63 review)", () => {
+  it("says it was not sent, never unknown, with the ways on: the Host's page to allow it again, or its direct addresses", async () => {
+    const onOpenHost = jest.fn();
+    const given = await show({ step: "not_requested", reason: "relay_off", target: TARGET, entryId: "e" }, actions(), { onOpenHost });
+    expect(screen.getAllByText("Not sent: relay use was turned off on this device").length).toBeGreaterThan(0);
+    expect(screen.getByText(/sending it later sends this same request/)).toBeTruthy();
+    expect(screen.queryByText("Request result unknown")).toBeNull();
+    await act(() => fireEvent.press(screen.getByLabelText("Open this Host")));
+    expect(onOpenHost).toHaveBeenCalledWith("e");
+    await act(() => fireEvent.press(screen.getByLabelText("Try direct addresses")));
+    expect(given.resume).toHaveBeenCalledWith("e");
+    expect(given.begin).not.toHaveBeenCalled();
+  });
+});

@@ -113,6 +113,10 @@ function linkOf(state: ConnectionState, web: boolean, text: FactText): { readonl
       switch (link.reason) {
         case "no_route":
           return { title: t.noRoute, tone: "failed" };
+        case "relay_only":
+          return { title: t.relayOnly, tone: "waiting" };
+        case "relay_unsupported":
+          return { title: t.relayUnsupported, tone: "failed" };
         case "offline":
           return { title: t.offline, tone: "failed" };
         case "timeout":
@@ -190,6 +194,10 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
     case "unreachable":
       if (link.reason === "no_route") {
         lines.push(r.noRouteWhy, r.noRouteFix);
+      } else if (link.reason === "relay_only") {
+        lines.push(r.relayOnlyWhy, r.relayOnlyFix);
+      } else if (link.reason === "relay_unsupported") {
+        lines.push(r.relayUnsupportedWhy, web ? r.relayUnsupportedBrowser : r.relayUnsupportedSystem);
       } else if (link.reason === "offline") {
         lines.push(r.waitNetwork);
       } else {

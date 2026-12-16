@@ -6,12 +6,15 @@ import type { AccessPort, Change, RemoteRead } from "../ports";
 
 type HeldRemote = Extract<HeldChange, { kind: "remote" }>;
 
-/** A part of remote access switched from a page of devices and access (KD-63): sent, done, refused
- * (the Host's code, or not sent: `held`, `storage`, `not_read`, `not_verified`), not known (read
+/** A part of remote access switched from a page of devices and access (KD-63): verified first where
+ * the side asks for it, sent, done, refused (the Host's code, or not sent: `held`, `storage`,
+ * `not_read`, `not_verified`, `verify_canceled`), not known (read
  * back by its request, never sent again: `checking`, `unread` when the last reading back found
  * no Host either), read back as never applied, or untold (older than what the Host keeps). */
 export type SwitchStep =
   | { readonly step: "idle" }
+  /** Whoever is at this computer being verified first (`verify`), nothing written or sent yet. */
+  | { readonly step: "verifying"; readonly what: AccessPart; readonly on: boolean }
   | { readonly step: "sending"; readonly what: AccessPart; readonly on: boolean }
   | { readonly step: "done"; readonly what: AccessPart; readonly on: boolean }
   | { readonly step: "refused"; readonly code: string }
@@ -51,6 +54,8 @@ export class AccessSwitch {
   readonly #hostId: () => string | null;
   readonly #newRequest: () => string;
   readonly #clock: Clock;
+  /** Whoever changes it verified first, where the side asks for it (this computer's owner). */
+  readonly #verify: (() => Promise<"verified" | "canceled" | "not_verified">) | null;
   readonly #listeners = new Set<() => void>();
   #state: SwitchState = INITIAL;
   /** Pages watching it, and the reading under way (one at a time). */
@@ -58,11 +63,20 @@ export class AccessSwitch {
   #timer: ReturnType<typeof setInterval> | null = null;
   #reading: Promise<void> | null = null;
 
-  constructor(port: AccessPort, hostId: () => string | null, { newRequest = () => randomKey(16), clock = systemClock }: { readonly newRequest?: () => string; readonly clock?: Clock } = {}) {
+  constructor(
+    port: AccessPort,
+    hostId: () => string | null,
+    {
+      newRequest = () => randomKey(16),
+      clock = systemClock,
+      verify = null,
+    }: { readonly newRequest?: () => string; readonly clock?: Clock; readonly verify?: (() => Promise<"verified" | "canceled" | "not_verified">) | null } = {},
+  ) {
     this.#port = port;
     this.#hostId = hostId;
     this.#newRequest = newRequest;
     this.#clock = clock;
+    this.#verify = verify;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -144,16 +158,27 @@ export class AccessSwitch {
     };
   }
 
-  /** Turn `what` on or off, the other parts as read: written down first, sent once. */
+  /** Turn `what` on or off, the other parts as read: whoever changes it verified first where the
+   * side asks for it, then written down first, sent once. */
   async set(what: AccessPart, on: boolean): Promise<void> {
     const hostId = this.#hostId();
-    const setting = this.#state.setting;
     const step = this.#state.change.step;
-    if (step === "sending" || step === "unknown") return; // One at a time: that one first
-    if (hostId === null || setting === null) {
+    if (step === "verifying" || step === "sending" || step === "unknown") return; // One at a time: that one first
+    if (hostId === null || this.#state.setting === null) {
       this.#show({ change: { step: "refused", code: "not_read" } });
       return;
     }
+    if (this.#verify !== null) {
+      this.#show({ change: { step: "verifying", what, on } });
+      const verified = await this.#verify().catch(() => "not_verified" as const);
+      if (verified !== "verified") {
+        this.#show({ change: { step: "refused", code: verified === "canceled" ? "verify_canceled" : "not_verified" } });
+        return;
+      }
+    }
+
+    // The setting as read now: a reading during the verification may have brought a newer one.
+    const setting = this.#state.setting;
 
     const { nearby, outside, relay } = setting;
     const access: RemoteAccess = { nearby, outside, relay, [what]: on };

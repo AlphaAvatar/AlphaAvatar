@@ -39,7 +39,10 @@ export const UNKNOWN: Observed<never> = { freshness: "unknown" };
  * - `unreachable`: no answer (`network`: refused, no route, or in a browser also a refused
  *   cross-origin request or certificate; `timeout`; `offline`: the device has no network, and
  *   the Host no route on this device; `no_route`: the saved Host has no route at all, its
- *   latest document having withdrawn its own). Not "stopped": nothing tells them apart.
+ *   latest document having withdrawn its own; `relay_only`: its only routes are its relay's,
+ *   which this device has not allowed, so nothing was tried (waiting for the person, KD-63);
+ *   `relay_unsupported`: they are, and this platform cannot take a relay: a browser, an older
+ *   system). Not "stopped": nothing tells them apart.
  * - `stopping`: the Host answered that it is shutting down.
  * - `redirected`: the address answers with a redirect, never followed; the user changes it.
  * - `unsupported`: this platform has no Host transport yet (iOS before its native one), or no
@@ -55,9 +58,9 @@ export type LinkState =
 
 export interface Link {
   readonly state: LinkState;
-  /** Why the last check failed: `network`, `timeout`, `offline`, `no_route` or `server` (it
-   * answered with an error). */
-  readonly reason: "network" | "timeout" | "offline" | "no_route" | "server" | null;
+  /** Why the last check failed: `network`, `timeout`, `offline`, `no_route`, `relay_only`,
+   * `relay_unsupported` or `server` (it answered with an error). */
+  readonly reason: "network" | "timeout" | "offline" | "no_route" | "relay_only" | "relay_unsupported" | "server" | null;
   /** For `redirected`: where it points, as an origin only. */
   readonly detail: string | null;
   readonly checkedAt: number | null;

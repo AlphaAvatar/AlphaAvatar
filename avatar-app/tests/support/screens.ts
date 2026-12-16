@@ -40,6 +40,7 @@ export function savedHost(change: Omit<Partial<HostEntry>, "credential"> & { rea
     local: false,
     disconnected: false,
     relayAllowed: false,
+    relayChangedAt: null,
     unsettled: null,
     identity: { state: "confirmed", hostId: "hostid-a", identityKey: "key-a", fingerprint: FINGERPRINT, sequence: 1, confirmedAt: "2026-12-01T00:00:00Z" },
     ...rest,
@@ -114,7 +115,7 @@ export function connected(entry: HostEntry, change: Partial<ConnectionView> = {}
 }
 
 /** The same, the connection since lost: every fact last seen. */
-export function lost(state: ConnectionState, reason: "network" | "timeout" | "offline" | "no_route" = "network"): ConnectionState {
+export function lost(state: ConnectionState, reason: "network" | "timeout" | "offline" | "no_route" | "relay_only" | "relay_unsupported" = "network"): ConnectionState {
   return connectionState({
     ...state,
     checking: false,

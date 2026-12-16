@@ -276,7 +276,19 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           : step.relay === "unsupported"
             ? [{ caption: x.relay.caption, title: x.relay.unsupported, lines: [x.relay.unsupportedLine[client.kind]] }]
             : [];
-      const through: ButtonProps[] = step.relay === "offered" ? [{ label: x.relay.connect, onPress: context.askRelay }] : [];
+      const through: ButtonProps[] = step.relay === "offered" ? [{ label: x.relay.connect, onPress: context.askRelay, primary: true }] : [];
+      if (step.reason === "relay_only") {
+        // Online, its only routes a relay's: nothing tried, waiting for the person's choice (or
+        // said unavailable on this platform); never "offline".
+        return {
+          stage: 1,
+          eyebrow: x.connection(host),
+          title: x.relay.onlyTitle(host),
+          lead: x.relay.onlyLead,
+          facts: step.relay === "offered" ? [{ caption: x.relay.caption, title: x.relay.offered, lines: [x.relay.onlyOffered] }] : relay,
+          actions: [restart(step.target, context), ...through],
+        };
+      }
       return {
         stage: 1,
         eyebrow: x.connection(host),
@@ -443,6 +455,23 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           facts: [{ caption: x.unknownRequest.caption, title: x.unknownRequest.fact, tone: "waiting", lines: [x.unknownRequest.line] }],
           note: x.unknownRequest.note,
           actions: [...withdraw(entryId, context.requestOf(entryId)), { label: x.continueChecking, onPress: () => void actions.resume(entryId), primary: true }],
+        };
+      }
+      if (step.reason === "relay_off") {
+        // Certainly not sent: the relay was turned off on this device before it went. Kept, so a
+        // later send is this same request: allowed again on the Host's own pages, or tried over
+        // its direct routes now.
+        const host = target === null ? x.theHost : hostOf(target.address);
+        return {
+          stage: 1,
+          title: x.relayOff.title,
+          lead: x.relayOff.lead(host),
+          facts: [{ caption: x.relayOff.caption, title: x.relayOff.fact, tone: "inactive", lines: [x.relayOff.line] }],
+          note: x.relayOff.note,
+          actions:
+            entryId === null
+              ? [restart(target, context)]
+              : [{ label: x.relayOff.allowAgain, onPress: () => context.onOpenHost(entryId) }, { label: x.relayOff.direct, onPress: () => void actions.resume(entryId), primary: true }],
         };
       }
       if (step.reason === "storage") {

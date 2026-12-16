@@ -22,15 +22,20 @@
  * application's link, as its owner: no route and no credential; forgetting it removes the local
  * record (and an earlier pairing's credential, kept unused), and AlphaAvatar finds it again.
  *
- * Connecting through the Host's relay (KD-63, log §117; pending the new design's review) is this
- * device's choice for this Host, apart from the Host offering one: allowed here, asked first (what
- * the relay sees), and withdrawn here, which changes nothing on the Host. A Host its direct routes
- * did not reach, offering a relay this device has not allowed, says so beside the connection.
+ * Connecting through the Host's relay (KD-63) is this device's choice for this Host, apart from
+ * the Host offering one: a row here opens it as a page of its own (Relay use on this device),
+ * where it is allowed or turned off, asked first. A Host its direct routes did not reach, offering
+ * a relay this device has not allowed, says so beside the connection.
+ *
+ * Technical details (log §118; Figma TC, TK, TF) is a view of the page's own: the TLS public key in
+ * use and the Host's identity fingerprint, each in full, with its own source and time, and copied
+ * by its own button. The evidence rows above stay where they are: what failed, is not known or is
+ * stale is said on the page itself.
  */
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, ButtonRow, FactCard, PageHeading, type FactModel } from "../../../../../../components/content/blocks";
+import { Body, ButtonRow, FactCard, Notice, PageHeading, type FactModel } from "../../../../../../components/content/blocks";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
@@ -61,10 +66,14 @@ type ConnectionPageProps = HostPageProps & {
   readonly onForgotten: () => void;
   readonly onAddRoute: (address: string) => Promise<void>;
   readonly onRemoveRoute: (address: string) => Promise<void>;
-  /** Allow this device to connect through the Host's relay, or stop (`allowed`): this device's
-   * choice for this Host only. */
-  readonly onAllowRelay: (allowed: boolean) => Promise<void>;
+  /** Open this device's relay use for this Host (a page of its own). */
+  readonly onRelayUse: () => void;
+  /** Copy a value to the clipboard where this platform can (null: it cannot here). */
+  readonly copy: ((text: string) => Promise<Copied>) | null;
 };
+
+/** Whether a value reached the clipboard (the route's platform says it). */
+type Copied = "copied" | "failed";
 
 /** What a failed registry change left, as its error says (outcome, and for a forget its stage). */
 function leftBy(error: unknown): Pick<HostRegistryError, "kind" | "outcome" | "stage"> | null {
@@ -92,7 +101,7 @@ function info(label: string, fact: FactModel, text: Messages["host"]["facts"], m
 }
 
 /** What runs, one at a time: its own button says it, the others wait. */
-type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route" | "allow" | "withdraw";
+type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route";
 
 function savedAccess(entry: HostEntry, c: Messages["connection"]): string[] {
   const { credential } = entry;
@@ -132,7 +141,8 @@ function ConnectionPage({
   onForgotten,
   onAddRoute,
   onRemoveRoute,
-  onAllowRelay,
+  onRelayUse,
+  copy,
 }: ConnectionPageProps) {
   const t = useText();
   const h = t.host;
@@ -157,9 +167,9 @@ function ConnectionPage({
   const [forget, setForget] = useState<{ readonly step: "ask" | ForgetLeft; readonly held: boolean; readonly unreadable: boolean } | null>(null);
   const [address, setAddress] = useState("");
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
-  // The relay: asking before it is allowed, and a choice that was not saved (said once).
-  const [allowing, setAllowing] = useState(false);
-  const [relayProblem, setRelayProblem] = useState<string | null>(null);
+  // Technical details, a view of the page's own, and what the last copy there did.
+  const [technical, setTechnical] = useState(false);
+  const [copied, setCopied] = useState<{ readonly what: "key" | "fingerprint"; readonly done: Copied } | null>(null);
 
   // One change at a time.
   const run = async (kind: Working, work: () => Promise<void>, address?: string): Promise<void> => {
@@ -233,17 +243,6 @@ function ConnectionPage({
         if ((await onReread()) === null) onForgotten();
       } catch {
         setUnreadable(true);
-      }
-    });
-
-  const allowRelay = (allowed: boolean) =>
-    run(allowed ? "allow" : "withdraw", async () => {
-      setRelayProblem(null);
-      try {
-        await onAllowRelay(allowed);
-        setAllowing(false);
-      } catch {
-        setRelayProblem(c.relay.failed);
       }
     });
 
@@ -330,6 +329,49 @@ function ConnectionPage({
   const transport = transportFact(connection, now, client, h.facts);
   const taken = connection.route?.address ?? entry.address;
 
+  // Technical details: the key and the fingerprint in full, each its own source, time and copy.
+  if (technical) {
+    const x = c.technical;
+    const identity = identityFact(connection, entry, now, h.facts);
+    const key = transport.code ?? null;
+    // The fingerprint this connection's identity check showed, else the one saved for this Host
+    // (said to be the saved one, with when it was confirmed).
+    const saved: FactModel = {
+      caption: x.fingerprint,
+      title: entry.identity.state === "confirmed" ? c.confirmed : c.notConfirmed,
+      code: entry.identity.fingerprint ?? undefined,
+      lines: [x.savedIdentity, ...(entry.identity.confirmedAt === null ? [] : [c.confirmedAt(dateTime(entry.identity.confirmedAt))])],
+    };
+    const fingerprintFact: FactModel = identity.code === undefined ? saved : { ...identity, caption: x.fingerprint };
+    const fingerprint = fingerprintFact.code ?? null;
+    const out = (what: "key" | "fingerprint", text: string) => void copy?.(text).then((done) => setCopied({ what, done }));
+    const said = copied === null ? null : copied.done === "failed" ? x.copyFailed : copied.what === "key" ? x.keyCopied : x.fingerprintCopied;
+    return (
+      <HostShell
+        entry={entry}
+        page="connection"
+        inner={x.title}
+        up={() => {
+          setCopied(null);
+          setTechnical(false);
+        }}
+        problem={problem}
+        onRetry={onRetry}
+        onDevicesAndAccess={onDevicesAndAccess}
+      >
+        {said !== null ? <Notice>{said}</Notice> : null}
+        <PageHeading title={x.title} lead={x.lead(name)} />
+        <View style={styles.block}>
+          <FactCard fact={{ ...transport, caption: x.key, ...(key === null ? { title: x.noKey(transport.title) } : {}) }} />
+          {key !== null && copy !== null ? <Button label={x.copyKey} onPress={() => out("key", key)} /> : null}
+          <FactCard fact={fingerprintFact} />
+          {fingerprint !== null && copy !== null ? <Button label={x.copyFingerprint} onPress={() => out("fingerprint", fingerprint)} /> : null}
+          {copy === null ? <Body>{x.noCopy}</Body> : null}
+        </View>
+      </HostShell>
+    );
+  }
+
   return (
     <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} >
       <HostHeading entry={entry} connection={connection} now={now} client={client} />
@@ -377,6 +419,7 @@ function ConnectionPage({
               </>
             )}
             <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts), h.facts)} />
+            <SettingRow label={c.technical.entry} detail={c.technical.entryDetail} onPress={() => setTechnical(true)} />
             <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts), h.facts)} />
             <InfoRow {...info(c.access, authorizationFact(connection, entry, now, h.facts), h.facts)} />
             <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts), h.facts)} />
@@ -386,7 +429,7 @@ function ConnectionPage({
           <>
             <FactCard fact={{ caption: r.offered, title: r.unused, lines: r.offeredLines, tone: "waiting" }} />
             <ButtonRow>
-              <Button label={r.allow} primary disabled={busy} onPress={() => setAllowing(true)} />
+              <Button label={r.review} primary disabled={busy} onPress={onRelayUse} />
             </ButtonRow>
           </>
         ) : null}
@@ -422,7 +465,7 @@ function ConnectionPage({
               <InfoRow label={c.savedAccess} value={c.savedAccessStates[entry.credential.state]} lines={savedAccess(entry, c)} />
             )}
             {offered || entry.relayAllowed ? (
-              <InfoRow label={r.label} value={entry.relayAllowed ? r.allowed : r.notAllowed} lines={entry.relayAllowed ? [...r.allowedLines, r.withdrawNote] : r.notAllowedLines} />
+              <SettingRow label={r.entry} detail={entry.relayAllowed ? r.entryAllowed(name) : entry.relayChangedAt === null ? r.entryAsk : r.entryOff} onPress={onRelayUse} />
             ) : null}
           </RowGroup>
           {entry.disconnected ? null : <Body>{local ? c.disconnectNoteLocal : c.disconnectNote}</Body>}
@@ -442,12 +485,9 @@ function ConnectionPage({
               }}
             />
           )}
-          {entry.relayAllowed ? <Button label={r.withdraw} disabled={busy} busy={runningOf("withdraw", w.withdrawing)} onPress={() => void allowRelay(false)} /> : null}
-          {offered && !entry.relayAllowed && !unused ? <Button label={r.allow} disabled={busy} onPress={() => setAllowing(true)} /> : null}
           {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger="quiet" disabled={busy} onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
         </ButtonRow>
         {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
-        {relayProblem !== null && !allowing ? <Body>{relayProblem}</Body> : null}
       </View>
 
       {/* What the design has no place for yet, kept as it works. */}
@@ -512,17 +552,6 @@ function ConnectionPage({
           </>
         )}
         {dialogProblem !== null ? <Body>{dialogProblem}</Body> : null}
-      </Dialog>
-
-      <Dialog
-        visible={allowing}
-        title={r.dialog.title(name)}
-        lead={r.dialog.lead}
-        onCancel={{ label: r.dialog.keep, onPress: () => setAllowing(false) }}
-        actions={[{ label: r.dialog.confirm, disabled: busy, busy: runningOf("allow", w.allowing), onPress: () => void allowRelay(true) }]}
-      >
-        <FactCard fact={{ caption: r.dialog.seesCaption, title: r.dialog.seesTitle, lines: [r.dialog.seesLine] }} />
-        {relayProblem !== null ? <Body>{relayProblem}</Body> : null}
       </Dialog>
 
       <Dialog visible={asked !== null} title={asked?.title ?? ""} lead={asked?.lead} onCancel={asked?.cancel ?? { label: f.keep, onPress: () => setForget(null) }} actions={asked === null ? [] : [asked.action]}>

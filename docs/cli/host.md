@@ -421,7 +421,9 @@ from working; the relay then is the way left.
   its own time; the mappings it holds on its network now; `nearby` (announced or not, why, and
   since when, `at`); and `relay` (its state, service, route, last problem, since when; while
   linked, when the relay last took the document the Host publishes now, `published_at`, null
-  until it has, and why the last publication failed, `publish_problem`). Each time is the Host's
+  until it has, and why the current one is not there, `publish_problem`: cleared once the relay
+  holds the document the Host makes now, a failure since recovered never kept as current, a
+  document not yet confirmed never counted as published). Each time is the Host's
   own clock. It never says a route is reachable: a mapping granted, an
   address found or the Host's own reading are candidates only. Only a device that reached a route
   from another network can verify it, and the App keeps that evidence on the device (its network,

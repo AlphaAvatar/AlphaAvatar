@@ -226,6 +226,8 @@ export const remote = {
     turnOff: "Turn off",
     /** On, how it stands not read yet. */
     notKnown: "On · not known yet",
+    /** The setting itself never read: whether the part is on is not known either. */
+    settingUnknown: "Not known",
     notRead: (host: string) => `${host} hasn't answered this page yet.`,
     /** Read before and not since: as it was, never as it is now. */
     lastRead: (title: string) => `As last read · ${title}`,
@@ -307,21 +309,43 @@ export const remote = {
     other: (host: string, code: string) => `${host} did not change it (${code}).`,
     notVerified: "Whoever is at this computer isn't verified now: nothing was sent. Verify, then change it again.",
   },
-  /** This computer's Host in its application's own window (KD-63 K5; pending the new design's
-   * review): its owner, verified, sees and changes every way in, no pairing with itself. */
+  /** This computer's Host in its application's own window (KD-63 K5; Figma This Mac MA, MC0–MC5):
+   * its owner, verified, sees and changes every way in, no pairing with itself. */
   owner: {
-    title: "Remote access",
-    caption: "Ways in",
-    lead: (host: string) => `How paired devices reach ${host} from elsewhere. Seen and changed here while whoever is at this computer is verified.`,
+    title: "Access on this Mac",
+    lead: "Use this Mac without pairing. Confirm changes with the usual system verification.",
     reading: "Reading…",
     unreadable: (host: string) => `Couldn't read ${host}'s remote access.`,
     tryAgain: "Try again",
-    notVerified: "Verify on this computer first",
-    notVerifiedLead: "Remote access is shown and changed only while whoever is at this computer is verified.",
+    notVerified: "Verify on this Mac first",
+    notVerifiedLead: "Remote access is shown and changed only while whoever is at this Mac is verified.",
     verify: "Verify",
     stale: (host: string, when: string) => `${host} isn't answering now: shown as last read ${when}, not current.`,
+    rows: { nearby: "Nearby access", outside: "Automatic remote access", relay: "Relay service" },
+    pages: {
+      nearby: {
+        on: { title: "Turn on nearby access?", lead: "People on this network will see this Mac. Every new device still needs your approval.", line: "Being found grants nothing: a device still pairs with the Host's code and your approval." },
+        off: { title: "Turn off nearby access?", lead: "This Mac stops announcing itself on this network.", line: "Paired devices keep their access and reach it by its other routes." },
+      },
+      outside: {
+        on: { title: "Turn on automatic remote access?", lead: "This Mac asks its router to let paired devices in from outside this network.", line: "Whether a network lets a connection in can't be promised: only a device on another network can verify a route." },
+        off: { title: "Turn off automatic remote access?", lead: "This Mac removes the mappings it asked for and stops publishing routes from outside.", line: "A public address set in this Mac's settings stays open: it is managed separately." },
+      },
+      relay: {
+        on: { title: "Turn on relay service?", lead: "This Mac links to the relay service set on it, so paired devices can reach it when no direct route works.", line: "Encrypted end to end with this Mac's own key: the relay sees who connects and how much, never the content. Each device still chooses whether to use it." },
+        off: { title: "Turn off relay service?", lead: "This Mac unlinks from the relay: devices reach it only by direct routes.", line: "A device connected through the relay loses that connection." },
+      },
+    },
+    turnOn: "Turn on and verify",
+    turnOff: "Turn off and verify",
+    cancel: "Cancel",
+    verification: { caption: "System verification", title: "Confirm this change on your Mac", line: "No pairing or new account is needed." },
+    verifying: "Waiting for the system verification…",
+    verifyCanceled: "The verification was canceled: nothing was changed.",
     sending: (part: string, on: boolean) => `Turning ${part} ${on ? "on" : "off"}…`,
     done: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}.`,
-    back: "Back to Access",
+    kept: { label: "Configured public address", value: "Managed separately · May remain open", read: (when: string) => `This Mac · read ${when}` },
+    independent: "Nearby access, automatic access and relay service work independently. Each device chooses whether to use the relay.",
+    back: "Access",
   },
 };

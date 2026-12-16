@@ -21,7 +21,7 @@ import { StyleSheet, View } from "react-native";
 import { Body, FactCard, Notice, PageHeading, SectionCaption, type FactModel } from "../../../../../../components/content/blocks";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { InfoRow, RowGroup } from "../../../../../../components/controls/settings-rows";
+import { InfoRow, RowGroup, SettingRow } from "../../../../../../components/controls/settings-rows";
 import { ago } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { RemoteStatus } from "../../../../../../protocol";
@@ -60,6 +60,8 @@ interface Shown {
   readonly actions?: readonly ButtonProps[];
   /** The other ways in, under their caption. */
   readonly parts?: { readonly caption: string; readonly models: readonly PartModel[] };
+  /** This device's relay use for the Host, a row that opens its own page. */
+  readonly relayUse?: { readonly label: string; readonly detail: string; readonly onPress: () => void };
 }
 
 interface Ctx {
@@ -204,6 +206,11 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
               {part.action !== undefined ? <Button {...part.action} /> : null}
             </View>
           ))}
+          {shown.relayUse !== undefined ? (
+            <RowGroup>
+              <SettingRow label={shown.relayUse.label} detail={shown.relayUse.detail} onPress={shown.relayUse.onPress} />
+            </RowGroup>
+          ) : null}
         </View>
       </>
     ),
@@ -390,10 +397,13 @@ export function RemoteAccessScreen({
   connection,
   now,
   frame,
+  onRelayUse,
 }: {
   readonly entry: HostEntry;
   readonly state: RemoteAccessState;
   readonly remote: HostRemoteAccess;
+  /** Open this device's relay use for this Host (a page of its own). */
+  readonly onRelayUse?: () => void;
   /** This Host's connection, as its supervisor has it (RA05, RA06, RA14). */
   readonly connection: ConnectionState;
   readonly now: number;
@@ -430,8 +440,12 @@ export function RemoteAccessScreen({
   // The other ways in: none to change while the setting is not current or a change is under way.
   const busy = state.change.step === "sending" || state.change.step === "unknown";
   const free = !busy && state.setting.freshness === "current";
-  const models = partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: setDialog }, ["nearby", "relay"]);
-  const shown = main === null ? factsPage(c, entry, connection, outside) : { ...main, parts: { caption: r.parts.caption, models } };
+  // Read once at least (or failed to be): while the first reading runs, no card stands for it.
+  const models = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: setDialog }, ["nearby", "relay"]);
+  // This device's own choice of relay use for the Host, apart from the Host's relay service.
+  const relay = t.connection.relay;
+  const relayUse = onRelayUse === undefined ? undefined : { label: relay.entry, detail: entry.relayAllowed ? relay.entryAllowed(host) : entry.relayChangedAt === null ? relay.entryAsk : relay.entryOff, onPress: onRelayUse };
+  const shown = main === null ? factsPage(c, entry, connection, outside) : { ...main, parts: { caption: r.parts.caption, models }, relayUse };
   const asked = dialog === "enable" || dialog === "disable" ? null : dialog;
   return (
     <>

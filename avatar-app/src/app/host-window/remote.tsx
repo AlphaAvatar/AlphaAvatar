@@ -11,10 +11,11 @@ import { ownerPort } from "../../services/access/ports";
 import { AccessSwitch } from "../../services/access/remote/access-switch";
 import { useServices } from "../../services/react";
 
-/** This computer's Host's remote access, in its application's own window (KD-63 K5): read and
- * changed as its own user through the window's bridge, only while the system's verification of
- * whoever is at this computer lasts, its changes kept under the window's own scope. The Host's
- * name is the application's only while it names the Host read (`host_id`). */
+/** Access on this Mac: this computer's Host's remote access, in its application's own window
+ * (KD-63 K5): read and changed as its own user through the window's bridge, only while the
+ * system's verification of whoever is at this computer lasts (a change verifies first when none
+ * does), its changes kept under the window's own scope. The Host's name is the application's only
+ * while it names the Host read (`host_id`). */
 function OwnerRemote({ bridge }: { readonly bridge: HostWindowBridge }) {
   const navigate = useNavigate();
   const w = useText().hostWindow;
@@ -23,7 +24,15 @@ function OwnerRemote({ bridge }: { readonly bridge: HostWindowBridge }) {
   const { changes } = useServices();
   const port = useMemo(() => ownerPort(bridge, changes.scope("owner")), [bridge, changes]);
   const [read, setRead] = useState<{ readonly name: string; readonly hostId: string | null } | null>(null);
-  const remote = useMemo(() => new AccessSwitch(port, () => read?.hostId ?? null), [port, read]);
+  // A change verifies whoever is at this computer first, unless a verification lasts already.
+  const verify = useMemo(
+    () => async () => {
+      const session = await bridge.session().catch(() => null);
+      return session?.state === "verified" ? ("verified" as const) : bridge.verify();
+    },
+    [bridge],
+  );
+  const remote = useMemo(() => new AccessSwitch(port, () => read?.hostId ?? null, { verify }), [port, read, verify]);
   const state = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
   useEffect(() => {
     let shown = true;
@@ -36,11 +45,12 @@ function OwnerRemote({ bridge }: { readonly bridge: HostWindowBridge }) {
   useEffect(() => (read?.hostId ? remote.watch() : undefined), [remote, read]);
   useEffect(() => bridge.shown(() => void remote.load()), [bridge, remote]);
   const name = read?.name ?? w.unnamedHost;
-  const frame = ({ footer, children }: HostRemoteFrame): ReactNode => (
+  // One back at the top: from a setting's own page to the list, from the list to Access.
+  const frame = ({ inner, up, footer, children }: HostRemoteFrame): ReactNode => (
     <Shell
       section="host_window"
-      location={{ title: `${w.hostApp} / ${o.title}`, subtitle: w.onThisComputer(name) }}
-      leave={{ label: o.back, icon: "back", onPress: () => navigate.replace(paths.hostDevices) }}
+      location={{ title: `${w.hostApp} / ${inner ?? o.title}`, subtitle: w.onThisComputer(name) }}
+      leave={up === undefined ? { label: o.back, icon: "back", onPress: () => navigate.replace(paths.hostDevices) } : { label: o.title, icon: "back", onPress: up }}
       close={{ label: w.close, onPress: () => bridge.close() }}
       footer={footer}
     >

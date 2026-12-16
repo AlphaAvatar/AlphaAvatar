@@ -68,7 +68,8 @@ function connectionProps(entry: HostEntry, connection: ConnectionState, more: Pa
     onForgotten: jest.fn(),
     onAddRoute: jest.fn(async (_: string) => undefined),
     onRemoveRoute: jest.fn(async (_: string) => undefined),
-    onAllowRelay: jest.fn(async (_: boolean) => undefined),
+    onRelayUse: jest.fn(),
+    copy: jest.fn(async (_: string) => "copied" as const),
     ...more,
   };
 }
@@ -835,50 +836,74 @@ describe("a Host's Connection details", () => {
 
 describe("connecting through a Host's relay, on its Connection details (KD-63)", () => {
   const RELAY = `https://relay.example.org/v1/hosts/${"a".repeat(32)}`;
-  const offering = (relayAllowed = false) =>
-    savedHost({ relayAllowed, routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: RELAY, source: "host", trust: null }] });
+  const offering = (relayAllowed = false, relayChangedAt: string | null = null) =>
+    savedHost({ relayAllowed, relayChangedAt, routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: RELAY, source: "host", trust: null }] });
 
-  it("says a Host its direct routes did not reach offers a relay this device has not allowed, and allows it once asked what the relay sees", async () => {
+  it("review of 064a3582: a Host its direct routes did not reach, offering a relay this device has not allowed, says so and opens this device's relay use; no relay buttons here", async () => {
     const entry = offering();
-    const onAllowRelay = jest.fn(async (_: boolean) => undefined);
-    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry)), { onAllowRelay })} />);
+    const onRelayUse = jest.fn();
+    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry)), { onRelayUse })} />);
     expect(screen.getByText("This Host offers a relay")).toBeTruthy();
     expect(screen.getByText("This device has not allowed it")).toBeTruthy();
-    expect(screen.getByLabelText(/^Through the encrypted relay, Not allowed on this device/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Relay use on this device, Ask before first use/)).toBeTruthy();
+    expect(buttons()).not.toContain("Stop using the relay");
+    expect(buttons()).not.toContain("Allow the relay…");
 
-    await fireEvent.press(screen.getAllByLabelText("Allow the relay…")[0]!);
-    expect(screen.getByText("Connect to My Mac through its relay?")).toBeTruthy();
-    expect(screen.getByText("Sees who connects, not what")).toBeTruthy();
-    expect(onAllowRelay).not.toHaveBeenCalled(); // Asked first
-    await act(() => fireEvent.press(screen.getByLabelText("Allow")));
-    expect(onAllowRelay).toHaveBeenCalledWith(true);
+    await fireEvent.press(screen.getByLabelText("Review relay use…"));
+    expect(onRelayUse).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText(/^Relay use on this device/));
+    expect(onRelayUse).toHaveBeenCalledTimes(2);
   });
 
-  it("says nothing of it for a Host reached, or one offering none; one allowed can stop using it here, unasked", async () => {
+  it("says nothing of it for a Host reached, or one offering none; one allowed says so in its row", async () => {
     const reached = offering();
     const shown = await render(<HostConnectionScreen {...connectionProps(reached, connected(reached))} />);
-    expect(screen.queryByText("This Host offers a relay")).toBeNull(); // Reached: nothing to offer beside it
-    expect(buttons()).toContain("Allow the relay…"); // Still allowed from its saved state
+    expect(screen.queryByText("This Host offers a relay")).toBeNull(); // Reached: nothing beside it
 
     const none = savedHost();
     await shown.rerender(<HostConnectionScreen {...connectionProps(none, lost(connected(none)))} />);
-    expect(screen.queryByText("Through the encrypted relay")).toBeNull();
-    expect(buttons()).not.toContain("Allow the relay…");
+    expect(screen.queryByText("Relay use on this device")).toBeNull();
 
-    const allowed = offering(true);
-    const onAllowRelay = jest.fn(async (_: boolean) => undefined);
-    await shown.rerender(<HostConnectionScreen {...connectionProps(allowed, connected(allowed), { onAllowRelay })} />);
-    expect(screen.getByLabelText(/^Through the encrypted relay, Allowed on this device/)).toBeTruthy();
-    expect(screen.getByText(/the Host keeps its relay for others/)).toBeTruthy();
-    await act(() => fireEvent.press(screen.getByLabelText("Stop using the relay")));
-    expect(onAllowRelay).toHaveBeenCalledWith(false);
+    const allowed = offering(true, new Date(NOW - 60_000).toISOString());
+    await shown.rerender(<HostConnectionScreen {...connectionProps(allowed, connected(allowed))} />);
+    expect(screen.getByLabelText(/^Relay use on this device, Allowed for My Mac · Direct first/)).toBeTruthy();
+  });
+});
+
+describe("C06 technical details (review of 064a3582; Figma TC, TK, TF)", () => {
+  it("a row opens the key and the fingerprint in full, each with its source and time and its own copy", async () => {
+    const entry = savedHost();
+    const copy = jest.fn(async (_: string) => "copied" as const);
+    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { copy })} />);
+    // The evidence rows stay on the page; the details are a row that opens them.
+    expect(screen.getByLabelText(/^Technical details, View and copy each value separately/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^Technical details/));
+
+    expect(screen.getByText("TLS public key")).toBeTruthy();
+    expect(screen.getByText("Host identity fingerprint")).toBeTruthy();
+    expect(screen.getByText("k")).toBeTruthy(); // The key in full
+    expect(screen.getByText(FINGERPRINT)).toBeTruthy(); // The fingerprint in full
+    expect(screen.getAllByText(/Checked just now|5 s ago|just now/).length).toBeGreaterThan(0);
+
+    await act(() => fireEvent.press(screen.getByLabelText("Copy public key")));
+    expect(copy).toHaveBeenLastCalledWith("k");
+    expect(screen.getByText("Public key copied")).toBeTruthy();
+    await act(() => fireEvent.press(screen.getByLabelText("Copy fingerprint")));
+    expect(copy).toHaveBeenLastCalledWith(FINGERPRINT);
+    expect(screen.getByText("Fingerprint copied")).toBeTruthy();
   });
 
-  it("says a choice that was not saved", async () => {
-    const entry = offering(true);
-    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { onAllowRelay: async () => Promise.reject(new Error("Synthetic")) })} />);
-    await act(() => fireEvent.press(screen.getByLabelText("Stop using the relay")));
-    expect(screen.getByText("The choice was not saved.")).toBeTruthy();
+  it("where copying is not possible, or failed, it says so; values not read are not offered to copy", async () => {
+    const entry = savedHost();
+    const failing = jest.fn(async (_: string) => "failed" as const);
+    const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { copy: failing })} />);
+    await fireEvent.press(screen.getByLabelText(/^Technical details/));
+    await act(() => fireEvent.press(screen.getByLabelText("Copy public key")));
+    expect(screen.getByText("It couldn't be copied here: select the value to copy it.")).toBeTruthy();
+
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, connected(entry), { copy: null })} />);
+    expect(buttons()).not.toContain("Copy public key");
+    expect(screen.getByText("Copying isn't available here: select a value to copy it.")).toBeTruthy();
   });
 });
 

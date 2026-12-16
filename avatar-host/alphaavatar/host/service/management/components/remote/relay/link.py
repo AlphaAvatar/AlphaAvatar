@@ -121,7 +121,8 @@ class RelayLink:
 
         # The document over the current link: the last one made (``_current``; None once the
         # Host's changed, until made again), those sent and not yet answered (in order), the
-        # one the relay took and when, when one was last sent, and why the last try failed.
+        # one the relay took and when, when one was last sent, and what is wrong now (None once
+        # the relay holds the document the Host publishes now; what went wrong before is logged).
         self._current: str | None = None
         self._sent: deque[str] = deque()
         self._taken: str | None = None
@@ -137,8 +138,9 @@ class RelayLink:
 
     @property
     def status(self) -> RelayStatus:
-        """How it stands; linked, with its document: when the relay took the one the Host
-        publishes now (None until it did), and why the last try to publish failed."""
+        """How it stands now; linked, with its document: when the relay confirmed taking the one
+        the Host publishes now (None until it did), and what keeps it from the relay now (None
+        once the relay holds it)."""
         if self._status.state != RelayState.LINKED:
             return self._status
         current = self._current is not None and self._current == self._taken
@@ -234,6 +236,16 @@ class RelayLink:
 
     """Publishing"""
 
+    def _settle(self) -> None:
+        """Once the relay confirmed taking the very document the Host publishes now, nothing
+        is wrong now: a failure before it is history (logged when it happened), never the
+        current state. A document made or sent, not yet confirmed, settles nothing."""
+        if self._publish_problem is None or self._current is None:
+            return
+        if self._current == self._taken:
+            logger.info("Relay %s: the Host's document is with the relay again", self._service)
+            self._publish_problem = None
+
     def _answered(self, taken: bool) -> None:
         """The relay answered the oldest document sent: ``taken``, or refused (then tried again
         at the next check)."""
@@ -241,7 +253,8 @@ class RelayLink:
             return
         content = self._sent.popleft()
         if taken:
-            self._taken, self._taken_at, self._publish_problem = content, time.time(), None
+            self._taken, self._taken_at = content, time.time()
+            self._settle()
         else:
             self._publish_problem = "The relay refused the Host's document"
             logger.warning("Relay %s: %s", self._service, self._publish_problem)
@@ -271,6 +284,7 @@ class RelayLink:
                 logger.warning("Relay %s: %s", self._service, self._publish_problem)
                 continue
             failures, self._current = 0, content
+            self._settle()  # Made again as the relay holds it: nothing to send, nothing wrong
             if content == self._taken and time.monotonic() - self._sent_at < REPUBLISH:
                 continue
 

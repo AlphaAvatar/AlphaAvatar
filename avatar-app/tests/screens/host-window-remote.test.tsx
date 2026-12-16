@@ -66,7 +66,9 @@ function switchOf(of: ReturnType<typeof bridgeOf>): AccessSwitch {
   const held = new HeldChanges({ records: new MemoryRecords(), lock: runtimeLock(`owner-remote-${locks}`) });
   let requests = 0;
   const port = ownerPort(of as unknown as HostWindowBridge, held.scope("owner"));
-  return new AccessSwitch(port, () => HOST, { clock: { now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined }, newRequest: () => `cmVxdWVzdC0wMDAwMDAw${String((requests += 1)).padStart(2, "0")}` });
+  // As the window's route has it: a change verifies first unless a verification lasts already.
+  const verify = async () => ((await of.session()).state === "verified" ? ("verified" as const) : of.verify());
+  return new AccessSwitch(port, () => HOST, { clock: { now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined }, newRequest: () => `cmVxdWVzdC0wMDAwMDAw${String((requests += 1)).padStart(2, "0")}`, verify });
 }
 
 function Page({ remote, onVerify }: { readonly remote: AccessSwitch; readonly onVerify: () => void }) {
@@ -83,10 +85,10 @@ function Page({ remote, onVerify }: { readonly remote: AccessSwitch; readonly on
   return <HostRemoteScreen state={state} actions={remote} host="Studio Mac" now={NOW} onVerify={onVerify} frame={frame} />;
 }
 
-async function open(of: ReturnType<typeof bridgeOf>, onVerify = jest.fn()) {
+async function open(of: ReturnType<typeof bridgeOf>, onVerify = jest.fn(), remote = switchOf(of)) {
   await render(
     <TextProvider language="en" system="en">
-      <Page remote={switchOf(of)} onVerify={onVerify} />
+      <Page remote={remote} onVerify={onVerify} />
     </TextProvider>,
   );
   await act(() => settle());
@@ -98,37 +100,66 @@ const pressAt = async (label: string, index = 0) => {
   await act(() => settle());
 };
 
-describe("Remote access in the Host application's own window", () => {
-  it("every way in is seen, and each switched there: asked first, the whole access sent once through the bridge, confirmed", async () => {
+const row = async (label: string) => {
+  await fireEvent.press(screen.getByText(label));
+  await act(() => settle());
+};
+
+describe("Access on this Mac, in the Host application's own window", () => {
+  it("review of 064a3582: each way in is a row with how it stands and its evidence, opening its own page; switched there, verified, sent once", async () => {
     const of = bridgeOf();
     await open(of);
-    expect(screen.getByText("From outside its network")).toBeTruthy();
-    expect(screen.getByText("Devices on this network")).toBeTruthy();
-    expect(screen.getByText("Encrypted relay")).toBeTruthy();
-    expect(screen.getByText('On · announced as "Studio Mac"')).toBeTruthy();
-    expect(screen.getByText("Routes published · not verified from outside")).toBeTruthy();
+    expect(screen.getByText("Access on this Mac")).toBeTruthy();
+    expect(screen.getByText('On · announced as "Studio Mac" · Read by this device · just now')).toBeTruthy();
+    expect(screen.getByText("Routes published · not verified from outside · Read by this device · just now")).toBeTruthy();
+    expect(screen.getByText("Off · Confirmed by Studio Mac · just now")).toBeTruthy(); // The relay service
+    expect(screen.queryByText("Turn off")).toBeNull(); // No buttons on the list
 
-    // From outside, turned off: asked, then sent once, the other parts as read.
-    await pressAt("Turn off", 0);
-    expect(screen.getByText("Stop access from outside?")).toBeTruthy();
+    // Automatic remote access: its own page, then turned off once verified, the others as read.
+    await row("Automatic remote access");
+    expect(screen.getByText("Turn off automatic remote access?")).toBeTruthy();
+    expect(screen.getByText("Confirm this change on your Mac")).toBeTruthy();
     expect(of.changeRemote).not.toHaveBeenCalled();
-    await pressAt("Stop");
+    await pressAt("Turn off and verify");
     expect(of.changeRemote).toHaveBeenCalledTimes(1);
     expect(of.changeRemote.mock.calls[0]![1]).toMatchObject({ access: { nearby: true, outside: false, relay: false }, baseRevision: 1 });
-    expect(screen.getByText("Studio Mac confirmed: remote access off.")).toBeTruthy();
+    expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
+    expect(of.verify).not.toHaveBeenCalled(); // A verification lasted already
 
-    // Devices on this network, turned off from here too: no second device, no command line.
-    await pressAt("Turn off", 0);
-    await pressAt("Stop");
+    // Nearby access, turned off from here too: no second device, no command line; Cancel sends nothing.
+    await row("Nearby access");
+    await pressAt("Cancel");
+    expect(of.changeRemote).toHaveBeenCalledTimes(1);
+    await row("Nearby access");
+    await pressAt("Turn off and verify");
     expect(of.changeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it("review of 064a3582: no verification lasting, the system verifies first; canceled, nothing is written or sent", async () => {
+    const of = bridgeOf();
+    of.session.mockResolvedValue({ state: "not_verified" } as never);
+    of.verify.mockResolvedValueOnce("canceled");
+    await open(of);
+    await row("Relay service");
+    expect(screen.getByText("Turn on relay service?")).toBeTruthy();
+    await pressAt("Turn on and verify");
+    expect(of.verify).toHaveBeenCalledTimes(1);
+    expect(of.changeRemote).not.toHaveBeenCalled();
+    expect(screen.getByText("The verification was canceled: nothing was changed.")).toBeTruthy();
+
+    await row("Relay service");
+    await pressAt("Turn on and verify"); // Verified this time
+    expect(of.verify).toHaveBeenCalledTimes(2);
+    expect(of.changeRemote).toHaveBeenCalledTimes(1);
+    expect(of.changeRemote.mock.calls[0]![1]).toMatchObject({ access: { nearby: true, outside: true, relay: true } });
   });
 
   it("not verified on this computer: said so, nothing read or sent, and Verify goes to the window's verification", async () => {
     const of = bridgeOf();
     of.remote.mockImplementation(async () => ({ outcome: "not_verified" }) as OwnerChange<never>);
     const onVerify = await open(of);
-    expect(screen.getByText("Verify on this computer first")).toBeTruthy();
-    expect(screen.queryByText("Turn off")).toBeNull();
+    expect(screen.getByText("Verify on this Mac first")).toBeTruthy();
+    expect(screen.queryByText("Nearby access")).toBeNull();
     await pressAt("Verify");
     expect(onVerify).toHaveBeenCalledTimes(1);
     expect(of.changeRemote).not.toHaveBeenCalled();
@@ -138,13 +169,33 @@ describe("Remote access in the Host application's own window", () => {
     const of = bridgeOf();
     of.changeRemote.mockImplementation(async () => ({ outcome: "unknown" }));
     await open(of);
-    await pressAt("Turn off", 0);
-    await pressAt("Stop");
-    expect(screen.getByText(/^Do not assume remote access is off/)).toBeTruthy();
+    await row("Automatic remote access");
+    await pressAt("Turn off and verify");
+    expect(screen.getByText(/^Do not assume Automatic remote access is off/)).toBeTruthy();
 
     await pressAt("Check original change");
     expect(of.changeRemote).toHaveBeenCalledTimes(1);
     expect(of.remote.mock.calls.at(-1)![1]).toMatchObject({ id: "cmVxdWVzdC0wMDAwMDAw01", baseRevision: 1 });
-    expect(screen.getByText("Studio Mac confirmed: remote access off.")).toBeTruthy();
+    expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
+  });
+
+  it("review of 064a3582, L4: a part that is off says whether that is current or as last read, with this device's reading of the setting", async () => {
+    const of = bridgeOf();
+    const off: RemoteAccess = { nearby: false, outside: false, relay: false };
+    of.remote.mockImplementation(async () => ({ outcome: "done", answer: { setting: settingOf(off, 3), status: { ...STATUS, state: "off", routes: [], nearby: { state: "off", reason: null, name: null, at: null } } } }));
+    const remote = switchOf(of);
+    await open(of, jest.fn(), remote);
+    expect(screen.getAllByText("Off · Confirmed by Studio Mac · just now")).toHaveLength(3);
+
+    // The Host stops answering: each off is as last read, with when; none said off now.
+    of.remote.mockImplementation(async () => ({ outcome: "unknown" }));
+    await act(() => remote.load());
+    expect(screen.queryByText("Off · Confirmed by Studio Mac · just now")).toBeNull();
+    expect(screen.getAllByText("As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toHaveLength(3);
+
+    // A setting's own page says it in full.
+    await row("Relay service");
+    expect(screen.getByText("As last read · Off")).toBeTruthy();
+    expect(screen.getByText("Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
   });
 });

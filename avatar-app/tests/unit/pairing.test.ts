@@ -2270,7 +2270,7 @@ describe("through the Host's relay (KD-63)", () => {
     await service.request();
     await settle();
     expect(step(service)).toMatchObject({ step: "waiting" });
-    expect(registry.snapshot().hosts[0]).toMatchObject({ relayAllowed: true });
+    expect(registry.snapshot().hosts[0]).toMatchObject({ relayAllowed: true, relayChangedAt: new Date(clock.now()).toISOString() });
     const through = network.at(tunnelOf()).map((request) => [request.method, request.path]);
     // Its identity again over the relay, a fresh challenge there, and only then the request.
     expect(through.slice(2, 5)).toEqual([
@@ -2330,5 +2330,115 @@ describe("through the Host's relay (KD-63)", () => {
     await clock.advance(3_000);
     await settle();
     expect(step(again)).toMatchObject({ step: "confirm", target: { address: relayOf() } });
+  });
+});
+
+describe("an invitation through the relay only, and the relay withdrawn under way (KD-63 review)", () => {
+  const relayOf = () => `https://relay.example.org/v1/hosts/${host.hostId}`;
+  const tunnelOf = () => `https://${host.hostId}.relay.invalid`;
+
+  /** An invitation listing the Host's relay's route only. */
+  function relayOnly(): PairingTarget {
+    host.routes = [relayOf()];
+    network.hosts.set(tunnelOf(), host);
+    return { ...invited(), address: relayOf(), routes: [relayOf()] };
+  }
+
+  it("online, waits for the person's choice (never said offline), sends nothing, and once chosen goes on to the identity check", async () => {
+    const service = pairing();
+    await service.begin(relayOnly());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "relay_only", relay: "offered" });
+    expect(network.received).toEqual([]);
+
+    await service.connectThroughRelay();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: relayOf(), relay: true } });
+    expect(network.at(tunnelOf()).map((request) => [request.path, request.credential])).toEqual([
+      ["/hello", null],
+      ["/api/host/identity", null],
+    ]);
+  });
+
+  it("is offline only with no network, and unavailable where the platform has no relay", async () => {
+    const offline = pairing({ network: new FakeDeviceNetwork("none") });
+    await offline.begin(relayOnly());
+    await settle();
+    expect(step(offline)).toMatchObject({ step: "unreachable", reason: "offline" });
+    expect(step(offline)).not.toHaveProperty("relay");
+
+    network.asBrowser();
+    const browser = pairing();
+    await browser.begin(relayOnly());
+    await settle();
+    expect(step(browser)).toMatchObject({ step: "unreachable", reason: "relay_only", relay: "unsupported" });
+    expect(network.received).toEqual([]);
+  });
+
+  it("a request through the relay withdrawn here while its challenge is under way is never sent; allowed, it is", async () => {
+    const service = pairing();
+    await service.begin(relayOnly());
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting" });
+    const id = entryId();
+    const deletes = () => network.at(tunnelOf()).filter((request) => request.method === "DELETE");
+
+    const release = network.hold(`${tunnelOf()}/api/host/challenge`);
+    const leaving = service.withdraw(id);
+    await settle();
+    await registry.allowRelay(id, false);
+    release();
+    await leaving;
+    await settle();
+    expect(deletes()).toEqual([]); // Refused before it went: nothing sent through the relay
+    expect(host.requests.get(host.lastRequest)?.state).toBe("pending");
+
+    // Allowed again: withdrawn through it, once.
+    await registry.allowRelay(id, true);
+    await service.withdraw(id);
+    await settle();
+    expect(deletes()).toHaveLength(1);
+  });
+});
+
+describe("a request the relay's withdrawal kept from going (KD-63 review)", () => {
+  const relayOf = () => `https://relay.example.org/v1/hosts/${host.hostId}`;
+  const tunnelOf = () => `https://${host.hostId}.relay.invalid`;
+
+  it("is said not sent, never unknown, and kept as it is; allowed again, the same request goes once", async () => {
+    host.routes = [relayOf()];
+    network.hosts.set(tunnelOf(), host);
+    const service = pairing();
+    await service.begin({ ...invited(), address: relayOf(), routes: [relayOf()] });
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    expect(step(service).step).toBe("confirm");
+
+    // The relay withdrawn here while the challenge before the request is under way.
+    const release = network.hold(`${tunnelOf()}/api/host/challenge`);
+    const asking = service.request();
+    await settle();
+    const id = entryId();
+    const kept = await registry.credential(id);
+    await registry.allowRelay(id, false);
+    release();
+    await asking;
+    await settle();
+    const puts = () => network.at(tunnelOf()).filter((request) => request.method === "PUT");
+    expect(step(service)).toMatchObject({ step: "not_requested", reason: "relay_off", entryId: id });
+    expect(puts()).toEqual([]);
+    expect(host.requests.size).toBe(0);
+    expect(await registry.credential(id)).toMatchObject({ requestId: kept!.requestId, stage: "unsent" }); // Kept as it was
+
+    await registry.allowRelay(id, true);
+    await service.resume(id);
+    await settle();
+    expect(puts().map((request) => request.path)).toEqual([`/api/pairing/requests/${kept!.requestId}`]); // This same request, once
+    expect(step(service)).toMatchObject({ step: "waiting" });
   });
 });

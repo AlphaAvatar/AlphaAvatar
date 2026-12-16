@@ -76,37 +76,84 @@ jobs:
       # system for the run where macOS lets a job do that (Apple has hardened admin trust
       # settings against non-interactive changes): verified, then said in the summary either
       # way; the cases that need a trusted relay are skipped when it could not be, never passed.
+      # Every security and sudo call is bounded (bounded.pl: SIGKILL past its limit), and only
+      # what was done is undone, by the markers it leaves (trusted, right-changed).
       - name: The shared transport through a relay, under the App's App Transport Security
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: |
           set -euo pipefail
+          # The command that failed, said in the log and as an annotation.
+          trap 'echo "::error::The relay step failed at line $LINENO: $BASH_COMMAND"' ERR
           dir="$RUNNER_TEMP/relay-test"
-          tests=packaging/macos/AlphaAvatar/Tests/TransportTests
+          tests="$PWD/packaging/macos/AlphaAvatar/Tests/TransportTests"
+          bounded() { perl "$tests/bounded.pl" "$@"; }
+          as_root() { bounded 40 sudo -n perl "$tests/bounded.pl" 30 "$@"; }
+          trust() { as_root security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$dir/ca.pem"; }
+
+          echo "::group::The test certificates ($(openssl version))"
           "$tests/relay_certificates.sh" "$dir"
+          echo "::endgroup::"
+
+          echo "::group::The relay authority trusted for the run, where it can be"
+          set -x
+          if trust; then
+            touch "$dir/trusted"
+          elif as_root security authorizationdb read com.apple.trust-settings.admin > "$dir/trust-right.plist" \
+            && as_root security authorizationdb write com.apple.trust-settings.admin allow; then
+            touch "$dir/right-changed"
+            if trust; then touch "$dir/trusted"; fi
+            if as_root security authorizationdb write com.apple.trust-settings.admin < "$dir/trust-right.plist"; then
+              rm "$dir/right-changed"
+            else
+              echo "::warning::The admin trust-settings right could not be put back here; the cleanup step tries again"
+            fi
+          fi
           trusted=0
-          # The admin trust-settings right as it was, put back once the authority is trusted.
-          right="$RUNNER_TEMP/trust-right.plist"
-          sudo security authorizationdb read com.apple.trust-settings.admin > "$right" || true
-          sudo security authorizationdb write com.apple.trust-settings.admin allow || true
-          if sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$dir/ca.pem" \
-            && security verify-cert -c "$dir/relay.pem" -p ssl -s localhost; then
+          if [[ -f "$dir/trusted" ]] && bounded 30 security verify-cert -c "$dir/relay.pem" -p ssl -s localhost; then
             trusted=1
             echo "The relay test's authority is trusted for this run: every relay case runs" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "The relay test's authority could not be trusted here: the cases needing a trusted relay are skipped (see the test output)" >> "$GITHUB_STEP_SUMMARY"
+            echo "The relay test's authority could not be trusted here: the cases needing a trusted relay are skipped, never passed" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [[ -s "$right" ]]; then sudo security authorizationdb write com.apple.trust-settings.admin < "$right"; fi
+          set +x
+          echo "::endgroup::"
+
+          status=0
           ALPHAAVATAR_RELAY_TEST_DIR="$dir" ALPHAAVATAR_RELAY_TEST_TRUSTED="$trusted" \
-            swift test --package-path packaging/macos/AlphaAvatar --filter RelayTransportTests 2>&1 | tee "$RUNNER_TEMP/relay-tests.log"
+            swift test --package-path packaging/macos/AlphaAvatar --filter RelayTransportTests 2>&1 \
+            | tee "$RUNNER_TEMP/relay-tests.log" || status=$?
           grep -E "Test Case .* (passed|failed|skipped)" "$RUNNER_TEMP/relay-tests.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
       - name: The relay test's authority no longer trusted
         if: always()
+        timeout-minutes: 3
         run: |
-          ca="$RUNNER_TEMP/relay-test/ca.pem"
-          if [[ -f "$ca" ]]; then
-            sudo security remove-trusted-cert -d "$ca" || true
-            sudo security delete-certificate -c "AlphaAvatar transport test authority" /Library/Keychains/System.keychain || true
+          set -uo pipefail
+          dir="$RUNNER_TEMP/relay-test"
+          tests="$PWD/packaging/macos/AlphaAvatar/Tests/TransportTests"
+          as_root() { perl "$tests/bounded.pl" 40 sudo -n perl "$tests/bounded.pl" 30 "$@"; }
+          if [[ -f "$dir/right-changed" ]]; then
+            as_root security authorizationdb write com.apple.trust-settings.admin < "$dir/trust-right.plist" \
+              && rm "$dir/right-changed" || echo "::warning::The admin trust-settings right could not be put back"
           fi
+          if [[ ! -f "$dir/trusted" ]]; then
+            echo "The relay test's authority was never trusted: nothing to undo"
+            exit 0
+          fi
+          as_root security remove-trusted-cert -d "$dir/ca.pem" || echo "::warning::Its trust could not be removed"
+          sha1=$(openssl x509 -noout -fingerprint -sha1 -in "$dir/ca.pem" | cut -d= -f2 | tr -d :)
+          as_root security delete-certificate -Z "$sha1" /Library/Keychains/System.keychain \
+            || echo "::warning::It could not be deleted from the System keychain"
+          rm -f "$dir/trusted"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-transport-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/relay-tests.log
+            ${{ runner.temp }}/relay-test/runs
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Signing identity, where the repository provides one
         id: identity
         env:

@@ -1,10 +1,11 @@
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
 import { HostConnectionScreen, LocalRecordRemoved } from "../../../../screens/settings/hosts/host/overview/connection/HostConnectionScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost, useStillShowing } from "../../../../screens/settings/hosts/host/managed";
+import { textOut } from "../../../../platform/share";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
 import { useServices } from "../../../../services/react";
 
@@ -15,6 +16,7 @@ export default function HostConnection() {
   const managed = useManagedHost(id);
   const showing = useStillShowing(id);
   const now = useNow();
+  const copy = useMemo(() => textOut().copy, []);
   // This computer's Host, its local record removed from this page (LC04): said here, by its ID.
   const [removed, setRemoved] = useState<string | null>(null);
   if (removed === id) {
@@ -66,9 +68,8 @@ export default function HostConnection() {
       onRemoveRoute={async (address) => {
         await registry.removeRoute(id, address);
       }}
-      onAllowRelay={async (allowed) => {
-        await registry.allowRelay(id, allowed);
-      }}
+      onRelayUse={() => navigate.replace(paths.hostRelay(id))}
+      copy={copy}
     />
   );
 }

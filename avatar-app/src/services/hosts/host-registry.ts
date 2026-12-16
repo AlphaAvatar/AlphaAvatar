@@ -126,6 +126,9 @@ const recordSchema = z.object({
    * choice here, for this Host only; until then never (a record from before it, too). The
    * Host offering a relay (its document listing a relay's route) allows nothing on its own. */
   relayAllowed: z.boolean().default(false),
+  /** When this device's relay choice was last changed here (`allowRelay`, or a pairing asked
+   * through the relay); null when never (a record from before it, too). */
+  relayChangedAt: timestamp.nullable().default(null),
 });
 type HostRecord = z.infer<typeof recordSchema>;
 type Route = z.infer<typeof routeSchema>;
@@ -240,6 +243,8 @@ export interface HostEntry {
   /** Whether this device may connect to it through its relay service (`allowRelay`): never
    * until the person allows it here, whatever the Host offers. */
   readonly relayAllowed: boolean;
+  /** When that choice was last saved on this device (ISO); null when never made here. */
+  readonly relayChangedAt: string | null;
   /** A change of it made here whose saving could not be told, until storage is read again. */
   readonly unsettled: Unsettled | null;
   readonly identity: {
@@ -476,6 +481,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     local: record.local,
     disconnected: record.disconnected,
     relayAllowed: record.relayAllowed,
+    relayChangedAt: record.relayChangedAt,
     unsettled: held.unsettled,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
@@ -913,6 +919,7 @@ export class HostRegistry {
         local: false,
         disconnected: false,
         relayAllowed: false,
+        relayChangedAt: null,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
       return this.#entry(record);
@@ -1118,6 +1125,7 @@ export class HostRegistry {
       local: false,
       disconnected: false,
       relayAllowed: false,
+      relayChangedAt: null,
     };
 
     let routes = listedOn(base.routes, listed);
@@ -1209,7 +1217,8 @@ export class HostRegistry {
       const record = this.#find(data, id);
       if (record.local) throw new HostRegistryError("invalid", "This computer's Host is reached by its own link, not through a relay");
       if (record.relayAllowed === allowed) return this.#entry(record);
-      const next = { ...record, relayAllowed: allowed, updatedAt: this.#stamp() };
+      const now = this.#stamp();
+      const next = { ...record, relayAllowed: allowed, relayChangedAt: now, updatedAt: now };
       await this.#commit(data, replace(data, next), allowed ? "Allowing the relay" : "Withdrawing the relay");
       return this.#entry(next);
     });
@@ -1259,6 +1268,7 @@ export class HostRegistry {
         local: true,
         disconnected: false,
         relayAllowed: false,
+        relayChangedAt: null,
       };
       const selected = data.selected ?? record.id;
       await this.#commit(data, { ...data, hosts: [...data.hosts, record], selected }, "Saving this computer's Host");
@@ -1299,7 +1309,7 @@ export class HostRegistry {
       const record: HostRecord =
         paired !== undefined
           ? { ...paired, local: true, identity: paired.identity === null || sequence > paired.identity.sequence ? identity : paired.identity, updatedAt: now }
-          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false, relayAllowed: false };
+          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false, relayAllowed: false, relayChangedAt: null };
       const kept = data.hosts.filter((host) => host.id !== old.id);
       const next: Records = {
         ...data,
@@ -1382,6 +1392,8 @@ export class HostRegistry {
         // Pairing is asking to connect: a Host disconnected here is connected again.
         disconnected: false,
         relayAllowed: record.relayAllowed || target.relay === true,
+        // Saved now only when this pairing allowed it: one already allowed keeps its time.
+        relayChangedAt: target.relay === true && !record.relayAllowed ? now : record.relayChangedAt,
         credential: {
           secret: generation,
           hostId,

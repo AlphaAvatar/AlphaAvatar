@@ -1,6 +1,83 @@
 import Foundation
 import XCTest
 
+/// What a process wrote to stdout so far, read as it comes, under its lock; `done` signalled
+/// once, when stdout ends or what came satisfies `enough`.
+private final class Reading: @unchecked Sendable {
+  private let lock = NSLock()
+  private var data = Data()
+  private var told = false
+  private let enough: ((Data) -> Bool)?
+  let done = DispatchSemaphore(value: 0)
+
+  init(enough: ((Data) -> Bool)?) {
+    self.enough = enough
+  }
+
+  var output: Data { lock.withLock { data } }
+
+  func read(_ chunk: Data) {
+    let tell = lock.withLock { () -> Bool in
+      data.append(chunk)
+      guard !told, chunk.isEmpty || (enough?(data) ?? false) else { return false }
+      told = true
+      return true
+    }
+    if tell { done.signal() }
+  }
+}
+
+/// A process run with its output read as it comes (never by a read that waits for its end) and
+/// a hard limit: past it, ended (SIGTERM, then SIGKILL two seconds later). `output` is what it
+/// wrote to stdout by then; `status` nil when it had to be ended. stderr goes to `errors`, a file.
+private struct Ran {
+  let output: Data
+  let status: Int32?
+
+  /// Run `executable`; `input`, when given, is its stdin, left open (the caller closes it).
+  static func run(
+    _ executable: URL, _ arguments: [String], limit: TimeInterval, errors: URL, input: Pipe? = nil,
+    until first: ((Data) -> Bool)? = nil
+  ) throws -> (process: Process, ran: Ran) {
+    let process = Process()
+    process.executableURL = executable
+    process.arguments = arguments
+    _ = FileManager.default.createFile(atPath: errors.path, contents: nil)
+    process.standardError = try FileHandle(forWritingTo: errors)
+    if let input { process.standardInput = input }
+    let output = Pipe()
+    process.standardOutput = output
+
+    // Read as it comes: done when stdout ends, or (with `first`) once what came satisfies it.
+    let reading = Reading(enough: first)
+    output.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      if chunk.isEmpty { handle.readabilityHandler = nil }
+      reading.read(chunk)
+    }
+    try process.run()
+
+    var status: Int32?
+    if reading.done.wait(timeout: .now() + limit) == .timedOut {
+      process.terminate()
+      Thread.sleep(forTimeInterval: 2)
+      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    } else if first == nil {
+      // stdout ended: the process ends with it, or is ended.
+      let deadline = Date().addingTimeInterval(5)
+      while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+      if process.isRunning {
+        process.terminate()
+      } else {
+        status = process.terminationStatus
+      }
+    } else {
+      status = 0  // Still running, as it should: what came satisfied `first`.
+    }
+    return (process, Ran(output: reading.output, status: status))
+  }
+}
+
 /// The shared transport reaching a Host through a relay (KD-63), as the App does on macOS: over
 /// real TLS on loopback, run by TransportProbe from inside an application bundle these tests
 /// assemble, so that App Transport Security applies that bundle's Info.plist to the connection.
@@ -22,11 +99,16 @@ final class RelayTransportTests: XCTestCase {
 
   private var folder: URL!
   private var trusted = false
+  /// Where this test keeps what it saw (the servers' log and errors, each probe's): under the
+  /// workflow's directory, kept for its artifact.
+  private var record: URL!
+  /// The application bundles it assembles, removed when it ends.
   private var work: URL!
-  private var servers: Process!
-  private var input: Pipe!
+  private var servers: Process?
+  private var input: Pipe?
   private var log: URL!
   private var ports: [String: Int] = [:]
+  private var probes = 0
 
   /// The package's directory, and the App's Info.plist beside it.
   private static let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -40,41 +122,41 @@ final class RelayTransportTests: XCTestCase {
     }
     folder = URL(fileURLWithPath: path)
     trusted = environment["ALPHAAVATAR_RELAY_TEST_TRUSTED"] == "1"
+    let test = self.name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    record = folder.appendingPathComponent("runs/\(test.joined(separator: "-"))")
+    try FileManager.default.createDirectory(at: record, withIntermediateDirectories: true)
     work = FileManager.default.temporaryDirectory.appendingPathComponent("relay-transport-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-    log = work.appendingPathComponent("servers.jsonl")
+    log = record.appendingPathComponent("servers.jsonl")
     try startServers()
   }
 
   override func tearDownWithError() throws {
-    try? input?.fileHandleForWriting.close()
-    if let servers, servers.isRunning { servers.terminate() }
-    servers?.waitUntilExit()
+    try? input?.fileHandleForWriting.close()  // The servers end when their stdin closes
+    if let servers {
+      let deadline = Date().addingTimeInterval(5)
+      while servers.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+      if servers.isRunning { servers.terminate() }
+      Thread.sleep(forTimeInterval: 0.5)
+      if servers.isRunning { kill(servers.processIdentifier, SIGKILL) }
+    }
     if let work { try? FileManager.default.removeItem(at: work) }
   }
 
-  /// The servers started, their ports read from their first line.
+  /// The servers started, their ports read from their first line (within 20 s).
   private func startServers() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("relay_servers.py")
-    process.arguments = ["python3", "-I", script.path, folder.path, log.path]
-    let output = Pipe()
-    input = Pipe()
-    process.standardOutput = output
-    process.standardInput = input
-    try process.run()
+    let errors = record.appendingPathComponent("servers.err")
+    let stdin = Pipe()
+    input = stdin
+    let (process, ran) = try Ran.run(
+      URL(fileURLWithPath: "/usr/bin/env"), ["python3", "-I", script.path, folder.path, log.path],
+      limit: 20, errors: errors, input: stdin, until: { $0.contains(UInt8(ascii: "\n")) })
     servers = process
-
-    var line = Data()
-    let deadline = Date().addingTimeInterval(20)
-    while !line.contains(UInt8(ascii: "\n")), Date() < deadline {
-      let chunk = output.fileHandleForReading.availableData
-      if chunk.isEmpty { break }
-      line.append(chunk)
-    }
-    let parsed = try JSONSerialization.jsonObject(with: line) as? [String: Int]
-    ports = try XCTUnwrap(parsed, "The servers gave no ports: \(String(decoding: line, as: UTF8.self))")
+    let line = String(decoding: ran.output, as: UTF8.self)
+    let parsed = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Int]
+    let said = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
+    ports = try XCTUnwrap(parsed, "The servers gave no ports within 20 s: \(line) \(said)")
   }
 
   /// What the servers saw so far.
@@ -92,7 +174,9 @@ final class RelayTransportTests: XCTestCase {
   private func bundle(_ name: String, transportSecurity: [String: Any]? = nil) throws -> URL {
     let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
     let probe = products.appendingPathComponent("TransportProbe")
-    XCTAssertTrue(FileManager.default.isExecutableFile(atPath: probe.path), "TransportProbe is not built at \(probe.path)")
+    // Not built is a failure, never a skip.
+    _ = try XCTUnwrap(
+      FileManager.default.isExecutableFile(atPath: probe.path) ? probe : nil, "TransportProbe is not built at \(probe.path)")
 
     let app = work.appendingPathComponent("\(name).app")
     let macOS = app.appendingPathComponent("Contents/MacOS")
@@ -111,33 +195,28 @@ final class RelayTransportTests: XCTestCase {
     let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
     try plist.write(to: app.appendingPathComponent("Contents/Info.plist"))
 
-    let sign = Process()
-    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-    sign.arguments = ["--force", "--sign", "-", "--timestamp=none", app.path]
-    try sign.run()
-    sign.waitUntilExit()
-    XCTAssertEqual(sign.terminationStatus, 0, "codesign could not sign \(app.path)")
+    let errors = record.appendingPathComponent("codesign-\(name).err")
+    let (_, signed) = try Ran.run(
+      URL(fileURLWithPath: "/usr/bin/codesign"), ["--force", "--sign", "-", "--timestamp=none", app.path],
+      limit: 60, errors: errors)
+    let said = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
+    XCTAssertEqual(signed.status, 0, "codesign could not sign \(app.path) within 60 s: \(said)")
     return app
   }
 
-  /// The probe in `app` run once with `arguments`: its outcome.
+  /// The probe in `app` run once with `arguments` (within 60 s; its own exchange ends at 15 s):
+  /// its outcome, kept with what it wrote to stderr.
   private func probe(_ app: URL, _ arguments: [String]) throws -> [String: Any] {
-    let process = Process()
-    process.executableURL = app.appendingPathComponent("Contents/MacOS/TransportProbe")
-    process.arguments = arguments
-    let output = Pipe()
-    process.standardOutput = output
-    let ended = DispatchSemaphore(value: 0)
-    process.terminationHandler = { _ in ended.signal() }
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    if ended.wait(timeout: .now() + 60) == .timedOut {
-      process.terminate()
-      XCTFail("The probe did not end within 60 s")
-    }
-    let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? ""
-    let parsed = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-    return try XCTUnwrap(parsed, "The probe printed no outcome: \(line)")
+    probes += 1
+    let errors = record.appendingPathComponent("probe-\(probes).err")
+    let (_, ran) = try Ran.run(
+      app.appendingPathComponent("Contents/MacOS/TransportProbe"), arguments, limit: 60, errors: errors)
+    try? ran.output.write(to: record.appendingPathComponent("probe-\(probes).json"))
+    XCTAssertNotNil(ran.status, "The probe did not end within 60 s: \(arguments)")
+    let line = String(decoding: ran.output, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? ""
+    let parsed = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+    let said = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
+    return try XCTUnwrap(parsed, "The probe printed no outcome (status \(String(describing: ran.status))): \(line) \(said)")
   }
 
   private func certificate(_ name: String) -> String { folder.appendingPathComponent("\(name).pem").path }

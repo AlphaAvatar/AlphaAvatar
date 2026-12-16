@@ -58,6 +58,9 @@ export interface HostClientOptions {
   /** Over the desktop application's link to this computer's Host (its local socket, this
    * user's own): the link carries the access of the Host's own user, and no credential goes. */
   readonly local?: boolean;
+  /** Asked right before each request goes, throwing to refuse it, nothing sent: whether this
+   * device still allows the way it goes (a relay's route, KD-63). */
+  readonly guard?: () => void;
 }
 
 export interface CallOptions {
@@ -164,6 +167,7 @@ export class HostClient {
   readonly #timeouts: Timeouts;
   readonly #pin: string | null;
   readonly #local: boolean;
+  readonly #guard: (() => void) | undefined;
 
   constructor(options: HostClientOptions) {
     this.baseUrl = normalizeHostAddress(options.baseUrl);
@@ -172,6 +176,7 @@ export class HostClient {
     this.#timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
     this.#pin = options.pin ?? null;
     this.#local = options.local === true;
+    this.#guard = options.guard;
   }
 
   /** Whether this client holds a device credential for the routes that need one. */
@@ -203,6 +208,21 @@ export class HostClient {
       timeouts: this.#timeouts,
       pin,
       local: this.#local,
+      guard: this.#guard,
+      ...(this.#credential === undefined ? {} : { credential: this.#credential }),
+    });
+  }
+
+  /** The same client, each request asking `guard` right before it goes (throwing refuses it,
+   * nothing sent): a relay's route, while this device still allows it. */
+  guarded(guard: () => void): HostClient {
+    return new HostClient({
+      baseUrl: this.baseUrl,
+      transport: this.#transport,
+      timeouts: this.#timeouts,
+      pin: this.#pin,
+      local: this.#local,
+      guard,
       ...(this.#credential === undefined ? {} : { credential: this.#credential }),
     });
   }
@@ -216,6 +236,7 @@ export class HostClient {
       timeouts: this.#timeouts,
       pin: this.#pin,
       local: this.#local,
+      guard: this.#guard,
     });
   }
 
@@ -256,6 +277,7 @@ export class HostClient {
 
     // A relay route is reached through its service, by CONNECT to the Host's tunnel name.
     const relay = relayRoute(this.baseUrl);
+    this.#guard?.(); // Refused right before it goes: nothing sent
     let response;
     try {
       response = await this.#transport.send({
@@ -369,6 +391,7 @@ export class HostClient {
     if (observe === undefined) return null;
     const path = ENDPOINTS["host.identity"].path;
     const relay = relayRoute(this.baseUrl);
+    this.#guard?.();
     let response: HttpResponse;
     try {
       response = await observe.call(this.#transport, {

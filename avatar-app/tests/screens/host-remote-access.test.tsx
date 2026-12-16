@@ -259,7 +259,8 @@ describe("review of 074984cd", () => {
     await open(viewer);
     (viewing.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
     await act(() => viewer.remote.load());
-    expect(screen.getByText("Last confirmed by My Mac just now · not confirmed now")).toBeTruthy();
+    // The view-only row, and each part that is off (on this network, the relay): the same reading.
+    expect(screen.getAllByText("Last confirmed by My Mac just now · not confirmed now")).toHaveLength(3);
     expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
   });
 
@@ -382,5 +383,14 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
     expect(screen.getByText('As last read · On · announced as "Studio"')).toBeTruthy();
     expect(screen.getByText("As last read · On · linked")).toBeTruthy();
     expect(screen.getAllByText("Last answered by My Mac just now · not current").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("review of 064a3582, L4: the setting never read, a part is not known, neither off nor on", async () => {
+    const answers = host(false);
+    const supervisor = supervisorOf(answers);
+    (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await open(made(supervisor));
+    expect(screen.getAllByText("Not known")).toHaveLength(2);
+    expect(screen.queryByText("Off")).toBeNull();
   });
 });

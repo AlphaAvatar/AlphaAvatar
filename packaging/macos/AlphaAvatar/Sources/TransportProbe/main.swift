@@ -4,7 +4,9 @@ import Foundation
 // the App window's bridge drives it, for its connection tests (Tests/TransportTests). They run
 // it from inside an application bundle they assemble, so that App Transport Security applies
 // that bundle's Info.plist: the App's own, or another. One exchange; its outcome, and the ATS
-// exception domains this process reads from its bundle, printed as one JSON line.
+// exception domains this process reads from its bundle, printed as one JSON line. It reads no
+// stdin and no socket of its own: the exchange ends by its deadline (15 s), and the whole probe
+// by `limit` whatever happens, its outcome then `probe-timeout`.
 //
 //   TransportProbe send URL [--pin-of CERT.pem] [--relay HOST:PORT] [--header NAME:VALUE]... [--body TEXT]
 //   TransportProbe observe URL [--relay HOST:PORT]
@@ -34,6 +36,9 @@ private func printed(_ object: [String: Any]) {
   let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
   FileHandle.standardOutput.write(data + Data("\n".utf8))
 }
+
+/// The most the probe runs, whatever its exchange does (seconds).
+private let limit = 30.0
 
 private func usage(_ why: String) -> Never {
   FileHandle.standardError.write(Data("TransportProbe: \(why)\n".utf8))
@@ -72,6 +77,10 @@ while !arguments.isEmpty {
   }
 }
 
+DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
+  printed(["ok": false, "failure": "probe-timeout", "message": "The probe ran past \(Int(limit)) s"])
+  exit(3)
+}
 PinningTransport.shared.open(runtime: "probe", owner: "probe")
 let outcome: TransportOutcome
 if mode == "send" {

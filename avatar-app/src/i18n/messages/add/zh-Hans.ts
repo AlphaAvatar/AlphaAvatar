@@ -406,6 +406,9 @@ export const add: Messages["add"] = {
     },
     relay: {
       caption: "加密中继",
+      onlyTitle: (host) => `${host} 需经由中继访问`,
+      onlyLead: "这份邀请没有直连地址，只有这台 Host 的加密中继。未发送任何内容。",
+      onlyOffered: "你可以经由它连接：只在你选择时使用，连接前会先核对它的身份。",
       offered: "这台 Host 提供中继",
       offeredLine: "从这里无法访问它的直连地址。你可以改为经由它的中继连接：只在你选择时使用，连接前会先核对它的身份。",
       connect: "经由加密中继连接…",
@@ -534,6 +537,16 @@ export const add: Messages["add"] = {
       sendingTitle: "正在发送已保存的请求",
       sendingLead: "请求及其凭据已保存在此设备上；Host 只会收到凭据的哈希值。",
       sending: "正在发送…",
+    },
+    relayOff: {
+      title: "未发送：这台设备已关闭中继",
+      lead: (host) => `你的请求没有发送：发送前，这台设备已停止经由中继连接 ${host}。`,
+      caption: "请求",
+      fact: "未发送",
+      line: "已保留在这台设备上：之后发送时仍是同一个请求，不会产生第二个。",
+      note: "可以在这台 Host 的页面中重新允许中继，或尝试它的直连地址。",
+      allowAgain: "打开这台 Host",
+      direct: "尝试直连地址",
     },
     unknownRequest: {
       title: "请求结果未知",

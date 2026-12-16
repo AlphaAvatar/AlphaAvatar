@@ -117,6 +117,20 @@ describe("a Host's facts", () => {
     expect(text(nowhere)).toContain("Add an address");
   });
 
+  it("say a Host reached only through a relay this device has not allowed waits for that choice, never offline; and where no relay can be used, so (KD-63)", () => {
+    const entry = savedHost({ routes: [{ address: `https://relay.example.org/v1/hosts/${"a".repeat(32)}`, source: "host", trust: null }] });
+    const waiting = routesFact(lost(connected(entry), "relay_only"), entry, NOW, MOBILE);
+    expect(waiting.title).toBe("Only through its relay");
+    expect(text(waiting)).toContain("which this device has not allowed. Nothing was sent.");
+    expect(text(waiting)).not.toMatch(/offline/i);
+    expect(linkFact(lost(connected(entry), "relay_only"), MOBILE)).toMatchObject({ title: "Only through its relay", tone: "waiting" });
+
+    const browser = routesFact(lost(connected(entry), "relay_unsupported"), entry, NOW, BROWSER);
+    expect(browser.title).toBe("Its relay can't be used here");
+    expect(text(browser)).toContain("A browser cannot connect through a relay");
+    expect(text(routesFact(lost(connected(entry), "relay_unsupported"), entry, NOW, MOBILE))).toContain("iOS 17 or macOS 14");
+  });
+
   it("say a browser could not connect without naming a cause it cannot see, and offer no bypass", () => {
     const entry = savedHost();
     const routes = routesFact(lost(connected(entry)), entry, NOW, BROWSER);

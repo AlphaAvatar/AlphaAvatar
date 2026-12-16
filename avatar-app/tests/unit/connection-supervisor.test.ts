@@ -1684,3 +1684,137 @@ describe("routes that move, and the relay (KD-63)", () => {
     expect(configsThrough() - before).toBe(1);
   });
 });
+
+describe("relay-only routes, candidates tried again, and the relay withdrawn under way (KD-63 review)", () => {
+  const LAN = "https://192.168.1.20:8092";
+  const MOVED = "https://192.168.1.31:8092";
+  const OTHER = "https://192.168.1.40:8092";
+  const RELAY = `https://relay.example.org/v1/hosts/${HOST_A}`;
+  const TUNNEL = `https://${HOST_A}.relay.invalid`;
+  const announced = (address: string): NearbyHost => ({ name: "Studio", hostId: HOST_A, address, resolution: "resolved", saved: null });
+
+  function superviseOn(options: { nearby?: FakeNearby; device?: FakeDeviceNetwork; timing?: Partial<SupervisorTiming>; transport?: FakeNetwork } = {}): ConnectionSupervisor {
+    supervisor = new ConnectionSupervisor({ registry, transport: options.transport ?? network, crypto: testCrypto, newKey: counterKey(), clock, activity, random: () => 1, nearby: options.nearby ?? null, network: options.device, timing: options.timing });
+    return supervisor;
+  }
+
+  /** The Host saved paired at `LAN`, listing `routes`; its relay's tunnel reaching it. */
+  async function saved(routes: string[]) {
+    const host = new FakeHost(ID_A);
+    host.routes = routes;
+    network.hosts.set(LAN, host);
+    network.hosts.set(TUNNEL, host);
+    const entry = await savePaired(registry, host, LAN, CRED_A);
+    await registry.select(entry.id);
+    return { host, entry };
+  }
+
+  /** The Host as saved now listing its relay's route only (its own address withdrawn). */
+  async function relayOnly() {
+    const { host, entry } = await saved([RELAY]);
+    network.hosts.delete(LAN);
+    await registry.followDocument({ record: entry.id, identity: { identityKey: ID_A.identityKey, sequence: 2 }, listed: { routes: [RELAY], tlsSpki: host.proxyKeys } });
+    await registry.removeRoute(entry.id, LAN); // Given here: removed here
+    host.sequence = 2;
+    expect(registry.snapshot().hosts[0]!.routes.map((route) => route.address)).toEqual([RELAY]);
+    return { host, entry };
+  }
+
+  it("a Host reached only through its relay, not allowed here, waits for the person: never said offline; allowed, it connects", async () => {
+    const { entry } = await relayOnly();
+    superviseOn().start();
+    await settle();
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "relay_only" });
+    expect(network.at(TUNNEL)).toEqual([]);
+
+    await registry.allowRelay(entry.id, true);
+    await settle();
+    await clock.advance(1_000);
+    await settle();
+    expect(view().route).toMatchObject({ address: RELAY, kind: "relay" });
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+  });
+
+  it("is said offline only with no network, and unsupported where the platform has no relay", async () => {
+    await relayOnly();
+    superviseOn({ device: new FakeDeviceNetwork("none") }).start();
+    await settle();
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "offline" });
+    await supervisor.stop();
+
+    network.asBrowser();
+    superviseOn().start();
+    await settle();
+    expect(view().link).toMatchObject({ state: "unreachable", reason: "relay_unsupported" });
+  });
+
+  it("an address announced and not reached once is tried again after its backoff, and found", async () => {
+    const { host, entry } = await saved([LAN]);
+    network.hosts.delete(LAN);
+    host.routes = [MOVED];
+    host.sequence = 2;
+    network.hosts.set(MOVED, host);
+    network.fail(`${MOVED}/api/host/identity`, "network"); // Once: its document not read
+    const nearby = new FakeNearby();
+    superviseOn({ nearby, timing: { candidateRetry: 5_000, candidateMax: 60_000 } }).start();
+    await settle();
+    nearby.found([announced(MOVED)]);
+    await settle();
+    expect(view().link.state).toBe("unreachable");
+    expect(network.at(MOVED).filter((request) => request.path === "/api/host/identity")).toHaveLength(1);
+
+    await clock.advance(5_000); // Its backoff, with nothing newly announced
+    await settle();
+    expect(view().route?.address).toBe(MOVED);
+    expect(value(view().authorization)).toMatchObject({ state: "authorized" });
+    expect(registry.snapshot().hosts.find((one) => one.id === entry.id)!.routes.map((route) => route.address)).toContain(MOVED);
+  });
+
+  it("another identity at an announced address is final on this network, until the person asks to check again", async () => {
+    await saved([LAN]);
+    network.hosts.delete(LAN);
+    network.hosts.set(OTHER, new FakeHost(ID_B));
+    const nearby = new FakeNearby();
+    superviseOn({ nearby, timing: { candidateRetry: 1_000 } }).start();
+    await settle();
+    nearby.found([announced(OTHER)]);
+    await settle();
+    const asked = network.at(OTHER).length;
+    expect(asked).toBeGreaterThan(0);
+    await clock.advance(30_000);
+    await settle();
+    nearby.found([announced(OTHER)]); // Announced again
+    await settle();
+    expect(network.at(OTHER)).toHaveLength(asked); // Not asked again: another identity there
+
+    supervisor.refresh(); // The person checks again: verified again
+    await settle();
+    expect(network.at(OTHER).length).toBeGreaterThan(asked);
+    expect(network.authenticated(OTHER)).toEqual([]);
+  });
+
+  it("an operation through the relay, withdrawn while its challenge is under way, is refused before it is sent; allowed, it goes once", async () => {
+    const { entry } = await saved([LAN, RELAY]);
+    await registry.allowRelay(entry.id, true);
+    network.hosts.delete(LAN);
+    superviseOn().start();
+    await settle();
+    await clock.advance(2_000);
+    await settle();
+    expect(view().route?.kind).toBe("relay");
+
+    // Allowed throughout: sent once.
+    await expect(supervisor.operate((client, signal) => client.revokeSelf({ signal }))).resolves.toBeDefined();
+    expect(network.at(TUNNEL).filter((request) => request.method === "DELETE")).toHaveLength(1);
+
+    // Re-authorized, then the challenge held while the relay is withdrawn here.
+    network.hosts.get(TUNNEL)!.authorize(CRED_A, { scopes: ["manage"] });
+    const release = network.hold(`${TUNNEL}/api/host/challenge`);
+    const operation = supervisor.operate((client, signal) => client.revokeSelf({ signal }));
+    await settle();
+    await registry.allowRelay(entry.id, false);
+    release();
+    await expect(operation).rejects.toMatchObject({ detail: { code: "relay_not_allowed" } });
+    expect(network.at(TUNNEL).filter((request) => request.method === "DELETE")).toHaveLength(1); // None more
+  });
+});
