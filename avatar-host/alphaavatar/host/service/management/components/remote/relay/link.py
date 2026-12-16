@@ -16,10 +16,13 @@ access allows it: where devices reach the Host when no direct route does.
 
 The Host connects out to the relay over TLS (verified against the system's certificate
 authorities, or only the ``ca`` its settings name; never unverified), proves its identity
-(``protocol``) and keeps the link, linking again after a failure
-later each time (1 s to 60 s, jittered). Linked, it publishes its relay route and its signed
-document there; each stream the relay asks for, a device's tunnel, is spliced to the Host's own
-network entry (``target``), so the device's TLS ends at the Host: the relay passes ciphertext.
+(``protocol``) and keeps the link, linking again after a failure (or any end) later each time
+(1 s to 60 s, jittered; from 1 s again once it linked), however many times it failed. Linked, it
+publishes its relay route and its signed document there: at once, whenever the Host's document
+changes (``refresh``), when it differs from the one the relay took (checked every 5 minutes), and
+every few hours; a document that could not be made or was refused is tried again, later each
+time. Each stream the relay asks for, a device's tunnel, is spliced to the Host's own network
+entry (``target``), so the device's TLS ends at the Host: the relay passes ciphertext.
 
 A relay is never where an identity comes from: devices verify the Host's document and its TLS
 key as on any route. Its route is published only while linked.
@@ -33,6 +36,8 @@ import logging
 import random
 import ssl
 import time
+from collections import deque
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -65,13 +70,25 @@ logger = logging.getLogger(__name__)
 CONNECT_SECONDS = 10.0  # Connecting to the relay, TLS and the answer to an upgrade
 LINK_IDLE = 90.0  # A link with nothing from the relay (it pings every 30 s)
 TUNNEL_IDLE = 300.0  # A stream with nothing either way
+TUNNEL_STALL = 60.0  # A stream's write taken nothing of (its reader stopped reading)
 BACKOFF = (1.0, 60.0)  # Linking again after a failure: from, to
+PUBLISH_RETRY = (1.0, 60.0)  # A document that could not be made, made again: from, to
 PUBLISH_GAP = 1.0  # Between two publications of the document
+CHECK_DOCUMENT = 300.0  # The Host's document compared with the one the relay took, this often
 REPUBLISH = 6 * 3600.0  # The document published again, before the relay's copy expires
+DOUBLINGS = 30  # A backoff doubles this many times at most: never an overflow, however many
 
 
 class _Refused(Exception):
     """The relay answered, and refused: its answer, in words."""
+
+
+def _later(failures: int, bounds: tuple[float, float]) -> float:
+    """How long after ``failures`` in a row (1: the first): from ``bounds[0]``, doubling up to
+    ``bounds[1]``, jittered (no secret)."""
+    low, high = bounds
+    ceiling = min(high, low * 2.0 ** min(max(failures, 1) - 1, DOUBLINGS))
+    return ceiling / 2 + random.uniform(0, ceiling / 2)
 
 
 class RelayLink:
@@ -96,9 +113,21 @@ class RelayLink:
         self._identity_key, self._host_id, self._sign = identity_key, host_id, sign
         self._document, self._changed = document, changed
 
-        # How it stands, and the Host's entry each stream is spliced to.
+        # How it stands, the Host's entry each stream is spliced to, and the link's failures in
+        # a row (none once it links).
         self._status = RelayStatus(RelayState.OFF, self._service)
         self._target: tuple[str, int] | None = None
+        self._failures = 0
+
+        # The document over the current link: the last one made (``_current``; None once the
+        # Host's changed, until made again), those sent and not yet answered (in order), the
+        # one the relay took and when, when one was last sent, and why the last try failed.
+        self._current: str | None = None
+        self._sent: deque[str] = deque()
+        self._taken: str | None = None
+        self._taken_at: float | None = None
+        self._sent_at = 0.0
+        self._publish_problem: str | None = None
 
         # What runs: the link, the streams it carries, and the document wanted published.
         self._linking: asyncio.Task[None] | None = None
@@ -108,7 +137,15 @@ class RelayLink:
 
     @property
     def status(self) -> RelayStatus:
-        return self._status
+        """How it stands; linked, with its document: when the relay took the one the Host
+        publishes now (None until it did), and why the last try to publish failed."""
+        if self._status.state != RelayState.LINKED:
+            return self._status
+        current = self._current is not None and self._current == self._taken
+        published_at = self._taken_at if current else None
+        return replace(
+            self._status, published_at=published_at, publish_problem=self._publish_problem
+        )
 
     @property
     def route(self) -> str | None:
@@ -117,9 +154,7 @@ class RelayLink:
 
     @staticmethod
     def _backoff(failures: int) -> float:
-        low, high = BACKOFF
-        ceiling = min(high, low * 2 ** (failures - 1))
-        return ceiling / 2 + random.uniform(0, ceiling / 2)  # Jitter: no secret
+        return _later(failures, BACKOFF)
 
     def _set(self, state: RelayState, problem: str | None = None) -> None:
         """Stand as ``state`` (the route published only when linked), telling the Host when
@@ -190,31 +225,71 @@ class RelayLink:
         except BaseException:
             relayed[1].close()
             raise
-        await splice(relayed, entry, idle=TUNNEL_IDLE)
+        await splice(relayed, entry, idle=TUNNEL_IDLE, stall=TUNNEL_STALL)
 
     def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(work, name="relay_stream")
         self._streams.add(task)
         task.add_done_callback(self._stream_done)
 
-    """Linking"""
+    """Publishing"""
+
+    def _answered(self, taken: bool) -> None:
+        """The relay answered the oldest document sent: ``taken``, or refused (then tried again
+        at the next check)."""
+        if not self._sent:
+            return
+        content = self._sent.popleft()
+        if taken:
+            self._taken, self._taken_at, self._publish_problem = content, time.time(), None
+        else:
+            self._publish_problem = "The relay refused the Host's document"
+            logger.warning("Relay %s: %s", self._service, self._publish_problem)
 
     async def _consume_publications(
         self, writer: asyncio.StreamWriter, writing: asyncio.Lock
     ) -> None:
-        """Publish the Host's document when wanted (``refresh``), and again every few hours:
-        at most once a second."""
+        """Publish the Host's document over this link: when wanted (``refresh``), when it
+        differs from the one the relay took (checked every ``CHECK_DOCUMENT``), and every
+        ``REPUBLISH``; at most once a second. One that could not be made is made again later
+        each time. A link that cannot take it has failed: that ends this, and the link."""
+        failures = 0
         while True:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(REPUBLISH):
-                    await self._publish.wait()
+            if failures:
+                await asyncio.sleep(_later(failures, PUBLISH_RETRY))
+            else:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(CHECK_DOCUMENT):
+                        await self._publish.wait()
             self._publish.clear()
 
-            content, signature = await self._document()
+            try:
+                content, signature = await self._document()
+            except Exception as error:  # Made again later: never the end of publishing
+                failures += 1
+                self._publish_problem = f"The Host's document could not be made: {error}"
+                logger.warning("Relay %s: %s", self._service, self._publish_problem)
+                continue
+            failures, self._current = 0, content
+            if content == self._taken and time.monotonic() - self._sent_at < REPUBLISH:
+                continue
+
             async with writing:
+                self._sent.append(content)
                 writer.write(line({"document": content, "signature": signature}))
                 await writer.drain()
+            self._sent_at = time.monotonic()
             await asyncio.sleep(PUBLISH_GAP)
+
+    @staticmethod
+    def _publishing_done(writer: asyncio.StreamWriter, task: asyncio.Task[None]) -> None:
+        """Publishing ended other than by the link's end: the link is ended too, and linked
+        again (publishing again)."""
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.info("The relay link could not take the Host's document: %s", error)
+            writer.close()
+
+    """Linking"""
 
     async def _linked(self) -> None:
         """Link to the relay and keep the link until it ends: ``_Refused`` when the relay
@@ -240,12 +315,18 @@ class RelayLink:
             if "linked" not in answer:
                 raise _Refused(f"The relay refused the link: {answer.get('refused', answer)}")
 
+            # Linked: its failures forgotten, and nothing of a former link's document kept (a
+            # relay restarted has none): published at once.
+            self._failures = 0
+            self._sent.clear()
+            self._taken = self._taken_at = self._publish_problem = None
             self._set(RelayState.LINKED)
             writing = asyncio.Lock()
             self._publish.set()
             publishing = asyncio.create_task(
                 self._consume_publications(writer, writing), name="relay_publish"
             )
+            publishing.add_done_callback(lambda task: self._publishing_done(writer, task))
             while True:
                 async with asyncio.timeout(LINK_IDLE):
                     message = await read_line(reader)
@@ -256,8 +337,8 @@ class RelayLink:
                     async with writing:
                         writer.write(line({"pong": message["ping"]}))
                         await writer.drain()
-                elif "refused" in message:
-                    logger.warning("The relay refused the Host's document")
+                elif "published" in message or "refused" in message:
+                    self._answered("published" in message)
         finally:
             if publishing is not None:
                 publishing.cancel()
@@ -265,27 +346,33 @@ class RelayLink:
             writer.close()
 
     def _linking_done(self, task: asyncio.Task[None]) -> None:
+        """Linking never ends but by ``close``: ended otherwise, it says so (not linking), and
+        the owner's next ``open`` links again."""
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("The relay link stopped: %s", error, exc_info=error)
+            self._set(RelayState.UNAVAILABLE, f"The relay link stopped: {error}")
 
     async def _consume_link(self) -> None:
         """Link, and link again after each end or failure, later each time (from the first
-        again once linked)."""
-        failures = 0
+        again once linked): whatever failed, linking goes on."""
         while True:
             try:
                 await self._linked()
                 problem = "The relay ended the link"
-                failures = 0
             except (_Refused, ConnectionError, OSError, TimeoutError, ValueError) as error:
                 problem = str(error) or type(error).__name__
-            failures += 1
+            except Exception as error:  # Not expected: said, and linked again all the same
+                logger.warning("Relay %s: the link failed", self._service, exc_info=error)
+                problem = str(error) or type(error).__name__
+            self._failures += 1
             logger.info("Relay %s: %s", self._service, problem)
             self._set(RelayState.LINKING, problem)
-            await asyncio.sleep(self._backoff(failures))
+            await asyncio.sleep(self._backoff(self._failures))
 
     def refresh(self) -> None:
-        """The Host's document changed: published again soon, while linked."""
+        """The Host's document changed: published again soon, while linked (said not to be
+        with the relay until it is)."""
+        self._current = None
         self._publish.set()
 
     """Lifecycle"""
@@ -307,6 +394,7 @@ class RelayLink:
         if self._linking is not None and not self._linking.done():
             return
 
+        self._failures = 0
         self._set(RelayState.LINKING)
         self._linking = asyncio.create_task(self._consume_link(), name="relay_link")
         self._linking.add_done_callback(self._linking_done)

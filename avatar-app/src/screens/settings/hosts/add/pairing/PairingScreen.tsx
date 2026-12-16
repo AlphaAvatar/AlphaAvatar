@@ -43,6 +43,8 @@ export interface PairingActions {
   /** `requestId`: the request asked about; withdrawn only while the pairing kept is still it. */
   withdraw(entryId?: string, requestId?: string | null): Promise<void>;
   cancel(): void;
+  /** Check the Host shown unreachable again through its relay: the person's choice, asked first. */
+  connectThroughRelay(): Promise<void>;
 }
 
 export interface PairingScreenProps {
@@ -139,6 +141,8 @@ interface Context {
   readonly addHost: () => void;
   /** Ask before withdrawing the pairing kept for `entryId` (O25; a local one O38). */
   readonly askWithdraw: (entryId: string) => void;
+  /** Ask before connecting through the Host's relay (what the relay sees). */
+  readonly askRelay: () => void;
   readonly showIdentity: () => void;
   /** The browser's save choice again, for a request this device could not keep (O29). */
   readonly chooseSaveMode: (target: PairingTarget) => void;
@@ -264,14 +268,23 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions: [restart(step.target, context), retry(x.tryAgain)],
         };
       }
+      // Its routes list a relay's this attempt did not take: offered, never taken unasked; or
+      // said unavailable where this platform has none.
+      const relay: FactModel[] =
+        step.relay === "offered"
+          ? [{ caption: x.relay.caption, title: x.relay.offered, lines: [x.relay.offeredLine] }]
+          : step.relay === "unsupported"
+            ? [{ caption: x.relay.caption, title: x.relay.unsupported, lines: [x.relay.unsupportedLine[client.kind]] }]
+            : [];
+      const through: ButtonProps[] = step.relay === "offered" ? [{ label: x.relay.connect, onPress: context.askRelay }] : [];
       return {
         stage: 1,
         eyebrow: x.connection(host),
         title: x.unreachable.title(host),
         lead: x.unreachable[step.reason],
-        facts: [{ caption: x.unreachable.caption, title: x.unreachable.fact, lines: [x.unreachable.causes[client.kind]] }],
+        facts: [{ caption: x.unreachable.caption, title: x.unreachable.fact, lines: [x.unreachable.causes[client.kind]] }, ...relay],
         notes: [{ title: x.remoteTitle, text: x.remote }],
-        actions: [restart(step.target, context), ...openSettings, retry(x.tryAgain)],
+        actions: [restart(step.target, context), ...openSettings, ...through, retry(x.tryAgain)],
       };
     }
 
@@ -768,6 +781,8 @@ export function PairingScreen(props: PairingScreenProps) {
   // Details and D03's identity details, opened for the step shown: closed again by any new step.
   const [detailsOf, setDetailsOf] = useState<PairingStep | null>(null);
   const [identityOf, setIdentityOf] = useState<PairingStep | null>(null);
+  // Asking before the relay: for the step shown when asked, only while it is still shown.
+  const [relayOf, setRelayOf] = useState<PairingStep | null>(null);
   const detailsShown = detailsOf === step;
   const [, tick] = useState(0);
 
@@ -893,6 +908,7 @@ export function PairingScreen(props: PairingScreenProps) {
       if (target !== null && target.entryId === entryId) setAsked(target);
     },
     showIdentity: () => setIdentityOf(step),
+    askRelay: () => setRelayOf(step),
     chooseSaveMode: (target) => {
       const { persistence, ...rest } = target;
       setChoosing({ target: rest, failed: persistence });
@@ -940,6 +956,24 @@ export function PairingScreen(props: PairingScreenProps) {
           </RowGroup>
         </SettingsGroup>
       ) : null}
+      <Dialog
+        visible={relayOf === step && step.step === "unreachable" && step.relay === "offered"}
+        title={x.relay.ask.title}
+        lead={x.relay.ask.lead(step.step === "unreachable" ? hostOf(step.target.address) : x.theHost)}
+        onCancel={{ label: x.relay.ask.keep, onPress: () => setRelayOf(null) }}
+        actions={[
+          {
+            label: x.relay.ask.confirm,
+            primary: true,
+            onPress: () => {
+              setRelayOf(null);
+              void actions.connectThroughRelay();
+            },
+          },
+        ]}
+      >
+        <FactCard fact={{ caption: x.relay.ask.seesCaption, title: x.relay.ask.seesTitle, lines: [x.relay.ask.seesLine] }} />
+      </Dialog>
       <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
         {(page.identity ?? []).map((fact) => (
           <FactCard key={fact.caption} fact={fact} />

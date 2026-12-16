@@ -346,11 +346,21 @@ from working; the relay then is the way left.
   over a revision no longer held too (`revision_conflict`). A setting that cannot be read, or
   whose store is of another version or has a field of another type or range (the text `"false"`
   for a boolean, a time in milliseconds), leaves remote access off and its setting unknown,
-  never written over; the Host still starts.
-- **While any way is allowed**, the Host listens on its network entry: the one set, or, with no
-  `bind`, one of its own on every address at `port` (IPv4, and IPv6 where this machine has it). A
-  `bind` on loopback is a TLS proxy's to expose: remote access then has no entry of its own
-  (`listener_unavailable`). From outside, it asks the gateway to let connections in, by PCP (RFC 6887),
+  never written over; the Host still starts. One exception: a store of version 3, written before
+  devices on this network and the relay, its one switch `enabled`, is read as from outside alone
+  (its request IDs and revisions as they were, so a change it holds is read back as before) and
+  written as version 4 with the next change.
+- **What each way opens.** An entry set (`bind`, and the `url` with it) is the Host's settings'
+  and is open whatever remote access is. With none set, remote access opens one of its own: on
+  every address at `port` (IPv4, and IPv6 where this machine has it) while devices on this
+  network or from outside are allowed, and only then are its direct routes published (this
+  machine's address on its network, `management.url`); for the relay alone, on loopback only,
+  reached by the relay link and published by the relay's route alone; with the relay alone and
+  no relay service set, nothing at all: a relay that cannot be used never opens direct ways
+  instead. A switch that changes how wide it listens closes the entry (its connections end) and
+  opens it again. A `bind` on loopback is a TLS proxy's to expose: remote access then has no
+  entry of its own (`listener_unavailable`). After each change the relay's copy of the Host's
+  document is refreshed. From outside, it asks the gateway to let connections in, by PCP (RFC 6887),
   then NAT-PMP (RFC 6886), then UPnP-IGD, the protocol that held the last mapping first. It renews
   each mapping halfway through its lifetime (two hours asked), reads the network again every five
   minutes to follow a new address or prefix (removing a mapping that leads nowhere and mapping
@@ -408,8 +418,11 @@ from working; the relay then is the way left.
   `off`, `checking`, `candidate` (routes published), `unavailable` with why (`cgnat`,
   `double_nat`, `gateway_unsupported`, `mapping_refused`, `no_network`, `listener_unavailable`,
   `address_unknown`), or `unknown` (a reading failed); what it read of the network, each fact with
-  its own time; the mappings it holds on its network now; `nearby` (announced or not, and why);
-  and `relay` (its state, service, route, last problem). It never says a route is reachable: a mapping granted, an
+  its own time; the mappings it holds on its network now; `nearby` (announced or not, why, and
+  since when, `at`); and `relay` (its state, service, route, last problem, since when; while
+  linked, when the relay last took the document the Host publishes now, `published_at`, null
+  until it has, and why the last publication failed, `publish_problem`). Each time is the Host's
+  own clock. It never says a route is reachable: a mapping granted, an
   address found or the Host's own reading are candidates only. Only a device that reached a route
   from another network can verify it, and the App keeps that evidence on the device (its network,
   the route, the result and the time).
@@ -498,17 +511,23 @@ an address it cannot listen on, exit code 1; SIGINT or SIGTERM end it (0).
   (`GET /v1/hosts/<host_id>/streams/<id>`), which the relay splices to the device's tunnel. The
   Host splices its stream to its own network entry, so the device's TLS ends at the Host.
 - **A device reads a document** with `GET /v1/hosts/<host_id>/document`: the document the Host
-  last published and its signature, or `404`. The Host publishes it when it links, when its
-  routes change, and every 6 hours; the relay keeps the highest sequence the Host signed of
-  itself.
-- **The Host links again** after its link fails, later each time (1 s to 60 s, jittered), and
-  publishes its relay route (`https://relay.example.org/v1/hosts/<host_id>`) only while linked.
+  last published and its signature, or `404`, both with `Access-Control-Allow-Origin: *` (public
+  signed data, no credentials), so that a page in a browser can read it too. The Host publishes
+  it when it links, when its routes change, whenever it differs from the one the relay last took
+  (checked every 5 minutes), and every 6 hours; the relay answers each publication in order
+  (`published`, or `refused` and why), and keeps the highest sequence the Host signed of itself.
+  A document the Host could not make, or one refused, is tried again later (1 s to 60 s); a
+  publication that could not be sent ends the link, which is made again and publishes first.
+- **The Host links again** after its link fails, later each time (1 s to 60 s, jittered, however
+  many times it failed), the count started again once linked, and publishes its relay route
+  (`https://relay.example.org/v1/hosts/<host_id>`) only while linked.
 
 Answers: `404` for a Host not linked, `429` past a device address's or a Host's tunnels, `503`
 when the Host's link ended or no more Hosts can link, `504` when the Host did not open a stream
 within 10 s. Timeouts: 10 s for a head, a TLS handshake or a Host's answer to its challenge;
 a link with nothing from its Host for 90 s (the relay pings every 30 s), a tunnel with nothing
-either way for 300 s.
+either way for 300 s (a tunnel carrying data one way only is never idle), a write its reader
+does not take for 60 s. The Host's side of each stream keeps the same limits.
 
 ### Not done yet
 
@@ -631,7 +650,7 @@ hash of all of it.
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
 | `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`nearby`, `outside`, `relay`, `revision`, the request that wrote it); with `request_id` and `base_revision`, what became of that change (`access` the one it set) |
 | `PUT /api/remote/setting` | pair | The access allowed, whole (`nearby`, `outside`, `relay`, `base_revision`, `request_id`), written once |
-| `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: from outside its state and why, the routes it publishes, what it read and the mappings it holds on its network now; `nearby` (announced or not, and why); `relay` (its state, service, route, last problem) |
+| `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: from outside its state and why, the routes it publishes, what it read and the mappings it holds on its network now; `nearby` (announced or not, why, since when); `relay` (its state, service, route, last problem, since when, and whether the relay has its current document) |
 | `POST /api/host/stop` | the local user | Stop the Host |
 
 - **Operations.** Starting or stopping the Avatar, a check and Doctor answer `202` with an

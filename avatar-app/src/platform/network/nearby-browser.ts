@@ -11,12 +11,25 @@
 import type { NativeTransportModule } from "../../../modules/alphaavatar-transport";
 import { randomKey } from "../crypto/random";
 
+/** Where finding a Host's address stands: still being found, found (`address`), or given up
+ * after the platform's own bounded tries (a browse begun again tries again). */
+export type NearbyResolution = "resolving" | "resolved" | "failed";
+
 /** One Host announced: its name there, the host_id it announced (null when none, or none of
- * this form), and the address it was found at (`https://<ip>:<port>`; null when not resolved). */
+ * this form), the address it was found at (`https://<ip>:<port>`; null unless resolved), and
+ * where finding it stands. */
 export interface NearbyFound {
   readonly name: string;
   readonly hostId: string | null;
   readonly address: string | null;
+  readonly resolution: NearbyResolution;
+}
+
+/** A found Host as a platform tells it: a build before resolutions were told says none, read
+ * from its address (none yet: being found). */
+function resolutionOf(found: { readonly address: string | null; readonly resolution?: NearbyResolution }): NearbyResolution {
+  if (found.address !== null) return "resolved";
+  return found.resolution === "failed" ? "failed" : "resolving";
 }
 
 /** What a browse finds now: `ready` (browsing), `blocked` (the system's Local Network setting
@@ -42,7 +55,9 @@ export function browserOver(module: NativeTransportModule | null): NearbyBrowser
       const id = randomKey(12);
       // Listened to before it starts.
       const subscription = module.addListener("onNearby", (event) => {
-        if (event.id === id) listener({ state: event.state, problem: event.problem, found: event.found });
+        if (event.id !== id) return;
+        const found = event.found.map((one) => ({ name: one.name, hostId: one.hostId, address: one.address, resolution: resolutionOf(one) }));
+        listener({ state: event.state, problem: event.problem, found });
       });
       module.browse!(id);
       return () => {

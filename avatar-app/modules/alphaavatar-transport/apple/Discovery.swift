@@ -7,10 +7,14 @@ import Network
 /// and `hostId` (the TXT record's `id`) are anyone's to claim; `address` is where it answered a
 /// TCP connection (nothing sent over it). A page shows it to be chosen; the Host's identity is
 /// proved afterwards, by its signed document, as for any address entered by hand.
+/// `resolution`: `resolving` (no try has ended yet), `resolved` (`address` found; it is non-nil
+/// exactly then) or `failed` (the last try found none; tried again on its own a few times, then
+/// left until the browse starts again or the service is announced anew).
 struct NearbyFound: Equatable, Sendable {
   let name: String
   let hostId: String?
   let address: String?
+  let resolution: String
 }
 
 /// What one browse has found, each time it changes: `ready` (browsing; `found` may be empty),
@@ -28,7 +32,10 @@ struct NearbyEvent: Sendable {
       "state": state,
       "problem": problem ?? NSNull(),
       "found": found.map { one -> [String: Any] in
-        ["name": one.name, "hostId": one.hostId ?? NSNull(), "address": one.address ?? NSNull()]
+        [
+          "name": one.name, "hostId": one.hostId ?? NSNull(), "address": one.address ?? NSNull(),
+          "resolution": one.resolution,
+        ]
       },
     ]
   }
@@ -37,8 +44,11 @@ struct NearbyEvent: Sendable {
 /// A browse of the Hosts announced on this network (DNS-SD `_alphaavatar._tcp` in `local.`, as a
 /// Host announces itself when its owner lets devices on its network reach it), from `browse`
 /// until `end`. Each change of what it found is told as a `NearbyEvent`: a service seen or gone,
-/// its address resolved, the browse blocked or failed. At most `limit` services are kept, and
-/// `resolving` addresses resolved at a time, each within `resolveWait`.
+/// its address resolved or not, the browse blocked or failed. At most `limit` services are kept,
+/// and `resolving` addresses resolved at a time, each within `resolveWait`. A service whose try
+/// found no address is `failed` at once (a state the page can say, with its own Retry: a new
+/// browse) and tried again on its own after each of `retries`, then no more until it is
+/// announced anew (its name or `id` changed, or gone and back) or the browse ends.
 ///
 /// Nothing found is trusted, fetched or remembered here. An address is resolved by opening a TCP
 /// connection to the service and reading where it reached, then closing it, nothing sent.
@@ -52,15 +62,29 @@ final class Discovery: @unchecked Sendable {
   static let resolving = 4
   /// Each address: IPv4 first for half of it, then either family.
   static let resolveWait = 3.0
+  /// After a try that found no address, the next one this much later (seconds); after the last,
+  /// none.
+  static let retries: [Double] = [5, 15, 45]
   /// `kDNSServiceErr_PolicyDenied` (dns_sd.h): the system refused it for Local Network privacy.
   static let policyDenied: Int32 = -65570
   private static let hostId = try? NSRegularExpression(pattern: "^[a-z2-7]{32}$")
 
-  /// One service seen: as announced, and where it answered once resolved.
+  /// How a service's address stands, as `NearbyFound.resolution` says it.
+  private enum Resolution: String {
+    case resolving, resolved, failed
+  }
+
+  /// One service seen: as announced, where it answered once resolved, how that stands, the tries
+  /// that found none since it was announced (anew), and its retry waiting, if any. `generation`
+  /// rises each time it is announced anew: a retry of an earlier one does nothing.
   private struct Seen {
     var name: String
     var hostId: String?
     var address: String?
+    var resolution = Resolution.resolving
+    var failures = 0
+    var generation = 0
+    var retry: DispatchWorkItem?
   }
 
   private let id: String
@@ -115,7 +139,9 @@ final class Discovery: @unchecked Sendable {
 
   /// Under the lock: what it found now, as told.
   private func eventLocked() -> NearbyEvent {
-    let found = order.compactMap { seen[$0] }.map { NearbyFound(name: $0.name, hostId: $0.hostId, address: $0.address) }
+    let found = order.compactMap { seen[$0] }.map {
+      NearbyFound(name: $0.name, hostId: $0.hostId, address: $0.address, resolution: $0.resolution.rawValue)
+    }
     return NearbyEvent(id: id, state: state, problem: problem, found: found)
   }
 
@@ -184,9 +210,28 @@ final class Discovery: @unchecked Sendable {
     }
   }
 
+  /// Under the lock: `endpoint` tried again `delay` seconds from now, unless by then it was
+  /// announced anew, is gone, has a try running or waiting, or the browse ended.
+  private func retryLocked(_ endpoint: NWEndpoint, after delay: Double, generation: Int) {
+    let item = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.lock.withLock {
+        guard self.told != nil, var one = self.seen[endpoint], one.generation == generation else { return }
+        one.retry = nil
+        self.seen[endpoint] = one
+        guard self.running[endpoint] == nil, !self.waiting.contains(endpoint) else { return }
+        self.waiting.append(endpoint)
+        self.startWaitingLocked()
+      }
+    }
+    seen[endpoint]?.retry = item
+    queue.asyncAfter(deadline: .now() + delay, execute: item)
+  }
+
   /// A try of `endpoint` ended (`address`: where it reached; nil: it did not): kept, or tried
-  /// again in either family after an IPv4 try that found none; told when it changed what was
-  /// found. A try already ended or replaced changes nothing.
+  /// again in either family after an IPv4 try that found none. A try that found none leaves it
+  /// `failed`, tried again later while `retries` last. Told when what was found changed. A try
+  /// already ended or replaced changes nothing.
   private func resolved(_ endpoint: NWEndpoint, _ connection: NWConnection, _ address: String?, ipv4Only: Bool) {
     let changed = lock.withLock { () -> Bool in
       guard running[endpoint] === connection else { return false }
@@ -198,10 +243,22 @@ final class Discovery: @unchecked Sendable {
         resolveLocked(endpoint, ipv4Only: false)
         return false
       }
-      one.address = address
+
+      let before = one.resolution
+      if let address {
+        one.address = address
+        one.resolution = .resolved
+        one.failures = 0
+      } else {
+        one.failures += 1
+        one.resolution = .failed
+      }
       seen[endpoint] = one
+      if address == nil, one.failures <= Self.retries.count {
+        retryLocked(endpoint, after: Self.retries[one.failures - 1], generation: one.generation)
+      }
       startWaitingLocked()
-      return address != nil
+      return one.resolution != before
     }
     if changed { tell() }
   }
@@ -214,9 +271,9 @@ final class Discovery: @unchecked Sendable {
         guard case .service = result.endpoint else { continue }
         now[result.endpoint] = result
       }
-      // Gone: forgotten, their resolutions ended.
+      // Gone: forgotten, their resolutions and retries ended.
       for endpoint in order where now[endpoint] == nil {
-        seen[endpoint] = nil
+        seen.removeValue(forKey: endpoint)?.retry?.cancel()
         if let connection = running.removeValue(forKey: endpoint) {
           connection.stateUpdateHandler = nil
           connection.cancel()
@@ -224,13 +281,21 @@ final class Discovery: @unchecked Sendable {
       }
       order.removeAll { now[$0] == nil }
       waiting.removeAll { now[$0] == nil }
-      // Seen (or announced anew): kept up to `limit`, resolved once.
+      // Seen: kept up to `limit`, resolved once. Announced anew (another name or `id`): what
+      // was found of it before is not its own any more, so it is resolved again from the start.
       for (endpoint, result) in now.sorted(by: { "\($0.key)" < "\($1.key)" }) {
         guard case .service(let name, _, _, _) = endpoint else { continue }
         let announced = Self.announcedId(result.metadata)
         if var one = seen[endpoint] {
-          one.name = name
-          one.hostId = announced
+          if one.name != name || one.hostId != announced {
+            one.retry?.cancel()
+            if let connection = running.removeValue(forKey: endpoint) {
+              connection.stateUpdateHandler = nil
+              connection.cancel()
+            }
+            one = Seen(name: name, hostId: announced, address: nil, generation: one.generation + 1)
+            if !waiting.contains(endpoint) { waiting.append(endpoint) }
+          }
           seen[endpoint] = one
         } else if order.count < Self.limit {
           seen[endpoint] = Seen(name: name, hostId: announced, address: nil)
@@ -249,11 +314,12 @@ final class Discovery: @unchecked Sendable {
     browser.start(queue: queue)
   }
 
-  /// Ended: the browser and every resolution cancelled, no one told any more.
+  /// Ended: the browser and every resolution and retry cancelled, no one told any more.
   private func finish() {
     let connections = lock.withLock { () -> [NWConnection] in
       told = nil
       waiting.removeAll()
+      for one in seen.values { one.retry?.cancel() }
       let all = Array(running.values)
       running.removeAll()
       return all

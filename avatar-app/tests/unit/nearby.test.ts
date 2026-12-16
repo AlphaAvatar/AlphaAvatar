@@ -2,7 +2,9 @@
  * Hosts announced on this network (KD-63): browsed through the platform's module only while a
  * page watches (the last watch's end ends it), each a candidate listed once by address, with the
  * saved Host whose host_id it claims as a hint; the system's Local Network refusal, a failure, and
- * a platform that cannot browse each said as such. Nothing is fetched from what is found.
+ * a platform that cannot browse each said as such; an address the platform gave up finding said
+ * so, and tried again by a retry that begins the browse again for every watch. Nothing is
+ * fetched from what is found.
  */
 import { describe, expect, it } from "@jest/globals";
 
@@ -44,9 +46,9 @@ describe("Hosts on this network", () => {
     expect(service.snapshot()).toEqual({
       step: "browsing",
       found: [
-        { name: "Attic", hostId: "b".repeat(32), address: "https://192.168.1.30:8092", saved: null },
-        { name: "Studio", hostId: HOST_ID, address: "https://192.168.1.20:8092", saved: "entry-1" },
-        { name: "Den", hostId: null, address: null, saved: null },
+        { name: "Attic", hostId: "b".repeat(32), address: "https://192.168.1.30:8092", resolution: "resolved", saved: null },
+        { name: "Studio", hostId: HOST_ID, address: "https://192.168.1.20:8092", resolution: "resolved", saved: "entry-1" },
+        { name: "Den", hostId: null, address: null, resolution: "resolving", saved: null }, // A build that tells no resolution
       ],
     });
 
@@ -74,13 +76,57 @@ describe("Hosts on this network", () => {
     expect(none.snapshot()).toEqual({ step: "unsupported" });
   });
 
-  it("drops what a browse still tells once stopped, and the runtime's close ends a browse", () => {
+  it("drops what a browse still tells once stopped, and the runtime's close ends a browse; a watch stopped after it changes nothing", () => {
     const module = new FakeNativeModule();
     const service = nearby(module);
-    service.watch();
+    const stop = service.watch();
     service.close();
     expect(module.browses.size).toBe(0);
     module.found({ state: "ready", problem: null, found: [{ name: "Late", hostId: null, address: "https://192.168.1.40:8092" }] });
     expect(service.snapshot()).toEqual({ step: "idle" });
+
+    // A borrower (supervision) stopping its watch after the close: no count below none, and no
+    // browse begins again.
+    stop();
+    service.watch()();
+    service.retry();
+    expect(module.browses.size).toBe(0);
+    expect(module.starts).toBe(1);
+  });
+
+  it("says an address given up as such, last, and a retry begins the browse again for every watch", () => {
+    const module = new FakeNativeModule();
+    const service = nearby(module);
+    const page = service.watch();
+    const supervision = service.watch();
+    module.found({
+      state: "ready",
+      problem: null,
+      found: [
+        { name: "Attic", hostId: null, address: null, resolution: "failed" },
+        { name: "Bedroom", hostId: null, address: null, resolution: "resolving" },
+        { name: "Den", hostId: HOST_ID, address: "https://192.168.1.20:8092", resolution: "resolved" },
+      ],
+    });
+    const listed = service.snapshot();
+    expect(listed.step === "browsing" ? listed.found.map((host) => [host.name, host.resolution]) : listed).toEqual([
+      ["Den", "resolved"],
+      ["Bedroom", "resolving"],
+      ["Attic", "failed"],
+    ]);
+
+    service.retry();
+    expect(module.starts).toBe(2); // Begun again, the same watches on it
+    expect(module.browses.size).toBe(1);
+    expect(service.snapshot()).toEqual({ step: "browsing", found: [] });
+    module.found({ state: "ready", problem: null, found: [{ name: "Attic", hostId: null, address: "https://192.168.1.40:8092", resolution: "resolved" }] });
+    expect(service.snapshot()).toMatchObject({ step: "browsing", found: [{ name: "Attic", address: "https://192.168.1.40:8092", resolution: "resolved" }] });
+
+    page();
+    expect(module.browses.size).toBe(1); // Supervision still watches
+    supervision();
+    expect(module.browses.size).toBe(0);
+    service.retry(); // None watching: nothing begins
+    expect(module.starts).toBe(2);
   });
 });

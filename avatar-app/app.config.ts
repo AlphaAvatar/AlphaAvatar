@@ -26,7 +26,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         "AlphaAvatar connects to the AlphaAvatar Host on your computer over your network.",
       // A Host on the local network serves its own certificate, trusted by the key the user
       // confirmed (modules/alphaavatar-transport); elsewhere a certificate the system trusts.
-      NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+      // Through a relay (KD-63) the Host is named `<host_id>.relay.invalid` inside the relay's
+      // tunnel: a qualified name, where ATS lets no delegate loosen trust, so its pin could
+      // never accept the Host's own certificate without this exception (Apple's
+      // NSExceptionAllowsInsecureHTTPLoads: "...or to be able to loosen the server trust
+      // evaluation requirements for HTTPS connections to the domain"). Only that domain, one
+      // label deep; TLS 1.2 and forward secrecy kept (their defaults); the relay's own
+      // certificate still the system's to trust; plain HTTP to it refused by the transport
+      // before anything is sent (apple/PinningTransport.swift). The macOS Info.plist has the
+      // same (packaging/macos/Info.plist); the iOS App workflow checks the built one.
+      NSAppTransportSecurity: {
+        NSAllowsLocalNetworking: true,
+        NSExceptionDomains: { "relay.invalid": { NSIncludesSubdomains: true, NSExceptionAllowsInsecureHTTPLoads: true } },
+      },
       // The Hosts announced on the local network, browsed by DNS-SD (KD-63): only this service
       // type may be browsed (modules/alphaavatar-transport/apple/Discovery.swift).
       NSBonjourServices: ["_alphaavatar._tcp"],

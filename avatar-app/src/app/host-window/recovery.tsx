@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { paths, useNavigate } from "../../components/shell/navigation";
@@ -6,8 +7,10 @@ import { hostWindowBridge } from "../../platform/desktop";
 import { HostRecoveryScreen } from "../../screens/settings/hosts/host/access/window/recovery/HostRecoveryScreen";
 import { HostRecovery } from "../../services/pairing/host-recovery";
 
-/** Devices & access in the Host application: recovering access on this computer. */
+/** Devices & access in the Host application: recovering access on this computer. Opened from
+ * the window's Remote access (`next=remote`), it goes back there instead of to the devices. */
 export default function HostRecoveryPage() {
+  const { next } = useLocalSearchParams<{ next?: string }>();
   const navigate = useNavigate();
   const bridge = useMemo(() => hostWindowBridge(), []);
   const recovery = useMemo(() => new HostRecovery(bridge), [bridge]);
@@ -28,7 +31,7 @@ export default function HostRecoveryPage() {
       actions={recovery}
       host={name ?? w.thisComputerName}
       onReview={() => navigate.replace(paths.hostRequest)}
-      onDevices={(invite) => navigate.replace(invite ? paths.hostInvite : paths.hostDevices)}
+      onDevices={(invite) => navigate.replace(invite ? paths.hostInvite : next === "remote" ? paths.hostRemoteAccess : paths.hostDevices)}
       onHome={() => navigate.replace(paths.hostApp)}
       onClose={() => bridge?.close()}
     />

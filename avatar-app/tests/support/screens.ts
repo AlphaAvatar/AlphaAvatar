@@ -39,6 +39,7 @@ export function savedHost(change: Omit<Partial<HostEntry>, "credential"> & { rea
     updatedAt: "2026-12-01T00:00:00Z",
     local: false,
     disconnected: false,
+    relayAllowed: false,
     unsettled: null,
     identity: { state: "confirmed", hostId: "hostid-a", identityKey: "key-a", fingerprint: FINGERPRINT, sequence: 1, confirmedAt: "2026-12-01T00:00:00Z" },
     ...rest,

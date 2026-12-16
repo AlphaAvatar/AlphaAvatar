@@ -53,6 +53,27 @@ const heldSchema = z.discriminatedUnion("kind", [
 const storedSchema = z.strictObject({ version: z.literal(2), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
 
+/** The store as version 1 wrote it, before devices on the network and the relay (KD-63, log
+ * §117): a change of remote access had one switch, `enabled`, which is from outside. Read as
+ * version 2 (that part alone, the others off, as the Host reads its own setting of then), its
+ * request ID and base revision kept, so it is read back as before; written as version 2 with the
+ * next change. Any other change is as version 2 has it. */
+const heldBeforeSchema = z.union([
+  heldSchema,
+  z.strictObject({ kind: z.literal("remote"), hostId: z.string(), requestId: z.string(), enabled: z.boolean(), baseRevision: z.number().int().nonnegative() }),
+]);
+const storedBeforeSchema = z.strictObject({ version: z.literal(1), held: z.record(z.string(), z.array(heldBeforeSchema)) });
+
+function upgraded(before: z.infer<typeof storedBeforeSchema>): Stored {
+  const held: Record<string, HeldChange[]> = {};
+  for (const [scope, changes] of Object.entries(before.held)) {
+    held[scope] = changes.map((one) =>
+      "enabled" in one ? { kind: "remote", hostId: one.hostId, requestId: one.requestId, access: { nearby: false, outside: one.enabled, relay: false }, what: "outside", baseRevision: one.baseRevision } : one,
+    );
+  }
+  return { version: 2, held };
+}
+
 /** One change, by what it is about: a decision of a request, an invitation, a device. */
 export function keyOf(change: HeldChange): string {
   switch (change.kind) {
@@ -124,8 +145,10 @@ export class HeldChanges {
       throw new StorageError("corrupt", "The changes kept for Hosts cannot be read");
     }
     const checked = storedSchema.safeParse(parsed);
-    if (!checked.success) throw new StorageError("corrupt", "The changes kept for Hosts are not in a known form");
-    return checked.data;
+    if (checked.success) return checked.data;
+    const before = storedBeforeSchema.safeParse(parsed);
+    if (before.success) return upgraded(before.data);
+    throw new StorageError("corrupt", "The changes kept for Hosts are not in a known form");
   }
 
   /** Change the scope's list under the lock: `change` answers its result, with the new list

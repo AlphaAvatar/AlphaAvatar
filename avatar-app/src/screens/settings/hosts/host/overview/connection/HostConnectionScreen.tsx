@@ -21,6 +21,11 @@
  * This computer's Host (the desktop application's, `HostEntry.local`) is reached by the
  * application's link, as its owner: no route and no credential; forgetting it removes the local
  * record (and an earlier pairing's credential, kept unused), and AlphaAvatar finds it again.
+ *
+ * Connecting through the Host's relay (KD-63, log §117; pending the new design's review) is this
+ * device's choice for this Host, apart from the Host offering one: allowed here, asked first (what
+ * the relay sees), and withdrawn here, which changes nothing on the Host. A Host its direct routes
+ * did not reach, offering a relay this device has not allowed, says so beside the connection.
  */
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
@@ -33,6 +38,7 @@ import { paths, useNavigate } from "../../../../../../components/shell/navigatio
 import { authorizationFact, compatibilityFact, dateTime, evidenceLine, hostFact, identityFact, routesFact, transportFact } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { HostEntry, HostRegistryError } from "../../../../../../services/hosts/host-registry";
+import { relayRoute } from "../../../../../../protocol";
 import { space } from "../../../../../../theme";
 import { AppSettingsShell, HostShell } from "../../../../shells";
 import { refreshAction, type HostPageProps } from "../../page";
@@ -55,6 +61,9 @@ type ConnectionPageProps = HostPageProps & {
   readonly onForgotten: () => void;
   readonly onAddRoute: (address: string) => Promise<void>;
   readonly onRemoveRoute: (address: string) => Promise<void>;
+  /** Allow this device to connect through the Host's relay, or stop (`allowed`): this device's
+   * choice for this Host only. */
+  readonly onAllowRelay: (allowed: boolean) => Promise<void>;
 };
 
 /** What a failed registry change left, as its error says (outcome, and for a forget its stage). */
@@ -83,7 +92,7 @@ function info(label: string, fact: FactModel, text: Messages["host"]["facts"], m
 }
 
 /** What runs, one at a time: its own button says it, the others wait. */
-type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route";
+type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route" | "allow" | "withdraw";
 
 function savedAccess(entry: HostEntry, c: Messages["connection"]): string[] {
   const { credential } = entry;
@@ -123,6 +132,7 @@ function ConnectionPage({
   onForgotten,
   onAddRoute,
   onRemoveRoute,
+  onAllowRelay,
 }: ConnectionPageProps) {
   const t = useText();
   const h = t.host;
@@ -147,6 +157,9 @@ function ConnectionPage({
   const [forget, setForget] = useState<{ readonly step: "ask" | ForgetLeft; readonly held: boolean; readonly unreadable: boolean } | null>(null);
   const [address, setAddress] = useState("");
   const [routeProblem, setRouteProblem] = useState<string | null>(null);
+  // The relay: asking before it is allowed, and a choice that was not saved (said once).
+  const [allowing, setAllowing] = useState(false);
+  const [relayProblem, setRelayProblem] = useState<string | null>(null);
 
   // One change at a time.
   const run = async (kind: Working, work: () => Promise<void>, address?: string): Promise<void> => {
@@ -220,6 +233,17 @@ function ConnectionPage({
         if ((await onReread()) === null) onForgotten();
       } catch {
         setUnreadable(true);
+      }
+    });
+
+  const allowRelay = (allowed: boolean) =>
+    run(allowed ? "allow" : "withdraw", async () => {
+      setRelayProblem(null);
+      try {
+        await onAllowRelay(allowed);
+        setAllowing(false);
+      } catch {
+        setRelayProblem(c.relay.failed);
       }
     });
 
@@ -298,6 +322,11 @@ function ConnectionPage({
   const asked = forgetDialog();
 
   const manual = entry.routes.filter((route) => route.source === "manual").length;
+  const r = c.relay;
+  // The Host offers a relay (its document lists a relay's route); its direct routes did not reach
+  // it from here and this device has not allowed the relay: said beside the connection.
+  const offered = !local && entry.routes.some((route) => relayRoute(route.address) !== null);
+  const unused = offered && !entry.relayAllowed && !entry.disconnected && connection.link.state === "unreachable";
   const transport = transportFact(connection, now, client, h.facts);
   const taken = connection.route?.address ?? entry.address;
 
@@ -353,6 +382,14 @@ function ConnectionPage({
             <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts), h.facts)} />
           </RowGroup>
         </SettingsGroup>
+        {unused ? (
+          <>
+            <FactCard fact={{ caption: r.offered, title: r.unused, lines: r.offeredLines, tone: "waiting" }} />
+            <ButtonRow>
+              <Button label={r.allow} primary disabled={busy} onPress={() => setAllowing(true)} />
+            </ButtonRow>
+          </>
+        ) : null}
       </View>
 
       {/* This Host's pages implemented here (C06 Related pages); Avatar and Doctor come with theirs. */}
@@ -384,6 +421,9 @@ function ConnectionPage({
             ) : (
               <InfoRow label={c.savedAccess} value={c.savedAccessStates[entry.credential.state]} lines={savedAccess(entry, c)} />
             )}
+            {offered || entry.relayAllowed ? (
+              <InfoRow label={r.label} value={entry.relayAllowed ? r.allowed : r.notAllowed} lines={entry.relayAllowed ? [...r.allowedLines, r.withdrawNote] : r.notAllowedLines} />
+            ) : null}
           </RowGroup>
           {entry.disconnected ? null : <Body>{local ? c.disconnectNoteLocal : c.disconnectNote}</Body>}
           <Body>{local ? c.savedLineLocal : c.savedLine}</Body>
@@ -402,9 +442,12 @@ function ConnectionPage({
               }}
             />
           )}
+          {entry.relayAllowed ? <Button label={r.withdraw} disabled={busy} busy={runningOf("withdraw", w.withdrawing)} onPress={() => void allowRelay(false)} /> : null}
+          {offered && !entry.relayAllowed && !unused ? <Button label={r.allow} disabled={busy} onPress={() => setAllowing(true)} /> : null}
           {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger="quiet" disabled={busy} onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
         </ButtonRow>
         {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
+        {relayProblem !== null && !allowing ? <Body>{relayProblem}</Body> : null}
       </View>
 
       {/* What the design has no place for yet, kept as it works. */}
@@ -469,6 +512,17 @@ function ConnectionPage({
           </>
         )}
         {dialogProblem !== null ? <Body>{dialogProblem}</Body> : null}
+      </Dialog>
+
+      <Dialog
+        visible={allowing}
+        title={r.dialog.title(name)}
+        lead={r.dialog.lead}
+        onCancel={{ label: r.dialog.keep, onPress: () => setAllowing(false) }}
+        actions={[{ label: r.dialog.confirm, disabled: busy, busy: runningOf("allow", w.allowing), onPress: () => void allowRelay(true) }]}
+      >
+        <FactCard fact={{ caption: r.dialog.seesCaption, title: r.dialog.seesTitle, lines: [r.dialog.seesLine] }} />
+        {relayProblem !== null ? <Body>{relayProblem}</Body> : null}
       </Dialog>
 
       <Dialog visible={asked !== null} title={asked?.title ?? ""} lead={asked?.lead} onCancel={asked?.cancel ?? { label: f.keep, onPress: () => setForget(null) }} actions={asked === null ? [] : [asked.action]}>

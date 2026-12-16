@@ -42,6 +42,20 @@
  * jitter; each 60 s (identity only) while waiting for the user: an identity not shown, no
  * credential, a credential refused. Nothing runs in the background.
  *
+ * Routes (KD-63, log §117). A relay's route is tried only where this device allows it for this
+ * Host (`HostEntry.relayAllowed`): never on the Host's word alone. Every saved route failing, it
+ * looks for where the Host is now, nothing secret sent before its identity proves itself there:
+ * the Host's document as its relay service keeps it (this device allowing the relay; read again
+ * no sooner than `documentEvery`), and Hosts announced on this network claiming its host_id
+ * (watched for `nearbyFor` after each failure, each address tried once per network, its identity
+ * proved there by its document and a fresh challenge). What a verified document lists is
+ * recorded as the Host's routes, which the next check probes; the announcement and the relay
+ * prove nothing on their own. Over a relay's route, its direct routes are probed again, after
+ * `directFirst`, then later each time one fails (to `directMax`); one that proves the identity is
+ * taken at the next check, its requests from then on going over it (those under way finish where
+ * they are, none is sent again). Taken back and failing within `directHold`, the wait doubles, so
+ * that a route coming and going never makes the connection flap.
+ *
  * It only reads, and records what the Host's identity signed. It never sends a start, stop,
  * save or any other change, so reconnecting or another route never replays one, and stopping
  * supervision, switching Hosts or networks stops nothing on a Host.
@@ -50,13 +64,14 @@ import type { PlatformCrypto } from "../../platform/crypto";
 import { systemClock, type AppActivity, type Clock } from "../../platform/environment";
 import type { HttpTransport } from "../../platform/http";
 import { unchangingNetwork, type DeviceNetwork, type NetworkKind } from "../../platform/network";
-import { HostError, fingerprintOf, type ConfigList, type HostStatus, type Versions } from "../../protocol";
-import { HostClient, type Timeouts } from "../hosts/host-client";
+import { HostError, fingerprintOf, relayRoute, type ConfigList, type HostStatus, type Versions } from "../../protocol";
+import { DEFAULT_TIMEOUTS, HostClient, relayDocument, type Timeouts } from "../hosts/host-client";
 import { HostRegistryError, type BorrowedRegistry, type HeldCredential, type HostEntry } from "../hosts/host-registry";
 import { THIS_COMPUTER } from "../hosts/local-host";
+import type { BorrowedNearby } from "../hosts/nearby";
 import { reachLocal, reachRoute, recordReached, type RouteReached } from "../hosts/reach";
-import { RouteProber, RoutesFailed, mostTelling, routeFailed, type Taken } from "../hosts/routes";
-import { IdentityError, prove, type Expected } from "../hosts/verify";
+import { RouteProber, RoutesFailed, mostTelling, routeFailed, routeKind, type Taken } from "../hosts/routes";
+import { IdentityError, prove, verifyDocument, type Expected } from "../hosts/verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
@@ -93,6 +108,15 @@ export interface SupervisorTiming {
   readonly waiting: number;
   /** How old the configuration list may get before it is read again. */
   readonly configsEvery: number;
+  /** Every route failing: the relay service's copy of the Host's document read again no sooner
+   * than this, and Hosts on this network watched this long after the last failure. */
+  readonly documentEvery: number;
+  readonly nearbyFor: number;
+  /** Over a relay's route: its direct routes probed again after `directFirst`, doubling with each
+   * failure up to `directMax`; one taken back and failing within `directHold` doubles it too. */
+  readonly directFirst: number;
+  readonly directMax: number;
+  readonly directHold: number;
 }
 
 export const DEFAULT_TIMING: SupervisorTiming = {
@@ -103,6 +127,11 @@ export const DEFAULT_TIMING: SupervisorTiming = {
   backoffMax: 60_000,
   waiting: 60_000,
   configsEvery: 60_000,
+  documentEvery: 300_000,
+  nearbyFor: 120_000,
+  directFirst: 30_000,
+  directMax: 600_000,
+  directHold: 120_000,
 };
 
 const ALWAYS_ACTIVE: AppActivity = { active: () => true, subscribe: () => () => undefined };
@@ -141,6 +170,9 @@ export interface ConnectionSupervisorOptions {
   /** The route prober, borrowed from the App's runtime (shared with pairing); one of its own,
    * on `network`, when none is given. */
   readonly routes?: RouteProber;
+  /** Hosts announced on this network, borrowed from the App's runtime: watched while every route
+   * of the Host fails; none where the platform finds none. */
+  readonly nearby?: BorrowedNearby | null;
   /** In [0, 1): spreads the retries of many Apps apart. */
   readonly random?: () => number;
   readonly timing?: Partial<SupervisorTiming>;
@@ -161,8 +193,19 @@ function targetKey(entry: HostEntry): string {
     entry.credential.state,
     entry.credential.stage,
     entry.credential.generation,
+    entry.relayAllowed,
     entry.routes.map((route) => [route.address, route.trust?.kind ?? null, route.trust?.pins[0] ?? null]),
   ]);
+}
+
+/** The relay route `entry` lists, where this device allows it for that Host; else none. */
+function relayOf(entry: HostEntry) {
+  if (!entry.relayAllowed) return null;
+  for (const route of entry.routes) {
+    const relay = relayRoute(route.address);
+    if (relay !== null) return relay;
+  }
+  return null;
 }
 
 /** The key a connection over `entry`'s route `address` is held to: the first it lists. */
@@ -227,6 +270,7 @@ export class ConnectionSupervisor {
   readonly #activity: AppActivity;
   readonly #network: DeviceNetwork;
   readonly #routes: RouteProber;
+  readonly #nearby: BorrowedNearby | null;
   readonly #random: () => number;
   readonly #timing: SupervisorTiming;
   readonly #timeouts: Partial<Timeouts> | undefined;
@@ -270,6 +314,21 @@ export class ConnectionSupervisor {
   readonly #rejected = new Map<string, Rejection>();
   readonly #incompatible = new Map<string, Observed<CompatibilityValue>>();
 
+  // Every route failing (log §117): when the relay's copy of the document was last read; the
+  // watch of this network, until when, and the candidates tried (by network epoch and address);
+  // what verifying them runs.
+  #documentAt: number | null = null;
+  #watch: (() => void) | null = null;
+  #watchTimer: unknown = null;
+  readonly #candidates = new Set<string>();
+  readonly #trying = new Set<Promise<void>>();
+
+  // Over a relay's route: when its direct routes are probed again, the wait after the next
+  // failure, and since when a direct one was taken back from it.
+  #directAt: number | null = null;
+  #directDelay: number;
+  #directSince: number | null = null;
+
   constructor(options: ConnectionSupervisorOptions) {
     this.#registry = options.registry;
     this.#target = options.entryId ?? null;
@@ -281,10 +340,12 @@ export class ConnectionSupervisor {
     this.#activity = options.activity ?? ALWAYS_ACTIVE;
     this.#network = options.network ?? unchangingNetwork();
     this.#routes = options.routes ?? new RouteProber({ network: this.#network, clock: this.#clock });
+    this.#nearby = options.nearby ?? null;
     this.#random = options.random ?? Math.random;
     this.#timing = { ...DEFAULT_TIMING, ...options.timing };
     this.#timeouts = options.timeouts;
     this.#stableDelay = this.#timing.stable;
+    this.#directDelay = this.#timing.directFirst;
   }
 
   /** For `useSyncExternalStore`: called after every change. */
@@ -332,7 +393,17 @@ export class ConnectionSupervisor {
 
   // Generations
 
-  /** End the current generation: abort its requests, clear its timer, drop what it still gets. */
+  /** Stop watching this network for the Host (`#watchNearby`). */
+  #unwatch(): void {
+    if (this.#watchTimer !== null) this.#clock.clearTimeout(this.#watchTimer);
+    this.#watchTimer = null;
+    const watch = this.#watch;
+    this.#watch = null;
+    watch?.();
+  }
+
+  /** End the current generation: abort its requests, clear its timer, stop watching this
+   * network, drop what it still gets. */
   #end(): void {
     this.#generation += 1;
     this.#controller?.abort();
@@ -341,6 +412,7 @@ export class ConnectionSupervisor {
     this.#timer = null;
     this.#cycle = null;
     this.#again = false;
+    this.#unwatch();
   }
 
   #schedule(delay: number | null): void {
@@ -467,6 +539,10 @@ export class ConnectionSupervisor {
   readonly #networkChanged = (): void => {
     if (!this.#started) return;
     this.#route = null;
+    this.#directAt = null;
+    this.#directSince = null;
+    this.#directDelay = this.#timing.directFirst;
+    this.#documentAt = null;
     if (this.#entry === null || this.#view.supervision !== "active") return;
     this.#end();
     this.#update({ ...this.#staled(), checking: false });
@@ -747,9 +823,53 @@ export class ConnectionSupervisor {
     return this.#stableDelay;
   }
 
+  /** Over a relay's route, its direct routes probed again once due (`directFirst`, doubling with
+   * each failure up to `directMax`): the first that proves the identity, or null (none due, none
+   * there, or none proved it). Nothing secret goes: what is then sent over it is the check's. */
+  async #direct(entry: HostEntry, attempt: (address: string, signal: AbortSignal) => Promise<RouteReached>, signal: AbortSignal): Promise<Taken<RouteReached> | null> {
+    const now = this.#clock.now();
+    const direct = entry.routes.map((route) => route.address).filter((address) => routeKind(address) !== "relay");
+    if (direct.length === 0 || this.#directAt === null || now < this.#directAt) return null;
+    const network = this.#routes.network;
+    const preferred = network === "none" ? null : (entry.preferred[network] ?? null);
+    try {
+      const found = await this.#routes.probe(direct, attempt, { preferred, signal });
+      this.#directAt = null;
+      this.#directSince = this.#clock.now();
+      return found;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.#directDelay = Math.min(this.#timing.directMax, this.#directDelay * 2);
+      this.#directAt = this.#clock.now() + this.#directDelay;
+      return null;
+    }
+  }
+
+  /** The route `taken` (of `kind`) served a check: over a relay's, its direct routes are due
+   * again after the wait (doubled when a direct one taken back from it failed within
+   * `directHold`); over a direct one that served `directHold`, the wait is back to its first. */
+  #served(kind: Taken<unknown>["kind"]): void {
+    const now = this.#clock.now();
+    if (kind === "relay") {
+      if (this.#directSince !== null && now - this.#directSince < this.#timing.directHold) {
+        this.#directDelay = Math.min(this.#timing.directMax, this.#directDelay * 2);
+      }
+      this.#directSince = null;
+      this.#directAt ??= now + this.#directDelay;
+      return;
+    }
+    this.#directAt = null;
+    if (this.#directSince !== null && now - this.#directSince >= this.#timing.directHold) {
+      this.#directSince = null;
+      this.#directDelay = this.#timing.directFirst;
+    }
+  }
+
   /** A route that reaches `entry` and proves its identity: the one taken, else every route
-   * probed, the one preferred on this network first (services/hosts/routes.ts). */
-  async #probe(entry: HostEntry, expected: Expected, signal: AbortSignal): Promise<Taken<RouteReached>> {
+   * probed, the one preferred on this network first (services/hosts/routes.ts); a relay's only
+   * where this device allows it. For a check (`checking`), over a relay's route its direct ones
+   * are probed again once due (`#direct`), and one that proves the identity taken instead. */
+  async #probe(entry: HostEntry, expected: Expected, signal: AbortSignal, { checking = false }: { readonly checking?: boolean } = {}): Promise<Taken<RouteReached>> {
     const crypto = this.#crypto!;
     const transport = this.#transport!;
     // A certificate nothing vouches for (another key than the one held to, say) is observed
@@ -759,11 +879,16 @@ export class ConnectionSupervisor {
       const client = new HostClient({ baseUrl: address, transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });
       return reachRoute(client, expected, crypto, () => this.#clock.now(), { observe, signal: probing });
     };
+    const relay = entry.relayAllowed;
 
     const taken = this.#route;
     if (taken !== null && entry.routes.some((route) => route.address === taken)) {
+      if (checking && routeKind(taken) === "relay") {
+        const direct = await this.#direct(entry, attempt, signal);
+        if (direct !== null) return direct;
+      }
       try {
-        return await this.#routes.probe([taken], attempt, { signal });
+        return await this.#routes.probe([taken], attempt, { signal, relay });
       } catch (error) {
         if (signal.aborted) throw error;
         this.#route = null; // Given up: every route, at once.
@@ -771,7 +896,101 @@ export class ConnectionSupervisor {
     }
     const network = this.#routes.network;
     const preferred = network === "none" ? null : (entry.preferred[network] ?? null);
-    return this.#routes.probe(entry.routes.map((route) => route.address), attempt, { preferred, signal });
+    return this.#routes.probe(entry.routes.map((route) => route.address), attempt, { preferred, signal, relay });
+  }
+
+  // Recovery
+
+  /** The Host's document as its relay service keeps it (this device allowing its relay), read
+   * no sooner than `documentEvery` after the last, verified by the saved identity, and what it
+   * lists recorded as the Host's routes: the registry's change begins a check over them. A
+   * failure changes nothing; it is read again later. */
+  async #documentFromRelay(entry: HostEntry, generation: number, signal: AbortSignal): Promise<void> {
+    const relay = relayOf(entry);
+    const { identityKey } = entry.identity;
+    const now = this.#clock.now();
+    if (relay === null || identityKey === null || (this.#documentAt !== null && now - this.#documentAt < this.#timing.documentEvery)) return;
+    this.#documentAt = now;
+    try {
+      const answer = await relayDocument(this.#transport!, relay, this.#timeouts?.identity ?? DEFAULT_TIMEOUTS.identity, { signal });
+      const { document } = await verifyDocument(answer, { identityKey, sequence: entry.identity.sequence }, this.#crypto!, this.#clock.now());
+      if (generation !== this.#generation) return;
+      await this.#registry.followDocument({ record: entry.id, identity: { identityKey, sequence: document.sequence }, listed: { routes: document.routes, tlsSpki: document.tls_spki } });
+    } catch {
+      // Kept as it was: none kept there, not this Host's, or not reached.
+    }
+  }
+
+  /** An address announced on this network claiming the Host's host_id: its identity proved
+   * there (its version, its document signed by the saved identity and no older than one seen, a
+   * fresh challenge over that very connection), nothing secret sent; then what its document
+   * lists recorded as the Host's routes, and the Host checked again over them. Not proved, it is
+   * nothing: tried again only on another network. */
+  async #tryCandidate(entry: HostEntry, address: string, generation: number, signal: AbortSignal): Promise<void> {
+    const { identityKey, hostId } = entry.identity;
+    if (identityKey === null || hostId === null) return;
+    const stale = () => generation !== this.#generation || signal.aborted;
+    const client = new HostClient({ baseUrl: address, transport: this.#transport!, timeouts: this.#timeouts, pin: null });
+    try {
+      const expected = { identityKey, sequence: entry.identity.sequence };
+      const { reached } = await reachRoute(client, expected, this.#crypto!, () => this.#clock.now(), { observe: true, signal });
+      await prove(reached.sending, { identityKey, hostId }, this.#crypto!, this.#newKey(32), { signal });
+      if (stale()) return;
+      const { document } = reached.verified;
+      await this.#registry.followDocument({ record: entry.id, identity: { identityKey, sequence: document.sequence }, listed: { routes: document.routes, tlsSpki: document.tls_spki } });
+    } catch {
+      return; // Not this Host, or not reached: nothing taken from it.
+    }
+    if (!stale()) this.refresh();
+  }
+
+  /** What this network announces changed: each address claiming the Host's host_id, found and
+   * not tried on this network yet, is tried (`#tryCandidate`). */
+  #nearbyChanged(entry: HostEntry, generation: number): void {
+    const state = this.#nearby?.snapshot();
+    const controller = this.#controller;
+    if (state?.step !== "browsing" || controller === null || generation !== this.#generation) return;
+    const { epoch } = this.#routes.current;
+    for (const found of state.found) {
+      if (found.hostId !== entry.identity.hostId || found.address === null || found.resolution !== "resolved") continue;
+      const key = `${epoch} ${found.address}`;
+      if (this.#candidates.has(key)) continue;
+      this.#candidates.add(key);
+      const trying = this.#tryCandidate(entry, found.address, generation, controller.signal);
+      this.#trying.add(trying);
+      void trying.finally(() => this.#trying.delete(trying));
+    }
+  }
+
+  /** Watch this network for the Host, `nearbyFor` from now (from the last failure, each one
+   * extending it), until a check reaches it or the generation ends. */
+  #watchNearby(entry: HostEntry, generation: number): void {
+    const nearby = this.#nearby;
+    if (nearby === null || nearby.snapshot().step === "unsupported" || entry.identity.hostId === null) return;
+    if (this.#watchTimer !== null) this.#clock.clearTimeout(this.#watchTimer);
+    this.#watchTimer = this.#clock.setTimeout(() => {
+      this.#watchTimer = null;
+      if (generation === this.#generation) this.#unwatch();
+    }, this.#timing.nearbyFor);
+    if (this.#watch !== null) return;
+    const stop = nearby.watch();
+    const unsubscribe = nearby.subscribe(() => this.#nearbyChanged(entry, generation));
+    this.#watch = () => {
+      unsubscribe();
+      stop();
+    };
+    this.#nearbyChanged(entry, generation);
+  }
+
+  /** Every saved route failed (or none is left): where the Host is now, from its relay
+   * service's copy of its document, then from this network's announcements (not on a cellular
+   * network, whose announcements are none of the Host's; never offline). */
+  async #recover(entry: HostEntry, generation: number, signal: AbortSignal): Promise<void> {
+    const network = this.#routes.network;
+    if (entry.local || network === "none" || entry.identity.state !== "confirmed") return;
+    await this.#documentFromRelay(entry, generation, signal);
+    if (generation !== this.#generation || network === "cellular") return;
+    this.#watchNearby(entry, generation);
   }
 
   /**
@@ -853,14 +1072,20 @@ export class ConnectionSupervisor {
     // with nothing secret (`reachRoute`).
     let taken: Taken<RouteReached>;
     try {
-      taken = await this.#probe(entry, expected, signal);
+      taken = await this.#probe(entry, expected, signal, { checking: true });
     } catch (error) {
-      return fresh() ? this.#unreached(entry, error) : null;
+      if (!fresh()) return null;
+      const delay = this.#unreached(entry, error);
+      if (error instanceof RoutesFailed) await this.#recover(entry, generation, signal);
+      return fresh() ? delay : null;
     }
     if (!fresh()) return null;
     const { address, value } = taken;
     const { reached, versions } = value;
     this.#route = address;
+    this.#served(taken.kind);
+    // Reached: this network watched for it no more.
+    this.#unwatch();
     let now = this.#clock.now();
     const compatibility = compatibilityOf(versions);
     this.#update({
@@ -1024,7 +1249,8 @@ export class ConnectionSupervisor {
    * it reached the Host (else the failure's kind), on the network the device reported when it
    * began; `changed`: the device's network changed meanwhile (its epoch: there and back again
    * counts), so it says nothing of either. Throws only when nothing could be tried (no Host, a
-   * Host disconnected here, no transport) or the caller canceled it.
+   * Host disconnected here, no transport, a relay's route this device does not allow) or the
+   * caller canceled it.
    */
   async reachOver(address: string, { signal }: { readonly signal?: AbortSignal } = {}): Promise<ReachedOver> {
     const entry = this.#entry;
@@ -1034,6 +1260,8 @@ export class ConnectionSupervisor {
     if (this.#transport === null || this.#crypto === null) throw new HostError("unreachable", "This platform has no Host transport yet");
     const { identityKey, hostId } = entry.identity;
     if (identityKey === null || hostId === null) throw new HostError("unauthorized", "This Host's identity is not saved here", { code: "not_paired" });
+    // A relay's route only where this device allows it for this Host: else nothing is tried.
+    if (routeKind(address) === "relay" && !entry.relayAllowed) throw new HostError("forbidden", "This device does not connect to this Host through its relay", { code: "relay_not_allowed" });
 
     const { kind: network, epoch } = this.#routes.current;
     const client = new HostClient({ baseUrl: address, transport: this.#transport, timeouts: this.#timeouts, pin: pinOf(entry, address) });

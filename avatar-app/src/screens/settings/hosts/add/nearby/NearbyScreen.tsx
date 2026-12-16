@@ -2,8 +2,9 @@
  * Hosts on this network (KD-63, log §116; pending the new design's review): what this device's
  * network announces, each a candidate to pair with by hand. Choosing one opens pairing with its
  * address filled in: its code is entered and its identity compared there, its owner approves.
- * Being found here proves and grants nothing. Laid out as Add a Host's other pages are, with the
- * shared rows and notices.
+ * Being found here proves and grants nothing. A Host whose address could not be found (the
+ * platform's bounded tries gave up) says so, and Find again tries every one again without
+ * leaving the page. Laid out as Add a Host's other pages are, with the shared rows and notices.
  */
 import { StyleSheet, View } from "react-native";
 
@@ -21,6 +22,7 @@ export interface NearbyScreenProps {
   readonly savedName: (entryId: string) => string | null;
   /** Pair with the Host found at `address`. */
   readonly onChoose: (address: string) => void;
+  /** Look again: the browse begun again, every address tried again. */
   readonly onRetry: () => void;
   /** The system's settings (its Local Network switch); null where there are none to open. */
   readonly onSettings: (() => void) | null;
@@ -32,6 +34,7 @@ export interface NearbyScreenProps {
 export function NearbyScreen({ state, savedName, onChoose, onRetry, onSettings, onInvitation, onManual, onClose }: NearbyScreenProps) {
   const n = useText().add.nearby;
   const found = state.step === "browsing" ? state.found : [];
+  const unresolved = found.some((host) => host.resolution === "failed");
   return (
     <AddHostShell step={0} onClose={onClose}>
       <PageHeading eyebrow={n.eyebrow} title={n.title} lead={n.lead} />
@@ -46,12 +49,15 @@ export function NearbyScreen({ state, savedName, onChoose, onRetry, onSettings, 
           <RowGroup>
             {found.map((host) => {
               const saved = host.saved === null ? null : savedName(host.saved);
-              const detail = [host.address ?? n.resolving, ...(saved === null ? [] : [n.saved(saved)])].join(" · ");
+              const where = host.address ?? (host.resolution === "failed" ? n.unresolved : n.resolving);
+              const detail = [where, ...(saved === null ? [] : [n.saved(saved)])].join(" · ");
               const address = host.address;
               return <SettingRow key={`${host.name}:${address ?? ""}`} label={host.name} detail={detail} onPress={address === null ? undefined : () => onChoose(address)} />;
             })}
           </RowGroup>
         ) : null}
+        {unresolved ? <Notice>{n.unresolvedHint}</Notice> : null}
+        {unresolved ? <Button label={n.retry} onPress={onRetry} /> : null}
         {found.length > 0 ? <Body>{n.candidate}</Body> : null}
         <RowGroup>
           <SettingRow label={n.invitation} onPress={onInvitation} />

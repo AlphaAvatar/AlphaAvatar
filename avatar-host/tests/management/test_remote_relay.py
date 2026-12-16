@@ -557,3 +557,265 @@ async def test_past_its_limits_the_relay_refuses_and_a_stream_never_opened_times
     await writer.wait_closed()
     raw_writer.close()
     await raw_writer.wait_closed()
+
+
+"""Linking and publishing under failure"""
+
+
+async def test_linking_goes_on_however_many_times_it_failed(world, monkeypatch):
+    # Delays of nothing, so that a thousand failures take a moment: the 1,025th once overflowed
+    # the backoff (2 ** 1024 as a float), and linking died while saying it was linking.
+    monkeypatch.setattr(relay_link, "BACKOFF", (0.0, 0.0))
+    tries = 0
+
+    async def refused(self) -> None:
+        nonlocal tries
+        tries += 1
+        raise ConnectionError("No relay")
+
+    monkeypatch.setattr(RelayLink, "_linked", refused)
+    link = world.make_link(port=1)
+    await link.open(world.target)
+    await _until(lambda: tries > 1100, timeout=20.0)
+    assert link.status.state == RelayState.LINKING and link.status.problem == "No relay"
+    assert link._linking is not None and not link._linking.done()
+
+
+async def test_once_linked_linking_again_starts_from_the_first_delay(world, monkeypatch):
+    delays: list[int] = []
+
+    def backoff(failures: int) -> float:
+        delays.append(failures)
+        return 0.02
+
+    monkeypatch.setattr(RelayLink, "_backoff", staticmethod(backoff))
+    port = await closed_port(world.owned)
+    link = world.make_link(port=port)
+    await link.open(world.target)
+    await _until(lambda: len(delays) >= 3)  # No relay listening yet: later each time
+    assert delays[:3] == [1, 2, 3]
+
+    await world.start_relay(port)
+    await _until(lambda: link.status.state == RelayState.LINKED)
+    linked = len(delays)
+    await world.relay.close()  # The link fails, after it linked: from the first delay again
+    await _until(lambda: len(delays) > linked)
+    assert delays[linked] == 1
+
+
+async def test_a_document_that_could_not_be_made_is_published_once_it_can_be(world, monkeypatch):
+    monkeypatch.setattr(relay_link, "PUBLISH_RETRY", (0.05, 0.1), raising=False)
+    made = world.document
+    calls, failing = 0, True
+
+    async def flaky() -> tuple[str, str]:
+        nonlocal calls
+        calls += 1
+        if failing:
+            raise OSError("The settings directory is busy")
+        return await made()
+
+    world.document = flaky
+    link = await _linked(world)
+    await _until(lambda: calls >= 3)  # Made again, later each time: publishing goes on
+    assert world.identity.host_id not in world.relay._documents
+    assert link.status.published_at is None
+    assert "could not be made" in (link.status.publish_problem or "")
+
+    failing = False
+    await _until(lambda: world.identity.host_id in world.relay._documents)
+    await _until(lambda: link.status.published_at is not None)
+    assert link.status.publish_problem is None
+
+
+class _Routes:
+    """The Host's documents, the routes in them changed by the test, as the Host's are when its
+    address changes with nothing else said."""
+
+    def __init__(self, documents) -> None:
+        self.documents, self.routes = documents, []
+
+    def document(self, **asked):
+        return self.documents.document(**{**asked, "routes": list(self.routes)})
+
+
+async def test_a_changed_document_reaches_the_relay_within_its_check_with_no_refresh(
+    world, monkeypatch
+):
+    monkeypatch.setattr(relay_link, "CHECK_DOCUMENT", 0.2, raising=False)
+    world.documents = _Routes(world.documents)
+    link = await _linked(world)
+    await _until(lambda: world.identity.host_id in world.relay._documents)
+    first = world.relay._documents[world.identity.host_id].sequence
+
+    world.documents.routes = ["https://192.0.2.7:8092"]  # No refresh: the check finds it
+    await _until(lambda: world.relay._documents[world.identity.host_id].sequence > first)
+    stored = json.loads(world.relay._documents[world.identity.host_id].text)
+    assert stored["routes"] == ["https://192.0.2.7:8092"]
+    await _until(lambda: link.status.published_at is not None)
+
+    # A refresh says the document is not with the relay until it is (the same again: at once).
+    link.refresh()
+    assert link.status.published_at is None
+    await _until(lambda: link.status.published_at is not None)
+
+
+async def _document_answer(world: World) -> tuple[bytes, bytes]:
+    """A device's (or a page's) read of the Host's document at the relay: its head and body."""
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", world.port, ssl=world.device_context(), server_hostname="127.0.0.1"
+    )
+    path = f"/v1/hosts/{world.identity.host_id}/document"
+    writer.write(
+        f"GET {path} HTTP/1.1\r\nHost: relay\r\nOrigin: https://app.example\r\n\r\n".encode()
+    )
+    answer = await reader.read()
+    writer.close()
+    await writer.wait_closed()
+    head, _, body = answer.partition(b"\r\n\r\n")
+    return head, body
+
+
+async def test_a_page_may_read_a_hosts_document_from_the_relay(world):
+    await world.start_relay()
+    head, _ = await _document_answer(world)
+    assert head.startswith(b"HTTP/1.1 404")
+    assert b"\r\nAccess-Control-Allow-Origin: *" in head  # A page is told there is none
+
+    link = world.make_link()
+    await link.open(world.target)
+    await _until(lambda: world.identity.host_id in world.relay._documents)
+    head, body = await _document_answer(world)
+    assert head.startswith(b"HTTP/1.1 200")
+    assert b"\r\nAccess-Control-Allow-Origin: *" in head
+    assert b"Access-Control-Allow-Credentials" not in head  # Public: nothing of the reader's
+    assert verify(
+        world.identity.spki, *(lambda d: (d["signature"], d["document"].encode()))(json.loads(body))
+    )
+
+
+"""Tunnels: idle only when idle both ways"""
+
+CHUNKS, CHUNK, EVERY = 20, 1000, 0.05  # A second of one-way traffic: past an idle of 0.3 s
+
+
+class _Streaming:
+    """The Host's entry for a long one-way exchange: ``upload`` counts what it is sent and
+    answers with the count; ``download`` sends ``CHUNKS`` chunks, a little at a time, and ends."""
+
+    def __init__(self, way: str) -> None:
+        self.way = way
+        self.server: asyncio.Server | None = None
+
+    async def _serve(self, reader, writer) -> None:
+        try:
+            if self.way == "upload":
+                received = 0
+                while received < CHUNKS * CHUNK and (data := await reader.read(65536)):
+                    received += len(data)
+                writer.write(str(received).encode())
+            else:
+                for _ in range(CHUNKS):
+                    writer.write(b"d" * CHUNK)
+                    await writer.drain()
+                    await asyncio.sleep(EVERY)
+            await writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            writer.close()
+
+    async def start(self, owned) -> tuple[str, int]:
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        port = self.server.sockets[0].getsockname()[1]
+        owned.add(("127.0.0.1", port))
+        return ("127.0.0.1", port)
+
+    async def close(self) -> None:
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+
+@pytest.mark.parametrize("way", ["upload", "download"])
+async def test_a_one_way_exchange_outlasting_the_idle_limit_goes_on_through_the_relay(
+    world, monkeypatch, way
+):
+    monkeypatch.setattr(relay_server, "TUNNEL_IDLE", 0.3)
+    monkeypatch.setattr(relay_link, "TUNNEL_IDLE", 0.3)
+    entry = _Streaming(way)
+    await world.start_relay()
+    link = world.make_link()
+    await link.open(await entry.start(world.owned))
+    await _until(lambda: link.status.state == RelayState.LINKED)
+
+    status, reader, writer = await world.tunnel()
+    assert status == 200
+    answer = b""
+    try:
+        if way == "upload":  # The device sends for a second; nothing comes back meanwhile
+            for _ in range(CHUNKS):
+                writer.write(b"u" * CHUNK)
+                await writer.drain()
+                await asyncio.sleep(EVERY)
+        answer = await reader.read()  # Until the entry ends it
+    except (ConnectionError, OSError):
+        pass
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+        await entry.close()
+    expected = str(CHUNKS * CHUNK).encode() if way == "upload" else b"d" * (CHUNKS * CHUNK)
+    assert len(answer) == len(expected) and answer == expected
+
+
+async def _pair(owned):
+    """Two ends of one loopback connection, as stream pairs: (one end, the other end)."""
+    accepted: asyncio.Future = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_server(lambda r, w: accepted.set_result((r, w)), "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    owned.add(("127.0.0.1", port))
+    near = await asyncio.open_connection("127.0.0.1", port)
+    far = await accepted
+    server.close()
+    return near, far
+
+
+async def _closed(*ends) -> None:
+    for _, writer in ends:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+
+
+async def test_a_splice_ends_when_idle_both_ways_or_when_its_reader_stops_reading(world):
+    from alphaavatar.host.service.management.components.remote.relay.protocol import splice
+
+    # Idle both ways: ended after the idle limit.
+    device, relay_side = await _pair(world.owned)
+    host_side, host = await _pair(world.owned)
+    started = time.monotonic()
+    await asyncio.wait_for(splice(relay_side, host_side, idle=0.3, stall=10.0), 3.0)
+    assert 0.25 < time.monotonic() - started < 2.0
+    assert await device[0].read() == b"" and await host[0].read() == b""
+    await _closed(device, host)
+
+    # The Host's side takes nothing of what the device sends: the write bound ends it, long
+    # before the idle limit (the device keeps sending).
+    device, relay_side = await _pair(world.owned)
+    host_side, host = await _pair(world.owned)
+
+    async def flood() -> None:
+        with contextlib.suppress(ConnectionError, OSError):
+            while True:
+                device[1].write(b"f" * 65536)
+                await device[1].drain()
+
+    flooding = asyncio.create_task(flood())
+    started = time.monotonic()
+    await asyncio.wait_for(splice(relay_side, host_side, idle=30.0, stall=0.3), 10.0)
+    assert time.monotonic() - started < 8.0
+    flooding.cancel()
+    await asyncio.gather(flooding, return_exceptions=True)
+    await _closed(device, host)

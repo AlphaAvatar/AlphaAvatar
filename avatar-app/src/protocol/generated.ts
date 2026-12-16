@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "13fa761500dbaa93";
-export const SEMANTIC_REVISION = 5;
+export const PROTOCOL = "1138137c22b97428";
+export const SEMANTIC_REVISION = 6;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -569,6 +569,7 @@ export const remoteMappingSchema = z.strictObject({
 export type RemoteMapping = z.infer<typeof remoteMappingSchema>;
 
 export const remoteNearbySchema = z.strictObject({
+  at: z.string().nullable(),
   name: z.string().nullable(),
   reason: nearbyReasonSchema.nullable(),
   state: nearbyStateSchema,
@@ -578,6 +579,8 @@ export type RemoteNearby = z.infer<typeof remoteNearbySchema>;
 export const remoteRelaySchema = z.strictObject({
   at: z.string().nullable(),
   problem: z.string().nullable(),
+  publish_problem: z.string().nullable(),
+  published_at: z.string().nullable(),
   route: z.string().nullable(),
   service: z.string().nullable(),
   state: relayStateSchema,

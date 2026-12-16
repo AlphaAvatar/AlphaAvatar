@@ -6354,3 +6354,169 @@ C05 保留图标，C06 不加图标。
 - **中继服务**：文档只保存在内存中；没有服务单元和证书自动化；限流只计连接，不计带宽。
 - **崩溃恢复**：映射清理记录只在内存中，范围同前。
 - **设计**：新界面待新设计稿复核。
+
+## 117. KD-63 复核修复：f1bcea33 的 K1–K10 与三项收尾（2026-12-16）
+
+### 117.0 基线、CI 与分工
+
+- **基线**：`f1bcea33`（§116 的内容，由用户提交）。HEAD 与 `origin/dev/v0.7.0` 一致，开始时工作区干净。J1、J2 已通过复核，本轮不再改动。
+- **`f1bcea33` 自己的 CI**：五项都是第 1 次运行，都分到了运行器，都已通过。
+  - Quality 49724891618、Docs site 49724892554、Linux package 49724891651、macOS package 49724891638（18 个步骤）。
+  - iOS App 49724891623：simulator 任务 19 个步骤，05:15Z 开始，06:13Z 通过，包括编译和真实 Host 冒烟测试。
+- **改动状态**：全部留在工作区，没有暂存、提交、推送、发布或部署。阶段 5 和 STT 补丁未动。
+- **分工**：
+  - 三个并行子任务分别负责：中继服务 K6–K8（R）、Apple 传输与 ATS 及发现解析 K2/K9 原生（S）、App 连接 K3/K4/K9 TS/收尾 1/经中继配对（C）。
+  - 其余由我完成：K1、K5、K10、两项存储升级、契约与夹具、文档、本记录。
+  - 子任务的改动都经我审阅后接入。
+
+### 117.1 修复与证据
+
+每项回归测试都在 `f1bcea33` 源码的临时克隆上运行过：只复制新测试进去，必要时把测试支持文件一起带上，主工作区从未暂存或切换。
+
+| 编号 | 根因 | 修复 | 回归测试 → 在 f1bcea33 上的结果 |
+| --- | --- | --- | --- |
+| K1 P1 | 只要有一个开关打开，Host 自己的入口就监听所有地址，并发布局域网地址和 `management.url`；只开中继、而且没有设置中继服务时也是如此 | 入口范围随开关变化：本网络或外网任一打开时监听所有地址，并只在这时发布直连路线；只开中继时只监听 `127.0.0.1`，只有中继连接能到达，只发布中继路线；只开中继又没有中继服务时，什么都不打开。范围改变时先关闭入口（连接随之结束）再重开。用户自己设定的入口（`bind`）不受影响。每次修改后刷新中继保存的文档 | `test_the_relay_alone_listens_on_loopback_and_publishes_no_direct_route` → 入口打开在所有地址上（`'open' != 'open loopback'`）；`…_with_no_relay_service_set_opens_nothing` → 入口照样打开；`test_the_entry_of_its_own_listens_on_loopback_alone_for_the_relay`（真实监听器）→ 没有只监听环回地址的方式 |
+| K2 P1 | 详见 117.2 | `relay.invalid` 单独设 ATS 例外（iOS 和 macOS 相同）；macOS 补上 `NSAllowsLocalNetworking`；`.relay.invalid` 的名字只能经中继、只能用 HTTPS 发送；`allowFailover = false` | Apple 传输测试 6 项，只能在 macOS CI 上运行，尚未运行过 |
+| K3 P2 | 发现只在“添加 Host”页面上用于新配对 | 所有已保存路线都失败时，连接监督在这个网络中观察 120 秒，找声称这个已保存 host_id 的地址；验证 `/hello`、签名文档（已保存的身份，序号不比已保存的旧）和这条连接上的新挑战之后，才采用文档里的路线并重连；不需要重新配对 | supervisor 测试 → 根本不观察这个网络 |
+| K4 P2 | 探测时只要 Host 列出中继路线就会走中继 | 每台已保存的 Host 有一个 `relayAllowed`，默认不允许；旧记录读作不允许，因此存储版本不变。在“连接详情”中允许（先询问）或撤回，撤回不改变 Host 的设置。不允许时不走隧道，也不读中继上的文档；直连失败而 Host 提供中继时，提示这台设备尚未允许 | supervisor 测试 → 未经允许就经中继隧道发请求 |
+| K5 P2 | 所有者窗口只有“允许同一网络中的设备”，关闭要靠第二台设备或命令行 | 新页面 `/host-window/remote`（从“访问”进入）：三个开关的完整查看和开关，经窗口桥接（必须有所有者验证），先记录、只发送一次、回复丢失时读回；未验证时经恢复页验证后回到这里（`?next=remote`） | `host-window-remote.test.tsx` 3 项 → f1bcea33 上没有这个页面 |
+| K6 P2 | 第 1025 次失败时退避计算 `2**1024` 转成浮点溢出，连接任务死掉，状态却停在 LINKING | 先把翻倍次数限制在 30 次以内再计算；连上后计数清零；任务的结束有人观察（状态改为 UNAVAILABLE 并说明原因） | `test_linking_goes_on_however_many_times_it_failed` → `OverflowError`，在 1025 次处停住；`test_once_linked_…_first_delay` → `assert 4 == 1` |
+| K7 P2 | 生成文档出错一次，发布任务就结束，之后刷新再也不发布 | 有界重试（1–60 秒）；发送失败就重连并先发布；处理中继按顺序回复的 `published`／`refused`；每 5 分钟比较一次，不同就发布；状态新增 `published_at`／`publish_problem`（只在已连接时给出） | `test_a_document_that_could_not_be_made_…` 和 `test_a_changed_document_reaches_the_relay_within_its_check_…` → 都超时 |
+| K8 P2 | 每个方向各自判断空闲，持续单向传输时反方向被掐断 | 两个方向共用一个最后活动时间；写入阻塞另设 60 秒上限；中继服务端和 Host 一侧都改了 | 单向上传／下载两项 → `0 == 5`、`6000 == 20000` |
+| K9 P2 | 每个服务只解析一次，失败后永远显示“正在解析” | 原生：每项新增 `resolution` 字段，取值 `resolving`／`resolved`／`failed`；失败后在 5、15、45 秒各自动重试一次，服务重新发布时从头解析。TS：页面显示“找不到地址”，并提供“重新查找” | `nearby-page` 测试 → 失败项永远显示“正在查找” |
+| K10 P3 | Host 不再应答后，卡片仍按上次读到的内容显示为正常运行，也没有时间 | 共享的卡片构建 `parts.ts`：当前读到的卡片带 Host 自己的时间（按它的时钟）和这台设备的读取时间；之前读到、此后没再读到的显示为“上次读到 · …”加时间，色调设为非活跃；从未读到的显示为不知道。设备页和所有者页共用 | `host-remote-access` K10 → 先失败在时间行；去掉时间断言后，在 Host 不应答之后仍显示 `On · announced as "Studio"` |
+
+**收尾 1：路线更新与直连恢复**
+- Host 端：每次修改设置、映射变化时都刷新文档，另外每 5 分钟比较一次（K7），关闭外网后也会及时更新中继保存的文档。
+- App 端：所有路线都失败、且这台设备允许中继时，从中继读取文档（`relayDocument`）。
+  - 用系统信任校验中继的 TLS，不固定公钥，不带凭据。
+  - 用保存的身份验证签名和序号之后，才采用其中的路线；最多每 5 分钟读一次。
+  - 浏览器也能读（R 子任务给这个接口加了 CORS）。
+- 经中继连接期间，直连路线 30 秒后再试一次，之后间隔逐次翻倍，最长 10 分钟；每次都要证明身份。
+  - 证明通过的直连路线，在下一次检查开始时采用；正在进行的请求在中继上完成，不重发。
+  - 切回后 2 分钟内又失败，等待时间加倍，避免来回切换。
+  - 回归测试：两项“切回直连”测试，在 f1bcea33 上直连恢复后仍停在中继。
+
+**收尾 2：持久化记录升级**
+- Host `remote.json`：版本 3 → 4。
+  - 在 f1bcea33 上，版本 3 的文件被判为无法读取，远程访问因此关闭且状态未知，所有修改都被拒绝。
+  - 现在把版本 3 读作“只允许外网”（`enabled` → `outside`），请求 ID 和版本号保持原样，下次修改时写成版本 4。
+  - 测试 `test_a_store_of_the_version_before_is_read_as_outside_alone_and_kept_by_request`：在 f1bcea33 上报 `of another version: 3`。
+- App 保留的修改（`alphaavatar.access`）：版本 1 → 2。
+  - 版本 1 的远程修改 `{enabled}` 读作 `{access: {nearby:false, outside:enabled, relay:false}, what:"outside"}`，与 Host 的读法一致；请求 ID 和基准版本保持原样，所以照常读回；下次写入时存成版本 2。
+  - 测试 `review of f1bcea33, store upgrade`：在 f1bcea33 上报 `not in a known form`，空的 `{version:1, held:{}}` 也会挡住所有新的管理修改。
+- **边界**：
+  - 只升级上一个版本，没有长期维护的多版本兼容层。
+  - 本轮只有这两个存储的格式变了：Host 的其他 `FORMAT`、Swift 记录、已保存 Host 的记录都没变。`relayAllowed` 是带默认值的可选字段，不改版本。
+
+**收尾 3：已验收的证据保留**
+- C06 没有新增图标。现有可复制的 TLS 公钥、身份指纹，以及各自的证据时间都保留未改。
+- C06 只新增两样：中继许可这一行，以及“Host 提供中继、这台设备尚未允许”的卡片。
+- 没有修改 C05 的功能图标。
+
+**新增（K4 的必要延伸）：经中继配对**
+- 起因：直连失败、邀请只能经中继到达时，原来按 K4 的规则会直接失败。
+- 现在页面提供“经由加密中继连接”：先询问，选择后只对这一次尝试允许中继，仍先试直连，身份验证之前不发送任何秘密。发送访问请求时，新保存的记录写入 `relayAllowed=true`。
+- 浏览器直接说明不支持；iOS 17、macOS 14 之前的系统，选择后说明需要的系统版本。
+- 回归测试：在 f1bcea33 上因相反的原因失败：没有询问就经中继走到 `confirm`。
+
+### 117.2 K2 的证据分级
+
+- **Apple 文档原文**（S 子任务查证）：
+  - [NSAllowsLocalNetworking](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking) 只覆盖 unqualified domains、`.local` 和 IP 地址；
+  - 同一页：iOS 17 和 macOS 14 起，ATS 默认不再允许连接 IP 地址；
+  - [Performing Manual Server Trust Authentication](https://developer.apple.com/documentation/foundation/performing-manual-server-trust-authentication)："You cannot loosen server trust requirements for an ATS-protected domain"；
+  - [NSExceptionAllowsInsecureHTTPLoads](https://developer.apple.com/documentation/bundleresources/information-property-list/nsexceptionallowsinsecurehttploads)："…or to be able to loosen the server trust evaluation requirements for HTTPS connections to the domain"，并且 "doesn't change the TLS or forward secrecy requirements"；
+  - [Preventing Insecure Network Connections](https://developer.apple.com/documentation/security/preventing-insecure-network-connections)：ATS 不适用于 Network framework。
+- **推断**：`<host_id>.relay.invalid` 是限定域名，旧配置下用固定公钥接受 Host 的自签证书属于放宽信任，会被 ATS 拒绝；macOS 原来没有任何 ATS 键，所以 macOS 14 及以上按 IP 地址的直连路线也会被拒绝。
+- **未做到的**：
+  - 没有在原生环境复现；
+  - 只能在 macOS CI 上运行的 6 项测试尚未运行过：正确 pin、错误 pin、中继证书不受信、名字和协议的规则、observe 经中继、用旧 ATS 配置复现 K2；
+  - 测试 CA 需要由工作流设为受信。runner 不允许时，依赖它的 4 项会跳过并写进 Summary，不算通过。
+- **测试做法**：测试是一个独立的可执行 probe，放进临时 `.app`，带上 App 的 Info.plist，所以 ATS 按 App 自己的配置生效；生产代码里没有只供测试走的信任路径。
+- **另外发现的问题**：用名称访问（`management.url` 是域名）、使用 Host 自签证书的直连路线，在 Apple 平台上仍无法靠固定公钥接受。已登记为 KD-64，未修复，等你决定。
+
+### 117.3 验证
+
+| 范围 | 命令／方式 | 结果 |
+| --- | --- | --- |
+| Python 全量 | `PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1 uv run --no-sync pytest -p no:cacheprovider` | 1760 passed |
+| 仓库检查 | ruff check／format、`export.py --check`（协议 1138137c22b97428，`SEMANTIC_REVISION` 6）、`check_workspace.py`、`uv lock --check`、`check_docs.py`（108 个文档） | 全部通过 |
+| App | `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm protocol --check` | 通过；jest 67 个套件、1270 项 |
+| App 集成 | `ALPHAAVATAR_RECORD_FIXTURES=1 pnpm test:integration`，连接本仓库的真实 Host | 77 passed，契约夹具已重新录制 |
+| Swift（S 子任务，只在 Linux 上） | iOS 模块、macOS App 层、probe 的类型检查；HostCore `swift test` | 通过；HostCore 66 项运行、2 项跳过。这不等于 Apple 验证 |
+| 本地 docs 站 | 从工作区快照构建 alphaavatar-docs | 退出码 0，站点测试 74 项、0 项失败，导出检查 834 个地址 |
+
+- **证据的性质**：
+  - 网关映射测试用的是模拟网关；中继和 Host 的测试用的是本机回环 TLS；单向流测试用的是缩短后的超时。
+  - 没有真实的 ECS、EIP、安全组、家庭网关或蜂窝网络，没有真实部署的中继和证书，也没有 iOS 或 macOS 真机。
+  - 以上都不能称为真实网络验收。
+
+### 117.4 待你决定的业务规则
+
+1. **读取中继上的文档也需要这台设备的中继许可**：未许可时，换了地址的 Host 只能在同一网络中经发现找回。是否改为读取文档不需要许可？
+2. **经中继配对时，`relayAllowed` 在发送访问请求时就写入**：请求、轮询和确认都要走中继，所以要先保存；但请求之后被拒绝或撤回，没有访问权的记录仍保留许可，可在“连接详情”中撤回。是否改为只在配对完成后写入？这样请求阶段只能放在内存里，重启后会丢失。
+3. **中继许可默认不允许**：是否需要全局默认值？
+4. **发现找到的路线只在 Host 签名文档列出时才保存**：是否保留这一规则？
+5. **各项时间参数**：全部路线失败后，每次失败观察这个网络 120 秒，只在前台；直连恢复 30 秒起、最长 10 分钟、2 分钟内又失败则等待加倍；中继文档每 5 分钟检查一次；写入阻塞上限 60 秒。
+6. **沿用 §116.6 的几项**：本网络默认关闭；经中继到达的设备共用一个限流计数；暂不提供官方中继。
+7. **KD-64**：用名称访问、使用自签证书的直连路线在 Apple 平台上的处理方向。
+
+### 117.5 设计交接（转给设计 agent；不代表设计一致性已通过验收）
+
+本轮所有新增或改动的界面都基于现有 Figma 规范和共享组件，**全部待新设计稿复核**。C05 保留功能图标，C06 不加图标，C06 的 TLS 公钥、身份指纹及各自的证据时间保留。
+
+**入口**
+
+| 入口 | 位置 | 平台 |
+| --- | --- | --- |
+| 这个网络中的 Host | 添加 Host → `/nearby` | iOS、桌面 App；浏览器只显示说明 |
+| 远程访问（远程 Host） | Host → 访问 → 远程访问 | 所有平台；从外部检查只能在 App 中进行 |
+| 远程访问（本机 Host） | Host 窗口 → 访问 → 远程访问（`/host-window/remote`） | macOS 桌面 App |
+| 允许同一网络中的设备 | 访问页（邀请没有可用路线时） | 所有者窗口，以及持有 `pair` 的设备 |
+| 中继许可 | Host → 连接详情 | 中继隧道需要 iOS 17 或 macOS 14 |
+| 经由加密中继配对 | 配对页的“无法连接”状态 | 同上；浏览器只说明不支持 |
+
+**权限**
+- 已配对的设备都可以读取。
+- 修改，以及可能写入的读回，需要 `pair`，由 Host 再次检查。
+- 本机所有者用系统验证，走窗口桥接，不需要与自己配对。
+- 中继许可是这台设备对这台 Host 的本地选择，不需要 Host 权限，也不改变 Host 的设置。
+
+**状态与恢复分支**
+- **远程访问的每张卡片**：
+  - 开关状态：关闭；开启但状态尚不知道；当前读到（带 Host 的时间和这台设备的读取时间）；上次读到（带时间，色调为非活跃）。
+  - 本网络：已发布（名称）、未发布（没有发布服务／发布已停止）、入口无法监听。
+  - 中继：未设置中继服务（附部署说明）、正在连接、已连接（文档已交给中继 · 时间／正在交给中继／交付失败及原因）、入口无法监听、上次的问题。
+  - 外网：正在读取网络、已发布候选路线（每条路线）、无路线及原因、无法判断。
+- **修改过程**：确认对话框（每个开关、每个方向各一个）→ 发送中 → 已确认；结果未知 →“检查原修改”（从不重发）→ 已应用、未应用或无法再判断；拒绝（另一修改未结束、无法先记录、尚未读取、版本冲突、未验证）。
+- **本机页**：读取中、未验证（提供“验证”，验证后回到这里）、无法读取（重试）、Host 不应答（上次读到加时间）。
+- **发现列表**：正在查找地址；有地址；找不到地址（自动重试 3 次，另有“重新查找”）；本地网络权限被拒（打开设置）；浏览失败（重新查找）；不支持。
+- **中继许可**：允许、未允许；直连失败且 Host 提供中继时，显示“Host 提供中继”卡片加“允许”；选择未能保存。
+- **经中继配对**：Host 提供中继（经由加密中继连接，先询问）；此平台不支持；需要更高的系统版本。
+- **自动发生、没有界面的**：换了地址的 Host 经发现或中继文档恢复；切回直连。连接详情显示实际使用的路线，包括“经由加密中继”。
+
+**平台支持**
+
+| 能力 | iOS | macOS 桌面 | 浏览器 |
+| --- | --- | --- | --- |
+| 发现这个网络中的 Host | 支持（需本地网络权限） | 支持 | 不支持 |
+| 经中继隧道连接 | iOS 17 及以上 | macOS 14 及以上 | 不支持 |
+| 读取中继上的文档 | 支持（需中继许可） | 支持（需中继许可） | 支持（CORS；需中继许可） |
+| 从外部检查路线 | 支持（蜂窝网络） | 不在本机 Host 页面 | 不支持 |
+| 发布 Host（Host 侧） | — | `dns-sd` | Linux 需 avahi-utils |
+
+**已实现、待修复、待实现、未验证**
+
+| 类别 | 内容 |
+| --- | --- |
+| 已实现（工作区） | 上表所有入口和状态；K1–K10；两项存储升级；经中继配对 |
+| 待修复 | KD-64（用名称访问、自签证书的直连路线在 Apple 平台上无法接受），等你决定 |
+| 待实现 | 设备端全局的中继默认值；官方中继与账号；中继服务的一键部署和证书自动化；按设备能力协商调度（阶段 5 之后） |
+| 未验证 | Apple 传输测试（macOS CI 尚未运行）；真机上的 ATS、ProxyConfiguration、NWBrowser 和本地网络权限；真实中继部署；真实网关、蜂窝网络、ECS/EIP 与安全组 |
+
+### 117.6 仍未完成
+
+- 本轮改动的 CI 要在你提交后按新提交核对，其中 Apple 传输测试是第一次运行。
+- 中继服务：文档只存在内存里；没有服务单元和证书自动化；限流只计连接。
+- 映射清理记录只在内存中，范围同前。

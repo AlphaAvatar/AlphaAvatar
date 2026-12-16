@@ -122,7 +122,9 @@ if TYPE_CHECKING:
 #    <host_id>``), reached through it by HTTP CONNECT to ``<host_id>.relay.invalid:443``, end to
 #    end over TLS to the Host's own key; the Host may be announced on its network (DNS-SD,
 #    ``_alphaavatar._tcp``), a candidate only.
-SEMANTIC_REVISION = 5
+# 6: the relay alone allowed, the Host's own entry listens on loopback only (its link's) and no
+#    direct route of it is published; with no relay service set, nothing is opened instead.
+SEMANTIC_REVISION = 6
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

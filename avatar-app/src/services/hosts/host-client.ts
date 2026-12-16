@@ -27,6 +27,7 @@ import {
   type PairingPoll,
   type PairingRequest,
   type PairingView,
+  type RelayRoute,
   type RemoteAccess,
   type RemoteSetting,
   type RemoteStatus,
@@ -110,11 +111,42 @@ const TRANSPORT_KINDS = {
   unsupported: "unreachable",
 } as const;
 
-/** The error a transport's failure stands for. */
+/** The error a transport's failure stands for; a relay this platform cannot use says so
+ * (`relay_unsupported`), for the page to say instead of offering it. */
 function failed(error: unknown): unknown {
   if (!(error instanceof TransportError)) return error;
-  const detail = error.spki === null ? {} : { spki: error.spki };
+  const detail = { ...(error.spki === null ? {} : { spki: error.spki }), ...(error.failure === "unsupported" ? { code: "relay_unsupported" } : {}) };
   return new HostError(TRANSPORT_KINDS[error.failure], error.message, detail);
+}
+
+/**
+ * `GET <relay>/v1/hosts/<host_id>/document` (KD-63, log §117): the Host's signed document as its
+ * relay service keeps it, read from that service itself, not through the Host's tunnel (where
+ * none can be made: a browser, an older system). Over TLS the system trusts (the relay's own
+ * certificate; no pin, no observing: the relay is no Host) and as a simple request: no version,
+ * no credential, nothing of this device's. The relay vouches for nothing: what it keeps counts
+ * only once the saved identity verified it (`verifyDocument`). `not_found`: it keeps none.
+ */
+export async function relayDocument(transport: HttpTransport, route: RelayRoute, timeoutMs: number, { signal }: CallOptions = {}): Promise<SignedAnswer<SignedDocument>> {
+  let response: HttpResponse;
+  try {
+    response = await transport.send({ method: "GET", url: `${route.service}/v1/hosts/${route.hostId}/document`, headers: { Accept: "application/json" }, signal, timeoutMs, pin: null, relay: null });
+  } catch (error) {
+    throw failed(error);
+  }
+  if (response.status === 404) throw new HostError("not_found", "The relay keeps no document of this Host", { status: 404 });
+  if (response.status < 200 || response.status >= 300) {
+    throw new HostError(response.status >= 500 ? "server" : "incompatible", `Unexpected answer from the relay (HTTP ${response.status})`, { status: response.status });
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(response.text);
+  } catch {
+    throw new HostError("incompatible", "The relay's answer is not JSON", { status: response.status });
+  }
+  const checked = ANSWERS["host.identity"].safeParse(parsed);
+  if (!checked.success) throw new HostError("incompatible", "The relay's answer is not a signed document", { status: response.status });
+  return { signed: checked.data, tls: response.tls, spki: null };
 }
 
 /**

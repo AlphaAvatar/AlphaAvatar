@@ -484,7 +484,7 @@ describe("a relay's route (KD-63)", () => {
 
   it("waits for the direct routes: one that answers is taken over the relay, even the relay taken last", async () => {
     const probing = routes({ [REMOTE]: { after: 1_500 }, [RELAY]: { after: 100 } });
-    const seen = outcome(prober().probe([RELAY, REMOTE], probing.attempt, { preferred: RELAY }));
+    const seen = outcome(prober().probe([RELAY, REMOTE], probing.attempt, { preferred: RELAY, relay: true }));
     await clock.advance(1_500);
     await settle();
     expect(seen.value?.address).toBe(REMOTE);
@@ -494,7 +494,7 @@ describe("a relay's route (KD-63)", () => {
   it("starts at once once every direct route failed, and after its wait when one says nothing", async () => {
     const start = clock.now();
     const failing = routes({ [LAN]: { after: 300, fails: new HostError("unreachable", "No") }, [RELAY]: { after: 100 } });
-    const first = outcome(prober().probe([LAN, RELAY], failing.attempt));
+    const first = outcome(prober().probe([LAN, RELAY], failing.attempt, { relay: true }));
     await clock.advance(400);
     await settle();
     expect(first.value?.address).toBe(RELAY);
@@ -505,16 +505,31 @@ describe("a relay's route (KD-63)", () => {
 
     const again = clock.now();
     const silent = routes({ [REMOTE]: "silent", [RELAY]: { after: 100 } });
-    const second = outcome(prober().probe([REMOTE, RELAY], silent.attempt));
+    const second = outcome(prober().probe([REMOTE, RELAY], silent.attempt, { relay: true }));
     await clock.advance(2_100);
     await settle();
     expect(second.value?.address).toBe(RELAY);
     expect(silent.started.find(([address]) => address === RELAY)![1] - again).toBe(2_000);
   });
 
+  it("is never tried unless the caller allows it (this device's choice for that Host), however the direct routes fail", async () => {
+    const failing = routes({ [LAN]: { after: 100, fails: new HostError("unreachable", "No") }, [RELAY]: { after: 100 } });
+    const seen = outcome(prober().probe([LAN, RELAY], failing.attempt));
+    await clock.advance(3_000);
+    await settle();
+    expect(seen.error).toBeInstanceOf(RoutesFailed);
+    expect(failing.started.map(([address]) => address)).toEqual([LAN]);
+
+    const alone = routes({ [RELAY]: { after: 100 } });
+    const only = outcome(prober().probe([RELAY], alone.attempt, { relay: false }));
+    await settle();
+    expect(only.error).toEqual(new RoutesFailed([], "wifi")); // None this caller may try
+    expect(alone.started).toEqual([]);
+  });
+
   it("is never tried offline, and its service is the relay's own origin", async () => {
     const offline = routes({ [RELAY]: { after: 100 } });
-    const seen = outcome(prober({}, new FakeDeviceNetwork("none")).probe([RELAY], offline.attempt));
+    const seen = outcome(prober({}, new FakeDeviceNetwork("none")).probe([RELAY], offline.attempt, { relay: true }));
     await clock.advance(200);
     await settle();
     expect(seen.error).toBeInstanceOf(RoutesFailed);

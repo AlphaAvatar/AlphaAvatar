@@ -143,11 +143,13 @@ export class AppRuntime {
     const registry = this.#registry;
     // One prober: what a route failed of on this network, supervision and pairing both know.
     const routes = new RouteProber({ network, clock: clock ?? systemClock, diagnostics: platform.diagnostics ?? null });
-    this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null });
+    // This network's Hosts: watched by Add Host, and by supervision while a saved Host's routes
+    // all fail (its address changed); closed after the supervisors that borrow it.
+    this.#nearby = new NearbyHosts({ browser: nearby, registry });
+    this.#connections = new ConnectionPool({ registry, transport, crypto, newKey, activity, network, routes, clock, localHost: localHost?.transport ?? null, nearby: this.#nearby });
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });
     this.#preferences = new AppPreferences({ records });
-    this.#nearby = new NearbyHosts({ browser: nearby, registry });
     this.services = {
       registry: this.#registry,
       supervisor: this.#connections.chosen,
@@ -209,10 +211,10 @@ export class AppRuntime {
       }
     };
 
-    await end(() => this.#nearby.close());
     await end(() => this.#pairing.close());
     await end(() => this.#localHost.stop());
     await end(() => this.#connections.stop());
+    await end(() => this.#nearby.close());
     await end(() => this.#registry.close());
     await end(() => this.#platform.transport?.close());
     await end(() => this.#platform.secrets.close());

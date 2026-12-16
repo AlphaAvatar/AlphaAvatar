@@ -23,8 +23,10 @@ device's TLS to the Host passes through unread.
 
 Its limits: Hosts linked at once, tunnels per Host, a device address's tunnels and reads at once,
 and connections of any kind; past them it answers ``429`` (``503`` for Hosts). Its timeouts: a
-head, a Host's answer to its challenge, a Host opening a stream (``504``), a link or tunnel left
-idle. A Host's documents are kept in memory, ``keep_days`` after its link ends: a restart
+head, a Host's answer to its challenge, a Host opening a stream (``504``), a link left idle, a
+tunnel with nothing either way (one way busy keeps it), a tunnel's write its reader takes nothing
+of. A device's read of a document is open to any page (CORS): it is signed, and public. A Host's
+documents are kept in memory, ``keep_days`` after its link ends: a restart
 forgets them until each Host links again.
 """
 
@@ -71,6 +73,8 @@ STREAM_SECONDS = 10.0  # A Host opening a device's stream
 LINK_IDLE = 90.0  # A link with nothing from its Host (it answers each ping)
 PING_SECONDS = 30.0
 TUNNEL_IDLE = 300.0  # A tunnel with nothing either way
+TUNNEL_STALL = 60.0  # A tunnel's write taken nothing of (its reader stopped reading)
+DOCUMENT_HEADERS = {"Access-Control-Allow-Origin": "*"}  # Signed and public: any page reads it
 
 
 class _Refused(Exception):
@@ -190,10 +194,10 @@ class RelayServer:
         self._prune(time.time())
         stored = self._documents.get(host_id)
         if stored is None:
-            writer.write(response(404, "Not Found", {"error": "no_document"}))
+            writer.write(response(404, "Not Found", {"error": "no_document"}, DOCUMENT_HEADERS))
         else:
             body = {"document": stored.text, "signature": stored.signature}
-            writer.write(response(200, "OK", body))
+            writer.write(response(200, "OK", body, DOCUMENT_HEADERS))
         await writer.drain()
 
     """Links"""
@@ -335,7 +339,7 @@ class RelayServer:
 
             writer.write(head("HTTP/1.1 200 Connection established"))
             await writer.drain()
-            await splice((reader, writer), opened, idle=TUNNEL_IDLE)
+            await splice((reader, writer), opened, idle=TUNNEL_IDLE, stall=TUNNEL_STALL)
         finally:
             del self._pending[stream]
             link.streams -= 1

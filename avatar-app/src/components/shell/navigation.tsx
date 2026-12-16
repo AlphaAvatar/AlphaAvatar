@@ -49,7 +49,10 @@ export const paths = {
   /** The window's request page for request `id` (one Devices & access lists). */
   hostRequestOf: (id: string) => `/host-window/request?request=${encodeURIComponent(id)}`,
   hostRecovery: "/host-window/recovery",
+  /** The recovery page, back to the window's Remote access once verified. */
+  hostRecoveryForRemote: "/host-window/recovery?next=remote",
   hostDevices: "/host-window/access",
+  hostRemoteAccess: "/host-window/remote",
   hostInvite: "/host-window/access?view=invite",
 } as const;
 

@@ -1880,7 +1880,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "13fa761500dbaa93",
+  "protocol": "1138137c22b97428",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -4178,6 +4178,16 @@
     "RemoteNearby": {
       "additionalProperties": false,
       "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "anyOf": [
             {
@@ -4205,7 +4215,8 @@
       "required": [
         "state",
         "reason",
-        "name"
+        "name",
+        "at"
       ],
       "type": "object"
     },
@@ -4223,6 +4234,26 @@
           ]
         },
         "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publish_problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_at": {
           "anyOf": [
             {
               "type": "string"
@@ -4261,7 +4292,9 @@
         "service",
         "route",
         "problem",
-        "at"
+        "at",
+        "published_at",
+        "publish_problem"
       ],
       "type": "object"
     },
@@ -4810,7 +4843,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 5,
+  "semantic_revision": 6,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

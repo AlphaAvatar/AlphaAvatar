@@ -1,4 +1,5 @@
 import { randomKey } from "../../../platform/crypto";
+import { systemClock, type Clock } from "../../../platform/environment";
 import type { RemoteAccess, RemoteSettingView, RemoteStatus } from "../../../protocol";
 import type { AccessPart, HeldChange } from "../held-changes";
 import type { AccessPort, Change, RemoteRead } from "../ports";
@@ -22,10 +23,20 @@ export interface SwitchState {
   /** The setting and how remote access stands, as last read (null: not read). */
   readonly setting: RemoteSettingView | null;
   readonly status: RemoteStatus | null;
+  /** When this side last read them (null: never), and whether a reading failed since (`stale`):
+   * what is shown is then as last read, never as it is now. */
+  readonly readAt: number | null;
+  readonly stale: boolean;
+  /** How the last reading went: `not_verified`, the owner's verification ended (or never was);
+   * `failed`, no answer. */
+  readonly read: "loading" | "ready" | "not_verified" | "failed";
   readonly change: SwitchStep;
 }
 
-const INITIAL: SwitchState = { setting: null, status: null, change: { step: "idle" } };
+/** How often a watched page reads again: what the Host does with a change shows up over time. */
+const POLL_MS = 5_000;
+
+const INITIAL: SwitchState = { setting: null, status: null, readAt: null, stale: false, read: "loading", change: { step: "idle" } };
 
 /**
  * One part of remote access switched where devices are invited (KD-63, log §116): devices on this
@@ -39,13 +50,19 @@ export class AccessSwitch {
   readonly #port: AccessPort;
   readonly #hostId: () => string | null;
   readonly #newRequest: () => string;
+  readonly #clock: Clock;
   readonly #listeners = new Set<() => void>();
   #state: SwitchState = INITIAL;
+  /** Pages watching it, and the reading under way (one at a time). */
+  #watching = 0;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #reading: Promise<void> | null = null;
 
-  constructor(port: AccessPort, hostId: () => string | null, { newRequest = () => randomKey(16) }: { readonly newRequest?: () => string } = {}) {
+  constructor(port: AccessPort, hostId: () => string | null, { newRequest = () => randomKey(16), clock = systemClock }: { readonly newRequest?: () => string; readonly clock?: Clock } = {}) {
     this.#port = port;
     this.#hostId = hostId;
     this.#newRequest = newRequest;
+    this.#clock = clock;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -88,14 +105,43 @@ export class AccessSwitch {
     }
   }
 
-  /** Read the setting and how it stands, and take up a change held from an earlier page. */
-  async load(): Promise<void> {
-    const hostId = this.#hostId();
-    if (hostId === null) return;
-
+  async #load(hostId: string): Promise<void> {
     const read = await this.#port.remote(hostId, null, new AbortController().signal);
-    if (read.outcome === "done") this.#show({ setting: read.value.setting.setting, status: read.value.status });
+    if (read.outcome === "done") {
+      this.#show({ setting: read.value.setting.setting, status: read.value.status, readAt: this.#clock.now(), stale: false, read: "ready" });
+    } else {
+      // Read before: kept, as last read; never read: nothing shown as the Host's.
+      this.#show({ stale: this.#state.readAt !== null, read: read.outcome === "not_verified" ? "not_verified" : "failed" });
+    }
     if (this.#state.change.step === "idle") await this.#takeUp(hostId);
+  }
+
+  /** Read the setting and how it stands, and take up a change held from an earlier page: a
+   * reading under way is the one awaited. */
+  load(): Promise<void> {
+    const hostId = this.#hostId();
+    if (hostId === null) return Promise.resolve();
+    this.#reading ??= this.#load(hostId).finally(() => {
+      this.#reading = null;
+    });
+    return this.#reading;
+  }
+
+  /** Read now and again every few seconds while a page watches: the function answered stops
+   * its watch (reading ends with the last). */
+  watch(): () => void {
+    this.#watching += 1;
+    void this.load();
+    this.#timer ??= setInterval(() => void this.load(), POLL_MS);
+    let watched = true;
+    return () => {
+      if (!watched) return;
+      watched = false;
+      this.#watching -= 1;
+      if (this.#watching > 0 || this.#timer === null) return;
+      clearInterval(this.#timer);
+      this.#timer = null;
+    };
   }
 
   /** Turn `what` on or off, the other parts as read: written down first, sent once. */

@@ -75,7 +75,9 @@ const eventSchema = z.discriminatedUnion("type", [
     id: z.string(),
     state: z.enum(["ready", "blocked", "failed"]),
     problem: z.string().nullable(),
-    found: z.array(z.strictObject({ name: z.string(), hostId: z.string().nullable(), address: z.string().nullable() })),
+    found: z.array(
+      z.strictObject({ name: z.string(), hostId: z.string().nullable(), address: z.string().nullable(), resolution: z.enum(["resolving", "resolved", "failed"]).optional() }),
+    ),
   }),
 ]);
 const nothing = z.strictObject({});

@@ -41,6 +41,8 @@ export const add = {
     noneHint: "A Host appears here once its owner allows devices on this network (its Remote access, Devices on this network). An invitation works too.",
     candidate: "Being found here proves nothing: the Host's identity is checked before anything is sent, and pairing still needs its code and its owner's approval.",
     resolving: "Finding its address…",
+    unresolved: "Its address could not be found",
+    unresolvedHint: "A Host's address could not be found: it may have just stopped or changed networks. Look again once it is running.",
     saved: (name: string) => `Already saved as ${name}`,
     unsupported: "A browser cannot look for Hosts on the network. Use an invitation, or the App on iPhone.",
     blocked: "Local Network access is off for AlphaAvatar, so it cannot see Hosts on this network.",
@@ -409,6 +411,28 @@ export const add = {
         browser: "The network, the Host being stopped, or this browser blocking the request (its origin, a certificate it does not trust, mixed content). There is no bypass.",
         desktop: "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in System Settings.",
         mobile: "The network, the Host being stopped, or Local Network access not allowed for AlphaAvatar in Settings.",
+      },
+    },
+    /** Its routes list a relay's (KD-63; pending the new design's review): never taken unasked. */
+    relay: {
+      caption: "Encrypted relay",
+      offered: "This Host offers a relay",
+      offeredLine: "Its direct addresses did not answer from here. You can connect through its relay instead: only when you choose to, and its identity is checked first.",
+      connect: "Connect through the encrypted relay…",
+      unsupported: "Not available here",
+      unsupportedLine: {
+        browser: "A browser cannot connect through a relay. Use AlphaAvatar on iPhone or Mac.",
+        desktop: "Connecting through a relay needs macOS 14 or later.",
+        mobile: "Connecting through a relay needs iOS 17 or later.",
+      },
+      ask: {
+        title: "Connect through the encrypted relay?",
+        lead: (host: string) => `This device connects to ${host} through its relay service, now and whenever its direct addresses fail. You can stop it in the Host's Connection details.`,
+        seesCaption: "The relay service",
+        seesTitle: "Sees who connects, not what",
+        seesLine: "It sees this device's address, when it connects and how much passes. The connection stays encrypted end to end to the Host's own key, and its identity is checked before anything is sent.",
+        confirm: "Connect through the relay",
+        keep: "Not now",
       },
     },
     redirected: {

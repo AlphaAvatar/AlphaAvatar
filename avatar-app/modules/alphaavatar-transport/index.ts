@@ -121,6 +121,11 @@ export interface NativeNearbyFound {
   readonly name: string;
   readonly hostId: string | null;
   readonly address: string | null;
+  /** Where finding its address stands: `resolving` (no try ended yet), `resolved` (`address`
+   * set), or `failed` from the first try that found none (tried again on its own at 5, 15 and
+   * 45 s, still `failed` meanwhile, then left until the browse starts again or the service is
+   * announced anew); absent from a build before it. */
+  readonly resolution?: "resolving" | "resolved" | "failed";
 }
 
 /** What a browse found: `ready` (browsing), `blocked` (the Local Network privacy setting refuses

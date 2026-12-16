@@ -27,6 +27,9 @@
  *   demotion or restoration counts only on the network its probe was on (`epoch`): a late answer
  *   from an earlier network changes nothing of this one.
  *
+ * - A relay's route only where the caller allows it (`relay`: this device's choice for that Host,
+ *   KD-63): never on the Host's word alone, nor by default.
+ *
  * It only reads. A change is its caller's to send, once, over the route taken: never again over
  * another route, whatever became of it.
  */
@@ -221,9 +224,10 @@ export class RouteProber {
     if (this.#demoted.get(address)?.epoch === epoch) this.#demoted.delete(address);
   }
 
-  #plan(routes: readonly string[], network: NetworkKind, epoch: number, preferred: string | null): Planned[] {
+  #plan(routes: readonly string[], network: NetworkKind, epoch: number, preferred: string | null, relaying: boolean): Planned[] {
     const allowed = [...new Set(routes)]
       .map((address) => ({ address, kind: routeKind(address) }))
+      .filter(({ kind }) => relaying || kind !== "relay")
       .filter(({ kind }) => (network === "none" ? kind === "local" : network !== "cellular" || kind !== "lan"));
 
     // The route last taken on this network first; then this device's, a local network's, others,
@@ -384,17 +388,18 @@ export class RouteProber {
    * network (`preferred`) first; `RoutesFailed` when none does. Routes demoted on this network
    * are tried only once the others have all failed, one at a time, the one demoted longest ago
    * first. Ends, its attempts with it, when `signal` aborts (rejecting with `aborted`), before a
-   * round as within one.
+   * round as within one. A relay's route is tried only with `relay` (this device allows it for
+   * that Host); else it is left out, as one this network does not allow.
    */
   async probe<T>(
     routes: readonly string[],
     attempt: (address: string, signal: AbortSignal) => Promise<T>,
-    { preferred = null, signal }: { readonly preferred?: string | null; readonly signal?: AbortSignal } = {},
+    { preferred = null, signal, relay = false }: { readonly preferred?: string | null; readonly signal?: AbortSignal; readonly relay?: boolean } = {},
   ): Promise<Taken<T>> {
     const { kind: network, epoch } = this.#network.current();
     for (const [address, at] of this.#failed) if (at !== epoch) this.#failed.delete(address);
     for (const [address, { epoch: at }] of this.#demoted) if (at !== epoch) this.#demoted.delete(address);
-    const planned = this.#plan(routes, network, epoch, preferred);
+    const planned = this.#plan(routes, network, epoch, preferred, relay);
     if (planned.length === 0) throw new RoutesFailed([], network);
     if (signal?.aborted) throw new HostError("aborted", "The probe was ended");
 
@@ -408,7 +413,7 @@ export class RouteProber {
     this.#probes += 1;
     const probe = this.#probes;
     for (const [index, round] of rounds.entries()) {
-      const timed = this.#plan(round, network, epoch, preferred);
+      const timed = this.#plan(round, network, epoch, preferred, relay);
       try {
         return await this.#round(index === 0 ? timed : timed.map((route) => ({ ...route, at: 0 })), attempt, network, epoch, signal, `p${probe}.${index}`);
       } catch (error) {

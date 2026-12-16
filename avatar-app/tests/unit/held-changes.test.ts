@@ -84,6 +84,33 @@ describe("changes held apart from pages", () => {
     expect(sent).toBe(false);
   });
 
+  it("review of f1bcea33, store upgrade: one written before the relay (version 1) is read, its remote change read back by the same request ID, and new changes go on", async () => {
+    // Version 1, empty: was "not in a known form", so every new management change was refused.
+    const records = new MemoryRecords();
+    records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: {} }));
+    const empty = store(records).scope("entry-1");
+    expect(await empty.list()).toEqual([]);
+    expect(await empty.send(approve("r1"), done)).toEqual(first({ outcome: "done", value: null }, true));
+    expect(JSON.parse(records.values.get("alphaavatar.access")!).version).toBe(2);
+
+    // A change of remote access still unknown: its one switch from outside, its request kept.
+    const requestId = "cmVxdWVzdC0wMDAwMDAwMDA";
+    const remote = { kind: "remote", hostId: A, requestId, enabled: true, baseRevision: 3 };
+    records.values.set("alphaavatar.access", JSON.stringify({ version: 1, held: { "entry-1": [remote, approve("r2")] } }));
+    const kept = store(records).scope("entry-1");
+    expect(await kept.list()).toEqual([
+      { kind: "remote", hostId: A, requestId, access: { nearby: false, outside: true, relay: false }, what: "outside", baseRevision: 3 },
+      approve("r2"),
+    ]);
+    // Still held: another change of remote access waits for it; letting it go writes version 2.
+    const again: HeldChange = { kind: "remote", hostId: A, requestId: "cmVxdWVzdC0wMDAwMDAwMDE", access: { nearby: false, outside: false, relay: false }, what: "outside", baseRevision: 3 };
+    expect(await kept.send(again, done)).toBe("held");
+    await kept.settle((await kept.list())[0]!);
+    const stored = JSON.parse(records.values.get("alphaavatar.access")!);
+    expect(stored.version).toBe(2);
+    expect(stored.held["entry-1"]).toEqual([approve("r2")]);
+  });
+
   it("review of 4e7903e3, item 2: sent again and refused (another Host, the verification ended, no route): the first is still held", async () => {
     const held = store().scope("entry-1");
     const revoke: HeldChange = { kind: "revoke", hostId: A, deviceId: "0123456789abcdef" };

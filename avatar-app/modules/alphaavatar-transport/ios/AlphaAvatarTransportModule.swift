@@ -97,7 +97,9 @@ public final class AlphaAvatarTransportModule: Module, @unchecked Sendable {
     // Synchronous, as `endBrowse` is: an end called after a browse always reaches it.
     Function("browse") { (id: String) in
       Discovery.browse(id: id) { [weak self] event in
-        let found: [[String: Any?]] = event.found.map { ["name": $0.name, "hostId": $0.hostId, "address": $0.address] }
+        let found: [[String: Any?]] = event.found.map {
+          ["name": $0.name, "hostId": $0.hostId, "address": $0.address, "resolution": $0.resolution]
+        }
         self?.sendEvent("onNearby", ["id": event.id, "state": event.state, "problem": event.problem, "found": found])
       }
     }

@@ -118,6 +118,20 @@ jobs:
           plutil -extract NSCameraUsageDescription raw "$plist"
           plutil -extract NSLocalNetworkUsageDescription raw "$plist"
           [[ "$(plutil -extract NSBonjourServices.0 raw "$plist")" == "_alphaavatar._tcp" ]]
+          # ATS exactly as app.config.ts says: local networking, and the one exception, for the
+          # names a Host has inside its relay's tunnel (<host_id>.relay.invalid), where the pin
+          # judges the Host's own certificate. Nothing broader (no arbitrary loads, no other
+          # domain), the TLS minimum and forward secrecy left at ATS's defaults.
+          plutil -extract NSAppTransportSecurity json -o - "$plist" | python3 -c '
+          import json, sys
+          found = json.load(sys.stdin)
+          wanted = {
+              "NSAllowsLocalNetworking": True,
+              "NSExceptionDomains": {
+                  "relay.invalid": {"NSIncludesSubdomains": True, "NSExceptionAllowsInsecureHTTPLoads": True}
+              },
+          }
+          sys.exit(0 if found == wanted else "NSAppTransportSecurity is %r, not %r" % (found, wanted))'
           [[ "$(plutil -extract AlphaAvatarDiagnostics raw "$plist")" == "true" ]]
           if plutil -extract NSMicrophoneUsageDescription raw "$plist" >/dev/null 2>&1; then
             echo "A microphone usage description: scanning never records" >&2

@@ -224,6 +224,19 @@ export const remote = {
     off: "Off",
     turnOn: "Turn on",
     turnOff: "Turn off",
+    /** On, how it stands not read yet. */
+    notKnown: "On · not known yet",
+    notRead: (host: string) => `${host} hasn't answered this page yet.`,
+    /** Read before and not since: as it was, never as it is now. */
+    lastRead: (title: string) => `As last read · ${title}`,
+    /** The Host's own time for what a card says (its clock), and when this device had it. */
+    since: (when: string) => `Since ${when}, by the Host's clock`,
+    readNow: (when: string) => `Read by this device · ${when}`,
+    outside: {
+      label: "From outside its network",
+      note: "A route published is a candidate: only a device on another network can verify it.",
+      route: (route: string) => `Route: ${route}`,
+    },
     nearby: {
       label: "Devices on this network",
       note: "Devices on the same network can find this Host. Finding it grants nothing: a device still pairs with the Host's code and your approval.",
@@ -241,11 +254,26 @@ export const remote = {
       states: { off: "Off", unconfigured: "On · no relay service is set on this Host", linking: "On · linking to the relay…", linked: "On · linked", unavailable: "On · its network entry could not listen" },
       service: (url: string) => `Relay service: ${url}`,
       problem: (problem: string) => `Last problem: ${problem}`,
-      setup: "A relay service is deployed and set on the Host by whoever runs it (see the relay guide). Devices on this network do not need one.",
+      published: (when: string) => `Its route document is with the relay · ${when}`,
+      publishing: "Giving its route document to the relay…",
+      publishProblem: (problem: string) => `Its route document couldn't be given to the relay (${problem}): devices can't find new routes there until it is. It is tried again.`,
+      setup: "A relay service is deployed and set on the Host by whoever runs it (see the Host guide, host relay). Devices on this network do not need one.",
     },
   },
   partDialog: {
     cancel: "Cancel",
+    outsideOn: {
+      title: "Allow devices outside this network?",
+      lead: (host: string) => `${host} will listen on its network entry and ask its router to let paired devices in from outside.`,
+      line: "Whether any network lets a connection in can't be promised: only a device on another network can verify a route.",
+      confirm: "Allow",
+    },
+    outsideOff: {
+      title: "Stop access from outside?",
+      lead: (host: string) => `${host} removes the mappings it asked for and stops publishing routes from outside.`,
+      line: "Routes the Host's settings keep open (its address set as a public IP or EIP) stay open.",
+      confirm: "Stop",
+    },
     nearbyOn: {
       title: "Allow devices on this network?",
       lead: (host: string) => `${host} will listen on this network and announce itself, so that nearby devices can find it.`,
@@ -277,5 +305,23 @@ export const remote = {
     notRead: (host: string) => `${host}'s setting isn't read yet: nothing was sent.`,
     conflict: (host: string) => `${host}'s setting changed since this page read it: nothing was changed. It is read again.`,
     other: (host: string, code: string) => `${host} did not change it (${code}).`,
+    notVerified: "Whoever is at this computer isn't verified now: nothing was sent. Verify, then change it again.",
+  },
+  /** This computer's Host in its application's own window (KD-63 K5; pending the new design's
+   * review): its owner, verified, sees and changes every way in, no pairing with itself. */
+  owner: {
+    title: "Remote access",
+    caption: "Ways in",
+    lead: (host: string) => `How paired devices reach ${host} from elsewhere. Seen and changed here while whoever is at this computer is verified.`,
+    reading: "Reading…",
+    unreadable: (host: string) => `Couldn't read ${host}'s remote access.`,
+    tryAgain: "Try again",
+    notVerified: "Verify on this computer first",
+    notVerifiedLead: "Remote access is shown and changed only while whoever is at this computer is verified.",
+    verify: "Verify",
+    stale: (host: string, when: string) => `${host} isn't answering now: shown as last read ${when}, not current.`,
+    sending: (part: string, on: boolean) => `Turning ${part} ${on ? "on" : "off"}…`,
+    done: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}.`,
+    back: "Back to Access",
   },
 };

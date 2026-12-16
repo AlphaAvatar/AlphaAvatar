@@ -120,7 +120,7 @@ path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 PY
 
 echo "==> The application"
-swift build -c release --arch arm64 --package-path "$here/AlphaAvatar" --scratch-path "$work/swift"
+swift build -c release --arch arm64 --product AlphaAvatar --package-path "$here/AlphaAvatar" --scratch-path "$work/swift"
 cp "$work/swift/arm64-apple-macosx/release/AlphaAvatar" "$contents/MacOS/AlphaAvatar"
 "$py" -I "$info" plist "$here/Info.plist" "$contents/Info.plist" \
   --bundle-id "$bundle_id" --version "$version" --build "$build_number" \

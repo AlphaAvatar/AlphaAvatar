@@ -31,6 +31,8 @@ import type { HostRemoteAccess, RemoteAccessState } from "../../../../../../serv
 import type { ConnectionState } from "../../../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import { space } from "../../../../../../theme";
+import { PartDialogs } from "./part-dialogs";
+import { partModels, type PartDialog, type PartModel } from "./parts";
 
 type Text = Messages["remote"];
 
@@ -43,15 +45,8 @@ export interface RemoteFrame {
   readonly children: ReactNode;
 }
 
-/** A way in besides from outside, as a card and the action that switches it. */
-interface PartModel {
-  readonly key: string;
-  readonly fact: FactModel;
-  readonly action?: ButtonProps;
-}
-
 /** A dialog the page asks before a change: from outside (`enable`, `disable`), or a part. */
-type Asked = "enable" | "disable" | "nearbyOn" | "nearbyOff" | "relayOn" | "relayOff";
+type Asked = "enable" | "disable" | PartDialog;
 
 /** What a view shows. */
 interface Shown {
@@ -157,55 +152,6 @@ function verificationRow(c: Ctx, outside: Outside): { label: string; value: stri
   if (outside.state === "verified") return { label: r.verified.last, value, lines: [r.verified.by(when(evidence.at))] };
   if (outside.state === "failed") return { label: r.verified.last, value: r.failed.value, lines: [r.cannotConfirm.lastChecked(when(evidence.at))] };
   return { label: r.verified.last, value, lines: [r.notResponding.history] };
-}
-
-/** The other ways in, each a card of the Host's word and, for a device that may change it, the
- * action that switches it (asked first; none while the setting is not current or a change is
- * under way). */
-function partModels(c: Ctx, ask: (dialog: Asked) => void): PartModel[] {
-  const { r, state, remote } = c;
-  if (state.setting.freshness === "unknown") return [];
-  const p = r.parts;
-  const value = state.setting.value;
-  const status = state.status.freshness === "unknown" ? null : state.status.value;
-  const busy = state.change.step === "sending" || state.change.step === "unknown";
-  const free = remote.mayChange && !busy && state.setting.freshness === "current";
-  const action = (on: boolean, dialog: Asked): ButtonProps | undefined =>
-    !remote.mayChange ? undefined : { label: on ? p.turnOff : p.turnOn, onPress: () => ask(dialog), danger: on ? "quiet" : undefined, disabled: !free };
-
-  const nearby = status?.nearby;
-  const nearbyTitle = !value.nearby
-    ? p.off
-    : nearby === undefined
-      ? p.on
-      : nearby.state === "announced" && nearby.name !== null
-        ? p.nearby.announced(nearby.name)
-        : nearby.state === "unavailable"
-          ? p.nearby.unavailable
-          : p.nearby.unannounced;
-  const nearbyLines = [...(value.nearby && nearby?.reason ? [p.nearby.reasons[nearby.reason]] : []), p.nearby.note];
-
-  const relay = status?.relay;
-  const relayTitle = !value.relay ? p.off : relay === undefined ? p.on : p.relay.states[relay.state];
-  const relayLines = [
-    ...(relay?.service ? [p.relay.service(relay.service)] : []),
-    ...(value.relay && relay?.problem ? [p.relay.problem(relay.problem)] : []),
-    p.relay.note,
-    ...(relay?.state === "unconfigured" || relay?.service === null ? [p.relay.setup] : []),
-  ];
-  const tone = (on: boolean, good: boolean) => (!on ? "inactive" : good ? "running" : "waiting");
-  return [
-    {
-      key: "nearby",
-      fact: { caption: p.nearby.label, title: nearbyTitle, lines: nearbyLines, tone: tone(value.nearby, nearby?.state === "announced"), testID: "remote-part-nearby" },
-      action: action(value.nearby, value.nearby ? "nearbyOff" : "nearbyOn"),
-    },
-    {
-      key: "relay",
-      fact: { caption: p.relay.label, title: relayTitle, lines: relayLines, tone: tone(value.relay, relay?.state === "linked"), testID: "remote-part-relay" },
-      action: action(value.relay, value.relay ? "relayOff" : "relayOn"),
-    },
-  ];
 }
 
 /** Why the last check proves nothing, or could not be made. */
@@ -481,13 +427,12 @@ export function RemoteAccessScreen({
   const stays = state.status.freshness === "unknown" ? [] : state.status.value.entries.filter((one) => !one.switched && (one.reach === "public" || one.reach === "named")).map((one) => one.address);
 
   const main = facts ? null : mainPage(c, connection, outside, setDialog, () => setFacts(true));
-  const shown = main === null ? factsPage(c, entry, connection, outside) : { ...main, parts: { caption: r.parts.caption, models: partModels(c, setDialog) } };
-  const partDialogs: readonly { readonly asked: Asked; readonly what: AccessPart; readonly on: boolean; readonly text: Text["partDialog"]["nearbyOn"]; readonly danger: boolean }[] = [
-    { asked: "nearbyOn", what: "nearby", on: true, text: r.partDialog.nearbyOn, danger: false },
-    { asked: "nearbyOff", what: "nearby", on: false, text: r.partDialog.nearbyOff, danger: true },
-    { asked: "relayOn", what: "relay", on: true, text: r.partDialog.relayOn, danger: false },
-    { asked: "relayOff", what: "relay", on: false, text: r.partDialog.relayOff, danger: true },
-  ];
+  // The other ways in: none to change while the setting is not current or a change is under way.
+  const busy = state.change.step === "sending" || state.change.step === "unknown";
+  const free = !busy && state.setting.freshness === "current";
+  const models = partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: setDialog }, ["nearby", "relay"]);
+  const shown = main === null ? factsPage(c, entry, connection, outside) : { ...main, parts: { caption: r.parts.caption, models } };
+  const asked = dialog === "enable" || dialog === "disable" ? null : dialog;
   return (
     <>
       <Page shown={shown} frame={frame} up={facts ? () => setFacts(false) : undefined} />
@@ -515,18 +460,7 @@ export function RemoteAccessScreen({
         {stays.length > 0 ? <Body>{r.entries.turnOffKeeps(host, stays.join(", "))}</Body> : null}
         <Body>{r.turnOffDialog.restore(host)}</Body>
       </Dialog>
-      {partDialogs.map((one) => (
-        <Dialog
-          key={one.asked}
-          visible={dialog === one.asked}
-          title={one.text.title}
-          lead={one.text.lead(host)}
-          onCancel={{ label: r.partDialog.cancel, onPress: () => setDialog(null) }}
-          actions={[{ label: one.text.confirm, onPress: () => part(one.what, one.on), ...(one.danger ? { danger: "confirm" as const } : { primary: true }) }]}
-        >
-          <Body>{one.text.line}</Body>
-        </Dialog>
-      ))}
+      <PartDialogs r={r} host={host} asked={asked} which={["nearby", "relay"]} onCancel={() => setDialog(null)} onConfirm={part} />
     </>
   );
 }

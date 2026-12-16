@@ -38,6 +38,7 @@ function actions(): PairingActions & Record<string, jest.Mock> {
     resume: jest.fn(async () => undefined),
     withdraw: jest.fn(async () => undefined),
     cancel: jest.fn(),
+    connectThroughRelay: jest.fn(async () => undefined),
   } as unknown as PairingActions & Record<string, jest.Mock>;
 }
 
@@ -787,5 +788,39 @@ describe("a Host not reached on this device's local network (Figma C18)", () => 
     await show({ step: "unreachable", reason: "network", target: TARGET }, actions(), { client: MOBILE, settings: system });
     expect(screen.queryByLabelText("Open Settings")).toBeNull();
     expect(system.listening()).toBe(0);
+  });
+});
+
+describe("a Host offering its relay (KD-63)", () => {
+  const RELAY = `https://relay.example.org/v1/hosts/${HOST}`;
+  const OFFERING: PairingTarget = { ...TARGET, routes: [TARGET.address, RELAY] };
+
+  it("is offered beside the failure, asked first (what the relay sees), and only then checked through it", async () => {
+    const given = await show({ step: "unreachable", reason: "network", target: OFFERING, relay: "offered" });
+    expect(screen.getByText("This Host offers a relay")).toBeTruthy();
+    await act(() => fireEvent.press(screen.getByLabelText("Connect through the encrypted relay…")));
+    expect(screen.getByText("Connect through the encrypted relay?")).toBeTruthy();
+    expect(screen.getByText("Sees who connects, not what")).toBeTruthy();
+    expect(given.connectThroughRelay).not.toHaveBeenCalled();
+    expect(given.begin).not.toHaveBeenCalled();
+
+    await act(() => fireEvent.press(screen.getByLabelText("Not now")));
+    expect(given.connectThroughRelay).not.toHaveBeenCalled();
+    await act(() => fireEvent.press(screen.getByLabelText("Connect through the encrypted relay…")));
+    await act(() => fireEvent.press(screen.getByLabelText("Connect through the relay")));
+    expect(given.connectThroughRelay).toHaveBeenCalledTimes(1);
+  });
+
+  it("is said unavailable where this platform has none, never offered", async () => {
+    await show({ step: "unreachable", reason: "network", target: OFFERING, relay: "unsupported" }, actions(), { client: BROWSER });
+    expect(screen.getByText("Not available here")).toBeTruthy();
+    expect(screen.getByText("A browser cannot connect through a relay. Use AlphaAvatar on iPhone or Mac.")).toBeTruthy();
+    expect(screen.queryByLabelText("Connect through the encrypted relay…")).toBeNull();
+  });
+
+  it("says nothing of it for a Host listing none", async () => {
+    await show({ step: "unreachable", reason: "network", target: TARGET });
+    expect(screen.queryByText("This Host offers a relay")).toBeNull();
+    expect(screen.queryByLabelText("Connect through the encrypted relay…")).toBeNull();
   });
 });

@@ -140,23 +140,29 @@ class RemoteEntry(Answer):
 
 class RemoteNearby(Answer):
     """How the Host stands for devices on its network: announced (under ``name``, DNS-SD) or not,
-    and why not. Being announced makes it a candidate there, never anyone's to trust."""
+    why not, and when that last changed (``at``, the Host's clock). Being announced makes it a
+    candidate there, never anyone's to trust."""
 
     state: NearbyState
     reason: NearbyReason | None
     name: str | None
+    at: str | None
 
 
 class RemoteRelay(Answer):
     """How the Host stands with its relay service: its state, the service its settings name, the
     route it publishes while linked (end to end over TLS: the relay sees no content), why the
-    last link failed, and when it last changed."""
+    last link failed, and when it last changed; when the relay last took the signed document
+    the Host publishes now (``published_at``; null: not since it changed), and why the last
+    publication failed (``publish_problem``)."""
 
     state: RelayState
     service: str | None
     route: str | None
     problem: str | None
     at: str | None
+    published_at: str | None
+    publish_problem: str | None
 
 
 class RemoteStatus(Answer):

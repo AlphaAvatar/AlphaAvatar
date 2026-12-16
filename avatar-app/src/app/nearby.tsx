@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { paths, useNavigate } from "../components/shell/navigation";
 import { systemSettings } from "../platform/environment";
@@ -11,8 +11,7 @@ export default function Nearby() {
   const { nearby, registry } = useServices();
   const state = useNearby(nearby);
   const saved = useHostRegistry(registry);
-  const [round, setRound] = useState(0);
-  useEffect(() => nearby.watch(), [nearby, round]);
+  useEffect(() => nearby.watch(), [nearby]);
   const settings = useMemo(() => systemSettings(), []);
 
   return (
@@ -20,7 +19,7 @@ export default function Nearby() {
       state={state}
       savedName={(entryId) => saved.hosts.find((host) => host.id === entryId)?.name ?? null}
       onChoose={(address) => navigate.replace(paths.pair({ address }))}
-      onRetry={() => setRound((n) => n + 1)}
+      onRetry={nearby.retry}
       onSettings={settings === null ? null : () => settings.open()}
       onInvitation={() => navigate.replace(paths.pair())}
       onManual={() => navigate.replace(paths.pair({}))}

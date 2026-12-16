@@ -66,6 +66,9 @@ export default function HostConnection() {
       onRemoveRoute={async (address) => {
         await registry.removeRoute(id, address);
       }}
+      onAllowRelay={async (allowed) => {
+        await registry.allowRelay(id, allowed);
+      }}
     />
   );
 }

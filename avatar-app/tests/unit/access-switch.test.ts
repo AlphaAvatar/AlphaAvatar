@@ -26,8 +26,8 @@ const STATUS = {
   mappings: [],
   checked_at: null,
   problem: null,
-  nearby: { state: "off", reason: null, name: null },
-  relay: { state: "off", service: null, route: null, problem: null, at: null },
+  nearby: { state: "off", reason: null, name: null, at: null },
+  relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null },
 } as RemoteStatus;
 
 const settingOf = (nearby: boolean, revision: number, request: RemoteSetting["request"] = null): RemoteSetting => ({

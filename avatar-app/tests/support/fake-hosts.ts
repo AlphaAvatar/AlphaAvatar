@@ -517,6 +517,10 @@ export class FakeNetwork implements OwnedTransport {
   /** Origins reached as the Host's own user (the desktop application's link to its socket):
    * its reads answered with no credential asked. */
   readonly owners = new Set<string>();
+  /** Relay services, by their origin: the documents each keeps, by host_id, as a relay keeps what
+   * a linked Host published (its document as the Host gives it at `origin`, one of its routes).
+   * A relay's certificate is set in `certificates` (one the system trusts, as a relay's is). */
+  readonly relays = new Map<string, Map<string, { readonly host: FakeHost; readonly origin: string }>>();
 
   constructor(private readonly clock: FakeClock) {}
 
@@ -575,6 +579,14 @@ export class FakeNetwork implements OwnedTransport {
     if (fault !== undefined && "code" in fault) return envelope(fault.status, fault.code);
     if (fault !== undefined) return { status: fault.status, text: JSON.stringify(fault.body), tls: null };
 
+    const relay = this.relays.get(origin);
+    if (relay !== undefined) {
+      // A relay service: a Host's document as it keeps it, or none (as the relay answers).
+      const tls = this.#trust(origin, pin);
+      const kept = relay.get(/^\/v1\/hosts\/([a-z2-7]{32})\/document$/.exec(path)?.[1] ?? "");
+      if (kept === undefined) return { status: 404, text: JSON.stringify({ error: "no_document" }), tls };
+      return { status: 200, text: JSON.stringify(kept.host.document(kept.origin, this.clock.now())), tls };
+    }
     const host = this.hosts.get(origin);
     if (host === undefined) throw new TransportError("network", "Synthetic: nothing listens there");
     const tls = this.#trust(origin, pin);

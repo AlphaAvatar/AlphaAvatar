@@ -40,6 +40,7 @@ import asyncio
 import contextlib
 import json
 import re
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -159,13 +160,18 @@ def head(first: str, headers: Mapping[str, str] | None = None) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 
 
-def response(status: int, reason: str, body: dict[str, Any] | None = None) -> bytes:
-    """A whole response, closing the connection: a JSON body, or none."""
+def response(
+    status: int,
+    reason: str,
+    body: dict[str, Any] | None = None,
+    extra: Mapping[str, str] | None = None,
+) -> bytes:
+    """A whole response, closing the connection: a JSON body, or none; ``extra`` headers."""
     content = json.dumps(body).encode("utf-8") if body is not None else b""
     headers = {"Connection": "close", "Content-Length": str(len(content))}
     if body is not None:
         headers["Content-Type"] = "application/json"
-    return head(f"HTTP/1.1 {status} {reason}", headers) + content
+    return head(f"HTTP/1.1 {status} {reason}", {**headers, **(extra or {})}) + content
 
 
 def line(message: dict[str, Any]) -> bytes:
@@ -191,15 +197,34 @@ async def read_line(reader: asyncio.StreamReader) -> dict[str, Any]:
     return message
 
 
-async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, idle: float) -> None:
+class _Activity:
+    """When a splice last carried bytes, either way (``time.monotonic``): it is idle only when
+    both ways are, so that a long upload or download, the other way silent, goes on."""
+
+    def __init__(self) -> None:
+        self.at = time.monotonic()
+
+
+async def _copy(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, activity: _Activity, stall: float
+) -> None:
+    """Copy one way until its end: each read marks the splice active; a write the other side
+    takes nothing of for ``stall`` seconds (it stopped reading) ends it (``TimeoutError``)."""
     while True:
-        async with asyncio.timeout(idle):
-            data = await reader.read(COPY_CHUNK)
+        data = await reader.read(COPY_CHUNK)
         if not data:
             return
 
+        activity.at = time.monotonic()
         writer.write(data)
-        await writer.drain()
+        async with asyncio.timeout(stall):
+            await writer.drain()
+
+
+async def _idle(activity: _Activity, idle: float) -> None:
+    """Return once nothing passed either way for ``idle`` seconds."""
+    while (left := activity.at + idle - time.monotonic()) > 0:
+        await asyncio.sleep(left)
 
 
 async def splice(
@@ -207,19 +232,23 @@ async def splice(
     other: tuple[asyncio.StreamReader, asyncio.StreamWriter],
     *,
     idle: float,
+    stall: float,
 ) -> None:
-    """Copy bytes both ways until either side ends, fails or is idle ``idle`` seconds; then
-    close both (TLS carries its own end: a half closed is closed)."""
-    copies = [
-        asyncio.create_task(_copy(one[0], other[1], idle), name="relay_copy"),
-        asyncio.create_task(_copy(other[0], one[1], idle), name="relay_copy"),
+    """Copy bytes both ways until either side ends or fails, nothing passes either way for
+    ``idle`` seconds, or a write is taken nothing of for ``stall``; then close both (TLS
+    carries its own end: a half closed is closed). Cancelled, the same."""
+    activity = _Activity()
+    tasks = [
+        asyncio.create_task(_copy(one[0], other[1], activity, stall), name="relay_copy"),
+        asyncio.create_task(_copy(other[0], one[1], activity, stall), name="relay_copy"),
+        asyncio.create_task(_idle(activity, idle), name="relay_idle"),
     ]
     try:
-        await asyncio.wait(copies, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        for copy in copies:
-            copy.cancel()
-        await asyncio.gather(*copies, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         for _, writer in (one, other):
             writer.close()
         for _, writer in (one, other):

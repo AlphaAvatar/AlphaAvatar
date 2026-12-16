@@ -49,6 +49,7 @@ from alphaavatar.host.service.management.components.remote.enums import (
     NearbyState,
     Protocol,
     Reason,
+    RelayState,
     RemoteState,
     RequestState,
     RouteSource,
@@ -61,6 +62,7 @@ from alphaavatar.host.service.management.components.remote.schemas import (
     Local,
     Outcome,
     Ports,
+    RelayStatus,
     Wanted,
 )
 from alphaavatar.host.service.management.config import ManagementConfig
@@ -126,8 +128,8 @@ class FakeListeners:
         self.opened, self.listen, self.remote = opened, listen, None
         self.events: list[str] = []
 
-    async def open_remote(self, served) -> tuple[int, bool] | None:
-        self.events.append("open")
+    async def open_remote(self, served, *, wide: bool = True) -> tuple[int, bool] | None:
+        self.events.append("open" if wide else "open loopback")
         self.remote = self.opened
         return self.opened
 
@@ -804,6 +806,51 @@ async def test_not_applied_stays_final_past_any_number_of_read_backs_and_restart
     assert all(enabled is False for enabled, _ in applied.calls)
 
 
+async def test_a_store_of_the_version_before_is_read_as_outside_alone_and_kept_by_request(tmp_path):
+    """A setting written before devices on the network and the relay (version 3, its one switch
+    ``enabled``) was unreadable after the upgrade: remote access off and unknown, every change
+    refused. It is read as from outside alone, its requests read back by their IDs, and written
+    in this version with the next change."""
+    path = tmp_path / "remote.json"
+    before = {
+        "version": 3,
+        "changes": [
+            {
+                "request_id": request_id(1),
+                "revision": 1,
+                "enabled": True,
+                "at": 1.0,
+                "sealed": False,
+            }
+        ],
+    }
+    path.write_text(json.dumps(before))
+    applied = Applied()
+    remote = RemoteAccess(tmp_path, applied)
+    await remote.load()
+    setting = remote.setting(OWNER)
+    assert (setting.access, setting.revision) == (Access(outside=True), 1)
+    found = await read_back(remote, request_id(1), 0)
+    assert (found.state, found.revision, found.access) == (
+        RequestState.APPLIED,
+        1,
+        Access(outside=True),
+    )
+    assert json.loads(path.read_text()) == before  # Only read: kept as it was
+
+    await remote.change(
+        OWNER, access=Access(nearby=True, outside=True), base_revision=1, request_id=request_id(2)
+    )
+    await remote.aclose()
+    stored = json.loads(path.read_text())
+    assert stored["version"] == 4
+    assert [(change["request_id"], change["outside"]) for change in stored["changes"]] == [
+        (request_id(1), True),
+        (request_id(2), True),
+    ]
+    assert applied.calls == [(True, 1), (True, 2)]
+
+
 @pytest.mark.parametrize(
     "stored",
     [
@@ -1271,3 +1318,110 @@ async def test_nearby_with_no_entry_to_open_is_unavailable():
     status = keeper.status(OWNER)
     assert status.nearby.state == NearbyState.UNAVAILABLE and status.state == RemoteState.OFF
     await keeper.aclose()
+
+
+class FakeRelay:
+    """A stand-in for the relay link: linked at once, recording where its streams go and each
+    refresh of the Host's document."""
+
+    ROUTE = f"https://relay.example.org/v1/hosts/{HOST_ID}"
+
+    def __init__(self) -> None:
+        self.targets: list[tuple[str, int]] = []
+        self.refreshed = 0
+        self.linked = False
+
+    @property
+    def route(self) -> str | None:
+        return self.ROUTE if self.linked else None
+
+    @property
+    def status(self) -> RelayStatus:
+        state = RelayState.LINKED if self.linked else RelayState.OFF
+        return RelayStatus(state, "https://relay.example.org", self.route)
+
+    async def open(self, target: tuple[str, int]) -> None:
+        self.targets.append(target)
+        self.linked = True
+
+    async def close(self) -> None:
+        self.linked = False
+
+    def refresh(self) -> None:
+        self.refreshed += 1
+
+
+async def test_the_relay_alone_listens_on_loopback_and_publishes_no_direct_route(monkeypatch):
+    # KD-63 K1: relay alone, the entry of its own listened on every address and its LAN address
+    # and management.url were published, as if devices on the network were allowed.
+    monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: "192.0.2.10")
+    listeners, relay = FakeListeners(), FakeRelay()
+    config = ManagementConfig(local_port=0, url="https://203.0.113.10:8092")
+    keeper = RemoteRoutes(listeners, config, certificate, nothing, relay=lambda: relay)
+    lan, url = "https://192.0.2.10:40000", "https://203.0.113.10:8092"
+    try:
+        await keeper.apply(Wanted(relay=True), 1)
+        assert listeners.events == ["open loopback"] and relay.targets == [("127.0.0.1", 40000)]
+        assert [entry.address for entry in keeper.entries()] == [FakeRelay.ROUTE]
+        status = keeper.status(OWNER)
+        assert status.relay.state == RelayState.LINKED and status.nearby.state == NearbyState.OFF
+
+        # Devices on the network allowed too: the entry opened again on every address, its
+        # direct routes published; then the relay alone again: loopback, the relay's route only.
+        await keeper.apply(Wanted(nearby=True, relay=True), 2)
+        assert listeners.events == ["open loopback", "close", "open"]
+        assert [entry.address for entry in keeper.entries()] == [url, lan, FakeRelay.ROUTE]
+        assert relay.targets[-1] == ("127.0.0.1", 40000)
+
+        await keeper.apply(Wanted(relay=True), 3)
+        assert listeners.events[-2:] == ["close", "open loopback"]
+        assert [entry.address for entry in keeper.entries()] == [FakeRelay.ROUTE]
+        assert relay.refreshed == 3  # The relay's copy of the document after each change
+    finally:
+        await keeper.aclose()
+
+
+async def test_the_relay_alone_with_no_relay_service_set_opens_nothing(monkeypatch):
+    # KD-63 K1: with no relay service set, relay alone still opened the entry on every address
+    # and published the LAN address: a relay that cannot be used opened direct ways instead.
+    monkeypatch.setattr(remote_routes, "lan_address", lambda family=None: "192.0.2.10")
+    listeners = FakeListeners()
+    keeper = RemoteRoutes(
+        listeners, ManagementConfig(local_port=0), certificate, nothing, relay=lambda: None
+    )
+    try:
+        await keeper.apply(Wanted(relay=True), 1)
+        assert "open" not in listeners.events and keeper.entries() == []  # Never opened
+        status = keeper.status(OWNER)
+        assert status.relay.state == RelayState.UNCONFIGURED and status.state == RemoteState.OFF
+    finally:
+        await keeper.aclose()
+
+
+async def test_the_entry_of_its_own_listens_on_loopback_alone_for_the_relay(
+    tmp_path, owned_addresses, socket_root
+):
+    import socket
+
+    from aiohttp import web
+
+    from alphaavatar.host.service.management.components.entries.listeners import Listeners
+    from alphaavatar.host.service.management.security.tls import own_certificate
+
+    with socket.socket() as probe:  # A free port, known before anything listens on it
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    owned_addresses.add(("127.0.0.1", port))
+    listeners = Listeners(ManagementConfig(local_port=0, port=port), bound=False)
+    await listeners.start(lambda channel: web.Application(), None)
+    owned_addresses.add(listeners.socket_path)
+    served = await asyncio.to_thread(own_certificate, tmp_path)
+    try:
+        assert await listeners.open_remote(served, wide=False) == (port, False)
+        assert listeners._remote is not None
+        assert [address[0] for address in listeners._remote.addresses] == ["127.0.0.1"]
+
+        await listeners.open_remote(served, wide=True)  # Every address now: opened again
+        assert "0.0.0.0" in [address[0] for address in listeners._remote.addresses]
+    finally:
+        await listeners.close()

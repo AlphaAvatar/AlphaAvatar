@@ -48,8 +48,8 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   mappings: [],
   checked_at: new Date(NOW - 60_000).toISOString(),
   problem: null,
-  nearby: { state: "off", reason: null, name: null },
-  relay: { state: "off", service: null, route: null, problem: null, at: null },
+  nearby: { state: "off", reason: null, name: null, at: null },
+  relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null },
 });
 
 function host(enabled: boolean, status: RemoteStatus = statusOf(enabled ? "candidate" : "off", enabled ? [OUTSIDE] : [])) {
@@ -336,7 +336,7 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
   it("the relay on, with no relay service set on the Host: said so, and who sets one up", async () => {
     const answers = host(false);
     answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: false, outside: false, relay: true, revision: 1, request_id: null, changed_at: null }, request: null });
-    answers.remoteStatus.mockResolvedValue({ ...statusOf("off"), relay: { state: "unconfigured", service: null, route: null, problem: null, at: null } });
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("off"), relay: { state: "unconfigured", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null } });
     await open(made(supervisorOf(answers)));
     expect(screen.getByText("On · no relay service is set on this Host")).toBeTruthy();
     expect(screen.getByText(/deployed and set on the Host by whoever runs it/)).toBeTruthy();
@@ -355,5 +355,32 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
     await press("Check original change");
     expect(answers.changeRemote).toHaveBeenCalledTimes(1); // Read back by its request, never resent
     expect(answers.remoteSetting.mock.calls.at(-1)![0]).toMatchObject({ id: "cmVxdWVzdC0wMDAwMDAw01", baseRevision: 0 });
+  });
+
+  it("review of f1bcea33, K10: a part read before and not since is said as last read, never as running now; the Host's time and this device's each named", async () => {
+    const answers = host(false);
+    answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: true, outside: false, relay: true, revision: 2, request_id: null, changed_at: null }, request: null });
+    const at = (ago: number) => new Date(NOW - ago).toISOString();
+    answers.remoteStatus.mockResolvedValue({
+      ...statusOf("off"),
+      nearby: { state: "announced", reason: null, name: "Studio", at: at(120_000) },
+      relay: { state: "linked", service: "https://relay.example.org", route: "https://relay.example.org/v1/hosts/x", problem: null, at: at(60_000), published_at: at(30_000), publish_problem: null },
+    });
+    const supervisor = supervisorOf(answers);
+    const given = made(supervisor);
+    await open(given);
+    expect(screen.getByText('On · announced as "Studio"')).toBeTruthy();
+    expect(screen.getByText("On · linked")).toBeTruthy();
+    expect(screen.getAllByText(/by the Host's clock$/).length).toBe(2);
+    expect(screen.getAllByText("Read by this device · just now").length).toBe(2);
+    expect(screen.getByText(/^Its route document is with the relay · /)).toBeTruthy();
+
+    // The Host stops answering: what it said is as last read, with when; nothing is said running.
+    (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
+    await act(() => given.remote.load());
+    expect(screen.queryByText('On · announced as "Studio"')).toBeNull();
+    expect(screen.getByText('As last read · On · announced as "Studio"')).toBeTruthy();
+    expect(screen.getByText("As last read · On · linked")).toBeTruthy();
+    expect(screen.getAllByText("Last answered by My Mac just now · not current").length).toBeGreaterThanOrEqual(2);
   });
 });

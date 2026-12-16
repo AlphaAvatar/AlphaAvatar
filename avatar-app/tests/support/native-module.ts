@@ -122,11 +122,13 @@ export class FakeNativeModule implements NativeTransportModule {
     return this.kind;
   }
 
-  /** The browses of this network running now, by ID. */
+  /** The browses of this network running now, by ID; and how many were ever begun. */
   readonly browses = new Set<string>();
+  starts = 0;
   readonly #nearbyListeners = new Set<(event: NativeNearby) => void>();
 
   browse(id: string): void {
+    this.starts += 1;
     this.browses.add(id);
   }
 

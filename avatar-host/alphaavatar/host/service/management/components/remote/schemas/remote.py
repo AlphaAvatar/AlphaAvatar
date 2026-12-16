@@ -112,17 +112,19 @@ class Wanted:
 @dataclass(frozen=True, slots=True)
 class NearbyStatus:
     """How the Host stands for devices on its network: announced (DNS-SD, under ``name``) or not,
-    and why not."""
+    why not, and since when (``at``: when it last changed, by the Host's clock)."""
 
     state: NearbyState = NearbyState.OFF
     reason: NearbyReason | None = None
     name: str | None = None
+    at: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "state": self.state.value,
             "reason": self.reason.value if self.reason is not None else None,
             "name": self.name,
+            "at": stamp(self.at),
         }
 
 
@@ -130,13 +132,17 @@ class NearbyStatus:
 class RelayStatus:
     """How the Host stands with its relay service: its state, the service (its URL, as the Host's
     settings name it), the route it publishes while linked, why the last link failed, and when
-    it last changed."""
+    it last changed; and its signed document there: when the relay last took the one the Host
+    publishes now (``published_at``; None: not since it changed, or never), and why the last
+    publication failed (``publish_problem``)."""
 
     state: RelayState = RelayState.OFF
     service: str | None = None
     route: str | None = None
     problem: str | None = None
     at: float | None = None
+    published_at: float | None = None
+    publish_problem: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -145,6 +151,8 @@ class RelayStatus:
             "route": self.route,
             "problem": self.problem,
             "at": stamp(self.at),
+            "published_at": stamp(self.published_at),
+            "publish_problem": self.publish_problem,
         }
 
 

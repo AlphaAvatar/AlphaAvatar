@@ -35,7 +35,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 - Setup 以只读方式显示 Host 当前的配置；修改它属于后续批次。
 - 打开 Host 的页面，会让它成为设置所管理、连接监督所检查的 Host；这个选择只在页面仍显示该 Host 时有效，Interaction 和 Workbench 不随它改变。
 - 首次使用的页面保持自己的地址：`/welcome`（添加 Host）、`/install`（获取 AlphaAvatar）、`/pair`、`/scan` 和 `/nearby`（这个网络中的 Host）。从设置打开时，它们是设置的页面：路径为 设置 › Hosts › 添加 Host › 当前页面，并有返回 App（Figma Settings entry flows 5520:6868）。
-- Host 窗口的页面是 `/host-window`（窗口首页）、`/host-window/access`、`/host-window/request` 和 `/host-window/recovery`。
+- Host 窗口的页面是 `/host-window`（窗口首页）、`/host-window/access`、`/host-window/remote`（远程访问，从“访问”页进入）、`/host-window/request` 和 `/host-window/recovery`（`?next=remote`：验证后回到远程访问）。
 
 ## 离开、返回上级、关闭与取消
 

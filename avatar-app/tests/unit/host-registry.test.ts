@@ -452,6 +452,84 @@ describe("the routes and keys a Host's document lists", () => {
   });
 });
 
+describe("a document followed where no saved route reached the Host (KD-63)", () => {
+  const OLD = "https://192.168.1.20:8092";
+  const MOVED = "https://192.168.1.31:8092";
+  const RELAY = `https://relay.example.org/v1/hosts/${"a".repeat(32)}`;
+  const OWN = "o".repeat(43);
+  const NEW = "n".repeat(43);
+
+  it("takes its routes and keys as the Host's, newer or the same, none trusted or preferred by it", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(OLD, ID_A, { pin: OWN, manual: false, routes: [OLD, RELAY], keys: [OWN], network: "wifi" }), name: "Mac" });
+    expect(host.routes.map((route) => route.address)).toEqual([OLD, RELAY]);
+    expect(host.preferred).toEqual({ wifi: OLD });
+
+    // The relay's copy (or an address announced here) says the Host moved, with a new key.
+    const moved = await hosts.followDocument({ record: host.id, identity: { identityKey: ID_A.identityKey, sequence: 2 }, listed: { routes: [MOVED, RELAY], tlsSpki: [NEW] } });
+    expect(moved.routes.map((route) => [route.address, route.source, route.trust])).toEqual([
+      [RELAY, "host", null],
+      [MOVED, "host", null],
+    ]);
+    expect(moved.preferred).toEqual({}); // The old route preferred is gone; none preferred by this
+    expect(moved.identity).toMatchObject({ sequence: 2, fingerprint: ID_A.fingerprint });
+    expect(moved.relayAllowed).toBe(false); // Following routes allows no relay
+
+    const written = records.writes;
+    await hosts.followDocument({ record: host.id, identity: { identityKey: ID_A.identityKey, sequence: 2 }, listed: { routes: [MOVED, RELAY], tlsSpki: [NEW] } });
+    expect(records.writes).toBe(written); // Nothing new: nothing written
+  });
+
+  it("refuses another identity's, an older one, and this computer's Host", async () => {
+    const hosts = await loaded();
+    const host = await hosts.confirmIdentity({ ...found(OLD, ID_A, { pin: OWN, routes: [OLD], keys: [OWN], sequence: 3 }), name: "Mac" });
+    const listed = { routes: [MOVED], tlsSpki: [NEW] };
+    expect((await failure(hosts.followDocument({ record: host.id, identity: { identityKey: ID_B.identityKey, sequence: 9 }, listed }))).kind).toBe("identity_changed");
+    expect((await failure(hosts.followDocument({ record: host.id, identity: { identityKey: ID_A.identityKey, sequence: 2 }, listed }))).kind).toBe("replayed");
+    expect((await loaded()).snapshot().hosts[0]!.routes.map((route) => route.address)).toEqual([OLD]);
+
+    const local = await hosts.saveLocal({ name: "This Mac", identity: { hostId: ID_B.hostId, identityKey: ID_B.identityKey, fingerprint: ID_B.fingerprint, sequence: 1 } });
+    expect((await failure(hosts.followDocument({ record: local.id, identity: { identityKey: ID_B.identityKey, sequence: 2 }, listed }))).kind).toBe("invalid");
+  });
+});
+
+describe("connecting through the Host's relay (KD-63)", () => {
+  it("is never allowed until this device allows it; then kept, and withdrawn here, for that Host only", async () => {
+    const hosts = await loaded();
+    const a = await paired(hosts, "https://a.example", ID_A, CRED_A);
+    const b = await paired(hosts, "https://b.example", ID_B, CRED_B, "request-0000000000002");
+    expect([a.relayAllowed, b.relayAllowed]).toEqual([false, false]);
+
+    expect((await hosts.allowRelay(a.id, true)).relayAllowed).toBe(true);
+    const again = await loaded();
+    expect(again.snapshot().hosts.map((host) => [host.id, host.relayAllowed])).toEqual([
+      [a.id, true],
+      [b.id, false],
+    ]);
+    expect(await reveal(again, a.id)).toBe(CRED_A); // Its credential as it was
+
+    const written = records.writes;
+    await again.allowRelay(a.id, true); // Already: nothing written
+    expect(records.writes).toBe(written);
+    expect((await again.allowRelay(a.id, false)).relayAllowed).toBe(false);
+    expect((await loaded()).snapshot().hosts.every((host) => !host.relayAllowed)).toBe(true);
+  });
+
+  it("reads a record saved before it as not allowed, and refuses it for this computer's Host", async () => {
+    const hosts = await loaded();
+    const saved = await paired(hosts, "https://a.example", ID_A, CRED_A);
+    const stored = JSON.parse(records.values.get("alphaavatar.hosts")!) as { hosts: Record<string, unknown>[] };
+    delete stored.hosts[0]!.relayAllowed; // As the build before it wrote it
+    records.values.set("alphaavatar.hosts", JSON.stringify(stored));
+    const earlier = await loaded();
+    expect(earlier.snapshot()).toMatchObject({ state: "ready", hosts: [{ id: saved.id, relayAllowed: false }] });
+    expect(await reveal(earlier, saved.id)).toBe(CRED_A);
+
+    const local = await earlier.saveLocal({ name: "This Mac", identity: { hostId: ID_B.hostId, identityKey: ID_B.identityKey, fingerprint: ID_B.fingerprint, sequence: 1 } });
+    expect((await failure(earlier.allowRelay(local.id, true))).kind).toBe("invalid");
+  });
+});
+
 describe("choosing a Host", () => {
   it("does not write a choice whose signal was aborted while it waited for the lock", async () => {
     const hosts = await loaded();

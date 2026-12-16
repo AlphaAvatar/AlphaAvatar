@@ -40,6 +40,15 @@
  * check or a poll under way, which begins again over the new network; a step sending a change
  * runs its course.
  *
+ * The relay (KD-63, log §117). A relay's route is never tried without the person's choice: a
+ * saved Host's own (`HostEntry.relayAllowed`), or, for this attempt, `connectThroughRelay` after a
+ * check that reached no route said the Host offers one (`unreachable` with `relay: "offered"`;
+ * `unsupported` where this platform has no relay: a browser, a system before iOS 17 or macOS
+ * 14). The check is made again over every route, the relay's after the direct ones, with
+ * nothing secret before the identity proves itself, as over any route. Asked through it, the
+ * Host's record keeps the choice (`relayAllowed`, withdrawn on its Connection details); a check
+ * left before asking keeps nothing.
+ *
  * One pairing at a time, its own generation: whatever is started for it (requests, a timer)
  * ends with it, and what an ended one still receives is dropped. Leaving the screen stops
  * nothing on the Host and keeps what a later run needs.
@@ -106,6 +115,9 @@ export interface PairingTarget {
   readonly deviceName: string;
   /** Web: for this browser session (the default), or remembered by the user's choice. */
   readonly persistence: SecretPersistence;
+  /** The person chose, for this attempt, to connect through the Host's relay (its routes
+   * listing one): never set otherwise (`connectThroughRelay`). */
+  readonly relay?: boolean;
 }
 
 export interface FoundHost {
@@ -159,6 +171,10 @@ export type PairingStep =
        * Either way the platform is watched while a pairing page shows it: once it lets the App
        * through (the alert answered, Settings changed), the same check is made again, by itself. */
       readonly localNetwork?: "blocked" | "unknown";
+      /** Its routes list a relay's this attempt did not take (KD-63): `offered`, for the person to
+       * choose (`connectThroughRelay`); `unsupported`, this platform has no relay (a browser, an
+       * older system). Absent otherwise (none listed, or it was tried). */
+      readonly relay?: "offered" | "unsupported";
     }
   | { readonly step: "redirected"; readonly detail: string; readonly target: PairingTarget }
   /** A certificate nothing vouches for, and no signed document listing its key (or a platform
@@ -501,16 +517,17 @@ export class PairingService {
   }
 
   /** Probe `routes` (`reachRoute` over each, the one `preferred` on this network first): the
-   * first that proves the identity `expected`. */
+   * first that proves the identity `expected`. A relay's route only where this device allows it
+   * for the saved Host (`relay`, KD-63): never for one not saved yet. */
   #probe(
     routes: readonly string[],
     pinOf: (address: string) => string | null,
     expected: Expected,
-    { askHello, preferred = null, signal }: { readonly askHello: boolean; readonly preferred?: string | null; readonly signal: AbortSignal },
+    { askHello, preferred = null, signal, relay }: { readonly askHello: boolean; readonly preferred?: string | null; readonly signal: AbortSignal; readonly relay: boolean },
   ): Promise<Taken<RouteReached>> {
     const attempt = (address: string, probing: AbortSignal) =>
       reachRoute(this.#client(address, pinOf(address)), expected, this.#crypto!, () => this.#clock.now(), { observe: true, askHello, signal: probing });
-    return this.#routes.probe(routes, attempt, { preferred, signal });
+    return this.#routes.probe(routes, attempt, { preferred, signal, relay });
   }
 
   /**
@@ -555,7 +572,7 @@ export class PairingService {
     }
     let taken: Taken<RouteReached>;
     try {
-      taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal });
+      taken = await this.#probe(entry.routes.map((route) => route.address), pinOf, expected, { askHello, preferred, signal, relay: entry.relayAllowed });
     } catch (error) {
       throw unwrapped(error);
     }
@@ -594,6 +611,18 @@ export class PairingService {
     if (versions !== null) return { step: "incompatible", compatibility: versions, target, entryId };
     if (error instanceof IdentityError) return { step: "unverified", problem: error.problem, target, entryId };
     return null;
+  }
+
+  /** `step`, an unreachable Host whose routes list a relay's: offered when this attempt did not
+   * allow it (`relay`), unless this platform has none (a browser); said unsupported when it was
+   * tried and this system could not take it (`error`'s failure there). */
+  #relayOf(step: PairingStep, error: unknown, relay: boolean): PairingStep {
+    if (step.step !== "unreachable" || !["network", "timeout", "server"].includes(step.reason)) return step;
+    if (!step.target.routes.some((route) => routeKind(route) === "relay")) return step;
+    if (!relay) return { ...step, relay: this.#transport?.seesKeys === true ? "offered" : "unsupported" };
+    const failures = error instanceof RoutesFailed ? error.failures : [];
+    const refused = failures.some(({ kind, error: why }) => kind === "relay" && why instanceof HostError && why.detail.code === "relay_unsupported");
+    return refused ? { ...step, relay: "unsupported" } : step;
   }
 
   /** `step`, an unreachable Host whose routes include one on this device's local network, with
@@ -736,10 +765,12 @@ export class PairingService {
     // (native): trusted only if the identity's signed document lists the key it shows
     // (`reachRoute`).
     let taken: Taken<RouteReached>;
+    // A relay's route only by the person's choice: the saved Host's, or this attempt's.
+    const relay = target.relay === true || (entry?.relayAllowed ?? false);
     try {
-      taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal });
+      taken = await this.#probe(routes, pinOf, expected, { askHello: true, signal, relay });
     } catch (error) {
-      const failed = await this.#localNetworkOf(this.#checkFailed(error, target));
+      const failed = await this.#localNetworkOf(this.#relayOf(this.#checkFailed(error, target), error, relay));
       if (fresh()) this.#showFailed(failed);
       return;
     }
@@ -821,6 +852,17 @@ export class PairingService {
       return Promise.resolve();
     }
     return this.#check(checked);
+  }
+
+  /**
+   * Check the Host shown unreachable again, this attempt allowed to connect through its relay
+   * (KD-63): the person's choice, after the page asked them (what the relay sees). Only from
+   * `unreachable` offering it; nothing else changes, and nothing is kept until a request is.
+   */
+  connectThroughRelay(): Promise<void> {
+    const step = this.#step;
+    if (this.#closed || step.step !== "unreachable" || step.relay !== "offered") return Promise.resolve();
+    return this.begin({ ...step.target, relay: true });
   }
 
   /**
@@ -960,6 +1002,7 @@ export class PairingService {
           trust: found.trust,
           listed: found.listed,
           network: found.network,
+          relay: target.relay === true,
         },
         {
           requestId,

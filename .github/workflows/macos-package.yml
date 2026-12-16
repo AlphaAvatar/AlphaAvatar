@@ -70,6 +70,43 @@ jobs:
           echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
       - name: HostCore's tests
         run: swift test --package-path packaging/macos/AlphaAvatar
+      # The shared transport through a relay (KD-63, K2), as the App makes the connection: the
+      # probe run from application bundles carrying the App's Info.plist (and the one it had
+      # before), over TLS on loopback to relay_servers.py. Its relay authority trusted by this
+      # system for the run where macOS lets a job do that (Apple has hardened admin trust
+      # settings against non-interactive changes): verified, then said in the summary either
+      # way; the cases that need a trusted relay are skipped when it could not be, never passed.
+      - name: The shared transport through a relay, under the App's App Transport Security
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/relay-test"
+          tests=packaging/macos/AlphaAvatar/Tests/TransportTests
+          "$tests/relay_certificates.sh" "$dir"
+          trusted=0
+          # The admin trust-settings right as it was, put back once the authority is trusted.
+          right="$RUNNER_TEMP/trust-right.plist"
+          sudo security authorizationdb read com.apple.trust-settings.admin > "$right" || true
+          sudo security authorizationdb write com.apple.trust-settings.admin allow || true
+          if sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$dir/ca.pem" \
+            && security verify-cert -c "$dir/relay.pem" -p ssl -s localhost; then
+            trusted=1
+            echo "The relay test's authority is trusted for this run: every relay case runs" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The relay test's authority could not be trusted here: the cases needing a trusted relay are skipped (see the test output)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -s "$right" ]]; then sudo security authorizationdb write com.apple.trust-settings.admin < "$right"; fi
+          ALPHAAVATAR_RELAY_TEST_DIR="$dir" ALPHAAVATAR_RELAY_TEST_TRUSTED="$trusted" \
+            swift test --package-path packaging/macos/AlphaAvatar --filter RelayTransportTests 2>&1 | tee "$RUNNER_TEMP/relay-tests.log"
+          grep -E "Test Case .* (passed|failed|skipped)" "$RUNNER_TEMP/relay-tests.log" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: The relay test's authority no longer trusted
+        if: always()
+        run: |
+          ca="$RUNNER_TEMP/relay-test/ca.pem"
+          if [[ -f "$ca" ]]; then
+            sudo security remove-trusted-cert -d "$ca" || true
+            sudo security delete-certificate -c "AlphaAvatar transport test authority" /Library/Keychains/System.keychain || true
+          fi
       - name: Signing identity, where the repository provides one
         id: identity
         env:

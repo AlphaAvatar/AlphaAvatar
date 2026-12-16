@@ -28,6 +28,7 @@ import logging
 import shutil
 import socket
 import sys
+import time
 from typing import TYPE_CHECKING
 
 from alphaavatar.core.cleanup import wait_for_cleanup
@@ -91,6 +92,10 @@ class Announcer:
     def status(self) -> NearbyStatus:
         return self._status
 
+    def _set(self, state: NearbyState, reason: NearbyReason | None, name: str | None) -> None:
+        """Stand as said, since now."""
+        self._status = NearbyStatus(state, reason, name, time.time())
+
     """Responder"""
 
     async def _stop(self) -> None:
@@ -117,7 +122,7 @@ class Announcer:
         try:
             return await asyncio.wait_for(asyncio.shield(self._process.wait()), TAKEN)
         except TimeoutError:
-            self._status = NearbyStatus(NearbyState.ANNOUNCED, None, name)
+            self._set(NearbyState.ANNOUNCED, None, name)
         return await self._process.wait()
 
     async def _consume_responder(self, port: int) -> None:
@@ -129,10 +134,7 @@ class Announcer:
                 name = self._name()
                 command = self._command(name, port, [f"id={self._host_id()}"])
                 if command is None:
-                    unannounced = NearbyStatus(
-                        NearbyState.UNANNOUNCED, NearbyReason.NO_RESPONDER, name
-                    )
-                    self._status = unannounced
+                    self._set(NearbyState.UNANNOUNCED, NearbyReason.NO_RESPONDER, name)
                     return
 
                 try:
@@ -141,9 +143,7 @@ class Announcer:
                 except OSError as error:
                     problem = str(error)
                 logger.warning("The Host's announcement on its network stopped: %s", problem)
-                self._status = NearbyStatus(
-                    NearbyState.UNANNOUNCED, NearbyReason.RESPONDER_FAILED, name
-                )
+                self._set(NearbyState.UNANNOUNCED, NearbyReason.RESPONDER_FAILED, name)
                 failures += 1
                 await asyncio.sleep(RETRY[min(failures, len(RETRY)) - 1])
         finally:
@@ -152,7 +152,7 @@ class Announcer:
     def _keeping_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("Announcing the Host stopped: %s", error, exc_info=error)
-            self._status = NearbyStatus(NearbyState.UNANNOUNCED, NearbyReason.RESPONDER_FAILED)
+            self._set(NearbyState.UNANNOUNCED, NearbyReason.RESPONDER_FAILED, None)
 
     """Announcing"""
 
@@ -164,7 +164,7 @@ class Announcer:
 
         await self.withdraw()
         self._port = port
-        self._status = NearbyStatus(NearbyState.UNANNOUNCED, None, self._name())
+        self._set(NearbyState.UNANNOUNCED, None, self._name())
         self._keeping = asyncio.create_task(self._consume_responder(port), name="announce")
         self._keeping.add_done_callback(self._keeping_done)
 

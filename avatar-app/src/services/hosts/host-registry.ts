@@ -122,6 +122,10 @@ const recordSchema = z.object({
   /** Disconnected on this device by the person (Figma C40): nothing connects to it, checks or
    * operations, until they connect it again. Its record, credential and the Host's grant stay. */
   disconnected: z.boolean().default(false),
+  /** Whether this device connects to the Host through its relay service (KD-63): the person's
+   * choice here, for this Host only; until then never (a record from before it, too). The
+   * Host offering a relay (its document listing a relay's route) allows nothing on its own. */
+  relayAllowed: z.boolean().default(false),
 });
 type HostRecord = z.infer<typeof recordSchema>;
 type Route = z.infer<typeof routeSchema>;
@@ -233,6 +237,9 @@ export interface HostEntry {
   readonly local: boolean;
   /** Disconnected here by the person: not connected to until connected again (`setConnected`). */
   readonly disconnected: boolean;
+  /** Whether this device may connect to it through its relay service (`allowRelay`): never
+   * until the person allows it here, whatever the Host offers. */
+  readonly relayAllowed: boolean;
   /** A change of it made here whose saving could not be told, until storage is read again. */
   readonly unsettled: Unsettled | null;
   readonly identity: {
@@ -361,6 +368,10 @@ export interface ConfirmedIdentity {
   readonly network?: NetworkKind | null;
   /** The name of a record made for it, when none is found. */
   readonly name?: string;
+  /** Pairing only: the person chose to connect through the Host's relay for it (KD-63), so its
+   * record allows the relay from now on (`relayAllowed`), withdrawn only by them. Never
+   * withdraws one already allowed. */
+  readonly relay?: boolean;
 }
 
 /** A pairing as this device begins it: the credential it made, kept before any request goes. */
@@ -464,6 +475,7 @@ function entry(record: HostRecord, held: Held): HostEntry {
     updatedAt: record.updatedAt,
     local: record.local,
     disconnected: record.disconnected,
+    relayAllowed: record.relayAllowed,
     unsettled: held.unsettled,
     identity: {
       state: record.identity === null ? "unconfirmed" : "confirmed",
@@ -502,6 +514,34 @@ function checkAddress(address: string): string {
     if (error instanceof HostAddressError) throw new HostRegistryError("invalid", error.message);
     throw error;
   }
+}
+
+/** `routes` as a verified document lists the Host's (`listed`): those given here kept, the
+ * Host's it no longer lists dropped (its last too: the Host withdrew it), those it lists added,
+ * and a key it no longer vouches for unpinned from every route. */
+function listedOn(routes: readonly Route[], listed: ConfirmedIdentity["listed"]): Route[] {
+  const keys = new Set(listed.tlsSpki);
+  const vouched = (found: TransportTrust | null): TransportTrust | null => {
+    if (found?.kind !== "pinned") return found;
+    if (!keys.has(found.pins[0]!)) return null;
+    const pins = found.pins.filter((pin) => keys.has(pin));
+    return pins.length === found.pins.length ? found : { ...found, pins };
+  };
+  const hosts: string[] = [];
+  for (const route of listed.routes) {
+    try {
+      hosts.push(checkAddress(route));
+    } catch {
+      // Not one this App can reach: not kept.
+    }
+  }
+  const kept: Route[] = routes
+    .filter((route) => route.source === "manual" || hosts.includes(route.address))
+    .map((route) => ({ ...route, trust: vouched(route.trust) }));
+  for (const route of hosts) {
+    if (!kept.some((known) => known.address === route)) kept.push({ address: route, source: "host", trust: null });
+  }
+  return kept;
 }
 
 function replace(data: Records, record: HostRecord): Records {
@@ -872,6 +912,7 @@ export class HostRegistry {
         credential: null,
         local: false,
         disconnected: false,
+        relayAllowed: false,
       };
       await this.#commit(data, { ...data, hosts: [...data.hosts, record] }, "Saving the Host");
       return this.#entry(record);
@@ -1076,32 +1117,10 @@ export class HostRegistry {
       credential: null,
       local: false,
       disconnected: false,
+      relayAllowed: false,
     };
 
-    // The keys the document vouches for: a route held to another is held to none any more.
-    const keys = new Set(listed.tlsSpki);
-    const vouched = (found: TransportTrust | null): TransportTrust | null => {
-      if (found?.kind !== "pinned") return found;
-      if (!keys.has(found.pins[0]!)) return null;
-      const pins = found.pins.filter((pin) => keys.has(pin));
-      return pins.length === found.pins.length ? found : { ...found, pins };
-    };
-    // The Host's routes, as the document lists them; those given here stay.
-    const hosts: string[] = [];
-    for (const route of listed.routes) {
-      try {
-        hosts.push(checkAddress(route));
-      } catch {
-        // Not one this App can reach: not kept.
-      }
-    }
-    let routes: Route[] = base.routes
-      .filter((route) => route.source === "manual" || hosts.includes(route.address))
-      .map((route) => ({ ...route, trust: vouched(route.trust) }));
-    for (const route of hosts) {
-      if (!routes.some((known) => known.address === route)) routes.push({ address: route, source: "host", trust: null });
-    }
-
+    let routes = listedOn(base.routes, listed);
     // The route checked over, trusted as it was just now: given here, kept as such.
     const found = { kind: trust.kind, pins: [...trust.pins] };
     const at = routes.findIndex((route) => route.address === address);
@@ -1152,6 +1171,51 @@ export class HostRegistry {
   }
 
   /**
+   * Follow a document the saved Host's identity signed, verified by its caller where no saved
+   * route reached it (its relay service's copy, or an address announced on this network: log
+   * §117), in one write (none when it says nothing new): its sequence, and the routes and keys
+   * it lists as `#placed` takes them; no route is trusted by it, and none is preferred. Another
+   * identity is refused (`identity_changed`), an older document too (`replayed`); this
+   * computer's Host has no routes to follow (`invalid`).
+   */
+  followDocument(target: { readonly record: string; readonly identity: { readonly identityKey: string; readonly sequence: number }; readonly listed: ConfirmedIdentity["listed"] }): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const saved = this.#find(data, target.record);
+      if (saved.local) throw new HostRegistryError("invalid", "This computer's Host is reached by its own link, not by routes");
+      if (saved.identity === null || saved.identity.identityKey !== target.identity.identityKey) {
+        throw new HostRegistryError("identity_changed", "This is not the Host saved here: its identity key is another");
+      }
+      if (target.identity.sequence < saved.identity.sequence) throw new HostRegistryError("replayed", "The Host's document is older than one already seen");
+
+      const routes = ordered(listedOn(saved.routes, target.listed));
+      const preferred: HostRecord["preferred"] = Object.fromEntries(Object.entries(saved.preferred).filter(([, route]) => routes.some((known) => known.address === route)));
+      const newer = target.identity.sequence > saved.identity.sequence;
+      if (!newer && JSON.stringify([routes, preferred]) === JSON.stringify([saved.routes, saved.preferred])) return this.#entry(saved);
+      const now = this.#stamp();
+      const identity = newer ? { ...saved.identity, sequence: target.identity.sequence, confirmedAt: now } : saved.identity;
+      const next: HostRecord = { ...saved, routes, preferred, identity, updatedAt: now };
+      await this.#commit(data, replace(data, next), "Following the Host's routes");
+      return this.#entry(next);
+    });
+  }
+
+  /**
+   * Allow this device to connect to the Host through its relay service, or withdraw that
+   * (`allowed`): this device's choice for this Host only, kept across restarts. Nothing is sent
+   * to the Host: its own relay setting is its owner's, never changed from here.
+   */
+  allowRelay(id: string, allowed: boolean): Promise<HostEntry> {
+    return this.#run(async (data) => {
+      const record = this.#find(data, id);
+      if (record.local) throw new HostRegistryError("invalid", "This computer's Host is reached by its own link, not through a relay");
+      if (record.relayAllowed === allowed) return this.#entry(record);
+      const next = { ...record, relayAllowed: allowed, updatedAt: this.#stamp() };
+      await this.#commit(data, replace(data, next), allowed ? "Allowing the relay" : "Withdrawing the relay");
+      return this.#entry(next);
+    });
+  }
+
+  /**
    * Save this computer's Host as the desktop application found it over its local link: its
    * identity, as its signed document there shows it. Saved once: a later document only raises the
    * sequence seen. Another identity than the one saved (another Host runs on this computer now)
@@ -1194,6 +1258,7 @@ export class HostRegistry {
         credential: null,
         local: true,
         disconnected: false,
+        relayAllowed: false,
       };
       const selected = data.selected ?? record.id;
       await this.#commit(data, { ...data, hosts: [...data.hosts, record], selected }, "Saving this computer's Host");
@@ -1234,7 +1299,7 @@ export class HostRegistry {
       const record: HostRecord =
         paired !== undefined
           ? { ...paired, local: true, identity: paired.identity === null || sequence > paired.identity.sequence ? identity : paired.identity, updatedAt: now }
-          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false };
+          : { id: this.#newId(), name: checkName(found.name), routes: [], preferred: {}, addedAt: now, updatedAt: now, identity, credential: null, local: true, disconnected: false, relayAllowed: false };
       const kept = data.hosts.filter((host) => host.id !== old.id);
       const next: Records = {
         ...data,
@@ -1316,6 +1381,7 @@ export class HostRegistry {
         ...record,
         // Pairing is asking to connect: a Host disconnected here is connected again.
         disconnected: false,
+        relayAllowed: record.relayAllowed || target.relay === true,
         credential: {
           secret: generation,
           hostId,

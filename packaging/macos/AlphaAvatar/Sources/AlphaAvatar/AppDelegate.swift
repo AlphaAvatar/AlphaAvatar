@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// What a browse of this network found, sent to the App page as it sends the network path:
-    /// `{"type": "nearby", "id", "state", "problem", "found": [{"name", "hostId", "address"}]}`.
+    /// `{"type": "nearby", "id", "state", "problem", "found": [{"name", "hostId", "address",
+    /// "resolution"}]}`.
     private func nearbyFound(_ event: NearbyEvent) {
         var detail = event.json
         detail["type"] = "nearby"

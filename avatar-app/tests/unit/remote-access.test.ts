@@ -40,8 +40,8 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   mappings: [],
   checked_at: "2026-12-15T10:29:00+00:00",
   problem: null,
-  nearby: { state: "off", reason: null, name: null },
-  relay: { state: "off", service: null, route: null, problem: null, at: null },
+  nearby: { state: "off", reason: null, name: null, at: null },
+  relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null },
 });
 
 /** A Host's answers, each test's own; every change sent counted. */

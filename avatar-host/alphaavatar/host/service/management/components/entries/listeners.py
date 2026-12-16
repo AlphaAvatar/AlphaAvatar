@@ -15,10 +15,10 @@
 Host's own user; its local entry, ``http://127.0.0.1:<local_port>``, for this computer's browser
 (and a first device's request); and its network entry, when set, over TLS off loopback, for
 paired devices and for anyone asking who the Host is. Remote access, when no network entry is set,
-opens one of its own (``open_remote``) on every address, IPv4 and IPv6, and closes it when it is
-turned off. They serve what they are given (one
-application per channel); which calls are allowed is the API's and the security policy's, not
-theirs."""
+opens one of its own (``open_remote``): on every address, IPv4 and IPv6, or on loopback alone for
+its relay link, the network's channel all the same; and closes it when it is turned off. They
+serve what they are given (one application per channel); which calls are allowed is the API's
+and the security policy's, not theirs."""
 
 from __future__ import annotations
 
@@ -107,9 +107,11 @@ class Listeners:
         self._application: Callable[[Channel], web.Application] | None = None
 
         # Remote access's own network entry: its runner from the moment it is made, its port
-        # and whether it listens on IPv6 once it listens, and one open or close at a time.
+        # and whether it listens on IPv6 once it listens, whether on every address, and one
+        # open or close at a time.
         self._remote: web.AppRunner | None = None
         self.remote: tuple[int, bool] | None = None
+        self._wide = False
         self._remote_lock = asyncio.Lock()
 
         # Where they are reached.
@@ -177,13 +179,15 @@ class Listeners:
             self.url = self.listen
 
     async def _start_remote(
-        self, runner: web.AppRunner, context: ssl.SSLContext
+        self, runner: web.AppRunner, context: ssl.SSLContext, *, wide: bool
     ) -> tuple[int, bool] | None:
         """Start ``runner``'s sites: every IPv4 address at ``port``, then every IPv6 address at
-        the same port where this machine has IPv6. None when IPv4 cannot listen."""
+        the same port where this machine has IPv6; not ``wide``, IPv4 loopback alone. None when
+        IPv4 cannot listen."""
         await runner.setup()
         try:
-            await web.TCPSite(runner, "0.0.0.0", self._config.port, ssl_context=context).start()
+            address = "0.0.0.0" if wide else "127.0.0.1"
+            await web.TCPSite(runner, address, self._config.port, ssl_context=context).start()
         except OSError as error:
             logger.warning(
                 "Remote access cannot listen on port %s: %s",
@@ -193,6 +197,8 @@ class Listeners:
             return None
 
         port = runner.addresses[0][1]
+        if not wide:
+            return port, False
         try:
             await web.TCPSite(runner, "::", port, ssl_context=context).start()
         except OSError as error:  # No IPv6 here, or its port taken: IPv4 alone
@@ -213,18 +219,22 @@ class Listeners:
 
         await wait_for_cleanup(asyncio.ensure_future(cleanup()))
 
-    async def open_remote(self, served: ServedCertificate) -> tuple[int, bool] | None:
-        """Remote access's network entry, when none is set (``_start_remote``): its port and
-        whether IPv6 listens; None when it cannot listen (the port taken, say), nothing left
-        open. Open already: the same. The runner is owned from the moment it is made, so that
-        ``close_remote``, or a failure or cancellation while its sites start, closes whatever
-        of it already listens; one open or close at a time."""
+    async def open_remote(
+        self, served: ServedCertificate, *, wide: bool = True
+    ) -> tuple[int, bool] | None:
+        """Remote access's network entry, when none is set (``_start_remote``), on every address
+        or (not ``wide``) on loopback alone: its port and whether IPv6 listens; None when it
+        cannot listen (the port taken, say), nothing left open. Open already as wide: the same;
+        open otherwise, closed first (its connections ended). The runner is owned from the
+        moment it is made, so that ``close_remote``, or a failure or cancellation while its sites
+        start, closes whatever of it already listens; one open or close at a time."""
         if self._application is None:
             raise RuntimeError("The listeners open remote access's entry once they started")
 
         async with self._remote_lock:
-            if self.remote is not None:
+            if self.remote is not None and self._wide == wide:
                 return self.remote
+            await self._close_remote_locked()
 
             runner = web.AppRunner(
                 self._application(Channel.NETWORK),
@@ -234,7 +244,7 @@ class Listeners:
             )
             self._remote = runner
             try:
-                started = await self._start_remote(runner, _context(served))
+                started = await self._start_remote(runner, _context(served), wide=wide)
             except BaseException:
                 await self._close_remote_locked()
                 raise
@@ -242,7 +252,7 @@ class Listeners:
                 await self._close_remote_locked()
                 return None
 
-            self.remote = started
+            self.remote, self._wide = started, wide
             return started
 
     async def close_remote(self) -> None:

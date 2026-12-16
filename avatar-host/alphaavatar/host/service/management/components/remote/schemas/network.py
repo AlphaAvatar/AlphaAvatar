@@ -35,9 +35,12 @@ class Local:
 @dataclass(frozen=True, slots=True)
 class Listening:
     """The network entry remote access is reached by: its port, the address families it takes
-    connections on, and whether remote access opened it (none was set)."""
+    connections on, whether remote access opened it (none was set), and, for one it opened,
+    whether it listens on every address (``wide``: devices on the network or outside it allowed)
+    or on loopback alone (the relay alone allowed: only its link reaches it)."""
 
     port: int
     ipv4: bool
     ipv6: bool
     own: bool
+    wide: bool = True

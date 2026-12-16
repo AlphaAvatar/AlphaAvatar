@@ -1,7 +1,8 @@
 /**
  * Hosts on this network (KD-63): each found Host a row that opens pairing at its address (none
- * while its address is not resolved), the saved Host it claims said as a hint, and the system's
- * refusal, a failure and a browser said with what can be done instead.
+ * while its address is not resolved), the saved Host it claims said as a hint, an address given up
+ * said as such with Look again on the page itself, and the system's refusal, a failure and a
+ * browser said with what can be done instead.
  */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
@@ -40,17 +41,35 @@ describe("Hosts on this network", () => {
     const calls = await shown({
       step: "browsing",
       found: [
-        { name: "Studio", hostId: "a".repeat(32), address: "https://192.168.1.20:8092", saved: "entry-1" },
-        { name: "Den", hostId: null, address: null, saved: null },
+        { name: "Studio", hostId: "a".repeat(32), address: "https://192.168.1.20:8092", resolution: "resolved", saved: "entry-1" },
+        { name: "Den", hostId: null, address: null, resolution: "resolving", saved: null },
       ],
     });
     expect(screen.getByText("https://192.168.1.20:8092 · Already saved as Studio Mac")).toBeTruthy();
+    expect(screen.queryByLabelText("Look again")).toBeNull(); // Nothing given up: nothing to retry
     expect(screen.getByText("Finding its address…")).toBeTruthy();
     expect(screen.getByText(/Being found here proves nothing/)).toBeTruthy();
     await act(() => fireEvent.press(screen.getByText("Studio")));
     expect(calls.choose).toHaveBeenCalledWith("https://192.168.1.20:8092");
     await act(() => fireEvent.press(screen.getByText("Den")));
     expect(calls.choose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says an address given up as such, never as still being found, with Look again on this page", async () => {
+    const calls = await shown({
+      step: "browsing",
+      found: [
+        { name: "Studio", hostId: "a".repeat(32), address: "https://192.168.1.20:8092", resolution: "resolved", saved: null },
+        { name: "Den", hostId: null, address: null, resolution: "failed", saved: null },
+      ],
+    });
+    expect(screen.getByText("Its address could not be found")).toBeTruthy();
+    expect(screen.queryByText("Finding its address…")).toBeNull();
+    expect(screen.getByText(/A Host's address could not be found/)).toBeTruthy();
+    await act(() => fireEvent.press(screen.getByText("Den")));
+    expect(calls.choose).not.toHaveBeenCalled();
+    await act(() => fireEvent.press(screen.getByLabelText("Look again")));
+    expect(calls.retry).toHaveBeenCalledTimes(1);
   });
 
   it("says the system's refusal with its Settings", async () => {

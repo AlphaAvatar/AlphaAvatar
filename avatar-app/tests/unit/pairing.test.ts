@@ -2224,3 +2224,111 @@ describe("a Host not reached on this device's local network: the platform's Loca
     expect(watches).toEqual([]);
   });
 });
+
+describe("through the Host's relay (KD-63)", () => {
+  const relayOf = () => `https://relay.example.org/v1/hosts/${host.hostId}`;
+  const tunnelOf = () => `https://${host.hostId}.relay.invalid`;
+
+  /** The Host listing a relay's route beside its own address, which answers nothing from here;
+   * its relay's tunnel reaching it. */
+  function onlyRelayed(): PairingTarget {
+    host.routes = [HTTPS, relayOf()];
+    network.hosts.delete(HTTPS);
+    network.hosts.set(tunnelOf(), host);
+    return invited(HTTPS, { routes: [HTTPS, relayOf()] });
+  }
+
+  it("is offered when no direct route answers, and nothing goes through it until the person chooses it", async () => {
+    const service = pairing();
+    await service.begin(onlyRelayed());
+    await clock.advance(3_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "unreachable", reason: "network", relay: "offered" });
+    expect(network.at(tunnelOf())).toEqual([]);
+    expect(registry.snapshot().hosts).toEqual([]);
+
+    // Trying again is the same attempt: still not through the relay.
+    await service.begin((step(service) as Extract<PairingStep, { step: "unreachable" }>).target);
+    await clock.advance(3_000);
+    await settle();
+    expect(network.at(tunnelOf())).toEqual([]);
+  });
+
+  it("chosen: the Host checked through it, nothing secret before its identity; asked through it, the saved Host keeps the choice", async () => {
+    const service = pairing();
+    await service.begin(onlyRelayed());
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "confirm", target: { address: relayOf(), relay: true } });
+    expect(network.at(tunnelOf()).map((request) => [request.path, request.credential])).toEqual([
+      ["/hello", null],
+      ["/api/host/identity", null],
+    ]);
+    expect(registry.snapshot().hosts).toEqual([]); // Nothing kept before the request
+
+    await service.request();
+    await settle();
+    expect(step(service)).toMatchObject({ step: "waiting" });
+    expect(registry.snapshot().hosts[0]).toMatchObject({ relayAllowed: true });
+    const through = network.at(tunnelOf()).map((request) => [request.method, request.path]);
+    // Its identity again over the relay, a fresh challenge there, and only then the request.
+    expect(through.slice(2, 5)).toEqual([
+      ["GET", "/api/host/identity"],
+      ["POST", "/api/host/challenge"],
+      ["PUT", `/api/pairing/requests/${host.lastRequest}`],
+    ]);
+
+    host.approve(host.lastRequest);
+    await clock.advance(2_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "saved" });
+    const reread = new HostRegistry({ records, secrets, newId: () => "unused", now: () => new Date(clock.now()), lock: runtimeLock(`pairing-again-${lock}`) });
+    await reread.load();
+    expect(reread.snapshot().hosts[0]).toMatchObject({ relayAllowed: true, credential: { state: "held" } }); // Kept, as stored
+  });
+
+  it("chosen and then left before asking: nothing kept", async () => {
+    const service = pairing();
+    await service.begin(onlyRelayed());
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    expect(step(service).step).toBe("confirm");
+    service.cancel();
+    await settle();
+    expect(registry.snapshot().hosts).toEqual([]);
+  });
+
+  it("is said unavailable in a browser, never offered there, and choosing it does nothing", async () => {
+    network.asBrowser();
+    const service = pairing();
+    await service.begin(onlyRelayed());
+    await clock.advance(3_000);
+    await settle();
+    expect(step(service)).toMatchObject({ step: "unreachable", relay: "unsupported" });
+    await service.connectThroughRelay();
+    await settle();
+    expect(network.at(tunnelOf())).toEqual([]);
+  });
+
+  it("re-pairing a saved Host uses its own choice", async () => {
+    const service = pairing();
+    await service.begin(onlyRelayed());
+    await settle();
+    await service.connectThroughRelay();
+    await settle();
+    await service.request();
+    await settle();
+    const saved = registry.snapshot().hosts[0]!;
+    await service.withdraw(saved.id);
+    await settle();
+
+    // Asked again for the same Host: its record allows the relay, so it is taken at once.
+    const again = pairing();
+    await again.begin(invited(HTTPS, { routes: [HTTPS, relayOf()] }));
+    await clock.advance(3_000);
+    await settle();
+    expect(step(again)).toMatchObject({ step: "confirm", target: { address: relayOf() } });
+  });
+});

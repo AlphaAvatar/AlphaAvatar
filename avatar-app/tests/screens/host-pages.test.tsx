@@ -68,6 +68,7 @@ function connectionProps(entry: HostEntry, connection: ConnectionState, more: Pa
     onForgotten: jest.fn(),
     onAddRoute: jest.fn(async (_: string) => undefined),
     onRemoveRoute: jest.fn(async (_: string) => undefined),
+    onAllowRelay: jest.fn(async (_: boolean) => undefined),
     ...more,
   };
 }
@@ -829,6 +830,55 @@ describe("a Host's Connection details", () => {
     await fireEvent.press(screen.getByLabelText("忘记这台 Host…"));
     expect(within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(["保留 Host", "在此设备上忘记"]);
     expect(screen.queryByText(/主机/)).toBeNull();
+  });
+});
+
+describe("connecting through a Host's relay, on its Connection details (KD-63)", () => {
+  const RELAY = `https://relay.example.org/v1/hosts/${"a".repeat(32)}`;
+  const offering = (relayAllowed = false) =>
+    savedHost({ relayAllowed, routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: RELAY, source: "host", trust: null }] });
+
+  it("says a Host its direct routes did not reach offers a relay this device has not allowed, and allows it once asked what the relay sees", async () => {
+    const entry = offering();
+    const onAllowRelay = jest.fn(async (_: boolean) => undefined);
+    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry)), { onAllowRelay })} />);
+    expect(screen.getByText("This Host offers a relay")).toBeTruthy();
+    expect(screen.getByText("This device has not allowed it")).toBeTruthy();
+    expect(screen.getByLabelText(/^Through the encrypted relay, Not allowed on this device/)).toBeTruthy();
+
+    await fireEvent.press(screen.getAllByLabelText("Allow the relay…")[0]!);
+    expect(screen.getByText("Connect to My Mac through its relay?")).toBeTruthy();
+    expect(screen.getByText("Sees who connects, not what")).toBeTruthy();
+    expect(onAllowRelay).not.toHaveBeenCalled(); // Asked first
+    await act(() => fireEvent.press(screen.getByLabelText("Allow")));
+    expect(onAllowRelay).toHaveBeenCalledWith(true);
+  });
+
+  it("says nothing of it for a Host reached, or one offering none; one allowed can stop using it here, unasked", async () => {
+    const reached = offering();
+    const shown = await render(<HostConnectionScreen {...connectionProps(reached, connected(reached))} />);
+    expect(screen.queryByText("This Host offers a relay")).toBeNull(); // Reached: nothing to offer beside it
+    expect(buttons()).toContain("Allow the relay…"); // Still allowed from its saved state
+
+    const none = savedHost();
+    await shown.rerender(<HostConnectionScreen {...connectionProps(none, lost(connected(none)))} />);
+    expect(screen.queryByText("Through the encrypted relay")).toBeNull();
+    expect(buttons()).not.toContain("Allow the relay…");
+
+    const allowed = offering(true);
+    const onAllowRelay = jest.fn(async (_: boolean) => undefined);
+    await shown.rerender(<HostConnectionScreen {...connectionProps(allowed, connected(allowed), { onAllowRelay })} />);
+    expect(screen.getByLabelText(/^Through the encrypted relay, Allowed on this device/)).toBeTruthy();
+    expect(screen.getByText(/the Host keeps its relay for others/)).toBeTruthy();
+    await act(() => fireEvent.press(screen.getByLabelText("Stop using the relay")));
+    expect(onAllowRelay).toHaveBeenCalledWith(false);
+  });
+
+  it("says a choice that was not saved", async () => {
+    const entry = offering(true);
+    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { onAllowRelay: async () => Promise.reject(new Error("Synthetic")) })} />);
+    await act(() => fireEvent.press(screen.getByLabelText("Stop using the relay")));
+    expect(screen.getByText("The choice was not saved.")).toBeTruthy();
   });
 });
 

@@ -17,7 +17,11 @@ the routes of the Host's signed document, which a device tries as it tries any o
 
 Any of them allowed, it listens on the network entry (opening one of its own, with the Host's
 own certificate, when none is set; one set on loopback is a proxy's to expose, not the Host's).
-Nearby, the entry is announced on the network (``nearby.Announcer``): a candidate for devices
+An entry of its own listens on every address only while devices on the network or outside it
+are allowed, and only then are its direct routes published; for the relay alone it listens on
+loopback, reached by the relay link only, and with no relay service set it opens nothing: a
+relay that cannot be used never opens direct ways instead. An entry set (``bind``) is the
+Host's settings', open whatever remote access is. Nearby, the entry is announced on the network (``nearby.Announcer``): a candidate for devices
 there, who prove the Host's identity and pair as with any address. Outside, it asks the gateway
 to let connections in (``mapping.Mapper``), renews what it granted halfway through, reads the
 network again every few minutes to follow a changed address, and tries again later and later
@@ -122,13 +126,13 @@ class RemoteRoutes:
 
     """Entry"""
 
-    async def _open(self) -> Listening | None:
-        """The entry listening: the one set, as it listens, or one opened for remote access;
-        None when it cannot."""
+    async def _open(self, wide: bool) -> Listening | None:
+        """The entry listening: the one set, as it listens, or one opened for remote access, on
+        every address when ``wide``, else on loopback; None when it cannot."""
         config = self._config
         if config.bind is None:
-            opened = await self._listeners.open_remote(await self._certificate())
-            return Listening(opened[0], True, opened[1], own=True) if opened else None
+            opened = await self._listeners.open_remote(await self._certificate(), wide=wide)
+            return Listening(opened[0], True, opened[1], own=True, wide=wide) if opened else None
 
         listen = self._listeners.listen
         port = urlsplit(listen).port if listen is not None else None
@@ -159,8 +163,8 @@ class RemoteRoutes:
         """``management.url`` for an entry remote access opened, where it says clients reach
         the Host (a public IP, an EIP, a name, a forwarder in front): open and closed with that
         entry. For an entry set, it is one of the Host's configured routes already."""
-        url = self._config.url
-        if url is None or self._listening is None or not self._listening.own:
+        url, listening = self._config.url, self._listening
+        if url is None or listening is None or not listening.own or not listening.wide:
             return []
         return [Entry(url, RouteSource.CONFIGURED, reach_of(url), switched=True)]
 
@@ -284,10 +288,25 @@ class RemoteRoutes:
             await self._stop_outside()
             self._status = Status(RemoteState.OFF, self._revision)
 
+    async def _reach(self, wide: bool) -> None:
+        """An entry of its own listening otherwise than ``wide`` closed, with what used it as it
+        was (the reading from outside, the announcement): opened again as wide, its connections
+        ended. One set is left as it is."""
+        listening = self._listening
+        if listening is None or not listening.own or listening.wide == wide:
+            return
+
+        await self._stop_outside()
+        if self._announcer is not None:
+            await self._announcer.withdraw()
+        self._listening = None
+        await self._listeners.close_remote()
+
     async def apply(self, allowed: Allowing | None, revision: int) -> None:
         """Keep remote access as the setting at ``revision`` says (what it ``allowed``), or
         (None) as unknown, its setting unreadable: then kept as off and said to be unknown.
-        Called for each change, in the order the setting was written."""
+        Called for each change, in the order the setting was written. The relay's copy of the
+        Host's document is refreshed after each: its routes may have changed."""
         if self._closed:
             return
 
@@ -295,16 +314,19 @@ class RemoteRoutes:
         wanted = None
         if allowed is not None:
             wanted = Wanted(allowed.nearby, allowed.outside, allowed.relay)
-        if wanted is None or not wanted.any:
+        direct = wanted is not None and (wanted.nearby or wanted.outside)
+        if wanted is None or not wanted.any or not (direct or self._link() is not None):
+            # Nothing allowed, or the relay alone with none set: nothing opened in its place.
             await self._end()
-            self._wanted = Wanted()
+            self._wanted = wanted or Wanted()
             state = RemoteState.UNKNOWN if wanted is None else RemoteState.OFF
             self._status = Status(state, revision, problem=UNREAD if wanted is None else None)
             return
 
         self._wanted = wanted
+        await self._reach(direct)
         if self._listening is None:
-            self._listening = await self._open()
+            self._listening = await self._open(direct)
         if self._listening is None:
             # No entry of its own: a configured one (a proxy's address, say) is all there is.
             await self._end()
@@ -318,6 +340,8 @@ class RemoteRoutes:
             return
 
         await self._keep(wanted, self._listening)
+        if self._relay is not None and wanted.relay:
+            self._relay.refresh()
 
     """Status"""
 
@@ -344,16 +368,18 @@ class RemoteRoutes:
 
     def entries(self) -> list[Entry]:
         """The routes it publishes while any access is allowed and its entry listens, each
-        opened and closed with remote access: those of an entry it opened (``management.url``,
-        then this machine's on its own network), the relay's while linked, then those a gateway
-        mapped or this machine's IPv6 address (candidates until a device reaches one). Reads
-        this machine's address: a call for a thread."""
+        opened and closed with remote access: those of an entry it opened on every address
+        (``management.url``, then this machine's on its own network), the relay's while linked,
+        then those a gateway mapped or this machine's IPv6 address (candidates until a device
+        reaches one). The relay alone allowed, the relay's only. Reads this machine's address:
+        a call for a thread."""
         if not self._wanted.any or self._listening is None:
             return []
 
         found = self._own_url()
-        if self._listening.own and (here := lan_address(socket.AF_INET)) is not None:
-            route = address_url("https", here, self._listening.port)
+        listening = self._listening
+        if listening.own and listening.wide and (here := lan_address(socket.AF_INET)) is not None:
+            route = address_url("https", here, listening.port)
             found.append(Entry(route, RouteSource.AUTOMATIC, reach_of(route), switched=True))
         if self._relay is not None and self._wanted.relay and (route := self._relay.route):
             found.append(Entry(route, RouteSource.RELAY, AddressKind.NAMED, switched=True))

@@ -29,7 +29,9 @@ Host restarts. The same request sent again writes nothing.
 Each change written is applied after it (``apply``, given by the Host), in the order written,
 whatever happens to the caller once its write began. A setting that cannot be read is unknown,
 never off, and never written over: a store of another version, or whose fields are not of
-their own types, is not taken for any setting.
+their own types, is not taken for any setting. One exception: a store of the version before
+(``UPGRADED``, one switch, ``enabled``: from outside) is read as that access alone, its request
+IDs and revisions as they were, and written in this version with the next change.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ logger = logging.getLogger(__name__)
 
 STORE = "remote.json"
 FORMAT = 4
+UPGRADED = 3  # Before devices on the network and the relay (KD-63): its switch is from outside
 KEPT = 16  # The changes kept, for requests read back
 
 
@@ -94,18 +97,31 @@ class RemoteAccess:
         )
 
     @staticmethod
+    def _upgraded(item: Any) -> Any:
+        """A change as version ``UPGRADED`` wrote it, as this version writes it: its one switch
+        (``enabled``) is from outside; nothing else allowed. Its types are checked as any."""
+        if not isinstance(item, dict) or "enabled" not in item:
+            raise ValueError("not a change")
+        kept = {key: value for key, value in item.items() if key != "enabled"}
+        return {**kept, "nearby": False, "outside": item["enabled"], "relay": False}
+
+    @staticmethod
     def _parsed(data: Any) -> tuple[Change, ...]:
-        """The changes a store holds, exactly as this version writes them (``ValueError``
-        otherwise): its version, each field of its own type and range, the revisions rising,
-        each request ID once."""
+        """The changes a store holds, exactly as this version writes them, or as the version
+        before did (``ValueError`` otherwise): its version, each field of its own type and
+        range, the revisions rising, each request ID once."""
         if not isinstance(data, dict) or set(data) != {"version", "changes"}:
             raise ValueError("not a remote access setting")
-        if type(data["version"]) is not int or data["version"] != FORMAT:
-            raise ValueError(f"of another version: {data['version']!r}")
+        version = data["version"]
+        if type(version) is not int or version not in (FORMAT, UPGRADED):
+            raise ValueError(f"of another version: {version!r}")
         if not isinstance(data["changes"], list) or len(data["changes"]) > KEPT:
             raise ValueError("its changes are not a list of those kept")
 
-        changes = tuple(Change.from_stored(item) for item in data["changes"])
+        items = data["changes"]
+        if version == UPGRADED:
+            items = [RemoteAccess._upgraded(item) for item in items]
+        changes = tuple(Change.from_stored(item) for item in items)
         revisions = [change.revision for change in changes]
         if any(later <= earlier for earlier, later in zip(revisions, revisions[1:], strict=False)):
             raise ValueError("its revisions do not rise")

@@ -114,6 +114,14 @@ export async function verifyIdentity(client: HostClient, expected: Expected, cry
   return checked(answer, expected, crypto, now, keyed(client));
 }
 
+/** A document the Host's identity `expected` signed (never none: a first contact has no such
+ * copy), read where no connection to the Host was (its relay service's copy, log §117): signed
+ * by that key, valid now, no older than one seen; bound to no connection, so it proves where
+ * the Host says it is, never that this is it answering. */
+export async function verifyDocument(answer: SignedAnswer<SignedDocument>, expected: Expected & { readonly identityKey: string }, crypto: PlatformCrypto, now: number): Promise<Verified> {
+  return checked(answer, expected, crypto, now, false);
+}
+
 /** The Host's document over an observing connection (native): it must list the key seen. */
 export async function observeIdentity(client: HostClient, expected: Expected, crypto: PlatformCrypto, now: number, options: CallOptions = {}): Promise<Verified> {
   const answer = await client.observeIdentity(options);

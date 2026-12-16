@@ -6,27 +6,7 @@ import Security
 
 // The App window's native parts on macOS: the transport shared with the iOS App
 // (Shared/PinningTransport.swift: avatar-app/modules/alphaavatar-transport/apple) behind the App
-// window's bridge, CryptoKit, and the Keychain.
-
-/// A request as the shared transport takes it (on iOS, the Expo module's record of the same).
-struct TransportRequest {
-    var method = "GET"
-    var url = ""
-    var headers: [String: String] = [:]
-    var body: String?
-    var timeoutMs: Double = 10_000
-    var pin: String?
-    var relayEndpoint: RelayEndpoint?
-}
-
-/// An observing exchange's request: nothing in it can carry a secret.
-struct ObserveRequest {
-    var url = ""
-    var version = ""
-    var `protocol` = ""
-    var timeoutMs: Double = 5_000
-    var relayEndpoint: RelayEndpoint?
-}
+// window's bridge (its request and outcome types in Transport.swift), CryptoKit, and the Keychain.
 
 /// The relay a request names (`{host, port}`, checked by the bridge: `AppBridgeRouter.request`);
 /// nil for none.
@@ -36,24 +16,8 @@ private func relayOf(_ request: JSONObject) -> RelayEndpoint? {
     return RelayEndpoint(host: host, port: port)
 }
 
-/// An exchange's result: an answer (`ok`), or the failure and why; never thrown.
-struct TransportOutcome: Sendable {
-    var ok = false
-    var status = 0
-    var text = ""
-    var tls: String?
-    var spki: String?
-    var failure: String?
-    var message: String?
-
-    static func answer(status: Int, text: String, tls: String?, spki: String?) -> TransportOutcome {
-        TransportOutcome(ok: true, status: status, text: text, tls: tls, spki: spki)
-    }
-
-    static func failed(_ failure: String, _ message: String, spki: String? = nil) -> TransportOutcome {
-        TransportOutcome(spki: spki, failure: failure, message: message)
-    }
-
+extension TransportOutcome {
+    /// As the App window's bridge answers it: absent values are null.
     var json: JSONObject {
         [
             "ok": ok, "status": status, "text": text, "tls": tls ?? NSNull(), "spki": spki ?? NSNull(),
