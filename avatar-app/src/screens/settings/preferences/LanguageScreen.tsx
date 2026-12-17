@@ -3,7 +3,7 @@
  * once, in place: nothing on the App's other pages, its connections or the work under way starts
  * again. Saving it on this device is told apart: saved, saving, checking, not saved (save again)
  * or not known to be saved (keep checking, choosing nothing again), its action beside what it
- * says, as wide as its label. Done, after the page, returns to App preferences and does nothing
+ * says, as wide as its label. Done, after the page, returns to Preferences and does nothing
  * else.
  */
 import { StyleSheet, Text, View } from "react-native";
@@ -64,7 +64,7 @@ export function LanguageScreen({
       </ChoiceGroup>
       <View style={styles.status} accessibilityLiveRegion="polite">
         <Text style={styles.statusTitle}>{status.title}</Text>
-        {status.lines(LANGUAGE_NAMES[language], choiceName(preferences.saved, t), preferences.language === "system").map((line) => (
+        {status.lines(LANGUAGE_NAMES[language], choiceName(preferences.saved.language, t), preferences.language === "system").map((line) => (
           <Text key={line} style={styles.statusLine}>
             {line}
           </Text>

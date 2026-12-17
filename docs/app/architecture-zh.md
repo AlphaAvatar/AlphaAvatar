@@ -28,7 +28,7 @@ avatar-app/
 │   ├── screens/         # Pages, nested by function
 │   │   ├── interaction/, workbench/
 │   │   └── settings/
-│   │       ├── overview/, preferences/ (App preferences, Language)
+│   │       ├── overview/, preferences/ (Preferences, Language)
 │   │       └── hosts/
 │   │           ├── add/ # Adding a Host: welcome/, install/, this-computer/, pairing/ (scan/)
 │   │           └── host/
@@ -39,7 +39,7 @@ avatar-app/
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/,
 │   │                    # content/, host/ (a Host's facts and versions in words)
 │   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
-│   ├── theme/           # The design's variables: colors, state colors, type, spacing
+│   ├── theme/           # The design's variables: colors, state colors, type, spacing, materials, motion
 │   ├── services/        # The runtime and its services: hosts/, connection/, pairing/, access/,
 │   │                    # preferences/; react.tsx lends them to screens
 │   ├── protocol/        # The Host's management protocol (generated.ts), invitations, addresses
@@ -84,7 +84,7 @@ avatar-app/
 资源是 Host 传输层和秘密存储。
 服务借用共享资源，不能关闭它们；页面经 `services/react.tsx` 借用服务，因此切换页面既不创建也不停止任何东西。
 
-启动时，运行时先发起读取 App 偏好；在这次读取进行的同时，打开传输层、加载已保存的 Host、开始连接监督和这台电脑的 Host，并继续上次保存下来的配对。
+启动时，运行时先发起读取 偏好设置；在这次读取进行的同时，打开传输层、加载已保存的 Host、开始连接监督和这台电脑的 Host，并继续上次保存下来的配对。
 这些都完成（包括偏好读取）后，启动才算完成；偏好读取失败不会让启动失败。
 页面只等待偏好：偏好读完之前根布局什么都不显示，所以 App 不会先用一种语言打开、再换成另一种。
 
@@ -148,12 +148,25 @@ Host 名称、地址、ID 和用户输入的内容原样显示。
 
 ### 保存
 
-`services/preferences/app-preferences.ts` 把选择保存在 App 的记录中（键 `alphaavatar.preferences`）。
+`services/preferences/app-preferences.ts` 把选择保存在 App 的记录中（键 `alphaavatar.preferences`）：语言，以及 App 自己的“减少动态效果”和“降低透明度”，同在一条记录中整体保存。
 选择立即显示，保存另外进行；多次保存按顺序写入，以最后一次选择为准，界面只显示最后一次的结果。
 保存失败时先回读：读到原来的选择，显示"未保存"（重试保存）；读到新的选择，就是已保存；回读也失败，显示"未知"（继续检查只重新回读，无需重新选择）。
 App 无法读懂的记录，或启动时无法读取的存储，都按跟随系统处理，保存状态显示为未知。
 
 切换语言只在原处重新渲染页面：不重建运行时、服务或连接，不重新挂载页面；已输入的文字、进行中的配对和保留中的访问修改都保持原样。
+
+## 表面、动效与无障碍
+
+主题（`src/theme`）保存 Brand System 的取值；组件按它绘制，不自行设定。
+面板、导航栏，以及在页面上方打开的内容（菜单、对话框）使用玻璃材质：半透明填充、背景模糊（在 Web 上绘制；iOS 上只有填充）、柔和阴影，以及顶边的一道高光。
+开启“降低透明度”时（系统的设置，即 iOS 或浏览器的 `prefers-reduced-transparency`，或 App 自己的设置，即偏好设置 → 辅助功能），所有表面都改为不透明的 `#121620`，没有模糊，保留边线和阴影。
+动效只回应变化，不会自行播放：在页面上方打开的内容上升 12 点并淡入，用时 240 ms；开启“减少动态效果”时（系统的或 App 自己的设置）只淡入，用时 100 ms，不移动、不缩放。控件从第一帧起就可以按，关闭也从不等待动效。
+
+每个控件至少 44 × 44 点，向辅助技术说明自己的角色和名称，并显示键盘焦点：按钮外侧一圈浅蓝色焦点环；行或菜单项在外侧会被裁掉，焦点环画在内侧；导航文字链接内侧是一道品牌蓝轮廓。
+Escape 关闭打开着的菜单或对话框；打开期间焦点留在其中，关闭后回到打开它的控件。状态变化会被读出，但不夺走焦点。
+文字随系统字号放大：布局按文字可用的宽度重排，笔记本上的 200% 文字会得到平板或手机的布局。
+
+页面测试渲染的每个页面，测试结束时都会检查：控件是否缺少角色或名称、是否小于 44 点、文本输入框是否缺少标签（`tests/support/accessibility.ts`）。主题颜色在每种表面上（玻璃或不透明）都按 WCAG AA 检查对比度。
 
 ## 边界
 

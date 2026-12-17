@@ -132,7 +132,7 @@ async function app(initialUrl: string): Promise<void> {
 }
 
 describe("choosing the language", () => {
-  it("shown at once on the same page, saved on this device, Done back to App preferences", async () => {
+  it("shown at once on the same page, saved on this device, Done back to Preferences", async () => {
     await app("/settings/preferences");
     const services = runtime.services;
     expect(screen.getByText("Currently using English")).toBeTruthy();
@@ -145,14 +145,14 @@ describe("choosing the language", () => {
     // Shown at once, in place: the page and its frame.
     expect(screen).toHavePathname("/settings/preferences/language");
     expect(screen.getByText("语言")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "App 偏好" })).toBeTruthy(); // The page above
+    expect(screen.getByRole("link", { name: "偏好设置" })).toBeTruthy(); // The page above
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
     expect(screen.getByLabelText("跟随系统, 跟随系统时使用 English")).toBeTruthy();
     await settled();
     expect(screen.getByText("已保存到此设备")).toBeTruthy();
     expect(screen.getByText("当前显示：简体中文")).toBeTruthy();
     expect(screen.getByText("已保存的偏好：简体中文")).toBeTruthy();
-    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans" });
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans", reduceMotion: false, reduceTransparency: false });
     // Nothing started again.
     expect(runtime.services).toBe(services);
     expect(network.opened).toBe(1);
@@ -160,7 +160,7 @@ describe("choosing the language", () => {
     await press("完成");
     expect(screen).toHavePathname("/settings/preferences");
     expect(screen.getByText("当前显示：简体中文 · 已保存")).toBeTruthy();
-    expect(screen.getByText("更改仅适用于此设备。语言偏好已保存。")).toBeTruthy();
+    expect(screen.getByText("更改仅应用于本机，每次更改都会显示保存状态。")).toBeTruthy();
   });
 
   it("chosen in an earlier run: the next start opens in it, the system's English unchanged", async () => {
@@ -173,7 +173,7 @@ describe("choosing the language", () => {
     await app("/settings");
     expect(screen.getByText("此设备上的偏好，以及你可以访问的 Host。")).toBeTruthy();
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
-    expect(screen.getByLabelText("App 偏好, 外观和语言。")).toBeTruthy();
+    expect(screen.getByLabelText("偏好设置, 外观和语言。")).toBeTruthy();
   });
 
   it("back to System: the system's language again, saved as System", async () => {
@@ -186,7 +186,7 @@ describe("choosing the language", () => {
     await settled();
     expect(screen.getByText("Saved on this device")).toBeTruthy();
     expect(screen.getByText("Saved preference: System")).toBeTruthy();
-    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "system" });
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "system", reduceMotion: false, reduceTransparency: false });
   });
 
   it("not saved: still shown, said so, saved again from the page; not known: kept checking, nothing chosen again", async () => {

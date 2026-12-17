@@ -6,7 +6,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { colors, radius, size, space, type } from "../../theme";
+import { colors, fonts, radius, size, space, type } from "../../theme";
 import { useReducedMotion } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
 
@@ -18,9 +18,14 @@ export const FOCUS_RING: ViewStyle = {
   outlineOffset: size.focusOffset,
 };
 
-/** The outline of a navigation text link with focus (Settings' crumbs, the parent's back, Back to
- * app; Figma App / Settings / Navigation text action): 2 points of brand blue drawn inside it,
- * apart from a button's ring around it. */
+/** The same ring drawn inside, for a control that fills a menu or a grouped panel edge to edge (a
+ * menu's items, a switch's row), where a ring outside would be cut off. A single choice row draws
+ * its own (theme `choiceFocus`). */
+export const INSET_FOCUS_RING: ViewStyle = { ...FOCUS_RING, outlineOffset: -size.focusRing };
+
+/** The outline of a navigation link with focus (Settings' crumbs, the page above, Back to app,
+ * as text or as the compact header's round buttons; Figma App / Settings / Navigation text
+ * action): 2 points of brand blue drawn inside it, apart from a button's ring around it. */
 export const LINK_FOCUS: ViewStyle = {
   outlineColor: colors.linkFocus,
   outlineStyle: "solid",
@@ -28,8 +33,9 @@ export const LINK_FOCUS: ViewStyle = {
   outlineOffset: -size.focusRing,
 };
 
-/** Focus and hover, as a control draws them: kept by its own events, on every platform. */
-function useInteraction() {
+/** Focus and hover, as a control draws them: kept by its own events, on every platform. Every
+ * control drawn here or in the shell and rows uses it, so that each shows its focus. */
+export function useInteraction() {
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
   return {
@@ -203,7 +209,7 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.hover, pressed && styles.pressed, focused && LINK_FOCUS]}
+      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.linkHover, pressed && styles.pressed, focused && LINK_FOCUS]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
       <Text style={[styles.linkText, strong && styles.linkStrong]} numberOfLines={pill ? 2 : undefined}>
@@ -296,21 +302,26 @@ export function Field({
 }
 
 /**
- * A switch: the whole row is its target. Its role and state are the ARIA ones (`role`,
- * `aria-checked`), which React Native Web writes to the page and iOS reads as a switch's; Space
- * turns it as a switch's does (React Native Web presses only buttons with Space), without
- * scrolling the page, and Enter or a press too.
+ * A switch (Figma App / Settings / Toggle control 4474:13952): its name and note, then a 48 by 28
+ * track with its knob at its state's side and the state in a word; the whole row is its target,
+ * at least 44 high, the name wrapping above the switch where both do not fit. Its role and state
+ * are the ARIA ones (`role`, `aria-checked`), which React Native Web writes to the page and iOS
+ * reads as a switch's; Space turns it as a switch's does (React Native Web presses only buttons
+ * with Space), without scrolling the page, and Enter or a press too. `inset`: inside a grouped
+ * panel's row, with the row's padding.
  */
 export function Toggle({
   label,
   value,
   onChange,
   note,
+  inset = false,
 }: {
   readonly label: string;
   readonly value: boolean;
   readonly onChange: (value: boolean) => void;
   readonly note?: string;
+  readonly inset?: boolean;
 }) {
   const { focused, handlers } = useInteraction();
   const onKeyDown = (event: { readonly nativeEvent: { readonly key?: string; readonly repeat?: boolean }; preventDefault(): void }) => {
@@ -328,17 +339,17 @@ export function Toggle({
       aria-checked={value}
       accessibilityLabel={label}
       accessibilityHint={note}
-      style={[styles.toggle, focused && FOCUS_RING]}
+      style={[styles.toggle, inset && styles.toggleInset, focused && (inset ? INSET_FOCUS_RING : FOCUS_RING)]}
     >
       <View style={styles.toggleText}>
-        <Text style={styles.fieldLabel}>{label}</Text>
+        <Text style={styles.toggleLabel}>{label}</Text>
         {note !== undefined ? <Text style={styles.fieldNote}>{note}</Text> : null}
       </View>
       <View style={styles.switchRow}>
-        <Text style={styles.switchState}>{value ? "On" : "Off"}</Text>
         <View style={[styles.track, value && styles.trackOn]}>
           <View style={[styles.knob, value && styles.knobOn]} />
         </View>
+        <Text style={styles.switchState}>{value ? "On" : "Off"}</Text>
       </View>
     </Pressable>
   );
@@ -367,13 +378,16 @@ const styles = StyleSheet.create({
   progressSegment: { width: SEGMENT, height: 3, borderRadius: radius.full, backgroundColor: colors.progress },
   progressStill: { marginLeft: "auto", marginRight: "auto" },
   pressed: { opacity: 0.8 },
-  link: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
+  // At least 44 by 44: a short crumb ("Hosts") is as wide as it is tall, its label centered.
+  link: { minHeight: size.control, minWidth: size.control, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
   linkFlush: { paddingHorizontal: 0 },
   linkPill: { paddingHorizontal: space.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.full, backgroundColor: colors.action },
   linkText: { ...type.labelMedium, color: colors.textSecondary, flexShrink: 1 },
   linkStrong: { color: colors.text },
   disabled: { opacity: size.disabledOpacity },
   hover: { backgroundColor: colors.actionHover },
+  // A navigation text link hovered (App / Settings / Navigation text action, Hover): the secondary fill.
+  linkHover: { backgroundColor: colors.action },
   iconButton: {
     width: size.control,
     height: size.control,
@@ -400,23 +414,21 @@ const styles = StyleSheet.create({
   toggle: {
     minHeight: size.control,
     flexDirection: "row",
-    alignItems: "center",
-    gap: space.md,
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    columnGap: space.sm,
+    rowGap: space.xs,
     borderRadius: radius.sm,
   },
-  toggleText: { flex: 1, gap: space.xxs },
-  switchRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-  switchState: { ...type.labelSmall, color: colors.textSecondary },
-  track: {
-    width: 40,
-    height: 24,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.action,
-    padding: 2,
-  },
-  trackOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  knob: { width: 18, height: 18, borderRadius: radius.full, backgroundColor: colors.textSecondary },
-  knobOn: { backgroundColor: colors.onPrimary, transform: [{ translateX: 16 }] },
+  toggleInset: { padding: space.md, borderRadius: 0 },
+  // A basis, so that a long name goes above the switch rather than squeezing it.
+  toggleText: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0, gap: space.xxs },
+  toggleLabel: { ...type.labelMedium, fontFamily: fonts.semibold, color: colors.text },
+  switchRow: { minHeight: size.control, minWidth: 96, flexDirection: "row", alignItems: "center", gap: space.xs },
+  switchState: { ...type.labelMedium, color: colors.text },
+  // Off: 4.5% white with a 10% white edge, the knob at the start; on: brand blue, the knob at the end.
+  track: { width: 48, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, justifyContent: "center", paddingHorizontal: 3 },
+  trackOn: { backgroundColor: colors.primary },
+  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.onPrimary },
+  knobOn: { transform: [{ translateX: 18 }] },
 });

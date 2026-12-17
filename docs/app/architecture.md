@@ -28,7 +28,7 @@ avatar-app/
 │   ├── screens/         # Pages, nested by function
 │   │   ├── interaction/, workbench/
 │   │   └── settings/
-│   │       ├── overview/, preferences/ (App preferences, Language)
+│   │       ├── overview/, preferences/ (Preferences, Language)
 │   │       └── hosts/
 │   │           ├── add/ # Adding a Host: welcome/, install/, this-computer/, pairing/ (scan/)
 │   │           └── host/
@@ -39,7 +39,7 @@ avatar-app/
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/,
 │   │                    # content/, host/ (a Host's facts and versions in words)
 │   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
-│   ├── theme/           # The design's variables: colors, state colors, type, spacing
+│   ├── theme/           # The design's variables: colors, state colors, type, spacing, materials, motion
 │   ├── services/        # The runtime and its services: hosts/, connection/, pairing/, access/,
 │   │                    # preferences/; react.tsx lends them to screens
 │   ├── protocol/        # The Host's management protocol (generated.ts), invitations, addresses
@@ -148,12 +148,25 @@ The interface language belongs to this App on this device only: it is not the Ho
 
 ### Saving it
 
-`services/preferences/app-preferences.ts` keeps the choice in the App's records (key `alphaavatar.preferences`).
+`services/preferences/app-preferences.ts` keeps the choices in the App's records (key `alphaavatar.preferences`): the language, and the App's own Reduce motion and Reduce transparency, in one record saved as a whole.
 A choice is shown at once and saved apart; saves are written in order, so the last choice is the one that stands, and only its outcome is shown.
 A save that fails is read back: the earlier choice still there is "not saved" (Save again), the new one there is saved, and a read that fails too is "not known" (Keep checking reads it again, choosing nothing again).
 A record the App cannot read, or storage it cannot read at start, means following the system, its saving said to be unknown.
 
 A change of language renders the pages again in place: no runtime, service or connection is made again, no page is mounted anew, and text typed, a pairing under way and Access changes held stay as they were.
+
+## Surfaces, motion and accessibility
+
+The theme (`src/theme`) holds the Brand System's values; components draw with them and never invent their own.
+Panels, the navigation column and what opens over a page (a menu, a dialog) are glass: a translucent fill, a background blur (drawn on the Web; on iOS the fill alone), a soft shadow and a highlight along the top edge.
+With Reduce Transparency, the system's (iOS, or a browser's `prefers-reduced-transparency`) or the App's own (Preferences → Accessibility), every surface is opaque `#121620`, with no blur, its edge and shadow kept.
+Motion answers a change and never plays by itself: what opens over a page rises 12 points and fades in, in 240 ms; with Reduce Motion, the system's or the App's own, it only fades, in 100 ms, and nothing travels or scales. A control takes presses from its first frame, and closing never waits for a motion.
+
+Every control is at least 44 by 44 points, says its role and name to assistive technology, and shows keyboard focus: a light blue ring around a button, the same ring inside a row or menu item where one outside would be cut off, a brand blue outline inside a navigation text link.
+Escape closes the menu or dialog open, which keeps focus inside while open and gives it back to what opened it; a status that changes is announced without taking focus.
+Text grows with the system's size: the layout reflows by the width the text has, so 200% text on a laptop gives the tablet's or the phone's layout.
+
+Each page a screen test leaves rendered is checked for controls without a role or a name, under 44 points or text fields without a label (`tests/support/accessibility.ts`), and the theme's colors are checked at WCAG AA on every surface, glass or opaque.
 
 ## Boundary
 

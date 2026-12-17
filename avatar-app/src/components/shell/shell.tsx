@@ -15,14 +15,14 @@
  * things: no page has a back or close of its own besides.
  */
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
-import { colors, radius, size, space, type } from "../../theme";
+import { colors, fonts, radius, size, space, type } from "../../theme";
 import { Icon } from "../controls/icons";
-import { Button, IconButton, PressableCard, TextLink, type ButtonProps } from "../controls/inputs";
-import { useLayout } from "./layout";
+import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, PressableCard, TextLink, useInteraction, type ButtonProps } from "../controls/inputs";
+import { useEntrance, useLayout, useMaterial } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
 /** `host_window`: the Host's own local authorization window (Figma O30–O37, O50, O51), inside
@@ -75,6 +75,12 @@ export interface ShellProps {
   readonly children: ReactNode;
 }
 
+/** The width of the section menu (App / Settings / Section menu 5478:25713). */
+const MENU_WIDTH = 288;
+
+/** The directory button's width besides its label: padding, gap, icon and edge. */
+const DIRECTORY_CHROME = 2 * 10 + space.xs + 12 + 2;
+
 function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
@@ -82,8 +88,9 @@ function number(index: number): string {
 function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<ShellProps, "leave" | "exit" | "nav">) {
   const insets = useSafeAreaInsets();
   const t = useText();
+  const surface = useMaterial("navigation");
   return (
-    <View style={[styles.sidebar, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
+    <View style={[styles.sidebar, surface, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
       {exit !== undefined ? (
         <View style={styles.contextRow}>
           <TextLink label={exit.label} icon="back" strong onPress={exit.onPress} />
@@ -137,139 +144,257 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   );
 }
 
+/** The section menu's surface: overlay glass, coming in as what opens over a page does. */
+function MenuSurface({ style, label, children }: { readonly style: StyleProp<ViewStyle>; readonly label: string; readonly children: ReactNode }) {
+  const surface = useMaterial("overlay");
+  const entrance = useEntrance();
+  return (
+    <Animated.View style={[style, surface, entrance]} accessibilityRole="menu" accessibilityLabel={label}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** One of the menu's functions: the one shown is marked Current. */
+function MenuItem({ label, current, onPress }: { readonly label: string; readonly current: boolean; readonly onPress: () => void }) {
+  const t = useText();
+  const { focused, hovered, handlers } = useInteraction();
+  return (
+    <Pressable
+      {...handlers}
+      accessibilityRole="menuitem"
+      accessibilityLabel={label}
+      accessibilityHint={current ? t.shell.shownPage : undefined}
+      accessibilityState={{ selected: current }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.menuItem, current && styles.navCurrent, hovered && !current && styles.menuHovered, pressed && styles.menuPressed, focused && INSET_FOCUS_RING]}
+    >
+      <Text style={styles.navLabel}>{label}</Text>
+      {current ? <Text style={styles.menuCurrent}>{t.shell.current}</Text> : null}
+    </Pressable>
+  );
+}
+
+/** The function shown, as the section menu names it: none listed (one this device may not use),
+ * the page as named, or the menu's neutral name; never another function's, which would say the
+ * wrong page is shown. */
+function shownFunction(nav: NonNullable<ShellProps["nav"]>, pages: string): string {
+  return nav.items.find((item) => item.current)?.label ?? nav.shown ?? pages;
+}
+
 /**
- * A section's functions without the column (Figma App / Settings / Section menu): the one shown,
- * as a button opening them all, the current one said; on a tablet a drawer at the window's edge,
- * on a phone a menu under the button. Choosing one goes there in this one's place (nothing
- * stacks, no flow is left); the current one, the scrim or Escape only closes it.
+ * A section's functions without the column (Figma Settings / Compact header 5620:136846, its
+ * Compact / Directory; App / Settings / Section menu 5478:25713): the one shown, as the header's
+ * button in the middle, opening them all in a menu under it, the current one said. Choosing one
+ * goes there in this one's place (nothing stacks, no flow is left); the current one, the scrim or
+ * Escape only closes it. Its label on one line, ending in an ellipsis where the header has no room
+ * for it (a large text on a narrow phone), never over its neighbours; spoken whole.
  */
 function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
-  const { compact } = useLayout();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const t = useText();
+  const surface = useMaterial("overlay");
   const [open, setOpen] = useState(false);
-  const [below, setBelow] = useState<number | null>(null);
+  const [at, setAt] = useState<{ readonly top: number; readonly left: number } | null>(null);
   // A host view, as far as measuring it goes.
   const button = useRef<{ measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null>(null);
-  // The function shown; none listed (one this device may not use): the page as named, or the
-  // menu's neutral name. Never another function's, which would say the wrong page is shown.
-  const current = nav.items.find((item) => item.current);
-  const label = current?.label ?? nav.shown ?? t.shell.pages;
+  const label = shownFunction(nav, t.shell.pages);
   const show = (): void => {
-    // A phone's menu opens under the button, wherever the page has scrolled it.
-    button.current?.measureInWindow?.((_x, y, _width, height) => setBelow(y + height + space.xxs));
+    // The menu opens under the button, centered on it, kept inside the window.
+    button.current?.measureInWindow?.((x, y, width, height) =>
+      setAt({ top: y + height + space.xxs, left: Math.max(space.md, Math.min(x + width / 2 - MENU_WIDTH / 2, windowWidth - MENU_WIDTH - space.md)) }),
+    );
     setOpen(true);
   };
   const scope = nav.scope ?? nav.caption;
+  const { focused, hovered, handlers } = useInteraction();
   return (
-    <View style={styles.menuAnchor}>
+    <>
       <Pressable
+        {...handlers}
         ref={button as never}
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint={t.shell.sectionMenu(scope)}
         aria-expanded={open}
         onPress={show}
-        style={({ pressed }) => [styles.menuButton, pressed && styles.menuPressed]}
+        style={({ pressed }) => [styles.directory, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && FOCUS_RING]}
       >
-        <Text style={styles.menuButtonText}>{label}</Text>
-        <Icon name="back" style={styles.chevronDown} />
+        <Text numberOfLines={1} style={styles.directoryText}>
+          {label}
+        </Text>
+        <Icon name="open-directory" />
       </Pressable>
       <Modal visible={open} transparent animationType="none" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.scrim} accessibilityRole="button" accessibilityLabel={t.shell.closeMenu} onPress={() => setOpen(false)} />
-        <View
-          style={compact ? [styles.popover, { top: below ?? insets.top + 112 }] : [styles.drawer, { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}
-          accessibilityRole="menu"
-          accessibilityLabel={scope}
-        >
+        {/* Closes the menu by pointer and for a screen reader; from the keyboard, Escape does,
+            so it is no Tab stop. */}
+        <Pressable style={styles.scrim} focusable={false} accessibilityRole="button" accessibilityLabel={t.shell.closeMenu} onPress={() => setOpen(false)} />
+        <MenuSurface style={[styles.popover, at ?? { top: insets.top + 80, left: space.md }]} label={scope}>
           <Text style={styles.menuCaption} numberOfLines={2}>
             {scope}
           </Text>
           {nav.items.map((item) => (
-            <Pressable
+            <MenuItem
               key={item.key}
-              accessibilityRole="menuitem"
-              accessibilityLabel={item.label}
-              accessibilityHint={item.current ? t.shell.shownPage : undefined}
-              accessibilityState={{ selected: item.current }}
+              label={item.label}
+              current={item.current === true}
               onPress={() => {
                 setOpen(false);
                 if (!item.current) item.onPress?.();
               }}
-              style={({ pressed }) => [styles.menuItem, item.current && styles.navCurrent, pressed && styles.menuPressed]}
-            >
-              <Text style={styles.navLabel}>{item.label}</Text>
-              {item.current ? <Text style={styles.menuCurrent}>{t.shell.current}</Text> : null}
-            </Pressable>
+            />
           ))}
-        </View>
+        </MenuSurface>
       </Modal>
+    </>
+  );
+}
+
+/** The page just above, on a phone (Compact / Previous): its name on one line, said whole. A
+ * navigation link, its focus a link's outline inside it (as Back to app's). */
+function Previous({ crumb }: { readonly crumb: Crumb }) {
+  const t = useText();
+  const surface = useMaterial("overlay");
+  const { focused, hovered, handlers } = useInteraction();
+  return (
+    <Pressable
+      {...handlers}
+      accessibilityRole="link"
+      accessibilityLabel={crumb.label}
+      accessibilityHint={t.shell.up}
+      onPress={crumb.onPress}
+      style={({ pressed }) => [styles.previous, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && LINK_FOCUS]}
+    >
+      <Icon name="previous" />
+      <Text style={styles.previousText} numberOfLines={1}>
+        {crumb.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Back to app without the column (Compact / Back to app): a round button at the header's end,
+ * its icon said as Back to app. Leaving cancels nothing under way. */
+function ExitButton({ exit }: { readonly exit: NonNullable<ShellProps["exit"]> }) {
+  const surface = useMaterial("overlay");
+  const { focused, hovered, handlers } = useInteraction();
+  return (
+    <Pressable
+      {...handlers}
+      accessibilityRole="link"
+      accessibilityLabel={exit.label}
+      onPress={exit.onPress}
+      style={({ pressed }) => [styles.exit, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && LINK_FOCUS]}
+    >
+      <Icon name="exit" />
+    </Pressable>
+  );
+}
+
+/**
+ * Without the navigation column (Figma Settings / Compact header, Tablet 5620:136838 and Mobile
+ * 5620:136846): where the page is on the left (a tablet's path to the page above, the page under
+ * it; a phone's page just above, none on Settings itself), the section's functions in the middle
+ * where it has some to choose between, Back to app on the right. The middle stays centered while
+ * the left leaves it room, moves right of a long left, at least 12 points from each side, and
+ * wraps its words when even that is short: the header grows, never a word broken.
+ */
+function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "location" | "exit" | "nav"> & { readonly trail: readonly Crumb[] }) {
+  const { compact } = useLayout();
+  const insets = useSafeAreaInsets();
+  const t = useText();
+  // Measured: the header's width inside its padding, the left's, and the directory's on one line.
+  const [row, setRow] = useState(0);
+  const [left, setLeft] = useState(0);
+  const [middle, setMiddle] = useState(0);
+  const parent = trail.at(-1);
+  const directory = nav !== undefined && nav.menu !== false && nav.items.some((item) => item.onPress !== null);
+  const sides = compact ? space.sm + space.md : 2 * space.lg;
+  // The right balances the left (the middle centered) with the room the middle leaves; with none
+  // left, it is its button alone and the middle moves right. Short even then, the left shortens
+  // its name and the middle wraps its words.
+  const balance = Math.max(0, Math.min(left - size.control, row - left - (directory ? middle : 0) - 2 * space.sm - size.control));
+  return (
+    <View
+      testID="compact-header"
+      style={[styles.compactHeader, compact ? styles.compactHeaderPhone : styles.compactHeaderTablet, { paddingTop: insets.top + space.sm }]}
+      onLayout={(event) => setRow(event.nativeEvent.layout.width - sides)}
+    >
+      <View style={compact ? styles.compactLeftPhone : styles.compactLeftTablet} onLayout={(event) => setLeft(event.nativeEvent.layout.width)}>
+        {compact ? (
+          parent !== undefined ? (
+            <Previous crumb={parent} />
+          ) : null
+        ) : parent !== undefined ? (
+          <View style={styles.location}>
+            <View style={styles.crumbs}>
+              {trail.map((crumb, index) => (
+                <Fragment key={index}>
+                  {index > 0 ? (
+                    <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
+                      ›
+                    </Text>
+                  ) : null}
+                  <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
+                </Fragment>
+              ))}
+            </View>
+            <Text accessibilityRole="header" style={styles.compactTitle}>
+              {location.title}
+            </Text>
+          </View>
+        ) : (
+          <Text accessibilityRole="header" style={styles.locationTitle}>
+            {location.title}
+          </Text>
+        )}
+      </View>
+      <View style={styles.compactMiddle}>{directory ? <SectionMenu nav={nav} /> : null}</View>
+      <View testID="compact-right" style={[styles.compactRight, { width: size.control + balance }]}>
+        {exit !== undefined ? <ExitButton exit={exit} /> : null}
+      </View>
+      {directory ? (
+        // The directory's label on one line, unseen and unread: the width it would like.
+        <View style={styles.measure} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Text testID="compact-measure" style={[styles.directoryText, styles.measured]} onLayout={(event) => setMiddle(event.nativeEvent.layout.width + DIRECTORY_CHROME)}>
+            {shownFunction(nav, t.shell.pages)}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** Settings' header: the page's path, its pages above as links; on a phone, the one just above.
- * Without the navigation column, Back to app at its end. */
-function SettingsHeader({ location, trail, exit, showExit }: Pick<ShellProps, "location" | "exit"> & { readonly trail: readonly Crumb[]; readonly showExit: boolean }) {
-  const { compact, gutter, sidebar } = useLayout();
-  const { fontScale } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+/** Settings' header beside the navigation column: the page's path, its pages above as links, and
+ * what the page is about. */
+function SettingsHeader({ location, trail }: Pick<ShellProps, "location"> & { readonly trail: readonly Crumb[] }) {
   const t = useText();
-  const parent = trail.at(-1);
-  // Without the column, the path starts where the page does (Figma 3390:55299). On a phone,
-  // Settings itself has no page above: Back to app stands first, and its title is the page's own
-  // heading (Figma 3390:56845).
-  if (compact && parent === undefined && exit !== undefined) {
-    return (
-      <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: gutter }]}>
-        <View style={styles.crumbs}>
-          <TextLink label={exit.label} icon="back" strong pill onPress={exit.onPress} />
-        </View>
-      </View>
-    );
-  }
+  const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: sidebar === null ? gutter : space.md }, compact && styles.headerWrap]}>
-      {compact ? (
-        // The page above and Back to app side by side while the page above keeps room for a
-        // word of its name at this text size (a long name wraps in its two lines); else Back to
-        // app goes under it, whole: no label squeezed until a word breaks.
-        <View style={[styles.locationCompact, { flexBasis: 140 * Math.max(1, fontScale) }]}>
-          {parent !== undefined ? (
-            <View style={styles.crumbs}>
-              <TextLink label={parent.label} icon="back" strong pill hint={t.shell.up} onPress={parent.onPress} />
-            </View>
-          ) : (
-            <Text accessibilityRole="header" style={styles.locationTitle} numberOfLines={2}>
-              {location.title}
-            </Text>
-          )}
+    <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: space.md }]}>
+      <View style={styles.location}>
+        {/* One gap between every page and separator, the page shown included: no padding of
+            their own, so the first starts where the subtitle does. */}
+        <View style={styles.crumbs}>
+          {trail.map((crumb, index) => (
+            <Fragment key={index}>
+              <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
+              <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
+                ›
+              </Text>
+            </Fragment>
+          ))}
+          <Text accessibilityRole="header" style={[styles.locationTitle, styles.current]}>
+            {location.title}
+          </Text>
         </View>
-      ) : (
-        <View style={styles.location}>
-          {/* One gap between every page and separator, the page shown included: no padding of
-              their own, so the first starts where the subtitle does. */}
-          <View style={styles.crumbs}>
-            {trail.map((crumb, index) => (
-              <Fragment key={index}>
-                <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
-                <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
-                  ›
-                </Text>
-              </Fragment>
-            ))}
-            <Text accessibilityRole="header" style={[styles.locationTitle, styles.current]}>
-              {location.title}
-            </Text>
-          </View>
-          {location.subtitle !== undefined ? (
-            <Text style={styles.locationSubtitle} numberOfLines={2}>
-              {location.subtitle}
-            </Text>
-          ) : null}
-        </View>
-      )}
-      {showExit && exit !== undefined ? <TextLink label={exit.label} strong pill={compact} onPress={exit.onPress} /> : null}
+        {location.subtitle !== undefined ? (
+          <Text style={styles.locationSubtitle} numberOfLines={2}>
+            {location.subtitle}
+          </Text>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -350,16 +475,18 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
       {sidebar !== null ? <Sidebar width={sidebar} leave={leave} exit={exit} nav={nav} /> : null}
       <View style={[styles.mainColumn, { paddingLeft: sidebar === null ? insets.left : 0, paddingRight: insets.right }]}>
         {trail !== undefined ? (
-          <SettingsHeader location={location} trail={trail} exit={exit} showExit={sidebar === null} />
+          sidebar === null ? (
+            <CompactHeader location={location} trail={trail} exit={exit} nav={nav} />
+          ) : (
+            <SettingsHeader location={location} trail={trail} />
+          )
         ) : (
           <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         )}
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
-            {/* A phone shows a section's pages as a row; steps only shown (pairing's) it leaves out. */}
-            {/* Without the column: a section's functions behind a menu (none on Settings itself,
-                whose body lists them); a flow's steps, only shown, are left out (Figma D00's tablet). */}
-            {sidebar === null && nav !== undefined && nav.menu !== false && nav.items.some((item) => item.onPress !== null) ? <SectionMenu nav={nav} /> : null}
+            {/* Without the column a section's functions are the header's middle (CompactHeader);
+                a flow's steps, only shown, are left out (Figma D00's tablet). */}
             {banner}
             {children}
             {footer !== undefined && footer.actions.length + (footer.status === undefined ? 0 : 1) > 0 ? <Actions footer={footer} /> : null}
@@ -373,9 +500,7 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
 const styles = StyleSheet.create({
   canvas: { flex: 1, flexDirection: "row", backgroundColor: colors.canvas },
   sidebar: {
-    backgroundColor: colors.navigation,
     borderRightWidth: 1,
-    borderRightColor: colors.navigationEdge,
     paddingHorizontal: space.md,
     gap: space.lg,
   },
@@ -408,8 +533,20 @@ const styles = StyleSheet.create({
   },
   headerCompact: { paddingHorizontal: space.sm },
   location: { flex: 1, minWidth: 0, gap: 2 },
-  headerWrap: { flexWrap: "wrap", rowGap: space.xs, justifyContent: "space-between" },
-  locationCompact: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
+  // Figma Settings / Compact header: a phone 80 high (12 and 16 at the sides), a tablet 72 (24).
+  compactHeader: { flexDirection: "row", alignItems: "center", columnGap: space.sm, paddingBottom: space.sm },
+  compactHeaderPhone: { minHeight: 80, paddingLeft: space.sm, paddingRight: space.md },
+  compactHeaderTablet: { minHeight: 72, paddingHorizontal: space.lg },
+  // The right's width is worked out (CompactHeader); short of room for all three, the left gives
+  // way, down to its pill's least width (a long name shortened on its line, said whole), and the
+  // middle wraps its words.
+  compactLeftPhone: { flexShrink: 3, minWidth: 84, alignItems: "flex-start" },
+  compactLeftTablet: { flexShrink: 3, maxWidth: 412, minWidth: 0 },
+  compactMiddle: { flexGrow: 1, flexShrink: 1, minWidth: 0, alignItems: "center" },
+  compactRight: { flexShrink: 0, alignItems: "flex-end" },
+  measure: { position: "absolute", top: 0, left: 0, width: 0, height: 0, overflow: "hidden", opacity: 0 },
+  measured: { position: "absolute", flexShrink: 0 },
+  compactTitle: { ...type.labelMedium, fontSize: 13, color: colors.text, opacity: 0.72 },
   locationTitle: { ...type.labelMedium, color: colors.text },
   crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },
   current: { flexShrink: 1 },
@@ -419,24 +556,16 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { alignItems: "center", flexGrow: 1 },
   content: { width: "100%", maxWidth: size.content },
-  menuAnchor: { alignItems: "flex-start", marginBottom: space.lg },
-  menuButton: {
-    minHeight: size.control,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    paddingHorizontal: space.sm,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.action,
-  },
-  menuButtonText: { ...type.labelMedium, color: colors.text },
+  // Compact / Directory, Previous and Back to app: overlay glass, 44 high, round ends.
+  directory: { minHeight: size.control, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: 10, paddingVertical: space.xxs, borderRadius: 22, borderWidth: 1 },
+  directoryText: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text, textAlign: "center", flexShrink: 1 },
+  previous: { minHeight: size.control, minWidth: 84, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: space.xs, borderRadius: 22, borderWidth: 1 },
+  previousText: { ...type.labelMedium, color: colors.text, maxWidth: 180, flexShrink: 1 },
+  exit: { width: size.control, height: size.control, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },
+  menuHovered: { backgroundColor: colors.actionHover },
   menuPressed: { opacity: 0.8 },
-  chevronDown: { transform: [{ rotate: "-90deg" }] },
   scrim: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.scrim },
-  drawer: { position: "absolute", left: 0, top: 0, bottom: 0, width: 288, maxWidth: "85%", backgroundColor: colors.canvas, borderRightWidth: 1, borderRightColor: colors.navigationEdge, paddingHorizontal: space.md, gap: space.xxs },
-  popover: { position: "absolute", left: space.md, width: 288, maxWidth: "90%", padding: space.xs, borderRadius: radius.md, borderWidth: 1, borderColor: colors.glassEdge, backgroundColor: colors.canvas, gap: space.xxs },
+  popover: { position: "absolute", width: MENU_WIDTH, maxWidth: "90%", padding: space.xs, borderRadius: radius.lg, borderWidth: 1, gap: space.xxs },
   menuCaption: { ...type.caption, color: colors.textSecondary, paddingHorizontal: space.sm, paddingVertical: space.xs },
   menuItem: { minHeight: size.control, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm, borderRadius: radius.sm },
   menuCurrent: { ...type.caption, color: colors.textSecondary },

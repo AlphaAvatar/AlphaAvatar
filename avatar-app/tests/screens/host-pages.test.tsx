@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
@@ -17,6 +18,7 @@ import { HeldChanges } from "../../src/services/access/held-changes";
 import { ReachEvidence } from "../../src/services/access/remote/evidence";
 import { HostError } from "../../src/protocol";
 import { clockTime } from "../../src/components/host/facts";
+import { fonts } from "../../src/theme";
 import { TextProvider } from "../../src/i18n";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { SaveModeScreen } from "../../src/screens/settings/hosts/host/overview/connection/save-mode/SaveModeScreen";
@@ -80,6 +82,12 @@ function connectionProps(entry: HostEntry, connection: ConnectionState, more: Pa
 }
 
 const buttons = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+
+/** When a reading was taken, as C06's evidence lines say it to the second (the key, the fingerprint). */
+const seconds = (at: number) => `${clockTime(at)}:${String(new Date(at).getSeconds()).padStart(2, "0")}`;
+
+/** What a panel's row says, its name first. */
+const said = (label: string) => screen.getByLabelText(new RegExp(`^${label}, `)).props.accessibilityLabel as string;
 
 const UNSUPPORTED = /^(Start|Stop|Restart|Update|Upgrade|Install|Run Doctor|Diagnose|Roll ?back|Approve|Reject|Edit|Save|Open Avatar|Remote access)/;
 
@@ -551,50 +559,98 @@ describe("a Host's Setup (F00)", () => {
 });
 
 describe("a Host's Connection details", () => {
-  it("lists the connection in use, the Host's identity, this device's access and compatibility, each with when it was checked", async () => {
+  it("C06 D1 (5948:138602): its title and the connection in one line, checking again under it; one panel, each fact its value and what observed it when, Technical details last; no full key or fingerprint on the page", async () => {
     const entry = savedHost();
     const onRefresh = jest.fn();
     const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { onRefresh })} />);
-    for (const label of ["Connection in use", "Host identity", "Your access", "Compatibility"]) expect(screen.getByLabelText(new RegExp(`^${label}, `))).toBeTruthy();
-    expect(screen.getByLabelText(/^Host identity, My Mac verified/).props.accessibilityLabel).toContain("Checked just now.");
-    expect(screen.getByText("Disconnecting keeps saved access and does not stop Avatar.")).toBeTruthy();
-    expect(screen.getByText("Address in use")).toBeTruthy();
-    expect(screen.getAllByText("https://my-mac.local:8091").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Connection details").length).toBeGreaterThan(0);
+    expect(screen.getByText("My Mac · Connected directly over Wi-Fi")).toBeTruthy();
+    const at = NOW - 5_000;
+    expect(rowGroupOf(screen.getByLabelText(/^Connection in use, /)).rows).toEqual([
+      `Connection in use, Direct · Local network\nThis device · Verified today at ${clockTime(at)}`,
+      "Address and source, https://my-mac.local:8091\nEntered on this device",
+      `Transport, Encrypted connection\nThis device · ${clockTime(at)}`,
+      `Identity, Matches the saved device\nIdentity check · ${clockTime(at)}`,
+      `Compatibility, Compatible with this app\nMy Mac · ${clockTime(at)}`,
+      `Access, Management access allowed\nMy Mac · ${clockTime(at)}`,
+      `TLS public key, Current · Matches the signed record\nTLS handshake · This device · Today at ${seconds(at)}`,
+      `Host identity fingerprint, Current · Matches the saved identity\nSigned identity · My Mac · Today at ${seconds(at)}`,
+      expect.stringMatching(/^Technical details/),
+    ]);
+    expect(screen.queryByText(FINGERPRINT)).toBeNull(); // In full under Technical details only
+    expect(screen.queryByText("k")).toBeNull();
+    // What is saved here, one row; the actions in a column; checking again, a quiet action.
     expect(screen.getByText("Saved on this device")).toBeTruthy();
-    // Its actions in the page: Disconnect… and Forget this Host…; checking again at its end.
-    expect(buttons()).toEqual(expect.arrayContaining(["Disconnect…", "Forget this Host…", "Check now"]));
+    expect(screen.getByLabelText("My Mac, Device identity and access saved\nDisconnecting keeps both.")).toBeTruthy();
+    expect(buttons()).toEqual(expect.arrayContaining(["Check now", "Disconnect…", "Forget this Host…"]));
+    expect(screen.queryByLabelText("Check again")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Check now"));
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
+    // Not supervised now (the App in the background): nothing to check again.
     await shown.rerender(<HostConnectionScreen {...connectionProps(entry, { ...connected(entry), supervision: "paused" }, { onRefresh })} />);
-    expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByText("My Mac · Paused while the App is in the background")).toBeTruthy();
+    expect(screen.queryByLabelText("Check now")).toBeNull();
+    expect(screen.queryByLabelText("Check again")).toBeNull();
   });
 
-  it("review of 0c75c441, item 1: the TLS key in use, shown and selectable, pinned (listed or not) or not trusted, with when it was read and what it means; apart from the Host identity's fingerprint", async () => {
+  it("C06 TE and TFail: read before and not since, each value out of date at its own time and Check again the step under the facts; another Host answering, the page's title says the check failed", async () => {
+    const entry = savedHost();
+    const onRefresh = jest.fn();
+    const shown = await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry)), { onRefresh })} />);
+    expect(screen.getByText("My Mac · No route answered")).toBeTruthy();
+    expect(said("Connection in use")).toContain("A failed request cannot show whether the Host or its Avatar stopped.");
+    expect(said("Connection in use")).toContain(`This device · Today at ${clockTime(NOW - 1_000)}`);
+    expect(said("TLS public key")).toBe(`TLS public key, Out of date · Last verified value only\nTLS handshake · This device · Today at ${seconds(NOW - 5_000)}`);
+    expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Out of date · Last verified value only\nSigned identity · My Mac · Today at ${seconds(NOW - 5_000)}`);
+    expect(screen.queryByLabelText("Check now")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Check again"));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // Reached, the identity not verified: verification needs attention.
+    const unverified = connected(entry, { identity: current({ state: "unverified", recordedHostId: "hostid-a", observedHostId: null, fingerprint: null, problem: "malformed" }, NOW - 5_000) });
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, unverified, { onRefresh })} />);
+    expect(screen.getByText("My Mac · Verification needs attention. Reconnect before using saved access.")).toBeTruthy();
+    expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Unknown · Couldn't read the signed identity\nThis device · Read failed today at ${seconds(NOW - 5_000)}`);
+
+    const changed = connected(entry, { identity: current({ state: "changed", recordedHostId: "hostid-a", observedHostId: "hostid-x", fingerprint: null, problem: null }, NOW - 5_000) });
+    await shown.rerender(<HostConnectionScreen {...connectionProps(entry, changed, { onRefresh })} />);
+    expect(screen.getByText("Identity check failed")).toBeTruthy();
+    expect(screen.getByText("The saved identity does not match. Access is paused. Confirm the device before you try again.")).toBeTruthy();
+    expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Failed · Different Host\nIdentity check · Today at ${seconds(NOW - 5_000)}`);
+    expect(said("Identity")).toContain("Your saved access was not sent.");
+  });
+
+  it("review of 0c75c441, item 1, as C06 now places it (D1, TC): the key's row says how it stands, pinned (listed or not) or not trusted, read by the handshake when; the key itself, selectable, under Technical details with its own copy, apart from the fingerprint", async () => {
     const entry = savedHost();
     const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtls+key+of+this+route";
+    const at = NOW - 5_000;
     const states = [
-      [{ state: "pinned", key, listed: true }, "Verified TLS key", "The key the Host's signed identity lists."],
-      [{ state: "pinned", key, listed: false }, "Pinned key not listed by the Host's identity", "Nothing secret is sent over it."],
-      [{ state: "untrusted", key, listed: null }, "Not trusted", "Nothing is sent over it."],
+      [{ state: "pinned", key, listed: true }, "Matches the signed record", "Transport, Encrypted connection"],
+      [{ state: "pinned", key, listed: false }, "Not in the signed record", "Transport, Pinned key not listed by the Host's identity\nNothing secret is sent over it."],
+      [{ state: "untrusted", key, listed: null }, "Not trusted", "Transport, Not trusted\nNothing is sent over it."],
     ] as const;
-    for (const [transport, title, meaning] of states) {
-      const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry, { transport: current(transport, NOW - 5_000) }))} />);
-      const row = screen.getByLabelText(new RegExp(`^Secure transport, ${title}\\s`));
-      expect([title, within(row).getByText(key).props.selectable]).toEqual([title, true]);
-      expect(row.props.accessibilityLabel).toContain(meaning);
-      expect(row.props.accessibilityLabel).toContain("Checked just now."); // When it was read
-      expect(row.props.accessibilityLabel).not.toContain(FINGERPRINT); // Never the identity's key
-      expect(screen.getByLabelText(/^Host identity, /).props.accessibilityLabel).not.toContain(key);
+    for (const [transport, value, transportRow] of states) {
+      const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry, { transport: current(transport, at) }))} />);
+      expect(said("TLS public key")).toBe(`TLS public key, Current · ${value}\nTLS handshake · This device · Today at ${seconds(at)}`);
+      expect(said("Transport")).toContain(transportRow);
+      expect(screen.queryByText(key)).toBeNull();
+      await fireEvent.press(screen.getByLabelText(/^Technical details/));
+      const full = screen.getByLabelText(new RegExp(`^TLS public key, ${key.replace(/\+/g, "\\+")}\\s`));
+      expect(within(full).getByText(key).props.selectable).toBe(true);
+      expect(full.props.accessibilityLabel).toContain(`Current · TLS handshake · This device · Today at ${seconds(at)}`);
+      expect(full.props.accessibilityLabel).not.toContain(FINGERPRINT); // Never the identity's key
+      expect(buttons()).toContain("Copy public key");
       await shown.unmount();
     }
-    // Read before the connection was lost: its key still shown, as last seen.
-    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry, { transport: current(states[0][0], NOW - 5_000) })))} />);
-    const last = screen.getByLabelText(/^Secure transport, Last seen: Verified TLS key\s/);
-    expect(within(last).getByText(key).props.selectable).toBe(true);
+    // Read before the connection was lost: its key still there to compare, out of date.
+    await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry, { transport: current(states[0][0], at) })))} />);
+    await fireEvent.press(screen.getByLabelText(/^Technical details/));
+    expect(within(screen.getByLabelText(/^TLS public key, MFkw/)).getByText(key).props.selectable).toBe(true);
+    expect(said("TLS public key")).toContain("Out of date · TLS handshake");
   });
 
-  it("review of 68fce750, item 2: each piece of evidence its own source, freshness and time (current, last seen, unknown), never another's or the page's", async () => {
+  it("review of 68fce750, item 2, as C06 says it: each fact what observed it and at its own time (current, out of date), never another's or the page's; never read, no time", async () => {
     const entry = savedHost();
     const base = connected(entry);
     const at = { transport: NOW - 60_000, identity: NOW - 2 * 60_000, compatibility: NOW - 3 * 60_000, authorization: NOW - 4 * 60_000 };
@@ -606,43 +662,42 @@ describe("a Host's Connection details", () => {
       authorization: own(base.authorization, at.authorization),
     });
     const rows = [
-      ["Secure transport", "Secure transport", "1 min ago", at.transport],
-      ["Host identity", "Identity", "2 min ago", at.identity],
-      ["Compatibility", "Compatibility", "3 min ago", at.compatibility],
-      ["Your access", "Authorization", "4 min ago", at.authorization],
+      ["Transport", "Encrypted connection", "This device", at.transport],
+      ["Identity", "Matches the saved device", "Identity check", at.identity],
+      ["Compatibility", "Compatible with this app", "My Mac", at.compatibility],
+      ["Access", "Management access allowed", "My Mac", at.authorization],
     ] as const;
-    const said = (label: string) => screen.getByLabelText(new RegExp(`^${label}, `)).props.accessibilityLabel as string;
     const others = (time: number) => rows.map((row) => row[3]).filter((other) => other !== time).map(clockTime);
 
-    // Current: each its own check's time, and its source said current.
     const shown = await render(<HostConnectionScreen {...connectionProps(entry, state)} />);
-    for (const [label, source, ago] of rows) {
-      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Checked ${ago}.`)]);
-      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Current`)]);
-    }
+    for (const [label, value, observer, time] of rows) expect(said(label)).toBe(`${label}, ${value}\n${observer} · ${clockTime(time)}`);
 
-    // Read before the connection was lost: each last seen at its own time, never another's.
+    // Read before the connection was lost: out of date, each at its own time, never another's.
     await shown.rerender(<HostConnectionScreen {...connectionProps(entry, lost(state))} />);
-    for (const [label, source, , time] of rows) {
-      expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Last seen ${clockTime(time)}`)]);
+    for (const [label, value, observer, time] of rows) {
+      expect(said(label)).toBe(`${label}, Out of date · ${value}\n${observer} · ${clockTime(time)}`);
       for (const other of others(time)) expect([label, said(label).includes(other)]).toEqual([label, false]);
     }
-    expect(within(screen.getByLabelText(/^Secure transport, /)).getByText("k").props.selectable).toBe(true); // Its key still to copy
-    expect(said("Host identity")).toContain(FINGERPRINT); // The identity's fingerprint, apart
 
-    // Never read: unknown, with no time.
+    // Never read: not checked yet, with no time.
     const unread = { freshness: "unknown" } as const;
     await shown.rerender(<HostConnectionScreen {...connectionProps(entry, connected(entry, { transport: unread, identity: unread, compatibility: unread, authorization: unread }))} />);
-    for (const [label, source] of rows) expect([label, said(label)]).toEqual([label, expect.stringContaining(`Source: ${source} · Unknown`)]);
+    for (const [label] of rows) expect(said(label)).toBe(`${label}, Not checked yet`);
+    expect(said("TLS public key")).toBe("TLS public key, Unknown · Not read yet");
+    expect(said("Host identity fingerprint")).toBe("Host identity fingerprint, Unknown · Not read yet");
   });
 
-  it("review of 0c75c441, item 2: the address in use, selectable to copy, in the code face, wrapping rather than cut", async () => {
+  it("review of 0c75c441, item 2, as C06 D1 draws it: the address in use, selectable to copy, in the body face, wrapping rather than cut; where it came from beside it", async () => {
     const entry = savedHost();
-    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry))} />);
-    const address = within(screen.getByLabelText(/^Address in use, /)).getByText("https://my-mac.local:8091");
+    const shown = await render(<HostConnectionScreen {...connectionProps(entry, connected(entry))} />);
+    const address = within(screen.getByLabelText(/^Address and source, /)).getByText("https://my-mac.local:8091");
     expect(address.props.selectable).toBe(true);
     expect(address.props.numberOfLines).toBeUndefined();
-    expect(rowGroupOf(screen.getByLabelText(/^Address in use, /)).rows).toEqual(expect.arrayContaining([expect.stringMatching(/^Connection in use, /), expect.stringMatching(/^Secure transport, /)]));
+    expect(StyleSheet.flatten(address.props.style).fontFamily).toBe(fonts.regular);
+    // Listed by the Host's signed document: published by it.
+    const listed = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "host", trust: null }] });
+    await shown.rerender(<HostConnectionScreen {...connectionProps(listed, connected(listed))} />);
+    expect(said("Address and source")).toBe("Address and source, https://my-mac.local:8091\nPublished by My Mac");
   });
 
   it("asks before forgetting (C41), keep first, saying it neither stops the Avatar nor revokes the device, with no command to type", async () => {
@@ -688,8 +743,10 @@ describe("a Host's Connection details", () => {
 
     const disconnected = { ...entry, disconnected: true };
     await shown.rerender(<HostConnectionScreen {...given} entry={disconnected} connection={{ ...connected(disconnected), supervision: "disconnected" }} />);
-    expect(screen.getAllByText("Disconnected on this device").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByText("My Mac · Disconnected on this device")).toBeTruthy();
+    expect(screen.getByLabelText("My Mac, Device identity and access saved\nDisconnected on this device. What is saved is kept.")).toBeTruthy();
+    expect(screen.queryByLabelText("Check now")).toBeNull();
+    expect(screen.queryByLabelText("Check again")).toBeNull();
     expect(screen.queryByLabelText("Disconnect…")).toBeNull();
     await act(() => fireEvent.press(screen.getByLabelText("Reconnect")));
     expect(given.onConnected).toHaveBeenLastCalledWith(true); // No dialog: reconnecting asks nothing
@@ -831,7 +888,8 @@ describe("a Host's Connection details", () => {
         <HostConnectionScreen {...connectionProps(entry, connected(entry))} />
       </TextProvider>,
     );
-    for (const text of ["连接详情", "正在使用的地址", "保存在此设备上"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    for (const text of ["连接详情", "My Mac · 已通过无线局域网直连", "当前连接", "地址与来源", "安全传输公钥（TLS）", "Host 身份指纹", "此设备上保存的内容"]) expect([text, screen.queryAllByText(text).length > 0]).toEqual([text, true]);
+    expect(screen.getByLabelText(`安全传输公钥（TLS）, 当前有效 · 与签名记录一致\n此设备的安全连接 · 今天 ${seconds(NOW - 5_000)}`)).toBeTruthy();
     for (const label of ["断开连接…", "忘记这台 Host…", "立即检查"]) expect(buttons()).toContain(label);
     await fireEvent.press(screen.getByLabelText("忘记这台 Host…"));
     expect(within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(["保留 Host", "在此设备上忘记"]);
@@ -876,7 +934,7 @@ describe("connecting through a Host's relay, on its Connection details (KD-63)",
 });
 
 describe("C06 technical details (review of 064a3582; Figma TC, TK, TF)", () => {
-  it("a row opens the key and the fingerprint in full, each with its source and time and its own copy", async () => {
+  it("a row opens the key and the fingerprint in full (TC), each in its own panel with its observation and its copy button inside; copied, a page of its own back to them (TK); the Host behind them last", async () => {
     const entry = savedHost();
     const copy = jest.fn(async (_: string) => "copied" as const);
     await render(<HostConnectionScreen {...connectionProps(entry, connected(entry), { copy })} />);
@@ -884,18 +942,32 @@ describe("C06 technical details (review of 064a3582; Figma TC, TK, TF)", () => {
     expect(screen.getByLabelText(/^Technical details, View and copy each value separately/)).toBeTruthy();
     await fireEvent.press(screen.getByLabelText(/^Technical details/));
 
-    expect(screen.getByText("TLS public key")).toBeTruthy();
-    expect(screen.getByText("Host identity fingerprint")).toBeTruthy();
-    expect(screen.getByText("k")).toBeTruthy(); // The key in full
-    expect(screen.getByText(FINGERPRINT)).toBeTruthy(); // The fingerprint in full
-    expect(screen.getAllByText(/Checked just now|5 s ago|just now/).length).toBeGreaterThan(0);
+    expect(screen.getByText("My Mac · The key protects this connection. The fingerprint identifies the Host.")).toBeTruthy();
+    const stamp = `Today at ${clockTime(NOW - 5_000)}:${String(new Date(NOW - 5_000).getSeconds()).padStart(2, "0")}`;
+    const key = screen.getByLabelText(`TLS public key, k\nCurrent · TLS handshake · This device · ${stamp}`);
+    expect(rowGroupOf(key).rows).toEqual([key.props.accessibilityLabel, "Copy public key"]); // Its copy inside its panel
+    const fingerprint = screen.getByLabelText(`Host identity fingerprint, ${FINGERPRINT}\nCurrent · Signed identity · My Mac · ${stamp}`);
+    expect(rowGroupOf(fingerprint).rows).toEqual([fingerprint.props.accessibilityLabel, "Copy fingerprint"]);
+    expect(rowGroupOf(fingerprint).hairlines).toBe(0);
+    expect(screen.getByLabelText(/^Host, /)).toBeTruthy(); // Its version and restarts, for diagnosis
 
     await act(() => fireEvent.press(screen.getByLabelText("Copy public key")));
     expect(copy).toHaveBeenLastCalledWith("k");
-    expect(screen.getByText("Public key copied")).toBeTruthy();
+    expect(screen.getAllByText("Public key copied").length).toBeGreaterThan(0);
+    expect(screen.getByText("The full TLS public key for My Mac was copied.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Back to technical details"));
     await act(() => fireEvent.press(screen.getByLabelText("Copy fingerprint")));
     expect(copy).toHaveBeenLastCalledWith(FINGERPRINT);
-    expect(screen.getByText("Fingerprint copied")).toBeTruthy();
+    expect(screen.getByText("The full Host identity fingerprint for My Mac was copied.")).toBeTruthy();
+  });
+
+  it("not read in this connection: the fingerprint saved for the Host, said to be the saved one, with when it was confirmed", async () => {
+    const entry = savedHost();
+    await render(<HostConnectionScreen {...connectionProps(entry, connected(entry, { identity: { freshness: "unknown" } }))} />);
+    await fireEvent.press(screen.getByLabelText(/^Technical details/));
+    const saved = screen.getByLabelText(new RegExp(`^Host identity fingerprint, ${FINGERPRINT}\\sSaved on this device · Confirmed today at `));
+    expect(within(saved).getByText(FINGERPRINT).props.selectable).toBe(true);
+    expect(buttons()).toContain("Copy fingerprint");
   });
 
   it("where copying is not possible, or failed, it says so; values not read are not offered to copy", async () => {
@@ -995,10 +1067,11 @@ describe("this computer's Host's Connection details (the desktop application)", 
   it("says how it is reached and that it is its owner's: no route to add, nothing paired, no browser said", async () => {
     const entry = local();
     await render(<HostConnectionScreen {...connectionProps(entry, owned(entry), { client: DESKTOP })} />);
-    expect(screen.getByText("This computer")).toBeTruthy();
+    expect(screen.getByText("Test Mac · Connected on this computer")).toBeTruthy();
+    expect(said("Connection in use")).toMatch(/^Connection in use, This computer\n/);
     expect(screen.getByText("Through AlphaAvatar's link to this Host")).toBeTruthy();
-    expect(screen.getByText("This computer's owner")).toBeTruthy();
-    expect(screen.getByLabelText(/^This computer's owner, Your Host on this computer\s/)).toBeTruthy(); // What this device keeps for it
+    expect(screen.queryByLabelText(/^TLS public key, /)).toBeNull(); // No key on this computer's link
+    expect(screen.getByLabelText(/^Test Mac, Your Host on this computer\sAlphaAvatar reaches this Host directly on this computer, as its owner/)).toBeTruthy(); // What this device keeps for it
     for (const absent of [/^Not paired/, /No saved route/, /Browser guarantee/]) expect(screen.queryByText(absent)).toBeNull();
     expect(screen.queryByLabelText("Add a route")).toBeNull();
     expect(screen.queryByLabelText("Add route")).toBeNull();
@@ -1040,7 +1113,7 @@ describe("this computer's Host's Connection details (the desktop application)", 
     const unread = local();
     const stopped = { ...connected(unread), authorization: connectionState({ ...EMPTY_VIEW, supervision: "idle" }).authorization };
     await render(<HostConnectionScreen {...connectionProps(unread, stopped, { client: DESKTOP })} />);
-    expect(screen.getByLabelText(/^Your access, Owner access not confirmed yet/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Access, Owner access not confirmed yet/)).toBeTruthy();
     for (const absent of [/^Not paired/, /This device holds no access to this Host\./]) expect(screen.queryByText(absent)).toBeNull();
     await render(overview(unread, stopped, { client: DESKTOP }));
     for (const absent of [/^Not paired/, /This device holds no access to this Host\./]) expect(screen.queryByText(absent)).toBeNull();
@@ -1064,9 +1137,8 @@ describe("a Host's saved access", () => {
   it("is unknown, not \"Not paired\", when secure storage cannot say whether the credential is there", async () => {
     const entry = savedHost({ credential: { state: "unknown", persistence: null, scopes: [] } });
     await render(<HostConnectionScreen {...connectionProps(entry, connected(entry))} />);
-    expect(screen.getByText("Saved access")).toBeTruthy();
+    expect(screen.getByLabelText("My Mac, Access unknown: secure storage could not be read\nDisconnecting keeps what is saved.")).toBeTruthy();
     expect(screen.queryByText(/^Not paired/)).toBeNull();
-    expect(screen.getByText("Secure storage could not say whether it is here.")).toBeTruthy();
   });
 });
 
@@ -1167,7 +1239,7 @@ describe("the Host page's management target", () => {
     expect(screen.queryByText(/Choosing the Host failed/)).toBeNull();
     // Nothing is being checked for it, and checking again would check another Host.
     expect(screen.queryByText("Checking routes")).toBeNull();
-    if (_page === "connection") expect(screen.getByLabelText("Check now").props.accessibilityState.disabled).toBe(true);
+    if (_page === "connection") for (const check of ["Check now", "Check again"]) expect(screen.queryByLabelText(check)).toBeNull();
 
     fail = false;
     await fireEvent.press(screen.getByLabelText("Try again"));

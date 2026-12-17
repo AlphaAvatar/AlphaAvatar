@@ -28,7 +28,7 @@ describe("the language, as loaded", () => {
     const preferences = new AppPreferences({ records });
     expect(preferences.snapshot().loaded).toBe(false);
     await preferences.load();
-    expect(preferences.snapshot()).toEqual({ loaded: true, language: "system", saved: "system", save: "saved" });
+    expect(preferences.snapshot()).toEqual({ loaded: true, language: "system", reduceMotion: false, reduceTransparency: false, saved: { language: "system", reduceMotion: false, reduceTransparency: false }, save: "saved" });
   });
 
   it("chosen in an earlier run: restored, the same on every load", async () => {
@@ -39,7 +39,7 @@ describe("the language, as loaded", () => {
     const loading = next.load();
     expect(next.load()).toBe(loading);
     await loading;
-    expect(next.snapshot()).toEqual({ loaded: true, language: "zh-Hans", saved: "zh-Hans", save: "saved" });
+    expect(next.snapshot()).toEqual({ loaded: true, language: "zh-Hans", reduceMotion: false, reduceTransparency: false, saved: { language: "zh-Hans", reduceMotion: false, reduceTransparency: false }, save: "saved" });
   });
 
   it.each([["not JSON"], ['{"language":"fr"}'], ["[]"], ['{"language":null}']])("a record it cannot read (%s): the system's", async (text) => {
@@ -49,7 +49,7 @@ describe("the language, as loaded", () => {
 
   it("the store unreadable: shown all the same, following the system; whether anything is saved, unknown", async () => {
     records.faults.fail("get");
-    expect((await loaded()).snapshot()).toEqual({ loaded: true, language: "system", saved: "system", save: "unknown" });
+    expect((await loaded()).snapshot()).toEqual({ loaded: true, language: "system", reduceMotion: false, reduceTransparency: false, saved: { language: "system", reduceMotion: false, reduceTransparency: false }, save: "unknown" });
   });
 });
 
@@ -58,12 +58,12 @@ describe("choosing", () => {
     const preferences = await loaded();
     const release = records.faults.hold("set");
     preferences.choose("en");
-    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: "system", save: "saving" });
+    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: { language: "system" }, save: "saving" });
 
     release();
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: "en", save: "saved" });
-    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "en" });
+    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: { language: "en" }, save: "saved" });
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "en", reduceMotion: false, reduceTransparency: false });
   });
 
   it("chosen again before the first is saved: written in order, the last one standing, only its outcome shown", async () => {
@@ -76,8 +76,8 @@ describe("choosing", () => {
     release();
     await settle();
 
-    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: "zh-Hans", save: "saved" });
-    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans" });
+    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: { language: "zh-Hans" }, save: "saved" });
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans", reduceMotion: false, reduceTransparency: false });
     expect(seen.at(-1)).toBe("zh-Hans:saved");
     expect(seen).not.toContain("zh-Hans:failed");
   });
@@ -96,11 +96,11 @@ describe("a save that fails", () => {
     records.faults.fail("set");
     preferences.choose("zh-Hans");
     await settle();
-    expect(preferences.snapshot()).toEqual({ loaded: true, language: "zh-Hans", saved: "system", save: "failed" });
+    expect(preferences.snapshot()).toEqual({ loaded: true, language: "zh-Hans", reduceMotion: false, reduceTransparency: false, saved: { language: "system", reduceMotion: false, reduceTransparency: false }, save: "failed" });
 
     preferences.retry();
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: "zh-Hans", save: "saved" });
+    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: { language: "zh-Hans" }, save: "saved" });
   });
 
   it("read back, written after all: saved", async () => {
@@ -108,7 +108,7 @@ describe("a save that fails", () => {
     records.faults.fail("set", 1, { done: true, outcome: "unknown" });
     preferences.choose("en");
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: "en", save: "saved" });
+    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: { language: "en" }, save: "saved" });
   });
 
   it("not even read back: unknown; checking reads it again, choosing nothing again", async () => {
@@ -117,7 +117,7 @@ describe("a save that fails", () => {
     records.faults.fail("get");
     preferences.choose("zh-Hans");
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: "system", save: "unknown" });
+    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: { language: "system" }, save: "unknown" });
 
     const writes = records.writes;
     const release = records.faults.hold("get");
@@ -125,7 +125,7 @@ describe("a save that fails", () => {
     expect(preferences.snapshot().save).toBe("checking");
     release();
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: "zh-Hans", save: "saved" });
+    expect(preferences.snapshot()).toMatchObject({ language: "zh-Hans", saved: { language: "zh-Hans" }, save: "saved" });
     expect(records.writes).toBe(writes);
   });
 
@@ -142,6 +142,46 @@ describe("a save that fails", () => {
     preferences.choose("en");
     release();
     await settle();
-    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: "en", save: "saved" });
+    expect(preferences.snapshot()).toMatchObject({ language: "en", saved: { language: "en" }, save: "saved" });
+  });
+});
+
+describe("the App's own Reduce motion and Reduce transparency (Figma Group / Accessibility 5702:97910)", () => {
+  it("off until chosen; chosen, shown at once and saved with the language in one record; restored by the next start", async () => {
+    const preferences = await loaded();
+    expect(preferences.snapshot()).toMatchObject({ reduceMotion: false, reduceTransparency: false });
+    preferences.choose("zh-Hans");
+    preferences.reduce("motion", true);
+    expect(preferences.snapshot()).toMatchObject({ reduceMotion: true, reduceTransparency: false, save: "saving" });
+    preferences.reduce("transparency", true);
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ reduceMotion: true, reduceTransparency: true, saved: { language: "zh-Hans", reduceMotion: true, reduceTransparency: true }, save: "saved" });
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans", reduceMotion: true, reduceTransparency: true });
+
+    const next = await loaded();
+    expect(next.snapshot()).toMatchObject({ language: "zh-Hans", reduceMotion: true, reduceTransparency: true, save: "saved" });
+    next.reduce("motion", false);
+    await settle();
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "zh-Hans", reduceMotion: false, reduceTransparency: true });
+  });
+
+  it.each([['{"language":"en","reduceMotion":"yes"}'], ['{"language":"en","reduceTransparency":1}'], ['{"language":"en"}']])("a reduction it cannot read (%s) is off, the language kept", async (text) => {
+    records.values.set(KEY, text);
+    expect((await loaded()).snapshot()).toMatchObject({ language: "en", reduceMotion: false, reduceTransparency: false });
+  });
+
+  it("the same as saved: nothing written; a save that fails: read back, not saved, the choice still shown, saved again on Save again", async () => {
+    const preferences = await loaded();
+    preferences.reduce("motion", false);
+    await settle();
+    expect(records.writes).toBe(0);
+
+    records.faults.fail("set");
+    preferences.reduce("transparency", true);
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ reduceTransparency: true, saved: { reduceTransparency: false }, save: "failed" });
+    preferences.retry();
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ reduceTransparency: true, saved: { reduceTransparency: true }, save: "saved" });
   });
 });

@@ -21,7 +21,7 @@ import type { ClientProfile } from "../../services/runtime";
 import type { AvatarView } from "../../protocol";
 import type { host } from "../../i18n/messages/host/en";
 import type { StateTone } from "../../theme";
-import type { Evidence, FactModel } from "../content/blocks";
+import type { FactModel } from "../content/blocks";
 import { versionAdvice } from "./versions";
 
 export type FactText = typeof host.facts;
@@ -32,13 +32,28 @@ export function clockTime(at: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+/** `YYYY-MM-DD`, in this device's time. */
+function dateOf(at: number): string {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 /** A time the Host or the registry gives as ISO 8601, as `YYYY-MM-DD HH:MM` in this device's time. */
 export function dateTime(iso: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return iso;
-  const date = new Date(at);
-  const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return `${day} ${clockTime(at)}`;
+  return `${dateOf(at)} ${clockTime(at)}`;
+}
+
+/** When something was observed, as an evidence line says it (Figma C06): its day from now (today,
+ * yesterday, or its date) and its time, to the second where two readings are told apart. */
+export type Day = { readonly day: "today" | "yesterday" | "earlier"; readonly date: string; readonly time: string };
+
+export function dayOf(at: number, now: number, seconds = false): Day {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  const time = seconds ? `${clockTime(at)}:${String(new Date(at).getSeconds()).padStart(2, "0")}` : clockTime(at);
+  return { day: days <= 0 ? "today" : days === 1 ? "yesterday" : "earlier", date: dateOf(at), time };
 }
 
 /** When something was checked, from now: "just now", "5 min ago", or its time. */
@@ -47,13 +62,6 @@ export function ago(at: number, now: number, text: FactText): string {
   if (seconds < 60) return text.justNow;
   if (seconds < 3600) return text.minutesAgo(Math.floor(seconds / 60));
   return text.at(clockTime(at));
-}
-
-/** A fact's evidence in words, from its own fields: the check that read it, and its freshness
- * (current, last seen at its own time, or unknown). */
-export function evidenceLine(evidence: Evidence, text: FactText): string {
-  const fresh = evidence.freshness === "unknown" || evidence.at === null ? text.unknown : evidence.freshness === "current" ? text.current : text.lastSeenAt(clockTime(evidence.at));
-  return text.source(evidence.source, fresh);
 }
 
 /** How fresh a fact is, as a card's caption says it after its name. */
@@ -80,14 +88,12 @@ function observedFact<T>(
   text: FactText,
 ): FactModel {
   const caption = text.caption(name, freshness(observed, text));
-  // Its own reading: this observation's freshness and time, never another's or the page's.
-  const evidence = { source: name, freshness: observed.freshness, at: observed.freshness === "unknown" ? null : observed.at };
-  if (observed.freshness === "unknown") return { caption, ...unknown, evidence };
+  if (observed.freshness === "unknown") return { caption, ...unknown };
   const fact = shown(observed.value);
   if (observed.freshness === "current") {
-    return { caption, ...fact, lines: [...(fact.lines ?? []), text.checkedLine(ago(observed.at, now, text))], evidence };
+    return { caption, ...fact, lines: [...(fact.lines ?? []), text.checkedLine(ago(observed.at, now, text))] };
   }
-  return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive", evidence };
+  return { caption, ...fact, title: text.lastSeen(fact.title), tone: fact.tone === undefined ? undefined : "inactive" };
 }
 
 /** The route the last check took, when it is another than the usual one (the address shown).
@@ -161,21 +167,19 @@ export function connectionInUse(state: ConnectionState, entry: HostEntry, client
   return other !== null ? [text.inUse.other(other)] : [text.inUse.usual];
 }
 
-/** The routes card: which route answered (or none), from what the last check found. */
-/** `client`: what this App is: a browser's limits are said as a browser's, a build's as a build's. */
-export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile, text: FactText): FactModel {
+/** What the last check found of the routes, line by line, apart from when it was checked (the
+ * routes card adds that; C06 says it in its evidence line). `client`: what this App is: a
+ * browser's limits are said as a browser's, a build's as a build's. */
+export function routeLines(state: ConnectionState, entry: HostEntry, client: ClientProfile, text: FactText): string[] {
   const r = text.routes;
   const web = client.kind === "browser";
   const { link, route } = state;
-  const { title, tone } = linkFact(state, client, text);
   const lines: string[] = [];
   const count = entry.routes.length;
-  const checked = link.checkedAt === null ? null : state.checking ? text.checkedAgain(ago(link.checkedAt, now, text)) : text.checkedLine(ago(link.checkedAt, now, text));
   if (entry.local) {
     // This computer's Host: no route, no address, no network; the application reaches it.
     lines.push(link.state === "reachable" ? r.localReached : link.state === "unreachable" ? r.localUnanswered : r.localOnly);
-    if (checked !== null) lines.push(checked);
-    return { caption: r.localCaption, title, tone, lines, testID: "fact-routes" };
+    return lines;
   }
   switch (link.state) {
     case "unknown":
@@ -217,11 +221,19 @@ export function routesFact(state: ConnectionState, entry: HostEntry, now: number
       break;
   }
   if (link.state !== "reachable" && link.lastReachableAt !== null) lines.push(r.lastReached(clockTime(link.lastReachableAt)));
-  if (checked !== null) lines.push(checked);
-  return { caption: r.caption, title, tone, lines, testID: "fact-routes" };
+  return lines;
 }
 
-function identityShown(value: IdentityValue, entry: HostEntry, text: FactText): Omit<FactModel, "caption"> {
+/** The routes card: which route answered (or none), from what the last check found, and when. */
+export function routesFact(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile, text: FactText): FactModel {
+  const { link } = state;
+  const { title, tone } = linkFact(state, client, text);
+  const checked = link.checkedAt === null ? [] : [state.checking ? text.checkedAgain(ago(link.checkedAt, now, text)) : text.checkedLine(ago(link.checkedAt, now, text))];
+  return { caption: entry.local ? text.routes.localCaption : text.routes.caption, title, tone, lines: [...routeLines(state, entry, client, text), ...checked], testID: "fact-routes" };
+}
+
+/** The identity's reading in words (its card's title and lines, the fingerprint as `code`). */
+export function identityShown(value: IdentityValue, entry: HostEntry, text: FactText): Omit<FactModel, "caption"> {
   const t = text.identity;
   switch (value.state) {
     case "new":
@@ -241,23 +253,25 @@ export function identityFact(state: ConnectionState, entry: HostEntry, now: numb
   return observedFact(text.identity.caption, state.identity, now, { title: text.notChecked }, (value) => identityShown(value, entry, text), text);
 }
 
-export function transportFact(state: ConnectionState, now: number, client: ClientProfile, text: FactText): FactModel {
+/** The transport's reading in words (the TLS key in use, where there is one, as `code`). */
+export function transportShown(value: TransportValue, client: ClientProfile, text: FactText): Omit<FactModel, "caption"> {
   const t = text.transport;
-  const web = client.kind === "browser";
-  return observedFact(t.caption, state.transport, now, { title: text.notChecked }, (value: TransportValue) => {
-    switch (value.state) {
-      case "plain_loopback":
-        return { title: t.plain, lines: [t.plainLine] };
-      case "system_trusted":
-        return { title: web ? t.browserTrusted : t.deviceTrusted, lines: web ? [t.browserLine] : [] };
-      case "pinned":
-        return value.listed === false ? { title: t.unlisted, code: value.key, lines: [t.unlistedLine] } : { title: t.pinned, code: value.key, lines: [t.pinnedLine] };
-      case "untrusted":
-        return { title: t.untrusted, code: value.key, lines: [t.untrustedLine] };
-      case "this_computer":
-        return { title: t.thisComputer, lines: [t.thisComputerLine] };
-    }
-  }, text);
+  switch (value.state) {
+    case "plain_loopback":
+      return { title: t.plain, lines: [t.plainLine] };
+    case "system_trusted":
+      return client.kind === "browser" ? { title: t.browserTrusted, lines: [t.browserLine] } : { title: t.deviceTrusted, lines: [] };
+    case "pinned":
+      return value.listed === false ? { title: t.unlisted, code: value.key, lines: [t.unlistedLine] } : { title: t.pinned, code: value.key, lines: [t.pinnedLine] };
+    case "untrusted":
+      return { title: t.untrusted, code: value.key, lines: [t.untrustedLine] };
+    case "this_computer":
+      return { title: t.thisComputer, lines: [t.thisComputerLine] };
+  }
+}
+
+export function transportFact(state: ConnectionState, now: number, client: ClientProfile, text: FactText): FactModel {
+  return observedFact(text.transport.caption, state.transport, now, { title: text.notChecked }, (value) => transportShown(value, client, text), text);
 }
 
 export function compatibilityFact(state: ConnectionState, now: number, text: FactText): FactModel {
@@ -268,7 +282,8 @@ export function compatibilityFact(state: ConnectionState, now: number, text: Fac
   }, text);
 }
 
-function authorizationShown(value: AuthorizationValue, text: FactText): Omit<FactModel, "caption"> {
+/** This device's authorization as read, in words. */
+export function authorizationShown(value: AuthorizationValue, text: FactText): Omit<FactModel, "caption"> {
   const t = text.authorization;
   switch (value.state) {
     case "unpaired":
@@ -452,18 +467,6 @@ export function runningConfiguration(state: ConnectionState, now: number, text: 
     changed: value.changed_files.length > 0 ? value.changed_files.join(", ") : t.noList,
     read,
   };
-}
-
-/** The Host behind the connection, for diagnosis. */
-export function hostFact(state: ConnectionState, now: number, text: FactText): FactModel {
-  const t = text.host;
-  const { count, lastAt } = state.restarts;
-  const restarts = count === 0 ? null : t.restarts(count, lastAt === null ? null : clockTime(lastAt));
-  const fact = observedFact(t.caption, state.host, now, { title: text.unknown }, (facts) => ({
-    title: t.version(facts.version),
-    lines: [t.build(facts.protocol, facts.buildId), t.started(dateTime(facts.startedAt))],
-  }), text);
-  return restarts === null ? fact : { ...fact, lines: [...(fact.lines ?? []), restarts] };
 }
 
 /**

@@ -5,11 +5,23 @@
  * the cancel comes first, so focus starts on the choice that changes nothing.
  */
 import type { ReactNode } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { colors, radius, space, type } from "../../theme";
 import { Button, type ButtonProps } from "./inputs";
-import { useLayout } from "../shell/layout";
+import { useEntrance, useLayout, useMaterial } from "../shell/layout";
+
+/** The dialog's surface: overlay glass, coming in as what opens over a page does. */
+function DialogSurface({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  const { compact } = useLayout();
+  const surface = useMaterial("overlay");
+  const entrance = useEntrance();
+  return (
+    <Animated.View testID="dialog" style={[styles.dialog, surface, compact && styles.dialogCompact, entrance]} accessibilityViewIsModal accessibilityRole="alert" accessibilityLabel={title}>
+      {children}
+    </Animated.View>
+  );
+}
 
 export function Dialog({
   visible,
@@ -31,7 +43,7 @@ export function Dialog({
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onCancel.onPress} supportedOrientations={["portrait", "landscape"]}>
       <View style={styles.scrim}>
-        <View testID="dialog" style={[styles.dialog, compact && styles.dialogCompact]} accessibilityViewIsModal accessibilityRole="alert" accessibilityLabel={title}>
+        <DialogSurface title={title}>
           <ScrollView contentContainerStyle={styles.body}>
             <Text accessibilityRole="header" style={[type.headingMedium, styles.title]}>
               {title}
@@ -45,7 +57,7 @@ export function Dialog({
               <Button key={action.label} {...action} wide={compact} />
             ))}
           </View>
-        </View>
+        </DialogSurface>
       </View>
     </Modal>
   );
@@ -57,8 +69,6 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 560,
     maxHeight: "90%",
-    backgroundColor: colors.canvas,
-    borderColor: colors.border,
     borderWidth: 1,
     borderRadius: radius.lg,
     padding: space.lg,

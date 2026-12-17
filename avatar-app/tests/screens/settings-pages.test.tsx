@@ -6,9 +6,9 @@
  * command.
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
-import { StyleSheet } from "react-native";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 
 import { hostSummary } from "../../src/components/host/facts";
 import { TextProvider } from "../../src/i18n";
@@ -56,13 +56,13 @@ const NONE: RegistrySnapshot = { state: "ready", failure: null, hosts: [], selec
 const UNREADABLE: RegistrySnapshot = { state: "failed", failure: "read_failed", hosts: [], selectedId: null };
 
 describe("Settings itself (Figma S00 3390:53817, 3390:55299, 3390:56845)", () => {
-  it.each([1440, 1024, 390])("at %i (S00 3372:3502): App preferences and Hosts under App and Hosts; after them, under Get started, Connect another device (Add a Host) and Set up a Host (Get AlphaAvatar), each a navigation row", async (width) => {
+  it.each([1440, 1024, 390])("at %i (S00 3372:3502): Preferences and Hosts under App and Hosts; after them, under Get started, Connect another device (Add a Host) and Set up a Host (Get AlphaAvatar), each a navigation row", async (width) => {
     mockWidth.value = width;
     await render(<SettingsScreen />);
     expect(screen.getAllByRole("header", { name: "Settings" }).length).toBeGreaterThan(0);
     expect(screen.getByText("Preferences for this device, and access to your Hosts.")).toBeTruthy();
     const all = buttons();
-    const rows = [all.indexOf("App preferences, Appearance and language."), all.indexOf("Hosts, Choose a Host to manage. This does not switch execution for the App.")];
+    const rows = [all.indexOf("Preferences, Appearance and language."), all.indexOf("Hosts, Choose a Host to manage. This does not switch execution for the App.")];
     const actions = ["Connect another device, Use an invitation or connect manually.", "Set up a Host, Get AlphaAvatar and choose an installation method."].map((label) => all.indexOf(label));
     expect([...rows, ...actions].every((index) => index >= 0)).toBe(true);
     expect(Math.max(...rows)).toBeLessThan(Math.min(...actions)); // After the rows
@@ -75,7 +75,7 @@ describe("Settings itself (Figma S00 3390:53817, 3390:55299, 3390:56845)", () =>
     expect(screen.queryByText(/^Updates$/)).toBeNull();
     expect(all.filter((label) => /^(Update|Check for updates|Install)/.test(label))).toEqual([]);
 
-    await press(/^App preferences, /);
+    await press(/^Preferences, /);
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
     await press(/^Hosts, /);
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/hosts");
@@ -161,7 +161,7 @@ describe("in Simplified Chinese", () => {
     const shown = await render(zh(<SettingsScreen />));
     expect(screen.getAllByRole("header", { name: "设置" }).length).toBeGreaterThan(0);
     expect(screen.getByText("此设备上的偏好，以及你可以访问的 Host。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "App 偏好, 外观和语言。" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "偏好设置, 外观和语言。" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hosts, 选择要管理的 Host。这不会切换 App 的执行来源。" })).toBeTruthy();
     expect(buttons()).toEqual(expect.arrayContaining(["连接另一台设备, 使用邀请，或手动连接。", "设置一台 Host, 获取 AlphaAvatar，并选择安装方式。"]));
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
@@ -184,44 +184,89 @@ describe("in Simplified Chinese", () => {
 });
 
 describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:11353, 5093:7818–8510; S02–S07)", () => {
-  const snapshot = (change: Partial<PreferencesSnapshot>): PreferencesSnapshot => ({ loaded: true, language: "system", saved: "system", save: "saved", ...change });
-  const prefs = (change: Partial<PreferencesSnapshot>) => <PreferencesScreen preferences={snapshot(change)} onLanguage={jest.fn()} />;
-  const actions = { choose: jest.fn(), retry: jest.fn(), check: jest.fn() };
+  const NONE = { language: "system", reduceMotion: false, reduceTransparency: false } as const;
+  type Change = Omit<Partial<PreferencesSnapshot>, "saved"> & { readonly saved?: Partial<PreferencesSnapshot["saved"]> };
+  const snapshot = ({ saved, ...change }: Change): PreferencesSnapshot => ({ loaded: true, ...NONE, save: "saved", ...change, saved: { ...NONE, ...saved } });
+  const actions = { choose: jest.fn(), reduce: jest.fn(), retry: jest.fn(), check: jest.fn() };
+  const prefs = (change: Change, own: typeof actions = actions) => <PreferencesScreen preferences={snapshot(change)} actions={own} onLanguage={jest.fn()} />;
+  const ownActions = () => ({ choose: jest.fn(), reduce: jest.fn(), retry: jest.fn(), check: jest.fn() });
 
   it("review of 0c75c441, item 3: Appearance and Language, one grouped panel, a hairline between them", async () => {
     await render(prefs({}));
     expect(rowGroupOf(screen.getByLabelText(/^Appearance, /))).toEqual({ rows: [expect.stringMatching(/^Appearance, /), expect.stringMatching(/^Language, /)], hairlines: 1 });
   });
 
-  it("App preferences in English: following the system, only what is shown; a language chosen, saved; saving, not yet confirmed", async () => {
+  it("stage 5, Accessibility (Figma Group / Accessibility 5702:97910): Reduce motion and Reduce transparency, switches turned by a press or Space, each saying when this device's settings already reduce it", async () => {
+    const own = ownActions();
+    const shown = await render(prefs({ reduceTransparency: true }, own));
+    const motion = () => screen.getByRole("switch", { name: "Reduce motion" });
+    const transparency = () => screen.getByRole("switch", { name: "Reduce transparency" });
+    expect(motion().props.accessibilityState).toEqual({ checked: false });
+    expect(transparency().props.accessibilityState).toEqual({ checked: true });
+    expect(motion().props.accessibilityHint).toBe("Replace movement with short fades.");
+    expect(transparency().props.accessibilityHint).toBe("Use opaque surfaces without blur.");
+    await fireEvent.press(motion());
+    expect(own.reduce).toHaveBeenLastCalledWith("motion", true);
+    await fireEvent.press(transparency());
+    expect(own.reduce).toHaveBeenLastCalledWith("transparency", false);
+    expect(rowGroupOf(motion())).toEqual({ rows: ["Reduce motion", "Reduce transparency"], hairlines: 1 });
+
+    // The system already reduces motion: the row says so, whatever the App's own switch.
+    const reading = AccessibilityInfo.isReduceMotionEnabled;
+    AccessibilityInfo.isReduceMotionEnabled = () => Promise.resolve(true);
+    try {
+      await shown.unmount();
+      await render(prefs({}, own));
+      await act(async () => undefined);
+      expect(motion().props.accessibilityHint).toBe("Replace movement with short fades. This device's settings already reduce it.");
+    } finally {
+      AccessibilityInfo.isReduceMotionEnabled = reading;
+    }
+  });
+
+  it("stage 5: a change whose save failed offers Save again, one not confirmed Keep checking, under the groups", async () => {
+    const own = ownActions();
+    const shown = await render(prefs({ reduceMotion: true, save: "failed" }, own));
+    expect(screen.getByText("Your last change wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Save again"));
+    expect(own.retry).toHaveBeenCalledTimes(1);
+    await shown.rerender(prefs({ reduceMotion: true, save: "unknown" }, own));
+    await fireEvent.press(screen.getByLabelText("Keep checking"));
+    expect(own.check).toHaveBeenCalledTimes(1);
+    await shown.rerender(prefs({ reduceMotion: true }, own));
+    expect(screen.queryByLabelText("Save again")).toBeNull();
+    expect(screen.queryByLabelText("Keep checking")).toBeNull();
+  });
+
+  it("Preferences in English: following the system, only what is shown; a language chosen, saved; saving, not yet confirmed", async () => {
     const shown = await render(prefs({}));
     expect(screen.getByText("Currently using English")).toBeTruthy();
     expect(screen.getByText("Changes apply on this device. Save status is shown with each change.")).toBeTruthy();
-    await shown.rerender(prefs({ language: "en", saved: "en" }));
+    await shown.rerender(prefs({ language: "en", saved: { language: "en" } }));
     expect(screen.getByText("Currently using English · Saved")).toBeTruthy();
-    expect(screen.getByText("Language preference saved on this device.")).toBeTruthy();
+    expect(screen.getByText("Changes apply on this device. Save status is shown with each change.")).toBeTruthy();
     await shown.rerender(prefs({ language: "en", save: "saving" }));
     expect(screen.getByText("Currently using English · Saving")).toBeTruthy();
-    expect(screen.getByText("The display language has changed. Saving this choice is not yet confirmed.")).toBeTruthy();
+    expect(screen.getByText("Your change applies now. Saving it is not yet confirmed.")).toBeTruthy();
   });
 
   it.each([
-    [{ language: "zh-Hans", saved: "zh-Hans" }, "当前显示：简体中文 · 已保存", "更改仅适用于此设备。语言偏好已保存。"],
-    [{}, "当前显示：简体中文", "已保存“跟随系统”。系统语言变化时，此 App 会随之切换。"],
-    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "界面已使用简体中文。正在保存偏好，你可以继续使用 App。"],
-    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "语言偏好未保存。界面仍使用简体中文；打开“语言”可以重试保存。"],
-    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "语言保存结果尚未确认。界面仍使用简体中文；打开“语言”继续检查。"],
-  ] as const)("App preferences in Chinese, %j: the row and the note as the design's", async (change, detail, note) => {
+    [{ language: "zh-Hans", saved: { language: "zh-Hans" } }, "当前显示：简体中文 · 已保存", "更改仅应用于本机，每次更改都会显示保存状态。"],
+    [{}, "当前显示：简体中文", "更改仅应用于本机，每次更改都会显示保存状态。"],
+    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "更改已生效，正在保存，你可以继续使用 App。"],
+    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "上一次更改未保存到本机，在 App 重新启动之前仍然有效。"],
+    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "上一次更改是否已保存尚未确认。"],
+  ] as const)("Preferences in Chinese, %j: the row and the note as the design's", async (change, detail, note) => {
     await render(zh(prefs(change)));
     expect(screen.getByText(detail)).toBeTruthy();
     expect(screen.getByText(note)).toBeTruthy();
   });
 
   it("Language: saving System says the display follows this device; another choice names the one saved before", async () => {
-    const shown = await render(<LanguageScreen preferences={snapshot({ language: "system", saved: "en", save: "saving" })} actions={actions} onDone={jest.fn()} />);
+    const shown = await render(<LanguageScreen preferences={snapshot({ language: "system", saved: { language: "en" }, save: "saving" })} actions={actions} onDone={jest.fn()} />);
     expect(screen.getByText("Display: English, following this device.")).toBeTruthy();
     expect(screen.getByText("The new choice has not been confirmed saved.")).toBeTruthy();
-    await shown.rerender(<LanguageScreen preferences={snapshot({ language: "en", saved: "system", save: "saving" })} actions={actions} onDone={jest.fn()} />);
+    await shown.rerender(<LanguageScreen preferences={snapshot({ language: "en", saved: { language: "system" }, save: "saving" })} actions={actions} onDone={jest.fn()} />);
     expect(screen.getByText("Previous saved choice: System. Saving is not yet confirmed.")).toBeTruthy();
   });
 

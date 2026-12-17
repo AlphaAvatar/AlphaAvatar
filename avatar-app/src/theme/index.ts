@@ -1,20 +1,20 @@
 /**
  * The App's visual values, named after the design's variables (Figma AlphaAvatar, App design
- * system): one dark appearance, Geist type, the runtime state colors. Colors with an alpha are
- * `#rrggbbaa`, as the design gives them.
+ * system): one dark appearance, Geist type, the runtime state colors, the surfaces' materials and
+ * motion. Colors with an alpha are `#rrggbbaa`, as the design gives them.
  */
+import { Platform, type ViewStyle } from "react-native";
 
 export const colors = {
   canvas: "#02040b",
   text: "#ffffff",
   textSecondary: "#ffffff94",
-  /** The navigation column and the header's edge. */
-  navigation: "#ffffff0b",
+  /** The header's edge (the navigation column's own surface is `materials.navigation`). */
   navigationEdge: "#ffffff11",
   /** A row chosen in the navigation column. */
   selected: "#ffffff1a",
-  /** Glass panels, and the cards inside them. */
-  glass: "#12162085",
+  /** The cards inside glass panels (the panels themselves are `materials.panel`), and an outlined
+   * card's edge. */
   glassEdge: "#ffffff11",
   card: "#ffffff0b",
   border: "#ffffff1a",
@@ -46,10 +46,14 @@ export const colors = {
   progressTrack: "#00000033",
   progress: "#60a5fa",
   scrim: "#000000b3",
-  /** A single choice's options (App / Settings / Single choice row): their surface, the chosen
-   * one's, and the hairlines between them. */
+  /** A single choice's options (App / Settings / Single choice row 5084:19300): their surface, the
+   * chosen one's, hovered and pressed (either), the keyboard focus drawn inside the row, and the
+   * hairlines between them. */
   choice: "#121620",
   choiceSelected: "#172945",
+  choiceHover: "#1a2130",
+  choicePressed: "#213047",
+  choiceFocus: "#59a3ff",
   choiceEdge: "#292e38",
 } as const;
 
@@ -123,4 +127,49 @@ export const size = {
   icon: 16,
   /** A row's symbol (Settings / Symbol): what the row is about, before its name. */
   symbol: 20,
+} as const;
+
+/**
+ * The surfaces' materials (Brand System, Product UI Colors & Materials 1238:66 and Edge-attached
+ * glass navigation 1606:18; App / Surface / Overlay glass 3999:6109): a translucent fill, a
+ * background blur, a soft drop shadow and a one-point highlight along the top edge.
+ * - `panel`: reading panels (Product UI / Glass / Panel);
+ * - `navigation`: the full-height navigation column (4.5% white, 18 point blur), no shadow;
+ * - `overlay`: what opens over a page, a menu or a dialog (App / Surface / Overlay glass).
+ * The blur is drawn where the platform draws one (the Web); elsewhere the fill stands alone.
+ * With the system's Reduce Transparency every surface is `opaque`, with no blur, keeping its edge
+ * and shadow (App / Surface / Reduced transparency).
+ */
+export const materials = {
+  panel: { fill: "#12162085", edge: "#ffffff11", blur: 18, shadow: true },
+  navigation: { fill: "#ffffff0b", edge: "#ffffff11", blur: 18, shadow: false },
+  overlay: { fill: "#121620b8", edge: "#ffffff1f", blur: 32, shadow: true },
+  opaque: "#121620",
+  /** The drop shadow (y 12, blur 28, spread −8) and the top highlight (y 1) of panels and overlays. */
+  shadow: "0px 12px 28px -8px #09132117, inset 0px 1px 0px 0px #ffffff11",
+} as const;
+
+export type Material = keyof Omit<typeof materials, "opaque" | "shadow">;
+
+/** A surface's fill, edge color, shadow and blur, as the system's transparency setting allows;
+ * its edge's width, radius and placement stay with the view that has the edge. */
+export function material(kind: Material, reducedTransparency: boolean): ViewStyle {
+  const { fill, edge, blur, shadow } = materials[kind];
+  // The blur is a Web style React Native's types do not name.
+  const backdrop = !reducedTransparency && Platform.OS === "web" ? ({ backdropFilter: `blur(${blur}px)` } as ViewStyle) : {};
+  return { backgroundColor: reducedTransparency ? materials.opaque : fill, borderColor: edge, ...(shadow ? { boxShadow: materials.shadow } : {}), ...backdrop };
+}
+
+/**
+ * Motion (Product UI / Liquid glass & motion 1625:87; App / Motion / Shared / Popover 3873:5515):
+ * motion answers a change of state and never plays by itself; an action never waits for it.
+ * What opens over a page rises 12 points and fades in, in 240 ms on one easing. With the system's
+ * Reduce Motion nothing travels, stretches or scales: opacity only, in 100 ms at most.
+ */
+export const motion = {
+  /** cubic-bezier(0.2, 0.8, 0.2, 1). */
+  easing: [0.2, 0.8, 0.2, 1] as const,
+  enter: 240,
+  rise: 12,
+  reducedFade: 100,
 } as const;

@@ -19,8 +19,8 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Page | Route | Goes up to | Listed under |
 | --- | --- | --- | --- |
 | Settings | `/settings` | (none) | This App: Overview |
-| App preferences | `/settings/preferences` | Settings | This App: App preferences |
-| Language | `/settings/preferences/language` | App preferences | This App: App preferences |
+| Preferences | `/settings/preferences` | Settings | This App: Preferences |
+| Language | `/settings/preferences/language` | Preferences | This App: Preferences |
 | Hosts | `/settings/hosts` | Settings | This App: Hosts |
 | A Host's Overview | `/settings/host/<id>` | Hosts | This Host: Overview |
 | Its Connection details | `/settings/host/<id>/connection` | the Host's Overview | This Host: Overview |
@@ -68,7 +68,7 @@ A Host's Access, Setup and Connection details go up to the Host's Overview, and 
 A view inside the Access page (the invitation form, an invitation, a request and its details, a device and its authorization) adds itself to the path after Access, which returns to the list: nothing is sent, withdrawn or cancelled by it.
 Adding a Host opened from Settings goes up through Add Host to Add a Host, and through Hosts or Settings out of it, closing it up to that page.
 
-A page action that returns is the page's own: the Language page's Done returns to App preferences; the save mode opened from pairing (Change save mode) returns to that pairing page when done.
+A page action that returns is the page's own: the Language page's Done returns to Preferences; the save mode opened from pairing (Change save mode) returns to that pairing page when done.
 In the Host window, which has no path, each view keeps one Back at the top: to Access from a view, to the window's home from Access. Recovering access has none while an operation or its result is pending (the system's prompt, opening or closing the window, a window open, a result not known, another Host answering): going back would drop the operation being checked, and verifying again would send a new one; the window's Close stays.
 On the first launch of the desktop application, this computer's Host's page has Settings' frame but is getting started's: its Back to app closes getting started where it belongs (Interaction), never to the App's start, which would show it again.
 
@@ -86,7 +86,7 @@ The pairing page remembers which invitation each history entry took: coming back
 - **Access.** A change sent (a decision, an invitation, a revocation, a change of remote access) is held until the Host settles it, whatever page comes and goes; Keep checking and Continue checking ask about the same operation, never make it again.
 - **Disconnect, Forget and Revoke** each change one thing ([Hosts in the App](hosts.md#disconnect-forget-and-revoke)): disconnecting and forgetting are asked on the Host's Connection page, revoking is the Host's, from Access.
 - **Save mode.** Leaving the page keeps a move as it stands; Check local save reads back the same move, and Retry local move is a new attempt only after one that did not move.
-- **App preferences.** Keep checking reads back the same save; choosing again is never needed.
+- **Preferences.** Keep checking reads back the same save; choosing again is never needed.
 
 ### The Host window
 
@@ -126,12 +126,12 @@ The layouts follow the design's four frames, chosen by the width the text has (t
 | --- | --- | --- |
 | Large | 1680 and more | A column of 272: Back to app, then the section's pages; the path in the header. |
 | Laptop | 1180 and more | The same, in a column of 232. |
-| Tablet | 720 and more | No column: the path, and Back to app at the header's end; a Host's functions behind the current one's menu, opening as a drawer. |
-| Mobile | below 720 | The page just above and Back to app, as outlined buttons (a long name in two lines at most, said whole); a Host's functions behind the current one's menu, opening under it. If both buttons do not fit with room for a word of the page above, Back to app goes under it, whole. |
+| Tablet | 720 and more | No column; the compact header: the path to the page above on the left, the page under it; a Host's functions in the middle, behind the current one's menu; Back to app, a round button, on the right. |
+| Mobile | below 720 | The same compact header: the page just above on the left (its name on one line, said whole), a Host's functions in the middle, Back to app on the right. |
 
 Every layout keeps the same order of focus as it reads: navigation, header, page, the page's actions.
 A page's actions follow its content, inside the scroll: from the text's edge, the main one last; on a phone one under another, each the column's width, the main one first.
-On a phone, Settings itself shows only Back to app at the header's start; its title is the page's heading.
+The compact header's middle stays centered while the left leaves it room, moves right of a long left (at least 12 points from each side), and when even that is short (a large text on a narrow phone) its label ends in an ellipsis on one line, as the left's does, never over its neighbours; both are said whole. The menu opens under it. Settings itself has no page above: on a phone it shows only Back to app; its title is the page's heading.
 A section's functions are not numbered; a flow's steps are, and only the column shows them.
 The section menu says which function is current; choosing another takes this page's place, and the current one, the scrim or Escape only closes it.
 This App's pages have no menu without the column (Figma S01, C04): Settings itself lists them, and each goes up to it. A page reached by a link whose function is not listed for this device (a Host's Access before pairing) is named in the menu as itself; no other function is said to be current, and the restriction stays.

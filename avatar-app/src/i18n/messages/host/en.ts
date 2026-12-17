@@ -87,8 +87,6 @@ export const host = {
     lastSeen: (title: string) => `Last seen: ${title}`,
     checked: (when: string) => `Checked ${when}`,
     checkedLine: (when: string) => `Checked ${when}.`,
-    /** A fact's evidence: the check that read it, and how fresh that reading is. */
-    source: (name: string, fresh: string) => `Source: ${name} · ${fresh}`,
     checkedAgain: (when: string) => `Checked ${when}; checking again.`,
     notChecked: "Not checked yet",
     summary: {
@@ -322,26 +320,88 @@ export const host = {
   },
 };
 
+/** When an evidence line says something was observed (components/host/facts.ts `dayOf`). */
+type Day = { readonly day: "today" | "yesterday" | "earlier"; readonly date: string; readonly time: string };
+
 /** A Host's Connection details on this device (Figma C05, C40, C41): its evidence, disconnecting
  * it, forgetting it, where its credential is kept. */
 export const connection = {
-  inUse: "Connection in use",
-  identity: "Host identity",
-  access: "Your access",
-  compatibility: "Compatibility",
-  disconnectNote: "Disconnecting keeps saved access and does not stop Avatar.",
-  disconnectNoteLocal: "Disconnecting this App keeps saved information and does not stop Avatar.",
+  /** The page's heading (Figma C06 D1, TE, TFail): the connection in a few words after the Host's name. */
+  heading: {
+    lead: (name: string, how: string) => `${name} · ${how}`,
+    direct: { wifi: "Connected directly over Wi-Fi", wired: "Connected directly over a wired network", cellular: "Connected directly over cellular", none: "Connected directly", unknown: "Connected directly" },
+    relay: "Connected through the encrypted relay",
+    local: "Connected on this computer",
+    attention: "Verification needs attention. Reconnect before using saved access.",
+    failedTitle: "Identity check failed",
+    failedLead: "The saved identity does not match. Access is paused. Confirm the device before you try again.",
+    checkAgain: "Check again",
+  },
+  /** The evidence panel's rows (Figma C06 D1): a name, a value, and what observed it when. */
+  rows: {
+    inUse: "Connection in use",
+    address: "Address and source",
+    transport: "Transport",
+    identity: "Identity",
+    compatibility: "Compatibility",
+    access: "Access",
+    key: "TLS public key",
+    fingerprint: "Host identity fingerprint",
+    host: "Host",
+  },
+  /** How fresh a reading is, said before its value: read before and not since is out of date. */
+  fresh: { current: "Current", last_seen: "Out of date", unknown: "Unknown", failed: "Failed" },
+  values: {
+    routes: { local: "This computer", lan: "Direct · Local network", remote: "Direct · Internet", relay: "Encrypted relay" },
+    encrypted: "Encrypted connection",
+    matchesDevice: "Matches the saved device",
+    compatible: "Compatible with this app",
+    lastVerified: "Last verified value only",
+    notRead: "Not read yet",
+    matchesRecord: "Matches the signed record",
+    notInRecord: "Not in the signed record",
+    notTrusted: "Not trusted",
+    noKey: "No key to compare: a certificate this device trusts",
+    noKeyBrowser: "No key to compare: a certificate this browser trusts",
+    matchesIdentity: "Matches the saved identity",
+    notSavedYet: "Not saved yet",
+    differentHost: "Different Host",
+    unreadIdentity: "Couldn't read the signed identity",
+    notVerified: "Not verified",
+    noFingerprint: "No fingerprint read or saved",
+  },
+  /** What observed a value (this device, the identity check, the Host), and when. */
+  evidence: {
+    thisDevice: (when: string) => `This device · ${when}`,
+    published: (name: string) => `Published by ${name}`,
+    entered: "Entered on this device",
+    identity: (when: string) => `Identity check · ${when}`,
+    host: (name: string, when: string) => `${name} · ${when}`,
+    key: (when: string) => `TLS handshake · This device · ${when}`,
+    fingerprint: (name: string, when: string) => `Signed identity · ${name} · ${when}`,
+    saved: (when: string | null) => (when === null ? "Saved on this device" : `Saved on this device · ${when}`),
+  },
+  when: {
+    time: (d: Day) => (d.day === "today" ? d.time : d.day === "yesterday" ? `Yesterday at ${d.time}` : `${d.date} ${d.time}`),
+    stamp: (d: Day) => (d.day === "today" ? `Today at ${d.time}` : d.day === "yesterday" ? `Yesterday at ${d.time}` : `${d.date} ${d.time}`),
+    verified: (d: Day) => (d.day === "earlier" ? `Verified ${d.date} ${d.time}` : `Verified ${d.day} at ${d.time}`),
+    readFailed: (d: Day) => (d.day === "earlier" ? `Read failed ${d.date} ${d.time}` : `Read failed ${d.day} at ${d.time}`),
+    confirmed: (d: Day) => (d.day === "earlier" ? `Confirmed ${d.date} ${d.time}` : `Confirmed ${d.day} at ${d.time}`),
+  },
+  /** What this device keeps for the Host (Figma C06 Saved on this device): one row. */
+  kept: {
+    held: "Device identity and access saved",
+    identityOnly: "Device identity saved · Not paired",
+    addressOnly: "Address saved · Not paired",
+    pairing: "Device identity saved · Pairing not finished",
+    unknown: "Access unknown: secure storage could not be read",
+    keepsBoth: "Disconnecting keeps both.",
+    keeps: "Disconnecting keeps what is saved.",
+    disconnected: "Disconnected on this device. What is saved is kept.",
+    localKeeps: "Disconnecting this App keeps it and does not stop Avatar.",
+  },
   disconnect: "Disconnect…",
   reconnect: "Reconnect",
-  disconnected: "Disconnected on this device",
-  disconnectedLines: [
-    "Nothing connects to it, on its own or otherwise, until you connect it again.",
-    "Its saved connection, this device's credential and the Host's grant are kept.",
-  ],
-  disconnectedLocal: [
-    "This App's local management connection is closed.",
-    "Reconnect inside AlphaAvatar without pairing. Other Hosts remain available. Avatar's current state is not confirmed here.",
-  ],
   /** A change that did not happen: nothing was written. */
   notChanged: (connected: boolean): string => (connected ? "Couldn't reconnect: nothing was changed." : "Couldn't disconnect: nothing was changed."),
   /** A change not known, read back: the saved record says it did not happen. */
@@ -360,15 +420,11 @@ export const connection = {
     busy: "Checking…",
     unreadable: "The saved Hosts still couldn't be read. Nothing was changed by checking.",
   },
-  address: "Address in use",
   noAddress: "No address taken yet.",
   localReach: "Through AlphaAvatar's link to this Host",
   localReachLine: "Its local socket, this computer's user's own. No address, route or network: none to add or remove.",
   browser: "Browser guarantee: a browser cannot inspect or pin the actual TLS key. HTTPS plus the Host's signed identity is weaker than the native check. There is no certificate bypass.",
-  separate: "Connection, Avatar and media are checked separately. A lost connection does not prove Avatar has stopped.",
   saved: "Saved on this device",
-  /** This Host's pages, from its Connection details (C06 Related pages): only those implemented. */
-  related: "Related pages",
   /** An operation under way, said on its own button. */
   working: {
     reconnecting: "Reconnecting…",
@@ -387,14 +443,14 @@ export const connection = {
     entryDetail: "View and copy each value separately.",
     title: "Technical details",
     lead: (name: string) => `${name} · The key protects this connection. The fingerprint identifies the Host.`,
-    key: "TLS public key",
-    noKey: (shown: string) => `${shown} · no key to copy`,
-    fingerprint: "Host identity fingerprint",
-    savedIdentity: "The identity saved for this Host on this device",
     copyKey: "Copy public key",
     copyFingerprint: "Copy fingerprint",
     keyCopied: "Public key copied",
     fingerprintCopied: "Fingerprint copied",
+    /** What was copied (Figma TK), as a page of its own. */
+    keyCopiedLead: (name: string) => `The full TLS public key for ${name} was copied.`,
+    fingerprintCopiedLead: (name: string) => `The full Host identity fingerprint for ${name} was copied.`,
+    back: "Back to technical details",
     copyFailed: "It couldn't be copied here: select the value to copy it.",
     noCopy: "Copying isn't available here: select a value to copy it.",
   },
@@ -472,8 +528,6 @@ export const connection = {
       keep: "Not now",
     },
   },
-  savedLine: "Remove this Host and its saved access from this app. This does not revoke authorization at the Host or remove other devices.",
-  savedLineLocal: "Remove this App's saved record of this computer's Host. AlphaAvatar can find it again without pairing.",
   forget: "Forget this Host…",
   removeLocal: "Remove local record…",
   saveMode: "Save mode",
@@ -497,24 +551,6 @@ export const connection = {
   routeFailed: "The route was not changed.",
   routeExists: "Another saved Host already has this address: the route was not changed.",
   routeInvalid: "This address can't be used here: the route was not changed.",
-  savedIdentity: "Saved identity",
-  confirmed: "Confirmed",
-  notConfirmed: "Not confirmed",
-  hostId: (id: string | null) => `Host ID ${id ?? "unknown"}.`,
-  confirmedAt: (at: string) => `Confirmed ${at}.`,
-  savedAccess: "Saved access",
-  savedAccessStates: { none: "Not paired", pairing: "Pairing not finished", held: "Paired", unknown: "Unknown" },
-  savedAccessLines: {
-    none: "No credential on this device.",
-    pairing: (stage: string | null) => `Pairing not finished (${stage ?? "not sent"}).`,
-    held: "Held on this device.",
-    session: "Held for the session of the tab that paired (a new tab usually starts without it).",
-    remembered: "Held, remembered on this device.",
-    unknown: "Secure storage could not say whether it is here.",
-  },
-  scopes: (scopes: string) => `Scopes: ${scopes}.`,
-  deviceId: (id: string) => `Device ID on the Host: ${id}.`,
-  localAccess: "This computer's owner",
   localAccessLines: {
     reached: "AlphaAvatar reaches this Host directly on this computer, as its owner: no pairing, no credential, no network route.",
     routes: "Routes saved by an earlier pairing are kept on this device, unused here.",

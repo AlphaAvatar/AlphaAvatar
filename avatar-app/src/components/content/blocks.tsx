@@ -8,16 +8,7 @@ import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
 import { colors, radius, space, stateColors, type, type StateTone } from "../../theme";
 import { Button, type ButtonProps } from "../controls/inputs";
-import { useLayout } from "../shell/layout";
-
-/** Where a fact's evidence comes from and how fresh it is, as read: the check that read it
- * (`source`), and whether that reading is current, from before (`at`, its own time) or not made;
- * kept apart from the caption's words, for a view that names the fact itself. */
-export interface Evidence {
-  readonly source: string;
-  readonly freshness: "current" | "last_seen" | "unknown";
-  readonly at: number | null;
-}
+import { useLayout, useMaterial } from "../shell/layout";
 
 /** One fact as a card shows it: what it is (and how fresh), what it says, and more lines. */
 export interface FactModel {
@@ -28,8 +19,6 @@ export interface FactModel {
   readonly tone?: StateTone;
   /** An identifier to compare or copy (a fingerprint, an address), in the code face. */
   readonly code?: string | null;
-  /** Its own evidence, for a fact read from the Host (its caption says the same in words). */
-  readonly evidence?: Evidence;
   readonly testID?: string;
 }
 
@@ -60,12 +49,13 @@ export function PageHeading({ eyebrow, title, lead, action }: { readonly eyebrow
  * no card (a page that has only its note), the note takes the panel, never beside an empty half. */
 export function Panel({ children, side }: { readonly children?: ReactNode; readonly side?: ReactNode }) {
   const { columns, compact } = useLayout();
+  const surface = useMaterial("panel");
   if (Children.toArray(children).length === 0) {
-    return side === undefined ? null : <View style={[styles.panel, compact && styles.panelCompact]}>{side}</View>;
+    return side === undefined ? null : <View style={[styles.panel, surface, compact && styles.panelCompact]}>{side}</View>;
   }
   const wide = columns === 2 && side !== undefined;
   return (
-    <View style={[styles.panel, compact && styles.panelCompact, wide && styles.panelWide]}>
+    <View style={[styles.panel, surface, compact && styles.panelCompact, wide && styles.panelWide]}>
       <View style={[styles.stack, wide && styles.main]}>{children}</View>
       {side !== undefined ? <View style={[styles.stack, wide && styles.side]}>{side}</View> : null}
     </View>
@@ -159,6 +149,11 @@ export function ButtonRow({ children }: { readonly children: ReactNode }) {
   return <View style={styles.buttons}>{children}</View>;
 }
 
+/** Buttons one above another (Figma Actions): each the column's width, at most 360, 12 apart. */
+export function ButtonColumn({ children }: { readonly children: ReactNode }) {
+  return <View style={styles.column}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
   heading: { gap: space.sm, marginBottom: space.lg },
   eyebrow: { ...type.overline, color: colors.textSecondary },
@@ -168,8 +163,6 @@ const styles = StyleSheet.create({
   lead: { ...type.reading, color: colors.textSecondary },
   text: { color: colors.text },
   panel: {
-    backgroundColor: colors.glass,
-    borderColor: colors.glassEdge,
     borderWidth: 1,
     borderRadius: radius.md,
     padding: space.lg,
@@ -209,4 +202,5 @@ const styles = StyleSheet.create({
     marginBottom: space.md,
   },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  column: { width: "100%", maxWidth: 360, gap: space.sm },
 });

@@ -4,8 +4,9 @@ name: macOS package
 # (packaging/macos/build.sh), and the bundle checked as a person would use it: installed into
 # Applications, opened (it starts the management service it owns, and the App in its window
 # connects this computer's Host by itself: no browser, no command, no pairing), quit (its
-# service stops), and opened again over the same data (the Host's identity and the App's record
-# of it kept). Signing and notarization run
+# service stops), opened again over the same data (the Host's identity and the App's record of it
+# kept), and replaced by a later build as an upgrade replaces it (the same Host and record, the
+# later build running). Signing and notarization run
 # only where the repository's secrets provide a Developer ID identity and notary credentials;
 # without them the build is signed ad hoc: a development build, never a delivery.
 on:
@@ -206,6 +207,11 @@ jobs:
         run: |
           packaging/macos/build.sh --app avatar-app/dist --out dist/macos \
             ${IDENTITY:+--identity "$IDENTITY"} ${BUNDLE_ID:+--bundle-id "$BUNDLE_ID"}
+          # The same source as a later build (its build number one higher), for the upgrade below;
+          # never uploaded or notarized.
+          build="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_number"])' dist/macos/alphaavatar-macos-arm64.manifest.json)"
+          packaging/macos/build.sh --app avatar-app/dist --out dist/macos-later --build-number "$((build + 1))" \
+            ${IDENTITY:+--identity "$IDENTITY"} ${BUNDLE_ID:+--bundle-id "$BUNDLE_ID"}
       - name: Notarize, where the repository provides credentials
         env:
           NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
@@ -246,7 +252,7 @@ jobs:
           path: ${{ runner.temp }}/realhost-progress.log
           if-no-files-found: ignore
           retention-days: 14
-      - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host
+      - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host; a later build in its place, the same Host
         timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
         run: |
           app="$HOME/Applications/AlphaAvatar.app"
@@ -284,6 +290,23 @@ jobs:
           [[ "$(running)" == "$first" ]] || { echo "Another Host identity after opening again" >&2; exit 1; }
           sleep 5
           [[ "$(saved)" == "$entry $first" ]] || { echo "The App saved this computer's Host again, or another" >&2; exit 1; }
+          osascript -e 'quit app "AlphaAvatar"'
+          for _ in $(seq 1 150); do [[ -z "$(running)" ]] && break; sleep 0.2; done
+          [[ -z "$(running)" ]] || { echo "Quitting left its own service running" >&2; exit 1; }
+          # An upgrade: the later build replaces the application in Applications; the Host's home
+          # and the App's records, outside the bundle, stay. It opens as that build, the same Host
+          # and the same record of it, nothing paired or saved again.
+          later="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_number"])' dist/macos-later/alphaavatar-macos-arm64.manifest.json)"
+          rm -rf "$app"
+          ditto -x -k dist/macos-later/AlphaAvatar-*-macos-arm64.zip "$HOME/Applications"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" == "$later" ]] || { echo "The application in place is not the later build" >&2; exit 1; }
+          "$app/Contents/MacOS/AlphaAvatar" --self-check
+          open "$app"
+          for _ in $(seq 1 150); do [[ -n "$(running)" ]] && break; sleep 0.2; done
+          [[ "$(running)" == "$first" ]] || { echo "Another Host identity after the upgrade" >&2; exit 1; }
+          sleep 5
+          [[ "$(saved)" == "$entry $first" ]] || { echo "After the upgrade the App saved this computer's Host again, or another" >&2; exit 1; }
+          echo "Upgraded from build $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_number"])' dist/macos/alphaavatar-macos-arm64.manifest.json) to $later: Host $first, record $entry kept" >> "$GITHUB_STEP_SUMMARY"
           osascript -e 'quit app "AlphaAvatar"'
       - uses: actions/upload-artifact@v4
         with:

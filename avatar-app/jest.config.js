@@ -9,6 +9,8 @@ module.exports = {
       displayName: "app",
       preset: "jest-expo",
       testMatch: ["<rootDir>/tests/{unit,contract,screens}/**/*.test.{ts,tsx}"],
+      // Every page a test leaves rendered is checked for assistive technology and touch.
+      setupFilesAfterEnv: ["<rootDir>/tests/support/accessibility-setup.ts"],
     },
     {
       displayName: "node",

@@ -10,13 +10,15 @@
  * (5519:30764), each with its own retry. Where to go once forgotten is the route's (`onForgotten`).
  *
  * Below what the design shows, what it has no place for yet is kept as it works: the routes
- * (entered here can be added or removed), the saved identity and access, the Host's version.
+ * (entered here can be added or removed).
  *
- * Laid out as C06 (Laptop 3914:14093): one panel of the connection's evidence (the address in use
- * and its secure transport apart, each to copy), then the Host's related pages (only those
- * implemented: Setup), then what is saved on this device with its actions apart from it
- * (disconnecting Secondary, forgetting DangerQuiet, its confirmation Danger). An operation under
- * way says itself on its own button, the others waiting.
+ * Laid out as C06 (Figma D1 5948:138602): the page's title and the connection in one line
+ * (`evidence.ts`); checking again, a quiet action under it while the connection stands as it
+ * should, otherwise the step to take under the facts (TE); one panel of the evidence, each fact
+ * its value and what observed it when, Technical details its last row; what is saved on this
+ * device in one row, then the actions in a column (disconnecting Secondary, forgetting
+ * DangerQuiet, its confirmation Danger). An identity check that found another Host is the page's
+ * title (TFail). An operation under way says itself on its own button, the others waiting.
  *
  * This computer's Host (the desktop application's, `HostEntry.local`) is reached by the
  * application's link, as its owner: no route and no credential; forgetting it removes the local
@@ -28,26 +30,25 @@
  * a relay this device has not allowed, says so beside the connection.
  *
  * Technical details (log §118; Figma TC, TK, TF) is a view of the page's own: the TLS public key in
- * use and the Host's identity fingerprint, each in full, with its own source and time, and copied
- * by its own button. The evidence rows above stay where they are: what failed, is not known or is
- * stale is said on the page itself.
+ * use and the Host's identity fingerprint, each in full in its own panel with its observation and
+ * its own copy button, and the Host behind them (its version, build, start and restarts, which the
+ * design has no other place for); what was copied is a page of its own (TK). The evidence rows
+ * stay where they are: what failed, is not known or is out of date is said on the page itself.
  */
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, ButtonRow, FactCard, Notice, PageHeading, type FactModel } from "../../../../../../components/content/blocks";
+import { Body, ButtonColumn, ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
-import { paths, useNavigate } from "../../../../../../components/shell/navigation";
-import { authorizationFact, compatibilityFact, dateTime, evidenceLine, hostFact, identityFact, routesFact, transportFact } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { HostEntry, HostRegistryError } from "../../../../../../services/hosts/host-registry";
 import { relayRoute } from "../../../../../../protocol";
 import { space } from "../../../../../../theme";
 import { AppSettingsShell, HostShell } from "../../../../shells";
-import { refreshAction, type HostPageProps } from "../../page";
-import { HostHeading } from "../HostOverviewScreen";
+import { type HostPageProps } from "../../page";
+import { connectionRows, heading, technicalRows } from "./evidence";
 
 type ConnectionPageProps = HostPageProps & {
   /** Check the Host again now. */
@@ -93,25 +94,18 @@ function forgetLeft(error: unknown, held: boolean): ForgetLeft {
   return "only_record";
 }
 
-/** A fact as a panel's row (Figma Fact): its name, what it says, what else it says (`more`
- * after it), and its own evidence (C06's Source line: the check that read it, and how fresh
- * that reading is, its time its own). */
-function info(label: string, fact: FactModel, text: Messages["host"]["facts"], more: readonly string[] = []) {
-  return { label, value: fact.title, code: fact.code, lines: [...(fact.lines ?? []), ...more, ...(fact.evidence === undefined ? [] : [evidenceLine(fact.evidence, text)])] };
-}
-
 /** What runs, one at a time: its own button says it, the others wait. */
 type Working = "reconnect" | "disconnect" | "forget" | "reload" | "check" | "route";
 
-function savedAccess(entry: HostEntry, c: Messages["connection"]): string[] {
+/** What this device keeps for the Host, in one row (Figma C06 Saved on this device): the device's
+ * identity and access as held, and that disconnecting keeps them. */
+function kept(entry: HostEntry, c: Messages["connection"], owner: string): { readonly value: string; readonly lines: readonly string[] } {
+  const k = c.kept;
   const { credential } = entry;
-  const l = c.savedAccessLines;
-  const lines = [
-    credential.state === "none" ? l.none : credential.state === "pairing" ? l.pairing(credential.stage) : credential.state === "unknown" ? l.unknown : credential.persistence === null ? l.held : l[credential.persistence],
-  ];
-  if (credential.scopes.length > 0) lines.push(c.scopes(credential.scopes.join(", ")));
-  if (credential.deviceId !== null) lines.push(c.deviceId(credential.deviceId));
-  return lines;
+  if (entry.local) return { value: owner, lines: [...localAccess(entry, c), entry.disconnected ? k.disconnected : k.localKeeps] };
+  const value =
+    credential.state === "held" ? k.held : credential.state === "pairing" ? k.pairing : credential.state === "unknown" ? k.unknown : entry.identity.state === "confirmed" ? k.identityOnly : k.addressOnly;
+  return { value, lines: [entry.disconnected ? k.disconnected : credential.state === "held" ? k.keepsBoth : k.keeps] };
 }
 
 /** This computer's Host: how it is reached, and what this device holds for it. */
@@ -149,7 +143,6 @@ function ConnectionPage({
   const c = t.connection;
   const f = c.forgetDialog;
   const { name, local } = entry;
-  const navigate = useNavigate();
   const [working, setWorking] = useState<{ readonly kind: Working; readonly address?: string } | null>(null);
   const busy = working !== null;
   const w = c.working;
@@ -326,55 +319,67 @@ function ConnectionPage({
   // it from here and this device has not allowed the relay: said beside the connection.
   const offered = !local && entry.routes.some((route) => relayRoute(route.address) !== null);
   const unused = offered && !entry.relayAllowed && !entry.disconnected && connection.link.state === "unreachable";
-  const transport = transportFact(connection, now, client, h.facts);
-  const taken = connection.route?.address ?? entry.address;
+  const text = { c, f: h.facts };
+  // Checking again: while this device supervises the Host; its own button says a check under way.
+  const checks = connection.supervision === "active";
+  const checking = connection.checking ? h.checking : null;
 
-  // Technical details: the key and the fingerprint in full, each its own source, time and copy.
+  // Technical details: the key and the fingerprint in full, each its own observation and copy,
+  // then the Host behind them; what was copied, a page of its own (Figma TK).
   if (technical) {
     const x = c.technical;
-    const identity = identityFact(connection, entry, now, h.facts);
-    const key = transport.code ?? null;
-    // The fingerprint this connection's identity check showed, else the one saved for this Host
-    // (said to be the saved one, with when it was confirmed).
-    const saved: FactModel = {
-      caption: x.fingerprint,
-      title: entry.identity.state === "confirmed" ? c.confirmed : c.notConfirmed,
-      code: entry.identity.fingerprint ?? undefined,
-      lines: [x.savedIdentity, ...(entry.identity.confirmedAt === null ? [] : [c.confirmedAt(dateTime(entry.identity.confirmedAt))])],
+    const full = technicalRows(connection, entry, now, client, text);
+    const out = (what: "key" | "fingerprint", value: string) => void copy?.(value).then((done) => setCopied({ what, done }));
+    const shell = { entry, page: "connection" as const, problem, onRetry, onDevicesAndAccess };
+    // Up goes to Connection details, as the path says, from the copy's page too.
+    const up = () => {
+      setCopied(null);
+      setTechnical(false);
     };
-    const fingerprintFact: FactModel = identity.code === undefined ? saved : { ...identity, caption: x.fingerprint };
-    const fingerprint = fingerprintFact.code ?? null;
-    const out = (what: "key" | "fingerprint", text: string) => void copy?.(text).then((done) => setCopied({ what, done }));
-    const said = copied === null ? null : copied.done === "failed" ? x.copyFailed : copied.what === "key" ? x.keyCopied : x.fingerprintCopied;
+    if (copied?.done === "copied") {
+      const key = copied.what === "key";
+      return (
+        <HostShell {...shell} inner={key ? x.keyCopied : x.fingerprintCopied} up={up}>
+          <PageHeading title={key ? x.keyCopied : x.fingerprintCopied} lead={key ? x.keyCopiedLead(name) : x.fingerprintCopiedLead(name)} />
+          <ButtonColumn>
+            <Button label={x.back} onPress={() => setCopied(null)} />
+          </ButtonColumn>
+        </HostShell>
+      );
+    }
+    const panel = ({ row, copy: value }: { readonly row: { readonly label: string; readonly value: string; readonly lines: readonly string[] }; readonly copy: string | null }, what: "key" | "fingerprint", label: string) => (
+      <RowGroup footer={value !== null && copy !== null ? <Button label={label} onPress={() => out(what, value)} /> : undefined}>
+        <InfoRow label={row.label} value={row.value} lines={row.lines} technical={value !== null} />
+      </RowGroup>
+    );
     return (
-      <HostShell
-        entry={entry}
-        page="connection"
-        inner={x.title}
-        up={() => {
-          setCopied(null);
-          setTechnical(false);
-        }}
-        problem={problem}
-        onRetry={onRetry}
-        onDevicesAndAccess={onDevicesAndAccess}
-      >
-        {said !== null ? <Notice>{said}</Notice> : null}
+      <HostShell {...shell} inner={x.title} up={up}>
+        {copied?.done === "failed" ? <Notice>{x.copyFailed}</Notice> : null}
         <PageHeading title={x.title} lead={x.lead(name)} />
-        <View style={styles.block}>
-          <FactCard fact={{ ...transport, caption: x.key, ...(key === null ? { title: x.noKey(transport.title) } : {}) }} />
-          {key !== null && copy !== null ? <Button label={x.copyKey} onPress={() => out("key", key)} /> : null}
-          <FactCard fact={fingerprintFact} />
-          {fingerprint !== null && copy !== null ? <Button label={x.copyFingerprint} onPress={() => out("fingerprint", fingerprint)} /> : null}
+        <View style={styles.panels}>
+          {full.key === null ? null : panel(full.key, "key", x.copyKey)}
+          {panel(full.fingerprint, "fingerprint", x.copyFingerprint)}
+          <RowGroup>
+            <InfoRow label={full.host.label} value={full.host.value} lines={full.host.lines} />
+          </RowGroup>
           {copy === null ? <Body>{x.noCopy}</Body> : null}
         </View>
       </HostShell>
     );
   }
 
+  const top = heading(connection, entry, client, text);
+  const shownKept = kept(entry, c, h.facts.authorization.owner);
   return (
-    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess} >
-      <HostHeading entry={entry} connection={connection} now={now} client={client} />
+    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+      <PageHeading title={top.failed ? c.heading.failedTitle : h.pages.connection} lead={top.lead} />
+      {/* Standing as it should, checking again is a quiet action under the heading (Figma D1);
+          otherwise it is the step to take, under the facts (TE). */}
+      {checks && top.healthy ? (
+        <ButtonColumn>
+          <Button label={h.checkNow} busy={checking} onPress={onRefresh} />
+        </ButtonColumn>
+      ) : null}
 
       {forgetUnsettled ? (
         <View style={styles.block} accessibilityLiveRegion="polite">
@@ -402,29 +407,20 @@ function ConnectionPage({
         </View>
       ) : null}
 
-      {/* The connection's evidence (C06): one panel, each fact as its own check says it. */}
+      {/* The connection's evidence (C06 D1): one panel, each fact its value and what observed it
+          when; the values in full under Technical details, its last row. */}
       <View style={styles.block}>
-        {/* Checking again sits by what it checks (Figma C04's Refresh). */}
-        <SettingsGroup title={h.pages.connection} action={refreshAction(connection, onRefresh, h)}>
-          <RowGroup>
-            <InfoRow {...info(c.inUse, routesFact(connection, entry, now, client, h.facts), h.facts)} />
-            {local ? (
-              <InfoRow label={c.address} value={c.localReach} lines={[c.localReachLine, c.separate]} />
-            ) : (
-              <>
-                {/* The address to copy as it is, then what secures it: the TLS key in use (pinned,
-                    listed or not, or not trusted) to compare or copy, never the identity's key. */}
-                <InfoRow label={c.address} value={taken ?? c.noAddress} technical={taken !== null} lines={[c.separate]} />
-                <InfoRow {...info(h.facts.transport.caption, transport, h.facts, client.kind === "browser" ? [c.browser] : [])} />
-              </>
-            )}
-            <InfoRow {...info(c.identity, identityFact(connection, entry, now, h.facts), h.facts)} />
-            <SettingRow label={c.technical.entry} detail={c.technical.entryDetail} onPress={() => setTechnical(true)} />
-            <InfoRow {...info(c.compatibility, compatibilityFact(connection, now, h.facts), h.facts)} />
-            <InfoRow {...info(c.access, authorizationFact(connection, entry, now, h.facts), h.facts)} />
-            <InfoRow {...info(h.facts.host.caption, hostFact(connection, now, h.facts), h.facts)} />
-          </RowGroup>
-        </SettingsGroup>
+        <RowGroup>
+          {connectionRows(connection, entry, now, client, text).map((row) => (
+            <InfoRow key={row.label} label={row.label} value={row.value} lines={row.lines} technical={row.technical} />
+          ))}
+          <SettingRow label={c.technical.entry} detail={c.technical.entryDetail} onPress={() => setTechnical(true)} />
+        </RowGroup>
+        {checks && !top.healthy ? (
+          <ButtonColumn>
+            <Button label={c.heading.checkAgain} primary busy={checking} onPress={onRefresh} />
+          </ButtonColumn>
+        ) : null}
         {unused ? (
           <>
             <FactCard fact={{ caption: r.offered, title: r.unused, lines: r.offeredLines, tone: "waiting" }} />
@@ -435,43 +431,21 @@ function ConnectionPage({
         ) : null}
       </View>
 
-      {/* This Host's pages implemented here (C06 Related pages); Avatar and Doctor come with theirs. */}
-      <View style={styles.block}>
-        <SettingsGroup title={c.related}>
-          <RowGroup>
-            <SettingRow label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />
-          </RowGroup>
-        </SettingsGroup>
-      </View>
-
-      {/* What this device keeps for it, then its actions, apart from the facts (C06 Saved on this
-          device): disconnecting is Secondary, forgetting DangerQuiet. */}
+      {/* What this device keeps for it, in one row, then its actions in a column (C06 Saved on this
+          device): disconnecting Secondary, forgetting DangerQuiet. */}
       <View style={styles.block}>
         <SettingsGroup title={c.saved}>
-          {entry.disconnected ? <FactCard fact={{ caption: h.pages.connection, title: c.disconnected, lines: local ? c.disconnectedLocal : c.disconnectedLines, tone: "inactive" }} /> : null}
           <RowGroup>
+            <InfoRow label={name} value={shownKept.value} lines={shownKept.lines} />
             {onSaveMode !== undefined && entry.credential.persistence !== null ? (
               <SettingRow label={c.saveMode} value={t.saveMode.modes[entry.credential.persistence]} detail={c.saveModeLine} onPress={onSaveMode} />
             ) : null}
-            <InfoRow
-              label={c.savedIdentity}
-              value={entry.identity.state === "confirmed" ? c.confirmed : c.notConfirmed}
-              code={entry.identity.fingerprint}
-              lines={[c.hostId(entry.identity.hostId), ...(entry.identity.confirmedAt === null ? [] : [c.confirmedAt(dateTime(entry.identity.confirmedAt))])]}
-            />
-            {local ? (
-              <InfoRow label={c.localAccess} value={h.facts.authorization.owner} lines={localAccess(entry, c)} />
-            ) : (
-              <InfoRow label={c.savedAccess} value={c.savedAccessStates[entry.credential.state]} lines={savedAccess(entry, c)} />
-            )}
             {offered || entry.relayAllowed ? (
               <SettingRow label={r.entry} detail={entry.relayAllowed ? r.entryAllowed(name) : entry.relayChangedAt === null ? r.entryAsk : r.entryOff} onPress={onRelayUse} />
             ) : null}
           </RowGroup>
-          {entry.disconnected ? null : <Body>{local ? c.disconnectNoteLocal : c.disconnectNote}</Body>}
-          <Body>{local ? c.savedLineLocal : c.savedLine}</Body>
         </SettingsGroup>
-        <ButtonRow>
+        <ButtonColumn>
           {change !== null ? null : entry.disconnected ? (
             <Button label={c.reconnect} primary disabled={busy} busy={runningOf("reconnect", w.reconnecting)} onPress={() => void connect(true)} />
           ) : (
@@ -486,7 +460,7 @@ function ConnectionPage({
             />
           )}
           {forgetUnsettled ? null : <Button label={local ? c.removeLocal : c.forget} danger="quiet" disabled={busy} onPress={() => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false })} />}
-        </ButtonRow>
+        </ButtonColumn>
         {connectProblem !== null ? <Body>{connectProblem}</Body> : null}
       </View>
 
@@ -587,4 +561,5 @@ export function LocalRecordRemoved({ onHosts, onFind }: { readonly onHosts: () =
 
 const styles = StyleSheet.create({
   block: { gap: space.sm, marginTop: space.lg },
+  panels: { gap: space.lg },
 });

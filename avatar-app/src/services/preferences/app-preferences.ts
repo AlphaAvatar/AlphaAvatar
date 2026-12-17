@@ -3,49 +3,65 @@ import type { KeyValueStore } from "../../platform/storage";
 /** The App's interface language as chosen: the system's, or one of the App's own. */
 export type LanguageChoice = "system" | "zh-Hans" | "en";
 
-/** Where saving the language shown stands: saved; saving; checking (reading back what was
- * saved); failed (read back: still the earlier one); unknown (it could not be told). */
+/** Where saving the preferences shown stands: saved; saving; checking (reading back what was
+ * saved); failed (read back: still the earlier ones); unknown (it could not be told). */
 export type SaveState = "saved" | "saving" | "checking" | "failed" | "unknown";
 
-export interface PreferencesSnapshot {
+/** The App's own choices on this device: its interface language, and whether it reduces motion
+ * and transparency of its own (as well as when the system asks). */
+export interface Choices {
+  readonly language: LanguageChoice;
+  readonly reduceMotion: boolean;
+  readonly reduceTransparency: boolean;
+}
+
+export interface PreferencesSnapshot extends Choices {
   /** Whether what was saved has been read (the App shows nothing before). */
   readonly loaded: boolean;
-  /** The language chosen, applied at once. */
-  readonly language: LanguageChoice;
-  /** The one last known saved on this device. */
-  readonly saved: LanguageChoice;
+  /** The choices last known saved on this device; the ones above are applied at once. */
+  readonly saved: Choices;
   readonly save: SaveState;
 }
 
-export type BorrowedPreferences = Pick<AppPreferences, "snapshot" | "subscribe" | "choose" | "retry" | "check">;
+export type BorrowedPreferences = Pick<AppPreferences, "snapshot" | "subscribe" | "choose" | "reduce" | "retry" | "check">;
 
 const KEY = "alphaavatar.preferences";
-const CHOICES: ReadonlySet<string> = new Set<LanguageChoice>(["system", "zh-Hans", "en"]);
+const LANGUAGES: ReadonlySet<string> = new Set<LanguageChoice>(["system", "zh-Hans", "en"]);
+const NONE: Choices = { language: "system", reduceMotion: false, reduceTransparency: false };
 
-/** What a saved record holds; nothing saved (or a record this App cannot read): the system's. */
-function choiceOf(text: string | null): LanguageChoice {
-  if (text === null) return "system";
+/** What a saved record holds; nothing saved (or a record this App cannot read): the system's
+ * language and no reduction of its own. A choice it cannot read is the same, the others kept. */
+function choicesOf(text: string | null): Choices {
+  if (text === null) return NONE;
   try {
-    const language = (JSON.parse(text) as { language?: unknown }).language;
-    return typeof language === "string" && CHOICES.has(language) ? (language as LanguageChoice) : "system";
+    const { language, reduceMotion, reduceTransparency } = JSON.parse(text) as Record<string, unknown>;
+    return {
+      language: typeof language === "string" && LANGUAGES.has(language) ? (language as LanguageChoice) : "system",
+      reduceMotion: reduceMotion === true,
+      reduceTransparency: reduceTransparency === true,
+    };
   } catch {
-    return "system";
+    return NONE;
   }
 }
 
+const sameChoices = (a: Choices, b: Choices) => a.language === b.language && a.reduceMotion === b.reduceMotion && a.reduceTransparency === b.reduceTransparency;
+const choicesIn = ({ language, reduceMotion, reduceTransparency }: Choices): Choices => ({ language, reduceMotion, reduceTransparency });
+
 /**
- * This App's own preferences on this device (Figma S01–S07): its interface language, for now.
- * Never a Host's, an Avatar's or another device's. A choice applies at once (`language`) and is
- * saved apart (`save`, `saved`): saves are written in order, so the last choice is the one that
- * stands, and only the last one's outcome is shown. A save that fails is read back, so that
- * "not saved" is said only when the earlier choice is still there; when even that cannot be
- * read, the outcome is unknown, and checking (`check`) reads it again: nothing is chosen again.
+ * This App's own preferences on this device (Figma S01–S07): its interface language, and its own
+ * Reduce motion and Reduce transparency. Never a Host's, an Avatar's or another device's. A
+ * choice applies at once and is saved apart (`save`, `saved`), the choices together in one record:
+ * saves are written in order, so the last choice is the one that stands, and only the last one's
+ * outcome is shown. A save that fails is read back, so that "not saved" is said only when the
+ * earlier choices are still there; when even that cannot be read, the outcome is unknown, and
+ * checking (`check`) reads it again: nothing is chosen again.
  */
 export class AppPreferences {
   readonly #records: KeyValueStore;
   readonly #listeners = new Set<() => void>();
 
-  #snapshot: PreferencesSnapshot = { loaded: false, language: "system", saved: "system", save: "saved" };
+  #snapshot: PreferencesSnapshot = { loaded: false, ...NONE, saved: NONE, save: "saved" };
   #loading: Promise<void> | null = null;
   // The writes, one after another; and the latest save or check asked for.
   #writes: Promise<unknown> = Promise.resolve();
@@ -67,17 +83,17 @@ export class AppPreferences {
     this.#listeners.forEach((listener) => listener());
   }
 
-  async #read(): Promise<LanguageChoice> {
-    return choiceOf(await this.#records.get(KEY));
+  async #read(): Promise<Choices> {
+    return choicesOf(await this.#records.get(KEY));
   }
 
-  /** Read back, once the writes asked for are done, what is saved: the language shown, saved;
-   * another, not saved; nothing read, unknown. */
+  /** Read back, once the writes asked for are done, what is saved: the choices shown, saved;
+   * others, not saved; nothing read, unknown. */
   async #check(attempt: number): Promise<void> {
     this.#set({ save: "checking" });
     try {
       const saved = await this.#writes.then(() => this.#read());
-      if (attempt === this.#attempt) this.#set({ saved, save: saved === this.#snapshot.language ? "saved" : "failed" });
+      if (attempt === this.#attempt) this.#set({ saved, save: sameChoices(saved, this.#snapshot) ? "saved" : "failed" });
     } catch {
       if (attempt === this.#attempt) this.#set({ save: "unknown" });
     }
@@ -85,14 +101,14 @@ export class AppPreferences {
 
   #save(): void {
     const attempt = ++this.#attempt;
-    const { language } = this.#snapshot;
+    const chosen = choicesIn(this.#snapshot);
     this.#set({ save: "saving" });
-    const write = () => this.#records.set(KEY, JSON.stringify({ language }));
+    const write = () => this.#records.set(KEY, JSON.stringify(chosen));
     const written = this.#writes.then(write, write);
     this.#writes = written.catch(() => undefined);
     written.then(
       () => {
-        if (attempt === this.#attempt) this.#set({ saved: language, save: "saved" });
+        if (attempt === this.#attempt) this.#set({ saved: chosen, save: "saved" });
       },
       () => {
         if (attempt === this.#attempt) void this.#check(attempt);
@@ -104,7 +120,7 @@ export class AppPreferences {
    * system, and whether anything is saved is unknown. */
   load(): Promise<void> {
     this.#loading ??= this.#read().then(
-      (saved) => this.#set({ loaded: true, language: saved, saved, save: "saved" }),
+      (saved) => this.#set({ loaded: true, ...saved, saved, save: "saved" }),
       () => this.#set({ loaded: true, save: "unknown" }),
     );
     return this.#loading;
@@ -117,12 +133,20 @@ export class AppPreferences {
     this.#save();
   };
 
-  /** Save again the language shown (a save that failed). */
+  /** Reduce motion or transparency of the App's own, or not, now, and save it. */
+  reduce = (what: "motion" | "transparency", on: boolean): void => {
+    const key = what === "motion" ? "reduceMotion" : "reduceTransparency";
+    if (this.#snapshot[key] === on && this.#snapshot.save === "saved") return;
+    this.#set({ [key]: on });
+    this.#save();
+  };
+
+  /** Save again the choices shown (a save that failed). */
   retry = (): void => {
     this.#save();
   };
 
-  /** Read back whether the language shown was saved (an outcome unknown). */
+  /** Read back whether the choices shown were saved (an outcome unknown). */
   check = (): void => {
     void this.#check(++this.#attempt);
   };

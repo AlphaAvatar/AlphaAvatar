@@ -4,13 +4,13 @@
  * install, update, scan, start or stop button, and no invented session, task or run.
  */
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { useState } from "react";
 import { Linking, StyleSheet, Text } from "react-native";
 
 import { Note, Panel } from "../../src/components/content/blocks";
 import { Button, TextLink, Toggle } from "../../src/components/controls/inputs";
-import { RowGroup, SettingRow } from "../../src/components/controls/settings-rows";
+import { ChoiceGroup, ChoiceRow, RowGroup, SettingRow } from "../../src/components/controls/settings-rows";
 import { layoutFor } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
 import { InstallScreen, QUICK_START } from "../../src/screens/settings/hosts/add/install/InstallScreen";
@@ -84,7 +84,7 @@ describe("the shell", () => {
     expect(screen.queryByText("01")).toBeNull();
 
     mockWidth.value = 390;
-    await shown.rerender(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
+    await shown.rerender(<Shell section="settings" location={{ title: "Settings" }} trail={[{ label: "Settings", onPress: jest.fn() }]} nav={nav}><Text>Page</Text></Shell>);
     expect(screen.queryByText("THIS APP")).toBeNull();
     expect(screen.queryByLabelText("Hosts")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Overview" }));
@@ -140,6 +140,43 @@ describe("controls", () => {
     await render(<Button label="Add route" onPress={jest.fn()} disabled />);
     expect(screen.getByLabelText("Add route").props.accessibilityState.disabled).toBe(true);
     expect(StyleSheet.flatten(screen.getByLabelText("Add route").props.style).opacity).toBe(0.42); // Figma Disabled
+  });
+
+  it("stage 5: every control shows its keyboard focus; the section menu's button, its items and a single choice's rows too, inside a row's edge where a ring outside would be cut off", async () => {
+    const style = (element: { props: Record<string, unknown> }) => StyleSheet.flatten(element.props.style as never) as Record<string, unknown>;
+    await render(
+      <ChoiceGroup label="Where">
+        <ChoiceRow label="This computer" chosen onPress={jest.fn()} />
+        <ChoiceRow label="Another device" chosen={false} onPress={jest.fn()} />
+      </ChoiceGroup>,
+    );
+    expect(style(screen.getByLabelText("Another device")).outlineWidth).toBeUndefined();
+    await fireEvent(screen.getByLabelText("Another device"), "focus");
+    // Figma Single choice row 5084:19300: focus a 2-point #59a3ff edge inside the row; hovered #1a2130, pressed #213047.
+    expect(style(screen.getByLabelText("Another device"))).toMatchObject({ outlineWidth: 2, outlineColor: colors.choiceFocus, outlineOffset: -2 });
+    await fireEvent(screen.getByLabelText("Another device"), "hoverIn");
+    expect(style(screen.getByLabelText("Another device")).backgroundColor).toBe(colors.choiceHover);
+    await fireEvent(screen.getByLabelText("Another device"), "hoverOut");
+    await fireEvent(screen.getByLabelText("Another device"), "blur");
+    expect(style(screen.getByLabelText("Another device")).outlineWidth).toBeUndefined();
+
+    mockWidth.value = 390;
+    const nav = { caption: "My Mac", items: [{ key: "a", label: "Overview", current: true, onPress: jest.fn() }, { key: "b", label: "Access", current: false, onPress: jest.fn() }] };
+    await render(<Shell section="settings" location={{ title: "My Mac" }} trail={[{ label: "Hosts", onPress: jest.fn() }]} nav={nav}><Text>Page</Text></Shell>);
+    const menu = () => screen.getByRole("button", { name: "Overview" });
+    await fireEvent(menu(), "focus");
+    expect(style(menu())).toMatchObject({ outlineWidth: 2, outlineColor: colors.focus, outlineOffset: 2 });
+    await fireEvent.press(menu());
+    const item = () => screen.getByRole("menuitem", { name: "Access" });
+    await fireEvent(item(), "focus");
+    expect(style(item())).toMatchObject({ outlineWidth: 2, outlineColor: colors.focus, outlineOffset: -2 });
+    // The scrim closes the menu by pointer or for a screen reader; from the keyboard, Escape does.
+    expect(screen.getByRole("button", { name: "Close the menu" }).props.focusable).toBe(false);
+  });
+
+  it("stage 5: a navigation text link is at least 44 by 44, a short one (a crumb) as wide as it is tall", async () => {
+    await render(<TextLink label="Hosts" onPress={jest.fn()} />);
+    expect(StyleSheet.flatten(screen.getByLabelText("Hosts").props.style)).toMatchObject({ minHeight: 44, minWidth: 44 });
   });
 
   const ink = (label: string) => (StyleSheet.flatten(screen.getByText(label).props.style) as { color?: string }).color;
@@ -446,17 +483,17 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
   it.each([1920, 1440])("at %i: Back to app the column's first row; the path in the header, each page above a link", async (width) => {
     mockWidth.value = width;
     await render(language());
-    expect(links()).toEqual(["Back to app", "Settings", "App preferences"]);
+    expect(links()).toEqual(["Back to app", "Settings", "Preferences"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
     expect(screen.getByText("THIS APP")).toBeTruthy();
     expect(others()).toEqual([]);
     // Review of 68fce750, item 3: each a navigation text link, its focus its own outline inside it.
-    for (const name of ["Back to app", "Settings", "App preferences"]) {
+    for (const name of ["Back to app", "Settings", "Preferences"]) {
       await fireEvent(screen.getByRole("link", { name }), "focus");
       expect([name, StyleSheet.flatten(screen.getByRole("link", { name }).props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
     }
 
-    await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
+    await fireEvent.press(screen.getByRole("link", { name: "Preferences" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
     await fireEvent.press(screen.getByRole("link", { name: "Settings" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings");
@@ -485,10 +522,10 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(flat(root.parent!).marginLeft ?? 0).toBe(0);
   });
 
-  it("at 1024: no column; the path, then Back to app at the header's end; a Host's functions behind its menu (a drawer), unnumbered; this App's pages, none (Figma S01, C04)", async () => {
+  it("at 1024: no column; the path, then Back to app at the header's end; a Host's functions behind its menu in the header's middle, unnumbered; this App's pages, none (Figma S01, C04, Compact header 5620:136838)", async () => {
     mockWidth.value = 1024;
     const shown = await render(language());
-    expect(links()).toEqual(["Settings", "App preferences", "Back to app"]);
+    expect(links()).toEqual(["Settings", "Preferences", "Back to app"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
     expect(screen.queryAllByRole("button").filter((button) => button.props.accessibilityHint === "Shows the pages of This App")).toEqual([]);
     await shown.unmount();
@@ -512,17 +549,65 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(others()).toEqual([]);
   });
 
+  it("the compact header (Figma Settings / Compact header 5620:136846, 5620:136838): the page above on the left, the functions' menu in the middle, Back to app a round button on the right; none of them in the page", async () => {
+    const header = () => screen.getByTestId("compact-header");
+    for (const width of [390, 1024]) {
+      mockWidth.value = width;
+      const shown = await render(
+        <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+          <Text>Page</Text>
+        </HostShell>,
+      );
+      const [left, middle, right] = header().children as unknown as { props: { children: unknown } }[];
+      const inside = (part: unknown, name: string) => within(part as never).queryByLabelText(name) !== null;
+      // A phone: the page just above, alone, on one line (said whole); a tablet: the path.
+      expect(inside(left, "My Mac")).toBe(true);
+      if (width === 390) expect(within(left as never).getByText("My Mac").props.numberOfLines).toBe(1);
+      else expect(inside(left, "Hosts")).toBe(true);
+      expect(inside(middle, "Access")).toBe(true);
+      // The directory's label on one line too, an ellipsis where a large text leaves no room, never
+      // over its neighbours (the user's 320-wide report); said whole.
+      expect(within(middle as never).getByText("Access").props.numberOfLines).toBe(1);
+      expect(screen.getByRole("button", { name: "Access" }).props.accessibilityHint).toBe("Shows the pages of My Mac");
+      expect(inside(right, "Back to app")).toBe(true);
+      expect(within(right as never).queryByText("Back to app")).toBeNull(); // An icon, said as Back to app
+      await shown.unmount();
+    }
+  });
+
+  it("the compact header keeps its middle centered while the room allows (the right as wide as the left), and moves it right of a long left (the right its button alone), never shortening the left while the three fit", async () => {
+    mockWidth.value = 390;
+    await render(
+      <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+        <Text>Page</Text>
+      </HostShell>,
+    );
+    const header = screen.getByTestId("compact-header");
+    const [left] = header.children as unknown as { props: { onLayout?: (event: unknown) => void } }[];
+    const layout = (width: number) => ({ nativeEvent: { layout: { width, height: 44, x: 0, y: 0 } } });
+    const right = () => (StyleSheet.flatten(screen.getByTestId("compact-right").props.style) as { width?: number }).width;
+    // A phone 390 wide: 362 inside the header's padding (12 and 16); the directory 106 on one line.
+    await act(async () => header.props.onLayout(layout(390)));
+    await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(64))); // Unseen, unread
+    await act(async () => left!.props.onLayout?.(layout(96)));
+    expect(right()).toBe(96); // 362 − 96 − 106 − 24 − 44 = 92 to spare: the right balances the left
+    await act(async () => left!.props.onLayout?.(layout(180)));
+    expect(right()).toBe(52); // 8 to spare: the right takes what is left, the middle moves right
+    await act(async () => left!.props.onLayout?.(layout(213)));
+    expect(right()).toBe(44); // None to spare: the right is its button alone
+  });
+
   it("review of a96a7828: Settings itself lists its pages in its body, so no menu repeats them on a tablet or a phone; nor do its pages, which go up to it (Figma S01 3390:56883, C04 3390:56919)", async () => {
     const menus = () => screen.queryAllByRole("button").filter((button) => button.props.accessibilityHint === "Shows the pages of This App");
     for (const width of [1024, 390]) {
       mockWidth.value = width;
       const shown = await render(<SettingsScreen />);
       expect(menus()).toEqual([]);
-      expect(screen.getByLabelText(/^App preferences, /)).toBeTruthy(); // The body's entries
+      expect(screen.getByLabelText(/^Preferences, /)).toBeTruthy(); // The body's entries
       expect(screen.getByLabelText(/^Hosts, /)).toBeTruthy();
       await shown.rerender(language());
       expect(menus()).toEqual([]);
-      expect(screen.getByLabelText(width === 390 ? "App preferences" : "Settings")).toBeTruthy(); // Up instead
+      expect(screen.getByLabelText(width === 390 ? "Preferences" : "Settings")).toBeTruthy(); // Up instead
       await shown.unmount();
     }
   });
@@ -530,14 +615,14 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
   it("at 390: only the page just above, and Back to app; Settings itself names its page", async () => {
     mockWidth.value = 390;
     const shown = await render(language());
-    expect(links()).toEqual(["App preferences", "Back to app"]);
+    expect(links()).toEqual(["Preferences", "Back to app"]);
     expect(others()).toEqual([]);
     // Review of 68fce750, item 3: the parent's back and Back to app (pills) are navigation text links too.
-    for (const name of ["App preferences", "Back to app"]) {
+    for (const name of ["Preferences", "Back to app"]) {
       await fireEvent(screen.getByRole("link", { name }), "focus");
       expect([name, StyleSheet.flatten(screen.getByRole("link", { name }).props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
     }
-    await fireEvent.press(screen.getByRole("link", { name: "App preferences" }));
+    await fireEvent.press(screen.getByRole("link", { name: "Preferences" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
 
     await shown.rerender(<SettingsScreen />);

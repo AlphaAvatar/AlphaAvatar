@@ -583,7 +583,10 @@ App is for Linux developers and demos.
 - **Its data:** the App's records in `~/Library/Application Support/AlphaAvatar`, its secrets in
   the Keychain (this device only), never a browser's storage. The Host's home is the same
   application home the CLI uses, outside the bundle: replacing the application (an upgrade) keeps
-  the Host's identity, its devices, their keys and its data.
+  the Host's identity, its devices, their keys and its data. CI checks it with a later build of the
+  same source put in the installed one's place: it opens as that build, the same Host, the App's
+  record of it kept and nothing paired again. An upgrade between two released versions is not
+  checked yet.
 
 A build is installable for a person only once signed with a Developer ID and notarized
 (`build.sh --identity`, `notarize.sh`); without them CI makes an ad hoc signed development build.

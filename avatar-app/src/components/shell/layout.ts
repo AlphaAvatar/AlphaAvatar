@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { AccessibilityInfo, useWindowDimensions } from "react-native";
+import { createContext, useContext, useEffect, useState } from "react";
+import { AccessibilityInfo, Animated, Easing, Platform, useWindowDimensions } from "react-native";
+
+import { material, motion, type Material } from "../../theme";
 
 /**
  * The four layouts of the design (Large 1920, Laptop 1440, Tablet 1024, Mobile 390 wide), chosen
  * by the width the text has: the window's width divided by the text scale, so that text enlarged
- * to 200% reflows a laptop's page into the tablet's or the phone's one column.
+ * to 200% reflows a laptop's page into the tablet's or the phone's one column. With them, the
+ * system's display settings that change how surfaces are drawn: reduced motion and reduced
+ * transparency.
  */
 export type LayoutSize = "large" | "laptop" | "tablet" | "mobile";
 
@@ -32,10 +36,31 @@ export function useLayout(): Layout {
   return layoutFor(width, fontScale);
 }
 
-/** Whether the system asks for reduced motion: nothing moves then (a spinner becomes text). */
-export function useReducedMotion(): boolean {
+/** The App's own Reduce motion and Reduce transparency (Preferences), which the root layout gives
+ * from the App's preferences: either reduces as the system's setting does. */
+const OwnReductions = createContext<{ readonly motion: boolean; readonly transparency: boolean }>({ motion: false, transparency: false });
+export const OwnReductionsProvider = OwnReductions.Provider;
+
+/** A Web query of the system's settings, followed as it changes; false where there is none. */
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const changed = () => setMatches(media.matches);
+    changed();
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, [query]);
+  return matches;
+}
+
+/** Whether the system asks for reduced motion, apart from the App's own choice. */
+export function useSystemReducedMotion(): boolean {
+  const web = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
+    if (Platform.OS === "web") return;
     let live = true;
     AccessibilityInfo.isReduceMotionEnabled()
       .then((value) => {
@@ -48,5 +73,65 @@ export function useReducedMotion(): boolean {
       subscription.remove();
     };
   }, []);
-  return reduced;
+  return Platform.OS === "web" ? web : reduced;
+}
+
+/** Whether motion is reduced: the system asks for it (iOS's setting; a browser's
+ * `prefers-reduced-motion`), or the App's own Preferences do. Nothing travels then, and what moved
+ * only fades. */
+export function useReducedMotion(): boolean {
+  const own = useContext(OwnReductions).motion;
+  return useSystemReducedMotion() || own;
+}
+
+/** Whether the system asks for reduced transparency, apart from the App's own choice. */
+export function useSystemReducedTransparency(): boolean {
+  const web = useMediaQuery("(prefers-reduced-transparency: reduce)");
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let live = true;
+    AccessibilityInfo.isReduceTransparencyEnabled()
+      .then((value) => {
+        if (live) setReduced(value);
+      })
+      .catch(() => undefined);
+    const subscription = AccessibilityInfo.addEventListener("reduceTransparencyChanged", setReduced);
+    return () => {
+      live = false;
+      subscription.remove();
+    };
+  }, []);
+  return Platform.OS === "web" ? web : reduced;
+}
+
+/** Whether transparency is reduced: the system asks for it (iOS's setting; a browser's
+ * `prefers-reduced-transparency`), or the App's own Preferences do. Surfaces are opaque then, with
+ * no blur. */
+export function useReducedTransparency(): boolean {
+  const own = useContext(OwnReductions).transparency;
+  return useSystemReducedTransparency() || own;
+}
+
+/** A surface's material as the system's transparency setting allows (theme `material`). */
+export function useMaterial(kind: Material) {
+  return material(kind, useReducedTransparency());
+}
+
+/**
+ * What opens over a page coming in (theme `motion`): it rises and fades in; with reduced motion it
+ * only fades, briefly. It takes presses from its first frame: nothing waits for the motion, and
+ * closing removes it at once.
+ */
+export function useEntrance(): { readonly opacity: Animated.Value; readonly transform: { translateY: Animated.AnimatedInterpolation<number> }[] } {
+  const reduced = useReducedMotion();
+  const [progress] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const easing = Easing.bezier(...motion.easing);
+    const animation = Animated.timing(progress, { toValue: 1, duration: reduced ? motion.reducedFade : motion.enter, easing, useNativeDriver: Platform.OS !== "web" });
+    animation.start();
+    return () => animation.stop();
+  }, [progress, reduced]);
+  const rise = reduced ? 0 : motion.rise;
+  return { opacity: progress as Animated.Value, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }] };
 }

@@ -38,7 +38,7 @@ export const en = {
     thisApp: "This App",
     thisDevice: "This App · This device",
     savedConnections: "Saved on this device",
-    pages: { overview: "Overview", preferences: "App preferences", hosts: "Hosts" },
+    pages: { overview: "Overview", preferences: "Preferences", hosts: "Hosts" },
     /** Settings itself (Figma S00): its pages, and adding a Host. Updates come with their page. */
     overview: {
       lead: "Preferences for this device, and access to your Hosts.",
@@ -90,8 +90,8 @@ export const en = {
     notFoundLine: "It was forgotten on this device, or it was never saved here.",
   },
   preferences: {
-    title: "App preferences",
-    lead: "Appearance and language on this device.",
+    title: "Preferences",
+    lead: "Appearance, language and accessibility on this device.",
     group: "Appearance & language",
     appearance: "Appearance",
     dark: "Dark",
@@ -104,13 +104,23 @@ export const en = {
       failed: () => "Display changed · Not saved",
       unknown: (language: string) => `Currently using ${language} · Not confirmed saved`,
     },
+    /** Accessibility (Figma Group / Accessibility 5702:97910): the App's own reductions. */
+    accessibility: "Accessibility",
+    reduceMotion: "Reduce motion",
+    reduceMotionDetail: "Replace movement with short fades.",
+    reduceTransparency: "Reduce transparency",
+    reduceTransparencyDetail: "Use opaque surfaces without blur.",
+    /** Where the system's own setting already reduces it, whatever the App's. */
+    systemReduces: "This device's settings already reduce it.",
     note: {
-      saved: (_language: string, system: boolean): string => (system ? "Changes apply on this device. Save status is shown with each change." : "Language preference saved on this device."),
-      saving: (_language: string) => "The display language has changed. Saving this choice is not yet confirmed.",
-      checking: () => "Changes apply on this device. Checking the language preference was saved.",
-      failed: (language: string) => `The language preference wasn't saved. The App still shows ${language}; open Language to save it again.`,
-      unknown: (_language: string) => "The language preference isn't confirmed saved yet; open Language to keep checking.",
+      saved: (_language: string, _system: boolean): string => "Changes apply on this device. Save status is shown with each change.",
+      saving: (_language: string) => "Your change applies now. Saving it is not yet confirmed.",
+      checking: () => "Changes apply on this device. Checking your last change was saved.",
+      failed: (_language: string) => "Your last change wasn't saved on this device. It applies until the App restarts.",
+      unknown: (_language: string) => "Your last change isn't confirmed saved yet.",
     },
+    saveAgain: "Save again",
+    keepChecking: "Keep checking",
   },
   /** The primary sections, their places kept for the batches that fill them. */
   interaction: {

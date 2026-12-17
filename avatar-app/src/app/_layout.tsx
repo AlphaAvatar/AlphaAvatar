@@ -5,6 +5,7 @@ import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { OwnReductionsProvider } from "../components/shell/layout";
 import { NavigationFlows } from "../components/shell/navigation";
 import { TextProvider, languageOf, systemLanguage } from "../i18n";
 import { systemLanguages } from "../platform/environment";
@@ -21,21 +22,26 @@ const FONTS = {
 };
 
 /**
- * The interface language: the one chosen in App preferences, or, following the system, the
- * system's (read again as the platform says it changed). The pages wait for what was saved, so
- * the App never opens in one language and turns to another; a change then renders them again in
- * place, nothing mounted anew: entered text, a pairing or a change under way stay as they are.
+ * The interface language: the one chosen in Preferences, or, following the system, the
+ * system's (read again as the platform says it changed); and the App's own Reduce motion and
+ * Reduce transparency, which reduce as the system's settings do. The pages wait for what was
+ * saved, so the App never opens in one language and turns to another; a change then renders them
+ * again in place, nothing mounted anew: entered text, a pairing or a change under way stay as they
+ * are.
  */
 export function InterfaceLanguage({ children }: { readonly children: ReactNode }) {
   const { preferences } = useServices();
-  const { loaded, language } = usePreferences(preferences);
+  const { loaded, language, reduceMotion, reduceTransparency } = usePreferences(preferences);
   const system = useMemo(() => systemLanguages(), []);
   const tags = useSyncExternalStore(system.subscribe, system.current, system.current);
+  const own = useMemo(() => ({ motion: reduceMotion, transparency: reduceTransparency }), [reduceMotion, reduceTransparency]);
   if (!loaded) return <View style={{ flex: 1, backgroundColor: colors.canvas }} />;
   return (
-    <TextProvider language={languageOf(language, tags)} system={systemLanguage(tags)}>
-      {children}
-    </TextProvider>
+    <OwnReductionsProvider value={own}>
+      <TextProvider language={languageOf(language, tags)} system={systemLanguage(tags)}>
+        {children}
+      </TextProvider>
+    </OwnReductionsProvider>
   );
 }
 

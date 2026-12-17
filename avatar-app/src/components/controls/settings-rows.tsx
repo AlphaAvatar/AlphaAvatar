@@ -14,7 +14,7 @@ import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "rea
 import { colors, fonts, radius, size, space, type } from "../../theme";
 import { useLayout } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
-import { Button, PressableCard, type ButtonProps } from "./inputs";
+import { Button, PressableCard, useInteraction, type ButtonProps } from "./inputs";
 
 /** A group under its heading; `action`, what acts on the whole group (Figma C04's Refresh),
  * beside the heading while both fit and under it when they do not. */
@@ -48,8 +48,9 @@ function rowsOf(children: ReactNode, scope = ""): { readonly key: string; readon
 }
 
 /** Rows of one object or one group of facts (Figma's grouped panel): one surface, a hairline
- * between each two rows shown, none around an empty one. */
-export function RowGroup({ children }: { readonly children: ReactNode }) {
+ * between each two rows shown, none around an empty one; `footer`, an action of the panel's own
+ * (Figma TC's Copy), the panel's width at its end, with no hairline. */
+export function RowGroup({ children, footer }: { readonly children: ReactNode; readonly footer?: ReactNode }) {
   const rows = rowsOf(children);
   if (rows.length === 0) return null;
   return (
@@ -61,13 +62,15 @@ export function RowGroup({ children }: { readonly children: ReactNode }) {
           {row}
         </View>
       ))}
+      {footer}
     </View>
   );
 }
 
 /** A fact in a panel (Figma Fact): what it is, what it says, and its evidence (its source and
- * freshness, more lines); an identifier to compare or copy (`code`, or the value itself when
- * `technical`, an address) in the code face, selectable, a long one wrapping. Read only. */
+ * freshness, more lines); an identifier to compare or copy (`code`) in the code face; a value to
+ * select and copy as it is (`technical`: an address, a key in full) in the body face (Figma C06
+ * D1, TC); either selectable, a long one wrapping anywhere. Read only. */
 export function InfoRow({
   label,
   value,
@@ -87,7 +90,7 @@ export function InfoRow({
       <Text accessibilityRole="header" style={styles.infoLabel}>
         {label}
       </Text>
-      <Text selectable={technical} style={[technical ? styles.infoCode : styles.infoValue, BREAK]}>
+      <Text selectable={technical} style={[styles.infoValue, BREAK]}>
         {value}
       </Text>
       {code ? (
@@ -157,13 +160,15 @@ export function ChoiceGroup({ label, children }: { readonly label: string; reado
 
 /** An option: its name, what it would mean (`detail`); chosen, checked. */
 export function ChoiceRow({ label, detail, chosen, onPress }: { readonly label: string; readonly detail?: string; readonly chosen: boolean; readonly onPress: () => void }) {
+  const { focused, hovered, handlers } = useInteraction();
   return (
     <Pressable
+      {...handlers}
       accessibilityRole="radio"
       accessibilityState={{ checked: chosen }}
       accessibilityLabel={detail === undefined ? label : `${label}, ${detail}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.choice, chosen && styles.choiceChosen, pressed && !chosen && styles.choicePressed]}
+      style={({ pressed }) => [styles.choice, chosen && styles.choiceChosen, hovered && styles.choiceHovered, pressed && styles.choicePressed, focused && styles.choiceFocused]}
     >
       <View style={styles.rowText}>
         <Text style={styles.rowLabel}>{label}</Text>
@@ -208,7 +213,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.choice,
   },
   choiceChosen: { backgroundColor: colors.choiceSelected },
-  choicePressed: { backgroundColor: colors.actionHover },
+  // Hovered or pressed, chosen or not, the row takes the state's fill; focus is a 2-point edge
+  // inside it (Figma Single choice row, Focus), the group around clipping anything outside.
+  choiceHovered: { backgroundColor: colors.choiceHover },
+  choicePressed: { backgroundColor: colors.choicePressed },
+  choiceFocused: { outlineColor: colors.choiceFocus, outlineStyle: "solid", outlineWidth: size.focusRing, outlineOffset: -size.focusRing },
   choiceDetail: { ...type.body, color: colors.text },
   checkSpace: { width: size.icon, height: size.icon },
 });

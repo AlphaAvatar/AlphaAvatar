@@ -5,5 +5,5 @@ import { usePreferences, useServices } from "../../../services/react";
 export default function Preferences() {
   const { preferences } = useServices();
   const navigate = useNavigate();
-  return <PreferencesScreen preferences={usePreferences(preferences)} onLanguage={() => navigate.replace(paths.language)} />;
+  return <PreferencesScreen preferences={usePreferences(preferences)} actions={preferences} onLanguage={() => navigate.replace(paths.language)} />;
 }
