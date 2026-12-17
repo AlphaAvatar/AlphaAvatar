@@ -13,7 +13,7 @@ Read only the parts needed for the task, then follow the implementation and its 
 
 | Question | First stop |
 | --- | --- |
-| What is the project building? | [Goals](#2-development-goals) and [Roadmap](docs/ROADMAP.md). |
+| What is the project building? | [Goals](#2-development-goals) and [Roadmap](docs/ROADMAP/README.md). |
 | Which package owns the change? | [Workspace map](#3-workspace-map) and [dependency boundaries](#4-dependency-boundaries). |
 | How does an interaction run? | [Runtime ownership](#5-runtime-ownership), then the relevant input/output section. |
 | What does an identifier mean? | [Identifier reference](docs/identifiers-zh.md). |
@@ -46,10 +46,10 @@ Its longer-term direction is a continuous assistant that remembers, understands 
 These are design goals, not claims that every platform or topology already works.
 The current Host uses Python 3.13 and POSIX execution supervision.
 The implemented RTC backend is LiveKit; generic backend contracts do not imply other implementations.
-The App directory currently reserves future client work; Host runs without an App.
+The App (`avatar-app`) runs on the Web, iOS and in the macOS desktop application; it is not released yet, and Host runs without it.
 Mobile runtime delivery, additional transports and persistent execution recovery remain separate work.
 
-Use [docs/ROADMAP.md](docs/ROADMAP.md) for milestones, item status and release state by version.
+Use [docs/ROADMAP/](docs/ROADMAP/README.md) for milestones, item status and release state by version.
 Use current code and tests to establish actual behavior before changing it.
 Release notes and dated experiment records describe their own versions and conditions.
 
@@ -616,8 +616,8 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 
 | Document | Purpose / when to read |
 | --- | --- |
-| [ROADMAP.md](docs/ROADMAP.md) | Version timeline: delivered, in-development and planned milestones, items with stable IDs and status, release state and planning notes. |
-| [ROADMAP-zh.md](docs/ROADMAP-zh.md) | Chinese version of the Roadmap; same milestones, IDs, statuses and dates. |
+| [ROADMAP/README.md](docs/ROADMAP/README.md) | Roadmap overview: goal, how to read it, the version Timeline (delivered, in-development and planned milestones with release state) and area codes. |
+| [ROADMAP/&lt;milestone&gt;/README.md](docs/ROADMAP/v0.7.0/README.md) | One milestone per directory (`v0.7.0/`, …, `earlier/`, `backlog/`): its details, items with stable IDs and status, and its planning notes. |
 | [manifest.yaml](docs/manifest.yaml) | Which documents the docs site may publish, with ID, path, title, type, language, route, navigation, visibility and applicable version. |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux/source deployment, service configuration, credentials and operating procedures. |
 | [quickstart.md](docs/quickstart.md) | From nothing to a running Host: requirements, install, setup, Doctor, start, a client, and the source path. |

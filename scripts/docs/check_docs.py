@@ -53,6 +53,8 @@ ITEM_HEADERS = (
     "| ID | 事项 | 状态 | 优先级 | 日期 | 说明 |",
 )
 TIMELINE_HEADERS = ("| Milestone |", "| 里程碑 |")
+# A Timeline row's milestone cell: the milestone, linked to its file.
+TIMELINE_CELL = re.compile(r"\| \[`([^`]+)`\]\(([^)\s]+)\) \|")
 AREA_HEADERS = ("| Code |", "| 代码 |")
 ITEM_ID = re.compile(r"[A-Z]{2,4}-\d{2}")
 DATE = re.compile(r"—|\d{4}-\d{2}(-\d{2})?|\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2}")
@@ -207,6 +209,18 @@ def _prose_lines(path: Path) -> list[tuple[int, str]]:
 """Manifest"""
 
 
+def _roadmap_parts(rel: str) -> list[tuple[str, str]]:
+    """A Roadmap's milestones and their files, as its Timeline cells link them, in its order:
+    the files are part of the Roadmap and need no manifest entry."""
+    parts = []
+    for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
+        if match := TIMELINE_CELL.match(line):
+            target = ((ROOT / rel).parent / match.group(2)).resolve()
+            if target.is_relative_to(ROOT):
+                parts.append((match.group(1), target.relative_to(ROOT).as_posix()))
+    return parts
+
+
 def _texts(value: object, required: bool) -> str | None:
     """What is wrong with a title or summary: one string, or one per language."""
     if value is None:
@@ -342,6 +356,9 @@ def _check_manifest(problems: list[str]) -> dict:
         if group not in listed and not listed & set(children):
             problems.append(f"manifest: group {group} lists no public document")
 
+    for doc in documents:
+        if doc.get("type") == "roadmap" and (ROOT / doc["path"]).is_file():
+            paths.update(part for _, part in _roadmap_parts(doc["path"]))
     tracked = _tracked()
     for rel in tracked:
         if not (rel.endswith(".md") or rel.startswith("docs/")) or rel == "docs/manifest.yaml":
@@ -368,68 +385,115 @@ def _table_kind(header: str) -> str:
     return "areas" if header.startswith(AREA_HEADERS) else "other"
 
 
-def _parse_roadmap(rel: str, problems: list[str]) -> tuple[list[tuple], dict[str, tuple]]:
+def _parse_items(
+    cells: list[str], where: str, milestone: str, items: dict[str, tuple], problems: list[str]
+) -> None:
+    item_id = cells[0].strip("`")
+    if not ITEM_ID.fullmatch(item_id):
+        problems.append(f"{where}: item ID {cells[0]!r}")
+    if item_id in items:
+        problems.append(f"{where}: {item_id} repeats")
+    if cells[2] not in ITEM_STATUS:
+        problems.append(f"{where}: {item_id} status {cells[2]!r}")
+    if cells[3] not in PRIORITY:
+        problems.append(f"{where}: {item_id} priority {cells[3]!r}")
+    if not DATE.fullmatch(cells[4]):
+        problems.append(f"{where}: {item_id} date {cells[4]!r}")
+    items[item_id] = (milestone, cells[2], cells[3], cells[4], cells[5], where)
+
+
+def _parse_milestone(
+    rel: str, milestone: str, items: dict[str, tuple], summaries: dict, problems: list[str]
+) -> None:
+    """A milestone's file: its `#` heading, details, item tables under optional `##` area headings,
+    then its planning notes, each a `pn-` anchor and a `##` heading."""
     lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
-    timeline, items, areas, summaries = [], {}, set(), {}
-    anchors = [m.group(1) for line in lines if (m := re.match(r'<a id="([^"]+)"></a>$', line))]
-    table = milestone = None
+    if not lines or not lines[0].startswith("# "):
+        problems.append(f"{rel}: does not start with its milestone's # heading")
+    table, notes = None, False
 
     for number, line in enumerate(lines, 1):
+        where = f"{rel}:{number}"
         anchor = re.match(r'<a id="([^"]+)"></a>$', line)
-        if anchor and number < len(lines) and lines[number].startswith("### "):
-            milestone = anchor.group(1)
-        if (summary := SUMMARY.fullmatch(line)) and milestone is not None:
+        if anchor and number < len(lines) and lines[number].startswith("## "):
+            if not anchor.group(1).startswith("pn-"):
+                problems.append(f"{where}: a ## heading's anchor is not a planning note's pn-…")
+            notes = True
+        elif line.startswith("## ") and notes and not re.match(r"<a id=", lines[number - 2]):
+            problems.append(f"{where}: an area heading after the planning notes")
+        if summary := SUMMARY.fullmatch(line):
             if milestone in summaries:
-                problems.append(f"{rel}:{number}: {milestone} has a second summary")
+                problems.append(f"{where}: {milestone} has a second summary")
             summaries[milestone] = summary.group(1).strip()
         if not line.startswith("|"):
             table = None
             continue
         if table is None:
             table = _table_kind(line)
+            if table == "items" and notes:
+                problems.append(f"{where}: an item table in the planning notes")
+            elif table in ("timeline", "areas"):
+                problems.append(f"{where}: a {table} table belongs in the overview")
+            continue
+        if table == "items" and not set(line) <= set("|-: "):
+            _parse_items(_cells(line), where, milestone, items, problems)
+
+
+def _parse_roadmap(
+    rel: str, problems: list[str]
+) -> tuple[list[tuple], dict[str, tuple], set[str], dict[str, str]]:
+    """The overview (its grouped Timeline and Areas) and each milestone's file it links."""
+    lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+    name = Path(rel).name
+    timeline, items, areas, summaries, files = [], {}, set(), {}, {}
+    table, level = None, 0
+
+    for number, line in enumerate(lines, 1):
+        where = f"{rel}:{number}"
+        if heading := HEADING.match(line):
+            level = len(heading.group(1))
+        if not line.startswith("|"):
+            table = None
+            continue
+        if table is None:
+            table = _table_kind(line)
+            if table == "timeline" and level != 3:
+                problems.append(f"{where}: a Timeline table is not under a ### group heading")
+            elif table == "items":
+                problems.append(f"{where}: an item table outside a milestone's file")
             continue
         if set(line) <= set("|-: "):
             continue
 
-        cells, where = _cells(line), f"{rel}:{number}"
+        cells = _cells(line)
         if table == "timeline":
-            match = re.fullmatch(r"\[`([^`]+)`\]\(#([^)]+)\)", cells[0])
-            if not match or match.group(1) != match.group(2):
-                problems.append(f"{where}: milestone cell must link to its own anchor")
+            match = re.fullmatch(r"\[`([^`]+)`\]\(([^)]+)\)", cells[0])
+            if not match or match.group(2) != f"{match.group(1)}/{name}":
+                problems.append(f"{where}: milestone cell must link to <milestone>/{name}")
+                continue
+            if match.group(1) in files:
+                problems.append(f"{where}: milestone {match.group(1)} repeats")
                 continue
             timeline.append((match.group(1), cells[1], cells[3], cells[4], cells[5]))
+            files[match.group(1)] = (Path(rel).parent / match.group(2)).as_posix()
             if cells[3] not in RELEASE_STATE:
                 problems.append(f"{where}: release state {cells[3]!r}")
             if not DATE.fullmatch(cells[4]):
                 problems.append(f"{where}: date {cells[4]!r}")
         elif table == "areas":
             areas.add(cells[0].strip("`"))
-        elif table == "items":
-            item_id = cells[0].strip("`")
-            if not ITEM_ID.fullmatch(item_id):
-                problems.append(f"{where}: item ID {cells[0]!r}")
-            if item_id in items:
-                problems.append(f"{where}: {item_id} repeats")
-            if milestone is None:
-                problems.append(f"{where}: {item_id} is outside a milestone")
-            if cells[2] not in ITEM_STATUS:
-                problems.append(f"{where}: {item_id} status {cells[2]!r}")
-            if cells[3] not in PRIORITY:
-                problems.append(f"{where}: {item_id} priority {cells[3]!r}")
-            if not DATE.fullmatch(cells[4]):
-                problems.append(f"{where}: {item_id} date {cells[4]!r}")
-            items[item_id] = (milestone, cells[2], cells[3], cells[4], cells[5], where)
+
+    for milestone, part in files.items():
+        if (ROOT / part).is_file():
+            _parse_milestone(part, milestone, items, summaries, problems)
+        else:
+            problems.append(f"{rel}: milestone {milestone}'s file {part} does not exist")
 
     milestones = {m[0]: m for m in timeline}
-    for name in milestones:
-        if name not in anchors:
-            problems.append(f"{rel}: milestone {name} has no section")
     for item_id, (milestone, status, _, _, notes, where) in items.items():
         if item_id.split("-")[0] not in areas:
             problems.append(f"{where}: {item_id} has no area in the Areas table")
-        if milestone not in milestones:
-            problems.append(f"{where}: {item_id} is in {milestone}, not in the Timeline")
-        elif milestones[milestone][2] == "released" and status != "done":
+        if milestones[milestone][2] == "released" and status != "done":
             problems.append(f"{where}: {item_id} in released {milestone} is {status}")
         for ref in re.findall(r"\b[A-Z]{2,4}-\d{2}\b", notes):
             if ref.split("-")[0] in areas and ref not in items:
@@ -440,7 +504,19 @@ def _parse_roadmap(rel: str, problems: list[str]) -> tuple[list[tuple], dict[str
             problems.append(f"{rel}: {milestone} summary is empty")
         elif len(summary) > SUMMARY_LENGTH[lang]:
             problems.append(f"{rel}: {milestone} summary is longer than {SUMMARY_LENGTH[lang]}")
-    return timeline, items, set(summaries)
+
+    # One `<a id>` names one place in the whole Roadmap; a milestone's name is its file's.
+    seen: dict[str, str] = {}
+    for part in [rel, *files.values()]:
+        if not (ROOT / part).is_file():
+            continue
+        for anchor in HTML_ID.findall((ROOT / part).read_text(encoding="utf-8")):
+            if anchor in files:
+                problems.append(f"{part}: anchor {anchor} is a milestone's name")
+            elif anchor in seen:
+                problems.append(f"{part}: anchor {anchor} also names a place in {seen[anchor]}")
+            seen[anchor] = part
+    return timeline, items, set(summaries), files
 
 
 def _check_releases(
@@ -499,8 +575,8 @@ def _check_roadmaps(manifest: dict, problems: list[str]) -> None:
     if len(parsed) < 2:
         return
 
-    (first, (timeline, items, summaries)), *others = parsed.items()
-    for rel, (other_timeline, other_items, other_summaries) in others:
+    (first, (timeline, items, summaries, files)), *others = parsed.items()
+    for rel, (other_timeline, other_items, other_summaries, other_files) in others:
         for milestone in sorted(summaries ^ other_summaries):
             problems.append(f"{rel}: {milestone} has a summary in only one of it and {first}")
         if [(m[0], m[2], m[3]) for m in other_timeline] != [(m[0], m[2], m[3]) for m in timeline]:
@@ -512,6 +588,15 @@ def _check_roadmaps(manifest: dict, problems: list[str]) -> None:
                 problems.append(
                     f"{rel}: {item_id} milestone, status, priority or date differs from {first}"
                 )
+        # A milestone's languages keep its headings in order, so an anchor names one place.
+        for milestone in files.keys() & other_files.keys():
+            pair = [ROOT / files[milestone], ROOT / other_files[milestone]]
+            if all(f.is_file() for f in pair):
+                levels = [[n for n, _ in _headings(f.read_text("utf-8"))] for f in pair]
+                if levels[0] != levels[1]:
+                    problems.append(
+                        f"{other_files[milestone]}: heading levels differ from {files[milestone]}"
+                    )
 
 
 def _check_language_lines(manifest: dict, problems: list[str]) -> None:
@@ -604,10 +689,17 @@ def main() -> int:
     manifest = _check_manifest(problems)
 
     cache: dict[Path, set[str]] = {}
+    published = [
+        doc["path"]
+        for doc in manifest.get("documents", [])
+        if doc.get("path", "").endswith(".md") and (ROOT / doc["path"]).is_file()
+    ]
     for doc in manifest.get("documents", []):
-        if doc.get("path", "").endswith(".md") and (ROOT / doc["path"]).is_file():
-            _check_links(doc["path"], problems, cache)
-            _check_emphasis(doc["path"], problems)
+        if doc.get("type") == "roadmap" and (ROOT / doc["path"]).is_file():
+            published += [p for _, p in _roadmap_parts(doc["path"]) if (ROOT / p).is_file()]
+    for rel in published:
+        _check_links(rel, problems, cache)
+        _check_emphasis(rel, problems)
     _check_roadmaps(manifest, problems)
     _check_language_lines(manifest, problems)
     _check_cli_pages(manifest, problems)

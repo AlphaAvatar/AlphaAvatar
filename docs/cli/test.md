@@ -1,7 +1,7 @@
 # `alphaavatar test`
 
 **Planned — not available.** `alphaavatar` has no `test` command. Whether to offer one is
-undecided ([Roadmap QA-06](../ROADMAP.md#backlog)); this page is a proposal, and the commands
+undecided ([Roadmap QA-06](../ROADMAP/backlog/README.md)); this page is a proposal, and the commands
 below do not run.
 
 The proposal: run selected scenarios and benchmarks to measure correctness, latency and

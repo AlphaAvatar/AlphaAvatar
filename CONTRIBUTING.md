@@ -54,7 +54,7 @@ uv lock --check
 ```
 
 `scripts/docs/check_docs.py` checks [docs/manifest.yaml](docs/manifest.yaml), the relative links
-and anchors of the documents it lists, and the [Roadmap](docs/ROADMAP.md)'s structure and its
+and anchors of the documents it lists, and the [Roadmap](docs/ROADMAP/README.md)'s structure and its
 two languages. List a new document in the manifest, or it fails.
 
 Documentation pushed to `dev/v0.7.0` is published to the [docs site](https://docs.alphaavatar.io/en/v0.7.0):

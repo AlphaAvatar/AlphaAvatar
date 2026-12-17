@@ -49,7 +49,7 @@ UV_PROJECT_ENVIRONMENT=.venv-quality uv run --no-sync python scripts/docs/check_
 uv lock --check
 ```
 
-`scripts/docs/check_docs.py` 检查 [docs/manifest.yaml](docs/manifest.yaml)、其中所列文档的相对链接和锚点，以及[路线图](docs/ROADMAP.md)的结构及其两种语言版本。
+`scripts/docs/check_docs.py` 检查 [docs/manifest.yaml](docs/manifest.yaml)、其中所列文档的相对链接和锚点，以及[路线图](docs/ROADMAP/README-zh.md)的结构及其两种语言版本。
 新文档须列入清单，否则检查失败。
 
 推送到 `dev/v0.7.0` 的文档会发布到[文档站](https://docs.alphaavatar.io/zh-CN/v0.7.0)：**Docs site** 工作流运行这项检查，触发文档站重新构建，并等待线上提供这次推送的内容。

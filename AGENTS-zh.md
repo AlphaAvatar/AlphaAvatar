@@ -13,7 +13,7 @@
 
 | 问题 | 首先查看 |
 | --- | --- |
-| 项目要构建什么？ | [开发目标](#2-开发目标)和[路线图](docs/ROADMAP.md)。 |
+| 项目要构建什么？ | [开发目标](#2-开发目标)和[路线图](docs/ROADMAP/README-zh.md)。 |
 | 变更归哪个包负责？ | [工作区地图](#3-工作区地图)和[依赖边界](#4-依赖边界)。 |
 | 一次交互如何运行？ | [运行时职责归属](#5-运行时职责归属)，再查看相关输入／输出章节。 |
 | 某个标识表示什么？ | [标识参考](docs/identifiers-zh.md)。 |
@@ -46,10 +46,10 @@ AlphaAvatar 是可自行托管、可配置、可插拔的实时多模态个人�
 这些是设计目标，不表示所有平台或部署拓扑均已可用。
 当前 Host 使用 Python 3.13 和 POSIX 执行监督。
 已实现的 RTC 后端是 LiveKit；通用后端契约不表示已有其他实现。
-App 目录目前只为未来客户端工作预留；Host 无需 App 即可运行。
+App（`avatar-app`）运行在 Web、iOS 和 macOS 桌面应用中，尚未发布；Host 无需 App 即可运行。
 移动端运行时交付、其他传输方式和持久执行恢复仍是独立工作。
 
-按版本组织的里程碑、事项状态和发布状态见 [docs/ROADMAP.md](docs/ROADMAP.md)（中文版 [ROADMAP-zh.md](docs/ROADMAP-zh.md)）。
+按版本组织的里程碑、事项状态和发布状态见 [docs/ROADMAP/](docs/ROADMAP/README-zh.md)。
 修改行为前，通过当前代码和测试确认实际行为。
 发布说明和带日期的实验记录只描述各自版本与条件下的情况。
 
@@ -616,8 +616,8 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 
 | 文档 | 用途与阅读时机 |
 | --- | --- |
-| [ROADMAP.md](docs/ROADMAP.md) | 版本时间线：已交付、开发中和计划中的里程碑，带稳定 ID 和状态的事项，发布状态和规划说明。 |
-| [ROADMAP-zh.md](docs/ROADMAP-zh.md) | 路线图中文版；里程碑、ID、状态和日期与英文版相同。 |
+| [ROADMAP/README.md](docs/ROADMAP/README.md) | 路线图总览：目标、阅读说明、版本时间线（已交付、开发中和计划中的里程碑及发布状态）和领域代码。 |
+| [ROADMAP/&lt;里程碑&gt;/README.md](docs/ROADMAP/v0.7.0/README.md) | 每个里程碑一个目录（`v0.7.0/`、…、`earlier/`、`backlog/`）：详情、带稳定 ID 和状态的事项，以及它的规划说明。 |
 | [manifest.yaml](docs/manifest.yaml) | 文档站可发布哪些文档，以及各文档的 ID、路径、标题、类型、语言、路由、导航、公开范围和适用版本。 |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux 与源码部署、服务配置、凭据和操作流程。 |
 | [quickstart.md](docs/quickstart.md) | 从零到运行中的 Host：前提条件、安装、setup、Doctor、启动、客户端，以及源码路径。 |

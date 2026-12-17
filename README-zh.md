@@ -31,7 +31,7 @@
   <a href="https://www.alphaavatar.ai/demo">
     <img src="https://img.shields.io/badge/Demo-Live-7C3AED?style=flat-square&logo=vercel&logoColor=white" alt="Demo">
   </a>
-  <a href="docs/ROADMAP.md">
+  <a href="docs/ROADMAP/README.md">
     <img src="https://img.shields.io/badge/Roadmap-Project%20Plan-F97316?style=flat-square&logo=github&logoColor=white" alt="Roadmap">
   </a>
 </p>

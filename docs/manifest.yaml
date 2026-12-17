@@ -21,6 +21,8 @@
 #                    available), historical (describes a past version), illustrative (sample
 #                    output, not evidence of a run or of performance)
 # applies_to         snapshot, or the version a release document describes; not a Roadmap target
+# roadmap            a Roadmap's milestones are the files its Timeline links, one per milestone
+#                    (docs/ROADMAP/<milestone>/README.md); they are part of its page, with no entry
 # release            release notes only: the tag and the GitHub Release publication day (UTC);
 #                    release notes of one version in several languages share both
 # format             html for a page that is not Markdown
@@ -184,8 +186,8 @@ documents:
   - {id: plugin-rag-zh, path: avatar-plugins/tools/avatar-plugins-rag/README-zh.md, title: RAG, type: plugin, lang: zh-CN, route: /plugins/rag, group: tools, order: 3, visibility: public, status: current, applies_to: snapshot, translation_group: plugin-rag}
 
   # Updates: planning
-  - {id: roadmap, path: docs/ROADMAP.md, title: Roadmap, type: roadmap, lang: en, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
-  - {id: roadmap-zh, path: docs/ROADMAP-zh.md, title: 路线图, type: roadmap, lang: zh-CN, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
+  - {id: roadmap, path: docs/ROADMAP/README.md, title: Roadmap, type: roadmap, lang: en, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
+  - {id: roadmap-zh, path: docs/ROADMAP/README-zh.md, title: 路线图, type: roadmap, lang: zh-CN, route: /roadmap, group: planning, order: 1, visibility: public, status: current, applies_to: snapshot, translation_group: roadmap}
   # The whole project's defects, fixes and deferred observations: the Chinese is the original,
   # the English its translation (as with the identifiers).
   - {id: bugs-en, path: docs/bugs.md, title: Issues and fixes, type: record, lang: en, route: /bugs, group: planning, order: 2, visibility: public, status: current, applies_to: snapshot, translation_group: bugs}
