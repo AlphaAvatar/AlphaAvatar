@@ -3,8 +3,8 @@
  * once, in place: nothing on the App's other pages, its connections or the work under way starts
  * again. Saving it on this device is told apart: saved, saving, checking, not saved (save again)
  * or not known to be saved (keep checking, choosing nothing again), its action beside what it
- * says, as wide as its label. Done, after the page, returns to Preferences and does nothing
- * else.
+ * says, as wide as its label: the language's own, whatever became of a save of another choice.
+ * Done, after the page, returns to Preferences and does nothing else.
  */
 import { StyleSheet, Text, View } from "react-native";
 
@@ -35,13 +35,9 @@ export function LanguageScreen({
   const t = useText();
   const l = t.language;
   const { language, system } = useLanguage();
-  const status = l[preferences.save];
-  const action =
-    preferences.save === "failed"
-      ? { label: l.failed.action, onPress: actions.retry }
-      : preferences.save === "unknown"
-        ? { label: l.unknown.action, onPress: actions.check }
-        : null;
+  const save = preferences.saves.language;
+  const status = l[save];
+  const action = save === "failed" ? { label: l.failed.action, onPress: actions.retry } : save === "unknown" ? { label: l.unknown.action, onPress: actions.check } : null;
   return (
     <AppSettingsShell page="preferences" inner={l.title} footer={{ actions: [{ label: l.done, onPress: onDone }] }}>
       <PageHeading title={l.title} lead={l.lead} />
@@ -64,7 +60,7 @@ export function LanguageScreen({
       </ChoiceGroup>
       <View style={styles.status} accessibilityLiveRegion="polite">
         <Text style={styles.statusTitle}>{status.title}</Text>
-        {status.lines(LANGUAGE_NAMES[language], choiceName(preferences.saved.language, t), preferences.language === "system").map((line) => (
+        {status.lines(LANGUAGE_NAMES[language], preferences.saved === null ? l.notKnown : choiceName(preferences.saved.language, t), preferences.language === "system").map((line) => (
           <Text key={line} style={styles.statusLine}>
             {line}
           </Text>

@@ -4,7 +4,9 @@
  * its own page, and Accessibility: the App's own Reduce motion and Reduce transparency, which
  * reduce as the system's settings do (a row says when the system already does). Audio, platform
  * permissions and reset come with the work that implements them. A change applies at once; its
- * save is said under the groups, with Save again or Keep checking where it failed or is unknown.
+ * save is said under the groups, naming the changes a save not confirmed is about, with Save again
+ * or Keep checking where it failed or is unknown; the language row says the language's own (a
+ * failed save of a reduction is never the language's).
  */
 import { StyleSheet, Text, View } from "react-native";
 
@@ -27,14 +29,20 @@ export function PreferencesScreen({ preferences, actions, onLanguage }: { readon
   const system = preferences.language === "system";
   const systemMotion = useSystemReducedMotion();
   const systemTransparency = useSystemReducedTransparency();
-  const action = preferences.save === "failed" ? { label: p.saveAgain, onPress: actions.retry } : preferences.save === "unknown" ? { label: p.keepChecking, onPress: actions.check } : null;
+  // The changes not known saved, named in the page's order; with none, the record's save says
+  // nothing more.
+  const names = { language: p.language, reduceMotion: p.reduceMotion, reduceTransparency: p.reduceTransparency };
+  const pending = (Object.keys(names) as (keyof typeof names)[]).filter((what) => preferences.saves[what] !== "saved");
+  const state = pending.length === 0 ? "saved" : preferences.save;
+  const note = preferences.saved === null ? p.notRead : p.note[state](p.list(pending.map((what) => names[what])));
+  const action = state === "failed" ? { label: p.saveAgain, onPress: actions.retry } : state === "unknown" ? { label: p.keepChecking, onPress: actions.check } : null;
   return (
     <AppSettingsShell page="preferences">
       <PageHeading title={p.title} lead={p.lead} />
       <SettingsGroup title={p.group}>
         <RowGroup>
           <SettingRow label={p.appearance} value={p.dark} />
-          <SettingRow label={p.language} detail={p.languageDetail[preferences.save](shown, system)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
+          <SettingRow label={p.language} detail={p.languageDetail[preferences.saves.language](shown, system)} value={choiceName(preferences.language, t)} onPress={onLanguage} />
         </RowGroup>
       </SettingsGroup>
       <SettingsGroup title={p.accessibility}>
@@ -56,7 +64,7 @@ export function PreferencesScreen({ preferences, actions, onLanguage }: { readon
         </RowGroup>
       </SettingsGroup>
       <View style={styles.status} accessibilityLiveRegion="polite">
-        <Text style={styles.note}>{p.note[preferences.save](shown, system)}</Text>
+        <Text style={styles.note}>{note}</Text>
         {action !== null ? (
           <View style={styles.action}>
             <Button label={action.label} onPress={action.onPress} primary />

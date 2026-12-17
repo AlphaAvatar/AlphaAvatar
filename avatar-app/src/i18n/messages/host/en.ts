@@ -356,7 +356,6 @@ export const connection = {
     encrypted: "Encrypted connection",
     matchesDevice: "Matches the saved device",
     compatible: "Compatible with this app",
-    lastVerified: "Last verified value only",
     notRead: "Not read yet",
     matchesRecord: "Matches the signed record",
     notInRecord: "Not in the signed record",

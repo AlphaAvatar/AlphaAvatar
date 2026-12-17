@@ -336,7 +336,6 @@ export const connection: Messages["connection"] = {
     encrypted: "加密连接",
     matchesDevice: "与已保存的设备一致",
     compatible: "与此 App 兼容",
-    lastVerified: "仅有上次验证的值",
     notRead: "尚未读取",
     matchesRecord: "与签名记录一致",
     notInRecord: "不在签名记录中",

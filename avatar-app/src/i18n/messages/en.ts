@@ -112,13 +112,18 @@ export const en = {
     reduceTransparencyDetail: "Use opaque surfaces without blur.",
     /** Where the system's own setting already reduces it, whatever the App's. */
     systemReduces: "This device's settings already reduce it.",
+    /** Under the groups: how saving stands, naming the changes it is about (`what`, a list). */
     note: {
-      saved: (_language: string, _system: boolean): string => "Changes apply on this device. Save status is shown with each change.",
-      saving: (_language: string) => "Your change applies now. Saving it is not yet confirmed.",
-      checking: () => "Changes apply on this device. Checking your last change was saved.",
-      failed: (_language: string) => "Your last change wasn't saved on this device. It applies until the App restarts.",
-      unknown: (_language: string) => "Your last change isn't confirmed saved yet.",
+      saved: (_what: string): string => "Changes apply on this device. Save status is shown with each change.",
+      saving: (what: string) => `Your change to ${what} applies now. Saving it is not yet confirmed.`,
+      checking: (what: string) => `Checking that your change to ${what} was saved.`,
+      failed: (what: string) => `Your change to ${what} wasn't saved on this device. It applies until the App restarts.`,
+      unknown: (what: string) => `Your change to ${what} isn't confirmed saved yet.`,
     },
+    /** The store could not be read: nothing is known saved. */
+    notRead: "Saved preferences couldn't be read on this device: what is shown may not be saved.",
+    /** Names joined as a sentence lists them. */
+    list: (names: readonly string[]): string => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`),
     saveAgain: "Save again",
     keepChecking: "Keep checking",
   },
@@ -175,6 +180,8 @@ export const en = {
       action: "Keep checking",
     },
     note: "This changes menus and messages in this App. Your Avatar and other devices keep their language settings.",
+    /** No saved choice known: the store could not be read. */
+    notKnown: "not known",
     done: "Done",
   },
 };

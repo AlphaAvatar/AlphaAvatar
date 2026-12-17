@@ -601,8 +601,8 @@ describe("a Host's Connection details", () => {
     expect(screen.getByText("My Mac · No route answered")).toBeTruthy();
     expect(said("Connection in use")).toContain("A failed request cannot show whether the Host or its Avatar stopped.");
     expect(said("Connection in use")).toContain(`This device · Today at ${clockTime(NOW - 1_000)}`);
-    expect(said("TLS public key")).toBe(`TLS public key, Out of date · Last verified value only\nTLS handshake · This device · Today at ${seconds(NOW - 5_000)}`);
-    expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Out of date · Last verified value only\nSigned identity · My Mac · Today at ${seconds(NOW - 5_000)}`);
+    expect(said("TLS public key")).toBe(`TLS public key, Out of date · Matches the signed record\nTLS handshake · This device · Today at ${seconds(NOW - 5_000)}`);
+    expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Out of date · Matches the saved identity\nSigned identity · My Mac · Today at ${seconds(NOW - 5_000)}`);
     expect(screen.queryByLabelText("Check now")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Check again"));
     expect(onRefresh).toHaveBeenCalledTimes(1);
@@ -619,6 +619,47 @@ describe("a Host's Connection details", () => {
     expect(screen.getByText("The saved identity does not match. Access is paused. Confirm the device before you try again.")).toBeTruthy();
     expect(said("Host identity fingerprint")).toBe(`Host identity fingerprint, Failed · Different Host\nIdentity check · Today at ${seconds(NOW - 5_000)}`);
     expect(said("Identity")).toContain("Your saved access was not sent.");
+  });
+
+  it("review of 7eedba66, P2: a key or an identity check that failed or was not verified, read before and not since, stays that result, said out of date, at its own time and by what actually observed it; never a match, never a signed identity read", async () => {
+    const entry = savedHost();
+    const key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEstale+key";
+    const keyAt = NOW - 7_000;
+    const idAt = NOW - 9_000;
+    const keys = [
+      [{ state: "pinned", key, listed: false }, "Not in the signed record"],
+      [{ state: "untrusted", key, listed: null }, "Not trusted"],
+      [{ state: "pinned", key, listed: true }, "Matches the signed record"], // The control: a match stays a match
+    ] as const;
+    for (const [transport, result] of keys) {
+      const shown = await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry, { transport: current(transport, keyAt) })))} />);
+      expect(said("TLS public key")).toBe(`TLS public key, Out of date · ${result}\nTLS handshake · This device · Today at ${seconds(keyAt)}`);
+      // Its key in full still there to compare and copy, said out of date.
+      await fireEvent.press(screen.getByLabelText(/^Technical details/));
+      const full = screen.getByLabelText(new RegExp(`^TLS public key, ${key.replace(/\+/g, "\\+")}\\s`));
+      expect(within(full).getByText(key).props.selectable).toBe(true);
+      expect(full.props.accessibilityLabel).toContain(`Out of date · TLS handshake · This device · Today at ${seconds(keyAt)}`);
+      expect(buttons()).toContain("Copy public key");
+      await shown.unmount();
+    }
+
+    const checks = [
+      [{ state: "changed", recordedHostId: "hostid-a", observedHostId: "hostid-x", fingerprint: null, problem: null }, "Out of date · Failed · Different Host", `Identity check · Today at ${seconds(idAt)}`],
+      [{ state: "unverified", recordedHostId: "hostid-a", observedHostId: null, fingerprint: null, problem: "malformed" }, "Out of date · Unknown · Couldn't read the signed identity", `This device · Read failed today at ${seconds(idAt)}`],
+      [{ state: "unverified", recordedHostId: "hostid-a", observedHostId: "hostid-a", fingerprint: null, problem: "signature" }, "Out of date · Unknown · Not verified", `Identity check · Today at ${seconds(idAt)}`],
+      [{ state: "verified", recordedHostId: "hostid-a", observedHostId: "hostid-a", fingerprint: FINGERPRINT, problem: null }, "Out of date · Matches the saved identity", `Signed identity · My Mac · Today at ${seconds(idAt)}`], // The control
+    ] as const;
+    for (const [identity, result, seen] of checks) {
+      const shown = await render(<HostConnectionScreen {...connectionProps(entry, lost(connected(entry, { identity: current(identity, idAt) })))} />);
+      expect([identity.state, said("Host identity fingerprint")]).toEqual([identity.state, `Host identity fingerprint, ${result}\n${seen}`]);
+      if (identity.state !== "verified") expect(said("Host identity fingerprint")).not.toMatch(/Matches|Signed identity/);
+      // The fingerprint in full: the one verified, else the one saved, said to be saved; copied either way.
+      await fireEvent.press(screen.getByLabelText(/^Technical details/));
+      const full = screen.getByLabelText(new RegExp(`^Host identity fingerprint, ${FINGERPRINT}\\s`));
+      expect(full.props.accessibilityLabel).toContain(identity.state === "verified" ? `Out of date · Signed identity · My Mac · Today at ${seconds(idAt)}` : "Saved on this device · Confirmed ");
+      expect(buttons()).toContain("Copy fingerprint");
+      await shown.unmount();
+    }
   });
 
   it("review of 0c75c441, item 1, as C06 now places it (D1, TC): the key's row says how it stands, pinned (listed or not) or not trusted, read by the handshake when; the key itself, selectable, under Technical details with its own copy, apart from the fingerprint", async () => {

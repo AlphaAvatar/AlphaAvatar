@@ -151,7 +151,8 @@ The interface language belongs to this App on this device only: it is not the Ho
 `services/preferences/app-preferences.ts` keeps the choices in the App's records (key `alphaavatar.preferences`): the language, and the App's own Reduce motion and Reduce transparency, in one record saved as a whole.
 A choice is shown at once and saved apart; saves are written in order, so the last choice is the one that stands, and only its outcome is shown.
 A save that fails is read back: the earlier choice still there is "not saved" (Save again), the new one there is saved, and a read that fails too is "not known" (Keep checking reads it again, choosing nothing again).
-A record the App cannot read, or storage it cannot read at start, means following the system, its saving said to be unknown.
+Each choice's own saving (`saves`) is told from the record's: a choice that is the one last known saved is saved, whatever became of a write that changed another; one that differs stands where the record does. So a Reduce motion change that was not saved never makes the language "not saved"; the language row and the Language page say the language's, and Preferences names the changes a save not confirmed is about.
+A record the App cannot read means following the system; storage it cannot read at start means following the system with nothing known saved, its saving said to be unknown.
 
 A change of language renders the pages again in place: no runtime, service or connection is made again, no page is mounted anew, and text typed, a pairing under way and Access changes held stay as they were.
 

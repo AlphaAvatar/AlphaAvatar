@@ -18,9 +18,28 @@ export interface Choices {
 export interface PreferencesSnapshot extends Choices {
   /** Whether what was saved has been read (the App shows nothing before). */
   readonly loaded: boolean;
-  /** The choices last known saved on this device; the ones above are applied at once. */
-  readonly saved: Choices;
+  /** The choices last known saved on this device (null: none known, the store could not be
+   * read); the ones above are applied at once. */
+  readonly saved: Choices | null;
+  /** Where saving the record of all three stands: the last write's, whichever choice it was for. */
   readonly save: SaveState;
+  /** Where saving each choice stands (`saveOf`): what a page says of that choice. */
+  readonly saves: Readonly<Record<keyof Choices, SaveState>>;
+}
+
+/**
+ * Where saving one choice stands. The three are written together, so a write that failed or is
+ * not known says nothing of a choice it did not change: one that is the choice last known saved is
+ * saved, whatever became of the record; one that differs stands where the record does (saving,
+ * checking, not saved, not known). Nothing known saved (the store could not be read): as the
+ * record.
+ */
+function saveOf(snapshot: Omit<PreferencesSnapshot, "saves">, what: keyof Choices): SaveState {
+  return snapshot.saved !== null && snapshot[what] === snapshot.saved[what] ? "saved" : snapshot.save;
+}
+
+function savesOf(snapshot: Omit<PreferencesSnapshot, "saves">): PreferencesSnapshot["saves"] {
+  return { language: saveOf(snapshot, "language"), reduceMotion: saveOf(snapshot, "reduceMotion"), reduceTransparency: saveOf(snapshot, "reduceTransparency") };
 }
 
 export type BorrowedPreferences = Pick<AppPreferences, "snapshot" | "subscribe" | "choose" | "reduce" | "retry" | "check">;
@@ -53,7 +72,8 @@ const choicesIn = ({ language, reduceMotion, reduceTransparency }: Choices): Cho
  * Reduce motion and Reduce transparency. Never a Host's, an Avatar's or another device's. A
  * choice applies at once and is saved apart (`save`, `saved`), the choices together in one record:
  * saves are written in order, so the last choice is the one that stands, and only the last one's
- * outcome is shown. A save that fails is read back, so that "not saved" is said only when the
+ * outcome is shown, for the choices it changed (`saveOf`): a failed save of Reduce motion is never
+ * the language's. A save that fails is read back, so that "not saved" is said only when the
  * earlier choices are still there; when even that cannot be read, the outcome is unknown, and
  * checking (`check`) reads it again: nothing is chosen again.
  */
@@ -61,7 +81,7 @@ export class AppPreferences {
   readonly #records: KeyValueStore;
   readonly #listeners = new Set<() => void>();
 
-  #snapshot: PreferencesSnapshot = { loaded: false, ...NONE, saved: NONE, save: "saved" };
+  #snapshot: PreferencesSnapshot = { loaded: false, ...NONE, saved: NONE, save: "saved", saves: { language: "saved", reduceMotion: "saved", reduceTransparency: "saved" } };
   #loading: Promise<void> | null = null;
   // The writes, one after another; and the latest save or check asked for.
   #writes: Promise<unknown> = Promise.resolve();
@@ -78,8 +98,9 @@ export class AppPreferences {
     return () => this.#listeners.delete(listener);
   };
 
-  #set(next: Partial<PreferencesSnapshot>): void {
-    this.#snapshot = { ...this.#snapshot, ...next };
+  #set(next: Partial<Omit<PreferencesSnapshot, "saves">>): void {
+    const merged = { ...this.#snapshot, ...next };
+    this.#snapshot = { ...merged, saves: savesOf(merged) };
     this.#listeners.forEach((listener) => listener());
   }
 
@@ -117,18 +138,18 @@ export class AppPreferences {
   }
 
   /** Read what is saved (loading again waits for the same read). Unreadable, the App follows the
-   * system, and whether anything is saved is unknown. */
+   * system, and whether anything is saved is unknown: nothing is known saved. */
   load(): Promise<void> {
     this.#loading ??= this.#read().then(
       (saved) => this.#set({ loaded: true, ...saved, saved, save: "saved" }),
-      () => this.#set({ loaded: true, save: "unknown" }),
+      () => this.#set({ loaded: true, saved: null, save: "unknown" }),
     );
     return this.#loading;
   }
 
   /** Show `language` now, and save it. */
   choose = (language: LanguageChoice): void => {
-    if (language === this.#snapshot.language && this.#snapshot.save === "saved") return;
+    if (language === this.#snapshot.language && this.#snapshot.saves.language === "saved") return;
     this.#set({ language });
     this.#save();
   };
@@ -136,7 +157,7 @@ export class AppPreferences {
   /** Reduce motion or transparency of the App's own, or not, now, and save it. */
   reduce = (what: "motion" | "transparency", on: boolean): void => {
     const key = what === "motion" ? "reduceMotion" : "reduceTransparency";
-    if (this.#snapshot[key] === on && this.#snapshot.save === "saved") return;
+    if (this.#snapshot[key] === on && this.#snapshot.saves[key] === "saved") return;
     this.#set({ [key]: on });
     this.#save();
   };

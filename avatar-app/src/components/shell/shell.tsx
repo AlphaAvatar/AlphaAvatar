@@ -81,6 +81,9 @@ const MENU_WIDTH = 288;
 /** The directory button's width besides its label: padding, gap, icon and edge. */
 const DIRECTORY_CHROME = 2 * 10 + space.xs + 12 + 2;
 
+/** The compact header's left at its shortest (Figma Compact / Previous, min 84). */
+const LEFT_MIN = 84;
+
 function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
@@ -297,8 +300,9 @@ function ExitButton({ exit }: { readonly exit: NonNullable<ShellProps["exit"]> }
  * 5620:136846): where the page is on the left (a tablet's path to the page above, the page under
  * it; a phone's page just above, none on Settings itself), the section's functions in the middle
  * where it has some to choose between, Back to app on the right. The middle stays centered while
- * the left leaves it room, moves right of a long left, at least 12 points from each side, and
- * wraps its words when even that is short: the header grows, never a word broken.
+ * the left leaves it room, and moves right of a long left, at least 12 points from each side. Short
+ * even then, the left shortens its name first, to its shortest; only then does the middle's label
+ * end in an ellipsis, on one line, never over its neighbours.
  */
 function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "location" | "exit" | "nav"> & { readonly trail: readonly Crumb[] }) {
   const { compact } = useLayout();
@@ -315,6 +319,9 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
   // left, it is its button alone and the middle moves right. Short even then, the left shortens
   // its name and the middle wraps its words.
   const balance = Math.max(0, Math.min(left - size.control, row - left - (directory ? middle : 0) - 2 * space.sm - size.control));
+  // The middle keeps its whole label while the left can still shorten: as wide as it would like,
+  // up to what the left at its shortest, the gaps and the right's button leave.
+  const keep = directory ? Math.max(0, Math.min(middle, row - LEFT_MIN - 2 * space.sm - size.control)) : 0;
   return (
     <View
       testID="compact-header"
@@ -332,7 +339,7 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
               {trail.map((crumb, index) => (
                 <Fragment key={index}>
                   {index > 0 ? (
-                    <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
+                    <Text style={styles.separator} aria-hidden accessibilityElementsHidden importantForAccessibility="no">
                       ›
                     </Text>
                   ) : null}
@@ -350,16 +357,23 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
           </Text>
         )}
       </View>
-      <View style={styles.compactMiddle}>{directory ? <SectionMenu nav={nav} /> : null}</View>
+      <View testID="compact-middle" style={[styles.compactMiddle, { minWidth: keep }]}>
+        {directory ? <SectionMenu nav={nav} /> : null}
+      </View>
       <View testID="compact-right" style={[styles.compactRight, { width: size.control + balance }]}>
         {exit !== undefined ? <ExitButton exit={exit} /> : null}
       </View>
       {directory ? (
-        // The directory's label on one line, unseen and unread: the width it would like.
-        <View style={styles.measure} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Text testID="compact-measure" style={[styles.directoryText, styles.measured]} onLayout={(event) => setMiddle(event.nativeEvent.layout.width + DIRECTORY_CHROME)}>
-            {shownFunction(nav, t.shell.pages)}
-          </Text>
+        // The directory's label on one line, unseen and unread: the width it would like. Laid out in a
+        // room wide enough for one line (in a box with no width, a browser would measure its narrowest
+        // wrap: one character of Chinese, the longest word of several), the room clipped to nothing.
+        // Hidden from screen readers on every platform (`aria-hidden`: the Web has no other way).
+        <View testID="compact-measure-box" style={styles.measure} pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <View testID="compact-measure-room" style={styles.measureRoom}>
+            <Text testID="compact-measure" style={styles.directoryText} onLayout={(event) => setMiddle(event.nativeEvent.layout.width + DIRECTORY_CHROME)}>
+              {shownFunction(nav, t.shell.pages)}
+            </Text>
+          </View>
         </View>
       ) : null}
     </View>
@@ -380,7 +394,7 @@ function SettingsHeader({ location, trail }: Pick<ShellProps, "location"> & { re
           {trail.map((crumb, index) => (
             <Fragment key={index}>
               <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
-              <Text style={styles.separator} accessibilityElementsHidden importantForAccessibility="no">
+              <Text style={styles.separator} aria-hidden accessibilityElementsHidden importantForAccessibility="no">
                 ›
               </Text>
             </Fragment>
@@ -540,12 +554,12 @@ const styles = StyleSheet.create({
   // The right's width is worked out (CompactHeader); short of room for all three, the left gives
   // way, down to its pill's least width (a long name shortened on its line, said whole), and the
   // middle wraps its words.
-  compactLeftPhone: { flexShrink: 3, minWidth: 84, alignItems: "flex-start" },
+  compactLeftPhone: { flexShrink: 3, minWidth: LEFT_MIN, alignItems: "flex-start" },
   compactLeftTablet: { flexShrink: 3, maxWidth: 412, minWidth: 0 },
   compactMiddle: { flexGrow: 1, flexShrink: 1, minWidth: 0, alignItems: "center" },
   compactRight: { flexShrink: 0, alignItems: "flex-end" },
   measure: { position: "absolute", top: 0, left: 0, width: 0, height: 0, overflow: "hidden", opacity: 0 },
-  measured: { position: "absolute", flexShrink: 0 },
+  measureRoom: { position: "absolute", top: 0, left: 0, width: 10_000, alignItems: "flex-start" },
   compactTitle: { ...type.labelMedium, fontSize: 13, color: colors.text, opacity: 0.72 },
   locationTitle: { ...type.labelMedium, color: colors.text },
   crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },

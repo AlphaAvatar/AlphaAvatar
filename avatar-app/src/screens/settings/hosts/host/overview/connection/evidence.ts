@@ -124,7 +124,9 @@ function keyValue(value: TransportValue, client: ClientProfile, { c }: Text): st
   }
 }
 
-/** The TLS key in use: on the page, how it stands; in Technical details (`full`), the key itself. */
+/** The TLS key in use: on the page, how it stands (matched, not listed, not trusted), current or
+ * out of date, the result as the handshake found it either way; in Technical details (`full`), the
+ * key itself, still there to compare and copy when out of date. */
 function keyRows(state: ConnectionState, entry: HostEntry, now: number, client: ClientProfile, text: Text): { readonly row: Row; readonly full: FullValue } | null {
   const { c, f } = text;
   const observed = state.transport;
@@ -140,14 +142,18 @@ function keyRows(state: ConnectionState, entry: HostEntry, now: number, client: 
   const seen = c.evidence.key(c.when.stamp(dayOf(observed.at, now, true)));
   const key = "key" in observed.value ? observed.value.key : null;
   return {
-    row: { label, value: f.caption(word, observed.freshness === "current" ? said : c.values.lastVerified), lines: [seen] },
+    row: { label, value: f.caption(word, said), lines: [seen] },
     full: { row: { label, value: key ?? said, lines: [f.caption(word, seen)] }, copy: key },
   };
 }
 
-/** The Host's identity fingerprint: on the page, how this connection's check stands; in
- * Technical details, the fingerprint itself: this connection's, else the one saved for the Host
- * (said to be the saved one, with when it was confirmed). */
+/** The Host's identity fingerprint: on the page, how this connection's check came out, and what
+ * observed that: a signed identity read (matched, or not saved yet), the identity check finding
+ * another Host, or not verified (its document unreadable, or failing the check). Read before and
+ * not since, the same result and observer, out of date: never a failure turned into a match, nor
+ * a read that failed into a signed identity. In Technical details, the fingerprint itself: the
+ * one this connection's identity verified, else the one saved for the Host (said to be the saved
+ * one, with when it was confirmed). */
 function fingerprintRows(state: ConnectionState, entry: HostEntry, now: number, text: Text): { readonly row: Row; readonly full: FullValue } {
   const { c, f } = text;
   const observed = state.identity;
@@ -161,22 +167,28 @@ function fingerprintRows(state: ConnectionState, entry: HostEntry, now: number, 
   const { value } = observed;
   const day = dayOf(observed.at, now, true);
   const signed = c.evidence.fingerprint(entry.name, c.when.stamp(day));
-  if (value.state === "verified") {
-    const word = observed.freshness === "current" ? c.fresh.current : c.fresh.last_seen;
-    const row = { label, value: f.caption(word, observed.freshness === "current" ? c.values.matchesIdentity : c.values.lastVerified), lines: [signed] };
-    return { row, full: value.fingerprint === null ? savedFull : { row: { label, value: value.fingerprint, lines: [f.caption(word, signed)] }, copy: value.fingerprint } };
-  }
-  if (observed.freshness === "last_seen") return { row: { label, value: f.caption(c.fresh.last_seen, c.values.lastVerified), lines: [signed] }, full: savedFull };
-  switch (value.state) {
-    case "new":
-      return { row: { label, value: f.caption(c.fresh.current, c.values.notSavedYet), lines: [signed] }, full: savedFull };
-    case "changed":
-      return { row: { label, value: f.caption(c.fresh.failed, c.values.differentHost), lines: [c.evidence.identity(c.when.stamp(day))] }, full: savedFull };
-    case "unverified": {
-      const unread = value.problem === "malformed" ? c.values.unreadIdentity : c.values.notVerified;
-      return { row: { label, value: f.caption(c.fresh.unknown, unread), lines: [c.evidence.thisDevice(c.when.readFailed(day))] }, full: savedFull };
+  const current = observed.freshness === "current";
+  // The result in words, with what observed it, as the check found it whenever it did.
+  const result = ((): { readonly said: string; readonly seen: string } => {
+    switch (value.state) {
+      case "verified":
+        return { said: f.caption(current ? c.fresh.current : c.fresh.last_seen, c.values.matchesIdentity), seen: signed };
+      case "new":
+        return { said: f.caption(current ? c.fresh.current : c.fresh.last_seen, c.values.notSavedYet), seen: signed };
+      case "changed":
+        return { said: f.caption(c.fresh.failed, c.values.differentHost), seen: c.evidence.identity(c.when.stamp(day)) };
+      case "unverified":
+        return value.problem === "malformed"
+          ? { said: f.caption(c.fresh.unknown, c.values.unreadIdentity), seen: c.evidence.thisDevice(c.when.readFailed(day)) }
+          : { said: f.caption(c.fresh.unknown, c.values.notVerified), seen: c.evidence.identity(c.when.stamp(day)) };
     }
-  }
+  })();
+  // A match or a pending one carries its own freshness word; a failure or an unknown one is said
+  // out of date before it.
+  const shown = current || value.state === "verified" || value.state === "new" ? result.said : f.caption(c.fresh.last_seen, result.said);
+  const row = { label, value: shown, lines: [result.seen] };
+  if (value.state !== "verified" || value.fingerprint === null) return { row, full: savedFull };
+  return { row, full: { row: { label, value: value.fingerprint, lines: [f.caption(current ? c.fresh.current : c.fresh.last_seen, signed)] }, copy: value.fingerprint } };
 }
 
 /** The Host behind the connection (Technical details): its version, build and start, and its

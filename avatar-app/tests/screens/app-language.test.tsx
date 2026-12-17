@@ -213,6 +213,68 @@ describe("choosing the language", () => {
   });
 });
 
+describe("review of 7eedba66, P2: a save that failed says which change it was, across pages", () => {
+  it("the language saved, only Reduce motion changed, its write failed and read back: the language is still saved on both pages; Save again saves the change", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    await app("/settings/preferences");
+    expect(screen.getByText("Currently using English · Saved")).toBeTruthy();
+
+    records.faults.fail("set"); // This write fails; reading back finds the earlier record
+    await press("Reduce motion");
+    await settled();
+    expect(screen.getByText("Your change to Reduce motion wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Currently using English · Saved")).toBeTruthy(); // Its row: the language's own
+    expect(screen.queryByText("Display changed · Not saved")).toBeNull();
+
+    await press(/^Language, /);
+    expect(screen).toHavePathname("/settings/preferences/language");
+    expect(screen.getByText("Saved on this device")).toBeTruthy();
+    expect(screen.getByText("Saved preference: English")).toBeTruthy();
+    expect(screen.queryByText("Language preference not saved")).toBeNull();
+    expect(screen.queryByLabelText("Save again")).toBeNull();
+
+    await press("Done");
+    await press("Save again");
+    await settled();
+    expect(screen.getByText("Changes apply on this device. Save status is shown with each change.")).toBeTruthy();
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "en", reduceMotion: true, reduceTransparency: false });
+  });
+
+  it("the language's own change failing, then not known, with a reduction unsaved too: both named; the Language page says the language's, and its Keep checking reads back only", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    await app("/settings/preferences");
+    records.faults.fail("set");
+    await press("Reduce transparency");
+    await settled();
+
+    // The language changed (to System, still English here), its write failing too.
+    await press(/^Language, /);
+    records.faults.fail("set");
+    await press("System, System language: English");
+    await settled();
+    expect(screen.getByText("Language preference not saved")).toBeTruthy();
+    expect(screen.getByText("The App still shows English. The saved preference is still English. You can save it again. Connections and work under way are not affected.")).toBeTruthy();
+    await press("Done");
+    expect(screen.getByText("Display changed · Not saved")).toBeTruthy();
+    expect(screen.getByText("Your change to Language and Reduce transparency wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+
+    // Saved again with the outcome not known, nor anything read back: not known for both.
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get");
+    await press("Save again");
+    await settled();
+    expect(screen.getByText("Your change to Language and Reduce transparency isn't confirmed saved yet.")).toBeTruthy();
+    await press(/^Language, /);
+    expect(screen.getByText("Not yet confirmed saved")).toBeTruthy();
+    const writes = records.writes;
+    await press("Keep checking");
+    await settled();
+    expect(screen.getByText("Saved on this device")).toBeTruthy();
+    expect(records.writes).toBe(writes); // Read back, not written again
+    expect(JSON.parse(records.values.get(KEY)!)).toEqual({ language: "system", reduceMotion: false, reduceTransparency: true });
+  });
+});
+
 describe("following the system", () => {
   it("Chinese: 简体中文; any other: English; read again when the App becomes active, nothing saved", async () => {
     mockSystem.tags = ["zh-Hant-TW", "en-US"];

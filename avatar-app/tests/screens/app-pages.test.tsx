@@ -563,7 +563,11 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
       // A phone: the page just above, alone, on one line (said whole); a tablet: the path.
       expect(inside(left, "My Mac")).toBe(true);
       if (width === 390) expect(within(left as never).getByText("My Mac").props.numberOfLines).toBe(1);
-      else expect(inside(left, "Hosts")).toBe(true);
+      else {
+        expect(inside(left, "Hosts")).toBe(true);
+        // The path's separators are never read, on the Web too.
+        for (const mark of screen.getAllByText("›", { includeHiddenElements: true })) expect(mark.props["aria-hidden"]).toBe(true);
+      }
       expect(inside(middle, "Access")).toBe(true);
       // The directory's label on one line too, an ellipsis where a large text leaves no room, never
       // over its neighbours (the user's 320-wide report); said whole.
@@ -586,7 +590,12 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     const [left] = header.children as unknown as { props: { onLayout?: (event: unknown) => void } }[];
     const layout = (width: number) => ({ nativeEvent: { layout: { width, height: 44, x: 0, y: 0 } } });
     const right = () => (StyleSheet.flatten(screen.getByTestId("compact-right").props.style) as { width?: number }).width;
-    // A phone 390 wide: 362 inside the header's padding (12 and 16); the directory 106 on one line.
+    // A phone 390 wide: 362 inside the header's padding (12 and 16); the directory 106 on one line,
+    // measured in a room wide enough for one line (in none, a browser measures a Chinese label one
+    // character wide), its own width, never stretched to the room's.
+    expect(StyleSheet.flatten(screen.getByTestId("compact-measure-room", { includeHiddenElements: true }).props.style)).toMatchObject({ width: 10_000, alignItems: "flex-start" });
+    // Never read: the measuring copy is hidden from screen readers on the Web too (aria-hidden).
+    expect(screen.getByTestId("compact-measure-box", { includeHiddenElements: true }).props["aria-hidden"]).toBe(true);
     await act(async () => header.props.onLayout(layout(390)));
     await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(64))); // Unseen, unread
     await act(async () => left!.props.onLayout?.(layout(96)));
@@ -595,6 +604,14 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(right()).toBe(52); // 8 to spare: the right takes what is left, the middle moves right
     await act(async () => left!.props.onLayout?.(layout(213)));
     expect(right()).toBe(44); // None to spare: the right is its button alone
+
+    // The middle keeps its whole label while the left can shorten (to 84); short even then (a large
+    // text on a phone 320 wide: 292 inside), it takes what the left at its shortest leaves.
+    const kept = () => (StyleSheet.flatten(screen.getByTestId("compact-middle").props.style) as { minWidth?: number }).minWidth;
+    expect(kept()).toBe(106); // 362 − 84 − 24 − 44 = 210 to keep it in: all of its 106
+    await act(async () => header.props.onLayout(layout(320)));
+    await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(140)));
+    expect(kept()).toBe(140); // 292 − 84 − 24 − 44 = 140, short of its 174
   });
 
   it("review of a96a7828: Settings itself lists its pages in its body, so no menu repeats them on a tablet or a phone; nor do its pages, which go up to it (Figma S01 3390:56883, C04 3390:56919)", async () => {

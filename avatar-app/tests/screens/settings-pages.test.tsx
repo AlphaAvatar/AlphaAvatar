@@ -185,8 +185,15 @@ describe("in Simplified Chinese", () => {
 
 describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:11353, 5093:7818–8510; S02–S07)", () => {
   const NONE = { language: "system", reduceMotion: false, reduceTransparency: false } as const;
-  type Change = Omit<Partial<PreferencesSnapshot>, "saved"> & { readonly saved?: Partial<PreferencesSnapshot["saved"]> };
-  const snapshot = ({ saved, ...change }: Change): PreferencesSnapshot => ({ loaded: true, ...NONE, save: "saved", ...change, saved: { ...NONE, ...saved } });
+  type Change = Omit<Partial<PreferencesSnapshot>, "saved" | "saves"> & { readonly saved?: Partial<NonNullable<PreferencesSnapshot["saved"]>> | null };
+  /** A snapshot as the service gives it: each choice saved where it is the one saved, otherwise
+   * where the record's save stands (nothing read: as the record). */
+  const snapshot = ({ saved: given, ...change }: Change): PreferencesSnapshot => {
+    const shown = { loaded: true, ...NONE, save: "saved" as const, ...change };
+    const saved = given === null ? null : { ...NONE, ...given };
+    const of = (what: keyof typeof NONE) => (saved !== null && shown[what] === saved[what] ? "saved" : shown.save);
+    return { ...shown, saved, saves: { language: of("language"), reduceMotion: of("reduceMotion"), reduceTransparency: of("reduceTransparency") } };
+  };
   const actions = { choose: jest.fn(), reduce: jest.fn(), retry: jest.fn(), check: jest.fn() };
   const prefs = (change: Change, own: typeof actions = actions) => <PreferencesScreen preferences={snapshot(change)} actions={own} onLanguage={jest.fn()} />;
   const ownActions = () => ({ choose: jest.fn(), reduce: jest.fn(), retry: jest.fn(), check: jest.fn() });
@@ -227,7 +234,8 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
   it("stage 5: a change whose save failed offers Save again, one not confirmed Keep checking, under the groups", async () => {
     const own = ownActions();
     const shown = await render(prefs({ reduceMotion: true, save: "failed" }, own));
-    expect(screen.getByText("Your last change wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Your change to Reduce motion wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Currently using English")).toBeTruthy(); // The language as saved: none of this is its
     await fireEvent.press(screen.getByLabelText("Save again"));
     expect(own.retry).toHaveBeenCalledTimes(1);
     await shown.rerender(prefs({ reduceMotion: true, save: "unknown" }, own));
@@ -236,6 +244,16 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
     await shown.rerender(prefs({ reduceMotion: true }, own));
     expect(screen.queryByLabelText("Save again")).toBeNull();
     expect(screen.queryByLabelText("Keep checking")).toBeNull();
+  });
+
+  it("review of 7eedba66, P2: nothing read (the store unreadable): Preferences says so, with Keep checking; the Language page knows no saved choice", async () => {
+    const own = ownActions();
+    await render(prefs({ saved: null, save: "unknown" }, own));
+    expect(screen.getByText("Saved preferences couldn't be read on this device: what is shown may not be saved.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Keep checking"));
+    expect(own.check).toHaveBeenCalledTimes(1);
+    await render(<LanguageScreen preferences={snapshot({ saved: null, save: "unknown" })} actions={actions} onDone={jest.fn()} />);
+    expect(screen.getByText(/The last confirmed saved choice is not known;/)).toBeTruthy();
   });
 
   it("Preferences in English: following the system, only what is shown; a language chosen, saved; saving, not yet confirmed", async () => {
@@ -247,15 +265,15 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
     expect(screen.getByText("Changes apply on this device. Save status is shown with each change.")).toBeTruthy();
     await shown.rerender(prefs({ language: "en", save: "saving" }));
     expect(screen.getByText("Currently using English · Saving")).toBeTruthy();
-    expect(screen.getByText("Your change applies now. Saving it is not yet confirmed.")).toBeTruthy();
+    expect(screen.getByText("Your change to Language applies now. Saving it is not yet confirmed.")).toBeTruthy();
   });
 
   it.each([
     [{ language: "zh-Hans", saved: { language: "zh-Hans" } }, "当前显示：简体中文 · 已保存", "更改仅应用于本机，每次更改都会显示保存状态。"],
     [{}, "当前显示：简体中文", "更改仅应用于本机，每次更改都会显示保存状态。"],
-    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "更改已生效，正在保存，你可以继续使用 App。"],
-    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "上一次更改未保存到本机，在 App 重新启动之前仍然有效。"],
-    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "上一次更改是否已保存尚未确认。"],
+    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "对语言的更改已生效，正在保存，你可以继续使用 App。"],
+    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "对语言的更改未保存到本机，在 App 重新启动之前仍然有效。"],
+    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "对语言的更改是否已保存尚未确认。"],
   ] as const)("Preferences in Chinese, %j: the row and the note as the design's", async (change, detail, note) => {
     await render(zh(prefs(change)));
     expect(screen.getByText(detail)).toBeTruthy();
