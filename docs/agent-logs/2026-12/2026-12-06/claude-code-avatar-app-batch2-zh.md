@@ -7022,7 +7022,7 @@ macOS package 49858058558 的 Apple 传输测试：
 - **`docs/ROADMAP/README.md`（中文 `README-zh.md`）**：总览，包括目标、阅读说明、时间线、领域代码和格式说明。
   - 时间线按 `###` 分组：即将进行、已发布、更早的历史、长期。
   - 每组一张时间线表，每个里程碑一行，链接到同语言的里程碑文件，例如 `v0.7.0/README.md`。
-- **`docs/ROADMAP/<里程碑>/README.md`（中文 `README-zh.md`）**：一共 13 个里程碑（v0.6.6–v0.6.9、v0.7.0–v0.7.3、v0.8.0、v0.8.1、`earlier`、`backlog`）。每个文件依次是：
+- **`docs/ROADMAP/<里程碑>/README.md`（中文 `README-zh.md`）**：一共 12 个里程碑目录：10 个版本（v0.6.6–v0.6.9、v0.7.0–v0.7.3、v0.8.0、v0.8.1）加 `earlier`、`backlog`；连同总览，每种语言 13 份 Markdown。每个文件依次是：
   - `#` 标题；
   - 详情列表项；
   - 事项表，领域分组用 `##` 标题；
@@ -7076,7 +7076,7 @@ macOS package 49858058558 的 Apple 传输测试：
   - 逐项关掉四处新逻辑（文件内锚点、语言切换映射、标题加前缀、链入里程碑文件），每次都有测试失败。
 - **构建**：用工作区快照完整构建（`pnpm build`），退出码 0。
   - 构建依次运行：生成 141 个文件、测试、类型检查、lint、Next 构建，以及 check-export（858 个地址）。
-  - 生成结果中，每种语言都有 13 个里程碑 Markdown 文件；release notes 与 CLI 页面中的链接落在对应的里程碑上。
+  - 生成结果中，每种语言都有 12 个里程碑 Markdown 文件，加上总览的 `roadmap.md` 共 13 个；release notes 与 CLI 页面中的链接落在对应的里程碑上。
 
 ### 125.3 推送顺序
 
@@ -7094,3 +7094,24 @@ macOS package 49858058558 的 Apple 传输测试：
 
 - 生产站点尚未用新结构构建（等推送）。
 - 没有在浏览器中逐页查看新页面，页面组件由测试渲染核对。
+
+### 125.5 推送与核对（`0f32e033` review 之后）
+
+- **review 结论**（用户转来）：Roadmap 内容、计划和检查器通过。两项：
+  - P2：文档站没有推送，旧站点构建 `0f32e033` 失败（中英总览都报 `has no Timeline table`）。
+  - P3：§125 的里程碑数量写错。
+- **P2 的原因**：用户已说明文档站由 Claude 推送，但我把 `a3a587b` 留在本地，等用户告诉我 AlphaAvatar 已推送。用户 05:07 推送了 `0f32e033`，旧站点随即构建失败。
+- **推送**：经用户提醒，`a3a587b` 于 05:17:29Z 推送到 AlphaAvatar-docs `main`。
+- **两个仓库各自的运行**：
+  - AlphaAvatar `0f32e033`：Docs site 49981108188，尝试 1，通过。“Wait until the site serves it” 从 05:08:12Z 等到 05:18:56Z，由文档站推送后的部署满足；“Check the deployment” 也通过。同一提交的 Quality 49981107785 尝试 1 通过；Linux、macOS、iOS 按路径规则没有触发，不算通过。
+  - AlphaAvatar-docs `a3a587b`：Publish 49982467010（push），尝试 1，05:17:30Z 至 05:19:59Z，通过。
+  - 我在后台等待时按短 SHA 查文档站的运行，查不到结果，等待一直没有结束，约三小时后才发现并停止；运行本身在 05:19 就已结束。
+- **生产站点的独立核对**（curl 读取 docs.alphaavatar.io）：
+  - `build.json`：site `a3a587b`，内容 `0f32e033`，部署 `dpl_Gzn8mvtkP5z5EaUS8W8CHKpzAv8Y`。
+  - 中英 Roadmap 页面：里程碑与规划说明的锚点（`v0.7.0`、`pn-v070-plan`、`pn-rolling-stt`、`pn-memory-recall`）都只出现一次；领域标题带里程碑前缀，例如 `v0.6.9-agent-foundations`、`v0.6.9-agent-基础`。
+  - 里程碑 Markdown：每种语言 12 个都返回 200，总览 `roadmap.md` 链接它们。
+  - 链入：v0.6.9 release notes 链到 `roadmap/#v0.7.0`、`#v0.7.2`；中文 `cli/test` 链到 `#backlog`。
+  - 语言切换：英文页的语言菜单有 42 项锚点映射，其中 37 项是里程碑文件中的标题，例如 v0.7.0 交付计划的标题映射到中文对应的标题；中文页 46 项，其中 36 项。两种语言标题相同的（如 v0.6.9 的 “Memory”），标识相同，不需要映射。
+  - 搜索：中英 `search.json` 都来自 `0f32e033`，各有 93 条 Roadmap 记录；VOI-03 可搜到，结果指向 v0.7.0 及其交付计划。
+- **P3**：§125.0 和 §125.2 的数量已改为 12 个里程碑目录（10 个版本，加 `earlier` 和 `backlog`），连同总览每种语言 13 份 Markdown。
+- **仍未做**：没有在浏览器中逐页操作新页面，以上核对都读取生产站点的 HTML 和 JSON。
