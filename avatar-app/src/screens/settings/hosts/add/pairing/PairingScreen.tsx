@@ -570,15 +570,17 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
     }
 
     case "stopped": {
-      // O27, Figma KQ: waiting paused on this device only. Its checks stopped, so what the Host has
-      // done since (approved, declined) is not known here: nothing says it has not replied. The
-      // request stays its Host's; resuming checks that same request.
+      // O27, Figma KQ: waiting paused on this device only. Its checks to come stopped, so what the
+      // Host has done since (approved, declined) is not known here: nothing says it has not
+      // replied. A check already under way may still finish, an approval it brings completing this
+      // same pairing (the service's contract), so the page says so rather than "nothing more is
+      // sent". The request stays its Host's; resuming checks that same request.
       const host = context.hostName(step.request.entryId);
       return {
         stage: 1,
         title: x.stopped.title,
         lead: x.stopped.lead(host),
-        facts: [{ caption: host, title: x.stopped.fact, lines: [x.stopped.line] }],
+        facts: [{ caption: host, title: x.stopped.fact, lines: [x.stopped.underWay, x.stopped.line] }],
         details: requestDetails(step.request.requestId, x),
         actions: [...withdraw(step.request.entryId, step.request.requestId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
       };

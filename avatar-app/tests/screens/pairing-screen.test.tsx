@@ -636,7 +636,9 @@ describe("the pairing screens", () => {
     const given = await show({ step: "stopped", request: { ...REQUEST, comparisonCode: "714206", expiresAt: Date.parse("2026-12-01T00:10:00Z") } }, actions(), { hostName: () => "Studio" });
     expect(screen.getByText("Waiting paused")).toBeTruthy();
     expect(screen.getByText("This device stopped waiting for Studio. Your request is still saved here.")).toBeTruthy();
-    expect(screen.getByLabelText("Studio, Paused on this device · Latest result not checked\nResume waiting checks this same request.")).toBeTruthy();
+    // Pausing stops the checks to come; one already under way may still finish (review of c553bc68):
+    // said so, never "nothing more is sent".
+    expect(screen.getByLabelText("Studio, Paused on this device · Latest result not checked\nAutomatic checks are paused. A check already under way may still update the result and finish pairing.\nResume waiting checks this same request.")).toBeTruthy();
     expect(screen.queryByText(/hasn’t replied|Not yet paired|Request sent|Expires in|714 206|approved|declined/i)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Details"));
     expect(screen.getByText(REQUEST.requestId)).toBeTruthy(); // The request it is, as a detail
@@ -707,6 +709,9 @@ describe("the pairing screens", () => {
     expect(screen.getByLabelText("暂停等待")).toBeTruthy();
     expect(screen.getByLabelText("撤回请求…")).toBeTruthy();
     expect(screen.queryByText(/Waiting for approval|Pause waiting/)).toBeNull();
+    await zh({ step: "stopped", request: REQUEST }, { hostName: () => "Studio" });
+    expect(screen.getByText("已暂停等待")).toBeTruthy();
+    expect(screen.getByLabelText("Studio, 已在此设备暂停 · 最新结果尚未核对\n已暂停自动检查；正在进行的检查仍可能更新结果并完成配对。\n继续等待会查询同一个请求。")).toBeTruthy();
     await zh({ step: "idle" });
     expect(screen.getByText("打开邀请")).toBeTruthy();
     expect(screen.getByLabelText("核对设备")).toBeTruthy();

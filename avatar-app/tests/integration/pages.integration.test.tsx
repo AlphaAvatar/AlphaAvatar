@@ -28,7 +28,7 @@ import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Welcome from "../../src/app/welcome";
 import Workbench from "../../src/app/workbench";
-import { fetchTransport, type OwnedTransport } from "../../src/platform/http";
+import { fetchTransport, type HttpResponse, type OwnedTransport } from "../../src/platform/http";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { AppServicesProvider } from "../../src/services/react";
 import { AppRuntime } from "../../src/services/runtime";
@@ -67,6 +67,35 @@ const sent: Sent[] = [];
 const cutOff = new Set<string>();
 let deadOrigin = "http://127.0.0.1:9";
 
+/**
+ * A pairing poll of the App's own, held by this test (nothing in the App is changed for it): at
+ * `request`, before it reaches the Host; at `answer`, with the Host's real answer back and not yet
+ * handed to the App. `reached` says it got there (with the answer, at `answer`); `release` lets it
+ * go on; `delivered` says the App has the answer. One round at a time: the App's next poll of
+ * that Host after the gate is set.
+ */
+interface PollGate {
+  readonly reached: Promise<HttpResponse | null>;
+  readonly delivered: Promise<void>;
+  release(): void;
+}
+
+const pollGates = new Map<string, { readonly at: "request" | "answer"; readonly reached: (answer: HttpResponse | null) => void; readonly released: Promise<void>; readonly delivered: () => void }>();
+
+/** Hold the App's next poll of the Host at `origin` (see PollGate). */
+function holdPoll(origin: string, at: "request" | "answer"): PollGate {
+  let reached!: (answer: HttpResponse | null) => void;
+  let release!: () => void;
+  let delivered!: () => void;
+  const gate: PollGate = {
+    reached: new Promise((done) => (reached = done)),
+    delivered: new Promise((done) => (delivered = done)),
+    release: () => release(),
+  };
+  pollGates.set(origin, { at, reached, released: new Promise((done) => (release = done)), delivered });
+  return gate;
+}
+
 /** Node's own fetch, which the test environment keeps (support/environment.js). */
 const nodeFetch = (globalThis as { nodeFetch?: typeof fetch }).nodeFetch;
 
@@ -80,6 +109,23 @@ function transport(): OwnedTransport {
       const url = new URL(request.url);
       const credential = request.headers.Authorization?.replace(/^Bearer /, "") ?? null;
       sent.push({ at: Date.now(), origin: url.origin, method: request.method, path: url.pathname, credential });
+      const gate = request.method === "GET" && /^\/api\/pairing\/requests\/[^/]+$/.test(url.pathname) ? pollGates.get(url.origin) : undefined;
+      if (gate !== undefined) {
+        pollGates.delete(url.origin);
+        return (async () => {
+          if (gate.at === "request") {
+            gate.reached(null);
+            await gate.released;
+          }
+          const answer = await inner.send(request);
+          if (gate.at === "answer") {
+            gate.reached(answer);
+            await gate.released;
+          }
+          gate.delivered();
+          return answer;
+        })();
+      }
       if (!cutOff.has(url.origin)) return inner.send(request);
       return inner.send({ ...request, url: `${deadOrigin}${url.pathname}${url.search}` });
     },
@@ -552,36 +598,77 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.queryByText(/Update the Host|Update this App/)).toBeNull();
   });
 
-  it("review of 88eb5076, P2: waiting paused here, the Host approving or declining meanwhile is not shown as known (nor as no reply) until resumed; resuming reads that same request", async () => {
-    for (const decision of ["rejected", "approved"] as const) {
+  describe("waiting paused (Figma KQ): automatic checks stop; a check already under way may still bring the Host's answer", () => {
+    /** Paired up to waiting with a Host of its own; its origin and request. */
+    async function waitingWith(): Promise<{ readonly host: RunningHost; readonly origin: string; readonly id: string }> {
       const host = await startHost();
       extra.push(host);
       await open(<Pair />, invitationParams(await code(host)));
       await fireEvent.press(await screen.findByLabelText("Request access", {}, { timeout: 30_000 }));
       await find("Waiting for approval");
-      await fireEvent.press(screen.getByLabelText("Pause waiting"));
-      await find("Waiting paused");
-      // A check already under way when paused still brings its answer (and acts on it); none is
-      // started after. Its answer, "pending", is in well within this wait.
-      await act(() => delay(3_000));
-      expect(screen.getByText("Waiting paused")).toBeTruthy();
-
-      // Decided on the Host while this device is not checking: the page keeps saying only that.
-      const id = (await requests(host)).at(-1)!.id;
-      if (decision === "approved") await host.approve(id);
+      return { host, origin: new URL(host.url).origin, id: (await requests(host)).at(-1)!.id };
+    }
+    const decide = async (host: RunningHost, id: string, decision: "approved" | "rejected") => {
+      if (decision === "approved") expect((await host.approve(id)).status).toBe(200);
       else expect((await host.local("POST", `/api/pairing/requests/${encodeURIComponent(id)}/reject`)).status).toBe(200);
-      await act(() => delay(3_000));
-      expect(screen.getByText("Waiting paused")).toBeTruthy();
-      expect(screen.getByText(/^Paused on this device · Latest result not checked$/)).toBeTruthy();
-      expect(screen.queryByText(/hasn’t replied| is paired$|Request declined/)).toBeNull();
-
-      // Resumed: that same request read, the Host's decision found, nothing sent again.
-      await fireEvent.press(screen.getByLabelText("Resume waiting"));
-      await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000);
+    };
+    const polls = (origin: string) => sent.filter((request) => request.origin === origin && request.method === "GET" && /^\/api\/pairing\/requests\/[^/]+$/.test(request.path));
+    /** One request on the Host, submitted under one request ID, ever: never asked again. */
+    const askedOnce = async (host: RunningHost, origin: string) => {
       expect(await requests(host)).toHaveLength(1);
-      const origin = new URL(host.url).origin;
       const submitted = sent.filter((request) => request.origin === origin && request.method === "PUT" && request.path.startsWith("/api/pairing/requests/"));
       expect(new Set(submitted.map((request) => request.path)).size).toBe(1);
-    }
+    };
+
+    it("paused with no check under way: the Host's later decision is read only once resumed, as that same request (review of c553bc68, P3: held, not slept on)", async () => {
+      for (const decision of ["rejected", "approved"] as const) {
+        const { host, origin, id } = await waitingWith();
+        // The round under way held with the Host's real answer, "pending", in hand; paused then;
+        // that round let finish, its answer given to the App: no check is under way after it.
+        const round = holdPoll(origin, "answer");
+        const answer = await round.reached;
+        expect(JSON.parse(answer!.text)).toMatchObject({ state: "pending" });
+        await fireEvent.press(screen.getByLabelText("Pause waiting"));
+        await find("Waiting paused");
+        round.release();
+        await act(() => round.delivered);
+        const after = polls(origin).length;
+
+        // Decided on the Host now: none of this device's checks starts while paused (it would
+        // within 2 s otherwise), so the page says only that it is paused.
+        await decide(host, id, decision);
+        await act(() => delay(5_000));
+        expect(polls(origin)).toHaveLength(after);
+        expect(screen.getByText("Waiting paused")).toBeTruthy();
+        expect(screen.getByText("Paused on this device · Latest result not checked")).toBeTruthy();
+        expect(screen.queryByText(/hasn’t replied| is paired$|Request declined/)).toBeNull();
+
+        // Resumed: that same request read, the Host's decision found.
+        await fireEvent.press(screen.getByLabelText("Resume waiting"));
+        await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000);
+        await askedOnce(host, origin);
+      }
+    });
+
+    it("paused while a check is under way: that round may bring the Host's decision, and an approval finishes the same pairing (confirmed and saved), never a new request", async () => {
+      for (const decision of ["approved", "rejected"] as const) {
+        const { host, origin, id } = await waitingWith();
+        // The round's poll held before it reaches the Host (its identity checked already); paused
+        // then; decided on the Host; the poll let go, it brings the decision back.
+        const round = holdPoll(origin, "request");
+        await round.reached;
+        await fireEvent.press(screen.getByLabelText("Pause waiting"));
+        await find("Waiting paused");
+        await decide(host, id, decision);
+        round.release();
+        await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000); // Without resuming
+        await askedOnce(host, origin);
+        if (decision === "approved") {
+          const devices = ((await host.local("GET", "/api/devices")).json as { devices: { confirmed_at: string | null }[] }).devices;
+          expect(devices).toHaveLength(1);
+          expect(devices[0]!.confirmed_at).not.toBeNull(); // Confirmed by this device, the credential saved
+        }
+      }
+    });
   });
 });

@@ -702,6 +702,9 @@ export const add = {
       lead: (host: string) => `This device stopped waiting for ${host}. Your request is still saved here.`,
       /** Paused here only: what the Host has done since is not known until checked again. */
       fact: "Paused on this device · Latest result not checked",
+      /** Pausing stops the checks to come; one already under way may still finish (an approval it
+       * brings completes this same pairing), so the page never promises nothing more is sent. */
+      underWay: "Automatic checks are paused. A check already under way may still update the result and finish pairing.",
       line: "Resume waiting checks this same request.",
       resume: "Resume waiting",
     },

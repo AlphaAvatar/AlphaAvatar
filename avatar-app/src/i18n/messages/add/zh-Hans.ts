@@ -668,6 +668,7 @@ export const add: Messages["add"] = {
       title: "已暂停等待",
       lead: (host) => `此设备已暂停等待 ${host}。你的请求仍保存在这里。`,
       fact: "已在此设备暂停 · 最新结果尚未核对",
+      underWay: "已暂停自动检查；正在进行的检查仍可能更新结果并完成配对。",
       line: "继续等待会查询同一个请求。",
       resume: "继续等待",
     },
