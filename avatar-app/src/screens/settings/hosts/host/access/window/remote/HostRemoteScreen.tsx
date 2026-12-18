@@ -50,8 +50,9 @@ function observed<T>(value: T | null, at: number | null, stale: boolean): Observ
 
 /** What the change under way, or the last one, says: a notice, and what may be done about it. One
  * applied is history: `before`, the setting shown was read before it (none read since yet), so
- * how it stands since is not confirmed; read since, said as that reading found it. */
-function changeShown(state: SwitchState, r: Text, host: string, actions: HostRemoteActions, before: boolean): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
+ * how it stands since is not confirmed; read since and found otherwise, said as that reading found
+ * it, with its time (a reading's word, never how it stands now: one may have failed since). */
+function changeShown(state: SwitchState, r: Text, host: string, actions: HostRemoteActions, before: boolean, when: (at: number) => string): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
   const { change } = state;
   const o = r.owner;
   const named = (what: AccessPart) => o.rows[what];
@@ -63,8 +64,8 @@ function changeShown(state: SwitchState, r: Text, host: string, actions: HostRem
     case "done": {
       const part = named(change.what);
       if (before) return { notice: o.doneBefore(host, part, change.on), status: state.stale ? undefined : o.rereading(host) };
-      const now = state.setting?.[change.what];
-      return { notice: now === undefined || now === change.on ? o.done(host, part, change.on) : o.doneSince(host, part, change.on, now) };
+      const found = state.setting?.[change.what];
+      return { notice: found === undefined || found === change.on || state.readAt === null ? o.done(host, part, change.on) : o.doneSince(host, part, change.on, found, when(state.readAt)) };
     }
     case "unknown": {
       const u = r.unknown;
@@ -146,9 +147,10 @@ export function HostRemoteScreen({
   const busy = state.change.step === "verifying" || state.change.step === "sending" || state.change.step === "unknown";
   const free = !busy && !before && !state.stale && state.read === "ready";
   const models = partModels({ r, host, setting, status, may: false, free, when, ask: () => undefined }, PARTS);
-  const change = changeShown(state, r, host, actions, before);
-  // As last read: a reading failed since (no answer, or the verification ended).
-  const stale = state.stale && state.readAt !== null ? (state.read === "not_verified" ? r.refusal.notVerified : o.stale(host, when(state.readAt))) : undefined;
+  const change = changeShown(state, r, host, actions, before, when);
+  // As last read: a reading failed since (no answer, or the verification ended: then not readable
+  // until whoever is here verifies, read again then; nothing said of any change sent).
+  const stale = state.stale && state.readAt !== null ? (state.read === "not_verified" ? o.notVerifiedRead(host, when(state.readAt)) : o.stale(host, when(state.readAt))) : undefined;
   const notices = (
     <>
       {stale !== undefined ? <Notice>{stale}</Notice> : null}

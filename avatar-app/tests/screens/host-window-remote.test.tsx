@@ -74,9 +74,9 @@ function bridgeOf() {
 
 let locks = 0;
 /** The page's service over the window's bridge, its changes held in a store of its own. */
-function switchOf(of: ReturnType<typeof bridgeOf>): AccessSwitch {
+function switchOf(of: ReturnType<typeof bridgeOf>, records = new MemoryRecords()): AccessSwitch {
   locks += 1;
-  const held = new HeldChanges({ records: new MemoryRecords(), lock: runtimeLock(`owner-remote-${locks}`) });
+  const held = new HeldChanges({ records, lock: runtimeLock(`owner-remote-${locks}`) });
   let requests = 0;
   const port = ownerPort(of as unknown as HostWindowBridge, held.scope("owner"));
   // As the window's route has it: a change verifies first unless a verification lasts already.
@@ -232,10 +232,23 @@ describe("Access on this Mac, in the Host application's own window", () => {
           await row("Nearby access");
           expect(screen.getAllByLabelText("Turn off and verify")[0]!.props.accessibilityState).not.toMatchObject({ disabled: true });
         } else if (outcome === "off") {
-          expect(screen.getByText("Studio Mac confirmed: Nearby access on. Read since, it is off now.")).toBeTruthy();
+          expect(screen.getByText("Studio Mac confirmed: Nearby access on. A reading after it found it off (just now).")).toBeTruthy();
           expect(screen.getByLabelText("Nearby access, Off · Confirmed by Studio Mac · just now")).toBeTruthy();
           await row("Nearby access");
           expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).not.toMatchObject({ disabled: true });
+          await pressAt("Cancel");
+
+          // Review of 093712bd, P3: a reading failing next, the reading after the change is said
+          // as what it found then, never as how it stands now; nothing offered over it.
+          of.remote.mockImplementationOnce(async () => lost);
+          await act(async () => {
+            await remote.load();
+            await settle();
+          });
+          expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
+          expect(screen.getByText("Studio Mac confirmed: Nearby access on. A reading after it found it off (just now).")).toBeTruthy();
+          expect(screen.queryByText(/ now\.$|现在已/)).toBeNull();
+          expect(screen.getByLabelText("Nearby access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
         } else {
           // Not answering: the reading before the change as last read, still never as since.
           expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
@@ -291,7 +304,9 @@ describe("Access on this Mac, in the Host application's own window", () => {
         expect(remote.snapshot()).toMatchObject({ stale: true, read: outcome });
         if (outcome === "failed") expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
         else {
-          expect(screen.getByText("Whoever is at this computer isn't verified now: nothing was sent. Verify, then change it again.")).toBeTruthy();
+          // Review of 093712bd, P3: not readable now, verify to read again; never "nothing was sent".
+          expect(screen.getByText("Whoever is at this computer isn't verified now, so Studio Mac can't be read: shown as last read just now, not current. Verify to read it again.")).toBeTruthy();
+          expect(screen.queryByText(/nothing was sent/)).toBeNull();
           expect(screen.getAllByLabelText("Verify").length).toBeGreaterThan(0);
         }
         expect(screen.getByLabelText("Automatic remote access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy(); // As the read-back found it, not current
@@ -309,6 +324,69 @@ describe("Access on this Mac, in the Host application's own window", () => {
         expect(screen.getByLabelText("Automatic remote access, Off · Confirmed by Studio Mac · just now")).toBeTruthy();
         expect(of.changeRemote).toHaveBeenCalledTimes(1); // Sent once; read back by its request only
         expect(of.remote.mock.calls.filter((call) => call[1] !== null)).toHaveLength(1);
+      } finally {
+        release({ outcome: "unknown" } as Answer);
+      }
+    },
+  );
+
+  it.each(["failed", "not_verified"] as const)(
+    "review of 093712bd, P2: a reading begun before the change is read back, answering after the read-back %s: never current over it; the change still not known, read back again later, never sent again",
+    async (outcome) => {
+      const of = bridgeOf();
+      of.changeRemote.mockImplementation(async (_hostId, change) => {
+        of.apply(change); // Applied there, its answer lost
+        return { outcome: "unknown" };
+      });
+      const records = new MemoryRecords();
+      const remote = switchOf(of, records);
+      const kept = () => new HeldChanges({ records, lock: runtimeLock(`owner-remote-kept-${outcome}`) }).scope("owner").list();
+      type Answer = Awaited<ReturnType<typeof of.remote>>;
+      let release = (_answer: Answer) => undefined as void;
+      try {
+        await open(of, jest.fn(), remote);
+        await row("Automatic remote access");
+        await pressAt("Turn off and verify");
+        expect(screen.getByText(/^Do not assume Automatic remote access is off/)).toBeTruthy();
+
+        // A reading begun now, held; the read-back begun after it answers first, failing.
+        of.remote.mockImplementationOnce(() => new Promise<Answer>((done) => (release = done))).mockImplementationOnce(async () => ({ outcome: outcome === "failed" ? "unknown" : "not_verified" }) as Answer);
+        let under: Promise<void> = Promise.resolve();
+        await act(async () => {
+          under = remote.load();
+          await settle();
+        });
+        await pressAt("Check original change");
+        expect(of.remote.mock.calls.at(-1)![1]).toMatchObject({ id: "cmVxdWVzdC0wMDAwMDAw01" });
+
+        // The older reading's answer, the setting as it was before the change (revision 1).
+        await act(async () => {
+          release({ outcome: "done", answer: { setting: settingOf(ACCESS, 1), status: STATUS } } as Answer);
+          await under;
+          await settle();
+        });
+        if (outcome === "not_verified") {
+          expect(screen.getAllByLabelText("Verify").length).toBeGreaterThan(0);
+          expect(screen.getByText("Whoever is at this computer isn't verified now, so Studio Mac can't be read: shown as last read just now, not current. Verify to read it again.")).toBeTruthy();
+        } else {
+          expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
+        }
+        expect(remote.snapshot()).toMatchObject({ stale: true, read: outcome });
+        expect(screen.queryByLabelText(/^Automatic remote access, Routes published · not verified from outside · Read by this device/)).toBeNull(); // Never current
+        expect(screen.getByText(/^Do not assume Automatic remote access is off/)).toBeTruthy(); // Still not known
+        expect(screen.getAllByLabelText("Check original change").length).toBeGreaterThan(0);
+        expect(await kept()).toHaveLength(1); // Its record kept
+
+        // Read back again, now answering: applied; a reading after brings it current.
+        await pressAt("Check original change");
+        expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
+        await act(async () => {
+          await remote.load();
+          await settle();
+        });
+        expect(remote.snapshot()).toMatchObject({ stale: false, read: "ready" });
+        expect(await kept()).toEqual([]); // Let go once read back as applied
+        expect(of.changeRemote).toHaveBeenCalledTimes(1); // Never sent again
       } finally {
         release({ outcome: "unknown" } as Answer);
       }

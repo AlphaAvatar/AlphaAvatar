@@ -135,7 +135,8 @@ export class AccessSwitch {
     }
   }
 
-  /** What the answer of the reading begun `order`-th shows. Its setting is the one shown unless a
+  /** What the answer of the reading begun `order`-th shows (a reading, or a change read back by
+   * its request). Its setting is the one shown unless a
    * reading begun later brought one already (`readOrder`); how it went is how reading stands
    * unless a reading begun later answered already (`#answered`): a newer failure stays, its
    * setting then as last read; an older failure says nothing over a newer answer. */
@@ -246,7 +247,9 @@ export class AccessSwitch {
     const order = (this.#begun += 1);
     const read = await this.#port.remote(held.hostId, { id: held.requestId, baseRevision: held.baseRevision }, new AbortController().signal);
     if (read.outcome !== "done") {
-      this.#show({ change: { step: "unknown", held, checking: false, unread: true } });
+      // Not read: the change still not known, its record kept (never sent again); and a reading
+      // that failed, in its order as any other (an older one answering later never current).
+      this.#show({ ...this.#answer(order, read), change: { step: "unknown", held, checking: false, unread: true } });
       return;
     }
 

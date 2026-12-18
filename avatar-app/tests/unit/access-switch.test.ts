@@ -212,6 +212,49 @@ describe("devices on this network, allowed where devices are invited", () => {
     },
   );
 
+  it.each(["failed", "not_verified"] as const)(
+    "review of 093712bd, P2: a read-back %s is a reading in its order: an older reading answering after it is never current; the change stays not known, its record kept, never sent again",
+    async (outcome) => {
+      let now = 1_000;
+      const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
+      const given = port(async () => ({ outcome: "unknown" })); // Its answer lost
+      const older = held<Change<RemoteRead>>();
+      try {
+        const control = new AccessSwitch(given.port, () => HOST, { clock, newRequest: () => "request-000000000000001" });
+        await control.load(); // Order 1: off, revision 1
+        await control.set("nearby", true);
+        expect(control.snapshot().change).toMatchObject({ step: "unknown" });
+
+        // A reading (order 2) held; the read-back begun after it (order 3) answers first, failing.
+        given.remote.mockImplementationOnce(() => older.promise).mockImplementationOnce(async () => (outcome === "failed" ? { outcome: "unknown" } : { outcome: "not_verified" }));
+        const under = control.load();
+        await settle();
+        now = 2_000;
+        await control.checkOriginal();
+        expect(control.snapshot()).toMatchObject({ stale: true, read: outcome, readOrder: 1, readAt: 1_000 });
+        expect(control.snapshot().change).toMatchObject({ step: "unknown", checking: false, unread: true });
+
+        // The older reading's answer: its setting as last read, under its own order and time;
+        // never current over the newer failure.
+        now = 3_000;
+        older.release({ outcome: "done", value: { setting: settingOf(false, 1), status: STATUS } });
+        await under;
+        await settle();
+        expect(control.snapshot()).toMatchObject({ stale: true, read: outcome, readOrder: 2, readAt: 3_000, setting: { nearby: false } });
+        expect(control.snapshot().change).toMatchObject({ step: "unknown", unread: true });
+        expect(await given.port.held.list()).toHaveLength(1); // Its record kept
+
+        // A new reading answering: current.
+        now = 4_000;
+        await control.load();
+        expect(control.snapshot()).toMatchObject({ stale: false, read: "ready", readOrder: 4, readAt: 4_000 });
+        expect(given.sent).toHaveBeenCalledTimes(1); // Never sent again
+      } finally {
+        older.release({ outcome: "unknown" });
+      }
+    },
+  );
+
   it("not known: read back by its request, never sent again; taken up as such by a later page", async () => {
     const records = new MemoryRecords();
     const given = port(async () => ({ outcome: "unknown" }), records);

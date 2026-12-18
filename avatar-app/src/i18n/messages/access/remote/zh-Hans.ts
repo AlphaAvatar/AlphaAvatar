@@ -292,6 +292,7 @@ export const remote: Messages["remote"] = {
     notVerifiedLead: "只在这台 Mac 前的人通过验证期间，才显示和修改远程访问。",
     verify: "验证",
     stale: (host, when) => `${host} 现在没有应答：显示的是 ${when}读到的内容，不是当前状态。`,
+    notVerifiedRead: (host, when) => `这台电脑前的人当前未通过验证，无法读取 ${host}：显示的是 ${when}读到的内容，不是当前状态。验证后会重新读取。`,
     rows: { nearby: "附近访问", outside: "自动远程访问", relay: "中继服务" },
     pages: {
       nearby: {
@@ -316,7 +317,7 @@ export const remote: Messages["remote"] = {
     sending: (part, on) => `正在${on ? "开启" : "关闭"}${part}…`,
     done: (host, part, on) => `${host} 已确认：${part}${on ? "已开启" : "已关闭"}。`,
     doneBefore: (host, part, on) => `${host} 已确认：${part}${on ? "已开启" : "已关闭"}。下方显示的是这次修改之前读到的内容，之后尚未重新确认。`,
-    doneSince: (host, part, on, now) => `${host} 已确认：${part}${on ? "已开启" : "已关闭"}。之后读到它现在${now ? "已开启" : "已关闭"}。`,
+    doneSince: (host, part, on, found, when) => `${host} 已确认：${part}${on ? "已开启" : "已关闭"}。之后的读取（${when}）显示它${found ? "已开启" : "已关闭"}。`,
     rereading: (host) => `正在重新读取 ${host}…`,
     kept: { label: "设置中的公网地址", value: "单独管理 · 可能保持开放", read: (when) => `这台 Mac · ${when}读取` },
     independent: "附近访问、自动访问和中继服务互不影响。每台设备自行决定是否使用中继。",

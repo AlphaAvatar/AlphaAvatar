@@ -321,6 +321,8 @@ export const remote = {
     notVerifiedLead: "Remote access is shown and changed only while whoever is at this Mac is verified.",
     verify: "Verify",
     stale: (host: string, when: string) => `${host} isn't answering now: shown as last read ${when}, not current.`,
+    /** A reading refused as whoever is here is no longer verified: not readable now, read again once verified. */
+    notVerifiedRead: (host: string, when: string) => `Whoever is at this computer isn't verified now, so ${host} can't be read: shown as last read ${when}, not current. Verify to read it again.`,
     rows: { nearby: "Nearby access", outside: "Automatic remote access", relay: "Relay service" },
     pages: {
       nearby: {
@@ -346,8 +348,9 @@ export const remote = {
     done: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}.`,
     /** Applied, and no reading since yet: what is shown was read before the change. */
     doneBefore: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}. What's shown was read before this change: not confirmed since.`,
-    /** Applied, and a reading since found it otherwise (another change since). */
-    doneSince: (host: string, part: string, on: boolean, now: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}. Read since, it is ${now ? "on" : "off"} now.`,
+    /** Applied, and a reading after it found it otherwise (another change since): that reading's
+     * word, with its time, never how it stands now. */
+    doneSince: (host: string, part: string, on: boolean, found: boolean, when: string) => `${host} confirmed: ${part} ${on ? "on" : "off"}. A reading after it found it ${found ? "on" : "off"} (${when}).`,
     rereading: (host: string) => `Reading ${host} again…`,
     kept: { label: "Configured public address", value: "Managed separately · May remain open", read: (when: string) => `This Mac · read ${when}` },
     independent: "Nearby access, automatic access and relay service work independently. Each device chooses whether to use the relay.",
