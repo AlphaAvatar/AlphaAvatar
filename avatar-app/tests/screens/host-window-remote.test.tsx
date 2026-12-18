@@ -165,6 +165,40 @@ describe("Access on this Mac, in the Host application's own window", () => {
     expect(of.changeRemote).not.toHaveBeenCalled();
   });
 
+  it("review of 329a18af, P2: a reading begun before a change, its answer late, is never what is shown since; a reading begun after it is", async () => {
+    const of = bridgeOf();
+    const remote = switchOf(of);
+    type Answer = Awaited<ReturnType<typeof of.remote>>;
+    let release = (_answer: Answer) => undefined as void;
+    try {
+      await open(of, jest.fn(), remote);
+      const reads = of.remote.mock.calls.length;
+      of.remote.mockImplementationOnce(() => new Promise<Answer>((done) => (release = done)));
+      await act(async () => {
+        void remote.load(); // Begun before the change: its answer held
+        await settle();
+      });
+      await row("Nearby access");
+      await pressAt("Turn off and verify");
+      expect(of.changeRemote).toHaveBeenCalledTimes(1);
+      expect(remote.snapshot().change).toMatchObject({ step: "done", what: "nearby", on: false });
+
+      // Its answer, nearby still on as read before the change, arrives late: a reading is begun
+      // after the change, and what it reads is what is shown.
+      await act(async () => {
+        release({ outcome: "done", answer: { setting: settingOf(ACCESS, 1), status: STATUS } } as Answer);
+        await settle();
+      });
+      expect(of.remote.mock.calls.length).toBe(reads + 2);
+      const { change, readOrder, setting } = remote.snapshot();
+      expect(change.step === "done" && readOrder > change.after).toBe(true);
+      expect(setting).toMatchObject({ nearby: true }); // As the bridge's reading after it answers here
+      expect(of.changeRemote).toHaveBeenCalledTimes(1);
+    } finally {
+      release({ outcome: "unknown" } as Answer);
+    }
+  });
+
   it("a change whose answer was lost is read back by its request through the bridge, never sent again", async () => {
     const of = bridgeOf();
     of.changeRemote.mockImplementation(async () => ({ outcome: "unknown" }));

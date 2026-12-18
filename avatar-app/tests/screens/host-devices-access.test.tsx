@@ -1182,7 +1182,7 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
     const loopback = () => port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) });
     async function shown(change: SwitchState["change"], nearby = false, calls = { allow: jest.fn(), check: jest.fn(), reload: jest.fn() }) {
       const given = loopback();
-      const state = { setting: { ...SETTING, nearby }, status: null, readAt: read, stale: false, read: "ready", change } as unknown as SwitchState;
+      const state = { setting: { ...SETTING, nearby }, status: null, readAt: read, stale: false, readOrder: 1, read: "ready", change } as unknown as SwitchState;
       await render(<NearbyPage given={given} nearby={{ state, ...calls }} />);
       await act(() => settle());
       await press("Invite a device");
@@ -1207,7 +1207,7 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       await shown({ step: "sending", what: "nearby", on: true });
       expect(screen.getByText("Allowing nearby devices")).toBeTruthy();
       expect(screen.getByLabelText("Saving…").props.accessibilityState).toMatchObject({ busy: true });
-      const { given } = await shown({ step: "done", what: "nearby", on: true, at: read + 1_000 });
+      const { given } = await shown({ step: "done", what: "nearby", on: true, after: 1 }); // No reading begun since
       expect(screen.getByText("Ready to invite")).toBeTruthy();
       expect(screen.getByLabelText("Nearby devices, Allowed\nStudio Mac · Confirmed")).toBeTruthy(); // The answer's: no reading time
       await press("Create invitation");
@@ -1458,6 +1458,69 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
     await press("Try again");
     expect(screen.getByText("Ready to invite")).toBeTruthy();
     expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+  });
+
+  it("review of 329a18af, P2: a reading begun before Allow, its answer (Off) late: never said turned off since; a reading begun after; each of its outcomes said as it is", async () => {
+    const lost: Change<RemoteRead> = { outcome: "unknown" };
+    for (const outcome of ["on", "off", "failed"] as const) {
+      now = Date.parse("2026-12-08T00:04:00Z");
+      const { given, host } = live();
+      let release = (_answer: Change<RemoteRead>) => undefined as void;
+      let releaseAfter = (_answer: Change<RemoteRead>) => undefined as void;
+      try {
+        await made(given); // The switch read once: Off
+        const before = new Promise<Change<RemoteRead>>((done) => (release = done));
+        const after = new Promise<Change<RemoteRead>>((done) => (releaseAfter = done));
+        given.remote.mockImplementationOnce(() => before).mockImplementationOnce(() => after);
+        await act(async () => {
+          void control!.load(); // Its next reading, begun before the change: its answer held
+          await settle();
+        });
+        await press("Allow nearby devices");
+        await press("Allow");
+        expect(given.changeRemote).toHaveBeenCalledTimes(1);
+
+        // The answer of the reading begun before, Off at revision 1, after the change applied.
+        now += 60_000;
+        const late = now;
+        await act(async () => {
+          release({ outcome: "done", value: { setting: settingOf(false, 1), status: STATUS } });
+          await settle();
+        });
+        expect(screen.queryByText("Nearby devices have been turned off since.")).toBeNull();
+        expect(screen.getByText("Ready to invite")).toBeTruthy(); // By the change's answer: no reading since yet
+        expect(screen.getByLabelText("Nearby devices, Allowed\nStudio Mac · Confirmed")).toBeTruthy();
+        expect(given.remote.mock.calls.length).toBe(3); // The switch's first reading, the one before, one begun after
+
+        now += 60_000;
+        await act(async () => {
+          if (outcome === "failed") releaseAfter(lost);
+          else {
+            host.nearby = outcome === "on";
+            host.revision = outcome === "on" ? 2 : 3;
+            releaseAfter({ outcome: "done", value: { setting: settingOf(host.nearby, host.revision), status: STATUS } });
+          }
+          await settle();
+        });
+        if (outcome === "on") {
+          expect(screen.getByText("Ready to invite")).toBeTruthy();
+          expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+        } else if (outcome === "off") {
+          expect(screen.getByText("No address to share yet")).toBeTruthy();
+          expect(screen.getByLabelText(`Nearby devices, Off\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+          expect(screen.getByLabelText("Original change, Applied\nNearby devices have been turned off since.")).toBeTruthy();
+        } else {
+          // The evidence kept, with its own time, not confirmed now; read again by Try again.
+          expect(screen.getByLabelText(`Nearby devices, Last known setting · Off\nStudio Mac · Read at ${timeOf(late)} · Not confirmed now`)).toBeTruthy();
+          expect(screen.getByLabelText("Try again")).toBeTruthy();
+          expect(screen.queryByText("Ready to invite")).toBeNull();
+        }
+        expect(given.changeRemote).toHaveBeenCalledTimes(1); // Sent once, never again to set the page right
+      } finally {
+        release(lost);
+        releaseAfter(lost);
+      }
+    }
   });
 
   it("P2 item 2: a change whose answer was lost, read back: the setting as that reading found it, at the reading's time (not the old reading's, not the change's)", async () => {

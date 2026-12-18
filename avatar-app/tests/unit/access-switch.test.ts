@@ -66,7 +66,7 @@ describe("devices on this network, allowed where devices are invited", () => {
     await settle();
     expect(given.sent).toHaveBeenCalledTimes(1);
     expect(given.sent.mock.calls[0]![1]).toEqual({ access: { nearby: true, outside: true, relay: false }, baseRevision: 1, requestId: "request-000000000000001" });
-    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, at: expect.any(Number) });
+    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: expect.any(Number) });
   });
 
   it("review of f3518692, P2: a change applied is history; the setting stays as read, with its own time, until the reading after it", async () => {
@@ -82,14 +82,14 @@ describe("devices on this network, allowed where devices are invited", () => {
     given.remote.mockImplementationOnce(() => reading.promise);
     now = 2_000;
     await control.set("nearby", true);
-    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, at: 2_000 });
+    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: 1 }); // One reading begun before it
     expect(control.snapshot()).toMatchObject({ readAt: 1_000, setting: { nearby: false } }); // As last read, its own time
 
     // The reading after it: the setting as it found it, at its own time.
     now = 3_000;
     reading.release({ outcome: "done", value: { setting: settingOf(true, 2), status: STATUS } });
     await settle();
-    expect(control.snapshot()).toMatchObject({ readAt: 3_000, stale: false, setting: { nearby: true } });
+    expect(control.snapshot()).toMatchObject({ readAt: 3_000, stale: false, readOrder: 2, setting: { nearby: true } });
 
     // A reading failing since: what was read stays, marked stale, its time unchanged.
     given.remote.mockResolvedValueOnce({ outcome: "unknown" });
@@ -114,9 +114,57 @@ describe("devices on this network, allowed where devices are invited", () => {
 
     now = 5_000;
     await control.checkOriginal();
-    expect(control.snapshot()).toMatchObject({ readAt: 5_000, stale: false, read: "ready", setting: { nearby: true, revision: 2 } });
-    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, at: 5_000 });
+    expect(control.snapshot()).toMatchObject({ readAt: 5_000, stale: false, read: "ready", readOrder: 3, setting: { nearby: true, revision: 2 } });
+    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: 2 }); // The read-back itself began after it
     expect(given.sent).toHaveBeenCalledTimes(1); // Read back, never sent again
+  });
+
+  it("review of 329a18af, P2: a reading begun before a change, its answer late, is never evidence of the setting since; a reading is begun after the change; each of its outcomes", async () => {
+    const lost: Change<RemoteRead> = { outcome: "unknown" };
+    for (const outcome of ["on", "off", "failed"] as const) {
+      let now = 1_000;
+      const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
+      const given = port(async (change) => ({ outcome: "done", value: settingOf(true, 2, { request_id: change.requestId, state: "applied", revision: 2, access: change.access }) }));
+      const before = held<Change<RemoteRead>>();
+      const after = held<Change<RemoteRead>>();
+      try {
+        const control = new AccessSwitch(given.port, () => HOST, { clock });
+        await control.load(); // Order 1: off, revision 1
+        given.remote.mockImplementationOnce(() => before.promise).mockImplementationOnce(() => after.promise);
+        const under = control.load(); // Order 2, begun before the change: its answer held
+        now = 2_000;
+        await control.set("nearby", true);
+        expect(control.snapshot().change).toMatchObject({ step: "done", what: "nearby", on: true });
+        expect(given.remote).toHaveBeenCalledTimes(2); // None begun yet: the one under way ends first
+
+        // Its answer, off as read before the change, arrives after it: a reading is begun after
+        // the change, and the late answer is shown as its own reading's, never as one since.
+        now = 3_000;
+        before.release({ outcome: "done", value: { setting: settingOf(false, 1), status: STATUS } });
+        await under;
+        await settle();
+        expect(given.remote).toHaveBeenCalledTimes(3); // Begun after the change
+        expect(given.remote.mock.calls[2]![1]).toBeNull(); // A reading, not the change sent or read back
+        expect(control.snapshot()).toMatchObject({ readAt: 3_000, setting: { nearby: false, revision: 1 } });
+        expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: 2 });
+        expect(control.snapshot().readOrder).toBe(2); // Begun before the change (after: 2): not since
+
+        now = 4_000;
+        if (outcome === "failed") after.release(lost);
+        else after.release({ outcome: "done", value: { setting: settingOf(outcome === "on", outcome === "on" ? 2 : 3), status: STATUS } });
+        await settle();
+        if (outcome === "failed") {
+          // The evidence kept with its own time, not confirmed now.
+          expect(control.snapshot()).toMatchObject({ readOrder: 2, readAt: 3_000, stale: true, setting: { nearby: false } });
+        } else {
+          expect(control.snapshot()).toMatchObject({ readOrder: 3, readAt: 4_000, stale: false, setting: { nearby: outcome === "on" } });
+        }
+        expect(given.sent).toHaveBeenCalledTimes(1); // The change sent once
+      } finally {
+        before.release(lost);
+        after.release(lost);
+      }
+    }
   });
 
   it("not known: read back by its request, never sent again; taken up as such by a later page", async () => {
@@ -134,7 +182,7 @@ describe("devices on this network, allowed where devices are invited", () => {
     await control.checkOriginal();
     expect(given.sent).toHaveBeenCalledTimes(1);
     expect(given.remote.mock.calls.at(-1)![1]).toEqual({ id: "request-000000000000002", baseRevision: 1 });
-    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, at: expect.any(Number) });
+    expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: expect.any(Number) });
   });
 
   it("the owner's verification lapsed: refused, nothing changed; and nothing is sent before a reading", async () => {

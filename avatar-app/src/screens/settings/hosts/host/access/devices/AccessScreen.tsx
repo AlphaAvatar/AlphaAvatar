@@ -164,9 +164,10 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
       actions: [{ label: n.check, onPress: offer.check, primary: true }],
     };
   }
-  // Applied here earlier (history), and whether a reading since says how the setting stands now.
+  // Applied here earlier (history), and whether the reading shown began after it, so says how
+  // the setting stands since (one begun before, its answer late, says nothing of since).
   const applied = change.step === "done" && change.what === "nearby" && change.on ? change : null;
-  const readSince = applied !== null && read.readAt !== null && read.readAt >= applied.at;
+  const readSince = applied !== null && read.readOrder > applied.after;
   const history: FactModel[] = applied !== null && readSince && !on ? [{ caption: n.original, title: n.applied, lines: [n.offSince] }] : [];
   if (read.stale) {
     // A reading failed since the last that worked: its value and time, not confirmed now; the
