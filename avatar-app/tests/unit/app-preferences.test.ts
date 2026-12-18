@@ -211,3 +211,81 @@ describe("review of 7eedba66, P2: each choice's own save", () => {
     expect(preferences.snapshot().saves).toEqual({ language: "unknown", reduceMotion: "unknown", reduceTransparency: "unknown" });
   });
 });
+
+describe("review of ef7fd3b7, P2: a choice back to its saved value is saved only when no write since may have changed it", () => {
+  it("English → 中文 → English quickly, the first written, the second failing and not read back: the language not known (中文 stored), never saved; choosing English again writes it", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    const preferences = await loaded();
+    records.faults.fail("set", 1, { skip: 1 }); // The second write fails, undone
+    records.faults.fail("get"); // and its read back
+    preferences.choose("zh-Hans");
+    preferences.choose("en");
+    await settle();
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("zh-Hans");
+    expect(preferences.snapshot()).toMatchObject({ language: "en", save: "unknown", saved: { language: "zh-Hans" } });
+    expect(preferences.snapshot().saves).toEqual({ language: "unknown", reduceMotion: "saved", reduceTransparency: "saved" });
+
+    const writes = records.writes;
+    preferences.choose("en"); // Not skipped: English is not known saved
+    await settle();
+    expect(records.writes).toBe(writes + 1);
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("en");
+    expect(preferences.snapshot().saves).toEqual({ language: "saved", reduceMotion: "saved", reduceTransparency: "saved" });
+  });
+
+  it("the same, read back later: not saved, 中文 as stored; saved again: saved", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    const preferences = await loaded();
+    records.faults.fail("set", 1, { skip: 1 });
+    records.faults.fail("get");
+    preferences.choose("zh-Hans");
+    preferences.choose("en");
+    await settle();
+    expect(preferences.snapshot().saves.language).toBe("unknown");
+
+    preferences.check();
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ language: "en", save: "failed", saved: { language: "zh-Hans" } });
+    expect(preferences.snapshot().saves.language).toBe("failed");
+    preferences.retry();
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ save: "saved", saved: { language: "en" } });
+    expect(preferences.snapshot().saves.language).toBe("saved");
+  });
+
+  it("the first write done though it said it failed, not read back; back to the original, its write and read back failing too: not known, never saved; read back: not saved, as stored", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    const preferences = await loaded();
+    records.faults.fail("set", 1, { done: true, outcome: "unknown" });
+    records.faults.fail("get");
+    preferences.choose("zh-Hans");
+    await settle();
+    expect(preferences.snapshot().saves.language).toBe("unknown");
+
+    records.faults.fail("set");
+    records.faults.fail("get");
+    preferences.choose("en");
+    await settle();
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("zh-Hans");
+    expect(preferences.snapshot()).toMatchObject({ language: "en", save: "unknown" });
+    expect(preferences.snapshot().saves).toEqual({ language: "unknown", reduceMotion: "saved", reduceTransparency: "saved" });
+
+    preferences.check();
+    await settle();
+    expect(preferences.snapshot()).toMatchObject({ save: "failed", saved: { language: "zh-Hans" } });
+    expect(preferences.snapshot().saves.language).toBe("failed");
+  });
+
+  it("back to the saved value while a write of another is under way: saving, not saved, until the writes settle", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    const preferences = await loaded();
+    const release = records.faults.hold("set");
+    preferences.choose("zh-Hans");
+    preferences.choose("en");
+    expect(preferences.snapshot().saves.language).toBe("saving"); // 中文 may still be written
+    release();
+    await settle();
+    expect(preferences.snapshot().saves.language).toBe("saved");
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("en");
+  });
+});

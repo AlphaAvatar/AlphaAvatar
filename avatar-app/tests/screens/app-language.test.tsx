@@ -275,6 +275,45 @@ describe("review of 7eedba66, P2: a save that failed says which change it was, a
   });
 });
 
+describe("review of ef7fd3b7, P2: back to the saved language, a write since may have changed it", () => {
+  it("English → 中文 → English quickly, the first written, the second failing and not read back: not known on both pages, Keep checking offered; read back, not saved (中文 stored); saved again, saved on both", async () => {
+    records.values.set(KEY, JSON.stringify({ language: "en" }));
+    await app("/settings/preferences/language");
+    records.faults.fail("set", 1, { skip: 1 });
+    records.faults.fail("get");
+    const release = records.faults.hold("set"); // 中文's write finishes only once English is chosen
+    await press("简体中文");
+    await press("English");
+    release();
+    await settled();
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("zh-Hans");
+    expect(screen.getByText("Not yet confirmed saved")).toBeTruthy();
+    expect(screen.getByText(/The last confirmed saved choice is 简体中文;/)).toBeTruthy();
+    expect(screen.getByLabelText("Keep checking")).toBeTruthy();
+    await press("Done");
+    expect(screen.getByText("Currently using English · Not confirmed saved")).toBeTruthy();
+    expect(screen.getByText("Your change to Language isn't confirmed saved yet.")).toBeTruthy();
+
+    // Read back: 中文 stored, so English is not saved, said on both pages.
+    await press("Keep checking");
+    await settled();
+    expect(screen.getByText("Display changed · Not saved")).toBeTruthy();
+    expect(screen.getByText("Your change to Language wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    await press(/^Language, /);
+    expect(screen.getByText("Language preference not saved")).toBeTruthy();
+    expect(screen.getByText(/The saved preference is still 简体中文\./)).toBeTruthy();
+
+    // Saved again: saved on both.
+    await press("Save again");
+    await settled();
+    expect(screen.getByText("Saved on this device")).toBeTruthy();
+    expect(screen.getByText("Saved preference: English")).toBeTruthy();
+    await press("Done");
+    expect(screen.getByText("Currently using English · Saved")).toBeTruthy();
+    expect(JSON.parse(records.values.get(KEY)!).language).toBe("en");
+  });
+});
+
 describe("following the system", () => {
   it("Chinese: 简体中文; any other: English; read again when the App becomes active, nothing saved", async () => {
     mockSystem.tags = ["zh-Hant-TW", "en-US"];

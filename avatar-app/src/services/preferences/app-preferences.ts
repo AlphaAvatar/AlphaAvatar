@@ -18,29 +18,22 @@ export interface Choices {
 export interface PreferencesSnapshot extends Choices {
   /** Whether what was saved has been read (the App shows nothing before). */
   readonly loaded: boolean;
-  /** The choices last known saved on this device (null: none known, the store could not be
-   * read); the ones above are applied at once. */
+  /** The record last confirmed in the store, by reading it or by a write that succeeded (null:
+   * none, the store could not be read); the choices above are applied at once. */
   readonly saved: Choices | null;
   /** Where saving the record of all three stands: the last write's, whichever choice it was for. */
   readonly save: SaveState;
-  /** Where saving each choice stands (`saveOf`): what a page says of that choice. */
+  /** Where saving each choice stands: what a page says of that choice. */
   readonly saves: Readonly<Record<keyof Choices, SaveState>>;
 }
 
-/**
- * Where saving one choice stands. The three are written together, so a write that failed or is
- * not known says nothing of a choice it did not change: one that is the choice last known saved is
- * saved, whatever became of the record; one that differs stands where the record does (saving,
- * checking, not saved, not known). Nothing known saved (the store could not be read): as the
- * record.
- */
-function saveOf(snapshot: Omit<PreferencesSnapshot, "saves">, what: keyof Choices): SaveState {
-  return snapshot.saved !== null && snapshot[what] === snapshot.saved[what] ? "saved" : snapshot.save;
+/** A write of the record, numbered in the order the writes run. */
+interface Write {
+  readonly seq: number;
+  readonly chosen: Choices;
 }
 
-function savesOf(snapshot: Omit<PreferencesSnapshot, "saves">): PreferencesSnapshot["saves"] {
-  return { language: saveOf(snapshot, "language"), reduceMotion: saveOf(snapshot, "reduceMotion"), reduceTransparency: saveOf(snapshot, "reduceTransparency") };
-}
+const CHOICES: readonly (keyof Choices)[] = ["language", "reduceMotion", "reduceTransparency"];
 
 export type BorrowedPreferences = Pick<AppPreferences, "snapshot" | "subscribe" | "choose" | "reduce" | "retry" | "check">;
 
@@ -72,8 +65,10 @@ const choicesIn = ({ language, reduceMotion, reduceTransparency }: Choices): Cho
  * Reduce motion and Reduce transparency. Never a Host's, an Avatar's or another device's. A
  * choice applies at once and is saved apart (`save`, `saved`), the choices together in one record:
  * saves are written in order, so the last choice is the one that stands, and only the last one's
- * outcome is shown, for the choices it changed (`saveOf`): a failed save of Reduce motion is never
- * the language's. A save that fails is read back, so that "not saved" is said only when the
+ * outcome is shown, for each choice as far as the store is known to hold it (`saves`): a failed
+ * save of Reduce motion is never the language's, and a language back to its saved value is not
+ * saved while a write since (under way, failed or not known) may have changed it. A save that
+ * fails is read back, so that "not saved" is said only when the
  * earlier choices are still there; when even that cannot be read, the outcome is unknown, and
  * checking (`check`) reads it again: nothing is chosen again.
  */
@@ -86,6 +81,12 @@ export class AppPreferences {
   // The writes, one after another; and the latest save or check asked for.
   #writes: Promise<unknown> = Promise.resolve();
   #attempt = 0;
+  // What the store is known to hold: `saved`, confirmed as of write `#confirmed` (every write
+  // numbered up to it is in it); and the writes after it not known to be done or undone (under
+  // way, or failed without saying they were not written), any of which may have changed a choice.
+  #issued = 0;
+  #confirmed = 0;
+  #open: readonly Write[] = [];
 
   constructor({ records }: { readonly records: KeyValueStore }) {
     this.#records = records;
@@ -98,23 +99,52 @@ export class AppPreferences {
     return () => this.#listeners.delete(listener);
   };
 
+  /**
+   * Where saving one choice stands. It is saved only when the store is known to hold it: it is the
+   * record last confirmed, and no write open since may have changed it (a write under way, or one
+   * that failed or is not known, may have written it, whatever choice was shown later). A choice
+   * no open write touches keeps its own outcome, whatever became of the record's. Otherwise it
+   * stands where the record's save does (saving, checking, not saved, not known).
+   */
+  #saveOf(shown: Omit<PreferencesSnapshot, "saves">, what: keyof Choices): SaveState {
+    const { saved } = shown;
+    const known = saved !== null && this.#open.every((write) => write.chosen[what] === saved[what]);
+    if (known && shown[what] === saved[what]) return "saved";
+    return shown.save === "saved" ? "unknown" : shown.save;
+  }
+
   #set(next: Partial<Omit<PreferencesSnapshot, "saves">>): void {
     const merged = { ...this.#snapshot, ...next };
-    this.#snapshot = { ...merged, saves: savesOf(merged) };
+    const saves = Object.fromEntries(CHOICES.map((what) => [what, this.#saveOf(merged, what)])) as PreferencesSnapshot["saves"];
+    this.#snapshot = { ...merged, saves };
     this.#listeners.forEach((listener) => listener());
+  }
+
+  /** The store holds `record` as of write `seq`: the writes up to it are settled by it. Never
+   * older than what is already confirmed (a read that took longer than a later write). */
+  #confirm(record: Choices, seq: number): boolean {
+    if (seq < this.#confirmed) return false;
+    this.#confirmed = seq;
+    this.#open = this.#open.filter((write) => write.seq > seq);
+    this.#snapshot = { ...this.#snapshot, saved: record };
+    return true;
   }
 
   async #read(): Promise<Choices> {
     return choicesOf(await this.#records.get(KEY));
   }
 
-  /** Read back, once the writes asked for are done, what is saved: the choices shown, saved;
-   * others, not saved; nothing read, unknown. */
+  /** Read back, once the writes asked for are done, what is saved: it settles every write up to
+   * then; the choices shown, saved; others, not saved; nothing read, unknown (the writes stay
+   * open). */
   async #check(attempt: number): Promise<void> {
+    const seq = this.#issued;
     this.#set({ save: "checking" });
     try {
       const saved = await this.#writes.then(() => this.#read());
-      if (attempt === this.#attempt) this.#set({ saved, save: sameChoices(saved, this.#snapshot) ? "saved" : "failed" });
+      this.#confirm(saved, seq);
+      const record = this.#snapshot.saved;
+      this.#set(attempt === this.#attempt ? { save: record !== null && sameChoices(record, this.#snapshot) ? "saved" : "failed" } : {});
     } catch {
       if (attempt === this.#attempt) this.#set({ save: "unknown" });
     }
@@ -122,17 +152,22 @@ export class AppPreferences {
 
   #save(): void {
     const attempt = ++this.#attempt;
-    const chosen = choicesIn(this.#snapshot);
+    const write: Write = { seq: ++this.#issued, chosen: choicesIn(this.#snapshot) };
+    this.#open = [...this.#open, write];
     this.#set({ save: "saving" });
-    const write = () => this.#records.set(KEY, JSON.stringify(chosen));
-    const written = this.#writes.then(write, write);
+    const run = () => this.#records.set(KEY, JSON.stringify(write.chosen));
+    const written = this.#writes.then(run, run);
     this.#writes = written.catch(() => undefined);
     written.then(
       () => {
-        if (attempt === this.#attempt) this.#set({ saved: chosen, save: "saved" });
+        // Written: the store holds this record, whichever save is the latest (a later one runs after).
+        this.#confirm(write.chosen, write.seq);
+        this.#set(attempt === this.#attempt ? { save: "saved" } : {});
       },
       () => {
+        // Not known to be written: it may have been, so it stays open until read back or written over.
         if (attempt === this.#attempt) void this.#check(attempt);
+        else this.#set({});
       },
     );
   }
