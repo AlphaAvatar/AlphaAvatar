@@ -118,6 +118,8 @@ interface NearbyOffer {
   readonly state: SwitchState;
   readonly allow: () => void;
   readonly check: () => void;
+  /** Read the setting again (after a reading failed). */
+  readonly reload: () => void;
   readonly asking: boolean;
   readonly setAsking: (shown: boolean) => void;
   readonly reviewed: boolean;
@@ -131,9 +133,11 @@ function clock(at: number | null): string | null {
 
 /** No address another device can use yet (Figma PI 5989:117448 and its states): devices on this
  * network allowed from here, asked first, sent once; its answer lost, read back by its request,
- * never sent again; allowed, the invitation made again. Times only as this side read them (when
- * a change was confirmed is not kept). Without the switch (not read, or not offered here): said
- * as not offered. */
+ * never sent again; allowed, the invitation made again. What the page says of the setting is its
+ * last reading's, with that reading's time; a reading failed since, not confirmed now (nothing is
+ * changed from it). A change applied is history: the newest fact until a reading after it says
+ * how the setting stands (turned off since by another device, say). Without the switch (not
+ * read, or not offered here): said as not offered. */
 function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
   const { a, host } = c;
   const i = a.invite;
@@ -143,15 +147,13 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
   }
 
   const n = i.nearby;
-  const change = offer.state.change;
-  const time = clock(offer.state.readAt);
-  const on = offer.state.setting.nearby;
-  const setting = (value: string): FactModel => ({ caption: n.caption, title: value, lines: [n.read(host, time)] });
+  const read = offer.state;
+  const change = read.change;
+  const time = clock(read.readAt);
+  const on = read.setting!.nearby; // As last read
+  const setting = (value: string): FactModel => ({ caption: n.caption, title: value, lines: [read.stale ? n.notNow(host, time) : n.read(host, time)] });
   const review: ButtonProps = { label: n.review, onPress: () => offer.setReviewed(true), primary: true };
   if (change.step === "sending") return { card: true, title: n.allowingTitle, lead: n.allowingLead(host), progress: n.saving };
-  if (change.step === "done" && change.what === "nearby" && change.on) {
-    return { card: true, title: n.readyTitle, lead: n.readyLead(host), facts: [{ caption: n.caption, title: n.allowed, lines: [n.confirmed(host)] }], actions: [{ label: n.again, onPress: again, primary: true }] };
-  }
   if (change.step === "unknown") {
     if (change.checking) return { card: true, title: n.checkingTitle, lead: n.checkingLead, progress: n.checking };
     return {
@@ -162,6 +164,31 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
       actions: [{ label: n.check, onPress: offer.check, primary: true }],
     };
   }
+  // Applied here earlier (history), and whether a reading since says how the setting stands now.
+  const applied = change.step === "done" && change.what === "nearby" && change.on ? change : null;
+  const readSince = applied !== null && read.readAt !== null && read.readAt >= applied.at;
+  const history: FactModel[] = applied !== null && readSince && !on ? [{ caption: n.original, title: n.applied, lines: [n.offSince] }] : [];
+  if (read.stale) {
+    // A reading failed since the last that worked: its value and time, not confirmed now; the
+    // setting is read again before anything is changed from it.
+    return {
+      card: true,
+      title: n.title,
+      lead: n.staleLead(host),
+      facts: [setting(n.lastKnown(on ? n.allowed : n.off)), ...(applied !== null ? [{ caption: n.original, title: n.applied, lines: [n.confirmed(host)] }] : [])],
+      actions: [{ label: n.reload, onPress: offer.reload, primary: true }],
+    };
+  }
+  if (applied !== null && (!readSince || on)) {
+    // Allowed: by the change's answer, no reading since; or as read since.
+    return {
+      card: true,
+      title: n.readyTitle,
+      lead: n.readyLead(host),
+      facts: [readSince ? setting(n.allowed) : { caption: n.caption, title: n.allowed, lines: [n.confirmed(host)] }],
+      actions: [{ label: n.again, onPress: again, primary: true }],
+    };
+  }
   if (change.step === "not_applied" && !offer.reviewed) {
     return { card: true, title: n.notAppliedTitle, lead: n.notAppliedLead(host), facts: [{ caption: n.original, title: n.notApplied, lines: [host] }, setting(on ? n.allowed : n.off)], actions: [review] };
   }
@@ -169,7 +196,7 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
     return { card: true, title: n.untoldTitle, lead: n.untoldLead(host), facts: [{ caption: n.original, title: n.untold, lines: [host] }, setting(on ? n.allowed : n.off)], actions: [review] };
   }
   const notice = change.step === "refused" ? n.refused(change.code) : undefined;
-  // Allowed, and still no address another device can reach: made again once it has one.
+  // Allowed as read, and still no address another device can reach: made again once it has one.
   if (on) return { card: true, title: n.addressTitle, lead: n.addressLead(host), notice, facts: [setting(n.pending)], actions: [{ label: n.again, onPress: again, primary: true }] };
   const dialog = (
     <Dialog
@@ -191,7 +218,7 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
       <Body>{n.dialogLine(host)}</Body>
     </Dialog>
   );
-  return { card: true, title: n.title, lead: n.lead(host), notice, facts: [setting(n.off)], actions: [{ label: n.allow, onPress: () => offer.setAsking(true), primary: true }], body: dialog };
+  return { card: true, title: n.title, lead: n.lead(host), notice, facts: [setting(n.off), ...history], actions: [{ label: n.allow, onPress: () => offer.setAsking(true), primary: true }], body: dialog };
 }
 
 /** Every device uses Avatar; what it was given besides (Figma P00's three permissions). */
@@ -227,8 +254,9 @@ function stale(state: AccessState, host: string, a: Text): string | undefined {
   return a.stale(host, state.problem, new Date(state.confirmedAt).toLocaleTimeString());
 }
 
-/** A change not sent, or refused, in words; refused as not this device's to do, its permission
- * changed since the page was read. */
+/** A change not sent, or refused, in words. Refused as not this device's to do (`forbidden`):
+ * that one change was not made; whether this device may still manage devices is the reading
+ * after it's to say (P08 then, the whole page), never taken from one refusal. */
 function refusal(code: string, host: string, what: "create" | "decide" | "revoke", a: Text): string {
   const r = a.refusal;
   if (code === "held") return r.held(host);
@@ -851,7 +879,7 @@ export function AccessScreen({
   readonly onRemote?: () => void;
   /** Devices on this network, allowed from here when an invitation reaches no other device
    * (KD-63): the switch as read, and its actions. */
-  readonly nearby?: { readonly state: SwitchState; readonly allow: () => void; readonly check: () => void };
+  readonly nearby?: { readonly state: SwitchState; readonly allow: () => void; readonly check: () => void; readonly reload: () => void };
 }) {
   const t = useText();
   const a = t.access;

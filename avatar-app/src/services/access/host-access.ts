@@ -78,8 +78,11 @@ export type InviteStep =
    * (`code`) is known as of after it was had (a reading begun since, or the Host's own answer
    * making it); only then is it said current or ended, before not confirmed yet. */
   | { readonly step: "shown"; readonly issued: IssuedCode; readonly link: string; readonly operation: string; readonly confirmed: boolean }
-  /** Made, but naming no route another device can use: said so, not offered (`problem`). */
-  | { readonly step: "unreachable"; readonly problem: string }
+  /** Made (its creation confirmed, `operation` what made it), but naming no route another device
+   * can use: said so, not offered (`problem`). Its result is known: its record is let go at the
+   * reading after, as a shown one's is, and it is never counted as an invitation not settled
+   * beside itself; one whose creation is not known stays `unknown` and is read back. */
+  | { readonly step: "unreachable"; readonly problem: string; readonly operation: string }
   /** P18: sent, no answer: asked about by its `operation`, replacing the code generation
    * `before`. `pending`: the Host still makes it; `unread`: the last asking found no Host;
    * `elsewhere`: another Host answered it (kept, its own Host's to say); `missing`: the Host has no
@@ -254,7 +257,8 @@ function standing(request: PairingRequest, code: PairingCode | null): boolean {
 /** How many invitations in `held` are other than the one `invite` is (`skip`: their result known
  * here, or under way). */
 function heldBeside(held: readonly HeldChange[], invite: InviteStep, skip: (change: HeldChange) => boolean): number {
-  const own = invite.step === "unknown" || invite.step === "shown" ? invite.operation : null;
+  // The one the page shows is never beside itself: not known, shown, or made with no route.
+  const own = invite.step === "unknown" || invite.step === "shown" || invite.step === "unreachable" ? invite.operation : null;
   return held.filter((change) => change.kind === "invite" && change.operation !== own && !skip(change)).length;
 }
 
@@ -434,13 +438,13 @@ export class HostAccess {
 
   #issued(issued: IssuedCode, operation: string, confirmed: boolean): InviteStep {
     const link = issued.invitation;
-    if (link === null) return { step: "unreachable", problem: issued.invitation_problem ?? "No address another device can reach is known" };
+    if (link === null) return { step: "unreachable", problem: issued.invitation_problem ?? "No address another device can reach is known", operation };
     try {
       if (!reachesOtherDevices(parseInvitation(link))) {
-        return { step: "unreachable", problem: "This Host can be reached on its own computer only: another device needs it on your network." };
+        return { step: "unreachable", problem: "This Host can be reached on its own computer only: another device needs it on your network.", operation };
       }
     } catch (error) {
-      return { step: "unreachable", problem: error instanceof InvitationError ? error.message : "The Host's invitation could not be read" };
+      return { step: "unreachable", problem: error instanceof InvitationError ? error.message : "The Host's invitation could not be read", operation };
     }
     return { step: "shown", issued, link, operation, confirmed };
   }
@@ -738,8 +742,9 @@ export class HostAccess {
         };
       });
       if (applied && order === "newer") this.#codeFact = fact;
-      // The invitation shown as it began: what became of it is read now, its record let go.
-      if (applied && began.step === "shown") await this.#letGo(began.operation, pairing.host_id);
+      // The invitation made as it began (shown, or made with no route another device can use):
+      // what became of it is read now, its record let go.
+      if (applied && (began.step === "shown" || began.step === "unreachable")) await this.#letGo(began.operation, pairing.host_id);
       return applied;
     } catch (error) {
       if (signal.aborted) return false;

@@ -54,7 +54,7 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       frame={frame}
       onConnection={() => navigate.replace(paths.hostConnection(id))}
       onRemote={() => navigate.go(paths.hostRemote(id))}
-      nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal() }}
+      nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal(), reload: () => void nearby.load() }}
     />
   );
 }

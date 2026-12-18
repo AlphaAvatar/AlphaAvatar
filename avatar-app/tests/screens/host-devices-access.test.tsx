@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { Shell } from "../../src/components/shell/shell";
@@ -19,10 +19,10 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { HostAccess } from "../../src/services/access/host-access";
 import type { AccessPort, Change, RemoteChange, RemoteRead } from "../../src/services/access/ports";
-import type { SwitchState } from "../../src/services/access/remote/access-switch";
+import { AccessSwitch, type SwitchState } from "../../src/services/access/remote/access-switch";
 import { settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
-import { useAccess } from "../../src/services/react";
+import { useAccess, useSwitch } from "../../src/services/react";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/settings/host/h/access", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
@@ -395,8 +395,11 @@ describe("Devices & access of a Host", () => {
     await press("Invite a device");
     await press("Create invitation");
     expect(screen.getByText("Studio Mac declined this invitation")).toBeTruthy();
-    // Its permission changed since the page was read: said so, nothing created.
-    expect(screen.getByText("This device can no longer manage devices on Studio Mac. Nothing was created.")).toBeTruthy();
+    // Review of f3518692, P3: this one request refused, nothing created; never the whole page's
+    // "may not manage" from one refusal.
+    expect(screen.getByText("Studio Mac refused this request from this device. No invitation was created.")).toBeTruthy();
+    expect(screen.queryByText("Device management requires permission")).toBeNull();
+    expect(screen.queryByText(/can no longer manage/)).toBeNull();
     expect(screen.queryByLabelText("Create invitation")).toBeNull();
     await press("Review permissions"); // P11
     expect(given.invite).toHaveBeenCalledTimes(1); // Nothing sent by opening the form
@@ -967,7 +970,8 @@ describe("what this device may decide, and a refusal of one change (review of fc
     await open(given);
     await press(pending("Studio iPhone"));
     await press("Approve");
-    expect(screen.getByText(/This device can no longer manage devices on Studio Mac\. Nothing was decided\./)).toBeTruthy(); // Its permission changed: said so
+    expect(screen.getByText(/Studio Mac refused this decision from this device\. Nothing was approved or declined\./)).toBeTruthy(); // This decision refused, nothing more said
+    expect(screen.queryByText(/can no longer manage/)).toBeNull();
     expect(screen.queryByText("Device management requires permission")).toBeNull();
     expect(screen.queryByText("Recording your decision")).toBeNull();
     await press("Access");
@@ -981,6 +985,20 @@ describe("what this device may decide, and a refusal of one change (review of fc
     await press(pending("Studio iPhone"));
     await press("Decline");
     expect(screen.getByText("Device management requires permission")).toBeTruthy();
+  });
+});
+
+describe("a revocation refused as not this device's (review of f3518692, P3)", () => {
+  it("says that request was refused and nothing revoked, never that this device can no longer manage devices", async () => {
+    const given = port();
+    given.revoke.mockResolvedValueOnce({ outcome: "refused", code: "forbidden" });
+    await open(given);
+    await press(row("Old laptop"));
+    await press("Revoke access");
+    await press("Revoke access");
+    expect(screen.getByText("Studio Mac refused this request from this device. Nothing was revoked.")).toBeTruthy();
+    expect(screen.queryByText(/can no longer manage/)).toBeNull();
+    expect(screen.queryByText("Device management requires permission")).toBeNull();
   });
 });
 
@@ -1156,13 +1174,13 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
   describe("PI: no address to share yet, devices on this network allowed from here", () => {
     const SETTING = { nearby: false, outside: false, relay: false, revision: 1, request_id: null, changed_at: null };
     const read = Date.parse("2026-12-08T00:04:00Z");
-    function NearbyPage({ given, nearby }: { readonly given: AccessPort; readonly nearby: { state: SwitchState; allow: () => void; check: () => void } }) {
+    function NearbyPage({ given, nearby }: { readonly given: AccessPort; readonly nearby: { state: SwitchState; allow: () => void; check: () => void; reload: () => void } }) {
       const access = useMemo(() => new HostAccess(given, { clock: still, newOperation }), [given]);
       const state = useAccess(access);
       return <AccessScreen state={state} access={access} host="Studio Mac" now={NOW} out={NONE} frame={frame} nearby={nearby} />;
     }
     const loopback = () => port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) });
-    async function shown(change: SwitchState["change"], nearby = false, calls = { allow: jest.fn(), check: jest.fn() }) {
+    async function shown(change: SwitchState["change"], nearby = false, calls = { allow: jest.fn(), check: jest.fn(), reload: jest.fn() }) {
       const given = loopback();
       const state = { setting: { ...SETTING, nearby }, status: null, readAt: read, stale: false, read: "ready", change } as unknown as SwitchState;
       await render(<NearbyPage given={given} nearby={{ state, ...calls }} />);
@@ -1185,18 +1203,18 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       expect(calls.allow).toHaveBeenCalledTimes(1);
     });
 
-    // The invitation made with no address another device can use keeps its held record (log §133.5,
-    // reported, not changed here): Create invitation there opens what is held, not the form. What
-    // these assert is only what holds either way: nothing is made by the button itself.
-    it("PIw, PIy: saving busy; allowed, Create invitation makes nothing by itself", async () => {
+    it("PIw, PIy: saving busy; allowed by the change's answer (no reading since), Create invitation opens the form, which alone makes one", async () => {
       await shown({ step: "sending", what: "nearby", on: true });
       expect(screen.getByText("Allowing nearby devices")).toBeTruthy();
       expect(screen.getByLabelText("Saving…").props.accessibilityState).toMatchObject({ busy: true });
-      const { given } = await shown({ step: "done", what: "nearby", on: true }, true);
+      const { given } = await shown({ step: "done", what: "nearby", on: true, at: read + 1_000 });
       expect(screen.getByText("Ready to invite")).toBeTruthy();
-      expect(screen.getByLabelText("Nearby devices, Allowed\nStudio Mac · Confirmed")).toBeTruthy(); // No time: when it was confirmed is not kept
+      expect(screen.getByLabelText("Nearby devices, Allowed\nStudio Mac · Confirmed")).toBeTruthy(); // The answer's: no reading time
       await press("Create invitation");
+      expect(screen.getByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeTruthy(); // The form
       expect(given.invite).toHaveBeenCalledTimes(1);
+      await press("Create invitation");
+      expect(given.invite).toHaveBeenCalledTimes(2);
     });
 
     it("PIu, PIq: a change not confirmed, its last known setting said as possibly out of date; checked by its request, Checking… while it is", async () => {
@@ -1221,12 +1239,15 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
         }
     });
 
-    it("PIx: allowed, still no address: said so, with the time it was read; Create invitation makes nothing by itself", async () => {
+    it("PIx: allowed, still no address: said so, with the time it was read; Create invitation opens the form, which alone makes one", async () => {
       const { given } = await shown({ step: "idle" }, true);
       expect(screen.getByText("No local address yet")).toBeTruthy();
       expect(screen.getByLabelText(`Nearby devices, Allowed · Address pending\nStudio Mac · Read at ${at}`)).toBeTruthy();
       await press("Create invitation");
+      expect(screen.getByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeTruthy();
       expect(given.invite).toHaveBeenCalledTimes(1);
+      await press("Create invitation");
+      expect(given.invite).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -1253,6 +1274,214 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
     expect(screen.getByText("决定尚未确认")).toBeTruthy();
     expect(screen.getByLabelText("原请求, Studio iPhone · 结果不明\n不会再次发送任何决定。")).toBeTruthy();
     expect(screen.getByLabelText("检查决定")).toBeTruthy();
+  });
+});
+
+describe("review of f3518692: a made invitation with no address, and nearby access as read (the real HostAccess and AccessSwitch)", () => {
+  const STATUS = { host_id: HOST, state: "off", revision: 1, entries: [], reason: null, routes: [], facts: [], mappings: [], checked_at: null, problem: null, nearby: { state: "off", reason: null, name: null, at: null }, relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null } } as unknown as RemoteRead["status"];
+  const settingOf = (nearby: boolean, revision: number, request: RemoteSetting["request"] = null) => ({ host_id: HOST, setting: { nearby, outside: false, relay: false, revision, request_id: null, changed_at: null }, request }) as unknown as RemoteRead["setting"];
+  let now = Date.parse("2026-12-08T00:04:00Z");
+  const switchClock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
+  const timeOf = (at: number) => new Date(at).toLocaleTimeString();
+
+  /** The Host: its invitations name this computer's loopback only (no address another device can
+   * use); its nearby setting as `host.nearby`, changed by this page's change or by another device. */
+  function live(records = new MemoryRecords(), nearby = false) {
+    const host = { nearby, revision: 1 };
+    const given = port(
+      {
+        invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })),
+        remote: jest.fn(async (_hostId: string, request: { readonly id: string; readonly baseRevision: number } | null): Promise<Change<RemoteRead>> => ({
+          outcome: "done",
+          value: { setting: settingOf(host.nearby, host.revision, request === null ? null : ({ request_id: request.id, state: "applied", revision: host.revision, access: { nearby: true, outside: false, relay: false } } as RemoteSetting["request"])), status: STATUS },
+        })),
+        changeRemote: jest.fn(async (_hostId: string, change: RemoteChange): Promise<Change<RemoteSetting>> => {
+          host.nearby = change.access.nearby;
+          host.revision += 1;
+          return { outcome: "done", value: settingOf(host.nearby, host.revision, { request_id: change.requestId, state: "applied", revision: host.revision, access: change.access } as RemoteSetting["request"]) as unknown as RemoteSetting };
+        }),
+      },
+      records,
+    );
+    return { given, host };
+  }
+
+  /** As the route assembles it: the page's own HostAccess and AccessSwitch over one port, the
+   * switch read once an invitation names no address another device can use. */
+  function Live({ given, seen }: { readonly given: AccessPort; readonly seen?: (control: AccessSwitch) => void }) {
+    const access = useMemo(() => new HostAccess(given, { clock: still, newOperation }), [given]);
+    const state = useAccess(access);
+    const nearby = useMemo(() => new AccessSwitch(given, () => access.snapshot().hostId, { clock: switchClock }), [given, access]);
+    const switched = useSwitch(nearby);
+    useEffect(() => {
+      seen?.(nearby);
+    }, [nearby, seen]);
+    const unreachable = state.invite.step === "unreachable";
+    useEffect(() => {
+      if (unreachable) void nearby.load();
+    }, [nearby, unreachable]);
+    return <AccessScreen state={state} access={access} host="Studio Mac" now={NOW} out={NONE} frame={frame} nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal(), reload: () => void nearby.load() }} />;
+  }
+  const heldInvites = async (given: AccessPort) => (await given.held.list()).filter((change) => change.kind === "invite").length;
+
+  /** The switch the page reads with, as its own timer would read it again. */
+  let control: AccessSwitch | null = null;
+  const seen = (made: AccessSwitch) => (control = made);
+  async function made(given: AccessPort) {
+    await render(<Live given={given} seen={seen} />);
+    await act(() => settle());
+    await press("Invite a device");
+    await press("Create invitation");
+  }
+
+  it("P2 item 1: made with no address → nearby allowed → Create invitation opens the form, and only its own Create invitation makes one; the made one's record let go once read", async () => {
+    now = Date.parse("2026-12-08T00:04:00Z");
+    const { given } = live();
+    await made(given);
+    expect(screen.getByText("No address to share yet")).toBeTruthy();
+    expect(await heldInvites(given)).toBe(0); // Its creation known, its record let go at the reading after
+
+    await press("Allow nearby devices");
+    now += 60_000;
+    await press("Allow");
+    expect(given.changeRemote).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Ready to invite")).toBeTruthy();
+    expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy(); // As read after the change
+
+    await press("Create invitation");
+    expect(screen.getByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeTruthy(); // The form, not an invitation "not confirmed"
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    await press("Create invitation");
+    expect(given.invite).toHaveBeenCalledTimes(2);
+  });
+
+  it("P2 item 1: already allowed, still no local address → Create invitation opens the form; nothing made before its Create invitation", async () => {
+    const { given } = live(new MemoryRecords(), true);
+    await made(given);
+    expect(screen.getByText("No local address yet")).toBeTruthy();
+    await press("Create invitation");
+    expect(screen.getByLabelText("Expires in, 10 minutes\nSet by Studio Mac")).toBeTruthy();
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    await press("Cancel");
+    expect(given.invite).toHaveBeenCalledTimes(1);
+  });
+
+  it("control: a creation whose result is not known keeps its record and its check; Invite a device opens that check, never the form", async () => {
+    const { given } = live();
+    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
+    await made(given);
+    expect(screen.getByText("Invitation not confirmed")).toBeTruthy();
+    expect(await heldInvites(given)).toBe(1);
+    await press("Access");
+    await press("Invite a device");
+    expect(screen.getByText("Invitation not confirmed")).toBeTruthy();
+    expect(screen.queryByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeNull();
+    expect(given.invite).toHaveBeenCalledTimes(1);
+  });
+
+  it("control: the reading after it failing: its record kept until one succeeds, yet never counted as not settled (the form opens); let go once read", async () => {
+    const { given } = live(new MemoryRecords(), true);
+    given.pairing.mockResolvedValueOnce(view([request("r1", "Studio iPhone")])); // The page's first reading
+    given.pairing.mockRejectedValueOnce(new Error("offline")); // The reading after the invitation
+    await made(given);
+    expect(screen.getByText("No local address yet")).toBeTruthy();
+    expect(await heldInvites(given)).toBe(1); // Kept: not read since
+    await press("Create invitation");
+    expect(screen.getByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeTruthy();
+    expect(given.invite).toHaveBeenCalledTimes(1);
+    await press("Cancel"); // The list, as last confirmed: only Try again offered there
+    await press("Try again"); // A reading that succeeds: what became of it read, its record let go
+    expect(await heldInvites(given)).toBe(0);
+  });
+
+  it("control: recovered on a page opened again (its record held from before): checked by its operation, found made with no address, then let go; the form opens", async () => {
+    const records = new MemoryRecords();
+    records.values.set("alphaavatar.access", JSON.stringify({ version: 2, held: { "entry-1": [{ kind: "invite", hostId: HOST, operation: "aW52aXRhdGlvbi1jLTAwMDE", before: null }] } }));
+    const { given } = live(records);
+    given.recover.mockImplementation(async (_hostId: string, operation: string) => ({ host_id: HOST, operation, state: "done", issued: issued("https://127.0.0.1:8091") }));
+    await render(<Live given={given} />);
+    await act(() => settle());
+    await press(row("Checking invitation result"));
+    expect(screen.getByText("Invitation not confirmed")).toBeTruthy();
+    await press("Check invitation");
+    expect(given.recover).toHaveBeenCalledWith(HOST, "aW52aXRhdGlvbi1jLTAwMDE", expect.anything());
+    expect(screen.getByText("No address to share yet")).toBeTruthy();
+    await act(async () => {
+      await settle();
+    });
+    expect(await heldInvites(given)).toBe(0);
+    await press("Access");
+    await press("Invite a device");
+    expect(screen.getByLabelText("Device, Studio Mac\nThis invitation is for Studio Mac only.")).toBeTruthy();
+    expect(given.invite).not.toHaveBeenCalled();
+  });
+
+  it("P2 item 2: allowed here, then turned off by another device: the newer reading says Off at its own time; the change applied stays history, never Ready", async () => {
+    now = Date.parse("2026-12-08T00:04:00Z");
+    const { given, host } = live();
+    await made(given);
+    await press("Allow nearby devices");
+    await press("Allow");
+    expect(screen.getByText("Ready to invite")).toBeTruthy();
+
+    host.nearby = false; // Turned off on another device
+    now += 120_000;
+    await act(async () => {
+      await control!.load(); // Its next reading, as every few seconds
+      await settle();
+    });
+    expect(screen.queryByText("Ready to invite")).toBeNull();
+    expect(screen.getByText("No address to share yet")).toBeTruthy();
+    expect(screen.getByLabelText(`Nearby devices, Off\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+    expect(screen.getByLabelText("Original change, Applied\nNearby devices have been turned off since.")).toBeTruthy();
+  });
+
+  it("P2 item 2: a reading failing after it was allowed: the last value read, at its own time, not confirmed now; never Ready; Try again reads it", async () => {
+    now = Date.parse("2026-12-08T00:04:00Z");
+    const { given } = live();
+    await made(given);
+    await press("Allow nearby devices");
+    now += 60_000;
+    const readAt = now;
+    await press("Allow");
+    expect(screen.getByText("Ready to invite")).toBeTruthy();
+
+    given.remote.mockResolvedValueOnce({ outcome: "unknown" });
+    now += 120_000;
+    await act(async () => {
+      await control!.load(); // Its next reading, as every few seconds
+      await settle();
+    });
+    expect(screen.queryByText("Ready to invite")).toBeNull();
+    expect(screen.getByLabelText(`Nearby devices, Last known setting · Allowed\nStudio Mac · Read at ${timeOf(readAt)} · Not confirmed now`)).toBeTruthy();
+    expect(screen.queryByLabelText("Allow nearby devices")).toBeNull(); // Nothing changed from a stale reading
+    await press("Try again");
+    expect(screen.getByText("Ready to invite")).toBeTruthy();
+    expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+  });
+
+  it("P2 item 2: a change whose answer was lost, read back: the setting as that reading found it, at the reading's time (not the old reading's, not the change's)", async () => {
+    now = Date.parse("2026-12-08T00:04:00Z");
+    const { given, host } = live();
+    given.changeRemote.mockImplementationOnce(async (_hostId: string, change: RemoteChange) => {
+      host.nearby = change.access.nearby; // Applied on the Host; its answer lost
+      host.revision += 1;
+      return { outcome: "unknown" };
+    });
+    await made(given);
+    const first = now;
+    await press("Allow nearby devices");
+    now += 60_000;
+    await press("Allow");
+    expect(screen.getByText("Change not confirmed")).toBeTruthy();
+    expect(screen.getByLabelText(`Nearby devices, Last known setting · Off\nStudio Mac · ${timeOf(first)} · May be out of date`)).toBeTruthy();
+
+    now += 300_000;
+    await press("Check original change");
+    expect(given.changeRemote).toHaveBeenCalledTimes(1); // Read back, never sent again
+    expect(screen.getByText("Ready to invite")).toBeTruthy();
+    expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(`Read at ${timeOf(first)}`))).toBeNull();
   });
 });
 

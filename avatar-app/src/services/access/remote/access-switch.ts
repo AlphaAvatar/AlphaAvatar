@@ -16,7 +16,10 @@ export type SwitchStep =
   /** Whoever is at this computer being verified first (`verify`), nothing written or sent yet. */
   | { readonly step: "verifying"; readonly what: AccessPart; readonly on: boolean }
   | { readonly step: "sending"; readonly what: AccessPart; readonly on: boolean }
-  | { readonly step: "done"; readonly what: AccessPart; readonly on: boolean }
+  /** Applied, as the Host's answer (or its read-back) said at `at`: history, and the newest fact
+   * only until a reading after it says how the setting stands now. `at` orders it against
+   * `readAt`; it is never the setting's reading time. */
+  | { readonly step: "done"; readonly what: AccessPart; readonly on: boolean; readonly at: number }
   | { readonly step: "refused"; readonly code: string }
   | { readonly step: "unknown"; readonly held: HeldRemote; readonly checking: boolean; readonly unread: boolean }
   | { readonly step: "not_applied"; readonly what: AccessPart; readonly on: boolean }
@@ -110,7 +113,10 @@ export class AccessSwitch {
   #settled(change: HeldRemote, outcome: Change<RemoteRead["setting"]>): void {
     const { what } = change;
     if (outcome.outcome === "done") {
-      this.#show({ setting: outcome.value.setting, change: { step: "done", what, on: change.access[what] } });
+      // The change applied: history. The setting stays as last read, with its own time, until
+      // the reading after it (begun now) says how it stands: never a new value under an old
+      // reading's time, nor the answer's time taken for a reading.
+      this.#show({ change: { step: "done", what, on: change.access[what], at: this.#clock.now() } });
       void this.load();
     } else if (outcome.outcome === "unknown") {
       this.#show({ change: { step: "unknown", held: change, checking: false, unread: false } });
@@ -213,13 +219,16 @@ export class AccessSwitch {
 
     const request = read.value.setting.request;
     const { what } = held;
+    // Read now: the setting and its status as this reading found them, its own time and state
+    // (not the original change's time, nor any earlier reading's).
+    const at = this.#clock.now();
     const next: SwitchStep =
       request?.state === "applied"
-        ? { step: "done", what, on: (request.access ?? held.access)[what] }
+        ? { step: "done", what, on: (request.access ?? held.access)[what], at }
         : request?.state === "not_applied"
           ? { step: "not_applied", what, on: held.access[what] }
           : { step: "untold" };
-    this.#show({ setting: read.value.setting.setting, status: read.value.status, change: next });
+    this.#show({ setting: read.value.setting.setting, status: read.value.status, readAt: at, stale: false, read: "ready", change: next });
     await this.#port.held.settle(held).catch(() => undefined); // Let go again at the next showing
   }
 }

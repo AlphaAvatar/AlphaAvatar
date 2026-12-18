@@ -25,11 +25,12 @@ export const access = {
     create: (host: string, code: string) => `${host} did not create it (${code}).`,
     decide: (host: string, code: string) => `${host} did not take that decision (${code}).`,
     revoke: (host: string, code: string) => `${host} did not revoke it (${code}).`,
-    /** Refused as not this device's to do: its permission changed since the page was read. */
+    /** This one change refused as not this device's to do: that change was not made. Whether this
+     * device may still manage devices is a reading's to say (the page then says so as a whole). */
     forbidden: {
-      create: (host: string) => `This device can no longer manage devices on ${host}. Nothing was created.`,
-      decide: (host: string) => `This device can no longer manage devices on ${host}. Nothing was decided.`,
-      revoke: (host: string) => `This device can no longer manage devices on ${host}. Nothing was revoked.`,
+      create: (host: string) => `${host} refused this request from this device. No invitation was created.`,
+      decide: (host: string) => `${host} refused this decision from this device. Nothing was approved or declined.`,
+      revoke: (host: string) => `${host} refused this request from this device. Nothing was revoked.`,
     },
   },
   /** Why sending a change again did not happen. */
@@ -102,6 +103,13 @@ export const access = {
       lastKnown: (setting: string) => `Last known setting · ${setting}`,
       read: (host: string, time: string | null) => (time === null ? host : `${host} · Read at ${time}`),
       outdated: (host: string, time: string | null) => (time === null ? `${host} · May be out of date` : `${host} · ${time} · May be out of date`),
+      /** A reading failed since the last that worked: its value, its own time, not confirmed now. */
+      notNow: (host: string, time: string | null) => (time === null ? `${host} · Not confirmed now` : `${host} · Read at ${time} · Not confirmed now`),
+      staleLead: (host: string) => `Couldn’t read ${host} just now. What’s shown is as last read; try again before inviting.`,
+      reload: "Try again",
+      /** The change applied earlier: history, the setting as read since saying how it stands. */
+      applied: "Applied",
+      offSince: "Nearby devices have been turned off since.",
       title: "No address to share yet",
       lead: (host: string) => `Allow people on this network to find ${host}, then create a new invitation. They still need a code and your approval.`,
       allow: "Allow nearby devices",
