@@ -48,8 +48,10 @@ function observed<T>(value: T | null, at: number | null, stale: boolean): Observ
   return { freshness: stale ? "last_seen" : "current", value, at };
 }
 
-/** What the change under way, or the last one, says: a notice, and what may be done about it. */
-function changeShown(state: SwitchState, r: Text, host: string, actions: HostRemoteActions): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
+/** What the change under way, or the last one, says: a notice, and what may be done about it. One
+ * applied is history: `before`, the setting shown was read before it (none read since yet), so
+ * how it stands since is not confirmed; read since, said as that reading found it. */
+function changeShown(state: SwitchState, r: Text, host: string, actions: HostRemoteActions, before: boolean): { readonly notice?: string; readonly status?: string; readonly action?: ButtonProps } {
   const { change } = state;
   const o = r.owner;
   const named = (what: AccessPart) => o.rows[what];
@@ -58,8 +60,12 @@ function changeShown(state: SwitchState, r: Text, host: string, actions: HostRem
       return { status: o.verifying };
     case "sending":
       return { status: o.sending(named(change.what), change.on) };
-    case "done":
-      return { notice: o.done(host, named(change.what), change.on) };
+    case "done": {
+      const part = named(change.what);
+      if (before) return { notice: o.doneBefore(host, part, change.on), status: state.stale ? undefined : o.rereading(host) };
+      const now = state.setting?.[change.what];
+      return { notice: now === undefined || now === change.on ? o.done(host, part, change.on) : o.doneSince(host, part, change.on, now) };
+    }
     case "unknown": {
       const u = r.unknown;
       const { held } = change;
@@ -131,12 +137,16 @@ export function HostRemoteScreen({
     return frame({ footer, children: <PageHeading title={title} lead={lead} /> });
   }
 
-  const setting: Observed<RemoteSettingView> = observed(state.setting, state.readAt, state.stale);
-  const status: Observed<RemoteStatus> = observed(state.status, state.readAt, state.stale);
+  // A change applied here, and no reading begun after it shown yet: what is shown was read before
+  // it (that reading's answer may have come after), so it is earlier evidence, never how the
+  // setting stands since, and nothing is offered to change over it.
+  const before = state.change.step === "done" && state.readOrder <= state.change.after;
+  const setting: Observed<RemoteSettingView> = observed(state.setting, state.readAt, state.stale || before);
+  const status: Observed<RemoteStatus> = observed(state.status, state.readAt, state.stale || before);
   const busy = state.change.step === "verifying" || state.change.step === "sending" || state.change.step === "unknown";
-  const free = !busy && !state.stale && state.read === "ready";
+  const free = !busy && !before && !state.stale && state.read === "ready";
   const models = partModels({ r, host, setting, status, may: false, free, when, ask: () => undefined }, PARTS);
-  const change = changeShown(state, r, host, actions);
+  const change = changeShown(state, r, host, actions, before);
   // As last read: a reading failed since (no answer, or the verification ended).
   const stale = state.stale && state.readAt !== null ? (state.read === "not_verified" ? r.refusal.notVerified : o.stale(host, when(state.readAt))) : undefined;
   const notices = (

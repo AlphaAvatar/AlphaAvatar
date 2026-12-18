@@ -344,6 +344,11 @@ export const remote = {
     verifyCanceled: "The verification was canceled: nothing was changed.",
     sending: (part: string, on: boolean) => `Turning ${part} ${on ? "on" : "off"}…`,
     done: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}.`,
+    /** Applied, and no reading since yet: what is shown was read before the change. */
+    doneBefore: (host: string, part: string, on: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}. What's shown was read before this change: not confirmed since.`,
+    /** Applied, and a reading since found it otherwise (another change since). */
+    doneSince: (host: string, part: string, on: boolean, now: boolean) => `${host} confirmed: ${part} ${on ? "on" : "off"}. Read since, it is ${now ? "on" : "off"} now.`,
+    rereading: (host: string) => `Reading ${host} again…`,
     kept: { label: "Configured public address", value: "Managed separately · May remain open", read: (when: string) => `This Mac · read ${when}` },
     independent: "Nearby access, automatic access and relay service work independently. Each device chooses whether to use the relay.",
     back: "Access",

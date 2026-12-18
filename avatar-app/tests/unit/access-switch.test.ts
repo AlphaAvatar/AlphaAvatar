@@ -167,6 +167,51 @@ describe("devices on this network, allowed where devices are invited", () => {
     }
   });
 
+  it.each(["failed", "not_verified"] as const)(
+    "review of d828e41e, P2: a read-back answering after a newer reading %s: the change applied and its record let go; the newer word stays, the read-back's setting as last read under its own order; a new reading brings it current",
+    async (outcome) => {
+      let now = 1_000;
+      const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
+      const given = port(async () => ({ outcome: "unknown" })); // Its answer lost
+      const back = held<Change<RemoteRead>>();
+      try {
+        const control = new AccessSwitch(given.port, () => HOST, { clock, newRequest: () => "request-000000000000001" });
+        await control.load(); // Order 1: off, revision 1
+        await control.set("nearby", true);
+        expect(control.snapshot().change).toMatchObject({ step: "unknown" });
+        expect(await given.port.held.list()).toHaveLength(1);
+
+        // Read back (order 2), held; a reading begun after it (order 3) answers first, failing.
+        given.remote.mockImplementationOnce(() => back.promise).mockImplementationOnce(async () => (outcome === "failed" ? { outcome: "unknown" } : { outcome: "not_verified" }));
+        const checking = control.checkOriginal();
+        await settle();
+        now = 2_000;
+        await control.load();
+        expect(control.snapshot()).toMatchObject({ stale: true, read: outcome, readOrder: 1, readAt: 1_000 });
+
+        // The read-back's answer: applied there, the setting at revision 2.
+        now = 3_000;
+        back.release({ outcome: "done", value: { setting: settingOf(true, 2, { request_id: "request-000000000000001", state: "applied", revision: 2, access: { nearby: true, outside: true, relay: false } }), status: STATUS } });
+        await checking;
+        await settle();
+        expect(control.snapshot().change).toEqual({ step: "done", what: "nearby", on: true, after: 1 });
+        expect(await given.port.held.list()).toEqual([]); // Its record let go
+        // The newer reading's word kept: never current again by an older answer; the setting the
+        // read-back found, under the read-back's own order and time (never the failure's order).
+        expect(control.snapshot()).toMatchObject({ stale: true, read: outcome, readOrder: 2, readAt: 3_000, setting: { nearby: true, revision: 2 } });
+
+        // A new reading (order 4) answering: current.
+        now = 4_000;
+        await control.load();
+        expect(control.snapshot()).toMatchObject({ stale: false, read: "ready", readOrder: 4, readAt: 4_000 });
+        expect(given.sent).toHaveBeenCalledTimes(1); // Sent once
+        expect(given.remote.mock.calls.filter((call) => call[1] !== null)).toEqual([[HOST, { id: "request-000000000000001", baseRevision: 1 }, expect.anything()]]); // Read back by its request, once
+      } finally {
+        back.release({ outcome: "unknown" });
+      }
+    },
+  );
+
   it("not known: read back by its request, never sent again; taken up as such by a later page", async () => {
     const records = new MemoryRecords();
     const given = port(async () => ({ outcome: "unknown" }), records);

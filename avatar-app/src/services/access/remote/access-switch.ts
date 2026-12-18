@@ -30,15 +30,16 @@ export interface SwitchState {
   /** The setting and how remote access stands, as last read (null: not read). */
   readonly setting: RemoteSettingView | null;
   readonly status: RemoteStatus | null;
-  /** When this side last read them (null: never), and whether a reading failed since (`stale`):
-   * what is shown is then as last read, never as it is now. */
+  /** When this side last read them (null: never), and whether a reading begun after that one
+   * failed (`stale`): what is shown is then as last read, never as it is now. */
   readonly readAt: number | null;
   readonly stale: boolean;
-  /** The order the reading shown began in (0: none): readings are numbered as they begin, and an
-   * older one's answer never takes the place of a newer one's. */
+  /** The order the reading the setting came from began in (0: none): readings are numbered as
+   * they begin, and an older one's answer never takes the place of a newer one's. A failure has
+   * no setting, so never gives its order here. */
   readonly readOrder: number;
-  /** How the last reading went: `not_verified`, the owner's verification ended (or never was);
-   * `failed`, no answer. */
+  /** How the newest reading answered (by the order readings began in, whenever the answer came):
+   * `not_verified`, the owner's verification ended (or never was); `failed`, no answer. */
   readonly read: "loading" | "ready" | "not_verified" | "failed";
   readonly change: SwitchStep;
 }
@@ -69,8 +70,10 @@ export class AccessSwitch {
   #watching = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
   #reading: Promise<void> | null = null;
-  /** Readings begun so far: each takes the next order as it begins. */
+  /** Readings begun so far: each takes the next order as it begins; and the newest of them
+   * answered, a success or a failure (what `read` says). */
   #begun = 0;
+  #answered = 0;
 
   constructor(
     port: AccessPort,
@@ -132,18 +135,26 @@ export class AccessSwitch {
     }
   }
 
+  /** What the answer of the reading begun `order`-th shows. Its setting is the one shown unless a
+   * reading begun later brought one already (`readOrder`); how it went is how reading stands
+   * unless a reading begun later answered already (`#answered`): a newer failure stays, its
+   * setting then as last read; an older failure says nothing over a newer answer. */
+  #answer(order: number, read: Change<RemoteRead>): Partial<SwitchState> {
+    const newest = order > this.#answered;
+    if (newest) this.#answered = order;
+    if (read.outcome === "done") {
+      if (order <= this.#state.readOrder) return {};
+      const evidence = { setting: read.value.setting.setting, status: read.value.status, readAt: this.#clock.now(), readOrder: order };
+      return newest ? { ...evidence, stale: false, read: "ready" } : { ...evidence, stale: true };
+    }
+    // Read before: kept, as last read; never read: nothing shown as the Host's.
+    return newest ? { stale: this.#state.readAt !== null, read: read.outcome === "not_verified" ? "not_verified" : "failed" } : {};
+  }
+
   async #load(hostId: string): Promise<void> {
     const order = (this.#begun += 1);
     const read = await this.#port.remote(hostId, null, new AbortController().signal);
-    // A reading begun after this one already shown: this one's answer says nothing newer.
-    if (order > this.#state.readOrder) {
-      if (read.outcome === "done") {
-        this.#show({ setting: read.value.setting.setting, status: read.value.status, readAt: this.#clock.now(), stale: false, readOrder: order, read: "ready" });
-      } else {
-        // Read before: kept, as last read; never read: nothing shown as the Host's.
-        this.#show({ stale: this.#state.readAt !== null, read: read.outcome === "not_verified" ? "not_verified" : "failed" });
-      }
-    }
+    this.#show(this.#answer(order, read));
     if (this.#state.change.step === "idle") await this.#takeUp(hostId);
   }
 
@@ -241,17 +252,17 @@ export class AccessSwitch {
 
     const request = read.value.setting.request;
     const { what } = held;
-    // Read now: the setting and its status as this reading found them, its own time and state
-    // (not the original change's time, nor any earlier reading's).
+    // The original change as this reading found it, whatever was read since: applied, its held
+    // record let go. The setting and how reading stands as this reading's answer says, by when it
+    // began: its own time, never the change's; never over a newer reading's answer, a failure's
+    // or an ended verification's included.
     const next: SwitchStep =
       request?.state === "applied"
         ? { step: "done", what, on: (request.access ?? held.access)[what], after: order - 1 }
         : request?.state === "not_applied"
           ? { step: "not_applied", what, on: held.access[what] }
           : { step: "untold" };
-    // Its setting shown unless a reading begun after it was shown already.
-    const setting = order > this.#state.readOrder ? { setting: read.value.setting.setting, status: read.value.status, readAt: this.#clock.now(), stale: false, readOrder: order, read: "ready" as const } : {};
-    this.#show({ ...setting, change: next });
+    this.#show({ ...this.#answer(order, read), change: next });
     await this.#port.held.settle(held).catch(() => undefined); // Let go again at the next showing
   }
 }
