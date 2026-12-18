@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ReactElement } from "react";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 
 import Start from "../../src/app/index";
@@ -28,7 +28,7 @@ import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Welcome from "../../src/app/welcome";
 import Workbench from "../../src/app/workbench";
-import { fetchTransport, type HttpResponse, type OwnedTransport } from "../../src/platform/http";
+import { fetchTransport, TransportError, type HttpResponse, type OwnedTransport } from "../../src/platform/http";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { AppServicesProvider } from "../../src/services/react";
 import { AppRuntime } from "../../src/services/runtime";
@@ -72,7 +72,9 @@ let deadOrigin = "http://127.0.0.1:9";
  * `request`, before it reaches the Host; at `answer`, with the Host's real answer back and not yet
  * handed to the App. `reached` says it got there (with the answer, at `answer`); `release` lets it
  * go on; `delivered` says the App has the answer. One round at a time: the App's next poll of
- * that Host after the gate is set.
+ * that Host after the gate is set. A gate never outlives its test: a test lets it go on every way
+ * out (`finally`), `releasePolls` lets go of all still set (after each test, and before the
+ * runtime closes), and a poll held gives up as soon as the App cancels it.
  */
 interface PollGate {
   readonly reached: Promise<HttpResponse | null>;
@@ -82,18 +84,40 @@ interface PollGate {
 
 const pollGates = new Map<string, { readonly at: "request" | "answer"; readonly reached: (answer: HttpResponse | null) => void; readonly released: Promise<void>; readonly delivered: () => void }>();
 
+/** Every gate's release while it is not let go yet. */
+const openGates = new Set<() => void>();
+
 /** Hold the App's next poll of the Host at `origin` (see PollGate). */
 function holdPoll(origin: string, at: "request" | "answer"): PollGate {
   let reached!: (answer: HttpResponse | null) => void;
   let release!: () => void;
   let delivered!: () => void;
+  const released = new Promise<void>((done) => (release = done));
+  const letGo = () => {
+    openGates.delete(letGo);
+    release();
+  };
+  openGates.add(letGo);
   const gate: PollGate = {
     reached: new Promise((done) => (reached = done)),
     delivered: new Promise((done) => (delivered = done)),
-    release: () => release(),
+    release: letGo,
   };
-  pollGates.set(origin, { at, reached, released: new Promise((done) => (release = done)), delivered });
+  pollGates.set(origin, { at, reached, released, delivered });
   return gate;
+}
+
+/** Let go of every gate: those not reached yet hold nothing more, those holding a poll let it on. */
+function releasePolls(): void {
+  pollGates.clear();
+  for (const letGo of [...openGates]) letGo();
+}
+
+/** Until the gate is let go, or the App cancels the poll held (then given up as cancelled). */
+async function heldUntil(released: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return released;
+  await Promise.race([released, new Promise<void>((done) => (signal.aborted ? done() : signal.addEventListener("abort", () => done(), { once: true })))]);
+  if (signal.aborted) throw new TransportError("aborted", "Canceled while held by the test");
 }
 
 /** Node's own fetch, which the test environment keeps (support/environment.js). */
@@ -115,12 +139,12 @@ function transport(): OwnedTransport {
         return (async () => {
           if (gate.at === "request") {
             gate.reached(null);
-            await gate.released;
+            await heldUntil(gate.released, request.signal);
           }
           const answer = await inner.send(request);
           if (gate.at === "answer") {
             gate.reached(answer);
-            await gate.released;
+            await heldUntil(gate.released, request.signal);
           }
           gate.delivered();
           return answer;
@@ -262,10 +286,18 @@ beforeEach(() => {
   mockRouter.replace.mockClear();
 });
 
+// A test that failed while holding a poll: let it go, so nothing after it waits on that poll.
+afterEach(releasePolls);
+
 afterAll(async () => {
-  if (shown !== null) await shown.unmount();
-  await runtime.close();
-  await Promise.all([first?.stop(), second?.stop(), ...extra.map((made) => made.stop())]);
+  // No held poll keeps the runtime's closing waiting; the Hosts stop whatever closing does.
+  releasePolls();
+  try {
+    if (shown !== null) await shown.unmount();
+    await runtime.close();
+  } finally {
+    await Promise.all([first?.stop(), second?.stop(), ...extra.map((made) => made.stop())]);
+  }
 });
 
 describe("the App's pages against real Hosts", () => {
@@ -613,11 +645,12 @@ describe("the App's pages against real Hosts", () => {
       else expect((await host.local("POST", `/api/pairing/requests/${encodeURIComponent(id)}/reject`)).status).toBe(200);
     };
     const polls = (origin: string) => sent.filter((request) => request.origin === origin && request.method === "GET" && /^\/api\/pairing\/requests\/[^/]+$/.test(request.path));
-    /** One request on the Host, submitted under one request ID, ever: never asked again. */
-    const askedOnce = async (host: RunningHost, origin: string) => {
-      expect(await requests(host)).toHaveLength(1);
+    /** This round's request (`id`), the only one on the Host, submitted exactly once: one PUT in
+     * all, to its own path, never sent again under the same ID or another (review of ca40f7fd). */
+    const askedOnce = async (host: RunningHost, origin: string, id: string) => {
+      expect((await requests(host)).map((request) => request.id)).toEqual([id]);
       const submitted = sent.filter((request) => request.origin === origin && request.method === "PUT" && request.path.startsWith("/api/pairing/requests/"));
-      expect(new Set(submitted.map((request) => request.path)).size).toBe(1);
+      expect(submitted.map((request) => request.path)).toEqual([`/api/pairing/requests/${encodeURIComponent(id)}`]);
     };
 
     it("paused with no check under way: the Host's later decision is read only once resumed, as that same request (review of c553bc68, P3: held, not slept on)", async () => {
@@ -626,11 +659,14 @@ describe("the App's pages against real Hosts", () => {
         // The round under way held with the Host's real answer, "pending", in hand; paused then;
         // that round let finish, its answer given to the App: no check is under way after it.
         const round = holdPoll(origin, "answer");
-        const answer = await round.reached;
-        expect(JSON.parse(answer!.text)).toMatchObject({ state: "pending" });
-        await fireEvent.press(screen.getByLabelText("Pause waiting"));
-        await find("Waiting paused");
-        round.release();
+        try {
+          const answer = await round.reached;
+          expect(JSON.parse(answer!.text)).toMatchObject({ state: "pending" });
+          await fireEvent.press(screen.getByLabelText("Pause waiting"));
+          await find("Waiting paused");
+        } finally {
+          round.release(); // On a failure's way out too: the held poll never keeps cleanup waiting
+        }
         await act(() => round.delivered);
         const after = polls(origin).length;
 
@@ -646,7 +682,7 @@ describe("the App's pages against real Hosts", () => {
         // Resumed: that same request read, the Host's decision found.
         await fireEvent.press(screen.getByLabelText("Resume waiting"));
         await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000);
-        await askedOnce(host, origin);
+        await askedOnce(host, origin, id);
       }
     });
 
@@ -656,13 +692,16 @@ describe("the App's pages against real Hosts", () => {
         // The round's poll held before it reaches the Host (its identity checked already); paused
         // then; decided on the Host; the poll let go, it brings the decision back.
         const round = holdPoll(origin, "request");
-        await round.reached;
-        await fireEvent.press(screen.getByLabelText("Pause waiting"));
-        await find("Waiting paused");
-        await decide(host, id, decision);
-        round.release();
+        try {
+          await round.reached;
+          await fireEvent.press(screen.getByLabelText("Pause waiting"));
+          await find("Waiting paused");
+          await decide(host, id, decision);
+        } finally {
+          round.release(); // On a failure's way out too: the held poll never keeps cleanup waiting
+        }
         await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000); // Without resuming
-        await askedOnce(host, origin);
+        await askedOnce(host, origin, id);
         if (decision === "approved") {
           const devices = ((await host.local("GET", "/api/devices")).json as { devices: { confirmed_at: string | null }[] }).devices;
           expect(devices).toHaveLength(1);
