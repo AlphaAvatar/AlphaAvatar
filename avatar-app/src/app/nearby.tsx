@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { Platform } from "react-native";
 
 import { paths, useNavigate } from "../components/shell/navigation";
 import { systemSettings } from "../platform/environment";
@@ -18,11 +19,15 @@ export default function Nearby() {
     <NearbyScreen
       state={state}
       savedName={(entryId) => saved.hosts.find((host) => host.id === entryId)?.name ?? null}
-      onChoose={(address) => navigate.replace(paths.pair({ address }))}
+      onChoose={(address) => navigate.replace(paths.pair({ address, nearby: true }))}
       onRetry={nearby.retry}
       onSettings={settings === null ? null : () => settings.open()}
+      system={Platform.OS === "ios" ? "phone" : "mac"}
       onInvitation={() => navigate.replace(paths.pair())}
       onManual={() => navigate.replace(paths.pair({}))}
+      // The saved Hosts: up to them when Settings opened Add a Host (closing it there), else
+      // Settings opened over it, as Add a Host's own row does.
+      onSaved={saved.hosts.length === 0 ? null : () => (navigate.below("onboarding") === "settings" ? navigate.up("onboarding", paths.hosts) : navigate.go(paths.hosts))}
       onClose={() => navigate.close("onboarding", paths.interaction)}
     />
   );

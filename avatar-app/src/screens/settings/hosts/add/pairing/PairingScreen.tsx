@@ -12,10 +12,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
+import { ButtonColumn, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
 import { Dialog } from "../../../../../components/controls/dialog";
-import type { ButtonProps } from "../../../../../components/controls/inputs";
-import { RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
+import type { IconName } from "../../../../../components/controls/icons";
+import { Button, type ButtonProps } from "../../../../../components/controls/inputs";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { avatarFact } from "../../../../../components/host/facts";
 import { versionAdvice } from "../../../../../components/host/versions";
 import { useText, type Messages } from "../../../../../i18n";
@@ -24,7 +25,7 @@ import type { ConnectionState } from "../../../../../services/connection/connect
 import type { CredentialStage, PairingKind } from "../../../../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../../../../services/pairing/pairing";
 import type { ClientProfile } from "../../../../../services/runtime";
-import { colors, fonts, radius, space, type } from "../../../../../theme";
+import { colors, fonts, materials, radius, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 import { PairingEntry, SaveChoice, type EntryMode, type EntryProblem } from "./components/PairingEntry";
 
@@ -58,8 +59,13 @@ export interface PairingScreenProps {
    * the page coming back); taking one says so. Without them, each link is taken once per page. */
   readonly taken?: (invitation: string) => boolean;
   readonly onTaken?: (invitation: string) => void;
-  /** Open on the address and code, filled with this address (pairing a saved Host again). */
-  readonly manual?: { readonly address: string };
+  /** Open on the address and code, filled with this address: a saved Host's (pairing it again),
+   * or a device found nearby (`nearby`, Figma K3). */
+  readonly manual?: { readonly address: string; readonly nearby?: boolean };
+  /** This App has a code scanner here (iOS). */
+  readonly scans?: boolean;
+  /** Back to the devices found nearby (K3's previous page). */
+  readonly onNearby?: () => void;
   /** The Web keeps a credential for the session of the tab that paired (sessionStorage: a reload
    * keeps it; a new tab usually starts without it, a page that tab opens may be given a copy)
    * unless the user chooses to remember it in this browser (C21B). */
@@ -80,6 +86,8 @@ export interface PairingScreenProps {
   readonly onClose: () => void;
   /** Add a Host (D00): choosing another Host, the entry's previous step, stopping a check. */
   readonly onAddHost: () => void;
+  /** Scan a new invitation (an expired one's page, Figma KE). */
+  readonly onScan?: () => void;
   readonly onOpenHost: (entryId: string) => void;
   /** The saved Host's save mode (O24 → O42; the Web): none where there is nothing to change. */
   readonly onSaveMode?: (entryId: string) => void;
@@ -115,8 +123,10 @@ interface Page {
   readonly notes?: readonly { readonly title: string; readonly text: string }[];
   /** A line under the cards. */
   readonly note?: string;
-  /** Other ways on, as rows under their heading. */
-  readonly rows?: { readonly title: string; readonly items: readonly { readonly label: string; readonly detail?: string; readonly onPress: () => void }[] };
+  /** Other ways on, as rows (under their heading, where they have one). */
+  readonly rows?: { readonly title?: string; readonly items: readonly { readonly label: string; readonly detail?: string; readonly icon?: IconName; readonly onPress: () => void }[] };
+  /** What runs by itself, as the design's Loading action (Figma KF): its verb, busy, no Cancel. */
+  readonly progress?: string;
   readonly actions?: readonly ButtonProps[];
   readonly status?: string;
   /** Shown on asking (Details): identifiers a person rarely needs. */
@@ -139,6 +149,9 @@ interface Context {
   /** The entry again, as this mode: nothing under way ends (a check is abandoned). */
   readonly entry: (mode: EntryMode) => void;
   readonly addHost: () => void;
+  /** Scan a new invitation (its page says why where this App has no code scanner); null where
+   * the route offers no scanning. */
+  readonly scan: (() => void) | null;
   /** Ask before withdrawing the pairing kept for `entryId` (O25; a local one O38). */
   readonly askWithdraw: (entryId: string) => void;
   /** Ask before connecting through the Host's relay (what the relay sees). */
@@ -182,7 +195,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
   const { x, actions, client, now } = context;
   // Offered for a request this device still holds only: with none (its credential gone), there is
   // nothing of its own to withdraw, and no asking could name what it is about.
-  const withdraw = (entryId: string, requestId: string | null): ButtonProps[] => (requestId === null ? [] : [{ label: x.withdraw, onPress: () => context.askWithdraw(entryId) }]);
+  const withdraw = (entryId: string, requestId: string | null): ButtonProps[] => (requestId === null ? [] : [{ label: x.askWithdraw, onPress: () => context.askWithdraw(entryId) }]);
 
   switch (step.step) {
     case "checking":
@@ -203,13 +216,17 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       };
 
     case "invitation_expired":
+      // Figma KE: a new invitation, scanned or opened; the old one is never tried again.
       return {
         stage: 0,
-        eyebrow: x.connection(hostOf(step.target.address)),
         title: x.expired.title,
         lead: x.expired.lead,
-        facts: [{ caption: x.expired.caption, title: x.expired.fact, lines: [x.expired.line] }],
-        actions: entries(context),
+        rows: {
+          items: [
+            ...(context.scan === null ? [] : [{ label: x.expired.scanNew, detail: x.expired.scanNewDetail, icon: "qr-code" as const, onPress: context.scan }]),
+            { label: x.expired.openNew, detail: x.expired.openNewDetail, icon: "link", onPress: () => context.entry("invite") },
+          ],
+        },
       };
 
     case "unreachable": {
@@ -412,28 +429,26 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions: [{ label: x.local.open, onPress: () => void actions.request(), primary: true }],
         };
       }
-      // D03: the identity, its fingerprint as a field of its own; the transport and the version
-      // in Connection & identity details.
+      // Figma KV: the device by its address, what is asked, the identity a row away (KI: the Host
+      // ID, the fingerprint, and the connection and version checked); Request access, then Cancel
+      // (back to Add a Host, as Choose another Host was).
       return {
         stage: 1,
-        eyebrow: x.verify,
         title: x.confirm.title(host),
         lead: x.confirm.lead,
         facts: [
-          { caption: x.information, title: x.confirm.beforeTitle, lines: [x.confirm.before] },
-          { caption: x.confirm.identity, title: host, lines: [step.compare ? x.confirm.compare : x.confirm.matches] },
-          { caption: x.requested, title: x.manage, lines: [x.confirm.manageLine] },
-          { caption: x.confirm.fingerprint, title: step.host.fingerprint, lines: [x.confirm.fingerprintLine] },
+          { caption: x.confirm.device, title: host, lines: [step.compare ? x.confirm.compare : x.confirm.checked] },
+          { caption: x.requested, title: x.manage, lines: [x.confirm.starts] },
         ],
+        rows: { items: [{ label: x.confirm.identityRow, detail: x.confirm.identityRowDetail, onPress: context.showIdentity }] },
         identity: [
-          { caption: x.confirm.identity, title: host, code: step.host.hostId, lines: [x.confirm.identityDetail] },
-          { caption: x.confirm.fingerprint, title: step.host.fingerprint },
+          { caption: x.confirm.hostIdLabel, title: step.host.hostId, lines: [step.target.expected === null ? x.confirm.fromAnswer : x.confirm.fromInvitation] },
+          { caption: x.confirm.fingerprint, title: step.host.fingerprint, lines: [x.confirm.fingerprintSource] },
           { caption: x.confirm.transport, title: x.confirm.transports[step.transport.state] },
           { caption: x.confirm.version, title: step.host.version, lines: [x.confirm.nothingSent] },
         ],
         actions: [
-          { label: x.confirm.details, onPress: context.showIdentity },
-          { label: x.chooseAnother, onPress: context.addHost },
+          { label: x.confirm.cancel, onPress: context.addHost },
           { label: x.confirm.request, onPress: () => void actions.request(), primary: true },
         ],
       };
@@ -511,7 +526,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         const advice = versionAdvice(compatibility, context.facts.versions);
         facts.push({ caption: x.waiting.version, title: advice.title, lines: [advice.text, x.waiting.versionKept] });
       }
-      const comparison = { caption: x.waiting.comparison, code: request.comparisonCode, line: here ? x.waiting.generated : x.waiting.same };
+      // The lead says to compare the codes (Figma KW); a local request's page says how, under it.
+      const comparison = { caption: x.waiting.comparison, code: request.comparisonCode, line: here ? x.waiting.generated : "" };
       const details = requestDetails(request.requestId, x);
       if (here && step.hostWindow === "closed") {
         // O34: the Host application's window was closed; the request is not decided by it.
@@ -539,32 +555,26 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions: [{ label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }, { label: x.continueChecking, onPress: () => void actions.resume(request.entryId), primary: true }],
         };
       }
-      // C23: pausing stops checks here only; withdrawing asks the Host, asked first (O25).
+      // Figma KW (C23): pausing stops checks here only; withdrawing asks the Host, asked first
+      // (O25); the request is kept when the page closes. When it expires stays said.
       return {
         stage: 1,
-        eyebrow: x.verify,
         title: x.waiting.title,
         lead: x.waiting.lead,
         comparison,
-        facts: [
-          ...facts,
-          { caption: x.waiting.request, title: `${request.deviceName || context.deviceName} → ${context.hostName(request.entryId)}`, tone, lines: [left] },
-          { caption: x.requested, title: x.manage, lines: [x.waiting.then] },
-        ],
-        note: x.waiting.note,
+        facts: [...facts, { caption: context.hostName(request.entryId), title: x.waiting.sent, tone, lines: [left, x.waiting.keeps] }],
         details,
-        actions: [...withdraw(request.entryId, request.requestId), { label: x.waiting.pause, onPress: () => actions.stopWaiting(), primary: true }],
+        actions: [{ label: x.waiting.pause, onPress: () => actions.stopWaiting() }, ...withdraw(request.entryId, request.requestId)],
       };
     }
 
     case "stopped":
       // O27: the request kept here; resuming checks that same request.
+      // Figma KQ.
       return {
         stage: 1,
         title: x.stopped.title,
-        lead: x.stopped.lead(context.hostName(step.request.entryId)),
-        facts: [{ caption: x.waiting.request, title: x.stopped.fact, tone: "inactive", lines: [x.stopped.line] }],
-        note: x.stopped.note,
+        lead: x.stopped.lead,
         details: requestDetails(step.request.requestId, x),
         actions: [...withdraw(step.request.entryId, step.request.requestId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
       };
@@ -608,7 +618,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         };
       }
       const { title, lead } = x.ended[step.step];
-      return { stage: 1, title, lead, actions: entries(context) };
+      // Figma KR, KY: back to Add a Host, its ways in all there; leaving the Host says how to again.
+      return { stage: 1, title, lead, actions: step.step === "left" ? entries(context) : [{ label: x.backToAdd, onPress: context.addHost, primary: true }] };
     }
 
     case "recovering":
@@ -617,16 +628,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 
     case "confirming":
       // O15, O22: approved by the Host; confirming, then saving, follow by themselves.
-      return {
-        stage: 1,
-        title: x.confirming.title,
-        lead: x.confirming.lead,
-        facts: [
-          { caption: x.waiting.caption, title: x.confirming.fact, tone: "waiting", lines: [x.confirming.line] },
-          { caption: x.confirming.approval, title: x.confirming.approved, lines: [x.confirming.approvedLine] },
-        ],
-        status: x.confirming.status,
-      };
+      // Figma KF: one busy action, no Cancel.
+      return { stage: 1, title: x.confirming.title, lead: x.confirming.lead, progress: x.confirming.status };
 
     case "leaving":
       if (step.interrupted && step.of?.kind === "local") {
@@ -708,10 +711,10 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       const avatar: FactModel = same ? avatarFact(context.connection, now, context.facts) : { caption: x.saved.avatarCaption, title: x.saved.avatarUnread, lines: [x.saved.avatarLine] };
       return {
         stage: 2,
-        title: x.saved.title,
+        title: x.saved.title(context.hostName(step.entryId)),
         lead: x.saved.lead,
         facts: [
-          { caption: x.saved.completed, title: x.saved.complete, tone: "healthy", lines: [x.saved.remote] },
+          { caption: x.saved.pairing, title: x.saved.approvedSaved, tone: "healthy", lines: [x.saved.thisDevice] },
           { caption: x.saved.granted, title: step.scopes.includes("manage") ? x.manage : step.scopes.join(", ") },
           {
             caption: x.saved.connection,
@@ -722,17 +725,17 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         ],
         actions: [
           {
-            label: x.saved.finish,
-            onPress: () => {
-              actions.cancel();
-              context.onDone();
-            },
-          },
-          {
             label: x.saved.open,
             onPress: () => {
               actions.cancel();
               context.onOpenHost(step.entryId);
+            },
+          },
+          {
+            label: x.saved.finish,
+            onPress: () => {
+              actions.cancel();
+              context.onDone();
             },
             primary: true,
           },
@@ -769,14 +772,17 @@ function withdrawable(step: PairingStep, requestOf: (entryId: string) => string 
 const same = (one: Withdrawable | null, other: Withdrawable | null): boolean => one !== null && other !== null && one.entryId === other.entryId && one.requestId === other.requestId;
 
 /** A comparison code, large, as both screens show it. */
+/** A request's comparison code (Figma KW): the code alone, large and centred on its own panel,
+ * said with what it is; a line under it where the page has one (a local request's). */
 function Comparison({ caption, code, line, pending }: { readonly caption: string; readonly code: string | null; readonly line: string; readonly pending: string }) {
   return (
-    <View style={styles.comparison} accessible accessibilityLabel={`${caption}, ${code === null ? pending : requestCode(code)}`}>
-      <Text style={styles.caption}>{caption}</Text>
-      <Text selectable style={code === null ? styles.pending : styles.code}>
-        {code === null ? pending : requestCode(code)}
-      </Text>
-      <Text style={styles.line}>{line}</Text>
+    <View style={styles.comparisonBlock}>
+      <View style={styles.comparison} accessible accessibilityLabel={`${caption}, ${code === null ? pending : requestCode(code)}`}>
+        <Text selectable style={code === null ? styles.pending : styles.code}>
+          {code === null ? pending : requestCode(code)}
+        </Text>
+      </View>
+      {line === "" ? null : <Text style={styles.line}>{line}</Text>}
     </View>
   );
 }
@@ -903,6 +909,7 @@ export function PairingScreen(props: PairingScreenProps) {
         mode={mode}
         onMode={setMode}
         address={props.manual?.address}
+        found={props.manual?.nearby === true && props.onNearby !== undefined && props.onScan !== undefined ? { scans: props.scans === true, onScan: props.onScan, onNearby: props.onNearby } : undefined}
         onClose={props.onClose}
         onAddHost={props.onAddHost}
         banner={banner}
@@ -932,6 +939,13 @@ export function PairingScreen(props: PairingScreenProps) {
       actions.cancel();
       props.onAddHost();
     },
+    scan:
+      props.onScan === undefined
+        ? null
+        : () => {
+            actions.cancel();
+            props.onScan!();
+          },
     askWithdraw: (entryId) => {
       const target = withdrawable(step, props.requestOf);
       if (target !== null && target.entryId === entryId) setAsked(target);
@@ -964,26 +978,39 @@ export function PairingScreen(props: PairingScreenProps) {
     setAsked(null);
     if (confirmed !== null) void actions.withdraw(confirmed.entryId, confirmed.requestId);
   };
+  const rowOf = (row: NonNullable<Page["rows"]>["items"][number]) => <SettingRow key={row.label} icon={row.icon} label={row.label} detail={row.detail} onPress={row.onPress} />;
+  // The design's Rows / Information card: each fact a row (its name, what it says, its evidence),
+  // and the page's rows without a heading of their own in the same card (KV's Identity details).
+  const joined = page.rows !== undefined && page.rows.title === undefined ? page.rows.items : [];
   return (
     <AddHostShell step={page.stage} title={page.title} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
       <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
       {page.comparison !== undefined ? <Comparison {...page.comparison} pending={x.waiting.pending} /> : null}
-      {facts.length + notes.length > 0 ? (
-        <Panel side={notes.length > 0 ? notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>) : undefined}>
-          {facts.map((fact) => (
-            <FactCard key={fact.caption} fact={fact} />
-          ))}
-        </Panel>
-      ) : null}
-      {page.note !== undefined ? <Text style={styles.note}>{page.note}</Text> : null}
-      {page.rows !== undefined ? (
-        <SettingsGroup title={page.rows.title}>
+      {facts.length + joined.length > 0 ? (
+        <View style={styles.facts}>
           <RowGroup>
-            {page.rows.items.map((row) => (
-              <SettingRow key={row.label} label={row.label} detail={row.detail} onPress={row.onPress} />
+            {facts.map((fact, index) => (
+              <InfoRow key={`${index}:${fact.caption}`} label={fact.caption} value={fact.title} code={fact.code} lines={fact.lines} />
             ))}
+            {joined.map(rowOf)}
           </RowGroup>
-        </SettingsGroup>
+        </View>
+      ) : null}
+      {notes.length > 0 ? <Panel side={notes.map((note) => <Note key={note.title} title={note.title}>{note.text}</Note>)} /> : null}
+      {page.note !== undefined ? <Text style={styles.note}>{page.note}</Text> : null}
+      {page.rows?.title !== undefined ? (
+        <View style={styles.rows}>
+          <SettingsGroup title={page.rows.title}>
+            <RowGroup>{page.rows.items.map(rowOf)}</RowGroup>
+          </SettingsGroup>
+        </View>
+      ) : null}
+      {page.progress !== undefined ? (
+        <View style={styles.rows}>
+          <ButtonColumn>
+            <Button label={page.progress} busy={page.progress} onPress={() => undefined} />
+          </ButtonColumn>
+        </View>
       ) : null}
       <Dialog
         visible={relayOf === step && step.step === "unreachable" && step.relay === "offered"}
@@ -1003,10 +1030,13 @@ export function PairingScreen(props: PairingScreenProps) {
       >
         <FactCard fact={{ caption: x.relay.ask.seesCaption, title: x.relay.ask.seesTitle, lines: [x.relay.ask.seesLine] }} />
       </Dialog>
-      <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
-        {(page.identity ?? []).map((fact) => (
-          <FactCard key={fact.caption} fact={fact} />
-        ))}
+      {/* KI: its facts as the same Rows / Information card (a dialog still: Back to review). */}
+      <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} lead={x.confirm.identityLead} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
+        <RowGroup>
+          {(page.identity ?? []).map((fact) => (
+            <InfoRow key={fact.caption} label={fact.caption} value={fact.title} code={fact.code} lines={fact.lines} technical />
+          ))}
+        </RowGroup>
       </Dialog>
       {local ? (
         // O38: withdrawn while waiting; approved first, this device's access is removed instead.
@@ -1026,23 +1056,24 @@ export function PairingScreen(props: PairingScreenProps) {
         <Dialog
           visible={withdrawing}
           title={x.withdrawAsk.title}
-          lead={x.withdrawAsk.lead(step.step === "waiting" || step.step === "stopped" ? hostName(step.request.entryId) : x.theHost)}
-          onCancel={{ label: step.step === "waiting" ? x.withdrawAsk.keepWaiting : x.withdrawAsk.keep, onPress: () => setAsked(null) }}
+          lead={x.withdrawAsk.lead}
+          onCancel={{ label: x.withdrawAsk.cancel, onPress: () => setAsked(null) }}
           actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: "confirm" }]}
-        >
-          <FactCard fact={{ caption: x.information, title: x.withdrawAsk.raceTitle, lines: [x.withdrawAsk.race] }} />
-        </Dialog>
+        />
       )}
     </AddHostShell>
   );
 }
 
 const styles = StyleSheet.create({
-  comparison: { backgroundColor: colors.card, borderRadius: radius.md, padding: space.md, gap: space.xs, marginBottom: space.md },
-  caption: { ...type.caption, color: colors.textSecondary },
-  code: { fontFamily: fonts.mono, fontSize: 32, lineHeight: 40, letterSpacing: 2, color: colors.text },
-  pending: { ...type.reading, color: colors.text },
+  comparisonBlock: { gap: space.xs, marginBottom: space.md },
+  // Figma KW's Verification / code: its own opaque panel, rounded 16, 20 above and below, centred.
+  comparison: { backgroundColor: materials.opaque, borderRadius: radius.lg, paddingVertical: 20, paddingHorizontal: space.md, alignItems: "center" },
+  code: { fontFamily: fonts.semibold, fontSize: 32, lineHeight: 40, letterSpacing: 0.96, color: colors.text, textAlign: "center" },
+  pending: { ...type.reading, color: colors.text, textAlign: "center" },
   line: { ...type.body, color: colors.textSecondary },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
+  facts: { marginBottom: space.md },
+  rows: { marginTop: space.md },
   // Figma's grouped rows: one surface, the rows joined by their hairlines.
 });

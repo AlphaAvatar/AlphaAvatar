@@ -225,7 +225,7 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
       await shown.unmount();
       await render(prefs({}, own));
       await act(async () => undefined);
-      expect(motion().props.accessibilityHint).toBe("Replace movement with short fades. This device's settings already reduce it.");
+      expect(motion().props.accessibilityHint).toBe("Replace movement with short fades. Already on in system settings. Turning this off in the App won’t override the system.");
     } finally {
       AccessibilityInfo.isReduceMotionEnabled = reading;
     }
@@ -234,7 +234,9 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
   it("stage 5: a change whose save failed offers Save again, one not confirmed Keep checking, under the groups", async () => {
     const own = ownActions();
     const shown = await render(prefs({ reduceMotion: true, save: "failed" }, own));
-    expect(screen.getByText("Your change to Reduce motion wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Reduce motion wasn’t saved. Your choice still applies here.")).toBeTruthy();
+    // The column's width (Figma Preferences save feedback 6064:153785), at most 360.
+    expect(StyleSheet.flatten(screen.getByLabelText("Save again").parent!.props.style)).toMatchObject({ width: "100%", maxWidth: 360 });
     expect(screen.getByText("Currently using English")).toBeTruthy(); // The language as saved: none of this is its
     await fireEvent.press(screen.getByLabelText("Save again"));
     expect(own.retry).toHaveBeenCalledTimes(1);
@@ -271,9 +273,9 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
   it.each([
     [{ language: "zh-Hans", saved: { language: "zh-Hans" } }, "当前显示：简体中文 · 已保存", "更改仅应用于本机，每次更改都会显示保存状态。"],
     [{}, "当前显示：简体中文", "更改仅应用于本机，每次更改都会显示保存状态。"],
-    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "对语言的更改已生效，正在保存，你可以继续使用 App。"],
-    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "对语言的更改未保存到本机，在 App 重新启动之前仍然有效。"],
-    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "对语言的更改是否已保存尚未确认。"],
+    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "对“语言”的更改已生效，正在保存，你可以继续使用 App。"],
+    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "“语言”未保存。本次选择仍在 App 内生效。"],
+    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "暂时无法确认“语言”是否已保存。本次选择仍在 App 内生效。"],
   ] as const)("Preferences in Chinese, %j: the row and the note as the design's", async (change, detail, note) => {
     await render(zh(prefs(change)));
     expect(screen.getByText(detail)).toBeTruthy();

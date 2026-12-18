@@ -1,12 +1,13 @@
 /** The pairing screens: what each step says and offers, with stand-in actions. */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/settings/hosts/add/pairing/PairingScreen";
 import type { CredentialStage } from "../../src/services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
 import { TextProvider } from "../../src/i18n";
-import { avatarView, connected, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
+import { avatarView, connected, rowGroupOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 import { current } from "../../src/services/connection/connection-view";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
@@ -124,13 +125,13 @@ describe("the pairing screens", () => {
     expect(screen.getByText("This invitation is of a version this App can't read")).toBeTruthy();
     expect(screen.getByText("Nothing was sent")).toBeTruthy();
     expect(given.begin).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByLabelText("Enter address & code"));
-    expect(screen.getByLabelText("Host address")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Enter details"));
+    expect(screen.getByLabelText("Device address")).toBeTruthy();
 
     await show({ step: "idle" }, actions(), { invitation: "https://example.com/menu" });
     expect(screen.getByText("This is not a connection invitation")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Open invitation"));
-    expect(screen.getByLabelText("Invitation")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Open an invitation"));
+    expect(screen.getByLabelText("Invitation link")).toBeTruthy();
   });
 
   it("confirm the target by its identity, signed by the key the invitation names", async () => {
@@ -143,18 +144,27 @@ describe("the pairing screens", () => {
       compare: false,
     });
 
-    // D03: the notice first, the identity, the access, the fingerprint as a field of its own.
+    // Figma KV: the device by its address, its identity checked, what is asked; the identity a row away.
     expect(screen.getByText("Connect to 192.168.1.20:8091?")).toBeTruthy();
-    expect(screen.getByText("Before you request access")).toBeTruthy();
-    expect(screen.getByText("Identity proof matches the invitation · checked just now")).toBeTruthy();
+    expect(screen.getByText("Identity checked · Not paired")).toBeTruthy();
     expect(screen.getByText("Manage this Host")).toBeTruthy();
-    expect(screen.getByText("Host fingerprint")).toBeTruthy();
-    expect(screen.getByText("79CC-80D5-EC05-CD23")).toBeTruthy();
-    // The transport and the version in Connection & identity details, which close back to the review.
+    expect(screen.getByText("Access starts after approval and saving.")).toBeTruthy();
+    // One Rows / Information card: the two facts, then Identity details, a hairline between each.
+    expect(rowGroupOf(screen.getByLabelText("Identity details, View the full ID and fingerprint."))).toEqual({
+      rows: ["Device, 192.168.1.20:8091\nIdentity checked · Not paired", "Requested access, Manage this Host\nAccess starts after approval and saving.", "Identity details, View the full ID and fingerprint."],
+      hairlines: 2,
+    });
+    // KI: the Host ID, the fingerprint, the transport and the version, which close back to the review.
+    expect(screen.queryByText("79CC-80D5-EC05-CD23")).toBeNull();
     expect(screen.queryByText(/A certificate key the Host's identity signs for/)).toBeNull();
     expect(screen.queryByText("0.7.0")).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Connection & identity details"));
+    await fireEvent.press(screen.getByLabelText("Identity details, View the full ID and fingerprint."));
     const details = within(screen.getByTestId("dialog"));
+    expect(details.getByText("Device identity")).toBeTruthy();
+    expect(details.getByText("79CC-80D5-EC05-CD23")).toBeTruthy();
+    expect(details.getByText("From this invitation")).toBeTruthy();
+    // KI: Host ID and Fingerprint first, as rows of one card; the address-like values selectable.
+    expect(rowGroupOf(details.getByLabelText(/^Host ID, /)).rows.slice(0, 2)).toEqual(["Host ID, abcdefghijklmnopqrstuvwxyz234567\nFrom this invitation", "Fingerprint, 79CC-80D5-EC05-CD23\nVerified device response"]);
     expect(details.getByText(/A certificate key the Host's identity signs for, held to for everything sent/)).toBeTruthy();
     expect(details.getByText("0.7.0")).toBeTruthy();
     expect(details.getByText(HOST)).toBeTruthy();
@@ -172,7 +182,7 @@ describe("the pairing screens", () => {
       actions(),
       { onAddHost },
     );
-    await fireEvent.press(screen.getByLabelText("Choose another Host"));
+    await fireEvent.press(screen.getByLabelText("Cancel"));
     expect(given.cancel).toHaveBeenCalledTimes(1);
     expect(onAddHost).toHaveBeenCalledTimes(1);
     expect(given.withdraw).not.toHaveBeenCalled();
@@ -234,10 +244,15 @@ describe("the pairing screens", () => {
     expect(screen.getByText("Waiting for approval")).toBeTruthy();
     expect(screen.getByText("714 206")).toBeTruthy();
     expect(screen.getByText("Expires in 03:48")).toBeTruthy();
-    expect(screen.getByText("Phone → Studio")).toBeTruthy();
+    expect(screen.getByText("Request sent · Not yet paired")).toBeTruthy(); // Figma KW, under the Host's name
+    expect(screen.getByText("Closing this page keeps the request.")).toBeTruthy();
     expect(screen.queryByText(/Saved request|^r$/)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Details"));
     expect(screen.getByText("r")).toBeTruthy();
+
+    // Figma KW: Pause waiting, then Withdraw request…; neither the main action.
+    const order = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+    expect(order.filter((label) => ["Pause waiting", "Withdraw request…"].includes(label))).toEqual(["Pause waiting", "Withdraw request…"]);
 
     // Pausing stops checking here only: nothing asked, nothing withdrawn.
     await fireEvent.press(screen.getByLabelText("Pause waiting"));
@@ -246,10 +261,10 @@ describe("the pairing screens", () => {
     expect(screen.queryByTestId("dialog")).toBeNull();
 
     // Withdrawing asks first (O25), and only its confirmation withdraws that very request.
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     const dialog = within(screen.getByTestId("dialog"));
     expect(dialog.getByText("Withdraw this request?")).toBeTruthy();
-    expect(dialog.getByText(/Leaving this page or pausing checks won't withdraw it/)).toBeTruthy();
+    expect(dialog.getByText("If already approved, withdrawing will revoke this device’s access to the Host.")).toBeTruthy();
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(dialog.getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
@@ -259,7 +274,7 @@ describe("the pairing screens", () => {
   it("review of 3acfe649, item 2: a withdrawal asked about one request never withdraws the next one made for the same Host on the page", async () => {
     const given = actions();
     const shown = await render(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST }, given)} />);
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     expect(screen.getByTestId("dialog")).toBeTruthy();
 
     // R1 ends while asked (its time up): the question goes with it.
@@ -273,7 +288,7 @@ describe("the pairing screens", () => {
     expect(given.withdraw).not.toHaveBeenCalled();
 
     // Asked about R2 itself, its confirmation withdraws R2, named as such.
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", "r2");
   });
@@ -281,7 +296,7 @@ describe("the pairing screens", () => {
   it("review of 3acfe649, item 2: the pairing kept for the Host becoming another request ends a withdrawal asked about", async () => {
     const given = actions();
     const shown = await render(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r1" })} />);
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     expect(screen.getByTestId("dialog")).toBeTruthy();
     await shown.rerender(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r2" })} />);
     expect(screen.queryByTestId("dialog")).toBeNull(); // The pairing kept is another request now
@@ -290,10 +305,10 @@ describe("the pairing screens", () => {
 
   it("close the question about withdrawing as keeping waiting, by its cancel or Escape (the system's request to close)", async () => {
     const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST });
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     // The cancel comes first, so focus starts on the choice that changes nothing.
     const buttons = within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel);
-    expect(buttons).toEqual(["Keep waiting", "Withdraw request"]);
+    expect(buttons).toEqual(["Cancel", "Withdraw request"]); // Figma KX: the safe choice first
     // Escape on the Web, the back gesture elsewhere: the modal's request to close, from inside it.
     await fireEvent(screen.getByTestId("dialog"), "requestClose");
     expect(screen.queryByTestId("dialog")).toBeNull();
@@ -309,7 +324,7 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Continue checking"));
     expect(given.resume).toHaveBeenCalledWith("e");
     expect(given.begin).not.toHaveBeenCalled(); // Never a new request
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", "r1");
@@ -323,7 +338,7 @@ describe("the pairing screens", () => {
     ];
     for (const shown of steps) {
       await render(<PairingScreen {...props(shown, given, { requestOf: () => null })} />);
-      expect(screen.queryByLabelText("Withdraw request")).toBeNull();
+      expect(screen.queryByLabelText("Withdraw request…")).toBeNull();
       expect(screen.queryByTestId("dialog")).toBeNull();
     }
     // Then R2, made for the same Host (here or in another tab): nothing asked earlier carries over.
@@ -364,7 +379,7 @@ describe("the pairing screens", () => {
     expect(screen.getByText("Sending saved request")).toBeTruthy();
     await show({ step: "confirming", entryId: "e" });
     expect(screen.getByText("Finishing your connection")).toBeTruthy();
-    expect(screen.getByText("Finishing automatically")).toBeTruthy(); // No tap of its own (O15, O22)
+    expect(screen.getByLabelText("Saving access…").props.accessibilityState).toMatchObject({ busy: true, disabled: true }); // Figma KF: no tap of its own (O15, O22), no Cancel
   });
 
   it("say a withdrawal without an answer is of unknown result (O26), keeping what it needs; checking its status goes on with the same withdrawal; no Close of its own", async () => {
@@ -389,7 +404,7 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Continue checking"));
     expect(given.resume).toHaveBeenCalledWith("e");
     expect(given.begin).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Withdraw request")).toBeTruthy();
+    expect(screen.getByLabelText("Withdraw request…")).toBeTruthy();
   });
 
   it("show a storage failure and what it left apart from the Host's answer", async () => {
@@ -420,10 +435,10 @@ describe("the pairing screens", () => {
     expect(screen.getByText("Manage this Host")).toBeTruthy();
     expect(screen.getByText("Saved on this device")).toBeTruthy();
     expect(screen.getByText("Running")).toBeTruthy();
-    // O28: Access saved; Open Host the main action, Finish beside it.
-    expect(screen.getByText("Access saved")).toBeTruthy();
-    expect(screen.getByText("Pairing complete")).toBeTruthy();
-    expect(screen.getByLabelText("Finish")).toBeTruthy();
+    // Figma KD: the Host paired, Done the main action; Open Host kept beside it.
+    expect(screen.getByText(/ is paired$/)).toBeTruthy();
+    expect(screen.getByText("Approved and saved")).toBeTruthy();
+    expect(screen.getByLabelText("Done")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Open Host"));
     expect(given.cancel).toHaveBeenCalled();
     expect(onOpenHost).toHaveBeenCalledWith("e");
@@ -465,8 +480,8 @@ describe("the pairing screens", () => {
 
     given = await show({ step: "idle" }, actions(), { client: BROWSER, deviceName: BROWSER.deviceName });
     expect(screen.queryByText("Remember this browser")).toBeNull(); // No switch on the entry any more
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), INVITATION));
-    await fireEvent.press(screen.getByLabelText("Continue checking"));
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), INVITATION));
+    await fireEvent.press(screen.getByLabelText("Review device"));
     expect(given.begin).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText("Continue"));
     expect(given.begin).toHaveBeenCalledWith(expect.objectContaining({ persistence: "session", code: "ABCD-EFGH" }));
@@ -484,29 +499,71 @@ describe("the pairing screens", () => {
     expect(given.begin).toHaveBeenCalledTimes(1);
   });
 
-  it("the invitation entry (C19): the field only, Continue checking only once something is pasted; no scan, address or device name there", async () => {
+  it("the invitation entry (Figma KL): the field, Review device only once something is pasted, Enter details instead as a row; no scan, address or device name there; the first use keeps its Previous step", async () => {
     const onAddHost = jest.fn();
     await show({ step: "idle" }, actions(), { onAddHost });
-    expect(screen.getByText("Open a connection invitation")).toBeTruthy();
-    expect(screen.getByLabelText("Continue checking").props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByText("Open an invitation")).toBeTruthy();
+    expect(screen.getByLabelText("Review device").props.accessibilityState.disabled).toBe(true);
     expect(screen.queryByLabelText("This device name")).toBeNull();
     expect(screen.queryByLabelText(/Scan|Enter address/)).toBeNull();
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), INVITATION));
-    expect(screen.getByLabelText("Continue checking").props.accessibilityState.disabled).toBe(false);
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), INVITATION));
+    expect(screen.getByLabelText("Review device").props.accessibilityState.disabled).toBe(false);
+    expect(StyleSheet.flatten(screen.getByLabelText("Review device").parent!.props.style)).toMatchObject({ width: "100%", maxWidth: 360 });
     await fireEvent.press(screen.getByLabelText("Previous step"));
     expect(onAddHost).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText("Enter details instead, Use an address and code."));
+    expect(screen.getByText("Enter connection details")).toBeTruthy();
   });
 
-  it("the address and code (C21): Check connection only, with the device name; no other button", async () => {
+  it("the address and code (Figma KM): Review device only, with the device name the request carries kept; no other button", async () => {
     const given = await show({ step: "idle" }, actions(), { manual: { address: "https://studio.local:8091" } });
     expect(screen.getByText("Enter connection details")).toBeTruthy();
-    expect(screen.getByText("Advanced deployments")).toBeTruthy();
+    expect(screen.getByText("Enter the address and pairing code shown on the other device.")).toBeTruthy();
+    expect(screen.queryByText("Advanced deployments")).toBeNull();
     await act(() => fireEvent.changeText(screen.getByLabelText("Pairing code"), "ABCD-EFGH"));
     await act(() => fireEvent.changeText(screen.getByLabelText("This device name"), "Kitchen iPad"));
     const footer = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel).filter((label) => !["Close Onboarding", "Interaction", "Workbench", "Settings"].includes(label));
-    expect(footer).toEqual(["Check connection"]);
-    await fireEvent.press(screen.getByLabelText("Check connection"));
+    expect(footer).toEqual(["Review device"]);
+    await fireEvent.press(screen.getByLabelText("Review device"));
     expect(given.begin).toHaveBeenCalledWith(expect.objectContaining({ address: "https://studio.local:8091", code: "ABCD-EFGH", deviceName: "Kitchen iPad", expected: null, persistence: "remembered" }));
+  });
+
+  it("a device found nearby (Figma K3): its address filled in, what finding it means, scanning or an invitation instead, Nearby before it; a saved Host paired again keeps KM", async () => {
+    const onScan = jest.fn();
+    const onNearby = jest.fn();
+    const given = await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.24:8443", nearby: true }, scans: true, onScan, onNearby });
+    expect(screen.getByText("Pair with this Host")).toBeTruthy();
+    expect(screen.getByText("Enter the code from the other device. Check the address before requesting access.")).toBeTruthy();
+    expect(screen.getByLabelText("Device address").props.value).toBe("https://192.168.1.24:8443");
+    expect(screen.getByLabelText("192.168.1.24, Nearby · Not paired\nFinding this address grants no access.")).toBeTruthy();
+
+    // Scanning instead, and Nearby as the page before (in the first use, its step back; Settings'
+    // path names it there): nothing begun for either.
+    await fireEvent.press(screen.getByLabelText("Scan the code, Scan a QR code with this phone."));
+    expect(onScan).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText("Previous step"));
+    expect(onNearby).toHaveBeenCalledTimes(1);
+    expect(given.begin).not.toHaveBeenCalled();
+
+    // Review device checks that address with the code entered, as on KM.
+    await act(() => fireEvent.changeText(screen.getByLabelText("Pairing code"), "K7MP-4QNT"));
+    await fireEvent.press(screen.getByLabelText("Review device"));
+    expect(given.begin).toHaveBeenCalledWith(expect.objectContaining({ address: "https://192.168.1.24:8443", code: "K7MP-4QNT", expected: null }));
+
+    // An invitation instead: its page, the found address dropped.
+    await fireEvent.press(screen.getByLabelText("Open the link, Paste the private invitation."));
+    expect(screen.getByLabelText("Invitation link")).toBeTruthy();
+
+    // Where this App cannot scan (a Mac), the row says so and opens the camera page, which says why.
+    await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.24:8443", nearby: true }, scans: false, onScan, onNearby });
+    await fireEvent.press(screen.getByLabelText("Can’t scan a code?, Use a private link or enter an invitation code."));
+    expect(onScan).toHaveBeenCalledTimes(2);
+
+    // A saved Host paired again (its address, not found nearby): KM, no Nearby.
+    await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.24:8443" }, scans: true, onScan, onNearby });
+    expect(screen.getByText("Enter connection details")).toBeTruthy();
+    expect(screen.queryByLabelText("Previous step")).toBeNull();
+    expect(screen.queryByText("Nearby · Not paired")).toBeNull();
   });
 
   it("no CLI command on any pairing page: what to run on the computer is the downloads', never this App's", async () => {
@@ -529,12 +586,17 @@ describe("the pairing screens", () => {
     }
   });
 
-  it("E03 and P10: an invitation expired or a request no longer available: an address and code, or an invitation, never a request again by itself", async () => {
-    const given = await show({ step: "invitation_expired", target: TARGET });
+  it("KE and P10: an invitation expired (a new one, scanned or opened) or a request no longer available (an address and code, or an invitation), never a request again by itself", async () => {
+    const onScan = jest.fn();
+    const given = await show({ step: "invitation_expired", target: TARGET }, actions(), { onScan });
     expect(screen.getByText("Invitation expired")).toBeTruthy();
-    expect(screen.getByLabelText("Enter address & code")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Open invitation"));
-    expect(given.cancel).toHaveBeenCalledTimes(1); // The entry again, once the service shows nothing under way
+    expect(screen.getByText("Ask for a new invitation. The old code and link no longer work.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Scan a new code, Scan a QR code with this phone."));
+    expect(given.cancel).toHaveBeenCalledTimes(1); // Nothing under way is kept for it
+    expect(onScan).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText("Open a new link, Paste the new invitation."));
+    expect(given.cancel).toHaveBeenCalledTimes(2); // The entry again, once the service shows nothing under way
+    expect(given.begin).not.toHaveBeenCalled();
 
     const again = await show({ step: "expired", entryId: "e" });
     expect(screen.getByText("Request no longer available")).toBeTruthy();
@@ -545,12 +607,12 @@ describe("the pairing screens", () => {
 
   it("O27: waiting paused: the request kept here, resumed by checking it again; withdrawing asked first", async () => {
     const given = await show({ step: "stopped", request: REQUEST }, actions(), { hostName: () => "Studio" });
-    expect(screen.getByText("Resume your request")).toBeTruthy();
-    expect(screen.getByText("A request for Studio is saved on this device.")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Resume checks"));
+    expect(screen.getByText("Pairing in progress")).toBeTruthy();
+    expect(screen.getByText("The Host hasn’t replied yet. Check this request when you return.")).toBeTruthy(); // Figma KQ
+    await fireEvent.press(screen.getByLabelText("Resume waiting"));
     expect(given.resume).toHaveBeenCalledWith();
-    await fireEvent.press(screen.getByLabelText("Withdraw request"));
-    expect(screen.getByLabelText("Keep request")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Withdraw request…"));
+    expect(screen.getByLabelText("Cancel")).toBeTruthy();
     expect(given.withdraw).not.toHaveBeenCalled();
   });
 
@@ -570,15 +632,15 @@ describe("the pairing screens", () => {
 
   it("O24: confirmed with the Host, only saving left: tries saving again, never asks for approval or withdraws", async () => {
     const given = await show({ step: "interrupted", entryId: "e", storage: "write_failed", outcome: "unchanged" }, actions(), { stageOf: () => "confirmed" });
-    expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+    expect(screen.getByText("Access not saved")).toBeTruthy();
     expect(screen.getByText("Confirmed")).toBeTruthy();
     expect(screen.queryByText(/Confirmation result unknown/)).toBeNull();
-    expect(screen.queryByLabelText("Withdraw request")).toBeNull();
+    expect(screen.queryByLabelText("Withdraw request…")).toBeNull();
     expect(screen.queryByLabelText("Close")).toBeNull(); // Leaving is the path's, or Close Onboarding
     // Storage said nothing changed: what was saved before is retained.
     expect(screen.getByText("Saved access")).toBeTruthy();
     expect(screen.getByText("Retained")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Try saving again"));
+    await fireEvent.press(screen.getByLabelText("Retry saving"));
     expect(given.resume).toHaveBeenCalledWith("e");
     expect(given.begin).not.toHaveBeenCalled();
 
@@ -597,16 +659,19 @@ describe("the pairing screens", () => {
         </TextProvider>,
       );
     await zh({ step: "waiting", interrupted: false, compatibility: null, request: { ...REQUEST, comparisonCode: "714206" } }, { hostName: () => "Studio" });
-    expect(screen.getByText("等待批准")).toBeTruthy();
-    expect(screen.getByText("比对码")).toBeTruthy();
+    expect(screen.getByText("等待确认")).toBeTruthy();
+    expect(screen.getByLabelText("比对码, 714 206")).toBeTruthy();
+    // One word for the request on the page: 请求, as its buttons say (撤回请求…).
+    expect(screen.getByText("请求已发送 · 等待批准")).toBeTruthy();
+    expect(screen.getByText("离开此页不会撤回请求。")).toBeTruthy();
     expect(screen.getByLabelText("暂停等待")).toBeTruthy();
-    expect(screen.getByLabelText("撤回请求")).toBeTruthy();
+    expect(screen.getByLabelText("撤回请求…")).toBeTruthy();
     expect(screen.queryByText(/Waiting for approval|Pause waiting/)).toBeNull();
     await zh({ step: "idle" });
-    expect(screen.getByText("打开连接邀请")).toBeTruthy();
-    expect(screen.getByLabelText("继续检查")).toBeTruthy();
+    expect(screen.getByText("打开邀请")).toBeTruthy();
+    expect(screen.getByLabelText("核对设备")).toBeTruthy();
     await zh({ step: "saved", entryId: "e", scopes: ["manage"], persistence: "remembered" });
-    expect(screen.getByText("访问凭据已保存")).toBeTruthy();
+    expect(screen.getByText(/ 已配对$/)).toBeTruthy();
     expect(screen.getByLabelText("打开 Host")).toBeTruthy();
   });
 
@@ -628,7 +693,7 @@ describe("the pairing screens", () => {
     it("waits for the Host window with the request code the Host chose; checking reads the same request", async () => {
       const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: LOCAL });
       expect(screen.getByText("Approve in AlphaAvatar")).toBeTruthy();
-      expect(screen.getByText("Comparison code")).toBeTruthy();
+      expect(screen.getByLabelText("Comparison code, 714 206")).toBeTruthy();
       expect(screen.getByText("714 206")).toBeTruthy();
       expect(screen.queryByText("r")).toBeNull(); // The request ID only as a detail
       await fireEvent.press(screen.getByLabelText("Details"));

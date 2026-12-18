@@ -21,12 +21,15 @@ type Footer = ShellProps["footer"];
 
 /** Adding a Host: its three steps are shown, not opened (pairing moves through them). `title`:
  * a page under Add a Host (Get AlphaAvatar, an invitation), named in Settings' path after Add
- * Host, which goes up to Add a Host itself (its first page, D00); none: Add a Host itself. */
+ * Host, which goes up to Add a Host itself (its first page, D00); none: Add a Host itself. `up`:
+ * a view of that page's own (how to allow Local Network, Figma KSet), the path going up to the page
+ * it was opened from under its own label. */
 export function AddHostShell({
   step,
   steps = "connect",
   title,
   onClose,
+  up,
   footer,
   banner,
   children,
@@ -34,6 +37,7 @@ export function AddHostShell({
   readonly step: 0 | 1 | 2;
   readonly steps?: "connect" | "install";
   readonly title?: string;
+  readonly up?: { readonly label: string; readonly onPress: () => void };
   readonly onClose: () => void;
   readonly footer?: Footer;
   readonly banner?: ReactNode;
@@ -54,6 +58,7 @@ export function AddHostShell({
           { label: t.settings.title, onPress: () => navigate.up("onboarding", paths.settings) },
           { label: t.settings.pages.hosts, onPress: () => navigate.up("onboarding", paths.hosts) },
           ...(title === undefined ? [] : [{ label: a.addHost, onPress: () => navigate.replace(paths.welcome) }]),
+          ...(up === undefined ? [] : [up]),
         ]}
         exit={exitOf(navigate, t)}
         nav={nav}

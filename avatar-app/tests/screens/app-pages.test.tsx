@@ -341,24 +341,30 @@ describe("first use", () => {
   const COMMAND = /alphaavatar (host|setup|doctor)|curl |install\.sh/;
   const rows = () => screen.getAllByRole("button").map((button) => (button.props.accessibilityLabel as string).split(", ")[0]!).filter((label) => label !== "Close Onboarding" && !/^(Interaction|Workbench|Settings)$/.test(label));
 
-  it("D00: Add a Host's ways in as rows, each to its page; no CLI step", async () => {
-    await render(<WelcomeScreen hasHosts={false} scans={false} finds={false} />);
+  it("K0 (Figma 5948:25260): Add a Host's ways in, three headed groups of rows, each to its page; no step label, no note, no CLI step", async () => {
+    await render(<WelcomeScreen hasHosts={false} scans={false} />);
     expect(screen.getByText("Add a Host")).toBeTruthy();
-    expect(screen.getByText("STEP 1 OF 3 · CONNECT")).toBeTruthy();
-    expect(rows()).toEqual(["Open invitation", "Get AlphaAvatar", "Advanced connection"]);
+    expect(screen.getByText("Choose how to find the other device. You’ll review it before requesting access.")).toBeTruthy();
+    expect(screen.queryByText(/STEP 1 OF 3/i)).toBeNull();
+    for (const group of ["Nearby", "With an invitation", "More options"]) expect(screen.getByRole("header", { name: group })).toBeTruthy();
+    // Without a code scanner (a browser, a computer), the camera row says it cannot scan here.
+    expect(rows()).toEqual(["Find nearby devices", "Can’t scan a code?", "Open an invitation", "Enter details", "Get AlphaAvatar"]);
     expect(screen.queryByText(COMMAND)).toBeNull();
-    expect(screen.getByText(/connects to its local Host automatically/)).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText(/^Open invitation, /));
+    await fireEvent.press(screen.getByLabelText(/^Find nearby devices, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/nearby"); // A browser's page there says it cannot look
+    await fireEvent.press(screen.getByLabelText(/^Can’t scan a code\?, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/scan"); // Its page says the camera cannot be used
+    await fireEvent.press(screen.getByLabelText(/^Open an invitation, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair"); // Within getting started: in its place.
+    await fireEvent.press(screen.getByLabelText(/^Enter details, /));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair?mode=manual");
     await fireEvent.press(screen.getByLabelText(/^Get AlphaAvatar, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/install");
-    await fireEvent.press(screen.getByLabelText(/^Advanced connection, /));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/pair?mode=manual");
   });
 
-  it("D00: Scan an invitation only where this App has a code scanner; Saved Hosts only once Hosts are saved", async () => {
-    await render(<WelcomeScreen hasHosts scans finds={false} />);
-    expect(rows()).toEqual(["Open invitation", "Scan an invitation", "Get AlphaAvatar", "Advanced connection", "Saved Hosts"]);
+  it("K0: Scan an invitation where this App has a code scanner; Saved Hosts only once Hosts are saved", async () => {
+    await render(<WelcomeScreen hasHosts scans />);
+    expect(rows()).toEqual(["Find nearby devices", "Scan an invitation", "Open an invitation", "Enter details", "Saved Hosts", "Get AlphaAvatar"]);
     await fireEvent.press(screen.getByLabelText(/^Scan an invitation, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/scan");
     await fireEvent.press(screen.getByLabelText(/^Saved Hosts, /));
@@ -425,11 +431,11 @@ describe("first use", () => {
   it("in Chinese: Add a Host and Get AlphaAvatar in Chinese, AlphaAvatar and Host kept", async () => {
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
-        <WelcomeScreen hasHosts={false} scans={false} finds={false} />
+        <WelcomeScreen hasHosts={false} scans={false} />
       </TextProvider>,
     );
     expect(screen.getAllByText("添加 Host").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText(/^打开邀请, /)).toBeTruthy();
+    expect(screen.getByLabelText(/^打开邀请链接, /)).toBeTruthy();
     expect(screen.getByLabelText("关闭引导")).toBeTruthy();
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
@@ -462,7 +468,7 @@ describe("leaving a page shown alone", () => {
     const shown = await render(<SettingsScreen />);
     await fireEvent.press(screen.getByLabelText("Back to app"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/"); // Where the App opens decides
-    await shown.rerender(<WelcomeScreen hasHosts={false} scans={false} finds={false} />);
+    await shown.rerender(<WelcomeScreen hasHosts={false} scans={false} />);
     await fireEvent.press(screen.getByLabelText("Close Onboarding"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/interaction");
     expect(mockRouter.back).not.toHaveBeenCalled();
@@ -562,12 +568,25 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
       const inside = (part: unknown, name: string) => within(part as never).queryByLabelText(name) !== null;
       // A phone: the page just above, alone, on one line (said whole); a tablet: the path.
       expect(inside(left, "My Mac")).toBe(true);
-      if (width === 390) expect(within(left as never).getByText("My Mac").props.numberOfLines).toBe(1);
-      else {
+      // Each label one line, at most its role's width (Figma: text nodes, not the controls): on a
+      // phone the page above 80 and the directory 104; on a tablet each ancestor 96, the page
+      // above 180, the directory 440. Said whole: the link's or the button's name is the full one.
+      const widest = (part: unknown, text: string) => {
+        const shown = within(part as never).getByText(text);
+        return [shown.props.numberOfLines, StyleSheet.flatten(shown.props.style).maxWidth];
+      };
+      if (width === 390) {
+        expect(widest(left, "My Mac")).toEqual([1, 80]);
+        expect(widest(middle, "Access")).toEqual([1, 104]);
+      } else {
         expect(inside(left, "Hosts")).toBe(true);
+        expect(widest(left, "Hosts")).toEqual([1, 96]);
+        expect(widest(left, "My Mac")).toEqual([1, 180]);
+        expect(widest(middle, "Access")).toEqual([1, 440]);
         // The path's separators are never read, on the Web too.
         for (const mark of screen.getAllByText("›", { includeHiddenElements: true })) expect(mark.props["aria-hidden"]).toBe(true);
       }
+      expect(screen.getByRole("link", { name: "My Mac" })).toBeTruthy();
       expect(inside(middle, "Access")).toBe(true);
       // The directory's label on one line too, an ellipsis where a large text leaves no room, never
       // over its neighbours (the user's 320-wide report); said whole.
@@ -606,12 +625,13 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(right()).toBe(44); // None to spare: the right is its button alone
 
     // The middle keeps its whole label while the left can shorten (to 84); short even then (a large
-    // text on a phone 320 wide: 292 inside), it takes what the left at its shortest leaves.
+    // text on a phone 320 wide: 292 inside), it takes what the left at its shortest leaves (Figma:
+    // the two controls share 224 there, 84 + 140).
     const kept = () => (StyleSheet.flatten(screen.getByTestId("compact-middle").props.style) as { minWidth?: number }).minWidth;
     expect(kept()).toBe(106); // 362 − 84 − 24 − 44 = 210 to keep it in: all of its 106
     await act(async () => header.props.onLayout(layout(320)));
     await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(140)));
-    expect(kept()).toBe(140); // 292 − 84 − 24 − 44 = 140, short of its 174
+    expect(kept()).toBe(140); // 292 − 84 − 24 − 44 = 140, short of its 146 (a label of 104 at most, and its button)
   });
 
   it("review of a96a7828: Settings itself lists its pages in its body, so no menu repeats them on a tablet or a phone; nor do its pages, which go up to it (Figma S01 3390:56883, C04 3390:56919)", async () => {

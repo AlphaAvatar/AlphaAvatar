@@ -190,7 +190,7 @@ async function pairThroughPages(host: RunningHost, name: string): Promise<string
   await fireEvent.press(await screen.findByLabelText("Request access", {}, { timeout: 30_000 }));
   await find("Waiting for approval");
   await approveLast(host);
-  await find("Access saved");
+  await find(/ is paired$/); // Figma KD
   const id = entryAt(host).id;
   await fireEvent.press(screen.getByLabelText("Open Host"));
   expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${id}`);
@@ -227,9 +227,9 @@ describe("the App's pages against real Hosts", () => {
     await open(<Start />);
     expect((await screen.findByTestId("redirect", {}, { timeout: 10_000 })).props.children).toBe("/welcome");
     await open(<Welcome />);
-    // Add a Host (D00): the ways to add one, none to type on a computer; no saved Host to choose yet.
+    // Add a Host (K0): the ways to add one, none to type on a computer; no saved Host to choose yet.
     expect(screen.getByText("Add a Host")).toBeTruthy();
-    for (const way of ["Open invitation", "Get AlphaAvatar", "Advanced connection"]) expect(screen.getByLabelText(new RegExp(`^${way}, `))).toBeTruthy();
+    for (const way of ["Find nearby devices", "(Scan an invitation|Can’t scan a code\\?)", "Open an invitation", "Enter details", "Get AlphaAvatar"]) expect(screen.getByLabelText(new RegExp(`^${way}, `))).toBeTruthy();
     expect(screen.queryByLabelText(/^Saved Hosts/)).toBeNull();
     expect(screen.queryByText(/alphaavatar host pair/)).toBeNull();
     await open(<Interaction />);
@@ -256,7 +256,7 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByText("Waiting for approval")).toBeTruthy();
     await approveLast(first); // Approved meanwhile, unseen.
     cutOff.delete(origin);
-    await find("Access saved", 60_000);
+    await find(/ is paired$/, 60_000); // Figma KD
 
     // One request, one device: the request resumed, none made in its place.
     expect(await requests(first)).toHaveLength(1);
@@ -544,9 +544,9 @@ describe("the App's pages against real Hosts", () => {
     const address = `http://127.0.0.1:${(failing.address() as AddressInfo).port}`;
 
     await open(<Pair />, { mode: "manual" });
-    await fireEvent.changeText(screen.getByLabelText("Host address"), address);
+    await fireEvent.changeText(screen.getByLabelText("Device address"), address);
     await fireEvent.changeText(screen.getByLabelText("Pairing code"), "ABCD-EFGH");
-    await fireEvent.press(screen.getByLabelText("Check connection"));
+    await fireEvent.press(screen.getByLabelText("Review device"));
     await find(`${address.replace("http://", "")} answered with an error`);
     expect(screen.getByText(/no update is needed/)).toBeTruthy();
     expect(screen.queryByText(/Update the Host|Update this App/)).toBeNull();

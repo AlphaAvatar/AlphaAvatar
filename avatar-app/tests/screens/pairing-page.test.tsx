@@ -78,7 +78,7 @@ const upToHosts = async () => {
 /** Add a Host's Open invitation (D00), from the Hosts. */
 const openInvitation = async () => {
   await press("Add Host");
-  await press(/^Open invitation, /);
+  await press(/^Open an invitation, /);
 };
 const settled = () => act(() => settle());
 /** Changes sent to the Host: a request, a confirmation, a withdrawal (not reads, not challenges). */
@@ -118,8 +118,8 @@ async function confirmedNotChosen(): Promise<string> {
   await press("Settings");
   await press(/^Hosts, /);
   await openInvitation();
-  await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-  await press("Continue checking");
+  await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), invitation()));
+  await press("Review device");
   await press("Continue"); // This tab (C21B)
   await settled();
   await press("Request access");
@@ -130,7 +130,7 @@ async function confirmedNotChosen(): Promise<string> {
     await clock.advance(2_000);
     await settle();
   });
-  expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+  expect(screen.getByText("Access not saved")).toBeTruthy();
   const [entry] = runtime.services.registry.snapshot().hosts;
   expect(entry?.credential.stage).toBe("confirmed");
   expect(runtime.services.registry.snapshot().selectedId).toBeNull();
@@ -154,8 +154,8 @@ describe("a request waiting while its Host is disconnected here (review of 79730
     await press("Settings");
     await press(/^Hosts, /);
     await openInvitation();
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Continue checking");
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), invitation()));
+    await press("Review device");
     await press("Continue"); // This tab (C21B)
     await settled();
     await press("Request access");
@@ -178,8 +178,8 @@ describe("O24: the Host confirmed this device, saving that here failed, the reco
     await press("Settings");
     await press(/^Hosts, /);
     await openInvitation();
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Continue checking");
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), invitation()));
+    await press("Review device");
     await press("Continue"); // This tab (C21B)
     await settled();
     await press("Request access");
@@ -191,10 +191,10 @@ describe("O24: the Host confirmed this device, saving that here failed, the reco
       await settle();
     });
     expect(runtime.services.registry.snapshot().hosts[0]?.credential.stage).toBe("approved");
-    expect(screen.getByText("Couldn't finish saving")).toBeTruthy();
+    expect(screen.getByText("Access not saved")).toBeTruthy();
     expect(screen.getByLabelText("Change save mode")).toBeTruthy();
     const asked = changes();
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
     expect(runtime.services.registry.snapshot().hosts[0]?.credential.stage).toBe("confirmed");
     expect(changes()).toBe(asked + 1); // Confirmed again by its credential: no new request
@@ -206,7 +206,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const entryId = await confirmedNotChosen();
     const asked = changes();
     const release = records.faults.hold("get", 1); // Choosing's own read of storage
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
     expect(screen.getByText("Finishing your connection")).toBeTruthy();
 
@@ -222,7 +222,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     await openInvitation(); // The pairing page again: only the choosing is left, and done
     await settled();
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByText("Access saved")).toBeTruthy();
+    expect(screen.getByText(/ is paired$/)).toBeTruthy(); // Figma KD
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(changes()).toBe(asked); // No request, no confirmation again
   });
@@ -231,7 +231,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const entryId = await confirmedNotChosen();
     const asked = changes();
     const release = records.faults.hold("get", 1); // Choosing's own read of storage
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
 
     await upToHosts(); // Up the path to the Hosts: the pairing page left, nothing withdrawn
@@ -243,7 +243,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const writes = records.writes;
     release();
     await settled();
-    expect(screen.getByText("Access saved")).toBeTruthy();
+    expect(screen.getByText(/ is paired$/)).toBeTruthy(); // Figma KD
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(records.writes).toBe(writes + 1); // Chosen once
     expect(changes()).toBe(asked); // No request, no confirmation again
@@ -253,7 +253,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const entryId = await confirmedNotChosen();
     const asked = changes();
     const release = records.faults.hold("get", 1);
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
 
     await upToHosts();
@@ -265,7 +265,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
     const writes = records.writes;
     release();
     await settled();
-    expect(screen.getByText("Access saved")).toBeTruthy();
+    expect(screen.getByText(/ is paired$/)).toBeTruthy(); // Figma KD
     expect(runtime.services.registry.snapshot().selectedId).toBe(entryId);
     expect(records.writes).toBe(writes + 1);
     expect(changes()).toBe(asked);
@@ -274,7 +274,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
   it("left, and not back when the left choice ends: nothing chosen behind the page", async () => {
     await confirmedNotChosen();
     const release = records.faults.hold("get", 1);
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
     await upToHosts();
     await press("Back to app"); // Further away
@@ -289,7 +289,7 @@ describe("the pairing page, left while its Host is being chosen", () => {
   it("Close once the choice is being written: it stays written, and is said so", async () => {
     const entryId = await confirmedNotChosen();
     const release = records.faults.hold("set"); // Choosing's write, under way
-    await press("Try saving again");
+    await press("Retry saving");
     await settled();
 
     await upToHosts(); // Up the path to the Hosts: the pairing page left, nothing withdrawn

@@ -147,7 +147,7 @@ async function app(initialUrl = "/pair") {
 describe("scanning the computer's code", () => {
   it("from Add a Host (D00): Scan an invitation, the camera on; the Host's invitation read: checked as a link is, both its routes kept; nothing sent until asked; read again late, not again", async () => {
     await app("/welcome");
-    await press("Scan an invitation, Scan the QR code from the Host you want to connect to.");
+    await press("Scan an invitation, Scan a QR code with this phone.");
     expect(screen).toHavePathname("/scan");
     await settled();
     expect(mockCamera.active).toBe(true);
@@ -259,7 +259,7 @@ describe("scanning the computer's code", () => {
     mockCamera.access = "granted";
     await act(() => mockSettings.listeners.forEach((listener) => listener()));
     await settled();
-    expect(screen.getByText("Scan the computer's code")).toBeTruthy();
+    expect(screen.getByText("Scan an invitation")).toBeTruthy();
     expect(mockCamera.active).toBe(true);
   });
 
@@ -275,8 +275,8 @@ describe("scanning the computer's code", () => {
 
   it("a pairing waiting for approval: another invitation scanned waits for it to end (the pairing service's own queue)", async () => {
     await app();
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
-    await press("Continue checking");
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), invitation()));
+    await press("Review device");
     await settled();
     await press("Request access");
     await settled();

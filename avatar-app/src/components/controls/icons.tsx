@@ -8,8 +8,9 @@ import { size } from "../../theme";
  * (back, check, close, refresh, settings), and the compact Settings header's own (Figma Settings /
  * Compact header 5620:136846): previous (Back one level, 10 by 18), open-directory (Open
  * directory, 12 by 7) and exit (Return to app, 22 by 22); symbols/, Settings / Symbol at 20, what
- * a row is about (network, activity, setup, shield). They are decoration: what they do is said by
- * the label of the control that holds them.
+ * a row is about (network, activity, setup, shield; qr-code, link, server, inbox and local, Add a
+ * Host's ways in, Figma Settings / Symbol 5676:136420–136459 and 5658:24620). They are decoration:
+ * what they do is said by the label of the control that holds them.
  */
 const ICONS = {
   back: { source: require("../../../assets/icons/controls/back/back.png"), width: size.icon, height: size.icon },
@@ -24,6 +25,11 @@ const ICONS = {
   activity: { source: require("../../../assets/icons/symbols/activity/activity.png"), width: size.symbol, height: size.symbol },
   setup: { source: require("../../../assets/icons/symbols/setup/setup.png"), width: size.symbol, height: size.symbol },
   shield: { source: require("../../../assets/icons/symbols/shield/shield.png"), width: size.symbol, height: size.symbol },
+  "qr-code": { source: require("../../../assets/icons/symbols/qr-code/qr-code.png"), width: size.symbol, height: size.symbol },
+  link: { source: require("../../../assets/icons/symbols/link/link.png"), width: size.symbol, height: size.symbol },
+  server: { source: require("../../../assets/icons/symbols/server/server.png"), width: size.symbol, height: size.symbol },
+  inbox: { source: require("../../../assets/icons/symbols/inbox/inbox.png"), width: size.symbol, height: size.symbol },
+  local: { source: require("../../../assets/icons/symbols/local/local.png"), width: size.symbol, height: size.symbol },
 } as const;
 
 export type IconName = keyof typeof ICONS;

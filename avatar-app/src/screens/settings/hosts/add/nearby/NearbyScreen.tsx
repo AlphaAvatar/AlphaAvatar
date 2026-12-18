@@ -1,16 +1,22 @@
 /**
- * Hosts on this network (KD-63, log §116; pending the new design's review): what this device's
- * network announces, each a candidate to pair with by hand. Choosing one opens pairing with its
- * address filled in: its code is entered and its identity compared there, its owner approves.
- * Being found here proves and grants nothing. A Host whose address could not be found (the
- * platform's bounded tries gave up) says so, and Find again tries every one again without
- * leaving the page. Laid out as Add a Host's other pages are, with the shared rows and notices.
+ * Devices on this network (KD-63; Figma K1 5948:25261, K2 25262, K5 25265, KSet 5989:36621, K6
+ * 5948:25266, KB 5989:36431): what this device's network announces, each a candidate to pair with
+ * by hand. Looking, nothing found yet: the search goes on (it has no end of its own, so no "none
+ * found" is said). Found: each by its saved name, otherwise by its address (the announced name
+ * only while its address is being found); choosing one opens pairing with its address filled in,
+ * where its code is entered and its identity checked, its owner approving. A Host whose address
+ * could not be found says so, and Search again tries every one again without leaving the page.
+ * Local Network access off says how to allow it, a view of the page's own (Check again looks
+ * again; Open Settings where this App can open them); a search that could not run is tried again;
+ * a browser, which cannot look, offers an invitation. The other ways in stay on every state.
+ * Being found proves and grants nothing.
  */
+import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, Notice, PageHeading } from "../../../../../components/content/blocks";
+import { ButtonColumn, PageHeading } from "../../../../../components/content/blocks";
 import { Button } from "../../../../../components/controls/inputs";
-import { RowGroup, SettingRow } from "../../../../../components/controls/settings-rows";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../i18n";
 import type { NearbyState } from "../../../../../services/hosts/nearby";
 import { space } from "../../../../../theme";
@@ -26,48 +32,155 @@ export interface NearbyScreenProps {
   readonly onRetry: () => void;
   /** The system's settings (its Local Network switch); null where there are none to open. */
   readonly onSettings: (() => void) | null;
+  /** Where Local Network access is allowed: an iPhone's Settings, or a Mac's System Settings. */
+  readonly system: "phone" | "mac";
   readonly onInvitation: () => void;
   readonly onManual: () => void;
+  /** The saved Hosts; null with none saved. */
+  readonly onSaved: (() => void) | null;
   readonly onClose: () => void;
 }
 
-export function NearbyScreen({ state, savedName, onChoose, onRetry, onSettings, onInvitation, onManual, onClose }: NearbyScreenProps) {
+export function NearbyScreen({ state, savedName, onChoose, onRetry, onSettings, system, onInvitation, onManual, onSaved, onClose }: NearbyScreenProps) {
   const n = useText().add.nearby;
+  // How to allow Local Network access: a view of the blocked page's own.
+  const [allowing, setAllowing] = useState(false);
   const found = state.step === "browsing" ? state.found : [];
-  const unresolved = found.some((host) => host.resolution === "failed");
-  return (
-    <AddHostShell step={0} onClose={onClose}>
-      <PageHeading eyebrow={n.eyebrow} title={n.title} lead={n.lead} />
-      <View style={styles.blocks}>
-        {state.step === "unsupported" ? <Notice>{n.unsupported}</Notice> : null}
-        {state.step === "blocked" ? <Notice>{n.blocked}</Notice> : null}
-        {state.step === "blocked" && onSettings !== null ? <Button label={n.openSettings} onPress={onSettings} primary /> : null}
-        {state.step === "failed" ? <Notice>{n.failed(state.problem)}</Notice> : null}
-        {state.step === "failed" ? <Button label={n.retry} onPress={onRetry} primary /> : null}
-        {state.step === "browsing" && found.length === 0 ? <Body>{`${n.looking} ${n.noneHint}`}</Body> : null}
-        {found.length > 0 ? (
-          <RowGroup>
-            {found.map((host) => {
-              const saved = host.saved === null ? null : savedName(host.saved);
-              const where = host.address ?? (host.resolution === "failed" ? n.unresolved : n.resolving);
-              const detail = [where, ...(saved === null ? [] : [n.saved(saved)])].join(" · ");
-              const address = host.address;
-              return <SettingRow key={`${host.name}:${address ?? ""}`} label={host.name} detail={detail} onPress={address === null ? undefined : () => onChoose(address)} />;
-            })}
-          </RowGroup>
-        ) : null}
-        {unresolved ? <Notice>{n.unresolvedHint}</Notice> : null}
-        {unresolved ? <Button label={n.retry} onPress={onRetry} /> : null}
-        {found.length > 0 ? <Body>{n.candidate}</Body> : null}
-        <RowGroup>
-          <SettingRow label={n.invitation} onPress={onInvitation} />
-          <SettingRow label={n.manual} onPress={onManual} />
-        </RowGroup>
-      </View>
+
+  const manual = <SettingRow icon="server" label={n.manual} detail={n.manualDetail} onPress={onManual} />;
+  const invitation = (detail: string) => <SettingRow icon="link" label={n.invitation} detail={detail} onPress={onInvitation} />;
+  const saved = (detail: string) => (onSaved === null ? null : <SettingRow icon="inbox" label={n.saved} detail={detail} onPress={onSaved} />);
+  const page = (title: string, lead: string, content: ReactNode, up?: { readonly label: string; readonly onPress: () => void }) => (
+    <AddHostShell step={0} title={title} up={up} onClose={onClose}>
+      <PageHeading title={title} lead={lead} />
+      <View style={styles.blocks}>{content}</View>
     </AddHostShell>
+  );
+
+  if (state.step === "unsupported") {
+    const b = n.browser;
+    return page(
+      b.title,
+      b.lead,
+      <>
+        <ButtonColumn>
+          <Button label={b.open} onPress={onInvitation} primary />
+        </ButtonColumn>
+        <RowGroup>
+          {manual}
+          {saved(b.savedDetail)}
+        </RowGroup>
+      </>,
+    );
+  }
+
+  if (state.step === "blocked" && allowing) {
+    const a = n.allow;
+    return page(
+      a.title,
+      system === "phone" ? a.leadPhone : a.leadMac,
+      <>
+        <RowGroup>
+          <InfoRow label={a.caption} value={a.value} lines={[a.line]} />
+        </RowGroup>
+        <ButtonColumn>
+          <Button
+            label={a.check}
+            onPress={() => {
+              setAllowing(false);
+              onRetry();
+            }}
+            primary
+          />
+          {onSettings !== null ? <Button label={a.openSettings} onPress={onSettings} /> : null}
+        </ButtonColumn>
+      </>,
+      { label: n.back, onPress: () => setAllowing(false) },
+    );
+  }
+
+  if (state.step === "blocked") {
+    const b = n.blocked;
+    return page(
+      b.title,
+      b.lead,
+      <>
+        <ButtonColumn>
+          <Button label={b.how} onPress={() => setAllowing(true)} primary />
+        </ButtonColumn>
+        <RowGroup>
+          {invitation(b.invitationDetail)}
+          {manual}
+        </RowGroup>
+      </>,
+    );
+  }
+
+  if (state.step === "failed") {
+    const f = n.failed;
+    return page(
+      f.title,
+      f.lead(state.problem),
+      <>
+        <ButtonColumn>
+          <Button label={f.retry} onPress={onRetry} primary />
+        </ButtonColumn>
+        <RowGroup>
+          {saved(f.savedDetail)}
+          {invitation(f.invitationDetail)}
+          {manual}
+        </RowGroup>
+      </>,
+    );
+  }
+
+  if (found.length === 0) {
+    const l = n.looking;
+    return page(
+      l.title,
+      l.lead,
+      <>
+        <ButtonColumn>
+          <Button label={l.searching} busy={l.searching} onPress={() => undefined} />
+        </ButtonColumn>
+        <RowGroup>
+          {invitation(l.invitationDetail)}
+          {manual}
+        </RowGroup>
+      </>,
+    );
+  }
+
+  const f = n.found;
+  return page(
+    f.title,
+    f.lead,
+    <>
+      <SettingsGroup title={f.group}>
+        <RowGroup>
+          {found.map((host) => {
+            const name = host.saved === null ? null : savedName(host.saved);
+            const address = host.address;
+            // Its saved name, otherwise its address; the announced name only while that is found.
+            const label = name ?? address ?? host.name;
+            const detail = address === null ? (host.resolution === "failed" ? f.unresolved : f.resolving) : name === null ? f.unpaired : f.saved(address);
+            return <SettingRow key={`${host.name}:${address ?? ""}`} icon={name === null ? "local" : "server"} label={label} detail={detail} onPress={address === null ? undefined : () => onChoose(address)} />;
+          })}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={f.others}>
+        <RowGroup>
+          {invitation(f.invitationDetail)}
+          {manual}
+        </RowGroup>
+      </SettingsGroup>
+      <ButtonColumn>
+        <Button label={f.again} onPress={onRetry} />
+      </ButtonColumn>
+    </>,
   );
 }
 
 const styles = StyleSheet.create({
-  blocks: { gap: space.md },
+  blocks: { gap: space.lg },
 });

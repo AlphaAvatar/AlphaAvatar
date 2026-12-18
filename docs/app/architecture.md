@@ -160,7 +160,7 @@ A change of language renders the pages again in place: no runtime, service or co
 
 The theme (`src/theme`) holds the Brand System's values; components draw with them and never invent their own.
 Panels, the navigation column and what opens over a page (a menu, a dialog) are glass: a translucent fill, a background blur (drawn on the Web; on iOS the fill alone), a soft shadow and a highlight along the top edge.
-With Reduce Transparency, the system's (iOS, or a browser's `prefers-reduced-transparency`) or the App's own (Preferences → Accessibility), every surface is opaque `#121620`, with no blur, its edge and shadow kept.
+With Reduce Transparency, the system's (iOS, or a browser's `prefers-reduced-transparency`) or the App's own (Preferences → Accessibility), every surface is opaque `#121620`, with no blur, its edge and shadow kept. Where the system's own setting is on, the App's switch keeps its short note and says so after it: turning the App's off does not undo the system's.
 Motion answers a change and never plays by itself: what opens over a page rises 12 points and fades in, in 240 ms; with Reduce Motion, the system's or the App's own, it only fades, in 100 ms, and nothing travels or scales. A control takes presses from its first frame, and closing never waits for a motion.
 
 Every control is at least 44 by 44 points, says its role and name to assistive technology, and shows keyboard focus: a light blue ring around a button, the same ring inside a row or menu item where one outside would be cut off, a brand blue outline inside a navigation text link.

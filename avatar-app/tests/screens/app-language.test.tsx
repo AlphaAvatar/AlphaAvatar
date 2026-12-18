@@ -222,7 +222,7 @@ describe("review of 7eedba66, P2: a save that failed says which change it was, a
     records.faults.fail("set"); // This write fails; reading back finds the earlier record
     await press("Reduce motion");
     await settled();
-    expect(screen.getByText("Your change to Reduce motion wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Reduce motion wasn’t saved. Your choice still applies here.")).toBeTruthy();
     expect(screen.getByText("Currently using English · Saved")).toBeTruthy(); // Its row: the language's own
     expect(screen.queryByText("Display changed · Not saved")).toBeNull();
 
@@ -256,14 +256,14 @@ describe("review of 7eedba66, P2: a save that failed says which change it was, a
     expect(screen.getByText("The App still shows English. The saved preference is still English. You can save it again. Connections and work under way are not affected.")).toBeTruthy();
     await press("Done");
     expect(screen.getByText("Display changed · Not saved")).toBeTruthy();
-    expect(screen.getByText("Your change to Language and Reduce transparency wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Language and Reduce transparency weren’t saved. Your choices still apply here.")).toBeTruthy();
 
     // Saved again with the outcome not known, nor anything read back: not known for both.
     records.faults.fail("set", 1, { done: true, outcome: "unknown" });
     records.faults.fail("get");
     await press("Save again");
     await settled();
-    expect(screen.getByText("Your change to Language and Reduce transparency isn't confirmed saved yet.")).toBeTruthy();
+    expect(screen.getByText("We can’t confirm whether Language and Reduce transparency were saved. Your choices still apply here.")).toBeTruthy();
     await press(/^Language, /);
     expect(screen.getByText("Not yet confirmed saved")).toBeTruthy();
     const writes = records.writes;
@@ -292,13 +292,13 @@ describe("review of ef7fd3b7, P2: back to the saved language, a write since may 
     expect(screen.getByLabelText("Keep checking")).toBeTruthy();
     await press("Done");
     expect(screen.getByText("Currently using English · Not confirmed saved")).toBeTruthy();
-    expect(screen.getByText("Your change to Language isn't confirmed saved yet.")).toBeTruthy();
+    expect(screen.getByText("We can’t confirm whether Language was saved. Your choice still applies here.")).toBeTruthy();
 
     // Read back: 中文 stored, so English is not saved, said on both pages.
     await press("Keep checking");
     await settled();
     expect(screen.getByText("Display changed · Not saved")).toBeTruthy();
-    expect(screen.getByText("Your change to Language wasn't saved on this device. It applies until the App restarts.")).toBeTruthy();
+    expect(screen.getByText("Language wasn’t saved. Your choice still applies here.")).toBeTruthy();
     await press(/^Language, /);
     expect(screen.getByText("Language preference not saved")).toBeTruthy();
     expect(screen.getByText(/The saved preference is still 简体中文\./)).toBeTruthy();
@@ -348,18 +348,18 @@ describe("a language change elsewhere in the App", () => {
     await press(/^Hosts, /);
     await press("Add Host"); // No Host saved yet: Add a Host (D00), then its invitation
     expect(screen).toHavePathname("/welcome");
-    await press(/^Open invitation, /);
+    await press(/^Open an invitation, /);
     expect(screen).toHavePathname("/pair");
-    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation"), invitation()));
+    await act(() => fireEvent.changeText(screen.getByLabelText("Invitation link"), invitation()));
 
     // Opened over Settings, pairing is in Settings' frame: its Back to app, in the language shown,
     // and the invitation entered is kept.
     await systemBecomes(["zh-CN"]);
     expect(screen.getByLabelText("返回 App")).toBeTruthy();
     expect(screen).toHavePathname("/pair");
-    expect(screen.getByLabelText("邀请").props.value).toBe(invitation());
+    expect(screen.getByLabelText("邀请链接").props.value).toBe(invitation());
 
-    await press("继续检查");
+    await press("核对设备");
     await settled();
     await press("继续"); // This browser's save choice (C21B): this tab, as it was
     await settled();

@@ -17,6 +17,7 @@ import Start from "../../src/app/index";
 import Install from "../../src/app/install";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
+import Nearby from "../../src/app/nearby";
 import Hosts from "../../src/app/settings/hosts";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
@@ -73,7 +74,7 @@ function store<T>(initial: T) {
 /** Services as the routes borrow them: one saved Host, managed, read; pairing idle. `desktop`: the
  * desktop application, its saved Host this computer's, at this step of finding it (saved by
  * default). */
-function services({ desktop = false, step, empty = false }: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean } = {}) {
+function services({ desktop = false, step, empty = false, nearby = NO_NEARBY }: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean; readonly nearby?: typeof NO_NEARBY } = {}) {
   const entry = desktop ? savedHost({ address: null, routes: [], local: true }) : savedHost();
   const localHost = desktop ? { ...NO_LOCAL_HOST, ...store<LocalHostStep>(step ?? { step: "saved", entryId: entry.id }) } : NO_LOCAL_HOST;
   const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: empty ? [] : [entry], selectedId: empty ? null : entry.id });
@@ -86,7 +87,7 @@ function services({ desktop = false, step, empty = false }: { readonly desktop?:
       supervisor: { ...supervisor, refresh: jest.fn() },
       connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
       localHost,
-      nearby: NO_NEARBY,
+      nearby,
       client: desktop ? DESKTOP : MOBILE, // The App on a device (the tests run as iOS)
       preferences: new AppPreferences({ records: new MemoryRecords() }),
       pairing: { ...pairing, queued: () => null, begin: jest.fn(async () => undefined), attach: jest.fn(), detach: jest.fn(), beginLocal: jest.fn(async () => undefined), localEntry: jest.fn(async () => null), request: jest.fn(), stopWaiting: jest.fn(), resume: jest.fn(async () => undefined), withdraw: jest.fn(async () => undefined), cancel: jest.fn(() => pairing.set({ step: "idle" })) },
@@ -108,7 +109,7 @@ function Container() {
 }
 
 /** The App's routes, under the root layout's providers (no fonts, stand-in services). */
-async function app(initialUrl: string, options: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean } = {}) {
+async function app(initialUrl: string, options: { readonly desktop?: boolean; readonly step?: LocalHostStep; readonly empty?: boolean; readonly nearby?: typeof NO_NEARBY } = {}) {
   const made = services(options);
   const Layout = ({ children }: { readonly children?: ReactNode }) => (
     <AppServicesProvider runtime={made.runtime}>
@@ -125,6 +126,7 @@ async function app(initialUrl: string, options: { readonly desktop?: boolean; re
       welcome: Welcome,
       install: Install,
       pair: Pair,
+      nearby: Nearby,
       "settings/index": Settings,
       "settings/preferences/index": Preferences,
       "settings/preferences/language": Language,
@@ -220,12 +222,30 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/interaction");
   });
 
+  it("a device found nearby (Figma K3), opened from the Hosts: its page says so; Nearby in its path goes back to the devices found, then Add a Host", async () => {
+    const found = { step: "browsing" as const, found: [{ name: "Studio", hostId: null, address: "https://192.168.1.24:8443", resolution: "resolved" as const, saved: null }] };
+    await app("/workbench", { nearby: { ...NO_NEARBY, snapshot: () => found } as unknown as typeof NO_NEARBY });
+    await press("Settings");
+    await press(/^Hosts, /);
+    await press("Add Host");
+    await press(/^Find nearby devices, /);
+    await press(/^https:\/\/192\.168\.1\.24:8443, /);
+    expect(screen).toHavePathname("/pair");
+    expect(screen).toHaveSearchParams({ mode: "manual", address: "https://192.168.1.24:8443", nearby: "1" });
+    expect(screen.getAllByText("Pair with this Host").length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("Previous step")).toBeNull(); // Settings' path names the page before
+    await press("Nearby");
+    expect(screen).toHavePathname("/nearby");
+    await press("Add Host");
+    expect(screen).toHavePathname("/welcome");
+  });
+
   it("pairing opened from the Hosts: its path goes up to Add a Host, then the Hosts", async () => {
     await app("/workbench");
     await press("Settings");
     await press(/^Hosts, /);
     await press("Add Host");
-    await press(/^Open invitation, /);
+    await press(/^Open an invitation, /);
     expect(screen).toHavePathname("/pair");
     await press("Add Host");
     expect(screen).toHavePathname("/welcome");
@@ -244,7 +264,7 @@ describe("leaving pages with the real router", () => {
       await press("Settings");
       await press(/^Hosts, /);
       await press("Add Host");
-      await press(/^Open invitation, /);
+      await press(/^Open an invitation, /);
       await act(() => pairing.set({ step: "rejected", entryId: "e", of: ENDED }));
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
@@ -261,7 +281,7 @@ describe("leaving pages with the real router", () => {
       await press("Settings");
       await press(/^Hosts, /);
       await press("Add Host");
-      await press(/^Open invitation, /);
+      await press(/^Open an invitation, /);
       await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       await press("Review access");
@@ -276,7 +296,7 @@ describe("leaving pages with the real router", () => {
 
     it("access removed after approval (left), from the first use: the same; Close returns where getting started belongs", async () => {
       const { runtime, pairing } = await app("/welcome");
-      await press(/^Open invitation, /);
+      await press(/^Open an invitation, /);
       await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
@@ -289,7 +309,7 @@ describe("leaving pages with the real router", () => {
 
     it("from the first use: reviews this Host again on the same page; Close returns as it would have without it", async () => {
       const { runtime, pairing } = await app("/welcome");
-      await press(/^Open invitation, /);
+      await press(/^Open an invitation, /);
       expect(screen).toHavePathname("/pair");
       await act(() => pairing.set({ step: "withdrawn", entryId: "e", of: ENDED }));
       await press("Review access");
@@ -333,7 +353,7 @@ describe("leaving pages with the real router", () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
     await press(/^Connect another device, /);
-    await press(/^Open invitation, /);
+    await press(/^Open an invitation, /);
     expect(screen).toHavePathname("/pair");
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
     await press("Open Host");
@@ -374,7 +394,7 @@ describe("Settings opened from getting started", () => {
     await press("Back to app");
     expect(screen).toHavePathname("/pair");
     expect(screen).toHaveSearchParams({ mode: "manual", address: "https://my-mac.local:8091" });
-    expect(screen.getByLabelText("Host address").props.value).toBe("https://my-mac.local:8091");
+    expect(screen.getByLabelText("Device address").props.value).toBe("https://my-mac.local:8091");
   });
 
   it("closes back to the first use's Add a Host it was opened from (its Saved Hosts)", async () => {
@@ -523,7 +543,7 @@ describe("the history's Forward to a Host just paired", () => {
     const { pairing } = await app("/workbench");
     await press("Settings");
     await press(/^Connect another device, /);
-    await press(/^Open invitation, /);
+    await press(/^Open an invitation, /);
     await act(() => pairing.set({ step: "saved", entryId: "host-a", scopes: ["manage"], persistence: "remembered" }));
     await press("Open Host");
     expect(screen).toHavePathname("/settings/host/host-a");

@@ -7676,18 +7676,18 @@ macOS package 49858058558 的 Apple 传输测试：
 - 变异检查：分项状态忽略未结写入，或忽略被后续覆盖的成功写入，各有两个回归失败。
 - 文档：`docs/app/architecture(-zh).md` 已改为“只有确知存储中保存的就是它，才算已保存”。
 
-### 128.2 设计交接更新（重新读取 Figma）
+### 128.2 设计交接更新（重新读取 Figma；2026-12-18 按 ea3e1f54 的审查更正，见 §129.1）
 
 读取方式：Figma MCP，只读，2026-12-17 18:49 UTC 左右读取当时的文件。插件接口不提供文件的版本号，所以记录读取时间和节点 ID。以下只说明列出的原件和代表实例，不代表所有尺寸、压力稿或六组页面都已核对通过。
 
 | §127.5 中的项目 | 原件 | 代表实例 | 设计现在的规定 | 与实现的比较 |
 | --- | --- | --- | --- | --- |
-| Compact 页头的收缩顺序、单行省略、完整无障碍名称 | Settings / Compact header / Mobile 5620:136846、Tablet 5620:136838（说明相同） | D1 的页头 5948:152498；TE 的页头 6009:134352 | 先用右侧空余，再先压缩上一级、后压缩目录；目录两侧至少 12；320 宽（内边距 12/16）时两者共分 224（84 + 140）；两个名称都单行、末尾省略；无障碍名称为完整原名。手机：上一级文字最宽 80，目录文字最宽 104。平板：祖先各最宽 96，上一级最宽 180，目录最宽 440，保留路径 | 收缩顺序、单行省略、完整无障碍名称、320 宽时的 84 + 140 与实现一致。**不一致**：实现中手机上一级最宽 180、目录不设上限；平板的祖先、上一级、目录都不设上限。按新规定修改属于共用布局，未在本轮修改 |
-| C06 过期的失败或未知结果，以及真实来源与时间 | App / Connections / TE 6006:27025（说明：结果、新旧、来源分开；过期保留“不受信任 / 身份不一致 / 未验证”和各自精确到秒的原始时间；读取失败只是一次尝试；未知不编时间） | TE 6009:134351 | 公钥：“Not trusted · Last seen” / “TLS handshake · Yesterday at 18:08:12”；指纹：“Unknown · Couldn’t read the signed identity” / “This device · Read failed at 10:39:18” | 语义与实现一致（已通过定向复核，保留）。**文字差异**：设计把新旧写在结果之后（“… · Last seen”），实现写在前面（“Out of date · …”）；设计的 TLS 来源不写“此设备”；读取失败的时间不写“today”；TE 的说明文字不同（“Check the identity before reconnecting.”） |
-| 技术详情中的 Host 信息位置 | App / Connections / TC 6006:26852（说明：Host 版本、协议/构建、启动时间跟在两个值之后，附 Host 的观察时间；只计在此管理期间观察到的重启） | Screen / TC 6009:132973，Rows / Host information 6061:27621 | 第三块面板：“Host · Current” / “Version 0.7.0 · Build not reported” / “Started 09:00 · Host report at 10:32” / “1 restart seen here · Last at 09:00”；公钥与指纹的来源行为“Matches record · Current · TLS handshake at 10:32:04” | 位置与实现一致。**文字差异**：面板标题带新旧；版本与构建合成一行；启动与报告时间合成一行；重启写“seen here”；来源行为“结果 · 新旧 · 来源 at 时间” |
-| Preferences 的系统设置说明与分项保存反馈 | App / Settings / Toggle control 4474:13952（说明：等待和禁用分别播报） | Preferences / EN · 100% 5702:11201、EN · 200% 5702:11338、简中 · 100% 5702:11475、简中 · 200% 5702:11612；Preferences / EN / 100% · Save feedback 6064:153785 | 系统已开启时，开关说明换成：“Already on in system settings. Turning this off in the App won’t override the system.”（透明度一行写“The system still requires opaque backgrounds when the App switch is off.”）；中文“系统设置已开启。关闭 App 开关后，仍会减少动态效果 / 降低透明度。”。页底反馈：未保存时写“Reduce transparency wasn’t saved. Your choice still applies here.”，下面是整宽主按钮 Save again；未知时写“We can’t confirm whether Reduce transparency was saved. Your choice still applies here.”，按钮为 Keep checking；中文“‘降低透明度’未保存。本次选择仍在 App 内生效。”“暂时无法确认‘降低透明度’是否已保存……”。语言行写“System · English” | 分项反馈（只说明那一项、提供重新保存或继续检查）与实现一致。**文字与布局差异**：实现是在原说明后追加一句（“这台设备的系统设置已开启”）；页底文字为“对 … 的更改未保存到本机，在 App 重新启动之前仍然有效”；按钮不是整宽；语言行写“Currently using English · Saved”。设计的引导语含“音频”，App 尚未实现音频 |
+| Compact 页头的收缩顺序、单行省略、完整无障碍名称 | Settings / Compact header / Mobile 5620:136846、Tablet 5620:136838（说明相同） | D1 的页头 5948:152498；TE 的页头 6009:134352 | 先用右侧空余，再先压缩上一级、后压缩目录；目录两侧至少 12；两个名称都单行、末尾省略；无障碍名称为完整原名。两类数值不能混用：**文字节点的宽度上限**：手机上一级文字 80、目录文字 104；平板按文字角色，可见的祖先各 96、上一级 180、目录 440，保留路径。**控件容器的分配**：320 宽（内边距 12/16）时上一级与目录两个控件共分 224，即 84 + 140 | 收缩顺序、单行省略、完整无障碍名称、320 宽时控件容器的 84 + 140 与实现一致。**不一致**：文字节点上限，实现中手机上一级文字 180、目录不设上限；平板的祖先、上一级、目录都不设上限。在 §129 的共用布局中对齐 |
+| C06 过期的失败或未知结果，以及真实来源与时间 | App / Connections / TE 6006:27025（说明：结果、新旧、来源分开；过期保留“不受信任 / 身份不一致 / 未验证”和各自精确到秒的原始时间；读取失败只是一次尝试；未知不编时间） | TE 6009:134351 | 公钥：“Not trusted · Last seen” / “TLS handshake · Yesterday at 18:08:12”；指纹：“Unknown · Couldn’t read the signed identity” / “This device · Read failed at 10:39:18” | 规范的重点是结果、新旧程度、来源和各自时间准确，这些与实现一致（已通过定向复核，保留其表达和行为）。“Last seen” 写在结果前还是后、是否写出“此设备”、读取失败的时间是否写“today”，属于措辞对齐，不是需要用户决定的产品问题 |
+| 技术详情中的 Host 信息位置 | App / Connections / TC 6006:26852（说明：Host 版本、协议/构建、启动时间跟在两个值之后，附 Host 的观察时间；只计在此管理期间观察到的重启） | Screen / TC 6009:132973，Rows / Host information 6061:27621 | 第三块面板：“Host · Current” / “Version 0.7.0 · Build not reported” / “Started 09:00 · Host report at 10:32” / “1 restart seen here · Last at 09:00”；公钥与指纹的来源行为“Matches record · Current · TLS handshake at 10:32:04” | 位置与实现一致。面板标题、版本与构建的合并、来源行的顺序属于措辞对齐，保留已通过复核的表达和行为 |
+| Preferences 的系统设置说明与分项保存反馈 | App / Settings / Toggle control 4474:13952（说明：等待和禁用分别播报）；Group / Accessibility 5702:97910 | Preferences / EN · 100% 5702:11201、EN · 200% 5702:11338、简中 · 100% 5702:11475、简中 · 200% 5702:11612；320 压力稿 Preferences / EN / 100% · Save feedback 6064:153785 | **说明**：共享原件与这些实例采用“原功能说明 + 系统说明”；部分 320 压力稿（如 6064:153785）采用替换说明，两种写法并存，设计并未统一要求替换。本轮统一方向：保留简短功能说明，系统设置已开启时在其后追加系统说明，自然换行；设计 agent 将同步原件、实例和压力稿。系统说明的文字：“Already on in system settings. Turning this off in the App won’t override the system.”（透明度一行写“The system still requires opaque backgrounds when the App switch is off.”）；中文“系统设置已开启。关闭 App 开关后，仍会减少动态效果 / 降低透明度。”。**保存反馈**：未保存时写“Reduce transparency wasn’t saved. Your choice still applies here.”，按钮 Save again；未知时写“We can’t confirm whether Reduce transparency was saved. Your choice still applies here.”，按钮 Keep checking；中文“‘降低透明度’未保存。本次选择仍在 App 内生效。”“暂时无法确认‘降低透明度’是否已保存。本次选择仍在 App 内生效。”。按钮为整宽主按钮。语言行写“System · English” | “原说明 + 追加系统说明”与统一方向一致，不是缺陷；只是追加句的文字（实现写“这台设备的系统设置已开启”）需与设计对齐。分项反馈（只说明那一项、提供重新保存或继续检查）一致。待对齐：页底反馈文字、按钮宽度。语言行的写法另列，见 §129 |
 
-**未在本轮修改**：页头的最大宽度、偏好设置和 C06 的文字。按本轮范围（P2 修复、交接更新、验证），这些作为下一项共用布局与文字对齐的子任务。C06 的文字差异需要用户决定是否在保留现有语义的前提下改写。
+**未在本轮修改**：页头的文字宽度上限、偏好设置的追加说明与保存反馈文字。按本轮范围（P2 修复、交接更新、验证），这些作为下一项共用布局子任务，在 §129 完成。C06 的写法差异属于措辞对齐，保留已通过复核的表达和行为（§129.1 更正）。
 
 **仍然单独保留的设计问题**（§127.5 其余各行未变）：
 - N0f；
@@ -7722,3 +7722,236 @@ macOS package 49858058558 的 Apple 传输测试：
 ### 128.5 状态
 
 基于 ef7fd3b7，尚未提交，停在审查。阶段 5 部分完成，继续收尾。下一步按 ④ 添加 Host → ⑤ 配对 → ③ 邀请审批 → ② 远程访问 → ① 访问首页 → ⑥ 本机访问的顺序推进，共用布局随组对齐。本轮记录的页头宽度与文字差异，作为共用布局的一部分先做。
+
+## 129. 阶段 5 收尾（ea3e1f54 审查）：交接更正、共用布局、④ 添加 Host、⑤ 配对（2026-12-18）
+
+### 129.0 审查与范围
+
+- **审查提交**：`ea3e1f545f53209bac30449127897d07266bed2f`（§128 的内容）。开始时分支为 `dev/v0.7.0`，本地与远端都在这个提交。偏好保存状态的 P2 已通过复核。
+- **本轮工作**：
+  1. 按审查更正 §128.2 的交接描述；
+  2. 核对 ea3e1f54 自己的 CI；
+  3. 依次实施共用布局、④ 添加 Host、⑤ 配对，各自记录实现、验证和剩余差异。
+- **边界**：
+  - 只调整现有能力的展示与导航。身份核验、配对、授权、中继许可、请求 ID、只发送一次、未知结果查询等契约都不变；取消、关闭、撤回的含义也不变。
+  - §127.4 中的新权限、协议、Host 数据和产品行为事项仍未获批。依赖不明时保留现有行为，并记录阻塞点。
+  - 阶段 5 仍为“部分完成、继续收尾”。不展开 ③②①⑥，不动 STT 与 Batch 3。未提交、未推送、未发布。
+- **设计读取**：
+  - 与设计 agent 并行，不假定对方已完成。以下只代表读取时的文件。
+  - 文件 `WuFvjjtdGfjuVLSPXl6Rfr`，只读。插件接口不提供版本号，所以记录读取时间：
+    - 添加 Host（页面 “02 — APP — Settings — Hosts — Add Host” 4754:3413，Mobile 区 4573:12831、Laptop 4573:12829、Large 4573:12828、Tablet 4573:12830，中文 06B Mobile 5949:136567、06B Large 5949:135025）：2026-12-18 05:34:29–05:40:02 UTC；
+    - 配对（同一页面 A 组；“02 — APP — Settings” 3370:39651 上有一份文字和跳转相同的 B 组，B 组的进度栏未随步骤更新，以 A 组为准）：2026-12-18 05:34:30–05:42:08 UTC。
+  - 页头的数值沿用 §128.2 的读取（2026-12-17 18:49 UTC 左右），并按 §129.1 更正。
+
+### 129.1 交接记录更正（§128.2）
+
+§128.2 的标题已注明“按 ea3e1f54 的审查更正”，表中各行改为：
+
+- **Preferences 的说明**：
+  - 共享原件采用“原功能说明＋系统说明”；部分 320 压力稿采用替换说明。两种写法并存。
+  - 不能概括为“设计统一要求替换”，也不能把追加说明认定为缺陷。
+  - 统一方向：保留简短的功能说明；系统设置已开启时，在其后追加系统说明，自然换行。
+- **C06**：
+  - 重点是结果、新旧程度、来源和各自时间准确。
+  - “Last seen” 的位置、是否写“此设备”属于措辞对齐，不再列为需要用户决定的产品问题。
+  - 保留已复核的表达和行为。
+- **页头**：
+  - 80 / 104 是手机上一级、目录的**文字节点宽度上限**；84 ＋ 140 是 320 宽时上一级与目录两个**控件容器的分配**。两者不能混用。
+  - 平板按文字角色对齐：可见的祖先 96、上一级 180、目录 440。
+
+### 129.2 ea3e1f54 的 CI
+
+完整 SHA `ea3e1f545f53209bac30449127897d07266bed2f`，只计这个提交自己的运行，全部为尝试 1：
+
+| 工作流 | 运行 | 结果 | 作业（步数） |
+| --- | --- | --- | --- |
+| Quality | 50230555293 | 通过 | install 13、build 11、app 14、lint 13 |
+| Docs site | 50230555761 | 通过 | publish 20 |
+| Linux package | 50230555256 | 通过 | app 10、build 10、verify 14 |
+| macOS package | 50230555247 | 通过 | build 21 |
+| iOS App | 50230555188 | 通过 | simulator 19 |
+
+每个作业都分到了运行器，并实际执行了步骤，没有跳过的。后台监视在五个工作流全部结束后停止。
+
+### 129.3 共用布局
+
+**实现**：
+- **页头**（`components/shell/shell.tsx`）：
+  - 新增 `LABEL_MAX`：手机上一级文字 80、目录文字 104；平板可见的祖先 96、上一级 180、目录 440。
+  - 手机目录（`SectionMenu`）的文字、上一级文字、平板路径的每一项，都按各自的文字角色设上限。`TextLink` 新增 `maxWidth`，设了上限时为单行。
+  - 当前页标题单行。测量宽度取 `min(实测, 上限)` 加控件外框，所以仍按“先用右侧空余，再先压缩上一级、后压缩目录”的顺序收缩。
+  - 截断只影响显示；无障碍名称仍为完整原名，没有重复的名称；44 点触控区不变。
+- **Preferences**：
+  - 系统设置已开启时，在功能说明后追加系统说明（`withSystem`），自然换行。文字与设计一致：“Already on in system settings. Turning this off in the App won’t override the system.”；透明度一行为 “…The system still requires opaque backgrounds when the App switch is off.”；中文为“系统设置已开启。关闭 App 开关后，仍会减少动态效果 / 降低透明度。”
+  - 页底的分项保存反馈按设计改写：英文为 “X wasn’t saved. Your choice still applies here.” 和 “We can’t confirm whether X was saved. …”；中文为“‘X’未保存。本次选择仍在 App 内生效。”和“暂时无法确认‘X’是否已保存。…”。
+  - 反馈下的按钮放入 `ButtonColumn`：手机上为整宽，宽屏最宽 360、左对齐。
+- **文档**：`docs/app/navigation(-zh).md` 写入文字宽度上限；`docs/app/architecture(-zh).md` 写入“原说明＋追加系统说明”。
+
+**验证**：
+- 测试：
+  - `app-pages` 的页头测试逐项量取宽度（`widest`），检查每个文字角色的上限和完整的无障碍名称；
+  - `settings-pages`、`app-language` 覆盖新文字、追加说明和按钮宽度。
+- 静态布局检查：Settings、Preferences、Language、Hosts、Host 概览、Connection、Access。四种尺寸加 320 宽，中英文，100% 和 200%，每轮 30 个页面检查，共 4 轮 120 个。
+  - 没有横向溢出、页面横向滚动或小于 44 的控件。
+  - “被裁剪”只有页头中被设计要求单行省略的名称（64 个字符的 Host 名、Hosts/Overview 在窄宽下）。
+  - 断词只有长地址和长名称：共用行的 `BREAK` 写明“长词在行内断开，不缩小也不溢出”。
+  - 英文 200% 手机尺寸有一次焦点环未检出，两次重跑都没有复现。
+  - 用 CSS zoom 模拟 200% 时，读到的是未缩放的宽度，这是模拟方式本身的限制。
+
+**剩余差异**：
+- Language 行：设计写 “System · English”；实现写值 “System”、说明 “Currently using English”。含义相同，属于措辞对齐，本轮未改。
+
+### 129.4 ④ 添加 Host
+
+**实现**（只用现有能力；节点见 129.0 的页面）：
+- **K0 添加 Host**（`WelcomeScreen`，K0 5948:25260）：
+  - 三组：
+    - “Nearby”：Find nearby devices；
+    - “With an invitation”：能扫描时为 Scan an invitation，否则为 Can’t scan a code?，都打开相机页；Open an invitation；
+    - “More options”：Enter details；有已保存的 Host 时为 Saved Hosts；Get AlphaAvatar。
+  - 行前图标按设计新增 `qr-code`、`link`、`server`、`inbox`、`local`，资源放在 `assets/icons/symbols/<name>/`（svg 与 1x/2x/3x png）。
+- **附近设备**（`NearbyScreen`）：
+  - K1 正在查找：忙碌按钮 “Searching…” 加两条行。查找没有自己的结束信号，所以不写“没有找到”。
+  - K2 已找到：名称依次取已保存的名称、地址、广播名（仅在解析地址时）；说明写尚未配对、“Saved · 地址”、正在解析或无法解析；“With an invitation” 组；次要按钮 Search again。
+  - K5 本地网络权限关闭，及其 KSet（如何允许）：KSet 是页面自己的视图，路径上以 Back 返回；Check again 重新查找；能打开系统设置时提供 Open Settings。
+  - K6 查找失败：Try again，加上 Saved Hosts、邀请和连接信息三条行。
+  - KB 浏览器：说明无法查找，提供 Open an invitation，以及 Enter details、Saved Hosts。
+- **K3 与这台 Host 配对**（本轮新增，K3 5948:25263）：
+  - 在附近列表中选择一台设备时，链接带上 `nearby=1`（`paths.pair({ address, nearby: true })`）。
+  - 页面显示：设计的标题和说明；地址与配对码；“192.168.1.24 / Nearby · Not paired / Finding this address grants no access.”；Scan the code（不能扫描时为 Can’t scan a code?）与 Open the link 两行。
+  - 上一页是 Nearby：在 Settings 路径中名为 “Nearby”；首次使用时为 Previous step。
+  - Host 概览的 Pair again（地址来自已保存的 Host）仍是 KM。
+- **KL 打开邀请**：字段 “Invitation link”；主按钮 Review device，为空时禁用；Previous step 只在首次使用时出现（Settings 中由路径的 Add Host 返回）；一行 Enter details instead。
+- **KM 输入连接信息**：Device address、Pairing code、This device name；主按钮 Review device。
+- **KS 扫描 / KN 无法使用相机**：
+  - KS：标题 “Scan an invitation”；取景区高 252、圆角 16、2 px 进度色边框；一行 Open a link instead。
+  - KN：两行 Open an invitation、Enter details；能再次请求权限时有 Check again。
+  - Cancel scan 只在首次使用时出现。
+- **文字**：中英文按 K、Z 系列逐字对齐；中文保留 “Host” 术语。
+- **文档**：`docs/app/navigation(-zh).md` 的首次使用一行、`docs/app/hosts(-zh).md` 的附近设备一节（含 K3）已更新。
+
+**验证**：
+- 测试：
+  - `nearby-page` 6 个，覆盖 K1、K2、K5/KSet、K6、KB；
+  - `scan-screen`、`scan-page`、`pairing-screen`（KL、KM、K3）、`pairing-page`、`app-pages`（K0）、`app-language`；
+  - `navigation` 新增一条经真实路由的测试：Settings › Hosts › Add Host › Find nearby devices › 选择地址 → K3，链接为 `mode=manual&address=…&nearby=1`；路径中的 Nearby 回到 `/nearby`，再到 Add Host；
+  - 集成测试的 K0 行列表。
+- 静态布局检查：Web 导出，四种尺寸加 320 宽（1920、1440、1024、390、320），中英文，100% 与 200%。
+  - 页面：K0、KL、KM、K3、附近设备、扫描，每轮 30 个页面检查，共 4 轮 120 个。
+  - 浏览器中附近设备只能显示 KB、扫描只能显示 KN；K1、K2、K5/KSet、K6、KS 由上面的测试覆盖。
+  - 没有横向溢出、页面横向滚动、小于 44 的控件、被裁剪的文字或缺失的焦点环。
+  - 断词有三类，都是预期的：
+    - “Wi-Fi” 在连字符处换行；
+    - 320 宽、200% 时 Get AlphaAvatar 行中的 “AlphaAvatar” 在词内断开，这是共用行的 `BREAK`：比文字栏还宽的词在行内断开，不缩小也不溢出；
+    - 中文在句号后换行，与上一轮最终检查（final4）相同。
+
+**保留的差异**（都是保留现有能力，不是遗漏）：
+- “Get AlphaAvatar” 行：设计没有这一行，保留现有入口。
+- KSet 的 Open Settings：保留在系统允许打开设置的地方。
+- K6 的失败原因写在说明中。
+- KM、K3 保留 This device name 字段（请求中携带的名称）。
+- Previous step 和 Cancel scan 只在首次使用时出现；在 Settings 中由路径返回。
+- 页头的目录：设计列出添加 Host 的各页；实现的 Add Host 导航只显示步骤，不可点按。
+
+**依赖，未实施**：
+- K4 没有找到设备：需要明确的查找结束或无结果信号。
+- KP 核对链接：会在 KL 与 KV 之间新增一步。
+- KL 的 Paste invitation：需要读取剪贴板。
+- KTrouble、KResolve、KReady、KWrong、KAddr：需要已保存 Host 的地址解析和身份复核行为。
+- H2：已保存 Host 的再次检查。
+- K1e、K1p、K1f、KSe 只是原型跳转用的副本，无需实施。
+
+### 129.5 ⑤ 配对
+
+**实现**（`PairingScreen`，节点为 A 组 Mobile；Laptop、Large、Tablet 见 129.0 的区）：
+- **事实的呈现**：
+  - 所有配对页的事实都改为设计的 Rows / Information 卡片：`RowGroup` 中每个事实一行 `InfoRow`（名称、内容、依据），行间有细线。
+  - 没有标题的行并入同一张卡片（KV 的 Identity details）。
+  - 设计没有状态圆点，所以去掉；状态仍由文字说明。说明栏保留在面板中。
+- **KV 连接确认**（5948:25199）：
+  - 不再显示眉标；标题为 “Connect to 地址?”；说明为 “Check the address and identity. Compare the code on both devices before approval.”
+  - 卡片中依次为：Device（地址 / Identity checked · Not paired，需要比对码时写比对说明）；Requested access（Manage this Host / Access starts after approval and saving.）；Identity details 行。
+  - 按钮为 Request access（主）和 Cancel。Cancel 做的就是原来的 Choose another Host：停止核对、回到添加 Host，不结束任何已保存的东西。
+- **KI 设备身份**（5948:25200）：
+  - 仍为对话框，关闭后回到 KV。
+  - 标题 “Device identity”，附说明。
+  - 内容为同一种行卡片，依次为：Host ID（来自这个邀请，或来自 Host 的回答）；Fingerprint（来自已验证的设备回应）；传输；版本（以及“尚未发送任何内容”）。Host ID 与指纹可选择复制。
+- **KW 等待批准**（5948:25201）：
+  - 比对码单独一块面板：不透明 #121620，圆角 16，上下 20，居中，32/40 SemiBold，字距 0.96，上方无标签。无障碍名称为 “Comparison code, 714 206”。
+  - 一条事实：名称为 Host 名，内容为 “Request sent · Not yet paired”，依据为剩余时间和 “Closing this page keeps the request.”
+  - 按钮依次为 Pause waiting、Withdraw request…，都不是主按钮；Details（请求 ID）保留。
+  - 本机配对的等待页保留比对码下的那行说明。
+- **KQ 配对进行中**（5948:25202）：标题 “Pairing in progress”；按钮为 Resume waiting（主，检查同一个请求）和 Withdraw request…；Details 保留。
+- **KX 撤回确认**（5948:25203）：
+  - 仍为对话框。安全选项 Cancel 在前，然后是 Withdraw request（Danger）。
+  - 说明为 “If already approved, withdrawing will revoke this device’s access to the Host.”，取代原来的“可能同时批准”卡片，含义相同。
+  - 确认时仍会再次核对，只撤回所问的那个请求；之后仍检查最终状态。
+- **KY 已撤回、KR 已拒绝**（5948:25204、25207）：采用设计的文字；主按钮 Back to Add Host。访问被移除后离开（left）仍保留原来的两个入口。
+- **KE 邀请过期**（5948:25208）：
+  - 两行：Scan a new code（路由提供扫描时出现，打开相机页）和 Open a new link（打开邀请页）。
+  - 不会自行再次发起请求。
+- **KF 正在完成**（5948:25205）：一个忙碌的 Loading 按钮 “Saving access…”，没有取消（O15、O22 不变）。
+- **KD 已配对**（5948:25206）：
+  - 标题 “Host 名 is paired”。
+  - 卡片中为 Pairing（Approved and saved / This device · Just now），以及授予的权限、保存方式和读到的 Avatar 状态。
+  - Done 为主按钮；Open Host 保留为次要按钮。
+- **KZ 访问权限未保存**（5948:25209）：
+  - 标题和说明按设计。
+  - Retry saving 继续同一个配对，不会再次请求批准。
+  - Web 上保留更改保存方式。
+- **文字**：英文逐字对齐设计；中文按 ZC、ZW 稿对齐，其余按术语表翻译（如“等待确认”“配对进行中”“返回添加 Host”）。ZW 中作名词的“申请”（“申请已发送”“不会撤回申请”）改用“请求”，与同页的“撤回请求…”和其余配对页一致；作动词的“申请访问”“申请后”保留。这属于 §127.5 单独保留的术语问题。
+- **契约**：
+  - 请求只发送一次，请求 ID 不变；
+  - 撤回仍需确认，并按所问的请求核对；
+  - 未知结果继续查询同一个请求；
+  - 关闭、离开、暂停都不撤回；
+  - 身份核验和授权范围不变。
+
+**验证**：
+- 测试：
+  - `pairing-screen`：
+    - KV 的卡片：用 `rowGroupOf` 检查两条事实和 Identity details 在同一张卡片中，细线 2 条；
+    - KI 的内容；
+    - KW 的按钮顺序（变异检查：把顺序改回原样时，这个测试失败）；
+    - KQ、KE（扫描与打开新邀请，`begin` 不被调用）；
+    - KF 为忙碌且禁用；
+    - KD、KZ、KX（Cancel 在前）；
+    - 中文各页。
+  - `pairing-page`、`app-language`、`scan-page`，以及集成测试的配对流程（Review device，“ is paired”）。
+- 静态布局检查：配对状态需要 Host 才能出现，所以在项目之外做了一份源码副本（scratchpad，`node_modules` 链接到项目），加一个预览路由，用固定的属性逐个显示状态，再导出 Web。项目中没有加入任何只为检查而存在的路径。
+  - 状态：KV、KI、KW、KX、KQ、KR、KY、KE、KF、KZ、KD，共 11 个。每轮 55 个页面检查，共 4 轮 220 个。KI、KX 的检查方式是在页面上按下打开它的按钮。
+  - KI 改成行卡片、中文用词改动之后，KI、KW、KX 又按同样的尺寸、语言和比例重查了 60 个。
+  - 没有横向溢出、页面横向滚动、小于 44 的控件或被裁剪的文字。
+  - 断词只有长地址、长主机名和 64 个字符的 Host 名。
+  - 焦点环：只有下面“观察”中的滚动区域。
+
+**保留的差异**：
+- KI 和 KX 在设计中是整页，实现仍为对话框。改成整页需要新的返回关系，而本轮要求不改变关闭和返回的含义。
+- KW 页头的 Back（设计中等于暂停）：实现的路径上没有这一项，暂停由 Pause waiting 完成。
+- KQ、KD 页头的上一级是 Hosts（H0）：实现的路径为 Settings › Hosts › Add Host。
+- KD 的 Done：设计去往 Your Hosts，实现保留原来的去向（关闭首次使用，回到交互页）；Open Host 保留。
+- Details（请求 ID）保留在 KW、KQ。
+- KI 多出传输和版本两行；KD 多出授予的权限、保存方式和 Avatar 状态三行。这些是现有页面已有的事实，保留。
+- KZ：设计没有事实和说明；实现保留存储结果的事实（部分写入、原保存保留或未知）和“只需完成保存”的说明，这是 O24（79730374 审查 P5）的现有行为。
+- 宽窗口（Laptop、Large、Tablet）上，配对页的按钮由共用页脚横排，次要在左、主按钮在右；设计为竖排、最宽 360、主按钮在前。这属于 §127.5 单独保留的“确认页的按钮顺序”，本轮未改。手机上为竖排、主按钮在前，与设计一致。
+- 本机 Host 的配对页（不在 K 系列中），以及无法连接、未请求、未核实等页面：只换成同样的事实卡片，文字不变。
+
+**观察（未修改，先报告）**：
+- 内容需要滚动、而滚动区域内没有可聚焦的控件时，Chrome 会把这个滚动区域设为 Tab 停靠点，但这里没有为它画焦点环。出现的地方：
+  - 100% 时 320 × 640 的 KI 对话框；
+  - 200% 时各尺寸的 KI 对话框、320 宽的 KX 对话框，以及 320 宽的 KF 页面（唯一的控件是禁用的忙碌按钮）。
+- 此前的 Host 窗口页在 320 宽、200% 时也有同样的情况，所以这不是本轮引入的。
+- 修正需要改共用的 `Dialog` 和页面滚动区域，超出本轮的三组，等待决定。
+- 320 宽、200% 时，比对码在两组数字之间换行（714 / 206）；无障碍名称仍为 “714 206”。按共用规则“换行而不缩小”，未改。
+
+### 129.6 验证汇总
+
+- **App**：`pnpm typecheck`、`pnpm lint` 通过；`pnpm jest` 70 个套件、1345 个测试全部通过；`pnpm test:integration` 77 个全部通过（之后检查过，没有留下 `__pycache__`）。
+- **变异检查**：KW 的按钮顺序改回原样时，对应的测试失败。
+- **文档**：`scripts/docs/check_docs.py` 108 份 0 问题；`git diff --check` 通过；文档站从带本轮改动的本地克隆构建：测试 76 个全部通过，check-export 858 个地址，文档站仓库没有改动。
+- **布局**：共用布局 120 个、④ 120 个、⑤ 220 ＋ 60 个页面检查，结果见 129.3–129.5。
+- **CI**：ea3e1f54 的五个工作流全部通过（129.2）。本轮的改动未提交，所以没有新的 CI。
+
+### 129.7 状态
+
+基于 ea3e1f54，尚未提交，停在审查。共用布局、④、⑤ 已按授权范围完成，各自的保留差异和依赖见上。阶段 5 仍为部分完成、继续收尾；③ 邀请审批、② 远程访问、① 访问首页、⑥ 本机访问未展开；不动 STT 与 Batch 3。

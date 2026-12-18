@@ -15,9 +15,10 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, PageHeading, Panel } from "../../../../../../components/content/blocks";
-import type { ButtonProps } from "../../../../../../components/controls/inputs";
+import { ButtonColumn, FactCard, PageHeading, Panel } from "../../../../../../components/content/blocks";
+import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { useNavigate } from "../../../../../../components/shell/navigation";
 import { useText } from "../../../../../../i18n";
 import { InvitationError, parseInvitation, type InvitationProblem } from "../../../../../../protocol";
 import { colors, radius, space, type } from "../../../../../../theme";
@@ -114,17 +115,22 @@ export function ScanScreen({
     last.current = null;
   };
 
-  const manual: ButtonProps = { label: s.manual, onPress: leave(onManual) };
   const invitation: ButtonProps = { label: s.openInvitation, onPress: leave(onOpenInvitation) };
-  const cancel: ButtonProps = { label: s.cancel, onPress: leave(onCancel) };
-  // The other ways in, as rows (C16, C17).
+  // Cancelling goes back to Add a Host: the path above does that where Settings opened this; in
+  // the first use, where none shows it, Cancel scan does.
+  const cancel: ButtonProps[] = useNavigate().below("onboarding") === "settings" ? [] : [{ label: s.cancel, onPress: leave(onCancel) }];
+  // Scanning's other way in (Figma KS): a link instead.
+  const instead = (
+    <RowGroup>
+      <SettingRow icon="link" label={s.instead} detail={s.insteadDetail} onPress={leave(onOpenInvitation)} />
+    </RowGroup>
+  );
+  // No camera here (Figma KN): an invitation, or the details.
   const both = (
-    <SettingsGroup title={s.others}>
-      <RowGroup>
-        <SettingRow label={s.manual} detail={s.manualDetail} onPress={leave(onManual)} />
-        <SettingRow label={s.openInvitation} detail={s.invitationDetail} onPress={leave(onOpenInvitation)} />
-      </RowGroup>
-    </SettingsGroup>
+    <RowGroup>
+      <SettingRow icon="link" label={s.openInvitation} detail={s.invitationDetail} onPress={leave(onOpenInvitation)} />
+      <SettingRow icon="server" label={s.manual} detail={s.manualDetail} onPress={leave(onManual)} />
+    </RowGroup>
   );
   const another = (
     <SettingsGroup title={s.others}>
@@ -133,17 +139,16 @@ export function ScanScreen({
       </RowGroup>
     </SettingsGroup>
   );
-  // O20 has no eyebrow; the others are Add Host's.
   const shell = (title: string, lead: string, body: ReactNode, actions: readonly ButtonProps[]) => (
-    <AddHostShell step={0} title={title} onClose={leave(onClose)} footer={{ actions }}>
-      <PageHeading eyebrow={access === "undetermined" ? undefined : s.eyebrow} title={title} lead={lead} />
+    <AddHostShell step={0} title={title} onClose={leave(onClose)} footer={actions.length === 0 ? undefined : { actions }}>
+      <PageHeading title={title} lead={lead} />
       {body}
     </AddHostShell>
   );
 
   switch (access) {
     case "checking":
-      return shell(s.title, s.opening, both, [cancel]);
+      return shell(s.title, s.opening, instead, cancel);
     case "undetermined":
       // O20: the system asks once Enable camera is chosen.
       return shell(
@@ -167,13 +172,19 @@ export function ScanScreen({
         onSettings === null ? [{ ...invitation, primary: true }] : [invitation, { label: s.denied.settings, onPress: onSettings, primary: true }],
       );
     case "unavailable":
+      // Figma KN: the two other ways in; looking for a camera again where this App can.
       return shell(
         s.none.title,
         s.none.lead,
-        <Panel>
-          <FactCard fact={{ caption: s.none.caption, title: s.none.fact, lines: [s.none.line] }} />
-        </Panel>,
-        onCheck === null ? [manual, { ...invitation, primary: true }] : [manual, invitation, { label: s.none.check, onPress: onCheck, primary: true }],
+        <>
+          {both}
+          {onCheck === null ? null : (
+            <ButtonColumn>
+              <Button label={s.none.check} onPress={onCheck} />
+            </ButtonColumn>
+          )}
+        </>,
+        [],
       );
     case "granted":
       return shell(
@@ -190,15 +201,16 @@ export function ScanScreen({
               </Text>
             </View>
           </View>
-          {both}
+          {instead}
         </>,
-        [cancel],
+        cancel,
       );
   }
 }
 
 const styles = StyleSheet.create({
-  area: { height: 320, borderRadius: radius.md, borderWidth: 1, borderColor: colors.accent, overflow: "hidden", justifyContent: "flex-end", marginBottom: space.md },
+  // Figma KS's camera viewport: 252 high, a 2-point blue edge, rounded 16.
+  area: { height: 252, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.progress, overflow: "hidden", justifyContent: "flex-end", marginBottom: space.md },
   hint: { padding: space.md, backgroundColor: "#000000a0", gap: space.xxs },
   place: { ...type.reading, color: colors.text },
   trust: { ...type.body, color: colors.textSecondary },

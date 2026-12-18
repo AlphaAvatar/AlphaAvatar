@@ -6,6 +6,12 @@ import { connection, host, saveMode } from "./host/zh-Hans";
 import { hostWindow } from "./window/zh-Hans";
 
 /** The App's interface text in Simplified Chinese (Figma S01–S07's, where they give it). */
+/** Names, each in quotes, joined as a sentence lists them. */
+const quoted = (names: readonly string[]): string => {
+  const marked = names.map((name) => `“${name}”`);
+  return marked.length <= 1 ? marked.join("") : `${marked.slice(0, -1).join("、")}和${marked[marked.length - 1]}`;
+};
+
 export const zhHans: Messages = {
   access,
   remote,
@@ -100,16 +106,17 @@ export const zhHans: Messages = {
     reduceMotionDetail: "使用短暂的淡入淡出。",
     reduceTransparency: "降低透明度",
     reduceTransparencyDetail: "使用不透明背景。",
-    systemReduces: "这台设备的系统设置已开启。",
+    systemMotion: "系统设置已开启。关闭 App 开关后，仍会减少动态效果。",
+    systemTransparency: "系统设置已开启。关闭 App 开关后，仍会降低透明度。",
+    withSystem: (detail, system) => `${detail}${system}`,
     note: {
       saved: () => "更改仅应用于本机，每次更改都会显示保存状态。",
-      saving: (what) => `对${what}的更改已生效，正在保存，你可以继续使用 App。`,
-      checking: (what) => `正在确认对${what}的更改是否已保存。`,
-      failed: (what) => `对${what}的更改未保存到本机，在 App 重新启动之前仍然有效。`,
-      unknown: (what) => `对${what}的更改是否已保存尚未确认。`,
+      saving: (names) => `对${quoted(names)}的更改已生效，正在保存，你可以继续使用 App。`,
+      checking: (names) => `正在确认对${quoted(names)}的更改是否已保存。`,
+      failed: (names) => `${quoted(names)}未保存。本次选择仍在 App 内生效。`,
+      unknown: (names) => `暂时无法确认${quoted(names)}是否已保存。本次选择仍在 App 内生效。`,
     },
     notRead: "无法读取本机已保存的偏好设置，当前显示的内容可能尚未保存。",
-    list: (names) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join("、")}和${names[names.length - 1]}`),
     saveAgain: "重新保存",
     keepChecking: "继续检查",
   },

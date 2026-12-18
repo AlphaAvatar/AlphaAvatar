@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, Note, PageHeading, Panel } from "../../../../../../components/content/blocks";
-import { Field } from "../../../../../../components/controls/inputs";
-import { ChoiceGroup, ChoiceRow } from "../../../../../../components/controls/settings-rows";
+import { ButtonColumn, FactCard, PageHeading, Panel } from "../../../../../../components/content/blocks";
+import { Button, Field } from "../../../../../../components/controls/inputs";
+import { ChoiceGroup, ChoiceRow, InfoRow, RowGroup, SettingRow } from "../../../../../../components/controls/settings-rows";
+import { useNavigate } from "../../../../../../components/shell/navigation";
 import { useText } from "../../../../../../i18n";
 import { InvitationError, parseInvitation, type InvitationProblem } from "../../../../../../protocol";
 import type { PairingTarget } from "../../../../../../services/pairing/pairing";
@@ -16,8 +17,22 @@ export type EntryMode = "invite" | "manual";
 /** What could not be used: an invitation's problem, or an address this App cannot take. */
 export type EntryProblem = InvitationProblem | "address";
 
-/** Where to start (Figma C19, C21; C20 when what was given is no invitation). Scanning, getting
- * AlphaAvatar and the other ways in are Add a Host's own rows (D00). */
+/** A found device's address as K3 shows it: its host, without the scheme or the port. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).hostname || address;
+  } catch {
+    return address;
+  }
+}
+
+/** Where to start (Figma KL 5948:25196, KM 5948:25198; K3 5948:25263, a device found nearby; C20
+ * when what was given is no invitation): the field, Review device (which checks the device the
+ * details name, then shows it for review), and the other way in as a row. Add a Host is the page
+ * above in Settings' path; in the first use, where no path shows it, an invitation's page keeps its
+ * Previous step back to it. A device found nearby says what finding it means, offers scanning or
+ * opening an invitation instead, and has Nearby as the page before. Scanning, getting AlphaAvatar
+ * and the other ways in are Add a Host's own rows (K0). */
 export function PairingEntry({
   deviceName,
   start,
@@ -25,6 +40,7 @@ export function PairingEntry({
   mode,
   onMode,
   address: given = "",
+  found,
   onClose,
   onAddHost,
   banner,
@@ -35,14 +51,21 @@ export function PairingEntry({
   readonly problem: EntryProblem | null;
   readonly mode: EntryMode;
   readonly onMode: (mode: EntryMode) => void;
-  /** The address already filled in (pairing a saved Host again). */
+  /** The address already filled in (pairing a saved Host again, or a device found nearby). */
   readonly address?: string;
+  /** The address is a device found nearby (Figma K3): what finding it means, the other ways in,
+   * and Nearby as the page before. */
+  readonly found?: { readonly scans: boolean; readonly onScan: () => void; readonly onNearby: () => void };
   readonly onClose: () => void;
   /** Add a Host (D00): the previous step. */
   readonly onAddHost: () => void;
   readonly banner?: ReactNode;
 }) {
-  const x = useText().add.entry;
+  const words = useText().add;
+  const x = words.entry;
+  // The page above shows Add a Host where Settings opened this; in the first use, a step back does.
+  const underSettings = useNavigate().below("onboarding") === "settings";
+  const back = underSettings ? null : <Button label={x.previous} onPress={onAddHost} />;
   const [invitation, setInvitation] = useState("");
   const [address, setAddress] = useState(given);
   const [code, setCode] = useState("");
@@ -73,7 +96,7 @@ export function PairingEntry({
         banner={banner}
         footer={{ actions: [{ label: x.manual, onPress: again("manual") }, { label: x.openInvitation, onPress: again("invite"), primary: true }] }}
       >
-        <PageHeading eyebrow={x.eyebrow} title={x.invalid[invalid]} lead={invalid === "address" ? x.addressLead : x.invalidLead} />
+        <PageHeading title={x.invalid[invalid]} lead={invalid === "address" ? x.addressLead : x.invalidLead} />
         <Panel>
           <FactCard fact={{ caption: x.nothingSent, title: x.useInvitation, lines: [x.useInvitationLine] }} />
         </Panel>
@@ -84,51 +107,54 @@ export function PairingEntry({
   if (mode === "invite") {
     const empty = invitation.trim() === "";
     return (
-      <AddHostShell
-        step={0}
-        title={x.invite.title}
-        onClose={onClose}
-        banner={banner}
-        footer={{ actions: [{ label: x.previous, onPress: onAddHost }, { label: x.continueChecking, onPress: openInvitation, primary: true, disabled: empty }] }}
-      >
-        <PageHeading eyebrow={x.eyebrow} title={x.invite.title} lead={x.invite.lead} />
-        <Panel side={<Note title={x.invite.checkTitle}>{x.invite.check}</Note>}>
-          <Field label={x.invite.field} value={invitation} onChange={setInvitation} placeholder={x.invite.placeholder} multiline note={empty ? x.invite.note : x.invite.entered} />
-        </Panel>
+      <AddHostShell step={0} title={x.invite.title} onClose={onClose} banner={banner}>
+        <PageHeading title={x.invite.title} lead={x.invite.lead} />
+        <View style={styles.blocks}>
+          <Field label={x.invite.field} value={invitation} onChange={setInvitation} placeholder={x.invite.placeholder} multiline />
+          <ButtonColumn>
+            <Button label={x.review} onPress={openInvitation} primary disabled={empty} />
+            {back}
+          </ButtonColumn>
+          <RowGroup>
+            <SettingRow icon="server" label={x.invite.instead} detail={x.invite.insteadDetail} onPress={() => onMode("manual")} />
+          </RowGroup>
+        </View>
       </AddHostShell>
     );
   }
 
+  // K3: the device found nearby, its address filled in; KM otherwise.
+  const f = x.foundPage;
+  const title = found === undefined ? x.manualPage.title : f.title;
   return (
-    <AddHostShell
-      step={0}
-      title={x.manualPage.title}
-      onClose={onClose}
-      banner={banner}
-      footer={{
-        actions: [
-          {
-            label: x.manualPage.check,
-            onPress: () => start({ address, routes: [address], code, generation: null, expected: null }, name.trim() || deviceName),
-            primary: true,
-            disabled: address.trim() === "" || code.trim() === "",
-          },
-        ],
-      }}
-    >
-      <PageHeading eyebrow={x.eyebrow} title={x.manualPage.title} lead={x.manualPage.lead} />
-      <Panel
-        side={
-          <>
-            <Note title={x.manualPage.credentialsTitle}>{x.manualPage.credentials}</Note>
-            <Note title={x.manualPage.advancedTitle}>{x.manualPage.advanced}</Note>
-          </>
-        }
-      >
-        <Field label={x.manualPage.address} value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" note={x.manualPage.addressNote} />
-        <Field label={x.manualPage.code} value={code} onChange={setCode} placeholder="ABCD-EFGH" note={x.manualPage.codeNote} />
+    <AddHostShell step={0} title={title} up={found === undefined ? undefined : { label: f.nearby, onPress: found.onNearby }} onClose={onClose} banner={banner}>
+      <PageHeading title={title} lead={found === undefined ? x.manualPage.lead : f.lead} />
+      <View style={styles.blocks}>
+        <Field label={x.manualPage.address} value={address} onChange={setAddress} placeholder="https://my-computer.local:8091" />
+        <Field label={x.manualPage.code} value={code} onChange={setCode} placeholder="ABCD-EFGH" />
         <Field label={x.manualPage.name} value={name} onChange={setName} note={x.manualPage.nameNote} />
-      </Panel>
+        <ButtonColumn>
+          <Button
+            label={x.review}
+            onPress={() => start({ address, routes: [address], code, generation: null, expected: null }, name.trim() || deviceName)}
+            primary
+            disabled={address.trim() === "" || code.trim() === ""}
+          />
+          {/* K3's page before, Nearby: in Settings' path there; in the first use, a step back. */}
+          {found !== undefined && !underSettings ? <Button label={x.previous} onPress={found.onNearby} /> : null}
+        </ButtonColumn>
+        {found !== undefined ? (
+          <RowGroup>
+            <InfoRow label={hostOf(given)} value={f.found} lines={[f.grants]} />
+            {found.scans ? (
+              <SettingRow icon="qr-code" label={f.scan} detail={f.scanDetail} onPress={found.onScan} />
+            ) : (
+              <SettingRow icon="qr-code" label={words.welcome.noScan} detail={words.welcome.noScanDetail} onPress={found.onScan} />
+            )}
+            <SettingRow icon="link" label={f.link} detail={f.linkDetail} onPress={() => onMode("invite")} />
+          </RowGroup>
+        ) : null}
+      </View>
     </AddHostShell>
   );
 }
@@ -161,6 +187,7 @@ export function SaveChoice({ failed, onContinue, onClose, banner }: { readonly f
 }
 
 const styles = StyleSheet.create({
+  blocks: { gap: space.lg },
   heading: { ...type.reading, color: colors.text, marginTop: space.md, marginBottom: space.xs },
   note: { ...type.body, color: colors.textSecondary, marginTop: space.sm },
 });

@@ -191,6 +191,7 @@ export function TextLink({
   strong = false,
   flush = false,
   pill = false,
+  maxWidth,
 }: {
   readonly label: string;
   readonly onPress: () => void;
@@ -200,6 +201,9 @@ export function TextLink({
   readonly flush?: boolean;
   /** Outlined and rounded (a phone's header): its label at most two lines, said whole. */
   readonly pill?: boolean;
+  /** Its label's widest (a path's crumb, Figma Hierarchy): one line, an ellipsis beyond it, said
+   * whole. */
+  readonly maxWidth?: number;
 }) {
   const { focused, hovered, handlers } = useInteraction();
   return (
@@ -212,7 +216,7 @@ export function TextLink({
       style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.linkHover, pressed && styles.pressed, focused && LINK_FOCUS]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
-      <Text style={[styles.linkText, strong && styles.linkStrong]} numberOfLines={pill ? 2 : undefined}>
+      <Text style={[styles.linkText, strong && styles.linkStrong, maxWidth !== undefined && { maxWidth }]} numberOfLines={maxWidth !== undefined ? 1 : pill ? 2 : undefined}>
         {label}
       </Text>
     </Pressable>

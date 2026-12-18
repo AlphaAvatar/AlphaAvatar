@@ -44,7 +44,8 @@ const press = (label: string) => act(() => fireEvent.press(screen.getByLabelText
 describe("scanning the computer's code", () => {
   it("C16: the camera runs while the page is in use; an invitation read is handed on once, as read, however often the camera reads it", async () => {
     const { given, view } = await show("granted");
-    expect(screen.getByText("Scan the computer's code")).toBeTruthy();
+    expect(screen.getByText("Scan an invitation")).toBeTruthy(); // Figma KS
+    expect(screen.getByText("Point the camera at the code shown in Access on the other device.")).toBeTruthy();
     expect(screen.getByText("Only scan a code from a computer you trust.")).toBeTruthy();
     expect(view.seen.active).toBe(true);
     await view.read(INVITATION);
@@ -115,7 +116,7 @@ describe("scanning the computer's code", () => {
     expect(given.onInvitation).not.toHaveBeenCalled();
   });
 
-  it.each(["Cancel scan", "Enter address & code, Use connection details from the Host owner", "Open invitation, Paste an invitation shared by the Host owner"])("left (%s): a code the camera reads late is never handed on", async (label) => {
+  it.each(["Cancel scan", "Open a link instead, Use this if the camera is unavailable."])("left (%s): a code the camera reads late is never handed on", async (label) => {
     const { given, view } = await show("granted");
     const late = view.seen.onCode!;
     await press(label);
@@ -123,9 +124,10 @@ describe("scanning the computer's code", () => {
     expect(given.onInvitation).not.toHaveBeenCalled();
   });
 
-  it("C16: Cancel scan is the neutral way back to Add a Host; the other ways in are rows", async () => {
+  it("KS: in the first use, Cancel scan is the neutral way back to Add a Host (in Settings, the path above is); the other way in, a link instead, a row", async () => {
     const { given } = await show("granted");
-    expect(screen.getByText("Other connection methods")).toBeTruthy();
+    expect(screen.getByLabelText("Open a link instead, Use this if the camera is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Other connection methods")).toBeNull();
     expect(StyleSheet.flatten(screen.getByLabelText("Cancel scan").props.style).backgroundColor).not.toBe(colors.primary); // Neutral
     await press("Cancel scan");
     expect(given.onCancel).toHaveBeenCalledTimes(1);
@@ -150,19 +152,21 @@ describe("scanning the computer's code", () => {
     expect(screen.getByText(/scanning goes on by itself/)).toBeTruthy();
     await press("Open Settings");
     expect(given.onSettings).toHaveBeenCalledTimes(1);
-    await press("Open invitation");
+    await press("Open an invitation");
     expect(given.onOpenInvitation).toHaveBeenCalledTimes(1);
-    await press("Enter address & code, Use another connection method");
+    await press("Enter details, Use another connection method");
     expect(given.onManual).toHaveBeenCalledTimes(1);
   });
 
-  it("no camera here (a simulator, C16b): the other ways in; Check again only where there is a camera to look for", async () => {
+  it("KN, no camera here (a simulator, a browser): the invitation and the details as rows; Check again only where there is a camera to look for", async () => {
     const { given, view } = await show("unavailable");
-    expect(screen.getByText("No camera available")).toBeTruthy();
-    expect(screen.getByText(/No pairing request has been created/)).toBeTruthy();
+    expect(screen.getByText("Can’t use the camera")).toBeTruthy();
+    expect(screen.getByText("On the other device, choose Copy invitation and send the link privately.")).toBeTruthy();
     expect(view.seen.shown).toBe(0);
-    await press("Open invitation");
+    await press("Open an invitation, Paste the link here.");
     expect(given.onOpenInvitation).toHaveBeenCalledTimes(1);
+    await press("Enter details, Use an address and code.");
+    expect(given.onManual).toHaveBeenCalledTimes(1);
     expect(screen.queryByLabelText("Open Settings")).toBeNull();
     expect(screen.queryByLabelText("Check again")).toBeNull();
 

@@ -84,6 +84,14 @@ const DIRECTORY_CHROME = 2 * 10 + space.xs + 12 + 2;
 /** The compact header's left at its shortest (Figma Compact / Previous, min 84). */
 const LEFT_MIN = 84;
 
+/**
+ * The compact header's labels at their widest, by role (Figma Settings / Compact header, Mobile
+ * 5620:136846 and Tablet 5620:136838: text nodes, not the controls holding them): on a phone, the
+ * page above 80 and the directory 104; on a tablet, each ancestor shown 96, the page above 180
+ * and the directory 440. One line each, an ellipsis beyond; said whole.
+ */
+const LABEL_MAX = { phone: { previous: 80, directory: 104 }, tablet: { ancestor: 96, previous: 180, directory: 440 } } as const;
+
 function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
@@ -194,6 +202,7 @@ function shownFunction(nav: NonNullable<ShellProps["nav"]>, pages: string): stri
  * for it (a large text on a narrow phone), never over its neighbours; spoken whole.
  */
 function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
+  const { compact } = useLayout();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const t = useText();
@@ -224,7 +233,7 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
         onPress={show}
         style={({ pressed }) => [styles.directory, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && FOCUS_RING]}
       >
-        <Text numberOfLines={1} style={styles.directoryText}>
+        <Text numberOfLines={1} style={[styles.directoryText, { maxWidth: compact ? LABEL_MAX.phone.directory : LABEL_MAX.tablet.directory }]}>
           {label}
         </Text>
         <Icon name="open-directory" />
@@ -343,11 +352,11 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
                       ›
                     </Text>
                   ) : null}
-                  <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
+                  <TextLink label={crumb.label} hint={t.shell.up} flush maxWidth={index === trail.length - 1 ? LABEL_MAX.tablet.previous : LABEL_MAX.tablet.ancestor} onPress={crumb.onPress} />
                 </Fragment>
               ))}
             </View>
-            <Text accessibilityRole="header" style={styles.compactTitle}>
+            <Text accessibilityRole="header" numberOfLines={1} style={styles.compactTitle}>
               {location.title}
             </Text>
           </View>
@@ -370,7 +379,7 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
         // Hidden from screen readers on every platform (`aria-hidden`: the Web has no other way).
         <View testID="compact-measure-box" style={styles.measure} pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <View testID="compact-measure-room" style={styles.measureRoom}>
-            <Text testID="compact-measure" style={styles.directoryText} onLayout={(event) => setMiddle(event.nativeEvent.layout.width + DIRECTORY_CHROME)}>
+            <Text testID="compact-measure" style={styles.directoryText} onLayout={(event) => setMiddle(Math.min(event.nativeEvent.layout.width, compact ? LABEL_MAX.phone.directory : LABEL_MAX.tablet.directory) + DIRECTORY_CHROME)}>
               {shownFunction(nav, t.shell.pages)}
             </Text>
           </View>
@@ -574,7 +583,7 @@ const styles = StyleSheet.create({
   directory: { minHeight: size.control, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: 10, paddingVertical: space.xxs, borderRadius: 22, borderWidth: 1 },
   directoryText: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text, textAlign: "center", flexShrink: 1 },
   previous: { minHeight: size.control, minWidth: 84, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: space.xs, borderRadius: 22, borderWidth: 1 },
-  previousText: { ...type.labelMedium, color: colors.text, maxWidth: 180, flexShrink: 1 },
+  previousText: { ...type.labelMedium, color: colors.text, maxWidth: LABEL_MAX.phone.previous, flexShrink: 1 },
   exit: { width: size.control, height: size.control, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },
   menuHovered: { backgroundColor: colors.actionHover },
   menuPressed: { opacity: 0.8 },

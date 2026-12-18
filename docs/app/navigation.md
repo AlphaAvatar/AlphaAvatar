@@ -35,7 +35,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 - Remote access is a page of Access's (Figma RA00): a row of Access for any paired device, one that may not manage access included (it sees it view only); the path goes up to Access, and its Connection facts (RA14) add themselves after it.
 - Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
-- Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (Hosts on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
+- Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (devices on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
 - The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Access on this Mac, from Access; each setting a view of its own), `/host-window/request` and `/host-window/recovery` (`?next=remote`: back to Remote access once verified).
 
 ## Leaving, going up, closing and cancelling
@@ -100,7 +100,7 @@ Adding a Host (`screens/settings/hosts/add`) has several entries, and each shows
 
 | Entry | What it opens |
 | --- | --- |
-| First use (the App on a phone, the Web App) | Add a Host (Figma D00): open an invitation, scan one where the device can, Get AlphaAvatar, advanced connection (address and code), saved Hosts when there are some. |
+| First use (the App on a phone, the Web App) | Add a Host (Figma K0): three groups. Nearby: devices on this network (a browser's page says it cannot look). With an invitation: scan one where the device can (elsewhere, Can't scan a code? says why), or open one. More options: enter details (address and code), saved Hosts when there are some, Get AlphaAvatar. |
 | First use (the desktop application) | This computer's Host's page, in Settings' frame (Figma O74–O81): the application connects it by itself. |
 | Settings → Connect another device; Hosts → Add Host | Add a Host, as a page of Settings, on every client (the desktop application's too). |
 | Settings → Set up a Host | Get AlphaAvatar (Figma O10; O11 on a phone): where to install, the downloads, and, for a browser on the computer whose Host is already installed, Authorize this browser. |
@@ -131,7 +131,7 @@ The layouts follow the design's four frames, chosen by the width the text has (t
 
 Every layout keeps the same order of focus as it reads: navigation, header, page, the page's actions.
 A page's actions follow its content, inside the scroll: from the text's edge, the main one last; on a phone one under another, each the column's width, the main one first.
-The compact header's middle stays centered while the left leaves it room, moves right of a long left (at least 12 points from each side). Short even then, the left shortens its name first, to its shortest; only then (a large text on a narrow phone) does the middle's label end in an ellipsis on one line, never over its neighbours; both are said whole. The menu opens under it. Settings itself has no page above: on a phone it shows only Back to app; its title is the page's heading.
+The compact header's middle stays centered while the left leaves it room, moves right of a long left (at least 12 points from each side). Short even then, the left shortens its name first, to its shortest; only then (a large text on a narrow phone) does the middle's label end in an ellipsis on one line, never over its neighbours; both are said whole. Each label has its role's widest, as a text: on a phone the page above 80 and the middle's 104; on a tablet each ancestor of the path 96, the page above 180 and the middle's 440 (the 84 + 140 a phone 320 wide shares is the two controls', not their labels'). The menu opens under it. Settings itself has no page above: on a phone it shows only Back to app; its title is the page's heading.
 A section's functions are not numbered; a flow's steps are, and only the column shows them.
 The section menu says which function is current; choosing another takes this page's place, and the current one, the scrim or Escape only closes it.
 This App's pages have no menu without the column (Figma S01, C04): Settings itself lists them, and each goes up to it. A page reached by a link whose function is not listed for this device (a Host's Access before pairing) is named in the menu as itself; no other function is said to be current, and the restriction stays.

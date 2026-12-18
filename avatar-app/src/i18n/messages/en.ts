@@ -6,6 +6,9 @@ import { hostWindow } from "./window/en";
 
 /** The App's interface text in English, by where it is shown. The shape every language gives.
  * A function's own text (a Host's pages, Access, adding a Host, the Host window) is in its folder. */
+/** Names joined as a sentence lists them. */
+const listed = (names: readonly string[]): string => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
 export const en = {
   access,
   remote,
@@ -111,19 +114,21 @@ export const en = {
     reduceTransparency: "Reduce transparency",
     reduceTransparencyDetail: "Use opaque surfaces without blur.",
     /** Where the system's own setting already reduces it, whatever the App's. */
-    systemReduces: "This device's settings already reduce it.",
+    /** Appended to a switch's note when the system's own setting is on (the App cannot undo it). */
+    systemMotion: "Already on in system settings. Turning this off in the App won’t override the system.",
+    systemTransparency: "Already on in system settings. The system still requires opaque backgrounds when the App switch is off.",
+    withSystem: (detail: string, system: string) => `${detail} ${system}`,
     /** Under the groups: how saving stands, naming the changes it is about (`what`, a list). */
     note: {
-      saved: (_what: string): string => "Changes apply on this device. Save status is shown with each change.",
-      saving: (what: string) => `Your change to ${what} applies now. Saving it is not yet confirmed.`,
-      checking: (what: string) => `Checking that your change to ${what} was saved.`,
-      failed: (what: string) => `Your change to ${what} wasn't saved on this device. It applies until the App restarts.`,
-      unknown: (what: string) => `Your change to ${what} isn't confirmed saved yet.`,
+      saved: (_names: readonly string[]): string => "Changes apply on this device. Save status is shown with each change.",
+      saving: (names: readonly string[]) => `Your change to ${listed(names)} applies now. Saving it is not yet confirmed.`,
+      checking: (names: readonly string[]) => `Checking that your change to ${listed(names)} was saved.`,
+      failed: (names: readonly string[]) => `${listed(names)} ${names.length > 1 ? "weren’t" : "wasn’t"} saved. ${names.length > 1 ? "Your choices still apply" : "Your choice still applies"} here.`,
+      unknown: (names: readonly string[]) =>
+        `We can’t confirm whether ${listed(names)} ${names.length > 1 ? "were" : "was"} saved. ${names.length > 1 ? "Your choices still apply" : "Your choice still applies"} here.`,
     },
     /** The store could not be read: nothing is known saved. */
     notRead: "Saved preferences couldn't be read on this device: what is shown may not be saved.",
-    /** Names joined as a sentence lists them. */
-    list: (names: readonly string[]): string => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`),
     saveAgain: "Save again",
     keepChecking: "Keep checking",
   },
