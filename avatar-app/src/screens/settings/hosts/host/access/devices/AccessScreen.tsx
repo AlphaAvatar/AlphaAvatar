@@ -9,16 +9,18 @@
  * uses it; the rules behind them are the service's (services/access).
  */
 import { useState, type ReactNode } from "react";
+import { StyleSheet, Text as Line, View } from "react-native";
 
-import { Body, ButtonRow, FactCard, Grid, GridCell, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
+import { Body, ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
 import { QrCode } from "../../../../../../components/content/qr-code";
 import { Dialog } from "../../../../../../components/controls/dialog";
 import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { DeviceView, PairingRequest } from "../../../../../../protocol";
 import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/access/host-access";
 import type { SwitchState } from "../../../../../../services/access/remote/access-switch";
+import { colors, space, type } from "../../../../../../theme";
 
 /** Handing an invitation's link on, each way only where the platform can (from the route). */
 /** Handing the invitation on: copying may still fail where offered; a share sheet closed without
@@ -62,17 +64,30 @@ type Form = "new" | "another";
 
 type Text = Messages["access"];
 
-/** What a page shows: `top` before its facts, `body` after them. */
+/** A way on from a page (Figma's navigation row, in the page's card). */
+interface Row {
+  readonly label: string;
+  readonly detail?: string;
+  readonly onPress: () => void;
+}
+
+/** What a page shows: `top` before its facts, `body` after them. `card`: the design's Rows /
+ * Information (Figma 4282:6473): each fact a row (its name, what it says, its evidence), the
+ * page's `rows` in the same card, `top` above it, a `note` as a line under it and `progress` (a
+ * task under way, its verb) as a busy action; the views not aligned yet keep the panel. */
 interface Shown {
   readonly title: string;
   readonly lead?: string;
   readonly notice?: string;
   readonly top?: ReactNode;
   readonly facts?: readonly FactModel[];
+  readonly rows?: readonly Row[];
   readonly body?: ReactNode;
   readonly note?: string;
   readonly status?: string;
+  readonly progress?: string;
   readonly actions?: readonly ButtonProps[];
+  readonly card?: boolean;
 }
 
 /** What every view is built from. */
@@ -86,34 +101,81 @@ interface Ctx {
   readonly open: (focus: Focus) => void;
   readonly confirming: boolean;
   readonly setConfirming: (shown: boolean) => void;
+  /** Invite a device: the invitation not settled first, otherwise the form. */
+  readonly startInvite: () => void;
+  /** The check this page began and is waiting for (its key, `invite` or `decide:<id>`), and how
+   * one is begun: the same operation read again, said so while it lasts. */
+  readonly checking: string | null;
+  readonly check: (key: string, run: () => Promise<void>) => void;
   /** Devices on this network, allowed from here when an invitation reaches no other device. */
   readonly nearby: NearbyOffer | null;
 }
 
-/** Devices on this network as this page offers them (KD-63): the switch as read and changed, and
- * whether its confirmation is shown. */
+/** Devices on this network as this page offers them (KD-63): the switch as read and changed,
+ * whether its confirmation is shown, and whether a change not applied (or not told) was reviewed,
+ * the setting shown again. */
 interface NearbyOffer {
   readonly state: SwitchState;
   readonly allow: () => void;
   readonly check: () => void;
   readonly asking: boolean;
   readonly setAsking: (shown: boolean) => void;
+  readonly reviewed: boolean;
+  readonly setReviewed: (reviewed: boolean) => void;
 }
 
-/** What the invitation not offered says of devices on this network, and how they are allowed:
- * asked first, sent once; its answer lost, read back; allowed, the invitation made again. */
-function nearbyOffer(c: Ctx, again: () => void): Partial<Shown> {
-  const offer = c.nearby;
-  if (offer === null || offer.state.setting === null) return {};
+/** A time as this device shows it. */
+function clock(at: number | null): string | null {
+  return at === null ? null : new Date(at).toLocaleTimeString();
+}
 
-  const n = c.a.invite.nearby;
+/** No address another device can use yet (Figma PI 5989:117448 and its states): devices on this
+ * network allowed from here, asked first, sent once; its answer lost, read back by its request,
+ * never sent again; allowed, the invitation made again. Times only as this side read them (when
+ * a change was confirmed is not kept). Without the switch (not read, or not offered here): said
+ * as not offered. */
+function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
+  const { a, host } = c;
+  const i = a.invite;
+  const offer = c.nearby;
+  if (offer === null || offer.state.setting === null) {
+    return { card: true, title: i.unreachable, lead: problem, facts: [{ caption: i.invitation, title: i.notOffered, lines: [i.notOfferedLine] }], note: i.unreachableNote };
+  }
+
+  const n = i.nearby;
   const change = offer.state.change;
-  const allow: ButtonProps = { label: n.allow, onPress: () => offer.setAsking(true), primary: true };
+  const time = clock(offer.state.readAt);
+  const on = offer.state.setting.nearby;
+  const setting = (value: string): FactModel => ({ caption: n.caption, title: value, lines: [n.read(host, time)] });
+  const review: ButtonProps = { label: n.review, onPress: () => offer.setReviewed(true), primary: true };
+  if (change.step === "sending") return { card: true, title: n.allowingTitle, lead: n.allowingLead(host), progress: n.saving };
+  if (change.step === "done" && change.what === "nearby" && change.on) {
+    return { card: true, title: n.readyTitle, lead: n.readyLead(host), facts: [{ caption: n.caption, title: n.allowed, lines: [n.confirmed(host)] }], actions: [{ label: n.again, onPress: again, primary: true }] };
+  }
+  if (change.step === "unknown") {
+    if (change.checking) return { card: true, title: n.checkingTitle, lead: n.checkingLead, progress: n.checking };
+    return {
+      card: true,
+      title: n.unknownTitle,
+      lead: n.unknownLead(host),
+      facts: [{ caption: n.caption, title: n.lastKnown(on ? n.allowed : n.off), lines: [n.outdated(host, time)] }],
+      actions: [{ label: n.check, onPress: offer.check, primary: true }],
+    };
+  }
+  if (change.step === "not_applied" && !offer.reviewed) {
+    return { card: true, title: n.notAppliedTitle, lead: n.notAppliedLead(host), facts: [{ caption: n.original, title: n.notApplied, lines: [host] }, setting(on ? n.allowed : n.off)], actions: [review] };
+  }
+  if (change.step === "untold" && !offer.reviewed) {
+    return { card: true, title: n.untoldTitle, lead: n.untoldLead(host), facts: [{ caption: n.original, title: n.untold, lines: [host] }, setting(on ? n.allowed : n.off)], actions: [review] };
+  }
+  const notice = change.step === "refused" ? n.refused(change.code) : undefined;
+  // Allowed, and still no address another device can reach: made again once it has one.
+  if (on) return { card: true, title: n.addressTitle, lead: n.addressLead(host), notice, facts: [setting(n.pending)], actions: [{ label: n.again, onPress: again, primary: true }] };
   const dialog = (
     <Dialog
       visible={offer.asking}
       title={n.dialogTitle}
-      lead={n.dialogLead(c.host)}
+      lead={n.dialogLead(host)}
       onCancel={{ label: n.cancel, onPress: () => offer.setAsking(false) }}
       actions={[
         {
@@ -126,18 +188,10 @@ function nearbyOffer(c: Ctx, again: () => void): Partial<Shown> {
         },
       ]}
     >
-      <Body>{n.dialogLine}</Body>
+      <Body>{n.dialogLine(host)}</Body>
     </Dialog>
   );
-  if (change.step === "sending") return { status: n.allowing, actions: [] };
-  if (change.step === "done" && change.what === "nearby" && change.on) return { notice: n.allowed, actions: [{ label: n.again, onPress: again, primary: true }] };
-  if (change.step === "unknown") {
-    const card: FactModel = { caption: n.caption, title: n.unknown, tone: "waiting", lines: [n.unknownLine(c.host)] };
-    return { facts: [card], actions: [{ label: n.check, onPress: offer.check, primary: true, busy: change.checking ? n.checking : null }] };
-  }
-  const notice = change.step === "refused" ? n.refused(change.code) : change.step === "not_applied" ? n.notApplied(c.host) : change.step === "untold" ? n.untold(c.host) : undefined;
-  if (offer.state.setting.nearby) return { notice: notice ?? n.on };
-  return { notice, facts: [{ caption: n.caption, title: n.allow, lines: [n.line] }], actions: [allow], body: dialog };
+  return { card: true, title: n.title, lead: n.lead(host), notice, facts: [setting(n.off)], actions: [{ label: n.allow, onPress: () => offer.setAsking(true), primary: true }], body: dialog };
 }
 
 /** Every device uses Avatar; what it was given besides (Figma P00's three permissions). */
@@ -147,6 +201,11 @@ function scopeLabels(list: readonly string[], a: Text): string[] {
 
 function scopes(list: readonly string[], a: Text): string {
   return scopeLabels(list, a).join(" · ");
+}
+
+/** The exact grants a request asks for (Figma P3: manage, pair), Avatar's use alone when none. */
+function grants(list: readonly string[], a: Text): string {
+  return list.length === 0 ? a.scope.use : list.map((scope) => (scope === "manage" ? a.scope.manage : scope === "pair" ? a.scope.pair : scope)).join(" · ");
 }
 
 function comparison(code: string): string {
@@ -168,7 +227,8 @@ function stale(state: AccessState, host: string, a: Text): string | undefined {
   return a.stale(host, state.problem, new Date(state.confirmedAt).toLocaleTimeString());
 }
 
-/** A change not sent, or refused, in words. */
+/** A change not sent, or refused, in words; refused as not this device's to do, its permission
+ * changed since the page was read. */
 function refusal(code: string, host: string, what: "create" | "decide" | "revoke", a: Text): string {
   const r = a.refusal;
   if (code === "held") return r.held(host);
@@ -176,6 +236,7 @@ function refusal(code: string, host: string, what: "create" | "decide" | "revoke
   if (code === "clearing") return r.clearing;
   if (code === "not_made") return r.notMade(host);
   if (code === "pairing_code_changed") return r.codeChanged(host);
+  if (code === "forbidden") return r.forbidden[what](host);
   return r[what](host, code);
 }
 
@@ -189,11 +250,48 @@ function attemptSaid(code: string, host: string, a: Text): string {
 function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (props: AccessFrame) => ReactNode; readonly up?: () => void }) {
   const a = useText().access;
   const facts = shown.facts ?? [];
+  const rows = shown.rows ?? [];
+  const footer = shown.actions === undefined && shown.status === undefined ? undefined : { status: shown.status, actions: shown.actions ?? [] };
+  if (shown.card) {
+    return frame({
+      inner: up === undefined ? undefined : shown.title,
+      up,
+      footer,
+      children: (
+        <>
+          {shown.notice !== undefined ? <Notice>{shown.notice}</Notice> : null}
+          <PageHeading title={shown.title} lead={shown.lead} />
+          {shown.top !== undefined ? <View style={styles.block}>{shown.top}</View> : null}
+          {facts.length + rows.length > 0 ? (
+            <View style={styles.block}>
+              <RowGroup>
+                {facts.map((fact) => (
+                  <InfoRow key={`${fact.caption}:${fact.title}`} label={fact.caption} value={fact.title} code={fact.code} lines={fact.lines} />
+                ))}
+                {rows.map((row) => (
+                  <SettingRow key={row.label} label={row.label} detail={row.detail} onPress={row.onPress} />
+                ))}
+              </RowGroup>
+            </View>
+          ) : null}
+          {shown.body}
+          {shown.note !== undefined ? <Line style={styles.note}>{shown.note}</Line> : null}
+          {shown.progress !== undefined ? (
+            <View style={styles.block}>
+              <ButtonColumn>
+                <Button label={shown.progress} busy={shown.progress} onPress={() => undefined} />
+              </ButtonColumn>
+            </View>
+          ) : null}
+        </>
+      ),
+    });
+  }
   const boxed = facts.length > 0 || shown.note !== undefined || shown.top !== undefined;
   return frame({
     inner: up === undefined ? undefined : shown.title,
     up,
-    footer: shown.actions === undefined && shown.status === undefined ? undefined : { status: shown.status, actions: shown.actions ?? [] },
+    footer,
     children: (
       <>
         {shown.notice !== undefined ? <Notice>{shown.notice}</Notice> : null}
@@ -216,19 +314,22 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
 
 /* Invitations */
 
-/** P00: what an invitation is, before it is made: the only page whose Create invitation makes
- * one (`create`). Opened for a separate invitation, it says the earlier one stays checked. */
+/** P00 (Figma P1 5948:79269): what an invitation is, before it is made: the only page whose
+ * Create invitation makes one (`create`); what making it ends, said first. Opened for a separate
+ * invitation, it says the earlier one stays checked. */
 function formPage(c: Ctx, another: boolean, create: () => void): Shown {
   const f = c.a.form;
   return {
+    card: true,
     title: c.a.inviteDevice,
     lead: f.lead,
     facts: [
-      ...(another ? [{ caption: f.earlier, title: f.earlierTitle, tone: "waiting" as const, lines: [f.earlierLine] }] : []),
+      ...(another ? [{ caption: f.earlier, title: f.earlierTitle, lines: [f.earlierLine] }] : []),
+      { caption: f.device, title: c.host, lines: [f.forHost(c.host)] },
       { caption: f.requested, title: f.chosenThere, lines: [f.chosenThereLine] },
       { caption: f.expiry, title: f.minutes, lines: [f.setBy(c.host)] },
     ],
-    note: f.note,
+    note: f.impact,
     actions: [{ label: f.cancel, onPress: c.home }, { label: f.create, onPress: create, primary: true }],
   };
 }
@@ -237,9 +338,10 @@ function formPage(c: Ctx, another: boolean, create: () => void): Shown {
 function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
   const s = c.a.separate;
   return {
+    card: true,
     title: s.title,
     lead: s.lead,
-    facts: [{ caption: s.earlier, title: s.earlierTitle, tone: "waiting", lines: [s.earlierLine] }],
+    facts: [{ caption: s.earlier, title: s.earlierTitle, lines: [s.earlierLine] }],
     note: s.note,
     actions: [
       { label: s.notNow, onPress: () => c.setConfirming(false) },
@@ -255,44 +357,53 @@ function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
   };
 }
 
+/** The requests waiting, a way to them from the invitation (Figma P2, PC: View requests): the one
+ * waiting itself where it is the only one and this device decides it, otherwise the list (more
+ * or none waiting, or one decided elsewhere). */
+function requestsRow(c: Ctx): Row {
+  const waiting = c.state.requests;
+  const only = waiting.length === 1 && c.access.mayDecide(waiting[0]!) ? waiting[0]! : null;
+  return { label: c.a.shared.viewRequests, detail: c.a.shared.waiting(waiting.length), onPress: () => (only !== null ? c.open({ view: "request", id: only.id }) : c.home()) };
+}
+
 /** The invitation page for `step`; `again`: its way on while others are held beside it (none:
  * a new one, through the form). */
 function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] | null, out: TextOut, handing: Handing, openForm: (form: Form) => void): Shown {
   const { handed, setHanded, linkShown, setLinkShown } = handing;
   const { a, host, now, access } = c;
   const i = a.invite;
-  const check: ButtonProps = { label: a.continueChecking, onPress: () => void access.checkInvite(), primary: true };
+  // Figma 6064:132026, 132031: the same operation read, said so while it is; nothing made.
+  const reading: Shown = { card: true, title: i.checkingTitle, lead: i.checkingLead, progress: i.checking };
+  const check: ButtonProps = { label: i.check, onPress: () => c.check("invite", () => access.checkInvite()), primary: true };
   const another: ButtonProps = { label: i.startAnother, onPress: () => c.setConfirming(true) };
-  const invite = (label: string): readonly ButtonProps[] => again ?? [{ label, onPress: () => openForm("new"), primary: true }];
   switch (step.step) {
     case "none":
       // Only beside an invitation held: none is made until that one is checked, or another asked for.
-      return { title: i.checking, lead: i.unknownLead(host), actions: again ?? [] };
+      return { card: true, title: i.unconfirmedTitle, lead: i.unknownLead(host), actions: again ?? [] };
     case "creating":
       // P01: leaving goes on with it; the list shows it once made.
       return {
+        card: true,
         title: i.creating,
         lead: i.creatingLead(host),
-        facts: [{ caption: i.invitation, title: i.waitingFor(host), tone: "waiting", lines: [i.approvedKeep] }],
-        status: a.working,
+        facts: [{ caption: i.invitation, title: i.waitingFor(host), lines: [i.approvedKeep] }],
+        progress: i.creatingStatus,
         actions: [{ label: i.leave, onPress: c.home }],
       };
-    case "unreachable": {
-      const notOffered: FactModel = { caption: i.invitation, title: i.notOffered, lines: [i.notOfferedLine] };
-      const offered = nearbyOffer(c, () => openForm("new"));
-      return { title: i.unreachable, lead: step.problem, note: i.unreachableNote, ...offered, facts: [notOffered, ...(offered.facts ?? [])] };
-    }
+    case "unreachable":
+      return nearbyPage(c, step.problem, () => openForm("new"));
     case "unknown": {
-      // P18, and what the last check could not do (no answer; another Host, or the verification
-      // ended); no record yet (`missing`): it may still arrive (the code it replaces still current,
-      // or none replaced: a restarted Host has none again).
+      // P18 (Figma 6064:132026), and what the last check could not do (no answer; another Host,
+      // or the verification ended); no record yet (`missing`): it may still arrive (the code it
+      // replaces still current, or none replaced: a restarted Host has none again).
       if (c.confirming && step.missing) return separatePage(c, openForm);
+      if (c.checking === "invite") return reading;
       return {
-        title: step.unread ? i.unread : step.elsewhere ? i.elsewhereTitle : step.missing ? i.missing : step.pending ? i.pending : i.checking,
+        card: true,
+        title: i.unconfirmedTitle,
         lead: i.unknownLead(host),
         notice: step.unread ? i.unreadNotice(host) : step.elsewhere ? i.elsewhereNotice(host) : step.missing ? i.missingNotice(host) : step.pending ? i.pendingNotice(host) : undefined,
-        facts: [{ caption: i.unknown, title: i.unknownTitle, tone: "waiting", lines: [i.unknownLine] }],
-        note: i.unknownNote,
+        facts: [{ caption: i.invitation, title: i.paused, lines: [i.noneCreated] }],
         actions: [...(step.missing ? [another] : []), check],
       };
     }
@@ -301,9 +412,10 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       // were. Another one only when asked for, and confirmed.
       if (c.confirming) return separatePage(c, openForm);
       return {
+        card: true,
         title: i.untold,
         lead: i.untoldLead(host),
-        facts: [{ caption: i.earlier, title: i.untoldTitle, tone: "waiting", lines: [i.untoldLine(host)] }],
+        facts: [{ caption: i.earlier, title: i.untoldTitle, lines: [i.untoldLine(host)] }],
         note: i.untoldNote,
         actions: [another, { label: i.review, onPress: c.home, primary: true }],
       };
@@ -312,36 +424,48 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       const local = ["held", "storage", "clearing", "not_made"].includes(step.code);
       const changed = step.code === "pairing_code_changed";
       return {
+        card: true,
         title: changed ? i.changed : local ? i.notCreated : i.declined(host),
         lead: refusal(step.code, host, "create", a),
-        facts: [local || changed ? { caption: i.result, title: i.notCreatedTitle, tone: "failed" } : { caption: i.result, title: i.declinedTitle(host), tone: "failed", lines: [i.declinedLine] }],
-        actions: invite(local || changed ? a.inviteDevice : i.reviewPermissions),
+        facts: [local || changed ? { caption: i.result, title: i.notCreatedTitle } : { caption: i.result, title: i.declinedTitle(host), lines: [i.declinedLine] }],
+        actions: again ?? [{ label: local || changed ? a.inviteDevice : i.reviewPermissions, onPress: () => openForm("new"), primary: true }],
       };
     }
     case "shown": {
       const ended = access.invitation(now) ?? "replaced";
       if (ended === "unconfirmed") {
         // Found made by asking: whether it is still current is read from the Host before it is
-        // offered; nothing is made meanwhile.
+        // offered (Figma 6064:132026); nothing is made meanwhile.
+        if (c.checking === "invite") return reading;
         return {
-          title: i.confirming,
+          card: true,
+          title: i.unconfirmedTitle,
           lead: i.confirmingLead(host),
-          facts: [{ caption: i.invitation, title: i.notConfirmed, tone: "waiting", lines: [a.expiresIn(left(step.issued.expires_at, now))] }],
+          facts: [{ caption: i.invitation, title: i.notConfirmed, lines: [a.expiresIn(left(step.issued.expires_at, now))] }],
           note: i.confirmingNote,
           actions: [check],
         };
       }
       if (ended !== "active") {
+        // P06 (Figma P6): a new one, reviewed before it is made; or, beside one held, its way on.
         const said = { expired: i.expired, replaced: i.replaced(host), invalidated: i.invalidated, used: i.used }[ended];
+        return { card: true, ...said, rows: again === null ? [{ label: i.newInvitation, detail: i.newInvitationLine, onPress: () => openForm("new") }] : [], actions: again ?? undefined };
+      }
+      const s = a.shared;
+      const expires = a.expiresIn(left(step.issued.expires_at, now));
+      if (handed === "copied") {
+        // Figma PC: copied; the code again by Show code. Copying grants nothing.
         return {
-          ...said,
-          facts: again === null ? [{ caption: i.next, title: i.nextTitle, lines: [i.nextLine] }] : [],
-          actions: invite(a.inviteDevice),
+          card: true,
+          title: s.copiedTitle,
+          lead: s.copiedLead,
+          facts: [{ caption: host, title: expires, lines: [s.copiedLine] }],
+          rows: [requestsRow(c)],
+          actions: [{ label: s.showCode, onPress: () => setHanded(null) }],
         };
       }
-      // P02: the code first, handing it on right under it; the link said only where it can be
-      // handed on no other way.
-      const s = a.shared;
+      // P02 (Figma P2): the code first, handing it on right under it; the link said only where it
+      // can be handed on no other way, or where asked for.
       const hand: ButtonProps[] = [
         ...(out.copy === null ? [] : [{ label: s.copy, onPress: () => void out.copy!(step.link).then((done) => setHanded(done === "copied" ? "copied" : "copy_failed")), primary: true }]),
         // Each result replaces the one before: a sheet closed without sharing says nothing; one that
@@ -351,33 +475,33 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       const failed = handed === "copy_failed" || handed === "share_failed";
       // The whole link, always to be found: shown by asking, and by itself once handing on failed.
       const linked = hand.length === 0 || failed || linkShown;
+      const requests = requestsRow(c);
       return {
-        title: handed === "copied" ? s.copiedTitle : s.title,
+        card: true,
+        title: s.title(host),
         lead: s.lead,
-        notice: handed === "copied" ? s.copied : handed === "copy_failed" ? s.copyFailed : handed === "share_failed" ? s.shareFailed : undefined,
-        top: (
+        notice: handed === "copy_failed" ? s.copyFailed : handed === "share_failed" ? s.shareFailed : undefined,
+        top: <QrCode text={step.link} size={192} label={s.qr(host)} />,
+        facts: [{ caption: s.code, title: `${step.issued.code} · ${expires}`, lines: [s.codeLine] }, ...(linked ? [{ caption: s.link, title: s.linkTitle, code: step.link }] : [])],
+        body: (
           <>
-            <QrCode text={step.link} size={240} label={s.qr(host)} />
             {hand.length > 0 ? (
-              <ButtonRow>
-                {hand.map((action) => (
-                  <Button key={action.label} {...action} />
-                ))}
-                {failed ? null : <Button label={linkShown ? s.hideLink : s.showLink} expanded={linkShown} onPress={() => setLinkShown(!linkShown)} />}
-              </ButtonRow>
+              <View style={styles.block}>
+                <ButtonColumn>
+                  {hand.map((action) => (
+                    <Button key={action.label} {...action} />
+                  ))}
+                  {failed ? null : <Button label={linkShown ? s.hideLink : s.showLink} expanded={linkShown} onPress={() => setLinkShown(!linkShown)} />}
+                </ButtonColumn>
+              </View>
             ) : null}
+            <View style={styles.block}>
+              <RowGroup>
+                <SettingRow label={requests.label} detail={requests.detail} onPress={requests.onPress} />
+              </RowGroup>
+            </View>
           </>
         ),
-        facts: [
-          { caption: s.manual, title: `${step.issued.code} · ${a.expiresIn(left(step.issued.expires_at, now))}`, tone: "running", lines: [s.manualLine] },
-          ...(linked ? [{ caption: s.link, title: s.linkTitle, code: step.link }] : []),
-        ],
-        body: (
-          <ButtonRow>
-            <Button label={s.viewRequests(c.state.requests.length)} onPress={c.home} />
-          </ButtonRow>
-        ),
-        note: s.note(host),
       };
     }
   }
@@ -392,12 +516,13 @@ function invitePage(c: Ctx, form: Form | null, out: TextOut, handing: Handing, o
   if (step.step === "none" && beside === 0) return formPage(c, false, create);
   if (beside === 0 || step.step === "unknown") return invitationPage(c, step, null, out, handing, openForm);
   if (c.confirming) return separatePage(c, openForm);
-  const check: ButtonProps = { label: c.a.continueChecking, onPress: () => void c.access.checkInvite(), primary: true };
+  if (c.checking === "invite") return { card: true, title: c.a.invite.checkingTitle, lead: c.a.invite.checkingLead, progress: c.a.invite.checking };
+  const check: ButtonProps = { label: c.a.invite.check, onPress: () => c.check("invite", () => c.access.checkInvite()), primary: true };
   const shown = invitationPage(c, step, [{ label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }, check], out, handing, openForm);
   const actions = shown.actions ?? [];
   return {
     ...shown,
-    facts: [{ caption: c.a.invite.earlier, title: c.a.invite.heldTitle, tone: "waiting", lines: [c.a.invite.heldLine(c.host)] }, ...(shown.facts ?? [])],
+    facts: [{ caption: c.a.invite.earlier, title: c.a.invite.heldTitle, lines: [c.a.invite.heldLine(c.host)] }, ...(shown.facts ?? [])],
     actions: actions.some((action) => action.label === check.label) ? actions : [...actions, { ...check, primary: false }],
   };
 }
@@ -411,99 +536,94 @@ function codeFact(request: PairingRequest, a: Text): FactModel {
 function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undefined, staleNotice: string | undefined): Shown {
   const { a, host, access } = c;
   const r = a.request;
-  const details = (
-    <RowGroup>
-      <SettingRow label={r.details} detail={r.detailsLine} onPress={() => c.open({ view: "details", id: request.id })} />
-    </RowGroup>
-  );
+  const device = request.device_name;
+  const details: Row = { label: r.details, detail: r.detailsLine, onPress: () => c.open({ view: "details", id: request.id }) };
   if (!access.mayDecide(request) && (step === undefined || step.step === "refused")) {
     // Made at the Host's own computer: its own user decides it there; shown (as last confirmed,
     // after a reading that failed), never decided here.
     return {
+      card: true,
       title: r.browser,
       lead: r.browserLead(comparison(request.comparison_code), host),
       notice: staleNotice,
       facts: [
         { ...codeFact(request, a), lines: [r.browserCodeLine(host)] },
-        { caption: r.client, title: r.clientTitle(host, request.device_name), lines: [r.clientLine] },
-        { caption: r.access, title: scopes(request.scopes, a) },
+        { caption: r.client, title: r.clientTitle(host, device), lines: [r.clientLine] },
+        { caption: r.access, title: grants(request.scopes, a) },
       ],
-      body: details,
+      rows: [details],
     };
   }
-  const deciding = [{ caption: r.hostCaption(host), title: r.from(request.device_name), lines: [r.nameNotProof] }, codeFact(request, a)];
   switch (step?.step) {
     case undefined:
     case "refused": {
+      // P03 (Figma P3): the code compared, the exact grants asked for (approving grants them: the
+      // App sends its scopes), its name only the request's own claim; its details a row away.
       const blocked = !access.decidable(request.id);
-      // Approving grants what was asked (the App sends its scopes): said before deciding.
-      const asked = scopes(request.scopes, a);
       return {
-        title: r.approveTitle,
-        lead: r.approveLead,
+        card: true,
+        title: r.allowTitle(device),
+        lead: r.allowLead(device),
         notice: step?.step === "refused" ? `${refusal(step.code, host, "decide", a)} ${r.checkAgain}` : blocked ? r.blocked : staleNotice,
-        facts: deciding,
-        body: (
-          <>
-            <Grid>
-              <GridCell>
-                <FactCard fact={{ caption: r.requestedBy(request.device_name), title: asked }} />
-              </GridCell>
-              <GridCell>
-                <FactCard fact={{ caption: r.ifApproved, title: asked, lines: [request.scopes.includes("pair") ? r.pairIncluded : r.pairExcluded], testID: "granted" }} />
-              </GridCell>
-            </Grid>
-            {details}
-          </>
-        ),
+        top: <ComparisonCode caption={r.code} code={request.comparison_code} />,
+        facts: [{ caption: r.access, title: grants(request.scopes, a), lines: [r.forHost(host)] }],
+        rows: [details],
         actions: blocked ? [] : [{ label: r.reject, onPress: () => void access.reject(request) }, { label: r.approve, onPress: () => void access.approve(request), primary: true }],
       };
     }
     case "deciding":
-      return { title: r.recording, lead: step.decision === "approve" ? r.recordingApproval(host) : r.recordingRejection(host), status: a.working, facts: deciding };
+      // P13: sent; leaving goes on with it, and nothing else is decided meanwhile.
+      return {
+        card: true,
+        title: r.recording,
+        lead: r.recordingLead(host, device),
+        facts: [{ caption: r.yourDecision, title: step.decision === "approve" ? r.approveDevice(device) : r.declineDevice(device), lines: [r.waitingFor(host)] }],
+        note: r.recordingNote,
+        progress: r.recordingStatus,
+      };
     case "approved":
       if (step.access === "gone") {
         // O37: an approval is history; the access it gave is gone since.
         return {
+          card: true,
           title: r.removed,
           lead: r.removedLead(host),
           facts: [
             { caption: r.earlier, title: r.approved, lines: [r.decisionRecord] },
-            { caption: r.current, title: r.removedTitle, tone: "inactive" },
+            { caption: r.current, title: r.removedTitle },
           ],
           note: r.removedNote,
           actions: [{ label: a.reviewDevices, onPress: c.home }],
         };
       }
-      return {
-        title: r.approvedTitle,
-        lead: r.approvedLead,
-        facts: [{ caption: r.approval, title: r.granted(a.all(scopeLabels(request.scopes, a))), tone: "healthy", lines: [r.confirmedBy(host)] }],
-        note: r.approvedNote,
-        actions: [{ label: r.viewDevices, onPress: c.home, primary: true }],
-      };
+      // P04 (Figma P4): an approval is history; current access is the devices' list to say.
+      return { card: true, title: r.approvedTitle, lead: r.approvedLead, actions: [{ label: r.done, onPress: c.home, primary: true }] };
     case "rejected":
-      return { title: r.rejectedTitle, lead: r.rejectedLead(host), facts: [{ caption: r.decision, title: r.rejected(request.device_name) }] };
+      // P05 (Figma P5): nothing granted; a new invitation, reviewed before it is made.
+      return { card: true, title: r.rejectedTitle, lead: r.rejectedLead(device), rows: [{ label: r.inviteRow, detail: r.inviteRowLine, onPress: c.startInvite }], actions: [{ label: r.done, onPress: c.home }] };
     case "unknown":
+      // P13 (Figma 6064:132011, 132016): read by its request, never decided again.
+      if (c.checking === `decide:${request.id}`) return { card: true, title: r.checkingTitle, lead: r.checkingLead, progress: r.checking };
       return {
+        card: true,
         title: r.unknownTitle,
         lead: r.unknownLead(host),
         notice: step.unread ? r.unread : step.pending ? r.pendingNotice : undefined,
-        facts: [{ caption: r.unknown, title: r.unknownFact, tone: "waiting" }],
-        note: r.unknownNote(host),
-        actions: [{ label: a.continueChecking, onPress: () => void access.check(request.id), primary: true }],
+        facts: [{ caption: r.original, title: r.resultUnknown(device), lines: [r.noResend] }],
+        actions: [{ label: r.check, onPress: () => c.check(`decide:${request.id}`, () => access.check(request.id)), primary: true }],
       };
     case "untold":
       // O73: the earlier decision not confirmed, never taken for one not approved.
       return {
+        card: true,
         title: r.untold,
         lead: r.untoldLead(host),
-        facts: [{ caption: r.earlier, title: r.untoldTitle, tone: "waiting", lines: [r.untoldLine(host)] }],
+        facts: [{ caption: r.earlier, title: r.untoldTitle, lines: [r.untoldLine(host)] }],
         note: r.untoldNote,
         actions: [{ label: a.reviewDevices, onPress: c.home }],
       };
     case "ended":
-      return { title: r.endedTitle, lead: r.ended(step.state) };
+      return { card: true, title: r.endedTitle, lead: r.ended(step.state), actions: [{ label: r.done, onPress: c.home }] };
   }
 }
 
@@ -514,17 +634,14 @@ function detailsPage(c: Ctx, request: PairingRequest, onConnection: (() => void)
   const code = comparison(request.comparison_code);
   const id: FactModel = { caption: d.id, title: d.providedBy(host), code: request.id, lines: [d.fingerprint(request.fingerprint), a.expiresIn(left(request.expires_at, now)), d.idLine] };
   const back: ButtonProps = { label: d.back, onPress: () => c.open({ view: "request", id: request.id }) };
-  if (request.kind === "local") return { title: d.browserTitle, lead: d.browserLead, facts: [id], note: d.browserNote(code, request.device_name), actions: [back] };
+  if (request.kind === "local") return { card: true, title: d.browserTitle, lead: d.browserLead, facts: [id], note: d.browserNote(code, request.device_name), actions: [back] };
   const read = state.confirmedAt === null ? d.identity : d.read(host, new Date(state.confirmedAt).toLocaleTimeString());
   return {
+    card: true,
     title: d.title,
     lead: d.lead(host, request.device_name),
     facts: [{ caption: d.forHost, title: `${host} · ${request.device_name}`, lines: [read] }, id],
-    body: onConnection === undefined ? undefined : (
-      <RowGroup>
-        <SettingRow label={d.connection} onPress={onConnection} />
-      </RowGroup>
-    ),
+    rows: onConnection === undefined ? [] : [{ label: d.connection, onPress: onConnection }],
     note: d.note(code),
     actions: [back],
   };
@@ -744,6 +861,8 @@ export function AccessScreen({
   const [handed, setHanded] = useState<Handed>(null);
   const [linkShown, setLinkShown] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
   const handing: Handing = { handed, setHanded, linkShown, setLinkShown };
   const open = (next: Focus) => {
     setFocus(next);
@@ -755,8 +874,14 @@ export function AccessScreen({
     setForm(null);
     setHanded(null);
     setLinkShown(false);
+    setReviewed(false);
   };
-  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming, nearby: nearby === undefined ? null : { ...nearby, asking, setAsking } };
+  // A check this page began: said as under way until the same operation's reading ends (the
+  // service reads it once however often asked).
+  const check = (key: string, run: () => Promise<void>) => {
+    setChecking(key);
+    void run().finally(() => setChecking((now) => (now === key ? null : now)));
+  };
   // An invitation not settled (not known, made but not confirmed current, held beside, or one the
   // Host can no longer make): its page first; another only when asked for and confirmed there.
   const unsettled = ["unknown", "creating", "untold"].includes(state.invite.step) || access.invitation(now) === "unconfirmed" || state.heldInvites > 0;
@@ -764,6 +889,8 @@ export function AccessScreen({
     open({ view: "invite" });
     setForm(next);
   };
+  const startInvite = () => (unsettled ? open({ view: "invite" }) : openForm("new"));
+  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming, startInvite, checking, check, nearby: nearby === undefined ? null : { ...nearby, asking, setAsking, reviewed, setReviewed } };
   const create = () => {
     const another = form === "another";
     setForm(null);
@@ -839,7 +966,7 @@ export function AccessScreen({
   // P12: shown as last confirmed, only reading again is offered; a decision not known yet is
   // checked before anything else is decided.
   const unknownDecision = Object.entries(state.decisions).find(([, step]) => step.step === "unknown")?.[0];
-  const invite: ButtonProps = { label: a.inviteDevice, onPress: () => (unsettled ? open({ view: "invite" }) : openForm("new")), primary: unknownDecision === undefined };
+  const invite: ButtonProps = { label: a.inviteDevice, onPress: startInvite, primary: unknownDecision === undefined };
   const clear: ButtonProps[] = state.clearing ? [{ label: a.tryAgain, onPress: () => void access.clear() }] : [];
   const actions: ButtonProps[] =
     !state.current && staleNotice !== undefined
@@ -854,7 +981,7 @@ export function AccessScreen({
                   label: a.continueChecking,
                   onPress: () => {
                     open({ view: "request", id: unknownDecision });
-                    void access.check(unknownDecision);
+                    check(`decide:${unknownDecision}`, () => access.check(unknownDecision));
                   },
                   primary: true,
                 },
@@ -874,3 +1001,8 @@ export function AccessScreen({
   };
   return <Page shown={shown} frame={frame} />;
 }
+
+const styles = StyleSheet.create({
+  block: { marginBottom: space.md },
+  note: { ...type.body, color: colors.textSecondary, marginBottom: space.md },
+});

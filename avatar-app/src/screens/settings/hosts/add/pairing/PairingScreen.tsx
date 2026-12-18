@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { ButtonColumn, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
+import { ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
 import { Dialog } from "../../../../../components/controls/dialog";
 import type { IconName } from "../../../../../components/controls/icons";
 import { Button, type ButtonProps } from "../../../../../components/controls/inputs";
@@ -25,7 +25,7 @@ import type { ConnectionState } from "../../../../../services/connection/connect
 import type { CredentialStage, PairingKind } from "../../../../../services/hosts/host-registry";
 import type { PairingStep, PairingTarget } from "../../../../../services/pairing/pairing";
 import type { ClientProfile } from "../../../../../services/runtime";
-import { colors, fonts, materials, radius, space, type } from "../../../../../theme";
+import { colors, space, type } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 import { PairingEntry, SaveChoice, type EntryMode, type EntryProblem } from "./components/PairingEntry";
 
@@ -96,11 +96,6 @@ export interface PairingScreenProps {
 }
 
 type Words = Messages["add"]["pairing"];
-
-/** A request's comparison code as both sides show it: `123 456`. */
-function requestCode(code: string): string {
-  return `${code.slice(0, 3)} ${code.slice(3)}`;
-}
 
 function hostOf(address: string): string {
   return address.replace(/^https?:\/\//, "");
@@ -786,11 +781,7 @@ const same = (one: Withdrawable | null, other: Withdrawable | null): boolean => 
 function Comparison({ caption, code, line, pending }: { readonly caption: string; readonly code: string | null; readonly line: string; readonly pending: string }) {
   return (
     <View style={styles.comparisonBlock}>
-      <View style={styles.comparison} accessible accessibilityLabel={`${caption}, ${code === null ? pending : requestCode(code)}`}>
-        <Text selectable style={code === null ? styles.pending : styles.code}>
-          {code === null ? pending : requestCode(code)}
-        </Text>
-      </View>
+      <ComparisonCode caption={caption} code={code} pending={pending} />
       {line === "" ? null : <Text style={styles.line}>{line}</Text>}
     </View>
   );
@@ -1080,10 +1071,6 @@ export function PairingScreen(props: PairingScreenProps) {
 
 const styles = StyleSheet.create({
   comparisonBlock: { gap: space.xs, marginBottom: space.md },
-  // Figma KW's Verification / code: its own opaque panel, rounded 16, 20 above and below, centred.
-  comparison: { backgroundColor: materials.opaque, borderRadius: radius.lg, paddingVertical: 20, paddingHorizontal: space.md, alignItems: "center" },
-  code: { fontFamily: fonts.semibold, fontSize: 32, lineHeight: 40, letterSpacing: 0.96, color: colors.text, textAlign: "center" },
-  pending: { ...type.reading, color: colors.text, textAlign: "center" },
   line: { ...type.body, color: colors.textSecondary },
   note: { ...type.body, color: colors.textSecondary, marginVertical: space.md },
   facts: { marginBottom: space.md },

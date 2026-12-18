@@ -286,7 +286,7 @@ The Host's side is in the [Host guide](../cli/host.md#remote-access).
 
 ### Devices on this network, from Access
 
-When an invitation names no route another device can use (the Host reached on its own computer only), Access offers to allow devices on this network: asked first (what the Host then does, and that being found grants nothing), then the switch changed as on the Remote access page (written down first, sent once, read back when its answer was lost), and then the invitation made again. In the owner's window it goes through the window's bridge, the owner verified, as the window's other changes; on a paired device it needs `pair`, as the Host checks.
+When an invitation names no route another device can use (the Host reached on its own computer only), Access offers to allow devices on this network: asked first (what the Host then does, and that being found grants nothing), then the switch changed as on the Remote access page (written down first, sent once, read back when its answer was lost), and then the invitation made again (Figma PI, No address to share yet, and its states: Allow nearby devices?, Allowing, Ready to invite, Change not confirmed and Checking your change, Change not applied, Original result unavailable, No local address yet; the setting with the time this device read it, never a time it does not keep). In the owner's window it goes through the window's bridge, the owner verified, as the window's other changes; on a paired device it needs `pair`, as the Host checks.
 
 ### Devices on this network, and the relay's routes
 

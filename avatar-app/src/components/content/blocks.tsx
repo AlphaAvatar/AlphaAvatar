@@ -6,7 +6,7 @@
 import { Children, type ReactNode } from "react";
 import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 
-import { colors, radius, space, stateColors, type, type StateTone } from "../../theme";
+import { colors, fonts, materials, radius, space, stateColors, type, type StateTone } from "../../theme";
 import { Button, type ButtonProps } from "../controls/inputs";
 import { useLayout, useMaterial } from "../shell/layout";
 
@@ -149,6 +149,20 @@ export function ButtonRow({ children }: { readonly children: ReactNode }) {
   return <View style={styles.buttons}>{children}</View>;
 }
 
+/** A six-digit comparison code (Figma Verification / code, KW and P3): the code alone, large and
+ * centred on its own opaque panel, said with what it is; `pending` in its place while it is not
+ * known yet. Compared on both devices, never typed. */
+export function ComparisonCode({ caption, code, pending = "" }: { readonly caption: string; readonly code: string | null; readonly pending?: string }) {
+  const shown = code === null ? pending : `${code.slice(0, 3)} ${code.slice(3)}`;
+  return (
+    <View style={styles.comparison} accessible accessibilityLabel={`${caption}, ${shown}`}>
+      <Text selectable style={code === null ? styles.comparisonPending : styles.comparisonCode}>
+        {shown}
+      </Text>
+    </View>
+  );
+}
+
 /** Buttons one above another (Figma Actions): each the column's width, at most 360, 12 apart. */
 export function ButtonColumn({ children }: { readonly children: ReactNode }) {
   return <View style={styles.column}>{children}</View>;
@@ -156,6 +170,10 @@ export function ButtonColumn({ children }: { readonly children: ReactNode }) {
 
 const styles = StyleSheet.create({
   heading: { gap: space.sm, marginBottom: space.lg },
+  // Figma Verification / code: its own opaque panel, rounded 16, 20 above and below, centred.
+  comparison: { backgroundColor: materials.opaque, borderRadius: radius.lg, paddingVertical: 20, paddingHorizontal: space.md, alignItems: "center" },
+  comparisonCode: { fontFamily: fonts.semibold, fontSize: 32, lineHeight: 40, letterSpacing: 0.96, color: colors.text, textAlign: "center" },
+  comparisonPending: { ...type.reading, color: colors.text, textAlign: "center" },
   eyebrow: { ...type.overline, color: colors.textSecondary },
   title: { color: colors.text },
   headingRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: space.md, rowGap: space.sm },
