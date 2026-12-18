@@ -551,4 +551,37 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByText(/no update is needed/)).toBeTruthy();
     expect(screen.queryByText(/Update the Host|Update this App/)).toBeNull();
   });
+
+  it("review of 88eb5076, P2: waiting paused here, the Host approving or declining meanwhile is not shown as known (nor as no reply) until resumed; resuming reads that same request", async () => {
+    for (const decision of ["rejected", "approved"] as const) {
+      const host = await startHost();
+      extra.push(host);
+      await open(<Pair />, invitationParams(await code(host)));
+      await fireEvent.press(await screen.findByLabelText("Request access", {}, { timeout: 30_000 }));
+      await find("Waiting for approval");
+      await fireEvent.press(screen.getByLabelText("Pause waiting"));
+      await find("Waiting paused");
+      // A check already under way when paused still brings its answer (and acts on it); none is
+      // started after. Its answer, "pending", is in well within this wait.
+      await act(() => delay(3_000));
+      expect(screen.getByText("Waiting paused")).toBeTruthy();
+
+      // Decided on the Host while this device is not checking: the page keeps saying only that.
+      const id = (await requests(host)).at(-1)!.id;
+      if (decision === "approved") await host.approve(id);
+      else expect((await host.local("POST", `/api/pairing/requests/${encodeURIComponent(id)}/reject`)).status).toBe(200);
+      await act(() => delay(3_000));
+      expect(screen.getByText("Waiting paused")).toBeTruthy();
+      expect(screen.getByText(/^Paused on this device · Latest result not checked$/)).toBeTruthy();
+      expect(screen.queryByText(/hasn’t replied| is paired$|Request declined/)).toBeNull();
+
+      // Resumed: that same request read, the Host's decision found, nothing sent again.
+      await fireEvent.press(screen.getByLabelText("Resume waiting"));
+      await find(decision === "approved" ? / is paired$/ : "Request declined", 60_000);
+      expect(await requests(host)).toHaveLength(1);
+      const origin = new URL(host.url).origin;
+      const submitted = sent.filter((request) => request.origin === origin && request.method === "PUT" && request.path.startsWith("/api/pairing/requests/"));
+      expect(new Set(submitted.map((request) => request.path)).size).toBe(1);
+    }
+  });
 });

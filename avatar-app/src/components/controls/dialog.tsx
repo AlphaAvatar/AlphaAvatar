@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { Animated, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { colors, radius, space, type } from "../../theme";
-import { Button, type ButtonProps } from "./inputs";
+import { Button, useScrollFocus, type ButtonProps } from "./inputs";
 import { useEntrance, useLayout, useMaterial } from "../shell/layout";
 
 /** The dialog's surface: overlay glass, coming in as what opens over a page does. */
@@ -40,11 +40,13 @@ export function Dialog({
   readonly onCancel: { readonly label: string; readonly onPress: () => void };
 }) {
   const { compact } = useLayout();
+  // Its body, scrolled where it is taller than the dialog: a Tab stop of its own then, ringed.
+  const scroll = useScrollFocus();
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onCancel.onPress} supportedOrientations={["portrait", "landscape"]}>
       <View style={styles.scrim}>
         <DialogSurface title={title}>
-          <ScrollView contentContainerStyle={styles.body}>
+          <ScrollView testID="dialog-body" style={scroll.style} contentContainerStyle={styles.body} {...scroll.handlers}>
             <Text accessibilityRole="header" style={[type.headingMedium, styles.title]}>
               {title}
             </Text>

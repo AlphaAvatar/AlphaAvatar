@@ -45,7 +45,10 @@ export default function Pair() {
     return () => pairing.detach();
   }, [pairing]);
 
-  const manual = params.mode === "manual" ? { address: typeof params.address === "string" ? params.address : "", nearby: params.nearby === "1" } : undefined;
+  const manual =
+    params.mode === "manual"
+      ? { address: typeof params.address === "string" ? params.address : "", nearby: params.nearby === "1", saved: typeof params.saved === "string" ? params.saved : null }
+      : undefined;
   const scans = useMemo(() => codeScanner() !== null, []);
   // iOS: Settings (its Local Network switch).
   const settings = useMemo(() => systemSettings(), []);

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Linking, StyleSheet, Text } from "react-native";
 
 import { Note, Panel } from "../../src/components/content/blocks";
+import { Dialog } from "../../src/components/controls/dialog";
 import { Button, TextLink, Toggle } from "../../src/components/controls/inputs";
 import { ChoiceGroup, ChoiceRow, RowGroup, SettingRow } from "../../src/components/controls/settings-rows";
 import { layoutFor } from "../../src/components/shell/layout";
@@ -140,6 +141,42 @@ describe("controls", () => {
     await render(<Button label="Add route" onPress={jest.fn()} disabled />);
     expect(screen.getByLabelText("Add route").props.accessibilityState.disabled).toBe(true);
     expect(StyleSheet.flatten(screen.getByLabelText("Add route").props.style).opacity).toBe(0.42); // Figma Disabled
+  });
+
+  it("review of 88eb5076 (a gap there before, not made by it): a scrolling area the browser gives focus itself (a dialog's body, a page) shows it, a ring inside its edge; focus arriving from inside it is left to what has it; the stop stays", async () => {
+    const style = (element: { props: Record<string, unknown> }) => (StyleSheet.flatten(element.props.style as never) ?? {}) as Record<string, unknown>;
+    const own = (id: string) => ({ target: id, currentTarget: id });
+    const RING = { outlineWidth: 2, outlineColor: colors.focus, outlineStyle: "solid", outlineOffset: -2 };
+
+    // KI, KX: the dialog's body, scrolled where it is taller than the dialog.
+    await render(
+      <Dialog visible title="Device identity" lead="Compare these details on the other device." actions={[]} onCancel={{ label: "Back to review", onPress: jest.fn() }}>
+        <Text>Host ID</Text>
+      </Dialog>,
+    );
+    const body = () => screen.getByTestId("dialog-body");
+    expect(style(body()).outlineWidth).toBeUndefined();
+    expect(body().props.focusable).not.toBe(false); // Its Tab stop, and the arrows that scroll it, stay
+    await fireEvent(body(), "focus", own("body"));
+    expect(style(body())).toMatchObject(RING);
+    await fireEvent(body(), "blur", own("body"));
+    expect(style(body()).outlineWidth).toBeUndefined();
+    await fireEvent(body(), "focus", { target: "a button in it", currentTarget: "body" });
+    expect(style(body()).outlineWidth).toBeUndefined(); // That button rings itself
+    expect(screen.getByLabelText("Back to review")).toBeTruthy(); // The dialog's own actions, outside its body
+
+    // KF and the Host window: the page's scrolling area.
+    await render(
+      <Shell section="host_window" location={{ title: "This computer" }}>
+        <Text>Open AlphaAvatar</Text>
+      </Shell>,
+    );
+    const page = () => screen.getByTestId("page-scroll");
+    expect(style(page()).outlineWidth).toBeUndefined();
+    await fireEvent(page(), "focus", own("page"));
+    expect(style(page())).toMatchObject(RING);
+    await fireEvent(page(), "blur", own("page"));
+    expect(style(page()).outlineWidth).toBeUndefined();
   });
 
   it("stage 5: every control shows its keyboard focus; the section menu's button, its items and a single choice's rows too, inside a row's edge where a ring outside would be cut off", async () => {

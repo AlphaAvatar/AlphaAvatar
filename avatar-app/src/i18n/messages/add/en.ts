@@ -56,8 +56,10 @@ export const add = {
       group: "On this network",
       others: "With an invitation",
       invitationDetail: "Paste a link from the other device.",
-      unpaired: "Nearby · Not paired",
-      saved: (address: string) => `Saved · ${address}`,
+      /** Found, and nothing checked: being found proves neither pairing nor identity. */
+      unchecked: "Nearby · Not checked yet",
+      /** A saved Host's ID announced: a hint, checked again before connecting. */
+      saved: (address: string) => `${address} · Saved · Verify before connecting`,
       resolving: "Finding its address…",
       unresolved: "Its address could not be found",
       again: "Search again",
@@ -266,7 +268,9 @@ export const add = {
     foundPage: {
       title: "Pair with this Host",
       lead: "Enter the code from the other device. Check the address before requesting access.",
-      found: "Nearby · Not paired",
+      found: "Nearby · Not checked yet",
+      /** It announces a saved Host's ID: only a hint until Review device checks it. */
+      savedHint: (name: string) => `May be “${name}”, saved on this device. Verify before connecting.`,
       grants: "Finding this address grants no access.",
       scan: "Scan the code",
       scanDetail: "Scan a QR code with this phone.",
@@ -694,11 +698,11 @@ export const add = {
       note: "Closing the window didn't cancel your request. Open AlphaAvatar on this computer to review it, or check for a decision.",
     },
     stopped: {
-      title: "Pairing in progress",
-      lead: "The Host hasn’t replied yet. Check this request when you return.",
-      fact: "Status not refreshed yet",
-      line: "Original request · Not checked yet",
-      note: "Resuming checks reuses this request. It does not submit another one.",
+      title: "Waiting paused",
+      lead: (host: string) => `This device stopped waiting for ${host}. Your request is still saved here.`,
+      /** Paused here only: what the Host has done since is not known until checked again. */
+      fact: "Paused on this device · Latest result not checked",
+      line: "Resume waiting checks this same request.",
       resume: "Resume waiting",
     },
     localEnded: {
@@ -809,7 +813,6 @@ export const add = {
       lead: "Access is saved on this device. We’ll reconnect when the device is available.",
       pairing: "Pairing",
       approvedSaved: "Approved and saved",
-      thisDevice: "This device · Just now",
       completed: "Completed",
       complete: "Pairing complete",
       remote: "Remote availability is separate. Check remote access on the Host before leaving the local network.",
@@ -840,7 +843,7 @@ export const add = {
     },
     withdrawAsk: {
       title: "Withdraw this request?",
-      lead: "If already approved, withdrawing will revoke this device’s access to the Host.",
+      lead: (host: string) => `This request is for ${host}. If already approved, withdrawing will revoke this device’s access.`,
       cancel: "Cancel",
     },
   },

@@ -264,7 +264,7 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     const dialog = within(screen.getByTestId("dialog"));
     expect(dialog.getByText("Withdraw this request?")).toBeTruthy();
-    expect(dialog.getByText("If already approved, withdrawing will revoke this device’s access to the Host.")).toBeTruthy();
+    expect(dialog.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy(); // Figma KX: its Host named
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(dialog.getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
@@ -439,6 +439,11 @@ describe("the pairing screens", () => {
     expect(screen.getByText(/ is paired$/)).toBeTruthy();
     expect(screen.getByText("Approved and saved")).toBeTruthy();
     expect(screen.getByLabelText("Done")).toBeTruthy();
+    // Review of 88eb5076, P3: no time without one kept ("Just now" stood however long the page did);
+    // where it is kept said once, by the connection.
+    expect(screen.getByLabelText("Pairing, Approved and saved")).toBeTruthy();
+    expect(screen.queryByText(/Just now|刚刚/)).toBeNull();
+    expect(screen.getAllByText("Saved on this device")).toHaveLength(1);
     await fireEvent.press(screen.getByLabelText("Open Host"));
     expect(given.cancel).toHaveBeenCalled();
     expect(onOpenHost).toHaveBeenCalledWith("e");
@@ -535,7 +540,9 @@ describe("the pairing screens", () => {
     expect(screen.getByText("Pair with this Host")).toBeTruthy();
     expect(screen.getByText("Enter the code from the other device. Check the address before requesting access.")).toBeTruthy();
     expect(screen.getByLabelText("Device address").props.value).toBe("https://192.168.1.24:8443");
-    expect(screen.getByLabelText("192.168.1.24, Nearby · Not paired\nFinding this address grants no access.")).toBeTruthy();
+    // Found, nothing checked: never "Not paired" (being found proves neither pairing nor identity).
+    expect(screen.getByLabelText("192.168.1.24, Nearby · Not checked yet\nFinding this address grants no access.")).toBeTruthy();
+    expect(screen.queryByText(/Not paired|Paired|Verified/)).toBeNull();
 
     // Scanning instead, and Nearby as the page before (in the first use, its step back; Settings'
     // path names it there): nothing begun for either.
@@ -563,7 +570,25 @@ describe("the pairing screens", () => {
     await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.24:8443" }, scans: true, onScan, onNearby });
     expect(screen.getByText("Enter connection details")).toBeTruthy();
     expect(screen.queryByLabelText("Previous step")).toBeNull();
-    expect(screen.queryByText("Nearby · Not paired")).toBeNull();
+    expect(screen.queryByText("Nearby · Not checked yet")).toBeNull();
+  });
+
+  it("review of 88eb5076, P2: a found device announcing a saved Host's ID (K3) says which it may be, as a hint, never paired or not, never checked; its details and ways in stay", async () => {
+    const hostName = (entryId: string) => (entryId === "entry-1" ? "Home server" : null);
+    const given = await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.38:8443", nearby: true, saved: "entry-1" }, scans: true, onScan: jest.fn(), onNearby: jest.fn(), hostName });
+    expect(screen.getByLabelText("192.168.1.38, Nearby · Not checked yet\nMay be “Home server”, saved on this device. Verify before connecting.\nFinding this address grants no access.")).toBeTruthy();
+    expect(screen.queryByText(/Not paired|^Saved$|Connected|Verified/)).toBeNull();
+    // Nothing is connected or checked by itself (no H2 here): the address, code and name to check it with.
+    expect(screen.getByLabelText("Device address").props.value).toBe("https://192.168.1.38:8443");
+    expect(screen.getByLabelText("Pairing code")).toBeTruthy();
+    expect(screen.getByLabelText("This device name")).toBeTruthy();
+    expect(screen.getByLabelText("Open the link, Paste the private invitation.")).toBeTruthy();
+    expect(given.begin).not.toHaveBeenCalled();
+
+    // The saved Host it named since forgotten here: no hint, the same neutral facts.
+    await show({ step: "idle" }, actions(), { manual: { address: "https://192.168.1.38:8443", nearby: true, saved: "entry-gone" }, scans: true, onScan: jest.fn(), onNearby: jest.fn(), hostName });
+    expect(screen.getByLabelText("192.168.1.38, Nearby · Not checked yet\nFinding this address grants no access.")).toBeTruthy();
+    expect(screen.queryByText(/May be/)).toBeNull();
   });
 
   it("no CLI command on any pairing page: what to run on the computer is the downloads', never this App's", async () => {
@@ -605,15 +630,30 @@ describe("the pairing screens", () => {
     expect(again.begin).not.toHaveBeenCalled();
   });
 
-  it("O27: waiting paused: the request kept here, resumed by checking it again; withdrawing asked first", async () => {
-    const given = await show({ step: "stopped", request: REQUEST }, actions(), { hostName: () => "Studio" });
-    expect(screen.getByText("Pairing in progress")).toBeTruthy();
-    expect(screen.getByText("The Host hasn’t replied yet. Check this request when you return.")).toBeTruthy(); // Figma KQ
+  it("O27, review of 88eb5076 P2: waiting paused on this device, whatever the Host did since: never \"not replied\", its Host and request kept, resumed as that same request; withdrawing names its Host", async () => {
+    // Paused with the Host having approved (or declined) since: this device has not checked, so
+    // the page says only what it knows (Figma KQ), never the last wait's facts as current.
+    const given = await show({ step: "stopped", request: { ...REQUEST, comparisonCode: "714206", expiresAt: Date.parse("2026-12-01T00:10:00Z") } }, actions(), { hostName: () => "Studio" });
+    expect(screen.getByText("Waiting paused")).toBeTruthy();
+    expect(screen.getByText("This device stopped waiting for Studio. Your request is still saved here.")).toBeTruthy();
+    expect(screen.getByLabelText("Studio, Paused on this device · Latest result not checked\nResume waiting checks this same request.")).toBeTruthy();
+    expect(screen.queryByText(/hasn’t replied|Not yet paired|Request sent|Expires in|714 206|approved|declined/i)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Details"));
+    expect(screen.getByText(REQUEST.requestId)).toBeTruthy(); // The request it is, as a detail
+
+    // Resumed: that same request checked, nothing asked again.
     await fireEvent.press(screen.getByLabelText("Resume waiting"));
     expect(given.resume).toHaveBeenCalledWith();
+    expect(given.request).not.toHaveBeenCalled();
+    expect(given.begin).not.toHaveBeenCalled();
+
+    // Withdrawing asks first, naming the Host; its confirmation withdraws that very request.
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    expect(screen.getByLabelText("Cancel")).toBeTruthy();
+    const dialog = within(screen.getByTestId("dialog"));
+    expect(dialog.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy();
     expect(given.withdraw).not.toHaveBeenCalled();
+    await fireEvent.press(dialog.getByLabelText("Withdraw request"));
+    expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
   });
 
   it("show no Avatar state on the result while the connection read is another Host's", async () => {

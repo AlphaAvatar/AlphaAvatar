@@ -21,7 +21,7 @@ jest.mock("../../src/components/shell/navigation", () => ({
 }));
 
 async function shown(state: NearbyState, { saved = true }: { readonly saved?: boolean } = {}) {
-  const calls = { choose: jest.fn<(address: string) => void>(), retry: jest.fn(), settings: jest.fn(), invitation: jest.fn(), manual: jest.fn(), saved: jest.fn() };
+  const calls = { choose: jest.fn<(address: string, saved: string | null) => void>(), retry: jest.fn(), settings: jest.fn(), invitation: jest.fn(), manual: jest.fn(), saved: jest.fn() };
   await render(
     <TextProvider language="en" system="en">
       <NearbyScreen
@@ -63,14 +63,19 @@ describe("Devices on this network (Figma K1, K2, K5, KSet, K6, KB)", () => {
       ],
     });
     expect(screen.getByText("Nearby devices")).toBeTruthy();
-    expect(screen.getByLabelText(/^Studio Mac, Saved · https:\/\/192\.168\.1\.20:8092/)).toBeTruthy();
-    expect(screen.getByLabelText(/^https:\/\/192\.168\.1\.24:8092, Nearby · Not paired/)).toBeTruthy();
+    // A saved Host's ID announced is a hint, checked again before connecting (Figma K2); being found
+    // proves neither pairing nor identity, so nothing says "Not paired" either.
+    expect(screen.getByLabelText("Studio Mac, https://192.168.1.20:8092 · Saved · Verify before connecting")).toBeTruthy();
+    expect(screen.getByLabelText("https://192.168.1.24:8092, Nearby · Not checked yet")).toBeTruthy();
+    expect(screen.queryByText(/Not paired/)).toBeNull();
     expect(screen.getByText("Finding its address…")).toBeTruthy();
     expect(screen.queryByText("Den")).toBeNull(); // Never the announced name once its address is known
     await act(() => fireEvent.press(screen.getByLabelText(/^Studio Mac, /)));
-    expect(calls.choose).toHaveBeenLastCalledWith("https://192.168.1.20:8092");
+    expect(calls.choose).toHaveBeenLastCalledWith("https://192.168.1.20:8092", "entry-1"); // Its address, and the saved Host it may be
+    await act(() => fireEvent.press(screen.getByLabelText(/^https:\/\/192\.168\.1\.24:8092, /)));
+    expect(calls.choose).toHaveBeenLastCalledWith("https://192.168.1.24:8092", null);
     await act(() => fireEvent.press(screen.getByText("Attic")));
-    expect(calls.choose).toHaveBeenCalledTimes(1);
+    expect(calls.choose).toHaveBeenCalledTimes(2);
     await act(() => fireEvent.press(screen.getByLabelText("Search again")));
     expect(calls.retry).toHaveBeenCalledTimes(1);
   });

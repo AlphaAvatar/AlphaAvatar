@@ -516,6 +516,39 @@ describe("waiting", () => {
     expect(step(restarted).step).toBe("saved");
   });
 
+  it("review of 88eb5076, P2: paused, the Host approving or declining meanwhile is not known here until checked again; resuming reads that same request, never a new one", async () => {
+    // Declined first: it drops what was kept, so the same Host is asked again for the approval.
+    for (const decision of ["rejected", "approved"] as const) {
+      host.code = CODE;
+      const service = pairing();
+      await waitingFor(service);
+      const sent = puts().length;
+      // Paused with no check under way (an answer already on its way is still acted on: "confirms
+      // an approval a poll under way brings, though waiting was stopped meanwhile").
+      service.stopWaiting();
+      const paused = step(service);
+      expect(paused.step).toBe("stopped");
+      const polls = network.count(pollPath());
+
+      // Decided on the Host while this device is not checking: nothing here changes, nothing is read.
+      if (decision === "approved") host.approve(host.lastRequest);
+      else host.decide(host.lastRequest, "rejected");
+      await clock.advance(60_000);
+      await settle();
+      expect(step(service)).toEqual(paused); // Still only "paused here": neither the old wait nor the decision
+      expect(network.count(pollPath())).toBe(polls);
+      expect(network.count("/api/devices/self/confirm")).toBe(0); // An approval not gone on with
+
+      // Resumed: that same request read, its decision found, nothing submitted again.
+      await service.resume();
+      await clock.advance(2_000);
+      await settle();
+      expect(step(service).step).toBe(decision === "approved" ? "saved" : "rejected");
+      expect(puts()).toHaveLength(sent);
+      service.cancel();
+    }
+  });
+
   it("ends as the Host decides, dropping what was kept: rejected, expired", async () => {
     for (const decision of ["rejected", "expired"] as const) {
       host.code = CODE;

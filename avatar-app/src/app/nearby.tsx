@@ -19,7 +19,7 @@ export default function Nearby() {
     <NearbyScreen
       state={state}
       savedName={(entryId) => saved.hosts.find((host) => host.id === entryId)?.name ?? null}
-      onChoose={(address) => navigate.replace(paths.pair({ address, nearby: true }))}
+      onChoose={(address, saved) => navigate.replace(paths.pair({ address, nearby: true, saved }))}
       onRetry={nearby.retry}
       onSettings={settings === null ? null : () => settings.open()}
       system={Platform.OS === "ios" ? "phone" : "mac"}

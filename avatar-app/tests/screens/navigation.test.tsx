@@ -240,6 +240,27 @@ describe("leaving pages with the real router", () => {
     expect(screen).toHavePathname("/welcome");
   });
 
+  it("review of 88eb5076, P2: a saved Host (its pairing confirmed) found nearby opens K3 saying which saved Host it may be, never \"Not paired\" and never checked; nothing connects by itself", async () => {
+    // The Host saved here ("My Mac", credential confirmed) announcing its ID at a new address.
+    const found = { step: "browsing" as const, found: [{ name: "Studio", hostId: "hostid-a", address: "https://192.168.1.38:8443", resolution: "resolved" as const, saved: "host-a" }] };
+    const { runtime } = await app("/workbench", { nearby: { ...NO_NEARBY, snapshot: () => found } as unknown as typeof NO_NEARBY });
+    await press("Settings");
+    await press(/^Hosts, /);
+    await press("Add Host");
+    await press(/^Find nearby devices, /);
+    expect(screen.getByLabelText("My Mac, https://192.168.1.38:8443 · Saved · Verify before connecting")).toBeTruthy();
+    await press(/^My Mac, /);
+    expect(screen).toHavePathname("/pair");
+    expect(screen).toHaveSearchParams({ mode: "manual", address: "https://192.168.1.38:8443", nearby: "1", saved: "host-a" });
+    expect(screen.getByLabelText("192.168.1.38, Nearby · Not checked yet\nMay be “My Mac”, saved on this device. Verify before connecting.\nFinding this address grants no access.")).toBeTruthy();
+    expect(screen.queryByText(/Not paired/)).toBeNull();
+    // The address, code and name to check it with, kept; nothing begun, nothing connected.
+    expect(screen.getByLabelText("Device address").props.value).toBe("https://192.168.1.38:8443");
+    expect(screen.getByLabelText("This device name")).toBeTruthy();
+    const service = runtime.services.pairing as unknown as { begin: jest.Mock };
+    expect(service.begin).not.toHaveBeenCalled();
+  });
+
   it("pairing opened from the Hosts: its path goes up to Add a Host, then the Hosts", async () => {
     await app("/workbench");
     await press("Settings");

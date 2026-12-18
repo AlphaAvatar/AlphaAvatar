@@ -26,8 +26,8 @@ export interface NearbyScreenProps {
   readonly state: NearbyState;
   /** The name of a saved Host, by its entry. */
   readonly savedName: (entryId: string) => string | null;
-  /** Pair with the Host found at `address`. */
-  readonly onChoose: (address: string) => void;
+  /** Pair with the Host found at `address`; `saved`, the saved Host whose ID it announced (a hint). */
+  readonly onChoose: (address: string, saved: string | null) => void;
   /** Look again: the browse begun again, every address tried again. */
   readonly onRetry: () => void;
   /** The system's settings (its Local Network switch); null where there are none to open. */
@@ -163,8 +163,8 @@ export function NearbyScreen({ state, savedName, onChoose, onRetry, onSettings, 
             const address = host.address;
             // Its saved name, otherwise its address; the announced name only while that is found.
             const label = name ?? address ?? host.name;
-            const detail = address === null ? (host.resolution === "failed" ? f.unresolved : f.resolving) : name === null ? f.unpaired : f.saved(address);
-            return <SettingRow key={`${host.name}:${address ?? ""}`} icon={name === null ? "local" : "server"} label={label} detail={detail} onPress={address === null ? undefined : () => onChoose(address)} />;
+            const detail = address === null ? (host.resolution === "failed" ? f.unresolved : f.resolving) : name === null ? f.unchecked : f.saved(address);
+            return <SettingRow key={`${host.name}:${address ?? ""}`} icon={name === null ? "local" : "server"} label={label} detail={detail} onPress={address === null ? undefined : () => onChoose(address, host.saved)} />;
           })}
         </RowGroup>
       </SettingsGroup>

@@ -7355,7 +7355,7 @@ macOS package 49858058558 的 Apple 传输测试：
     - 上一级和目录名称的省略；
     - 长地址在任意位置换行；
     - 中文 “App。”、“安全传输公钥（TLS）” 被启发式规则标为断词（中文在括号前正常折行）；
-    - Host 窗口页在浏览器中 320 宽 200% 时可滚动，Chrome 让滚动区域本身可以 Tab 聚焦，用的是浏览器默认焦点环（该页在浏览器里只说明它不控制任何内容）。
+    - Host 窗口页在浏览器中 320 宽 200% 时可滚动，Chrome 让滚动区域本身可以 Tab 聚焦，用的是浏览器默认焦点环（该页在浏览器里只说明它不控制任何内容）。（§130.4 更正：检查中这个停点没有可见的焦点环，是缺口，已修复。）
   - 200% 用 CSS zoom 模拟文字放大，页面布局仍按 1 倍计算，省略号的位置是近似的；真机的动态字体没有测。
 - 文档：`scripts/docs/check_docs.py` 108 份 0 问题；文档站从带本轮改动的本地克隆构建通过（76 个测试，check-export 858 个地址），文档站仓库没有改动；`git diff --check` 通过。
 
@@ -7558,7 +7558,7 @@ macOS package 49858058558 的 Apple 传输测试：
 
 **B6 结果**（每遍 90 页：18 页 × Large 1920、Laptop 1440、Tablet 1024、Mobile 390、320）：
 - 6 遍中：横向滚动 0，溢出 0，小于 44 点的控件 0；每页都是所选语言。
-- 焦点环：只有英文 200%、320 宽时 Host 窗口页有 2 处缺失。这是 Chrome 让可滚动区域本身可以 Tab 聚焦，用的是浏览器默认焦点环，不是 App 的控件；该页在浏览器中只说明它不控制任何内容。已接受。
+- 焦点环：只有英文 200%、320 宽时 Host 窗口页有 2 处缺失。这是 Chrome 让可滚动区域本身可以 Tab 聚焦，用的是浏览器默认焦点环，不是 App 的控件；该页在浏览器中只说明它不控制任何内容。已接受。（§130.4 更正：判断依据应是实际焦点是否可见；这里不可见，是缺口，已修复。）
 - Tab 停点：每遍 453–527 个。
 - 截断，都是预期内的：
   - 100% 时只有上一级名称（64 字符的 Host 名称，以及 save-mode 页 320 宽时的“Connection details”），目录名称完整；
@@ -7941,7 +7941,7 @@ macOS package 49858058558 的 Apple 传输测试：
   - 100% 时 320 × 640 的 KI 对话框；
   - 200% 时各尺寸的 KI 对话框、320 宽的 KX 对话框，以及 320 宽的 KF 页面（唯一的控件是禁用的忙碌按钮）。
 - 此前的 Host 窗口页在 320 宽、200% 时也有同样的情况，所以这不是本轮引入的。
-- 修正需要改共用的 `Dialog` 和页面滚动区域，超出本轮的三组，等待决定。
+- 修正需要改共用的 `Dialog` 和页面滚动区域，超出本轮的三组，等待决定。（§130.4 更正：这属于已授权的共用布局与无障碍收尾，不需要产品决定；已修复。）
 - 320 宽、200% 时，比对码在两组数字之间换行（714 / 206）；无障碍名称仍为 “714 206”。按共用规则“换行而不缩小”，未改。
 
 ### 129.6 验证汇总
@@ -7955,3 +7955,158 @@ macOS package 49858058558 的 Apple 传输测试：
 ### 129.7 状态
 
 基于 ea3e1f54，尚未提交，停在审查。共用布局、④、⑤ 已按授权范围完成，各自的保留差异和依赖见上。阶段 5 仍为部分完成、继续收尾；③ 邀请审批、② 远程访问、① 访问首页、⑥ 本机访问未展开；不动 STT 与 Batch 3。
+
+## 130. 阶段 5 审查修复（88eb5076）：附近的已保存 Host、暂停等待、已配对时间、滚动区域焦点（2026-12-18）
+
+### 130.0 审查与范围
+
+- **审查提交**：`88eb5076c69a69f46b9198c5f8f251f0a4b9d29e`（§129 的内容）。开始时分支为 `dev/v0.7.0`，本地与远端都在这个提交，工作区干净。
+- **本轮工作**：四项。
+  1. P2：附近的已保存 Host 进入 K3 后，被说成尚未配对；
+  2. P2：暂停等待后，页面说 Host 尚未回复；
+  3. P3：已配对页固定显示“刚刚”；
+  4. 共用滚动区域的可见焦点。
+- **边界**：
+  - 偏好保存状态的修复，以及身份核验、配对、授权、中继许可、请求只发送一次、未知结果查询等契约，都保持不变。
+  - 不新增 H2 或自动连接。
+  - 不展开 ③②①⑥，不动 STT 与 Batch 3。阶段 5 仍为部分完成。
+  - 未提交、未推送、未发布，也没有修改 Figma。
+- **设计读取**：
+  - 文件 `WuFvjjtdGfjuVLSPXl6Rfr`，只读。2026-12-18 09:07 UTC 前后读取，插件接口不提供版本号。
+  - 读取的节点：KQ Mobile 5948:25202 和 Laptop 5948:25162、KX 5948:25203、KD 5948:25206、K3 5948:25263、K2 5948:25262、说明帧 5948:25110。
+  - 这些帧的说明都标注了 “Design Review · ea3e1f54”。
+
+### 130.1 P2：附近的已保存 Host 进入 K3 后被说成尚未配对
+
+**复现**：注册表中有一台配对已确认的 Host，它在附近被发现。K2 显示保存的名称和 Saved，点进去后，K3 却固定写 “Nearby · Not paired”。原因有两个：选择附近设备时只传了地址；K3 的说明是常量。
+
+**修复**：
+- **传递**：
+  - `NearbyScreen.onChoose(address, saved)` 带上广播的 host_id 所对应的已保存 Host（`NearbyHost.saved`，只是提示）。
+  - `paths.pair({ address, nearby: true, saved })` 写成 `&saved=<entryId>`；`/pair` 路由读取它，用注册表中的名称；那条记录已被忘记时，不显示提示。
+- **K3 的说明**：
+  - 被发现既不能证明已配对或未配对，也不能证明身份，所以一律写 “Nearby · Not checked yet”（“在附近 · 尚未核对”）。
+  - 有已保存的匹配时，加一行提示：“May be ‘名称’, saved on this device. Verify before connecting.”（“可能是此设备上保存的‘名称’。连接前请先核对。”），然后是 “Finding this address grants no access.”。
+  - 预填地址、配对码、此设备名称、Review device，以及扫描、打开链接两行都保留。
+  - 不新增 H2，不自动连接或核对。
+- **K2**：同样的原则。
+  - 已保存的行按设计改为 “地址 · Saved · Verify before connecting”；
+  - 没有已保存匹配的行，由 “Nearby · Not paired” 改为 “Nearby · Not checked yet”。设计 K2、K3 的示例仍写 “Not paired”；这里按审查的原则采用中性写法，留给设计 agent 同步。
+
+**回归**：
+- `navigation`（真实路由）：已保存且凭据已确认的 “My Mac” 在新地址被发现 → K2 显示 Saved 提示 → 点击后链接带 `saved=host-a` → K3 显示 “May be ‘My Mac’…”，没有 “Not paired”，什么也没有开始。
+- `pairing-screen`：
+  - 新发现的地址：中性说明，没有 “Not paired”、“Paired” 或 “Verified”；
+  - 有已保存的匹配：提示加中性说明，字段和入口都在；
+  - 匹配的记录已被忘记：没有提示。
+- `nearby-page`：K2 的两种行，`onChoose` 带上提示。
+
+### 130.2 P2：暂停等待后，页面说 Host 尚未回复
+
+**重新读取的 KQ**（5948:25202，Laptop 5948:25162）：
+- 标题 “Waiting paused”；说明 “This device stopped waiting for 192.168.1.24. Your request is still saved here.”；按钮为 Resume waiting（主）和 Withdraw request…。
+- 设计说明：暂停只在本机；保留 Host、请求和凭据；不创建第二个请求；“暂停”只描述此设备的等待，不能确定 Host 是否已回复。
+- KX（5948:25203）的说明改为 “This request is for 192.168.1.24. If already approved, withdrawing will revoke this device’s access.”。
+
+**修复**：
+- 标题和说明按 KQ，说明中写出目标 Host（已保存的名称；没有名称时用原有的兜底）。
+- 一条事实：名称为 Host，内容为 “Paused on this device · Latest result not checked”，依据为 “Resume waiting checks this same request.”。Details（请求 ID）保留。
+- 不再出现任何“尚未回复”、上次等待的剩余时间或比对码。
+- 撤回的问题写出所针对的 Host；确认时仍按 `entryId + requestId` 核对。
+- 中文：“已暂停等待”；“此设备已暂停等待 Host。你的请求仍保存在这里。”；“已在此设备暂停 · 最新结果尚未核对”；“这个请求是发往 Host 的。如果已经批准，撤回会吊销此设备的访问权限。”
+- Resume waiting 仍调用 `resume()`，查询同一个请求，不重新提交。
+
+**回归**：
+- `pairing-screen` O27：改写原来直接断言 “The Host hasn’t replied yet” 的测试。
+  - 设定为 Host 已在暂停期间作出决定、本机尚未查询：页面只说暂停，不出现“尚未回复”“Request sent”“Expires in”、比对码、批准或拒绝；
+  - 继续等待只调用 `resume()`，不调用 `request` 或 `begin`；
+  - 撤回的问题写出 Host，确认后撤回的是那一个请求。
+- `unit/pairing`（普通状态测试，服务未改，所以在 88eb5076 上也通过）：暂停时没有查询在进行；Host 拒绝或批准后 60 秒内，状态不变、不轮询、不确认设备；继续后读同一个请求，得到拒绝或已保存，PUT 不增加。
+- `pages.integration`（真实 Host）：
+  - 依次为拒绝、批准各起一台 Host；
+  - 暂停后先等 3 秒，让已在进行的查询结束；Host 作出决定后再等 3 秒，页面仍为 “Waiting paused / Paused on this device · Latest result not checked”；
+  - 继续后得到 “Request declined” 或 “… is paired”；请求只有一个，PUT 只针对一个请求 ID。
+
+**发现并报告，未修改**：
+- 第一次运行集成测试时，暂停后 Host 拒绝，页面在没有按继续的情况下变成了 “Request declined”。
+- 原因：暂停时已经在进行的那次查询（依次为到达、证明、轮询三个请求）仍会带回结果，并照常处理。这是现有契约：`unit/pairing` 中的 “confirms an approval a poll under way brings, though waiting was stopped meanwhile” 和 “waits for a poll whose answer is on its way, then begins” 明确要求这样。
+- 带回的是 Host 当时的真实结果，不是旧结果。批准时，设备会在暂停后完成确认。
+- 我曾试过让暂停后到达的答复不被处理，这两个测试随即失败，所以撤回了这项改动，服务保持原样。
+- 是否要让暂停也丢弃已在路上的答复，需要另行决定。文档已写明 “a check already under way when paused still brings its answer”。
+
+### 130.3 P3：已配对页固定显示“刚刚”
+
+- 去掉 Pairing 事实中的 “This device · Just now／此设备 · 刚刚”，只保留 “Pairing / Approved and saved”。
+- 现在没有保存时间可用；不为此新增协议或 Host 数据。
+- “已保存在此设备”由紧接着的 Connection 一行表达。它按客户端写出准确的位置：“Saved on this device”“Saved on this Mac”“Remembered in this browser”，或 “Kept for this tab's session”。这样不会在同一页重复两次“已保存在此设备”。
+- 设计 KD 的说明写明“所有值均为示例”。
+- **回归**（`pairing-screen`）：Pairing 一行的无障碍名称只有 “Pairing, Approved and saved”；没有 “Just now” 或 “刚刚”；“Saved on this device” 只出现一次。
+
+### 130.4 共用滚动区域的可见焦点（原有缺口，不是 88eb5076 引入的）
+
+**更正记录**：§127 的两处（Host 窗口页“用的是浏览器默认焦点环……已接受”）和 §129 的观察，把这件事当作可接受，或当作需要另行决定的问题。判断依据应该是实际焦点是否可见：检查中这些停点没有可见的焦点环，所以这是缺口。本节修正，那三处已注明见 §130.4。
+
+**修复**：
+- `inputs.tsx` 新增 `useScrollFocus()`：滚动区域本身（`target === currentTarget`）取得焦点时，在内侧画出与控件相同的焦点环（`INSET_FOCUS_RING`，#93c5fd，2 点）；焦点来自区域内的控件时不画，由那个控件自己显示。
+- `Dialog` 的正文（`dialog-body`）和 `Shell` 的页面滚动区域（`page-scroll`）都使用它。KI、KX 用的是 Dialog；KF 和 Host 窗口页用的是 Shell。
+- 不移除 Tab 停点，不隐藏区域，不禁止键盘滚动；对话框内的焦点约束和关闭后的焦点返回保持不变。
+
+**验证**：
+- 组件测试（`app-pages`）：
+  - Dialog 正文与 Shell 页面区域各自取得焦点时显示内侧焦点环，失去焦点后消失；
+  - 焦点来自其中的控件时不画；
+  - 正文没有被设为不可聚焦。
+- Web 键盘自动化（`scratchpad/stage5/focus-scroll.mjs`，无头 Chrome，键盘事件）：
+  - KI、KX、KF、Host 窗口页，五种尺寸（1920、1440、1024、390、320），中英文，100% 与 200%，共 80 个场景，全部通过。
+  - 对话框由键盘打开：按 Tab 到打开它的控件，再按 Enter。
+  - 滚动区域取得了停点的 12 处都通过：焦点环可见；方向键和 Page Down 滚动了它；焦点仍在区域上。这 12 处是：
+    - KI：100% 时的 320；200% 时的 1440、390、320，中英文各一次；
+    - KX：200% 时的 320，中英文各一次；
+    - KF、Host 窗口页：英文 200% 时的 320。
+  - 其余场景内容不需要滚动，没有这个停点。
+  - 40 个对话框场景中：Tab 都停在对话框内，Escape 都关闭了对话框，焦点都回到打开它的控件。
+  - 80 个场景中所有停点都有可见的焦点环。
+- 原生读屏与完整人工验收留到版本最后。
+
+### 130.5 验证汇总
+
+- **App**：`pnpm typecheck`、`pnpm lint` 通过；`pnpm jest` 70 个套件、1349 个测试全部通过；`pnpm test:integration` 78 个全部通过（新增真实 Host 的暂停测试；之后检查过，没有留下 `__pycache__`）。
+- **在 88eb5076 上运行新回归**：
+  - 方法：用 `git archive` 取出 88eb5076 的 App，只放入本轮的测试文件。
+  - 以下 6 个都失败，各自暴露了对应的问题：
+    - K2 行；
+    - K3 的已保存提示；
+    - 真实路由的 K3；
+    - O27；
+    - 已配对页的时间；
+    - 滚动区域的焦点（标为原有缺口）。
+  - 真实 Host 的暂停测试在 88eb5076 上停在 “Waiting paused”，失败。
+  - 服务层的暂停状态测试在 88eb5076 上通过：服务没有改变，问题在页面的说法。
+- **布局**：K3（有、无提示）、暂停、已配对、撤回确认，五种尺寸、中英文、100% 与 200%，共 100 个页面检查。没有横向溢出、页面横向滚动、小于 44 的控件、被裁剪的文字或缺失的焦点环；断词只有长名称，以及中文与英文混排时在标点后换行。
+- **文档**：
+  - `docs/app/hosts(-zh).md` 写明 K3 的中性说明与提示；
+  - `docs/app/navigation(-zh).md` 写明暂停只停止此设备的查询，以及已在进行的查询；
+  - `docs/app/architecture(-zh).md` 写明滚动区域的焦点；
+  - `check_docs.py` 108 份 0 问题；`git diff --check` 通过；文档站本地构建：测试 76 个全部通过，check-export 858 个地址，文档站仓库没有改动。
+- **CI**（88eb5076 自己的运行，完整 SHA）：`88eb5076c69a69f46b9198c5f8f251f0a4b9d29e`，五个工作流都在第一次运行通过，每个作业都分到运行器并执行了步骤：
+  - Quality 50261421129：install 13、build 11、app 14、lint 13 步；
+  - Docs site 50261421741：publish 20 步；
+  - Linux package 50261421270：app 10、build 10、verify 14 步；
+  - macOS package 50261421128：build 21 步；
+  - iOS App 50261421183：simulator 19 步。
+  - 监视：第一个后台监视用了 `jq`，但本机没有安装，它无法判断完成，我停止了它，改用 Python 解析的监视，在五项全部完成后结束。本轮的修改未提交，所以还没有新的 CI。
+
+### 130.6 仍未完成、不宣称一致的差异
+
+- KI、KX 在设计中是整页，实现仍为对话框。
+- 宽窗口上的按钮横排（§127.5 的“确认页的按钮顺序”）。
+- KZ 保留的存储事实。
+- KD 保留的 Open Host 和额外的事实。
+- Language 行的写法。
+- K2、K3 的中性说明与设计示例不同（见 130.1）。
+- 暂停时已在进行的查询仍会处理其结果，见 130.2，待决定。
+- 阶段 5 仍为部分完成。
+
+### 130.7 状态
+
+基于 88eb5076，尚未提交，停在审查。

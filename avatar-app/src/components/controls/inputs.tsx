@@ -50,6 +50,27 @@ export function useInteraction() {
   };
 }
 
+/** A scrolling area's own focus: where nothing in it can take focus, the browser gives the area
+ * itself a Tab stop (Chrome's keyboard-focusable scrollers), so that its arrows scroll it. While
+ * the area, not something in it, has that focus, it draws the same ring inside its edge. The stop
+ * and its scrolling stay; only focus arriving from inside it (`target` not the area) is left to
+ * what has it. */
+export function useScrollFocus() {
+  const [focused, setFocused] = useState(false);
+  const own = (event: { readonly target?: unknown; readonly currentTarget?: unknown }) => event.target === event.currentTarget;
+  return {
+    style: focused ? INSET_FOCUS_RING : null,
+    handlers: {
+      onFocus: (event: { readonly target?: unknown; readonly currentTarget?: unknown }) => {
+        if (own(event)) setFocused(true);
+      },
+      onBlur: (event: { readonly target?: unknown; readonly currentTarget?: unknown }) => {
+        if (own(event)) setFocused(false);
+      },
+    },
+  };
+}
+
 export interface ButtonProps {
   readonly label: string;
   readonly onPress: () => void;

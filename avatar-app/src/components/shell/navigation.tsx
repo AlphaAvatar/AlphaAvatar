@@ -33,11 +33,12 @@ export const paths = {
   /** Scanning the computer's code (iOS): what it reads opens as a link does. */
   scan: "/scan",
   nearby: "/nearby",
-  /** `nearby`: the address is a device found on this network (Figma K3), not a saved Host's. */
-  pair: (manual?: { readonly address?: string; readonly nearby?: boolean }) =>
+  /** `nearby`: the address is a device found on this network (Figma K3), not a saved Host's;
+   * `saved`, the saved Host whose ID it announced (its entry: a hint only). */
+  pair: (manual?: { readonly address?: string; readonly nearby?: boolean; readonly saved?: string | null }) =>
     manual === undefined
       ? "/pair"
-      : `/pair?mode=manual${manual.address ? `&address=${encodeURIComponent(manual.address)}` : ""}${manual.nearby === true ? "&nearby=1" : ""}`,
+      : `/pair?mode=manual${manual.address ? `&address=${encodeURIComponent(manual.address)}` : ""}${manual.nearby === true ? "&nearby=1" : ""}${manual.saved ? `&saved=${encodeURIComponent(manual.saved)}` : ""}`,
   host: (id: string) => `/settings/host/${encodeURIComponent(id)}`,
   /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,

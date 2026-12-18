@@ -60,8 +60,9 @@ export interface PairingScreenProps {
   readonly taken?: (invitation: string) => boolean;
   readonly onTaken?: (invitation: string) => void;
   /** Open on the address and code, filled with this address: a saved Host's (pairing it again),
-   * or a device found nearby (`nearby`, Figma K3). */
-  readonly manual?: { readonly address: string; readonly nearby?: boolean };
+   * or a device found nearby (`nearby`, Figma K3), with the saved Host whose ID it announced
+   * (`saved`, its entry: a hint, never a check). */
+  readonly manual?: { readonly address: string; readonly nearby?: boolean; readonly saved?: string | null };
   /** This App has a code scanner here (iOS). */
   readonly scans?: boolean;
   /** Back to the devices found nearby (K3's previous page). */
@@ -568,16 +569,20 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       };
     }
 
-    case "stopped":
-      // O27: the request kept here; resuming checks that same request.
-      // Figma KQ.
+    case "stopped": {
+      // O27, Figma KQ: waiting paused on this device only. Its checks stopped, so what the Host has
+      // done since (approved, declined) is not known here: nothing says it has not replied. The
+      // request stays its Host's; resuming checks that same request.
+      const host = context.hostName(step.request.entryId);
       return {
         stage: 1,
         title: x.stopped.title,
-        lead: x.stopped.lead,
+        lead: x.stopped.lead(host),
+        facts: [{ caption: host, title: x.stopped.fact, lines: [x.stopped.line] }],
         details: requestDetails(step.request.requestId, x),
         actions: [...withdraw(step.request.entryId, step.request.requestId), { label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }],
       };
+    }
 
     case "rejected":
     case "expired":
@@ -714,7 +719,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: x.saved.title(context.hostName(step.entryId)),
         lead: x.saved.lead,
         facts: [
-          { caption: x.saved.pairing, title: x.saved.approvedSaved, tone: "healthy", lines: [x.saved.thisDevice] },
+          // When it was saved is not said: no time is kept for it (Figma KD's "Just now" is an
+          // example). Where it is kept is the connection's fact, below.
+          { caption: x.saved.pairing, title: x.saved.approvedSaved, tone: "healthy" },
           { caption: x.saved.granted, title: step.scopes.includes("manage") ? x.manage : step.scopes.join(", ") },
           {
             caption: x.saved.connection,
@@ -909,7 +916,11 @@ export function PairingScreen(props: PairingScreenProps) {
         mode={mode}
         onMode={setMode}
         address={props.manual?.address}
-        found={props.manual?.nearby === true && props.onNearby !== undefined && props.onScan !== undefined ? { scans: props.scans === true, onScan: props.onScan, onNearby: props.onNearby } : undefined}
+        found={
+          props.manual?.nearby === true && props.onNearby !== undefined && props.onScan !== undefined
+            ? { scans: props.scans === true, onScan: props.onScan, onNearby: props.onNearby, savedName: props.manual.saved ? (props.hostName?.(props.manual.saved) ?? null) : null }
+            : undefined
+        }
         onClose={props.onClose}
         onAddHost={props.onAddHost}
         banner={banner}
@@ -1056,7 +1067,7 @@ export function PairingScreen(props: PairingScreenProps) {
         <Dialog
           visible={withdrawing}
           title={x.withdrawAsk.title}
-          lead={x.withdrawAsk.lead}
+          lead={x.withdrawAsk.lead(asked === null ? x.theHost : hostName(asked.entryId))}
           onCancel={{ label: x.withdrawAsk.cancel, onPress: () => setAsked(null) }}
           actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: "confirm" }]}
         />

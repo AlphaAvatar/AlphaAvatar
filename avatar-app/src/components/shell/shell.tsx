@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useText } from "../../i18n";
 import { colors, fonts, radius, size, space, type } from "../../theme";
 import { Icon } from "../controls/icons";
-import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, PressableCard, TextLink, useInteraction, type ButtonProps } from "../controls/inputs";
+import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, PressableCard, TextLink, useInteraction, useScrollFocus, type ButtonProps } from "../controls/inputs";
 import { useEntrance, useLayout, useMaterial } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
@@ -491,6 +491,8 @@ function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]
 export function Shell({ section, location, leave, trail, exit, nav, footer, close, banner, children }: ShellProps) {
   const layout = useLayout();
   const insets = useSafeAreaInsets();
+  // The page's scrolling area: a Tab stop of its own where nothing in it takes focus, ringed.
+  const scroll = useScrollFocus();
   // The Host window has no navigation column at any size.
   const sidebar = section === "host_window" ? null : layout.sidebar;
   return (
@@ -506,7 +508,7 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
         ) : (
           <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         )}
-        <ScrollView style={styles.scroll} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
+        <ScrollView testID="page-scroll" style={[styles.scroll, scroll.style]} {...scroll.handlers} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
             {/* Without the column a section's functions are the header's middle (CompactHeader);
                 a flow's steps, only shown, are left out (Figma D00's tablet). */}

@@ -55,7 +55,13 @@ export function PairingEntry({
   readonly address?: string;
   /** The address is a device found nearby (Figma K3): what finding it means, the other ways in,
    * and Nearby as the page before. */
-  readonly found?: { readonly scans: boolean; readonly onScan: () => void; readonly onNearby: () => void };
+  readonly found?: {
+    readonly scans: boolean;
+    readonly onScan: () => void;
+    readonly onNearby: () => void;
+    /** The saved Host whose ID the device announced: a hint, checked only by Review device. */
+    readonly savedName: string | null;
+  };
   readonly onClose: () => void;
   /** Add a Host (D00): the previous step. */
   readonly onAddHost: () => void;
@@ -145,7 +151,8 @@ export function PairingEntry({
         </ButtonColumn>
         {found !== undefined ? (
           <RowGroup>
-            <InfoRow label={hostOf(given)} value={f.found} lines={[f.grants]} />
+            {/* Being found proves neither pairing nor identity: nothing here is checked yet. */}
+            <InfoRow label={hostOf(given)} value={f.found} lines={[...(found.savedName === null ? [] : [f.savedHint(found.savedName)]), f.grants]} />
             {found.scans ? (
               <SettingRow icon="qr-code" label={f.scan} detail={f.scanDetail} onPress={found.onScan} />
             ) : (
