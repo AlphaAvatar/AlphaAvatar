@@ -124,7 +124,11 @@ if TYPE_CHECKING:
 #    ``_alphaavatar._tcp``), a candidate only.
 # 6: the relay alone allowed, the Host's own entry listens on loopback only (its link's) and no
 #    direct route of it is published; with no relay service set, nothing is opened instead.
-SEMANTIC_REVISION = 6
+# 7: remote access's status says the setting revision fully applied (``revision``), kept at the
+#    one before while a setting is applied and when applying fails partway; ``nearby`` and
+#    ``relay`` say how those services run (a relay still closing is still linked), never what the
+#    setting asks. An App relying on it must not take an earlier Host's word for it.
+SEMANTIC_REVISION = 7
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

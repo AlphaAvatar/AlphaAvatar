@@ -1372,6 +1372,30 @@ describe("an operation on the Host (Devices & access)", () => {
     expect(network.authenticated().length).toBe(sent);
   });
 
+  it("a saved Host still on the previous protocol revision (not updated, or not restarted, with this App): a remote access change never goes, nothing asked but /hello, its credential kept", async () => {
+    // Review of 83f1425d, P2: semantic revision 6's status said a setting's revision before it was
+    // applied; this App takes revision 7's word only, and a Host of 6 is another protocol.
+    const { host, entry } = await pairedHost(A, ID_A, CRED_A);
+    host.protocol = "1138137c22b97428";
+    await registry.select(entry.id);
+    supervise().start();
+    await settle();
+    expect(value(view().compatibility)).toMatchObject({ state: "incompatible", reason: "protocol_differs", host: { version: RELEASE_VERSION, protocol: "1138137c22b97428" } });
+    expect(value(view().authorization)).toMatchObject({ state: "withheld", because: "compatibility" });
+
+    let ran = false;
+    await expect(
+      supervisor.operate((client) => {
+        ran = true;
+        return client.changeRemote({ access: { nearby: false, outside: true, relay: false }, baseRevision: 1, requestId: "cmVxdWVzdC0wMDAwMDAw01" });
+      }),
+    ).rejects.toMatchObject({ kind: "version_mismatch" });
+    expect(ran).toBe(false);
+    expect(network.authenticated()).toEqual([]);
+    expect(paths().every((path) => path === "/hello")).toBe(true);
+    expect(await held(entry.id)).toBe(CRED_A);
+  });
+
   it("a Host this device holds no access to: refused before anything is sent", async () => {
     const host = new FakeHost(ID_A);
     network.hosts.set(A, host);

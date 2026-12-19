@@ -76,11 +76,34 @@ describe("a Host of this checkout", () => {
     expect(none.status).toBe(400);
     expect(refusal(none.status, none.text).detail.code).toBe("version_required");
   });
+
+  it("refuses a change of remote access from an App of the previous protocol revision (426), changing nothing", async () => {
+    const before = (await host.local("GET", "/api/remote/setting")).json as { setting: { revision: number; relay: boolean } };
+    const transport = fetchTransport();
+    const answer = await transport.send({
+      method: "PUT",
+      url: `${host.url}/api/remote/setting`,
+      headers: { [VERSION_HEADER]: RELEASE_VERSION, [PROTOCOL_HEADER]: PREVIOUS_PROTOCOL, "Content-Type": "application/json" },
+      body: JSON.stringify({ access: { nearby: false, outside: false, relay: !before.setting.relay }, base_revision: before.setting.revision, request_id: "cmVxdWVzdC0wMDAwMDAw01" }),
+      timeoutMs: 5_000,
+    });
+    const error = refusal(answer.status, answer.text);
+    expect(answer.status).toBe(426);
+    expect(error.kind).toBe("version_mismatch");
+    expect(error.detail.versions).toEqual({ host: { version: RELEASE_VERSION, protocol: PROTOCOL }, client: { version: RELEASE_VERSION, protocol: PREVIOUS_PROTOCOL } });
+    const after = (await host.local("GET", "/api/remote/setting")).json as { setting: { revision: number; relay: boolean } };
+    expect(after.setting).toEqual(before.setting); // Nothing changed
+  });
 });
+
+/** The protocol of semantic revision 6 (before a remote access status said the setting revision
+ * fully applied): a Host not updated (or not restarted) since says it; an App of then sends it. */
+const PREVIOUS_PROTOCOL = "1138137c22b97428";
 
 const others: [string, OtherBuild, string][] = [
   ["an older release", { version: "0.0.1" }, "host_older"],
   ["this release, built from other sources", { protocol: "0".repeat(16) }, "protocol_differs"],
+  ["the previous protocol revision (a Host not updated with this App)", { protocol: PREVIOUS_PROTOCOL }, "protocol_differs"],
 ];
 
 describe.each(others)("a Host of %s", (_, other, reason) => {
