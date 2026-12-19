@@ -202,6 +202,7 @@ export const hostWindow: Messages["hostWindow"] = {
   recovery: {
     unavailable: "访问权限只能在 AlphaAvatar 桌面 App 中管理，由操作系统验证正在使用这台电脑的人。这里无法打开任何内容。",
     backToRecovery: "返回恢复",
+    backToMac: "返回这台 Mac 的访问",
     verify: "验证你的身份",
     entry: "为其他设备恢复访问权限",
     entryLead: "如果你在其他设备上失去了访问权限，请使用这台电脑。你的桌面 App 已经连接。",

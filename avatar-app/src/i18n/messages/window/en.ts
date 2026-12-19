@@ -206,6 +206,7 @@ export const hostWindow = {
   recovery: {
     unavailable: "Access works only in the AlphaAvatar desktop app, which has the operating system verify whoever uses this computer. Nothing can be opened here.",
     backToRecovery: "Back to recovery",
+    backToMac: "Back to Access on this Mac",
     verify: "Verify it's you",
     entry: "Recover access for other devices",
     entryLead: "Use this computer if you lost access on your other devices. Your desktop App is already connected.",

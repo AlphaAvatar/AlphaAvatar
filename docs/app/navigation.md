@@ -36,7 +36,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 - Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch.
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
 - Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (devices on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app (Figma Settings entry flows 5520:6868).
-- The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Access on this Mac, from Access; each setting a view of its own), `/host-window/request` and `/host-window/recovery` (`?next=remote`: back to Remote access once verified).
+- The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Access on this Mac, from Access; each setting a view of its own), `/host-window/request` and `/host-window/recovery` (`?next=remote`: once verified, Back to Access on this Mac returns there, which reads again; Review devices is always the paired devices, `/host-window/access?view=devices`).
 
 ## Leaving, going up, closing and cancelling
 

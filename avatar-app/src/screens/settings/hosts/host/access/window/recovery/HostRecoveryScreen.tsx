@@ -96,7 +96,7 @@ function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: str
   };
 }
 
-function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: HostRecoveryActions, host: string, now: number, onReview: () => void, onDevices: (invite: boolean) => void, w: Messages["hostWindow"]): Page {
+function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: HostRecoveryActions, host: string, now: number, onReview: () => void, onDevices: (invite: boolean) => void, onReturn: (() => void) | undefined, w: Messages["hostWindow"]): Page {
   const r = w.recovery;
   const verify: ButtonProps = { label: r.verify, onPress: () => void actions.verify(), primary: true };
   const check = (label: string): ButtonProps => ({ label, onPress: () => void actions.check(), primary: true });
@@ -129,10 +129,13 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         lead: r.verifiedLead,
         facts: [{ caption: r.verifiedCaption, title: r.ownerTitle(host), tone: "healthy", lines: [r.verifiedLine] }],
         note: r.verifiedNote,
+        // Opened from Access on this Mac: back there is its own action (that page reads again);
+        // Review devices is always the devices.
         actions: [
+          ...(onReturn === undefined ? [] : [{ label: r.backToMac, onPress: onReturn, primary: true }]),
           { label: r.reviewDevices, onPress: () => onDevices(false) },
           { label: r.browser, onPress: () => void actions.allowBrowser() },
-          { label: r.invite, onPress: () => onDevices(true), primary: true },
+          { label: r.invite, onPress: () => onDevices(true), primary: onReturn === undefined },
         ],
       };
     case "opening":
@@ -207,6 +210,7 @@ export function HostRecoveryScreen({
   onReview,
   onHome,
   onDevices,
+  onReturn,
   onClose,
 }: {
   readonly step: RecoveryStep;
@@ -217,6 +221,8 @@ export function HostRecoveryScreen({
   readonly onHome: () => void;
   /** This Host's devices (`invite`: inviting one first). */
   readonly onDevices: (invite: boolean) => void;
+  /** Opened from Access on this Mac (`next=remote`): going back there once verified. */
+  readonly onReturn?: () => void;
   readonly onClose: () => void;
 }) {
   const w = useText().hostWindow;
@@ -243,7 +249,7 @@ export function HostRecoveryScreen({
       </Shell>
     );
   }
-  const page = pageOf(step, actions, host, now, onReview, onDevices, w);
+  const page = pageOf(step, actions, host, now, onReview, onDevices, onReturn, w);
   const pending = PENDING.includes(step.step);
   return (
     <Shell

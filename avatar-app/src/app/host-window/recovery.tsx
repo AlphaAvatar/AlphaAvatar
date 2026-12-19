@@ -8,7 +8,8 @@ import { HostRecoveryScreen } from "../../screens/settings/hosts/host/access/win
 import { HostRecovery } from "../../services/pairing/host-recovery";
 
 /** Devices & access in the Host application: recovering access on this computer. Opened from
- * the window's Remote access (`next=remote`), it goes back there instead of to the devices. */
+ * the window's Access on this Mac (`next=remote`), once verified it offers going back there (that
+ * page reads again); Review devices is always the devices. */
 export default function HostRecoveryPage() {
   const { next } = useLocalSearchParams<{ next?: string }>();
   const navigate = useNavigate();
@@ -31,7 +32,8 @@ export default function HostRecoveryPage() {
       actions={recovery}
       host={name ?? w.thisComputerName}
       onReview={() => navigate.replace(paths.hostRequest)}
-      onDevices={(invite) => navigate.replace(invite ? paths.hostInvite : next === "remote" ? paths.hostRemoteAccess : paths.hostDevicesList)}
+      onDevices={(invite) => navigate.replace(invite ? paths.hostInvite : paths.hostDevicesList)}
+      onReturn={next === "remote" ? () => navigate.replace(paths.hostRemoteAccess) : undefined}
       onHome={() => navigate.replace(paths.hostApp)}
       onClose={() => bridge?.close()}
     />
