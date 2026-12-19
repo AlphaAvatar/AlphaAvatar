@@ -429,7 +429,7 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 | 层 | 内容 | 结果 |
 | --- | --- | --- |
 | 离线回归 | 第 9.6 节的全仓库测试（1818 passed），以及 `bb8f3af` 的 CI Quality；本轮没有改代码，没有重跑 | 通过 |
-| 真实服务 | 真实 STT 并发（10.2）；真实配置的 Doctor，含默认样本（10.3）与独立的多段录音（10.4）；真实 Host 经真实 LiveKit 房间（10.5） | 通过；Doctor 多段场景的答案判定未通过，与 STT 无关（10.4） |
+| 真实服务 | 真实 STT 并发（10.2）；真实配置的 Doctor，含默认样本（10.3）与独立的多段录音（10.4）；真实 Host 经真实 LiveKit 房间（10.5） | 真实 STT 并发、Doctor 默认样本、真实房间通过；Doctor 多段录音的并发、分段与计时检查通过，完整场景两组都是 0/3：2 轮停在转录，4 轮停在答案（10.4；复核后更正，见第 12 节） |
 | 受控故障注入 | 经生产 Core/RTC 注入逆序终稿，经真实房间收发（10.6） | 通过 |
 | 最终人工验收 | v0.7.0 最后（10.8） | 未开始 |
 
@@ -463,15 +463,33 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 - **方法**：运行生产 Doctor（同一个 CLI 入口和诊断子进程），只把 voice 任务的录音和答案判定换成固定的多段录音；`vision.enabled=false`，让 voice 场景运行，其余都是真实配置和真实服务。
 - **第一次尝试失败**：脚本没有 `__main__` 保护，Doctor 以 spawn 启动诊断子进程时，子进程把脚本当主模块导入，又跑了一遍 Doctor，报告为 FAIL。属于脚本问题，加保护后重跑；失败的报告保留在证据中。
 - **三段录音**（“What is two” / “plus three” / “plus four?”，相隔约 0.57 秒），三轮：
-  - 每轮都切成 3 段，转录完整，按说话顺序；`stt_transcripts` 都是 3。
+  - 每轮都切成 3 段，每段都得到自己的 final，按说话顺序；`stt_transcripts` 都是 3。第 3 轮的 “two” 转成 “to”（见下方逐轮结果）。
   - 每个请求都在下一段关闭之前结束，没有重叠：`stt_requests_at_once` 1，`stt_slot_wait` 0。
   - `input.final_transcript` 等于 `stt_last_spoken`：533.3、649.5、540.1 ms，就是末段自己的请求。没有加上前两段的请求（第 1 轮分别为 591 ms 和 636 ms），否则会是约 1760 ms。
 - **四段录音**（“Please add two” / “three” / “four” / “and five.”，每段一两个词，相隔约 0.55 秒，段的关闭相隔约 0.8 秒，比一次请求短），三轮：
-  - 每轮都切成 4 段，转录完整，按说话顺序；`stt_transcripts` 4。
+  - 每轮都切成 4 段，每段都得到自己的 final，按说话顺序；`stt_transcripts` 4。第 1 轮的 “four” 转成 “For”。
   - 第 2 轮真实重叠：第 3 段提交时第 2 段的请求仍在进行（`running_at_commit` 1），重叠约 43 ms；`stt_requests_at_once` 2，`stt_slot_wait` 0，因为 2 小于上限 4。
   - 第 2 轮的输入延迟 1041.1 ms，就是末段的 final；`stt_last_spoken` 619.7 ms；四个请求合计约 3050 ms，并行请求的时间没有叠加进输入延迟。
   - 第 1、3 轮没有重叠，`stt_requests_at_once` 1。
-- **场景判定**：两组都是 0/3 passed。原因是模型的回答不满足严格的答案判定，例如先问 “Were you speaking to me?”，或把问题反问回来。另有两处孤立单词识别不准：四段录音第 1 轮的 “four” 转成 “For”，三段录音第 3 轮的 “two” 转成 “to”。这些是回答风格和孤立单词的识别质量，与 STT 并发和 Doctor 的多段测量无关，记为观察，不在本轮修改。
+- **没有丢段，归属正确**（逐轮核对，复核后补充，见第 12 节）：
+  - 六轮中每个关闭的段都得到 `final_text`：三段录音每轮 3/3，四段录音每轮 4/4，没有缺失，也没有不可用的结果。
+  - 把各段 final 的长度（`stt.terminal` 的 `text_chars`）按说话顺序排列，每轮都正好拼出 Turn 的转录，所以每段的文字都在自己的位置上。
+  - 两处识别错误都在各自的段内：“What is to?” 是第 1 段，“For.” 是第 3 段。
+  - 这一核对按长度进行，因为 Doctor 的证据不保存每段的文字。
+- **完整场景**：两组都是 0/3 passed。Doctor 先检查转录是否含每句的词，未通过就停在转录，不再判定答案；转录通过后才检查答案。逐轮结果（复核后更正，原先把六轮都归因于回答方式，见第 12 节）：
+
+  | 录音 | 轮 | 停在 | 转录 | 回答 | 原因 |
+  | --- | --- | --- | --- | --- | --- |
+  | 三段 | 1 | answer | What is two? +3. Plus four? | Were you asking me to calculate “2 + 3 + 4”? If so, the answer is 9. | 和是对的，但先反问，不是恰好的答案 |
+  | 三段 | 2 | answer | What is two? Plus three. Plus-four? | Were you asking me? If so, two plus three plus four equals nine. | 同上 |
+  | 三段 | 3 | transcript | What is to? plus three Plus four? | Were you asking me to calculate something like “two plus three plus four”? If so, the answer is 9. | 第 1 段的 “two” 转成 “to”，第 1 句缺词 |
+  | 四段 | 1 | transcript | Please add two. 3. For. And five. | Were you speaking to me? If so, what would you like me to add two, three, four, and five to? | 第 3 段的 “four” 转成 “For”，第 3 句缺词 |
+  | 四段 | 2 | answer | Please add two. Three Four. And five. | Were you asking me to add the numbers two, three, four, and five? | 没有给出和，而是反问 |
+  | 四段 | 3 | answer | Please add two. Three Four. And five. | Were you speaking to me? If so, I’ve noted: two, three, four, and five. | 没有给出和 |
+
+  - 判定标准：三段录音要求回答恰好是 9、nine 或 九；四段录音另外允许用一句短句陈述 14。
+  - 停在转录的两轮，Doctor 说缺词处的声音“无法定位”（`lost: unknown`）。它按 0.15 秒的停顿切分录音里的句子，而这两段录音的 “What is | two” 与 “and | five” 内部也有这样的停顿，有声区间数（4、5）与任务的句子数（3、4）不符。这是本轮样本的限制，不是 Doctor 的缺陷。
+  - 结论：并发、分段和计时检查通过；完整场景未通过。其中 2 轮是孤立单词的识别错误，4 轮是回答方式：2 轮和正确但先反问，2 轮没有给出和。这些与 STT 并发和 Doctor 的多段测量无关，记为观察，不在本轮修改。
 - **未在真实服务上出现**：Doctor 的 `stt_slot_wait` 大于 0。这需要同时有至少 4 个请求，按真实时间说出的语音很难做到；真实服务上的排队已由 10.2 证明，Doctor 的这一行由离线回归覆盖。
 
 ### 10.5 真实 Host 经真实 LiveKit 房间
@@ -542,7 +560,7 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 
 ### 10.11 状态
 
-- 真实服务自动验证完成：真实 STT 并发、Doctor（默认样本与多段）、真实 Host 经真实房间、受控乱序，都已通过。
+- 真实服务自动验证完成：真实 STT 并发、Doctor 默认样本、真实 Host 经真实房间、受控乱序都通过；Doctor 多段录音的并发、分段与计时检查通过，完整场景两组都是 0/3（10.4）。原先统称“都已通过”，复核后更正，见第 12 节。
 - 发现 `alphaavatar dev` 启动失败（10.7），用户要求后已修复（第 11 节）。
 - 停在审查；不开始 Batch 3。
 
@@ -565,7 +583,13 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
   - 两种协议各 6 条字幕，按说话顺序，文本与句子一致，片段标识、参与者、麦克风轨道和媒体时间都正确；与发送时刻相差 +74～+145 ms（开始）和 +94～+105 ms（结束）。
   - 真实 STT 按说话顺序完成，没有重叠；排队 0.035–0.091 ms。
   - Host 收到 SIGINT 后返回 0，没有残留进程；测试房间已删除；`dev` 没有写 Host 身份。本次运行的 home 已删除，真实 home 不变。
-- **观察（范围外，未修改）**：这次会话结束时，Memory 的环境处理（Google 模型）没有在 `shutdown_timeout_sec`（默认 5 秒）内完成，日志一条 ERROR：`ENV processing halted reason=shutdown_timeout`，1217 个环境事件未提交，即这次测试会话的环境记忆没有写入。10.5 的 `start` 运行没有出现。这取决于真实服务的时延，与 STT 和 `dev` 无关。
+- **观察：已登记的 [O-32](../../../bugs-zh.md)，范围外，未修改**（复核后更正，见第 12 节）：
+  - **现象**：会话结束时，Memory 的环境调度器没有在 `shutdown_timeout_sec`（默认 5 秒）内完成最后一次提取，日志有一条 ERROR：`ENV processing halted reason=shutdown_timeout`。
+  - **最终状态**（`ENV scheduler stopped`）：`state` 为 failed，`committed_sequence` 0，`captured_sequence` 1248，未提交区间 0–1248，保留 1217 个事件（约 777 KB），没有待处理的批次。
+  - **调度器状态说明的事**：这个上下文从开始起没有批次提交；最后一批在超时时被取消，其 Google 模型调用约在超时前 0.8 秒才开始。
+  - **证据不足之处**：是否已有部分写入，要看存储里的证据，而这次运行的 home 在记录后已删除，无法核对。因此不断言具体原因，也不断言整场会话的环境记忆全部丢失。原先写的“1217 个环境事件未提交，即这次测试会话的环境记忆没有写入”是从未提交区间直接推出来的，已撤回。
+  - **对照**：10.5 的 `start` 运行最终 `state` 为 stopped，`committed_sequence` 等于 `captured_sequence`（1280），没有保留的事件。
+  - 与 STT 和 `dev` 的修复无关，不作为本轮的阻断。
 
 ### 11.3 验证
 
@@ -578,3 +602,54 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 
 - 修改在工作区：`cli/commands/run.py`、`tests/cli/test_entrypoint.py` 与本日志，尚未提交，没有自己的 CI；`bb8f3af` 的 CI 见 10.10。
 - 停在审查；不开始 Batch 3。
+
+## 12. 47d975e 复核更正（2026-12-20）
+
+### 12.0 开始状态与范围
+
+- 本地与远端都在 `47d975ed31658d017d62824802fb3f062b2ddc64`，即用户提交的第 10、11 节与 `dev` 修复；开始时工作区干净。
+- 复核结论：`dev` 修复可以接受，没有新的代码阻断；日志有两处结论需要更正。本轮只回读已有证据并更正日志，没有修改代码，也没有新的真实服务调用。
+
+### 12.1 多段 Doctor 不能统称通过
+
+- **问题**：10.4 记录两组完整场景都是 0/3，10.11 却统称“都已通过”。六轮失败也被一并归因于回答方式，没有回读各轮的 `blocked_stage`。
+- **回读**：从两份报告逐轮读取 `blocked_stage`、转录、回答和各句的判定，又把各段 `stt.terminal` 的 `text_chars` 按说话顺序与转录对照。
+- **结果**：
+  - 2 轮停在转录：三段录音第 3 轮的 “two” 转成 “to”，四段录音第 1 轮的 “four” 转成 “For”。
+  - 4 轮停在答案：2 轮的和是对的但先反问，2 轮没有给出和。
+  - 六轮都没有丢段，每段的 final 都在自己的位置上。
+- **更正**：
+  - 10.1 和 10.11 分开写“并发、分段与计时检查通过”和“完整场景失败”；
+  - 10.4 补上“没有丢段，归属正确”的核对和逐轮表；
+  - 10.4 原先的两处“转录完整”改为“每段都得到自己的 final”，识别错误单独写明。
+
+### 12.2 Memory 超时属于 O-32，丢失范围证据不足
+
+- **问题**：11.2 把它写成新的观察，并从未提交的 1217 个事件推出“这次测试会话的环境记忆没有写入”。
+- **回读**：
+  - `dev` 运行的 Host 日志中只有两条环境调度器的记录：halt 与最终的 `ENV scheduler stopped`，两者状态相同（11.2）。
+  - `start` 运行的最终状态正常，可作对照。
+  - 调度器代码：`committed_sequence` 只在批次提交时前进；超时后只取消任务、清除消费者，不另外保存保留的事件。
+- **证据缺口**：两次真实 Host 运行的 home（含 Memory 的存储）都在记录后删除了，无法从存储核对是否有部分写入。今后需要持久化证据的真实运行，先检查存储，再删除运行的 home。
+- **更正**：11.2 关联已登记的 O-32，写明最终状态与它能说明的事，撤回整场丢失的断言，并标明证据不足。O-32 不作为本轮 STT/`dev` 的阻断。
+
+### 12.3 其他
+
+- 复核方本地运行正式用例时，有 5 项因 Unix socket 权限与缺少可选依赖失败，没有独立确认全套 1819 项。本机的全仓库结果见 11.3，命令与环境变量都记在那里。
+
+### 12.4 验证
+
+- `check_docs.py`：108 份，0 个问题；`git diff --check` 通过；只修改了本日志。
+
+### 12.5 CI
+
+- **`bb8f3af`**：五个工作流全部通过（10.10）。
+- **`47d975ed31658d017d62824802fb3f062b2ddc64` 自己的运行**（push 触发，尝试 1；19:39 UTC 查询）：
+  - Quality 50529344762、Linux package 50529344701、macOS package 50529344702 通过；
+  - iOS App 50529344729 仍在运行；
+  - Docs site 按路径规则未触发，Release 未触发。
+- **本轮更正**：只有本日志，尚未提交，没有自己的 CI。
+
+### 12.6 状态
+
+- 两处结论已按证据更正，停在审查；不开始 Batch 3。
