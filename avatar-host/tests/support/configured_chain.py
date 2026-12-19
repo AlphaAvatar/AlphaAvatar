@@ -28,6 +28,7 @@ import json
 import os
 import re
 import time
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -63,10 +64,29 @@ MICROPHONE = {"source_id": "microphone", "source_generation": 1}
 
 
 class Transcriber:
-    """The transcription service on loopback: request by request, its words after its delay."""
+    """The transcription service on loopback: request by request, its words after its delay;
+    or, given ``voices``, by the voice its audio is filled with (``Chain.say``), whatever order
+    requests under way at once come in: its words, or its delay and words, each answer held
+    until its gate opens."""
 
-    def __init__(self, *answers: tuple[float, str]) -> None:
-        self.answers = list(answers)
+    WAV_HEADER = 44  # The segment STT's WAV: its samples start here
+
+    def __init__(
+        self, *answers: tuple[float, str], voices: dict[int, str | tuple[float, str]] | None = None
+    ) -> None:
+        self.answers, self.voices = list(answers), voices or {}
+        self.gates: dict[int, asyncio.Event] = {}
+        self.arrived: defaultdict[int, asyncio.Event] = defaultdict(asyncio.Event)
+        self.answered: list[int] = []  # The voices answered, in turn
+
+    def gate(self, *voices: int) -> None:
+        for voice in voices:
+            self.gates[voice] = asyncio.Event()
+
+    def release(self, *voices: int) -> None:
+        """Opens these gates, or every gate: what a test holds, its ``finally`` lets go."""
+        for voice in voices or tuple(self.gates):
+            self.gates[voice].set()
 
     async def __call__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         while True:
@@ -74,8 +94,17 @@ class Transcriber:
                 head = await reader.readuntil(b"\r\n\r\n")
             except asyncio.IncompleteReadError:  # The client closed the connection.
                 break
-            await reader.readexactly(int(re.search(rb"(?i)content-length: *(\d+)", head)[1]))
-            delay, words = self.answers.pop(0)
+            size = int(re.search(rb"(?i)content-length: *(\d+)", head)[1])
+            body = await reader.readexactly(size)
+            if self.voices:
+                voice = body[body.index(b"RIFF") + self.WAV_HEADER]
+                self.arrived[voice].set()
+                if voice in self.gates:
+                    await self.gates[voice].wait()
+                found = self.voices[voice]
+                delay, words = found if isinstance(found, tuple) else (0.0, found)
+            else:
+                voice, (delay, words) = 0, self.answers.pop(0)
             await asyncio.sleep(delay)
             events = ({"type": "transcript.text.done", "text": words}, "[DONE]")
             body = "".join(
@@ -84,14 +113,17 @@ class Transcriber:
             head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
             writer.write(f"{head}content-length: {len(body)}\r\n\r\n{body}".encode())
             await writer.drain()
+            self.answered.append(voice)
         writer.close()
 
 
 class TurnTakingModel(TurnTakingModelBase):
-    """Each complete input's speech is complete, but one's whose last segment ``continues``."""
+    """Each complete input's speech is complete, but one's whose last segment ``continues``;
+    ``heard`` keeps the transcript each assessment was given."""
 
     def __init__(self, continues: frozenset[str] = frozenset()) -> None:
         self.continues = continues
+        self.heard: list[str | None] = []
 
     @property
     def name(self) -> str:
@@ -104,6 +136,7 @@ class TurnTakingModel(TurnTakingModelBase):
         )
 
     async def assess(self, evidence: TurnTakingEvidence) -> TurnTakingAssessment:
+        self.heard.append(evidence.transcript)
         return TurnTakingAssessment(
             input_id=evidence.input_id,
             revision=evidence.revision,
@@ -159,6 +192,7 @@ class Chain:
     model: Recorder
     sink: DiagnosticSink
     speech: PerceptionSourceRef
+    turns: TurnTakingModel
     finals: set[str] = field(default_factory=set)  # Answers whose transcript's final went out
 
     async def watch(self, subscription: OutputSubscription) -> None:
@@ -168,8 +202,9 @@ class Chain:
             if final and output.lane == OutputLane.ASSISTANT:
                 self.finals.add(output.output_id)
 
-    def say(self, segment_id: str) -> None:
-        """Half a second of an utterance as Audio Activity publishes it, then its end."""
+    def say(self, segment_id: str, *, voice: int = 0) -> None:
+        """Half a second of an utterance as Audio Activity publishes it, then its end; its
+        audio filled with ``voice``, which the transcription service may answer by."""
         perception, clock = self.execution.runtime.perception, self.execution.runtime.clock
         segment = PerceptionSegmentRef(self.speech, segment_id)
         for index in range(1, 51):
@@ -177,7 +212,7 @@ class Chain:
             if index == 1:
                 metadata["speech_event"] = "start"
             frame = AudioFramePayload.create(
-                frame=AudioFrame(16_000, 1, 160, bytes(320)), frame_id=None
+                frame=AudioFrame(16_000, 1, 160, bytes([voice]) * 320), frame_id=None
             )
             perception.publish_observation(
                 EnvObservation.speech_frame(
@@ -232,10 +267,13 @@ async def configured_chain(
     owned_addresses: set[object],
     answers: tuple[tuple[float, str], ...],
     continues: frozenset[str] = frozenset(),
+    transcriber: Transcriber | None = None,
 ) -> AsyncIterator[Chain]:
     """The configured session, started: its transcription service ``answers`` request by
-    request, its turn-taking model holds the segments it ``continues``."""
-    server = await asyncio.start_server(Transcriber(*answers), "127.0.0.1", 0)
+    request, or is the ``transcriber`` given; its turn-taking model holds the segments it
+    ``continues``."""
+    service = transcriber if transcriber is not None else Transcriber(*answers)
+    server = await asyncio.start_server(service, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     owned_addresses.add(("127.0.0.1", port))
     model = Recorder(tmp_path)
@@ -248,10 +286,9 @@ async def configured_chain(
         monkeypatch.setitem(
             resolution._resolved, (module, name), doubles.stand_in(module, name, create)
         )
+    turns = TurnTakingModel(continues)
     monkeypatch.setattr(
-        turn_taking,
-        "create_turn_taking_model",
-        lambda config, inference_executor: TurnTakingModel(continues),
+        turn_taking, "create_turn_taking_model", lambda config, inference_executor: turns
     )
     path = tmp_path / "avatar.json"
     path.write_text(
@@ -305,7 +342,7 @@ async def configured_chain(
             try:
                 await sink.start()
                 chain = Chain(
-                    execution, model, sink, execution.runtime.perception.next_source(SPEECH)
+                    execution, model, sink, execution.runtime.perception.next_source(SPEECH), turns
                 )
                 finals = await output.stream.subscribe("kd17.finals", max_pending=4096)
                 watching = asyncio.create_task(chain.watch(finals), name="kd17_finals")

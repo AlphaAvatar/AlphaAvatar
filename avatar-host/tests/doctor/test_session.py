@@ -121,11 +121,13 @@ def doctor(
     json_output: bool = True,
     online: bool = False,
     rounds: int = 1,
+    extra: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, dict]]:
     """One run, ``rounds`` of each scenario. ``online`` lets its runners download models, as
-    on a machine that does not switch downloads off; this process's environment stays as it
-    was either way."""
+    on a machine that does not switch downloads off; ``extra`` adds variables for the run
+    alone; this process's environment stays as it was either way."""
     environ = {k: v for k, v in os.environ.items() if not online or k not in OFFLINE}
+    environ |= extra or {}
     environ[doubles.SPEC] = json.dumps(chain.spec)
     environ["COLUMNS"] = "100"  # The text as a 100-column terminal shows it.
     for name in ("requests.jsonl", "committed", "network", "runs.jsonl"):
@@ -867,6 +869,139 @@ def test_the_openai_adapter_refuses_pictures_as_such_and_other_refusals_keep_the
     found = scenarios(checks)
     assert found["voice_vision", LABEL]["cause"] == "ModelRequestError: http_400"
     assert checks["session.cleanup"]["status"] == "PASS"
+
+
+@pytest.fixture
+def transcriber(socket_root: Path):
+    """The transcription service on loopback, for the segment STT itself in the diagnostic
+    process: requests answered in the order they come, each with its ``answers`` entry, words
+    and a hold: seconds, or (the number of a request whose answer it waits for, then seconds).
+    When each request came and was answered is kept, on this process's clock."""
+    state = SimpleNamespace(answers=[], received=[], answered={}, lock=threading.Condition())
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            with state.lock:
+                index = len(state.received)
+                state.received.append(time.monotonic())
+            words, hold = state.answers[index]
+            if isinstance(hold, tuple):
+                after, hold = hold
+                with state.lock:
+                    state.lock.wait_for(lambda: after in state.answered, timeout=10)
+            time.sleep(hold)
+            done = json.dumps({"type": "transcript.text.done", "text": words})
+            body = f"data: {done}\n\ndata: [DONE]\n\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            with state.lock:
+                state.answered[index] = time.monotonic()
+                state.lock.notify_all()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, name="transcription_stand_in")
+    thread.start()
+    try:
+        yield SimpleNamespace(port=server.server_address[1], state=state)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+ASKED, TOLD = "What is two plus three?", "Answer with just the number."
+# Two sentences, a pause between them long enough to close a segment: a segment each.
+TWO_SEGMENTS = [[0.0, 0.7], [1.3, 2.0]]
+
+
+@pytest.mark.parametrize(
+    ("limit", "answers"),
+    [
+        # The first segment's answer waits for the second's, which comes at once.
+        (None, [(ASKED, (1, 0.3)), (TOLD, 0.05)]),
+        # One request at a time: the second waits for the first to end.
+        (1, [(ASKED, 2.0), (TOLD, 0.05)]),
+    ],
+    ids=["at-once", "one-at-a-time"],
+)
+def test_segments_transcribed_at_once_are_measured_as_they_ran_and_heard_in_speech_order(
+    tmp_path: Path,
+    chain: SimpleNamespace,
+    transcriber: SimpleNamespace,
+    capsys: pytest.CaptureFixture,
+    limit: int | None,
+    answers: list,
+) -> None:
+    # VOI-03 on the production chain: real VAD segments, the segment STT itself.
+    transcriber.state.answers = answers
+    chain.spec |= {
+        "loopback": transcriber.port,
+        "real_stt": True,
+        "speech": TWO_SEGMENTS,
+        "runners": {"voice": ["SpeechRunner"], "router": ["WholeTurnRunner"]},
+    }
+    stt = {"plugin": "openai_segment", "model": "m"}
+    stt |= {"base_url": f"http://127.0.0.1:{transcriber.port}/v1"}
+    if limit is not None:
+        stt["max_concurrent_requests"] = limit
+    voice = {
+        "vad": {"plugin": "silero"},
+        "stt": stt,
+        "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+    }
+    path = configuration(tmp_path, voice=voice, vision={"enabled": False})
+    _, checks = doctor(capsys, chain, str(path), extra={"OPENAI_API_KEY": "sk-doctor-stand-in"})
+    (found,) = [s for (name, _), s in scenarios(checks).items() if name == "voice"]
+
+    # Both sentences heard, in the order spoken, whichever transcript came first.
+    assert (found["outcome"], found["transcript"]) == ("passed", f"{ASKED} {TOLD}")
+    assert found["request"]["finals"] == 2 and len(transcriber.state.received) == 2
+    first, second = found["transcriptions"]
+    assert (first["position"], second["position"]) == (1, 2)
+    assert second["last_spoken"] and not first["last_spoken"]
+    metric = {m["name"]: m for m in found["segments"]}
+    value = {name: item["value"] for name, item in metric.items()}
+    assert value["stt_transcripts"] == 2
+
+    # Input is the wait from the last voiced sample to the last transcript in, parted at the
+    # last spoken segment's close and its own final; requests that ran at once never add up.
+    assert value["input.vad_close"] + value["input.final_transcript"] == pytest.approx(
+        value["input"], abs=0.005
+    )
+    assert value["stt_last_spoken"] + value["stt_trailing"] == pytest.approx(
+        value["input.final_transcript"], abs=0.005
+    )
+    if limit is None:
+        # The second request went out, and was answered, while the first was unanswered.
+        received, answered = transcriber.state.received, transcriber.state.answered
+        assert received[1] < answered[1] < answered[0]
+        assert first["came_last"] and not second["came_last"]
+        assert first["request_started_ms"] < second["request_started_ms"] < first["final_ms"]
+        assert (value["stt_requests_at_once"], value["stt_slot_wait"]) == (2, 0)
+        assert value["stt_trailing"] > 0
+        note = metric["input.final_transcript"]["note"]
+        assert note.startswith("an earlier segment's transcript came last (segment 1 of 2)")
+        assert first["request_limit"] == 4
+    else:
+        # The second was committed while the one request allowed was under way: it waited.
+        assert second["came_last"] and value["stt_trailing"] == 0
+        assert (second["request_limit"], second["running_at_commit"]) == (1, 1)
+        assert second["request_started_ms"] >= first["request_ended_ms"]
+        assert value["stt_requests_at_once"] == 1 and value["stt_slot_wait"] > 0
+        assert metric["stt_slot_wait"]["note"] == (
+            "committed while every request it allows was under way"
+        )
 
 
 def test_the_diagnostic_process_leaves_a_calling_host_and_its_terminal_alone(

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "maintenance" / "version.py"
 spec = importlib.util.spec_from_file_location("release_version", SCRIPT)
 version = importlib.util.module_from_spec(spec)

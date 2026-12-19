@@ -33,6 +33,12 @@ voice:
 - `prompt` 用于引导转录（人名、风格、保留每一句话）。
 - `openai_segment` 两者都接受；`openai_realtime` 接受 `language` 和 `delay`，但不接受 `prompt`。所选实现不接受的设置会被 `config check` 在其所在位置（`voice.stt.prompt`）拒绝，与任何未知设置一样。
 
+`voice.stt.max_concurrent_requests` 只有 `openai_segment` 接受：同一音频源同时转录的语音段数，不设置时为 4（取 1 或以上的整数）。
+- 每个完成的语音段是一个单独的请求。最多同时进行这么多个；之后的语音段在有界队列中等待，队列放不下的那一段被拒绝（`request_queue_full`），只影响这一段。
+- 无论请求以什么顺序结束，每个结果都保留它所属的语音段：失败、超时或 flush 只结束它自己的那一段，不影响其他段。关闭流会结束正在进行的请求；结束输入则让每个已接受的请求先完成。
+- Turn 的文本和模型输入按语音段说出的顺序排列，而不是按转录到达的顺序。
+- 通过 RTC 显示的用户字幕在每段转录到达时发送：后一段的字幕可能先于前一段出现。字幕不会重新按说话顺序排列。
+
 打断策略属于 `router.init_config.turn_taking.interruption`。未使用的 `voice.allow_interruptions` 字段已移除，并会被拒绝；它不是第二个打断开关。
 
 选择 Silero 即同时选择其推理 runner。模型在 runner 初始化期间解析，而不是在插件导入时解析。参见[模型缓存](../../../docs/layouts/models-cache.md)和[插件布局与边界](../../README.md)。

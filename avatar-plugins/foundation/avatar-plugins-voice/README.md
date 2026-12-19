@@ -33,6 +33,12 @@ This is a configuration fragment; full examples also select Loop and Context. Mo
 - `prompt` guides the transcription (names, style, keeping every sentence).
 - `openai_segment` takes both; `openai_realtime` takes `language` and `delay` but no `prompt`. A setting the selected implementation does not take is refused by `config check`, at its location (`voice.stt.prompt`), as any unknown setting is.
 
+`voice.stt.max_concurrent_requests` is `openai_segment`'s alone: how many segments of one audio source it transcribes at once, 4 when unset (a whole number, 1 or more).
+- Each completed segment is a request of its own. Up to that many are under way at once; later segments wait in a bounded queue, and one the queue cannot hold is refused (`request_queue_full`), that segment only.
+- Each result keeps its segment, whatever order the requests end in: a failure, a timeout or a flush settles its own segment and leaves the others. Closing the stream ends the requests under way; ending its input lets each one admitted finish first.
+- The Turn's text and the model's input follow the order the segments were spoken, not the order their transcripts came.
+- The user's words shown as captions over RTC are sent as each transcript arrives: a later segment's caption can appear before an earlier one's. Captions are not put back in speech order.
+
 Interruption policy belongs to `router.init_config.turn_taking.interruption`. The unused `voice.allow_interruptions` field is removed and rejected; it is not a second interruption switch.
 
 Selecting Silero selects its inference runner. Models are resolved during runner initialization, not plugin import. See [Model cache](../../../docs/layouts/models-cache.md) and [Plugin Layout and Boundaries](../../README.md).

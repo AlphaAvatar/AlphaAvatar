@@ -1,0 +1,164 @@
+# Claude Code：STT 有界并发转录的测试验证与 Doctor 多段测量修正（VOI-03，2026-12-19）
+
+Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/README.md)）。方案和初版生产代码由 ChatGPT 负责；本记录是初版之后的正式测试、回归、定位和修复。Batch 2 已关闭，其记录不再追加；Batch 3 尚未开始，将使用自己的日志。
+
+## 0. 基线与范围
+
+- **基线**：本地与远端都在 `a94a53553ca7f8cc6886a930376c335e0266f490`（`dev/v0.7.0`），开始时工作区干净；已重读编码规范。
+- **初版来源**：
+  - `9b090bf7`：ChatGPT 的初版，由用户应用。包括 `openai_segment.py` 的有界并发，以及 `voice_config.py` 的 `voice.stt.max_concurrent_requests`。同一提交还带有 Batch 2 收尾记录与 Roadmap 改动，那部分属于 Batch 2 日志。
+  - `a94a5355`：只按编码规范在 `engine.py`、`perception/runtime.py`、`coordinator.py` 三处加空行，没有行为变化。
+- **ChatGPT 对推送代码的验证**：并发、生命周期、Router 和配置的定向验证 88 项通过；正式的 `test_openai_segment.py` 原样为 21 passed / 11 failed。我在本机原样运行为 18 passed / 14 failed。差别来自旧测试依赖调度顺序（见 2.3），本身就说明这些用例不稳定。
+- **本轮范围**：
+  - STT 正式测试迁移与真正的并发回归；
+  - Doctor 多段测量与离线样本；
+  - 相关文档、Roadmap 与本日志；
+  - 用户中途追加：`avatar-host/tests` 按功能嵌套（2.6）。
+- **边界**：不提交、推送、发布或部署；不启动 Batch 3；不做桌面核验、系统授权或攻击性验证。
+
+## 1. 初版实现的核对（保留）
+
+- **有界并发**：每个音频源一个流，固定 `max_concurrent_requests` 个请求消费者，默认 4。
+- **有界排队**：请求队列 `request_queue_size` 默认 8；放不下的那一段报 `request_queue_full`，只影响这一段。
+- **单段隔离**：失败、超时只结束自己那一段；`flush` 只清掉尚未提交的缓冲段，不影响进行中的请求。
+- **排空与关闭**：
+  - `end_input` 让已接受的请求全部完成，流再自然结束；
+  - `aclose` 共享同一个关闭任务；调用方被取消时，清理仍完成后才把取消传出（`wait_for_cleanup`）；关闭会结束进行中的请求。
+- **身份与 generation 隔离**：结果保留 segment 身份。Router 为每个 source generation 建自己的流并按 `(source, generation, segment)` 分派，旧 generation 迟到的结果只回到它自己的段。
+- **模型输入按说出顺序**，由三个所有者分别保证：
+  - 轮次判断的 `InputWindow.text` 按片段开始顺序拼接；
+  - Engine 按观测的 `time_range.start` 排序后组成 Turn 文本；
+  - Context 渲染按片段开始时间排序。
+- **RTC 字幕的顺序与此无关**：通过 RTC 显示的用户字幕（`LiveKitUserTranscriptOutput`）在每段转录到达时发送，也就是按完成顺序，后一段的字幕可能先于前一段出现。本轮没有改变这一点，也不把它写成已解决；Voice README 已说明。
+- **结论**：生产代码的并发部分没有发现阻断缺陷，保留初版结构。
+
+## 2. 发现的问题与修改
+
+### 2.1 配置模板缺 `voice.stt.max_concurrent_requests`（实际缺陷）
+
+- **现象**：`test_template` 要求每个 profile 写出 schema 的每个公开设置，初版只加了 schema 字段。该测试在 `a94a5355` 上失败，CI 中也失败（第 4 节）。
+- **修复**：Host 的 `configs/templates/plugins/foundation/voice.yaml` 与 `examples/agent_configs/roles/demo.yaml` 各加一行 `max_concurrent_requests: null  # openai_segment: requests at once per source; null: 4`。
+
+### 2.2 Doctor 需要的时间点由生产者记录
+
+- **新增字段**：`stt.request` 日志增加四项。
+  - `started_time_ns`：请求开始的单调时钟时间；记录本身的时间即请求结束。
+  - `request_limit`：插件允许的同时请求数。
+  - `running_at_commit`、`waiting_at_commit`：该段提交时正在进行、正在排队的请求数。
+  - 计数在请求开始时加一，在 `finally` 中减一。
+- **白名单**：Core 日志字段白名单（`core/log/events.py` 的 `_FIELDS`）同步加入这四项。
+- **测试抓到的问题**：白名单之外的字段会让 `log_event` 抛错。由于抛错发生在 `_transcribe` 的 `finally` 中，已经发出终稿的段会被再报一次失败。补字段时测试直接抓到了这一点，加入白名单后消失。
+
+### 2.3 旧测试的串行假设（迁移，不是生产缺陷）
+
+- **`test_openai_segment.py` 的问题**：
+  - 测试服务按请求到达顺序分配回答；
+  - 读到最后提交那一段的终态就停止读取，漏掉较早但尚未完成的请求；
+  - 按日志位置推断 segment；
+  - 计时与连接复用的断言默认一次一个请求。
+- **改法**：
+  - 每段音频用段号填充，服务从 WAV 数据（第 44 字节起）读出段号，按段回答、按段设门控、记录到达与应答顺序；
+  - `settled()` 按 `segment_id` 收齐所有目标段的终态；`requests()` 按 `segment_id` 关联插件日志；
+  - 只有确实验证连接复用和串行排队的用例显式设为一路（`one_at_a_time`），并在用例中说明；其余用例按默认四路运行。
+- **`avatar-host` 的 `test_transcript_deadline.py`**：两个用例在 `a94a5355` 上失败，CI 也失败。
+  - 原因一：按请求到达顺序分配回答，同时发出的两个请求可能拿错答案；
+  - 原因二：假设下一段的请求排在迟到请求之后。
+  - 改为按片段音频分配回答，并先等迟到终稿实际到达 Router，再断言它没有进入任何 Turn；原来的断言在并发下可能在终稿到达前就通过。
+
+### 2.4 Doctor 的多段测量（`tools/doctor/measure.py`）
+
+- **原问题**：`nodes()`、`segments()` 按 `recorded_time_ns` 取最后到达的终稿，并把它所在片段的 VAD close 当作 `input.vad_close`。并发下这一段可能是较早说出、较晚完成的段，其 VAD close 早于最终语音。在 `a94a5355` 的 `measure.py` 上用同一合成时间线验证：
+  - `input.vad_close` 被并入下一行（“VAD close came out of order”）；
+  - `input.final_transcript` 从最终语音起算 500 ms；
+  - 没有说明这其实是前一段在拖尾。
+- **修复**：
+  - **三个时刻分开**：音频时序中最后说出的段（按片段关闭记录的语音结束时间，没有时按提交时间）；最后完成的必要段；整组必要转录齐备的时刻（即最后完成者的终稿）。
+  - **chain 的节点**：`vad_close` 取最后说出的段；`final_transcript`（标签仍为 Final transcript）是全部必要转录齐备的时刻。`input` 总耗时仍是从最终语音到齐备的实际等待，不把重叠的请求相加。
+  - **拖尾说明**：较早的段最后完成时，`input.final_transcript` 的 note 写明是第几段、比最后说出的段晚多少。
+  - **新指标**：`stt_transcripts`（必要转录数）、`stt_requests_at_once`（按插件记录的开始与结束，最多同时进行数）、`stt_slot_wait`（提交时额度已满的段等待空闲请求的最长时间；没有这种段时为 0 并注明）、`stt_last_spoken` 与 `stt_trailing`（两者相加正好是 `input.final_transcript`）。
+  - **缺数据不猜**：插件不记录请求开始或提交时情况的，同时进行数与额度等待都写“not measured”。
+  - **逐段字段**：每个场景新增 `transcriptions`（JSON），按说出顺序给出每段的语音、关闭、提交、请求开始、终稿、请求结束（均从最终语音起、同一单调时钟），以及队列等待和提交时前面的请求数。
+  - **报告**：CLI 新增分组 “STT, across the Turn's transcripts”；原分组 “STT, the Turn's final” 保留，就是最后完成的那份转录的请求。`scripts/quality/doctor_compare.py` 加入新行。
+
+### 2.5 Doctor 的离线样本与替身（`tests/support/doctor_doubles.py`）
+
+- **原盲区**：两段有声区间只隔 0.2 秒，不足以形成两个 VAD 片段；STT 替身固定延迟返回，也绕过真实插件的队列。所以之前既没有验证跨段并发，结果摘要也没有覆盖多段。
+- **补充**：
+  - `speech`：可给出多段有声区间，中间的停顿足以关闭片段。默认值与原样本逐字节相同，已有的单段和两句完整性测试不变。
+  - `real_stt`：不替换 `openai_segment`，由测试进程在 loopback 上提供转录服务。
+  - `WholeTurnRunner`：窗口包含样本的每一段有声区间时才结束这一轮，使多个片段属于同一输入。
+- **新场景**（`tests/doctor/test_session.py`，经 CLI、诊断子进程、真实 VAD 片段和真实插件）：
+  - **A 慢 B 快、前段拖尾**：第一段的回答等第二段应答之后再晚 0.3 秒，用事件门控而不是墙钟阈值。证明第二个请求在第一个应答之前发出并完成，两句都在转录中且按说出顺序；同时进行数为 2，`stt_trailing > 0`，note 指出第 1 段拖尾，各行相加关系成立。
+  - **超过并发上限**：`max_concurrent_requests: 1`。第二段提交时额度已满，`running_at_commit == request_limit == 1`，它的请求在第一个结束后才开始；同时进行数为 1，`stt_slot_wait > 0` 并注明。
+
+### 2.6 `avatar-host/tests` 按功能嵌套（用户中途要求）
+
+- **原则**：对应 Host 包的功能；`doctor`、`setup`、`upgrade`、`cleanup` 沿用“每个 Host 命令的测试在 `tests/<command>/`”的既有规则；`cli`、`configs`、`packaging`、`fixtures` 不变。
+- **移动**：
+
+| 原位置 | 新位置 |
+| --- | --- |
+| `test_health.py`、`test_local_sockets.py`、`test_host_lifecycle.py` | `application/`（后者改名 `test_lifecycle.py`） |
+| `test_transcript_deadline.py`、`test_transcription_order.py`、`test_turn_admission.py`、`test_turn_participants.py` | `execution/` |
+| `test_host_log.py` | `log/` |
+| `test_release_version.py` | `version/` |
+| `config_samples.py`、`configured_chain.py`、`doctor_doubles.py`、`gateway_doubles.py`、`large_samples.py`、`management_doubles.py`、`upgrade_samples.py`，以及 `test_large_samples.py` | `support/` |
+| `management/test_protocol.py` | `management/api/` |
+| `management/test_avatar_service.py` | `management/avatar/` |
+| `management/test_home.py` | `management/configuration/` |
+| `management/test_devices.py` | `management/devices/` |
+| `management/test_local_entry.py` | `management/entries/` |
+| `management/test_operations.py` | `management/operations/` |
+| `management/test_first_authorization.py`、`test_local_operations.py` | `management/pairing/` |
+| `management/test_remote_access.py`、`test_remote_mapping.py`、`test_remote_relay.py`、`test_remote_relay_config.py` | `management/remote/test_access.py`、`remote/mapping/test_mapping.py`、`remote/relay/test_relay.py`、`remote/relay/test_relay_config.py` |
+| `management/test_identity.py`、`test_security.py`、`test_tls.py` | `management/security/` |
+
+- **保持在 `management/` 顶层**：`test_host_service.py`、`test_layers.py`、`test_layout.py`，它们覆盖整个管理服务。
+- **配套改动**：
+  - `pyproject.toml` 的 pytest `pythonpath` 由 `avatar-host/tests` 改为 `avatar-host/tests/support`，辅助模块仍按模块名导入，包括 Doctor 诊断子进程和推理 worker；
+  - 层级加深的测试修正按文件定位的仓库根（`parents[N]`），大样本清单路径随 `large_samples.py` 修正；
+  - `docs/bugs(-zh).md` 的 KD-17 改为新路径。
+- **暂存**：用 `mv` 而不是 `git mv`，没有暂存任何改动。
+
+### 2.7 新增的媒体顺序回归
+
+- **端到端**（`execution/test_transcription_order.py`）：用配置链和真实插件，转录服务按片段音频回答并门控。第二段的请求在第一段未应答时发出并先完成，Router 的终稿顺序为“第二、第一”；Turn 文本、轮次判断得到的转录和模型输入都按说出顺序。
+- **Context 单元**：转录按完成顺序发布（后一段先发布），模型输入仍按说出顺序（`test_turn_history.py`）。
+
+## 3. 验证
+
+- **离线测试**（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：
+  - 全仓库 `uv run --no-sync pytest -p no:cacheprovider`：1787 passed（8 分 12 秒）。242 个警告与 `a94a5355` 的 CI 相同，不是新增。之后按格式重排的两个测试文件单独重跑，73 passed。
+  - 目录调整后 `avatar-host/tests` 单独运行：1227 passed。
+  - 稳定性：`test_openai_segment.py` 连续 3 次 46 passed；Doctor 的两个多段场景连续 3 次通过。
+- **检查**：
+  - `uv lock --check`、`scripts/quality/check_workspace.py`（16 个成员一致）、`ruff check .` 通过；
+  - `ruff format --check .`：975 个文件，两个测试文件格式化之后通过；
+  - `scripts/docs/check_docs.py`：108 份，0 个问题；`git diff --check` 通过；
+  - 文档站从带本轮改动的本地克隆构建（已删除的文件在克隆中同样删除）：76 个测试通过，check-export 858 个地址，文档站仓库没有改动。
+- **在旧代码上的失败证据**：
+  - **串行实现**（`90e27cb0` 的 `openai_segment.py` 置于 `PYTHONPATH` 之前）：新增插件测试中 5 个失败，都是等不到后一个请求发出而超时：后一段先完成、默认四路及第五段排队、队列满、`end_input` 排空、关闭两次或被取消。失败、超时、flush、两个音频源这 3 个隔离用例在串行实现上也通过，因为它们描述的行为在两种实现下都成立。
+  - **配置链**：媒体顺序端到端用例在 `90e27cb0` 的生产代码上失败；按片段音频分配回答的两个截止期限用例在 `90e27cb0` 上通过。
+  - **`a94a5355` 本身**：模板用例、两个截止期限用例和 `test_openai_segment.py` 的 11 个旧用例失败，与该提交的 CI 一致（第 4 节）。
+  - **旧 `measure.py`**：同一合成时间线（第 1 段慢、第 2 段快）上，`input.vad_close` 被并入下一行，拖尾没有说明。新的测量与 Doctor 场景用例依赖新增字段，在旧代码上直接失败。
+- **清理**：早先几次 `python -I` 检查忽略了 `PYTHONDONTWRITEBYTECODE`，在工作区留下 17 个未纳入版本控制的 `__pycache__`，已删除；之后的检查都加 `-B`，最终没有残留。
+
+## 4. CI
+
+- **`a94a53553ca7f8cc6886a930376c335e0266f490` 自己的运行**（交接时查询一次，push 触发，尝试 1）：
+  - Quality 50486850815 **失败**：install 作业第 9 步 “Run deterministic offline tests” 为 14 failed、1751 passed，正是本轮处理的模板 1 项、截止期限 2 项和 `test_openai_segment.py` 11 项；
+  - Linux package 50486850787、macOS package 50486850791、iOS App 50486850782 通过；
+  - Docs site 按路径规则未触发；Release 只在 `v*` 标签上运行，未触发。
+- **`9b090bf7` 的运行**：Quality、Linux、macOS、iOS 被 `a94a5355` 的推送按非 main 分支的并发规则取消，属于新推送造成的取消；Docs site 50486596062 通过。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+## 5. 未验证项
+
+- **真实服务**：没有运行真实 OpenAI 转录服务的并发测量（速率限制、真实延迟、服务端对 4 路并发的行为）。离线受控结果只证明插件、Router、Doctor 的行为，不代表真实服务的时延。
+- **字幕顺序**：RTC 字幕按完成顺序送达，尚未解决（见第 1 节）。
+- **完整验收**：真实设备与网络、完整人工端到端验收，留到 v0.7.0 最后。
+
+## 6. 状态与下一步
+
+- 本轮修改停在审查。
+- 审查通过、提交并核对对应提交的 CI 之后，再进入 Batch 3：先处理长操作的恢复与幂等前提，再做 Setup、配置原文编辑与安全保存、默认 bundle、凭据、Doctor、Avatar 启停和更新；Batch 3 使用自己的日志。

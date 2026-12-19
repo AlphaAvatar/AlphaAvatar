@@ -29,7 +29,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-MANIFEST = Path(__file__).parent / "fixtures" / "large_samples.json"
+MANIFEST = Path(__file__).parents[1] / "fixtures" / "large_samples.json"
 _COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 

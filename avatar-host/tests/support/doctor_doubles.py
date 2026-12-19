@@ -112,6 +112,22 @@ class TurnTakingRunner(InferenceRunner):
         return np.asarray([1.0], dtype=np.float32).tobytes()
 
 
+class WholeTurnRunner(TurnTakingRunner):
+    """Smart Turn's layout: a window ends its turn once it holds every voiced stretch of the
+    sample (``speech`` of DOCTOR_DOUBLES), parted by its silences, so that the sample's
+    segments make one input; a window with fewer holds it open for the next."""
+
+    PAUSE = 4000  # Samples of silence, a quarter second, that part two stretches
+
+    def initialize(self) -> None:
+        self._stretches = len(json.loads(os.environ[SPEC])["speech"])
+
+    def run(self, data: bytes) -> bytes | None:
+        voiced = np.flatnonzero(np.abs(np.frombuffer(data, dtype="<i2")) > 100)
+        held = 0 if voiced.size == 0 else 1 + np.count_nonzero(np.diff(voiced) > self.PAUSE)
+        return np.asarray([float(held >= self._stretches)], dtype=np.float32).tobytes()
+
+
 class CachedModelRunner(TurnTakingRunner):
     """Smart Turn's layout, its weights a file in the configured model cache: loaded when it
     is there, fetched into it when it is not, as start fetches a missing model, unless this
@@ -555,9 +571,16 @@ def install(spec: dict, files: Path) -> None:
     stt = ScriptedSTT(list(spec.get("stt", ())), files, chatty=spec.get("stdout", False))
     tts = ScriptedTTS(**spec.get("tts", {}))
     vision = tuple(map(_runner, spec.get("vision_runners", ())))
+    # ``real_stt``: the segment STT itself, against the transcription service the test serves
+    # on loopback, its requests under way at once as configured.
+    voice_stt = (
+        ()
+        if spec.get("real_stt")
+        else ((AvatarModule.VOICE_STT, "openai_segment", lambda: stt, None),)
+    )
     for module, name, create, runners in (
         (AvatarModule.PROVIDER_LLM, "scripted", lambda: llm, None),
-        (AvatarModule.VOICE_STT, "openai_segment", lambda: stt, None),
+        *voice_stt,
         (AvatarModule.VOICE_TTS, "openai", lambda: tts, None),
         (AvatarModule.MEMORY, "doctor", NullMemory, None),
         # Planned only while vision is on, as a camera consumer's runner is.
@@ -572,11 +595,18 @@ def install(spec: dict, files: Path) -> None:
         for factory in _factories(name):
             factory.inference_runners = lambda self, config, f=found: f
     # A second of loud noise is speech to the stand-in VAD, in two stretches, as two sentences
-    # 0.2 s apart, too short a pause to close a segment; silence follows, as from a mic.
-    noise = np.random.default_rng(7).standard_normal(samples.SAMPLE_RATE) * 6000
-    noise[round(0.45 * samples.SAMPLE_RATE) : round(0.65 * samples.SAMPLE_RATE)] = 0
+    # 0.2 s apart, too short a pause to close a segment; silence follows, as from a mic. Or
+    # the voiced ``speech`` stretches given (seconds), a pause between them long enough to
+    # close a segment: a segment each.
+    rate, stretches = samples.SAMPLE_RATE, spec.get("speech", [[0.0, 0.45], [0.65, 1.0]])
+    end = max(stop for _, stop in stretches)
+    noise = np.random.default_rng(7).standard_normal(round(end * rate)) * 6000
+    loud = np.zeros(noise.size, dtype=bool)
+    for start, stop in stretches:
+        loud[round(start * rate) : round(stop * rate)] = True
+    noise[~loud] = 0
     voiced = noise.astype("<i2").tobytes()
-    samples.speech = lambda name: samples.Speech(name, voiced, 1.0)
+    samples.speech = lambda name: samples.Speech(name, voiced, end)
     if spec.get("drop_speech"):
         # Context builds the Turn without its speech, or the committed text standing in for
         # it: its input and frames stay.

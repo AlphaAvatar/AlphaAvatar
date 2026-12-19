@@ -14,6 +14,7 @@ stt:
   model: gpt-4o-transcribe
   language: null  # An ISO-639-1 code (zh, en) the model takes as given; null or auto: detected
   prompt: null  # openai_segment: names and style to guide the transcription; null: none
+  max_concurrent_requests: null  # openai_segment: requests at once per source; null: 4
   delay: low  # openai_realtime: latency against quality
   base_url: null  # A server of your own with OpenAI's audio API; null: OpenAI's.
   api_key_env: null  # The variable holding its key; null: OPENAI_API_KEY.

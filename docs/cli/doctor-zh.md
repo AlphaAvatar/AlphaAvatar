@@ -129,8 +129,8 @@ Doctor 只运行给定的配置，不运行其他任何东西：没有备用配�
 
 | 阶段 | 行（`<stage>.<node>`） | 起点 | 终点 |
 | --- | --- | --- | --- |
-| `input` | `input.vad_close` | Final speech | VAD close：下一行所述终稿所在的片段关闭 |
-| | `input.final_transcript` | VAD close | Final transcript：请求携带的最后一个 STT 终稿 |
+| `input` | `input.vad_close` | Final speech | VAD close：请求所携带转录中最后说出的片段关闭 |
+| | `input.final_transcript` | VAD close | Final transcript：请求携带的 STT 终稿中最后到达的那一个，到达时全部齐备 |
 | `context` | `context.turn_commit` | Final transcript | Turn commit |
 | | `context.context_ready` | Turn commit | Context readiness check complete |
 | | `context.context_built` | Context readiness check complete | Context built：Loop 在 Context 构建返回处记录 `context.built`，以它发起的请求标识 |
@@ -142,6 +142,8 @@ Doctor 只运行给定的配置，不运行其他任何东西：没有备用配�
 
 阶段内缺失或乱序到达的节点并入下一行：该行从按顺序观测到的最后一个节点开始（其 `start` 指明该节点，`merged` 列出被略过的节点），且不作为这两行中任何一行的样本。缺少边界的阶段不测量，并说明是哪个节点以及原因（`Model request sent not observed: its provider logs no request sent`）；不涉及该边界的行仍照常测量。请求的重试是一次独立的尝试：`model_request_attempts` 统计尝试次数，证据逐一列出，节点取第一次。首个请求没有流式输出文本、由后来的请求作答时，output 阶段不测量：其第一个音频帧回答的是后来的请求。
 
+请求可能携带多个片段的转录，它们的 STT 请求同时进行（`voice.stt.max_concurrent_requests`），结束顺序不定。input 阶段仍从最终语音到其中最后一个到达：这是 Turn 实际等待的时间，从不把同时进行的请求相加。其 VAD close 是最后说出的片段的。该片段的转录最后到达时，`input.final_transcript` 就是它自己的转录；较早片段的转录在其后到达时，该行的 note 说明是哪一段、晚了多少，`stt_last_spoken` 和 `stt_trailing` 在最后说出片段的终稿处把这一行分开。每个片段的时间在 JSON 的 `transcriptions` 中，按说出的顺序，从最终语音起、在同一时钟上：其语音、关闭、提交、请求开始、终稿和请求结束，在插件队列中的等待，以及提交时正在进行和排队的请求数。
+
 | 指标 | 起点 | 终点 |
 | --- | --- | --- |
 | `first_visual_output_frame` | — | 无：没有视觉输出到达输出边界 |
@@ -149,7 +151,11 @@ Doctor 只运行给定的配置，不运行其他任何东西：没有备用配�
 | `audio_duration`, `audio_frame_interval`, `audio_max_gap` | 输出的回答音频帧 | |
 | `audio_underruns` | 第一个回答帧 | 最后一个：在第一帧时启动的实时队列会在何处断流 |
 | `audio_rtf` | 第一个回答帧 | 最后一个：生成耗时与音频时长之比，两者都给出 |
-| `stt_request_to_final` | 片段提交给 STT | 该请求的最后一个终稿 |
+| `stt_transcripts` | 请求的转录 | 它携带的数量 |
+| `stt_requests_at_once` | 它们的每个 STT 请求开始 | 结束：最多同时进行的数量，按插件对每个请求的记录（`stt.request`：何时开始，以及请求结束时该记录自己的时间）；插件不记录每个请求何时开始时不测量 |
+| `stt_slot_wait` | 片段在插件允许的请求全部进行中时提交 | 其请求开始：这类等待中最长的；每次提交时都有空闲请求则为 0，并注明 |
+| `stt_last_spoken`, `stt_trailing` | 最后说出片段的 VAD close；其转录 | 其转录；最后一个转录到达。两者合起来就是 `input.final_transcript`；最后说出片段的转录最后到达时 `stt_trailing` 为 0 |
+| `stt_request_to_final` | 最后一个终稿的片段提交给 STT | 该终稿 |
 | `stt_queue`, `stt_connect`, `stt_tls`, `stt_upload`, `stt_wait`, `stt_first_event`, `stt_stream` | 该终稿的 STT 请求，按其插件的计时（`stt.request`） | 它在插件队列中的等待；它新建连接时的 TCP 连接和 TLS 握手（连接复用时没有，并注明）；上传；从音频发出到应答头的等待，网络和服务合计；从这些应答头到首个流事件，以及到转录完成。传输层未追踪的请求（调用方自带的客户端，或发送前就失败的请求）只有排队一项：其余为未观测到，既不算复用也不算新建。不计时的插件，这些指标都不测量 |
 | `context_ready_wait` | Context 请求该 Turn 的上下文 | 就绪（Context manager 自己的指标） |
 | `association_ready` | 最终片段的语音关闭 | 其关联首次就绪（负值：在此之前已就绪）。没有任何环节等待它：Turn 的参与者在需要时随时读取，因此只有在准入之后才就绪时，note 会说明这一点，因为在那之前读取参与者的环节（例如该 Turn 自身的上下文）看到的是未归属的片段；会话结束时的 Memory 仍会读到它。就绪不等于已识别；证据指明它是如何释放的（`participant.segment_ready`），未绑定的还说明原因：`inference_failed`、`no_vector` 或 `no_match`。Host 日志中有相同的信息：每个片段一行（`Speaker association settled`，已知时附语音长度 `speech_ms`），每个 Turn 一行，列出准入时每个片段的关联（`Turn participants`）。短于一秒的语音在关闭时以未绑定（`no_vector`）定案，其来源的下一段语音之后可以绑定它；`Speaker association bound late` 会说明这一点 |
@@ -371,9 +377,9 @@ Run again as JSON
   alphaavatar doctor avatar.json --rounds 3 --json
 ```
 
-文本输出按组排列，采用[各命令共用的布局](README.md#output)，先给出结论。标题行给出报告的状态及其计数；会话运行过后显示 `Diagnostics completed`。`Checks` 每组一行，分为环境、配置、目录、会话与服务：全部通过的组只占它自己这一行，任何未通过的检查都在该组下另占一行，附其详情和下一步。什么都没运行的组列在 `Not verified` 下，说明原因以及怎样才能运行；随后一行说明每种状态的含义。接下来是各轮停在哪里：`Scenarios` 给出场景、已运行轮次中通过的轮数以及其余各轮停在哪里，其下是失败轮次的原因（每条原因只列一次，并附上共有该原因的轮次）和下一步，然后是这些轮次运行所用的配置和它们听到的样本；`Failed rounds` 给出每个失败的轮次、它停在的阶段以及它确实测到的内容，包括端到端和每个阶段。然后是端到端和分阶段的数据：基于通过各轮的 `Latency` 表格，先是端到端（Runtime first text、First audio frame、Response complete、Text complete、Last audio frame），然后是 `Input`、`Context` 和 `Output`，每个阶段的总计单独占一行，其各行列在下面，每行从前一个节点起算（见[指标](#指标)），再用一行说明所有指标的起止：从最终语音到 Host 的输出边界，不含 RTC 传输和客户端播放。有某轮未通过时，随后还有第二张表，覆盖观测到各指标的每一轮，包括失败的轮次，并在表头中注明。然后是用于诊断这些数据的内容：`Details` 覆盖每一轮（包括失败的轮次），按各指标所诊断的对象分组（STT，即 Turn 的终稿；轮次判断与 Context；模型请求的首次尝试；音频输出；视觉，仅限 `voice_vision`；Doctor 的输入），每行从自己的起点起算，如其标签所示。最后是 `Session`，给出所有会话就绪时间的中位数，以及 `Runners`，给出运行时的那一次启动及其间模型缓存的变化，然后是每个 runner 的启动、worker（按配置的数量，就绪数较少时还给出就绪了几个）、处理的调用，以及排队等待和执行的峰值；runner 处理过一次调用后才会汇总其调用，因此没有调用的 runner 显示 `no call summary observed`（`calls` 为 `null`）。`Latency` 和 `Details` 的每一行先给出第 1 轮，再给出后续轮数（`n`，在表下注明）、中位数和范围；只有通过各轮的 `Latency` 表格会在有 20 个样本后加上 P95。终端太窄时，每个指标单独占多行。没有任何一轮观测到的指标显示为 `—`，绝不显示为 `0 ms`，表下有一行说明原因；只有第 1 轮未观测到的指标也会说明原因，写法与该轮的指标相同（`…, round 1: …`）；第 1 轮未通过时，通过各轮的表格也会注明这一点。在部分轮次中被合并的行会注明合并的轮数。小于 10 ms 的时间保留一位小数。诊断未运行时，`Latency` 会注明 `Not measured` 及原因。`Run again as JSON` 给出以 JSON 输出同一诊断的命令，使用相同的 `--rounds`：包括每一轮、事件边界、样本数、服务和每条证据。带 `KEY=VALUE` 覆盖项运行时，它会提示给出相同的覆盖项，但不重复列出。`--list` 按相同的分组列出检查项。
+文本输出按组排列，采用[各命令共用的布局](README.md#output)，先给出结论。标题行给出报告的状态及其计数；会话运行过后显示 `Diagnostics completed`。`Checks` 每组一行，分为环境、配置、目录、会话与服务：全部通过的组只占它自己这一行，任何未通过的检查都在该组下另占一行，附其详情和下一步。什么都没运行的组列在 `Not verified` 下，说明原因以及怎样才能运行；随后一行说明每种状态的含义。接下来是各轮停在哪里：`Scenarios` 给出场景、已运行轮次中通过的轮数以及其余各轮停在哪里，其下是失败轮次的原因（每条原因只列一次，并附上共有该原因的轮次）和下一步，然后是这些轮次运行所用的配置和它们听到的样本；`Failed rounds` 给出每个失败的轮次、它停在的阶段以及它确实测到的内容，包括端到端和每个阶段。然后是端到端和分阶段的数据：基于通过各轮的 `Latency` 表格，先是端到端（Runtime first text、First audio frame、Response complete、Text complete、Last audio frame），然后是 `Input`、`Context` 和 `Output`，每个阶段的总计单独占一行，其各行列在下面，每行从前一个节点起算（见[指标](#指标)），再用一行说明所有指标的起止：从最终语音到 Host 的输出边界，不含 RTC 传输和客户端播放。有某轮未通过时，随后还有第二张表，覆盖观测到各指标的每一轮，包括失败的轮次，并在表头中注明。然后是用于诊断这些数据的内容：`Details` 覆盖每一轮（包括失败的轮次），按各指标所诊断的对象分组（STT，跨该 Turn 的各个转录；STT，即 Turn 的终稿；轮次判断与 Context；模型请求的首次尝试；音频输出；视觉，仅限 `voice_vision`；Doctor 的输入），每行从自己的起点起算，如其标签所示。最后是 `Session`，给出所有会话就绪时间的中位数，以及 `Runners`，给出运行时的那一次启动及其间模型缓存的变化，然后是每个 runner 的启动、worker（按配置的数量，就绪数较少时还给出就绪了几个）、处理的调用，以及排队等待和执行的峰值；runner 处理过一次调用后才会汇总其调用，因此没有调用的 runner 显示 `no call summary observed`（`calls` 为 `null`）。`Latency` 和 `Details` 的每一行先给出第 1 轮，再给出后续轮数（`n`，在表下注明）、中位数和范围；只有通过各轮的 `Latency` 表格会在有 20 个样本后加上 P95。终端太窄时，每个指标单独占多行。没有任何一轮观测到的指标显示为 `—`，绝不显示为 `0 ms`，表下有一行说明原因；只有第 1 轮未观测到的指标也会说明原因，写法与该轮的指标相同（`…, round 1: …`）；第 1 轮未通过时，通过各轮的表格也会注明这一点。在部分轮次中被合并的行会注明合并的轮数。小于 10 ms 的时间保留一位小数。诊断未运行时，`Latency` 会注明 `Not measured` 及原因。`Run again as JSON` 给出以 JSON 输出同一诊断的命令，使用相同的 `--rounds`：包括每一轮、事件边界、样本数、服务和每条证据。带 `KEY=VALUE` 覆盖项运行时，它会提示给出相同的覆盖项，但不重复列出。`--list` 按相同的分组列出检查项。
 
-JSON 保存状态、计数（`counts`）、所诊断的 `configuration`（按 [`config check --json`](config.md#config-check) 的方式汇总，未加载任何配置时为 `null`），以及检查项的扁平列表，每项含 `id`、`status`、`summary`、`details`、`action`、`runners`、`scenarios`、`metrics`、`services` 和 `summaries`；场景每轮一个，含 `name`、`outcome`、`summary`、`configuration`、`round`、`blocked_stage`、`cause`、`details`、`task`、`transcript`、`answer`（两者都有长度上限）、`reached`、`request`、`outputs`、`metrics`、`segments`、`frames`、`sentences`、`evidence` 和 `sample`；指标除其值和边界外还有 `merged`；runner 含 `method`、`status`、`summary`、`details`、`startup_seconds`、`workers`、`ready_workers`、`calls`、`queue_wait_max_ms` 和 `execution_max_ms`；汇总含 `name`、`configuration`、`rounds`、`passed`、`stopped_at`、`figures` 和 `sample`；服务含 `name`、`authorized`、`reached`、`passed` 和 `note`。文本、JSON 和详情经过与 `config check` 相同的输出边界：来自配置和环境的凭据被替换，控制字符被移除。`--list --json` 打印每项检查的 `id`、`title`、`needs_configuration`、`in_session` 和 `reaches`（`model downloads`、`external services`）。
+JSON 保存状态、计数（`counts`）、所诊断的 `configuration`（按 [`config check --json`](config.md#config-check) 的方式汇总，未加载任何配置时为 `null`），以及检查项的扁平列表，每项含 `id`、`status`、`summary`、`details`、`action`、`runners`、`scenarios`、`metrics`、`services` 和 `summaries`；场景每轮一个，含 `name`、`outcome`、`summary`、`configuration`、`round`、`blocked_stage`、`cause`、`details`、`task`、`transcript`、`answer`（两者都有长度上限）、`reached`、`request`、`outputs`、`metrics`、`segments`、`frames`、`sentences`、`transcriptions`、`evidence` 和 `sample`；指标除其值和边界外还有 `merged`；runner 含 `method`、`status`、`summary`、`details`、`startup_seconds`、`workers`、`ready_workers`、`calls`、`queue_wait_max_ms` 和 `execution_max_ms`；汇总含 `name`、`configuration`、`rounds`、`passed`、`stopped_at`、`figures` 和 `sample`；服务含 `name`、`authorized`、`reached`、`passed` 和 `note`。文本、JSON 和详情经过与 `config check` 相同的输出边界：来自配置和环境的凭据被替换，控制字符被移除。`--list --json` 打印每项检查的 `id`、`title`、`needs_configuration`、`in_session` 和 `reaches`（`model downloads`、`external services`）。
 
 模型供应商后端来自 start 会创建的供应商任务：内置插件的设置按 `config check` 的方式校验（`validate_plugin_settings`），因此省略的字段取默认值；已关闭的处理器（`enabled: false`）和已禁用的插件不创建任何东西，直接跳过。默认 memory、persona 和 MCP 的向量库 embedding 始终使用默认后端。对于其他 loop、memory、persona 或 MCP 插件，`packages.capabilities` 会警告其后端未经验证。内置插件的 schema 拒绝的设置（例如没有 `model` 的 realtime loop）会使 `config.load` 失败，与 `config check` 失败的方式相同；只在插件构造时才检查的设置（例如没有 `model` 的 STT）会使 `session.start` 失败。
 

@@ -135,7 +135,7 @@ addopts = [
 ]
 testpaths = ["avatar-core/tests", "avatar-agents/tests", "avatar-host/tests", "avatar-plugins/*/*/tests"]
 # Spawned inference children resolve test runners by module name; tests share small samples.
-pythonpath = ["avatar-agents/tests", "avatar-agents/tests/runtime/inference", "avatar-host/tests"]
+pythonpath = ["avatar-agents/tests", "avatar-agents/tests/runtime/inference", "avatar-host/tests/support"]
 xfail_strict = true
 markers = [
     "stress: synthetic pressure test; --stress-seconds extends it beyond one bounded round",

@@ -136,6 +136,9 @@ class ScenarioResult:
     # Each sentence of a spoken prompt: heard, its span and segments, each layer's evidence,
     # and where it was lost.
     sentences: tuple[dict[str, Any], ...] = ()
+    # Each transcript the Turn's first request carries, in speech order: its segment's times
+    # and its STT request's, from the last voiced sample, on one clock.
+    transcriptions: tuple[dict[str, Any], ...] = ()
     sample: str | None = None  # The recording asked, by name and content digest
 
 

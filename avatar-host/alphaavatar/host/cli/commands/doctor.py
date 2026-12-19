@@ -71,6 +71,16 @@ LATENCY = (
 # service holds the network too: no row is the service's own time.
 DETAILS = (
     (
+        "STT, across the Turn's transcripts",
+        (
+            ("stt_transcripts", "Transcripts the request carries"),
+            ("stt_requests_at_once", "Their requests under way at once, at most"),
+            ("stt_slot_wait", "Longest wait for a free request"),
+            ("stt_last_spoken", "Last spoken segment: VAD close → its transcript"),
+            ("stt_trailing", "Its transcript → every transcript in"),
+        ),
+    ),
+    (
         "STT, the Turn's final",
         (
             ("stt_request_to_final", "Segment committed → STT final"),

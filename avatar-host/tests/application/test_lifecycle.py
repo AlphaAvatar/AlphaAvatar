@@ -408,7 +408,7 @@ def test_an_execution_child_is_isolated_exactly_when_its_host_is(
     # in development it still does, as the execution tests' own child site needs.
     assert (report["isolated"], report["caller_site"]) == (int(isolated), not isolated)
     assert report["environment"] == passed
-    entrypoint = Path(__file__).parents[1] / "alphaavatar/host/service/processes/entrypoint.py"
+    entrypoint = Path(__file__).parents[2] / "alphaavatar/host/service/processes/entrypoint.py"
     assert report["entrypoint"] == str(entrypoint)
 
 

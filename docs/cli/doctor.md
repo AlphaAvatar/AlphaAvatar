@@ -286,8 +286,8 @@ before it:
 
 | Stage | Row (`<stage>.<node>`) | From | To |
 | --- | --- | --- | --- |
-| `input` | `input.vad_close` | Final speech | VAD close: the segment of the final below closed |
-| | `input.final_transcript` | VAD close | Final transcript: the last STT final the request carries |
+| `input` | `input.vad_close` | Final speech | VAD close: the last spoken segment of the transcripts the request carries closed |
+| | `input.final_transcript` | VAD close | Final transcript: the last of the STT finals the request carries came, every one in |
 | `context` | `context.turn_commit` | Final transcript | Turn commit |
 | | `context.context_ready` | Turn commit | Context readiness check complete |
 | | `context.context_built` | Context readiness check complete | Context built: the loop logs `context.built` where the Context build returns, by the request it starts |
@@ -306,6 +306,17 @@ rows that do not touch it still are. A retry of the request is an attempt of its
 the first request streams no text and a later one answers, the output stage is not measured:
 its first audio frame answers a later request.
 
+The request may carry the transcripts of several segments, their STT requests under way at
+once (`voice.stt.max_concurrent_requests`) and ending in any order. The input stage still runs
+from the final speech to the last of them in: the wait the Turn had, never requests added
+together. Its VAD close is the last spoken segment's. When that segment's transcript came last,
+`input.final_transcript` is its own transcription; when an earlier segment's came after it, the
+row's note says which and how much later, and `stt_last_spoken` and `stt_trailing` part the row
+at the last spoken segment's final. Each segment's times are in `transcriptions` (JSON), in the
+order spoken, from the final speech on the same clock: its speech, close, commit, request start,
+final and request end, its wait in the plugin's queue, and what was running and waiting when it
+was committed.
+
 | Figure | From | To |
 | --- | --- | --- |
 | `first_visual_output_frame` | — | none: no visual output reaches the output boundary |
@@ -313,7 +324,11 @@ its first audio frame answers a later request.
 | `audio_duration`, `audio_frame_interval`, `audio_max_gap` | answer audio frames out | |
 | `audio_underruns` | first answer frame | last: where a real-time queue started at the first frame would starve |
 | `audio_rtf` | first answer frame | last: producing time over audio duration, both given |
-| `stt_request_to_final` | segment committed to STT | the request's last final |
+| `stt_transcripts` | the request's transcripts | how many it carries |
+| `stt_requests_at_once` | each of their STT requests began | ended: the most under way at once, as the plugin records each (`stt.request`: when it began, and its record's own time when it ended); not measured for a plugin that does not record when each began |
+| `stt_slot_wait` | a segment committed while every request the plugin allows was under way | its request started: the longest such wait; 0, and says so, when a request was free at each commit |
+| `stt_last_spoken`, `stt_trailing` | the last spoken segment's VAD close; its transcript | its transcript; the last transcript in. Together they are `input.final_transcript`; `stt_trailing` is 0 when the last spoken segment's transcript came last |
+| `stt_request_to_final` | the last final's segment committed to STT | that final |
 | `stt_queue`, `stt_connect`, `stt_tls`, `stt_upload`, `stt_wait`, `stt_first_event`, `stt_stream` | the STT request of that final, as its plugin times it (`stt.request`) | its wait in the plugin's queue; the TCP connect and TLS handshake it opened (none, and says so, when the connection was reused); the upload; the wait from the audio sent to the answer's headers, network and service together; from those headers to the first stream event and to the transcript done. A request its transport did not trace (a client of the caller's own, or one that failed before it was sent) has its queue alone: the rest is not observed, neither reused nor opened. A plugin that times nothing leaves them not measured |
 | `context_ready_wait` | Context asks for the Turn's context | ready (the Context manager's own figure) |
 | `association_ready` | the final segment's speech closed | its association first ready (negative: ready before). Nothing waits for it: a Turn's participants are read whenever they are needed, so the note says when it was ready only after the admission, as what read them before then, such as the Turn's own context, found the segment unattributed; Memory at the session's end still reads it. Ready is not recognized; the evidence names how it was released (`participant.segment_ready`), and an unbound one why: `inference_failed`, `no_vector` or `no_match`. The Host log has the same, one line a segment (`Speaker association settled`, with its speech length `speech_ms` when known), and a line a Turn with each segment's association at its admission (`Turn participants`). Speech shorter than a second settles unbound (`no_vector`) when it closes, and the next speech of its source can bind it later; `Speaker association bound late` says so |
@@ -622,7 +637,7 @@ figure starts and ends: from the final speech to the Host's output boundary, RTC
 client playback not in it. When a round did not pass, a second table follows over every round
 that observed each figure, failed ones included, said so in its heading. Then what diagnoses
 them: `Details`, over every round, failed ones included, by what each figure diagnoses (STT,
-the Turn's final; turn taking and Context; the model request's first attempt; audio out;
+across the Turn's transcripts; STT, the Turn's final; turn taking and Context; the model request's first attempt; audio out;
 vision, for `voice_vision` alone; Doctor's input), each row from its own start, as its label
 says. Last, `Session`, each session's readiness at the median over all of them, and `Runners`,
 the runtime's one start and how the model cache changed meanwhile, then each runner's start,
@@ -647,8 +662,8 @@ flat list of checks, each with `id`, `status`,
 `summary`, `details`, `action`, `runners`, `scenarios`, `metrics`, `services` and `summaries`; a
 scenario, one per round, has `name`, `outcome`, `summary`, `configuration`, `round`,
 `blocked_stage`, `cause`, `details`, `task`, `transcript`, `answer` (both bounded), `reached`,
-`request`, `outputs`, `metrics`, `segments`, `frames`, `sentences`, `evidence` and `sample`; a
-figure has `merged` besides its value and boundaries; a runner has `method`, `status`,
+`request`, `outputs`, `metrics`, `segments`, `frames`, `sentences`, `transcriptions`, `evidence`
+and `sample`; a figure has `merged` besides its value and boundaries; a runner has `method`, `status`,
 `summary`, `details`, `startup_seconds`, `workers`, `ready_workers`, `calls`,
 `queue_wait_max_ms` and `execution_max_ms`; a
 summary has `name`, `configuration`, `rounds`, `passed`, `stopped_at`, `figures` and `sample`;

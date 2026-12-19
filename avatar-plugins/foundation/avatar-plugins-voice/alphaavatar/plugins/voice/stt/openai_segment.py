@@ -143,6 +143,9 @@ class _SegmentJob:
     pcm: bytes
     sample_rate: int
     committed_ns: int = field(default_factory=time.monotonic_ns)
+    # What was ahead of it when committed: requests running, and jobs waiting for one.
+    running: int = 0
+    waiting: int = 0
 
     @property
     def duration_sec(self) -> float:
@@ -283,6 +286,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
         self._retention_limit = max(32, queue_size * 4)
         self._open_segments: set[str] = set()
         self._pending_segments: set[str] = set()
+        self._running = 0  # Requests under way, at most max_concurrent_requests
         # Protect recent segment identities without keeping an unbounded session history.
         self._committed_segments: OrderedDict[str, None] = OrderedDict()
 
@@ -451,7 +455,11 @@ class OpenAISegmentSTTStream(STTStreamBase):
                 return
 
             job = _SegmentJob(
-                segment_id=segment_id, pcm=bytes(state.pcm), sample_rate=state.sample_rate
+                segment_id=segment_id,
+                pcm=bytes(state.pcm),
+                sample_rate=state.sample_rate,
+                running=self._running,
+                waiting=self._job_q.qsize(),
             )
 
             try:
@@ -668,7 +676,9 @@ class OpenAISegmentSTTStream(STTStreamBase):
             # Where the segment's time went: its wait in the request queue, the connection
             # (none when reused), the upload, the server's answer and its stream to the final.
             # Reuse is known from a traced request only: a client of the caller's own, or a
-            # request that failed before the transport sent it, traces nothing.
+            # request that failed before the transport sent it, traces nothing. When it began,
+            # and what was ahead of it at its commit, place it among the stream's other
+            # requests on the one monotonic clock; this record's own time is when it ended.
             sent = any(name.endswith("send_request_headers.started") for name in marks)
             opened = any(name.endswith("connect_tcp.started") for name in marks)
             answered = next(
@@ -680,6 +690,10 @@ class OpenAISegmentSTTStream(STTStreamBase):
                 "stt.request",
                 segment_id=job.segment_id,
                 outcome=done.get("outcome", "no_final"),
+                started_time_ns=started,
+                request_limit=self._max_concurrent_requests,
+                running_at_commit=job.running,
+                waiting_at_commit=job.waiting,
                 queue_ms=round((started - job.committed_ns) / 1e6, 3),
                 reused=False if opened else True if sent else None,
                 connect_ms=_between(marks, "connect_tcp.started", "connect_tcp.complete"),
@@ -728,6 +742,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
             if not isinstance(item, _SegmentJob):
                 continue
 
+            self._running += 1
             try:
                 await self._transcribe(item)
 
@@ -760,6 +775,9 @@ class OpenAISegmentSTTStream(STTStreamBase):
                         self._source_id,
                         item.segment_id,
                     )
+
+            finally:
+                self._running -= 1
 
     async def _close_workers(self, tasks: list[asyncio.Task[None]]) -> None:
         for task in tasks:

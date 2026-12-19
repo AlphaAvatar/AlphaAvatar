@@ -31,7 +31,7 @@ from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security import identity as identities
 from alphaavatar.host.service.management.security.identity import Documents, load_identity, verify
 
-VECTORS = Path(__file__).parents[3] / "avatar-app" / "tests" / "fixtures" / "identity-vectors.json"
+VECTORS = Path(__file__).parents[4] / "avatar-app" / "tests" / "fixtures" / "identity-vectors.json"
 
 
 def _key(text: str) -> bytes:

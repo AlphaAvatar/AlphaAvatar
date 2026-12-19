@@ -13,7 +13,13 @@
 # limitations under the License.
 """The segment STT's requests against a transcription server on loopback that answers as
 the real one does, an HTTP/1.1 chunked event stream ended by ``data: [DONE]``: their timing,
-the connection they keep, and the response's rest after the segment's outcome."""
+the connection they keep, the response's rest after the segment's outcome, and the requests
+under way at once, each settling its own segment whatever order they end in.
+
+Each segment's audio says which it is (``voice``), so the server answers by segment, never by
+the order requests reach it; a gate holds a segment's answer until the test opens it, so that
+which request was under way when is shown by events, not by the clock. Tests of the connection
+a request leaves to the next one set one request at a time, as they say."""
 
 from __future__ import annotations
 
@@ -25,6 +31,8 @@ import re
 import socket
 import threading
 import time
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from unittest import mock
 
 import openai
@@ -38,6 +46,8 @@ from alphaavatar.plugins.voice.stt.openai_segment import OpenAISegmentSTT
 ANSWER_AFTER = 0.3  # The server's own time before it answers
 FIRST_AFTER = DONE_AFTER = 0.05  # Then to its first event, and from that to the done
 LATE_END = 0.1  # A body whose end comes after its [DONE], within the tail's bound
+WAV_HEADER = 44  # The WAV the plugin sends: its samples start here
+HANG_GUARD = 5
 
 
 def line(event: dict | str) -> bytes:
@@ -48,9 +58,13 @@ def chunk(data: bytes) -> bytes:
     return f"{len(data):x}\r\n".encode() + data + b"\r\n"
 
 
+def done(text: str) -> bytes:
+    return line({"type": "transcript.text.done", "text": text})
+
+
 DELTA = line({"type": "transcript.text.delta", "delta": "Hello"})
-DONE = line({"type": "transcript.text.done", "text": "Hello"})
-AGAIN = line({"type": "transcript.text.done", "text": "Hello again"})
+DONE = done("Hello")
+AGAIN = done("Hello again")
 FAILED = line({"error": {"message": "the server failed"}})
 END = line("[DONE]")
 LAST = b"0\r\n\r\n"  # The chunked body's end
@@ -59,17 +73,38 @@ STREAM += b"transfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n"
 
 
 class TranscriptionService:
-    """A transcription server, keep-alive: each request answered after its wait, its events
-    spaced, as the real one answers; ``answers`` says, request by request, how the answer goes
-    on or ends: ``end`` (the default), an event and [DONE] split across chunks, a second done,
-    a body end that comes late, never or not at all (a cut), a done whose lines CR alone ends
-    and nothing after it, a JSON answer, a stream error, or a [DONE] with no done before it."""
+    """A transcription server, keep-alive: each request answered after its wait (``after``),
+    its events spaced, as the real one answers. A request's segment is the number its audio
+    is filled with; ``answers`` says, segment by segment from 1, how its answer goes on or
+    ends: ``end`` (the default), an event and [DONE] split across chunks, a second done, a
+    body end that comes late, never or not at all (a cut), a done whose lines CR alone ends
+    and nothing after it, a JSON answer, a stream error, or a [DONE] with no done before it.
+    ``words`` gives a segment's final its own text; ``gate`` holds a segment's answer."""
 
-    def __init__(self, *answers: str | dict | list[bytes]) -> None:
-        self.answers, self.connections = list(answers), 0
-        self.received: list[int] = []
-        self.bodies: list[bytes] = []  # Each request's body, as sent
-        self.ended: list[float] = []  # When each body's end was sent
+    def __init__(
+        self,
+        *answers: str | dict | list[bytes],
+        words: dict[int, str] | None = None,
+        after: float = ANSWER_AFTER,
+    ) -> None:
+        self.answers = dict(enumerate(answers, 1))
+        self.words, self.after = words or {}, after
+        self.connections = 0
+        self.received: dict[int, int] = {}  # When each segment's request came, by segment
+        self.bodies: dict[int, bytes] = {}  # Each segment's request body, as sent
+        self.ended: dict[int, float] = {}  # When each segment's body end was sent
+        self.order: list[tuple[str, int]] = []  # ("received" | "answered", segment) in turn
+        self.arrived: defaultdict[int, asyncio.Event] = defaultdict(asyncio.Event)
+        self.gates: dict[int, asyncio.Event] = {}
+
+    def gate(self, *segments: int) -> None:
+        for segment in segments:
+            self.gates[segment] = asyncio.Event()
+
+    def release(self, *segments: int) -> None:
+        """Opens these gates, or every gate: what a test holds, its ``finally`` lets go."""
+        for segment in segments or tuple(self.gates):
+            self.gates[segment].set()
 
     async def __call__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
@@ -83,10 +118,17 @@ class TranscriptionService:
                 for field in head.split(b"\r\n")
                 if field.lower().startswith(b"content-length:")
             )
-            self.bodies.append(await reader.readexactly(size))
-            self.received.append(time.monotonic_ns())
-            answer = self.answers.pop(0) if self.answers else "end"
-            await asyncio.sleep(ANSWER_AFTER)
+            body = await reader.readexactly(size)
+            segment = body[body.index(b"RIFF") + WAV_HEADER]
+            self.bodies[segment] = body
+            self.received[segment] = time.monotonic_ns()
+            self.order.append(("received", segment))
+            self.arrived[segment].set()
+            if segment in self.gates:
+                await self.gates[segment].wait()
+            answer = self.answers.get(segment, "end")
+            final = done(self.words[segment]) if segment in self.words else DONE
+            await asyncio.sleep(self.after)
             if answer == "json" or isinstance(answer, dict):  # A whole transcript at once
                 body = json.dumps(answer if isinstance(answer, dict) else {"text": "Hello"})
                 body = body.encode()
@@ -96,6 +138,7 @@ class TranscriptionService:
                     + body
                 )
                 await writer.drain()
+                self.order.append(("answered", segment))
                 continue
             writer.write(STREAM)
             if isinstance(answer, list):  # The body's bytes as given, chunk by chunk
@@ -105,14 +148,16 @@ class TranscriptionService:
                     writer.write(chunk(data))
                 writer.write(LAST)
                 await writer.drain()
-                self.ended.append(time.monotonic())
+                self.ended[segment] = time.monotonic()
+                self.order.append(("answered", segment))
                 continue
             if answer == "failed":
                 writer.write(chunk(FAILED) + chunk(END) + LAST)
                 await writer.drain()
+                self.order.append(("answered", segment))
                 continue
             if answer == "split":  # The events and [DONE] cut mid-way, across chunks
-                body = DELTA + DONE + END
+                body = DELTA + final + END
                 for cut in zip(
                     (0, 9, len(DELTA) + 20, len(body) - 4),
                     (9, len(DELTA) + 20, len(body) - 4, len(body)),
@@ -123,10 +168,10 @@ class TranscriptionService:
                     writer.write(chunk(body[slice(*cut)]))
             else:
                 first = b"" if answer == "unfinished" else DELTA
-                done = DONE if first else b""
+                ending = final if first else b""
                 if answer == "stall-cr":  # The done's last CR ends its chunk; nothing follows.
-                    first, done = first.replace(b"\n", b"\r"), done.replace(b"\n", b"\r")
-                for gap, data in ((FIRST_AFTER, first), (DONE_AFTER, done)):
+                    first, ending = first.replace(b"\n", b"\r"), ending.replace(b"\n", b"\r")
+                for gap, data in ((FIRST_AFTER, first), (DONE_AFTER, ending)):
                     await writer.drain()
                     await asyncio.sleep(gap)
                     if data:
@@ -134,6 +179,7 @@ class TranscriptionService:
                 if answer != "stall-cr":
                     writer.write(chunk(AGAIN + END if answer == "again" else END))
             await writer.drain()
+            self.order.append(("answered", segment))
             if answer in ("stall", "stall-cr"):
                 await reader.read()  # Until the client gives the connection up
                 break
@@ -143,7 +189,7 @@ class TranscriptionService:
                 await asyncio.sleep(LATE_END)
             writer.write(LAST)
             await writer.drain()
-            self.ended.append(time.monotonic())
+            self.ended[segment] = time.monotonic()
         writer.close()
 
 
@@ -156,62 +202,108 @@ async def serve(
     return server, f"http://127.0.0.1:{port}/v1"
 
 
-async def transcribe(
-    stt: OpenAISegmentSTT, *segments: str, then: object = None
-) -> list[tuple[str, str, str | None, float]]:
-    """Each segment's half second of 16 kHz PCM16, committed back to back; the outcome events
-    until the last segment's own: (type, segment, text, when received)."""
-    stream = stt.stream(source_id="microphone")
-    for segment in segments:
-        for _ in range(50):
-            assert stream.push_frame(AudioFrame(16_000, 1, 160, bytes(320)), segment_id=segment)
-            await asyncio.sleep(0)  # As frames arrive
-        assert stream.commit_segment(segment)
-    seen = []
-    async with asyncio.timeout(10):
+def number(segment: str) -> int:
+    return int(segment.rsplit("-", 1)[1])
+
+
+async def speak(stream: object, segment: str, *, voice: int | None = None) -> None:
+    """Half a second of 16 kHz PCM16 as frames arrive, filled with the segment's number (or
+    ``voice``) for the server to tell it by, then its commit."""
+    fill = bytes([number(segment) if voice is None else voice]) * 320
+    for _ in range(50):
+        assert stream.push_frame(AudioFrame(16_000, 1, 160, fill), segment_id=segment)
+        await asyncio.sleep(0)
+    assert stream.commit_segment(segment)
+
+
+async def settled(stream: object, segments: Iterable[str]) -> list[tuple]:
+    """The outcome events until each of ``segments`` has its own, whatever order they come in:
+    (type, segment, text, reason code, when received)."""
+    waiting, seen = set(segments), []
+    async with asyncio.timeout(HANG_GUARD):
         async for event in stream:
             if event.type.name in ("FINAL_TRANSCRIPT", "ERROR"):
-                seen.append((event.type.name, event.segment_id, event.text, time.monotonic()))
-                if event.segment_id == segments[-1]:
+                seen.append(
+                    (
+                        event.type.name,
+                        event.segment_id,
+                        event.text,
+                        event.reason_code,
+                        time.monotonic(),
+                    )
+                )
+                waiting.discard(event.segment_id)
+                if not waiting:
                     break
+    return seen
+
+
+async def transcribe(
+    stt: OpenAISegmentSTT, *segments: str, then: Callable | None = None
+) -> list[tuple]:
+    """Each segment spoken and committed back to back; the outcome events until every one of
+    them has its own."""
+    stream = stt.stream(source_id="microphone")
+    for segment in segments:
+        await speak(stream, segment)
+    seen = await settled(stream, segments)
     if then is not None:
         await then(stream)
     await stream.aclose()
     return seen
 
 
-def requests(caplog: pytest.LogCaptureFixture) -> list[dict]:
-    return [r.msg.fields for r in caplog.records if getattr(r.msg, "name", "") == "stt.request"]
+async def arrived(service: TranscriptionService, *segments: int) -> None:
+    async with asyncio.timeout(2):
+        for segment in segments:
+            await service.arrived[segment].wait()
+
+
+def requests(caplog: pytest.LogCaptureFixture) -> dict[str, dict]:
+    """Each segment's request, as the plugin timed it, by its segment."""
+    found = [r.msg.fields for r in caplog.records if getattr(r.msg, "name", "") == "stt.request"]
+    return {fields["segment_id"]: fields for fields in found}
 
 
 def outcomes(seen: list[tuple]) -> list[tuple[str, str, str | None]]:
     return [event[:3] for event in seen]
 
 
-async def test_each_segment_request_is_timed_by_its_queue_connection_and_exchange(
+def by_segment(seen: list[tuple]) -> dict[str, tuple]:
+    return {event[1]: (event[0], event[2], event[3]) for event in seen}
+
+
+def one_at_a_time(**settings: object) -> OpenAISegmentSTT:
+    """A single request at a time: what a test of the connection a request leaves to the next
+    one needs, and says so."""
+    return OpenAISegmentSTT(
+        model="gpt-4o-transcribe", api_key="sk-fictional", max_concurrent_requests=1, **settings
+    )
+
+
+async def test_one_at_a_time_each_request_is_timed_by_its_queue_connection_and_exchange(
     caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="alphaavatar")
     service = TranscriptionService()
     server, url = await serve(service, owned_addresses)
-    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
-    # Three segments committed back to back: each waits in the queue for the one before.
-    seen = await transcribe(stt, "seg-1", "seg-2", "seg-3")
+    # Three segments committed back to back, one request at a time: each waits in the queue
+    # for the one before, and takes the connection it leaves.
+    seen = await transcribe(one_at_a_time(base_url=url), "seg-1", "seg-2", "seg-3")
     server.close()
     await server.wait_closed()
 
     assert outcomes(seen) == [("FINAL_TRANSCRIPT", f"seg-{n}", "Hello") for n in (1, 2, 3)]
-    timings = requests(caplog)
-    assert [t["segment_id"] for t in timings] == ["seg-1", "seg-2", "seg-3"]
-    assert {t["outcome"] for t in timings} == {"final"}
+    timed = requests(caplog)
+    first, *rest = (timed[f"seg-{n}"] for n in (1, 2, 3))
+    assert {t["outcome"] for t in timed.values()} == {"final"}
     # The first opens the connection (plain HTTP: no TLS); each body read to its end past its
     # [DONE], the next two reuse it, with no connect to time: an unset figure is left out.
     assert service.connections == 1
-    first, *rest = timings
     assert first["reused"] is False and first["connect_ms"] >= 0 and "tls_ms" not in first
     for timing in rest:
         assert timing["reused"] is True and not timing.keys() & {"connect_ms", "tls_ms"}
-    for timing in timings:
+    for timing in timed.values():
         # The server's wait falls between the audio sent and the answer's headers, and in
         # neither figure counted from those headers: they hold the events' own spacing.
         assert timing["wait_ms"] >= ANSWER_AFTER * 1000 - 5
@@ -219,6 +311,7 @@ async def test_each_segment_request_is_timed_by_its_queue_connection_and_exchang
         assert timing["first_event_ms"] + DONE_AFTER * 1000 - 5 <= timing["final_ms"]
         assert timing["final_ms"] < ANSWER_AFTER * 1000
         assert timing["upload_ms"] >= 0
+        assert timing["request_limit"] == 1
     # The second segment waited in the queue while the first was answered.
     assert first["queue_ms"] < ANSWER_AFTER * 1000 <= rest[0]["queue_ms"] + 5
 
@@ -230,8 +323,9 @@ async def test_the_final_goes_out_once_and_the_bodys_rest_never_holds_the_next_s
     caplog.set_level(logging.DEBUG, logger="alphaavatar")
     service = TranscriptionService(answer)
     server, url = await serve(service, owned_addresses)
-    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
-    seen = await transcribe(stt, "seg-1", "seg-2")
+    # One request at a time: the second segment's request follows the first's on the
+    # connection the first leaves, or on a new one when the first's is given up.
+    seen = await transcribe(one_at_a_time(base_url=url), "seg-1", "seg-2")
     server.close()
     await server.wait_closed()
 
@@ -241,13 +335,14 @@ async def test_the_final_goes_out_once_and_the_bodys_rest_never_holds_the_next_s
         ("FINAL_TRANSCRIPT", "seg-1", "Hello"),
         ("FINAL_TRANSCRIPT", "seg-2", "Hello"),
     ]
-    first, second = requests(caplog)
+    timed = requests(caplog)
+    first, second = timed["seg-1"], timed["seg-2"]
     assert first["outcome"] == second["outcome"] == "final"
     answered = (ANSWER_AFTER + FIRST_AFTER + DONE_AFTER) * 1000
     if answer in ("split", "again", "late"):  # Read to its end within the bound: kept.
         assert service.connections == 1 and second["reused"] is True
         if answer == "late":  # The final did not wait for the body's end.
-            assert service.ended[0] - seen[0][3] >= LATE_END - 0.02
+            assert service.ended[1] - seen[0][4] >= LATE_END - 0.02
         return
     # The connection whose body did not end is given up; the next segment opens another,
     # held by the tail no longer than its bound.
@@ -255,16 +350,18 @@ async def test_the_final_goes_out_once_and_the_bodys_rest_never_holds_the_next_s
     assert second["queue_ms"] < answered + openai_segment._TAIL_SEC * 1000 + 150
     if answer in ("stall", "stall-cr"):
         # The final went out as it arrived, the bound's length before its request ended.
-        assert seen[0][3] - service.received[0] / 1e9 < answered / 1000 + 0.1
+        assert seen[0][4] - service.received[1] / 1e9 < answered / 1000 + 0.1
         logged = next(
-            r.created for r in caplog.records if getattr(r.msg, "name", "") == "stt.request"
+            r.created
+            for r in caplog.records
+            if getattr(r.msg, "name", "") == "stt.request" and r.msg.fields["segment_id"] == "seg-1"
         )
-        final_at = seen[0][3] - time.monotonic() + time.time()
+        final_at = seen[0][4] - time.monotonic() + time.time()
         assert logged - final_at >= openai_segment._TAIL_SEC - 0.05
         assert second["queue_ms"] >= answered + openai_segment._TAIL_SEC * 1000 - 5
 
 
-async def test_a_close_that_hangs_is_bounded_with_the_tail_and_the_next_segment_goes_on(
+async def test_one_at_a_time_a_close_that_hangs_is_bounded_with_the_tail(
     caplog: pytest.LogCaptureFixture, owned_addresses: set[object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="alphaavatar")
@@ -279,8 +376,7 @@ async def test_a_close_that_hangs_is_bounded_with_the_tail_and_the_next_segment_
         await real(self)
 
     monkeypatch.setattr(openai._response.AsyncAPIResponse, "close", hangs)
-    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
-    seen = await transcribe(stt, "seg-1", "seg-2")
+    seen = await transcribe(one_at_a_time(base_url=url), "seg-1", "seg-2")
     server.close()
     await server.wait_closed()
 
@@ -288,12 +384,12 @@ async def test_a_close_that_hangs_is_bounded_with_the_tail_and_the_next_segment_
         ("FINAL_TRANSCRIPT", "seg-1", "Hello"),
         ("FINAL_TRANSCRIPT", "seg-2", "Hello"),
     ]
-    first, second = requests(caplog)
+    timed = requests(caplog)
     # The stalled body and the close that hung share one bound: the second segment waited
     # for the first's answer and that bound, no more.
     answered = (ANSWER_AFTER + FIRST_AFTER + DONE_AFTER) * 1000
-    assert second["queue_ms"] < answered + openai_segment._TAIL_SEC * 1000 + 150
-    assert first["outcome"] == second["outcome"] == "final"
+    assert timed["seg-2"]["queue_ms"] < answered + openai_segment._TAIL_SEC * 1000 + 150
+    assert timed["seg-1"]["outcome"] == timed["seg-2"]["outcome"] == "final"
 
 
 async def test_closing_the_stream_in_a_tail_cancels_it_and_releases_its_connection(
@@ -327,7 +423,7 @@ CHINESE = "data: " + json.dumps(
     {"type": "transcript.text.done", "text": "你好"}, ensure_ascii=False
 )
 CR_STREAM = [
-    "\ufeff".encode(),
+    "﻿".encode(),
     CHINESE.encode()[:-7],  # Within the UTF-8 of 你
     CHINESE.encode()[-7:] + b"\r\rdata: [DONE]\r\r",
 ]
@@ -358,21 +454,8 @@ async def test_each_answer_settles_its_segment_once_and_the_next_goes_on(
     caplog.set_level(logging.DEBUG, logger="alphaavatar")
     service = TranscriptionService(answer)
     server, url = await serve(service, owned_addresses)
-    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
-    stream = stt.stream(source_id="microphone")
-    for segment in ("seg-1", "seg-2"):
-        for _ in range(50):
-            stream.push_frame(AudioFrame(16_000, 1, 160, bytes(320)), segment_id=segment)
-            await asyncio.sleep(0)
-        stream.commit_segment(segment)
-    seen = []
-    async with asyncio.timeout(10):
-        async for event in stream:
-            if event.type.name in ("FINAL_TRANSCRIPT", "ERROR"):
-                seen.append((event.type.name, event.segment_id, event.text, event.reason_code))
-                if event.segment_id == "seg-2":
-                    break
-    await stream.aclose()
+    # One request at a time: whether the answer kept its connection for the next segment.
+    seen = await transcribe(one_at_a_time(base_url=url), "seg-1", "seg-2")
     server.close()
     await server.wait_closed()
 
@@ -380,9 +463,10 @@ async def test_each_answer_settles_its_segment_once_and_the_next_goes_on(
     assert [(e[0], e[1]) for e in seen] == [(kind, "seg-1"), ("FINAL_TRANSCRIPT", "seg-2")]
     assert (seen[0][2], seen[0][3]) == (text, reason)
     # Read to its end, the answer kept its connection for the next segment.
-    assert (service.connections, requests(caplog)[1]["reused"]) == (2 - kept, kept)
+    timed = requests(caplog)
+    assert (service.connections, timed["seg-2"]["reused"]) == (2 - kept, kept)
     # The request's log says what its consumer got: a final time for a valid final alone.
-    first = requests(caplog)[0]
+    first = timed["seg-1"]
     assert first["outcome"] == logged
     assert ("final_ms" in first) is (logged == "final")
     # A first event when the server sent one before its outcome: none before a bare [DONE].
@@ -423,7 +507,8 @@ async def test_a_request_the_transport_did_not_trace_is_not_counted_as_reused(
     seen = await transcribe(refused, "seg-3")
     assert [event[:2] for event in seen] == [("ERROR", "seg-3")]
 
-    own, refusal, unbuilt_request = requests(caplog)
+    timed = requests(caplog)
+    own, refusal, unbuilt_request = timed["seg-1"], timed["seg-2"], timed["seg-3"]
     # Neither untraced request says it reused a connection, nor times one.
     for timing in (own, unbuilt_request):
         assert "reused" not in timing
@@ -471,9 +556,8 @@ async def test_the_sdk_prepares_its_transcription_off_the_event_loop_before_any_
     ((on_loop, done_at),) = prepared
     assert not on_loop
     assert max(later - earlier for earlier, later in zip(ticks, ticks[1:], strict=False)) < 0.1
-    assert service.received[0] > done_at
-    (timing,) = requests(caplog)
-    assert timing["queue_ms"] >= 300 - 50
+    assert service.received[1] > done_at
+    assert requests(caplog)["seg-1"]["queue_ms"] >= 300 - 50
 
 
 @pytest.mark.parametrize(
@@ -503,7 +587,7 @@ async def test_the_configured_language_and_prompt_are_what_the_request_carries(
 
     assert outcomes(seen) == [("FINAL_TRANSCRIPT", "seg-1", "Hello")]
     # The form fields the server got, the audio file apart.
-    form = dict(re.findall(rb'name="([^"]+)"\r\n\r\n(.*?)\r\n--', service.bodies[0], re.S))
+    form = dict(re.findall(rb'name="([^"]+)"\r\n\r\n(.*?)\r\n--', service.bodies[1], re.S))
     form = {name.decode(): value.decode() for name, value in form.items()}
     assert {k: v for k, v in form.items() if k in ("language", "prompt")} == carried
     assert (form["model"], form["stream"]) == ("gpt-4o-transcribe", "true")
@@ -516,6 +600,308 @@ def test_a_setting_its_stt_does_not_take_is_refused_before_it_is_built() -> None
     segment = STTConfig(plugin="openai_segment", model="gpt-4o-transcribe", delay="high")
     with pytest.raises(ValueError, match="voice.stt.delay: .*'openai_segment' does not take"):
         segment.get_plugin()
+
+
+"""Requests under way at once"""
+
+
+async def test_a_later_segment_goes_out_and_settles_while_an_earlier_one_is_unanswered(
+    caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="alphaavatar")
+    service = TranscriptionService(words={1: "first words", 2: "second words"}, after=0)
+    service.gate(1)
+    server, url = await serve(service, owned_addresses)
+    stream = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stream.stream(source_id="microphone")
+    try:
+        await speak(stream, "seg-1")
+        await speak(stream, "seg-2")
+        # The second request went out while the first was held unanswered, and settled its
+        # own segment with its own words: nothing of the first's.
+        await arrived(service, 1, 2)
+        assert outcomes(await settled(stream, ["seg-2"])) == [
+            ("FINAL_TRANSCRIPT", "seg-2", "second words")
+        ]
+        assert ("answered", 1) not in service.order
+        service.release(1)
+        assert outcomes(await settled(stream, ["seg-1"])) == [
+            ("FINAL_TRANSCRIPT", "seg-1", "first words")
+        ]
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    # Each request kept its own connection: neither waited for the other's.
+    timed = requests(caplog)
+    assert service.connections == 2 and timed["seg-2"]["reused"] is False
+    assert timed["seg-2"]["running_at_commit"] <= 1 and timed["seg-2"]["request_limit"] == 4
+
+
+async def test_four_requests_go_at_once_by_default_and_a_fifth_waits_for_one_to_end(
+    caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="alphaavatar")
+    service = TranscriptionService(words={n: f"words {n}" for n in range(1, 6)}, after=0)
+    service.gate(1, 2, 3, 4, 5)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stt.stream(source_id="microphone")
+    try:
+        for segment in ("seg-1", "seg-2", "seg-3", "seg-4"):
+            await speak(stream, segment)
+        await arrived(service, 1, 2, 3, 4)
+        await speak(stream, "seg-5")
+        # White box: the fifth's job waits in the stream's request queue, not sent.
+        async with asyncio.timeout(2):
+            while stream._job_q.qsize() != 1:
+                await asyncio.sleep(0)
+        assert 5 not in service.received
+
+        # One of the four ends: the fifth goes out on its free request, then settles.
+        service.release(3)
+        await arrived(service, 5)
+        assert service.order.index(("answered", 3)) < service.order.index(("received", 5))
+        service.release()
+        seen = by_segment(await settled(stream, [f"seg-{n}" for n in range(1, 6)]))
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert seen == {f"seg-{n}": ("FINAL_TRANSCRIPT", f"words {n}", None) for n in range(1, 6)}
+    # The fifth was committed with four requests running and none waiting before it: it
+    # waited for a free request, as its log says.
+    fifth = requests(caplog)["seg-5"]
+    assert (fifth["request_limit"], fifth["running_at_commit"], fifth["waiting_at_commit"]) == (
+        4,
+        4,
+        0,
+    )
+
+
+async def test_failed_and_timed_out_requests_settle_their_own_segments_and_the_others_go_on(
+    owned_addresses: set[object],
+) -> None:
+    service = TranscriptionService("failed", words={3: "third words"}, after=0)
+    service.gate(2)  # Never answered: its request times out
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(
+        model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url, request_timeout_sec=0.5
+    )
+    stream = stt.stream(source_id="microphone")
+    try:
+        for segment in ("seg-1", "seg-2", "seg-3"):
+            await speak(stream, segment)
+        seen = by_segment(await settled(stream, ["seg-1", "seg-2", "seg-3"]))
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert seen == {
+        "seg-1": ("ERROR", "", "provider_error"),
+        "seg-2": ("ERROR", "", "request_timeout"),
+        "seg-3": ("FINAL_TRANSCRIPT", "third words", None),
+    }
+
+
+async def test_a_full_request_queue_refuses_only_the_segment_it_cannot_hold(
+    owned_addresses: set[object],
+) -> None:
+    service = TranscriptionService(after=0)
+    service.gate(1, 2, 3, 4, 5, 6)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(
+        model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url, request_queue_size=1
+    )
+    stream = stt.stream(source_id="microphone")
+    try:
+        for segment in ("seg-1", "seg-2", "seg-3", "seg-4"):
+            await speak(stream, segment)
+        await arrived(service, 1, 2, 3, 4)
+        # Four under way, room for one to wait: the sixth is refused as it is committed.
+        await speak(stream, "seg-5")
+        await speak(stream, "seg-6")
+        assert by_segment(await settled(stream, ["seg-6"])) == {
+            "seg-6": ("ERROR", "", "request_queue_full")
+        }
+        service.release()
+        seen = by_segment(await settled(stream, [f"seg-{n}" for n in range(1, 6)]))
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert {segment for segment, (kind, _, _) in seen.items() if kind == "FINAL_TRANSCRIPT"} == {
+        f"seg-{n}" for n in range(1, 6)
+    }
+    assert 6 not in service.received
+
+
+async def test_a_flush_drops_the_open_segment_and_leaves_the_requests_under_way(
+    owned_addresses: set[object],
+) -> None:
+    service = TranscriptionService(words={1: "first words"}, after=0)
+    service.gate(1)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stt.stream(source_id="microphone")
+    try:
+        await speak(stream, "seg-1")
+        await arrived(service, 1)
+        # The second segment's audio, buffered and never committed, then the flush.
+        for _ in range(10):
+            stream.push_frame(AudioFrame(16_000, 1, 160, bytes([2]) * 320), segment_id="seg-2")
+        assert stream.flush()
+        assert by_segment(await settled(stream, ["seg-2"])) == {
+            "seg-2": ("ERROR", "", "input_flushed")
+        }
+        service.release(1)
+        assert by_segment(await settled(stream, ["seg-1"])) == {
+            "seg-1": ("FINAL_TRANSCRIPT", "first words", None)
+        }
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert 2 not in service.received
+
+
+async def test_the_end_of_input_drains_every_admitted_request_then_ends_the_stream(
+    owned_addresses: set[object],
+) -> None:
+    service = TranscriptionService(words={n: f"words {n}" for n in range(1, 7)}, after=0)
+    service.gate(1, 2, 3, 4, 5, 6)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stt.stream(source_id="microphone")
+    seen: list[tuple[str, str]] = []
+    try:
+        for segment in [f"seg-{n}" for n in range(1, 7)]:
+            await speak(stream, segment)
+        await arrived(service, 1, 2, 3, 4)
+        assert stream.end_input()
+        assert not stream.commit_segment("seg-7")  # Nothing more is taken.
+        # Four under way and two waiting: each is answered, last first, and the stream ends
+        # on its own once every one has settled.
+        service.release(4, 3, 2, 1, 5, 6)
+        async with asyncio.timeout(HANG_GUARD):
+            async for event in stream:
+                if event.type.name in ("FINAL_TRANSCRIPT", "ERROR"):
+                    seen.append((event.type.name, event.segment_id))
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert sorted(seen) == [("FINAL_TRANSCRIPT", f"seg-{n}") for n in range(1, 7)]
+
+
+async def test_a_close_asked_twice_or_cancelled_is_one_and_ends_the_requests_under_way(
+    caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="alphaavatar")
+    service = TranscriptionService(after=0)
+    service.gate(1, 2)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stt.stream(source_id="microphone")
+    try:
+        await speak(stream, "seg-1")
+        await speak(stream, "seg-2")
+        await arrived(service, 1, 2)
+        # Two callers close it; the first is cancelled while it waits. The close is one and
+        # still completes: the requests under way end, and so does the stream.
+        first = asyncio.create_task(stream.aclose())
+        second = asyncio.create_task(stream.aclose())
+        await asyncio.sleep(0)
+        first.cancel()
+        async with asyncio.timeout(2):
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            await second
+        assert not stream.commit_segment("seg-3")
+        async with asyncio.timeout(2):
+            left = [event async for event in stream]
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    # Ended unanswered: no final for either, each request logged as such.
+    assert [e for e in left if e.type.name == "FINAL_TRANSCRIPT"] == []
+    timed = requests(caplog)
+    assert (timed["seg-1"]["outcome"], timed["seg-2"]["outcome"]) == ("no_final", "no_final")
+
+
+async def test_two_sources_keep_their_own_segments_and_words(owned_addresses: set[object]) -> None:
+    # The same segment names on two sources; each one's audio says whose it is.
+    words = {11: "left one", 12: "left two", 21: "right one"}
+    service = TranscriptionService(words=words, after=0)
+    service.gate(11)  # The left source's first request is still unanswered while the rest go on.
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    left, right = stt.stream(source_id="left"), stt.stream(source_id="right")
+    try:
+        await speak(left, "seg-1", voice=11)
+        await speak(right, "seg-1", voice=21)
+        await speak(left, "seg-2", voice=12)
+        heard_right = await settled(right, ["seg-1"])
+        service.release(11)
+        heard_left = await settled(left, ["seg-1", "seg-2"])
+    finally:
+        service.release()
+        await left.aclose()
+        await right.aclose()
+        server.close()
+        await server.wait_closed()
+
+    assert by_segment(heard_right) == {"seg-1": ("FINAL_TRANSCRIPT", "right one", None)}
+    assert by_segment(heard_left) == {
+        "seg-1": ("FINAL_TRANSCRIPT", "left one", None),
+        "seg-2": ("FINAL_TRANSCRIPT", "left two", None),
+    }
+
+
+@pytest.mark.parametrize("value", [0, -1, "2", 1.5, True])
+def test_the_request_limit_is_a_whole_number_of_one_or_more(value: object) -> None:
+    with pytest.raises(ValueError, match="max_concurrent_requests"):
+        STTConfig(plugin="openai_segment", model="gpt-4o-transcribe", max_concurrent_requests=value)
+
+
+async def test_the_request_limit_is_a_setting_of_the_segment_stt_alone(
+    caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
+) -> None:
+    realtime = STTConfig(
+        plugin="openai_realtime", model="gpt-realtime-whisper", max_concurrent_requests=2
+    )
+    with pytest.raises(ValueError, match="voice.stt.max_concurrent_requests: .*does not take"):
+        realtime.get_plugin()
+
+    caplog.set_level(logging.DEBUG, logger="alphaavatar")
+    server, url = await serve(TranscriptionService(after=0), owned_addresses)
+    settings = STTConfig(
+        plugin="openai_segment", model="gpt-4o-transcribe", base_url=url, max_concurrent_requests=2
+    )
+    with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-fictional"}):
+        seen = await transcribe(settings.get_plugin(), "seg-1")
+    server.close()
+    await server.wait_closed()
+    assert outcomes(seen) == [("FINAL_TRANSCRIPT", "seg-1", "Hello")]
+    assert requests(caplog)["seg-1"]["request_limit"] == 2
+
+
+"""Server-sent events"""
 
 
 async def events(*chunks: str) -> list[str]:
@@ -537,12 +923,12 @@ async def events(*chunks: str) -> list[str]:
         (["data: a\r", "", "\ndata: b\r", "", "\n\r"], ["a\nb"]),
         (['data: {"x":\n', "data: 1}\n\n"], ['{"x":\n1}']),
         ([": keep-alive\n", "event: message\nid: 7\nretry: 10\ndata:a\n\n"], ["a"]),
-        (["\ufeffdata: a\n\n"], ["a"]),
+        (["﻿data: a\n\n"], ["a"]),
         # The body's end closes the event it holds, without its blank line.
         (["data: a\n\ndata: [DONE]"], ["a", "[DONE]"]),
         (["data: a\n\ndata: [DONE]\r"], ["a", "[DONE]"]),
         # A line separator inside a JSON string is no line end of the stream's.
-        (['data: {"text": "x\u2028y\x85z"}\n\n'], ['{"text": "x\u2028y\x85z"}']),
+        (['data: {"text": "x y\x85z"}\n\n'], ['{"text": "x y\x85z"}']),
     ],
     ids=[
         "lf",

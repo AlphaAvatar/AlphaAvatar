@@ -31,7 +31,7 @@ from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.service import HostService
 from alphaavatar.host.workspace import ApplicationPaths
 
-FIXTURES = Path(__file__).parents[3] / "avatar-app" / "tests" / "contract" / "fixtures"
+FIXTURES = Path(__file__).parents[4] / "avatar-app" / "tests" / "contract" / "fixtures"
 
 
 def _keywords(node, found: set[str]) -> set[str]:

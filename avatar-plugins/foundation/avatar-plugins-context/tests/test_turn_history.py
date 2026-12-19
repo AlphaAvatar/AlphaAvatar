@@ -353,6 +353,55 @@ async def test_fixed_slices_keep_speech_beside_typing_in_the_request_and_its_his
         await runtime.aclose()
 
 
+async def test_transcripts_that_settled_out_of_order_are_given_in_the_order_spoken(
+    tmp_path: Path,
+) -> None:
+    # VOI-03: requests under way at once settle in either order. The later segment's final
+    # was published first; the model still reads the words as they were spoken.
+    runtime, context = start(tmp_path)
+    try:
+        perception = runtime.perception
+        microphone = perception.next_source("microphone")
+        began = perception.clock.now().shifted(-3.0)
+
+        def span(start: float, end: float) -> RuntimeTimeRange:
+            return RuntimeTimeRange(start=began.shifted(start), end=began.shifted(end))
+
+        spoken = {"segment-1": span(0.0, 1.0), "segment-2": span(1.4, 2.4)}
+        refs = {name: PerceptionSegmentRef(microphone, name) for name in spoken}
+        speech = [
+            EnvObservation.speech_segment(time_range=at, source=microphone, segment=refs[name])
+            for name, at in spoken.items()
+        ]
+        finals = [
+            EnvObservation.transcript_segment(
+                time_range=spoken[name],
+                source=microphone,
+                segment=refs[name],
+                payload=TextPayload.create(text=text),
+            )
+            for name, text in (("segment-2", "plus three?"), ("segment-1", "What is two"))
+        ]
+        for observation in (*speech, *finals):
+            perception.publish_observation(observation)
+        turn = runtime.turn.commit_event_input(
+            input_id="input-1",
+            modality=TurnInputModality.AUDIO,
+            text="What is two plus three?",
+            started_at=began,
+            committed_at=began.shifted(2.6),
+            cutoff_sequence=perception.latest_event_sequence,
+            input_observation_ids=[o.observation_id for o in (*speech, *finals)],
+            context_ids=(runtime.state.context_id,),
+        )
+        text = (await prepare(context, turn)).get("input-1").text
+        assert -1 < text.index("What is two") < text.index("plus three?")
+        assert text.index('segment_id="segment-1"') < text.index('segment_id="segment-2"')
+    finally:
+        await context.aclose()
+        await runtime.aclose()
+
+
 async def test_turn_images_within_the_inline_limit_send_though_history_exceeds_it(
     tmp_path: Path,
 ) -> None:

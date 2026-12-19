@@ -26,6 +26,13 @@ arrived after it; only a turn that completed has completion times. Every time is
 ``time.monotonic_ns``; intervals are milliseconds from the frame carrying the last voiced
 sample.
 
+The transcripts the request carries may come from several segments whose STT requests ran at
+once and ended in any order. The chain's VAD close is the last spoken segment's; its transcripts
+node (Final transcript) is when the last of them came, every one in. That row is the last spoken segment's own transcription
+only when its transcript came last; otherwise it holds an earlier segment's that came after it,
+which its note and the transcription rows say (``transcriptions``, each segment on the same
+clock). No interval adds requests that ran at once.
+
 From that frame to the first audio frame, the chain (``NODES``) parts into three stages,
 Input, Context and Output, each starting at the node that ends the one before: for a round
 with every boundary, the stages add up to the first audio frame exactly. A node inside a stage
@@ -37,6 +44,7 @@ and says why. RTC transport and client playback come after the output boundary, 
 from __future__ import annotations
 
 import statistics
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from . import samples
@@ -471,6 +479,98 @@ class _Turn:
             "finals": len(self._finals()),
         }
 
+    """Transcription"""
+
+    def _since(self, at: int | None) -> float | None:
+        """Milliseconds from the last voiced sample, on the one clock: earlier ones negative."""
+        return None if at is None or self.start is None else round((at - self.start) / 1e6, 3)
+
+    def _request_of(self, final: dict) -> LogRecord | None:
+        """The STT plugin's own record of the request that settled the final's segment, when it
+        times them; its time is when that request ended."""
+        return next(
+            (
+                r
+                for r in self.logs
+                if r.name == "stt.request"
+                and self.o.identity(r.fields.get("segment_id")) == final.get("segment_id")
+            ),
+            None,
+        )
+
+    def _spoken(self, finals: list[dict]) -> list[dict]:
+        """The finals in the order their segments were spoken: by where each segment's speech
+        ended, as its close recorded it, else by its commit to STT, which follows each close in
+        that order. A final whose segment recorded neither has no place and is left out."""
+        placed = []
+        for final in finals:
+            closed = self._trace("perception.speech_closed", segment_id=final.get("segment_id"))
+            at = closed.get("end_time_ns") if closed is not None else None
+            if at is None:
+                at = self._at(self._trace("stt.commit", segment_id=final.get("segment_id")))
+            if at is not None:
+                placed.append((at, final))
+        return [final for _, final in sorted(placed, key=lambda item: item[0])]
+
+    def _last_finals(self) -> tuple[dict | None, dict | None]:
+        """The last spoken segment's final, and the last final to come: with it, every
+        transcript the request carries was in."""
+        finals = self._finals()
+        spoken = self._spoken(finals)
+        last = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
+        return (spoken[-1] if spoken else None), last
+
+    def _ready_note(self) -> str | None:
+        """What the row to every transcript in holds when it is not the last spoken segment's
+        own transcription: an earlier segment's that came after it, and how much later."""
+        last_spoken, last = self._last_finals()
+        if last_spoken is None or last is None or last is last_spoken:
+            return None
+
+        spoken = self._spoken(self._finals())
+        where = f"segment {spoken.index(last) + 1} of {len(spoken)}" if last in spoken else None
+        later = round((self._at(last) - self._at(last_spoken)) / 1e6, 3)
+        return (
+            f"an earlier segment's transcript came last ({where or 'its order not recorded'}), "
+            f"{later:g} ms after the last spoken segment's"
+        )
+
+    def transcriptions(self) -> tuple[dict[str, Any], ...]:
+        """Each transcript the Turn's first request carries, in speech order: from the last
+        voiced sample, on the one clock, when its segment's speech began and ended, closed and
+        was committed, its request began, its final came and its request ended; its wait in
+        the plugin's queue and what was ahead of it when committed. Whether it is the last
+        spoken, and whether it came last. Only what its producers recorded."""
+        finals = self._finals()
+        spoken = self._spoken(finals)
+        last_spoken, last = self._last_finals()
+        unplaced = [final for final in finals if final not in spoken]
+        found = []
+        for position, final in [*enumerate(spoken, 1), *((None, f) for f in unplaced)]:
+            closed = self._trace("perception.speech_closed", segment_id=final.get("segment_id"))
+            commit = self._trace("stt.commit", segment_id=final.get("segment_id"))
+            timed = self._request_of(final)
+            fields = timed.fields if timed is not None else {}
+            found.append(
+                {
+                    "position": position,
+                    "spoken_start_ms": self._since((closed or {}).get("start_time_ns")),
+                    "spoken_end_ms": self._since((closed or {}).get("end_time_ns")),
+                    "closed_ms": self._since(self._at(closed)),
+                    "committed_ms": self._since(self._at(commit)),
+                    "request_started_ms": self._since(fields.get("started_time_ns")),
+                    "final_ms": self._since(self._at(final)),
+                    "request_ended_ms": self._since(self._at(timed)),
+                    "queue_ms": fields.get("queue_ms"),
+                    "running_at_commit": fields.get("running_at_commit"),
+                    "waiting_at_commit": fields.get("waiting_at_commit"),
+                    "request_limit": fields.get("request_limit"),
+                    "last_spoken": final is last_spoken,
+                    "came_last": final is last,
+                }
+            )
+        return tuple(found)
+
     """Outputs"""
 
     def _terminals(self) -> list[tuple[str, str, OutputTerminal, str | None, int | None]]:
@@ -864,10 +964,11 @@ class _Turn:
         ]
 
     def _stt(self, final: dict | None) -> list[Metric]:
-        """Where the STT request of the final the Turn's request took spent its time: its
-        wait in the plugin's queue, the connection it opened (none when reused), the upload,
-        the wait for the answer and the answer's stream to the final. A request its transport
-        did not trace has its queue alone; the rest is not observed, reuse included."""
+        """Where the STT request of the last transcript the Turn's request took spent its time:
+        its wait in the plugin's queue, the connection it opened (none when reused), the
+        upload, the wait for the answer and the answer's stream to the final. A request its
+        transport did not trace has its queue alone; the rest is not observed, reuse
+        included."""
         timed = next(
             (
                 r
@@ -879,7 +980,9 @@ class _Turn:
             None,
         )
         why = "no STT final for the Turn" if final is None else "its STT plugin times no request"
-        boundary = "the STT request of the Turn's final, as its plugin times it"
+        boundary = (
+            "the STT request of the last transcript the Turn waited for, as its plugin times it"
+        )
         rows = (
             ("stt_queue", "queue_ms", "segment committed", "request started"),
             ("stt_connect", "connect_ms", "connection opening", "connection open"),
@@ -909,6 +1012,114 @@ class _Turn:
             found.append(
                 Metric(name, value, "ms", start, end, boundary, int(value is not None), note=note)
             )
+        return found
+
+    def _transcription(self) -> list[Metric]:
+        """Across the transcripts the Turn's request carries: how many; the most of their STT
+        requests under way at once, from when each began to when it ended; the longest wait
+        of one committed while every request the plugin allows was under way; and the row to
+        every transcript in, parted at the last spoken segment's own final: its transcription,
+        then an earlier segment's that came after it. Requests that ran at once are never
+        added together."""
+        finals = self._finals()
+        last_spoken, last = self._last_finals()
+        boundary = "the STT requests of the transcripts the Turn's request carries, one clock"
+        none = "not measured: the request carries no STT final"
+        timed = [self._request_of(final) for final in finals]
+        found = [
+            Metric(
+                "stt_transcripts",
+                float(len(finals)) if finals else None,
+                "count",
+                "first transcript",
+                "last transcript",
+                boundary,
+                int(bool(finals)),
+                note=None if finals else none,
+            )
+        ]
+
+        spans = [
+            (r.fields["started_time_ns"], r.monotonic_ns)
+            for r in timed
+            if r is not None and r.fields.get("started_time_ns") is not None
+        ]
+        most = None
+        if finals and len(spans) == len(finals):
+            most = max(sum(begun <= at < ended for begun, ended in spans) for at, _ in spans)
+        found.append(
+            Metric(
+                "stt_requests_at_once",
+                None if most is None else float(most),
+                "count",
+                "a request began",
+                "its request ended",
+                boundary,
+                int(most is not None),
+                note=None
+                if most is not None
+                else none
+                if not finals
+                else "not measured: its STT plugin does not time when each request began",
+            )
+        )
+
+        held = [
+            r.fields
+            for r in timed
+            if r is not None and r.fields.get("running_at_commit") is not None
+        ]
+        waited = [
+            float(f["queue_ms"])
+            for f in held
+            if f.get("queue_ms") is not None
+            and f.get("request_limit") is not None
+            and f["running_at_commit"] >= f["request_limit"]
+        ]
+        if not finals:
+            wait, note = None, none
+        elif len(held) < len(finals):
+            wait, note = None, "not measured: its STT plugin does not say what ran before each"
+        elif waited:
+            wait, note = max(waited), "committed while every request it allows was under way"
+        else:
+            wait, note = 0.0, "none waited: a request was free at each commit"
+        found.append(
+            Metric(
+                "stt_slot_wait",
+                wait,
+                "ms",
+                "segment committed, every request under way",
+                "its request started",
+                boundary,
+                int(wait is not None),
+                note=note,
+            )
+        )
+
+        closed = (
+            self._trace("perception.speech_closed", segment_id=last_spoken["segment_id"])
+            if last_spoken is not None
+            else None
+        )
+        own = "the last spoken segment's close or final was not recorded"
+        found += [
+            self._metric(
+                "stt_last_spoken",
+                ("last spoken segment's VAD close", self._at(closed)),
+                ("its transcript", self._at(last_spoken)),
+                "input trace",
+                none if not finals else own,
+            ),
+            self._metric(
+                "stt_trailing",
+                ("last spoken segment's transcript", self._at(last_spoken)),
+                ("every transcript in", self._at(last)),
+                "input trace",
+                none if not finals else own,
+                note=self._ready_note(),
+            ),
+        ]
         return found
 
     def _association(self, final: dict | None) -> Metric:
@@ -1147,12 +1358,13 @@ class _Turn:
         return found
 
     def nodes(self) -> dict[str, tuple[int | None, str | None]]:
-        """Each node of the chain, for the Turn's first model request: when, or why not."""
-        finals = self._finals()
-        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
+        """Each node of the chain, for the Turn's first model request: when, or why not. The
+        VAD close is the last spoken segment's; the transcripts node, when the last of the
+        request's transcripts came, whichever segment it is."""
+        last_spoken, final = self._last_finals()
         closed = (
-            self._trace("perception.speech_closed", segment_id=final["segment_id"])
-            if final is not None and "segment_id" in final
+            self._trace("perception.speech_closed", segment_id=last_spoken["segment_id"])
+            if last_spoken is not None and "segment_id" in last_spoken
             else None
         )
 
@@ -1190,7 +1402,9 @@ class _Turn:
                 self._at(closed),
                 "the request carries no STT final"
                 if final is None
-                else "its segment's close was not recorded",
+                else "its segments' speech order was not recorded"
+                if last_spoken is None
+                else "the last spoken segment's close was not recorded",
             ),
             "final_transcript": (
                 self._at(final),
@@ -1291,6 +1505,16 @@ class _Turn:
                 merged = []
                 if at is not None:
                     previous = key
+
+        # The row to every transcript in, when an earlier segment's came after the last spoken
+        # one's: not that segment's own transcription, as its note says.
+        if (ready := self._ready_note()) is not None:
+            found = [
+                replace(m, note=ready)
+                if m.name == "input.final_transcript" and m.value is not None and m.note is None
+                else m
+                for m in found
+            ]
         return found
 
     def metrics(self) -> tuple[Metric, ...]:
@@ -1364,8 +1588,7 @@ class _Turn:
         """The chain's stages and rows, then what the rows leave out: STT's own wait, the
         readiness wait, the request as sent, its first event, the frames."""
         segments = self.chain()
-        finals = self._finals()
-        final = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
+        _, final = self._last_finals()
         commit = (
             self._trace("stt.commit", segment_id=final["segment_id"])
             if final is not None and "segment_id" in final
@@ -1380,6 +1603,7 @@ class _Turn:
                 "the commit of the request's last final was not recorded",
             ),
             *self._stt(final),
+            *self._transcription(),
             self._association(final),
             *self._addressing(final),
             *self._assessment(final),
@@ -1630,6 +1854,7 @@ def scenario(observation: TurnObservation) -> ScenarioResult:
         outputs=turn.outputs(),
         round=observation.round,
         sentences=tuple(sentences),
+        transcriptions=turn.transcriptions(),
         metrics=metrics,
         segments=segments,
         frames=turn.frames(),

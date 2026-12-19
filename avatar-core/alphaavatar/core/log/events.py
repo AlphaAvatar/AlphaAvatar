@@ -60,6 +60,7 @@ _FIELDS = frozenset(
         "start_seconds end_seconds timing_source chunk_id source_chunk_id source_chunk_count "
         "encode_ms frame_count request_bytes attempt "
         "segment_id queue_ms reused connect_ms tls_ms upload_ms wait_ms final_ms "
+        "started_time_ns request_limit running_at_commit waiting_at_commit "
         "client_ms prepare_ms"
     ).split()
 )
