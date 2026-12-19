@@ -120,8 +120,8 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         ],
         notes: [{ title: r.untilRevoked, text: r.untilRevokedLine }],
         actions: [
-          { label: r.reject, onPress: () => void actions.reject() },
           { label: r.approve, onPress: () => void actions.approve(), primary: true },
+          { label: r.reject, onPress: () => void actions.reject() },
         ],
         request,
       };
@@ -205,8 +205,8 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         facts: [{ caption: r.failedCaption, title: r.noDecision, tone: "failed", lines: [r.failedLine] }],
         notes: [{ title: r.stillPendingNote, text: r.failedNote }],
         actions: [
-          { label: r.review, onPress: () => actions.review() },
           { label: r.tryAuth, onPress: () => void actions.approve(), primary: true },
+          { label: r.review, onPress: () => actions.review() },
         ],
         request: step.request,
       };
@@ -306,6 +306,10 @@ export function HostRequestScreen({
 
   const page = pageOf(step, actions, named, target, w, onCheckAgain, onDevices);
   const extra: ButtonProps[] = page.request !== undefined ? [{ label: shown ? r.hideDetails : r.details, onPress: () => setShown((open) => !open) }] : [];
+  // The page's own actions in its order; showing the request's details after its main action
+  // (the task this page is for), before the others.
+  const own = page.actions ?? [];
+  const lead = own.length > 0 && own[0]!.primary === true ? 1 : 0;
   const facts = [...(page.facts ?? []), ...(shown && page.request !== undefined ? details(page.request, r) : [])];
   const notes = page.notes ?? [];
   return (
@@ -315,7 +319,7 @@ export function HostRequestScreen({
       leave={home !== undefined ? { label: home.label, icon: "back", onPress: home.onPress } : undefined}
       close={{ label: w.close, onPress: () => actions.close() }}
       banner={page.notice !== undefined ? <Notice>{page.notice}</Notice> : undefined}
-      footer={{ status: page.status, actions: [...extra, ...(page.actions ?? [])] }}
+      footer={{ status: page.status, actions: [...own.slice(0, lead), ...extra, ...own.slice(lead)] }}
     >
       <PageHeading eyebrow={w.eyebrow} title={page.title} lead={page.lead} />
       {facts.length + notes.length > 0 ? (

@@ -27,7 +27,7 @@ export function HostsScreen({ list, connections }: { readonly list: RegistrySnap
   if (list.state === "ready" && list.hosts.length === 0) {
     const e = h.empty;
     return (
-      <AppSettingsShell page="hosts" footer={{ actions: [{ label: e.install, onPress: () => navigate.go(paths.install) }, add] }}>
+      <AppSettingsShell page="hosts" footer={{ actions: [add, { label: e.install, onPress: () => navigate.go(paths.install) }] }}>
         <PageHeading title={e.title} lead={e.lead} />
         <FactCard fact={{ caption: e.caption, title: e.none, lines: [e.source] }} outlined />
         <Text style={styles.note}>{e.ways}</Text>

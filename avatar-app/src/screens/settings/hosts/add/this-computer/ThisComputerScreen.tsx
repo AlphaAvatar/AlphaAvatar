@@ -72,7 +72,7 @@ function computerPage(
         lead: c.saved.lead,
         fact: { caption: c.caption, title: c.saved.fact, tone: "healthy", lines: [c.saved.line] },
         note: c.saved.note,
-        actions: [...(entryId === null ? [] : [{ label: c.saved.manage, onPress: () => navigate.finish("onboarding", paths.host(entryId)) }]), { label: c.saved.done, onPress: onContinue, primary: true }],
+        actions: [{ label: c.saved.done, onPress: onContinue, primary: true }, ...(entryId === null ? [] : [{ label: c.saved.manage, onPress: () => navigate.finish("onboarding", paths.host(entryId)) }])],
       };
     case "changed":
       // O80, then O81: never used before the user reviews it and chooses to; what is used is the
@@ -83,14 +83,14 @@ function computerPage(
             lead: c.review.lead,
             fact: { caption: c.review.caption, title: c.review.fact, code: reviewing.fingerprint || undefined, lines: [c.hostId(reviewing.hostId), c.review.line] },
             note: c.review.note,
-            actions: [{ label: c.review.back, onPress: () => review(null) }, { label: c.review.use, onPress: () => onUseRunning(reviewing), primary: true }],
+            actions: [{ label: c.review.use, onPress: () => onUseRunning(reviewing), primary: true }, { label: c.review.back, onPress: () => review(null) }],
           }
         : {
             title: c.changed.title,
             lead: c.changed.lead,
             fact: { caption: c.changed.caption, title: c.changed.fact, tone: "failed", lines: [c.changed.line] },
             note: c.changed.note,
-            actions: [others, { label: c.changed.review, onPress: () => review(step.candidate), primary: true }],
+            actions: [{ label: c.changed.review, onPress: () => review(step.candidate), primary: true }, others],
           };
     case "replacing":
       return {
@@ -107,7 +107,7 @@ function computerPage(
         lead: c.unknown.lead,
         fact: { caption: c.unknown.caption, title: c.unknown.fact, tone: "waiting", lines: [c.hostId(step.candidate.hostId)] },
         note: c.unknown.note,
-        actions: [others, { label: c.unknown.check, onPress: onCheckReplacement, primary: true }],
+        actions: [{ label: c.unknown.check, onPress: onCheckReplacement, primary: true }, others],
       };
     case "unreadable":
       // O79: no Other Hosts here.
@@ -126,7 +126,7 @@ function computerPage(
             lead: c.stopped.lead(host),
             fact: { caption: c.caption, title: c.stopped.fact, tone: "inactive", lines: [c.stopped.line] },
             note: c.stopped.note,
-            actions: [others, { label: c.stopped.start, onPress: onStart, primary: true }],
+            actions: [{ label: c.stopped.start, onPress: onStart, primary: true }, others],
           };
         case "failed":
           // O77: no Other Hosts here.
@@ -144,7 +144,7 @@ function computerPage(
             lead: c.otherVersion.lead(host),
             fact: { caption: c.otherVersion.caption, title: c.otherVersion.fact, tone: "failed", lines: [c.otherVersion.line] },
             note: c.otherVersion.note,
-            actions: [others, { label: c.otherVersion.retry, onPress: onRetry, primary: true }],
+            actions: [{ label: c.otherVersion.retry, onPress: onRetry, primary: true }, others],
           };
         case "starting":
         case "stopping": {

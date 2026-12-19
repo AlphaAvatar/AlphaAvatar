@@ -188,6 +188,10 @@ const heading = () => screen.getAllByRole("header").map((one) => String(one.prop
 /** The path HostShell builds for the view shown: Access, then the view above when it is one of
  * the page's own (on a phone only the last shows, as Previous). */
 const crumbs = () => path.map((crumb) => crumb.label);
+/** The footer's buttons among `labels`, in the tree's order: what is shown, and what keyboard
+ * focus follows. */
+const buttonOrder = (labels: readonly string[]) => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string).filter((label) => labels.includes(label));
+
 
 describe("Devices & access of a Host", () => {
   it("PX (Figma 5948:79425): the requests waiting, inviting, and the devices paired, each a row of its own; the devices on a page of their own (P7)", async () => {
@@ -638,6 +642,7 @@ describe("Devices & access of a Host", () => {
     expect(danger("Continue checking")).not.toBe(colors.dangerQuiet);
     expect(fill("Continue checking")).toBe(colors.primary); // Checking the same removal stays the main action
     expect(fill("Request removal again…")).not.toBe(colors.primary);
+    expect(buttonOrder(["Continue checking", "Request removal again…"])).toEqual(["Continue checking", "Request removal again…"]); // A task: its main action first
     await press("Request removal again…");
     expect(screen.getByText("Ask to remove access again?")).toBeTruthy();
     expect(given.revoke).toHaveBeenCalledTimes(1); // Only once confirmed
@@ -1318,6 +1323,7 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       for (const leave of ["Cancel", "No address to share yet"]) {
         await press("Allow nearby devices");
         expect(screen.getByRole("header", { name: "Allow nearby devices?" })).toBeTruthy(); // A page, not a dialog over PI
+        expect(buttonOrder(["Cancel", "Allow"])).toEqual(["Cancel", "Allow"]); // Opening a way in: Cancel first
         expect(screen.queryByRole("header", { name: "No address to share yet" })).toBeNull();
         expect(crumbs()).toEqual(["Access", "No address to share yet"]); // Back named for PI
         expect(screen.getByText("Studio Mac will share its name and address on this network. Finding it grants no access.")).toBeTruthy();
@@ -1792,6 +1798,7 @@ describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 594
     for (const leave of [deviceTitle, "Keep access"]) {
       await press("Revoke access");
       expect(screen.getByText("Revoke this device's access?")).toBeTruthy();
+      expect(buttonOrder(["Keep access", "Revoke access"])).toEqual(["Keep access", "Revoke access"]); // Revoking: Cancel first
       expect(crumbs()).toEqual(["Access", deviceTitle]); // Its Back named for the device's page
       if (leave === "Keep access") await press(leave);
       else await up(leave);

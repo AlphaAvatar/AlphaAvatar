@@ -73,6 +73,10 @@ async function show(step: PairingStep, given = actions(), more: Partial<PairingS
 
 /** KX, asking before a withdrawal: a page of its own (Figma 5948:25143), shown or not. */
 const asking = () => screen.queryByText("Withdraw this request?");
+/** The footer's buttons among `labels`, in the tree's order: what is shown, and what keyboard
+ * focus follows. */
+const buttonOrder = (labels: readonly string[]) => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string).filter((label) => labels.includes(label));
+
 
 describe("the pairing screens", () => {
   it("check an invitation the App was opened with at once: the identity key and certificate key it names", async () => {
@@ -274,6 +278,7 @@ describe("the pairing screens", () => {
     expect(asking()).toBeTruthy();
     expect(screen.queryByLabelText("Pause waiting")).toBeNull(); // In KW's place
     expect(dialog.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy(); // Figma KX: its Host named
+    expect(buttonOrder(["Cancel", "Withdraw request"])).toEqual(["Cancel", "Withdraw request"]); // Withdrawing: Cancel first
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(dialog.getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
@@ -658,6 +663,7 @@ describe("the pairing screens", () => {
     expect(screen.queryByText(/hasn’t replied|Not yet paired|Request sent|Expires in|714 206|approved|declined/i)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Details"));
     expect(screen.getByText(REQUEST.requestId)).toBeTruthy(); // The request it is, as a detail
+    expect(buttonOrder(["Resume waiting", "Hide details", "Withdraw request…"])).toEqual(["Resume waiting", "Hide details", "Withdraw request…"]); // KQ: its main action first
 
     // Resumed: that same request checked, nothing asked again.
     await fireEvent.press(screen.getByLabelText("Resume waiting"));

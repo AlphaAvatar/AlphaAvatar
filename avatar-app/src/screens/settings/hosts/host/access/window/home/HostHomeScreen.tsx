@@ -74,8 +74,12 @@ export function HostHomeScreen({
     running || host.service.state === "other_version"
       ? { label: h.stop, onPress: () => void actions.service("stop"), disabled: busy, busy: busy ? h.stopping : null }
       : { label: h.start, onPress: () => void actions.service("start"), primary: true, disabled: busy || (host.service.state !== "stopped" && host.service.state !== "failed"), busy: busy ? h.starting : null };
-  const actionList: ButtonProps[] = [control, { label: h.access, onPress: onRecovery, disabled: !running }, { label: h.openApp, onPress: actions.openApp, primary: running && waiting === null }];
-  if (waiting !== null) actionList.push({ label: h.review, onPress: onReview, primary: true });
+  // The main task first: starting the Host while it is stopped, then a request waiting, else
+  // opening the App while it runs; then the others in their order.
+  const openApp: ButtonProps = { label: h.openApp, onPress: actions.openApp, primary: running && waiting === null };
+  const access: ButtonProps = { label: h.access, onPress: onRecovery, disabled: !running };
+  const review: readonly ButtonProps[] = waiting === null ? [] : [{ label: h.review, onPress: onReview, primary: true }];
+  const actionList: ButtonProps[] = running ? (waiting === null ? [openApp, control, access] : [...review, control, access, openApp]) : [control, ...review, access, openApp];
   return (
     <Shell
       section="host_window"

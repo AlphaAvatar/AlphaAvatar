@@ -461,17 +461,16 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
   );
 }
 
-/** A page's actions, after its content (Figma "Actions / After content"): from the text's edge in
- * the order given (the main one last); on a phone one under another, each the column's width and
- * the main one first (P03 4516:96418, H00 4761:21111, S04 5093:10566), never squeezed side by side
- * until labels break inside words. Other paths a page offers in its body (Settings' two, S00)
- * are the page's own buttons, not these. */
-/** The page's actions (Figma: one column at every size, a phone's the whole width, a wider
- * window's 360 at most, 12 apart; buttons grow and wrap, never shrink): the primary first, then
- * the others in the page's order. */
+/** A page's actions, after its content (Figma "Actions / After content"): one column at every
+ * size, a phone's the whole width, a wider window's 360 at most from the text's edge, 12 apart;
+ * buttons grow and wrap, never shrink. In the order the page gives, never by emphasis: a task's
+ * main action first; the final step of opening a way in, stopping a service, withdrawing or
+ * revoking after its Cancel. Other paths a page offers in its body (Settings' two, S00) are the
+ * page's own buttons, not these. */
 function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
   const { compact } = useLayout();
-  const actions = [...footer.actions.filter((action) => action.primary), ...footer.actions.filter((action) => !action.primary)];
+  // What is shown is the order keyboard focus follows.
+  const actions = footer.actions;
   return (
     <View style={styles.actions}>
       {footer.status !== undefined ? (

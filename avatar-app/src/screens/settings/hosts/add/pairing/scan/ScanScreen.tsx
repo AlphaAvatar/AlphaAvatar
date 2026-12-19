@@ -157,7 +157,7 @@ export function ScanScreen({
         <Panel>
           <FactCard fact={{ caption: s.information, title: s.ask.fact, lines: [s.ask.line] }} />
         </Panel>,
-        [{ label: s.ask.paste, onPress: leave(onOpenInvitation) }, { label: s.ask.enable, onPress: onAsk, primary: true }],
+        [{ label: s.ask.enable, onPress: onAsk, primary: true }, { label: s.ask.paste, onPress: leave(onOpenInvitation) }],
       );
     case "denied":
       return shell(
@@ -169,7 +169,7 @@ export function ScanScreen({
           </Panel>
           {another}
         </>,
-        onSettings === null ? [{ ...invitation, primary: true }] : [invitation, { label: s.denied.settings, onPress: onSettings, primary: true }],
+        onSettings === null ? [{ ...invitation, primary: true }] : [{ label: s.denied.settings, onPress: onSettings, primary: true }, invitation],
       );
     case "unavailable":
       // Figma KN: the two other ways in; looking for a camera again where this App can.

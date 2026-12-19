@@ -73,7 +73,7 @@ function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: str
           shown,
         ],
         note: r.notConfirmedNote,
-        actions: [devices, { label: r.checkAccess, onPress: () => void actions.check(), primary: true }],
+        actions: [{ label: r.checkAccess, onPress: () => void actions.check(), primary: true }, devices],
       };
     }
     const now: FactModel =
@@ -132,10 +132,10 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         // Opened from Access on this Mac: back there is its own action (that page reads again);
         // Review devices is always the devices.
         actions: [
-          ...(onReturn === undefined ? [] : [{ label: r.backToMac, onPress: onReturn, primary: true }]),
+          ...(onReturn === undefined ? [{ label: r.invite, onPress: () => onDevices(true), primary: true }] : [{ label: r.backToMac, onPress: onReturn, primary: true }]),
           { label: r.reviewDevices, onPress: () => onDevices(false) },
           { label: r.browser, onPress: () => void actions.allowBrowser() },
-          { label: r.invite, onPress: () => onDevices(true), primary: onReturn === undefined },
+          ...(onReturn === undefined ? [] : [{ label: r.invite, onPress: () => onDevices(true) }]),
         ],
       };
     case "opening":
@@ -155,7 +155,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
             : { caption: r.windowOpen, title: remaining(step.window.expires_at, now, r), tone: "running", lines: [r.windowOpenLine] },
         ],
         note: first ? r.initialNote : r.readyNote,
-        actions: step.waiting !== null ? [review] : first ? [check(r.checkForRequest)] : [{ label: r.closeWindow, onPress: () => void actions.closeWindow() }, check(r.checkForRequest)],
+        actions: step.waiting !== null ? [review] : first ? [check(r.checkForRequest)] : [check(r.checkForRequest), { label: r.closeWindow, onPress: () => void actions.closeWindow() }],
       };
     }
     case "closing":

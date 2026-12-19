@@ -118,6 +118,10 @@ const row = async (label: string) => {
   await fireEvent.press(screen.getByText(label));
   await act(() => settle());
 };
+/** The footer's buttons among `labels`, in the tree's order: what is shown, and what keyboard
+ * focus follows. */
+const buttonOrder = (labels: readonly string[]) => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string).filter((label) => labels.includes(label));
+
 
 describe("Access on this Mac, in the Host application's own window", () => {
   it("review of 064a3582: each way in is a row with how it stands and its evidence, opening its own page; switched there, verified, sent once", async () => {
@@ -162,6 +166,7 @@ describe("Access on this Mac, in the Host application's own window", () => {
     await open(of);
     await row("Relay service");
     expect(screen.getByText("Turn on relay service?")).toBeTruthy();
+    expect(buttonOrder(["Cancel", "Turn on and verify"])).toEqual(["Cancel", "Turn on and verify"]); // Opening a way in: Cancel first
     await pressAt("Turn on and verify");
     expect(of.verify).toHaveBeenCalledTimes(1);
     expect(of.changeRemote).not.toHaveBeenCalled();

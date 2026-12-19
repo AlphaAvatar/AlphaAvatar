@@ -366,7 +366,7 @@ function formPage(c: Ctx, another: boolean, create: () => void): Shown {
       { caption: f.expiry, title: f.minutes, lines: [f.setBy(c.host)] },
     ],
     note: f.impact,
-    actions: [{ label: f.cancel, onPress: c.home }, { label: f.create, onPress: create, primary: true }],
+    actions: [{ label: f.create, onPress: create, primary: true }, { label: f.cancel, onPress: c.home }],
   };
 }
 
@@ -380,7 +380,6 @@ function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
     facts: [{ caption: s.earlier, title: s.earlierTitle, lines: [s.earlierLine] }],
     note: s.note,
     actions: [
-      { label: s.notNow, onPress: () => c.setConfirming(false) },
       {
         label: s.continue,
         onPress: () => {
@@ -389,6 +388,7 @@ function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
         },
         primary: true,
       },
+      { label: s.notNow, onPress: () => c.setConfirming(false) },
     ],
   };
 }
@@ -440,7 +440,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
         lead: i.unknownLead(host),
         notice: step.unread ? i.unreadNotice(host) : step.elsewhere ? i.elsewhereNotice(host) : step.missing ? i.missingNotice(host) : step.pending ? i.pendingNotice(host) : undefined,
         facts: [{ caption: i.invitation, title: i.paused, lines: [i.noneCreated] }],
-        actions: [...(step.missing ? [another] : []), check],
+        actions: [check, ...(step.missing ? [another] : [])],
       };
     }
     case "untold":
@@ -453,7 +453,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
         lead: i.untoldLead(host),
         facts: [{ caption: i.earlier, title: i.untoldTitle, lines: [i.untoldLine(host)] }],
         note: i.untoldNote,
-        actions: [another, { label: i.review, onPress: c.home, primary: true }],
+        actions: [{ label: i.review, onPress: c.home, primary: true }, another],
       };
     case "refused": {
       // P11: the Host's refusal; not sent at all, said so.
@@ -554,7 +554,7 @@ function invitePage(c: Ctx, form: Form | null, out: TextOut, handing: Handing, o
   if (c.confirming) return separatePage(c, openForm);
   if (c.checking === "invite") return { card: true, title: c.a.invite.checkingTitle, lead: c.a.invite.checkingLead, progress: c.a.invite.checking };
   const check: ButtonProps = { label: c.a.invite.check, onPress: () => c.check("invite", () => c.access.checkInvite()), primary: true };
-  const shown = invitationPage(c, step, [{ label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }, check], out, handing, openForm);
+  const shown = invitationPage(c, step, [check, { label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }], out, handing, openForm);
   const actions = shown.actions ?? [];
   return {
     ...shown,
@@ -604,7 +604,7 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
         top: <ComparisonCode caption={r.code} code={request.comparison_code} />,
         facts: [{ caption: r.access, title: grants(request.scopes, a), lines: [r.forHost(host)] }],
         rows: [details],
-        actions: blocked ? [] : [{ label: r.reject, onPress: () => void access.reject(request) }, { label: r.approve, onPress: () => void access.approve(request), primary: true }],
+        actions: blocked ? [] : [{ label: r.approve, onPress: () => void access.approve(request), primary: true }, { label: r.reject, onPress: () => void access.reject(request) }],
       };
     }
     case "deciding":
@@ -721,8 +721,8 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
         lead: step.listed ? v.listedLead(host, device.name) : v.checkingLead(host, device.name),
         notice: step.attempt !== null ? `${attemptSaid(step.attempt, host, a)} ${v.stillChecked}` : step.unread ? v.unreadNotice : step.listed ? v.listedNotice(host) : undefined,
         actions: [
-          ...(step.listed ? [{ label: v.again, onPress: () => c.setConfirming(true), danger: "quiet" as const }] : []),
           { label: a.continueChecking, onPress: () => void access.checkRevoke(device.id), primary: true },
+          ...(step.listed ? [{ label: v.again, onPress: () => c.setConfirming(true), danger: "quiet" as const }] : []),
         ],
       };
     }
@@ -1070,7 +1070,7 @@ export function AccessScreen({
   // PX: no actions of its own (each row is its way on), but reading again once what is shown is
   // as last confirmed, and clearing again what could not be.
   const clear: ButtonProps[] = state.clearing ? [{ label: a.tryAgain, onPress: () => void access.clear() }] : [];
-  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [...clear, { label: a.tryAgain, onPress: () => void access.load(), primary: true }] : clear;
+  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [{ label: a.tryAgain, onPress: () => void access.load(), primary: true }, ...clear] : clear;
   const shown: Shown = {
     title: t.host.pages.access,
     lead: access.kind === "owner" ? a.home.lead(host) : a.home.pairedLead(host),

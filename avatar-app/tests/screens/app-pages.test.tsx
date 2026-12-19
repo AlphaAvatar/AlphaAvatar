@@ -100,8 +100,9 @@ describe("the shell", () => {
     expect(screen.getByText("01")).toBeTruthy(); // Steps keep their numbers
   });
 
-  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): one column at every size, the main one first; 360 at most on a wider window, a phone's whole width", async () => {
-    const actions = [{ label: "Reject", onPress: jest.fn() }, { label: "Approve", onPress: jest.fn(), primary: true }];
+  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): one column at every size, in the page's order whatever their emphasis; 360 at most on a wider window, a phone's whole width", async () => {
+    // A task: its main action first, as the page lists it.
+    const actions = [{ label: "Approve", onPress: jest.fn(), primary: true }, { label: "Reject", onPress: jest.fn() }];
     const shown = await render(
       <Shell section="settings" location={{ title: "Settings" }} footer={{ status: "Read-only", actions }}>
         <Text>Page</Text>
@@ -113,12 +114,28 @@ describe("the shell", () => {
       return parent !== null;
     };
     expect(inScroll("Approve")).toBe(true);
-    const order = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel).filter((label) => label === "Reject" || label === "Approve");
+    // The buttons in the tree's order: what is shown, and what keyboard focus follows.
+    const order = (labels: readonly string[]) => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string).filter((label) => labels.includes(label));
     const column = () => StyleSheet.flatten(screen.getByTestId("page-actions").props.style);
-    expect(order()).toEqual(["Approve", "Reject"]);
+    expect(order(["Approve", "Reject"])).toEqual(["Approve", "Reject"]);
     expect(column()).toMatchObject({ flexDirection: "column", maxWidth: 360, alignSelf: "flex-start", gap: 12 });
     expect(screen.getByText("Read-only")).toBeTruthy();
     await shown.unmount();
+
+    // The final step of opening a way in, or stopping one: Cancel first, the action after it,
+    // never moved ahead for being the primary or the danger one.
+    for (const final of [
+      [{ label: "Cancel", onPress: jest.fn() }, { label: "Allow", onPress: jest.fn(), primary: true }],
+      [{ label: "Cancel", onPress: jest.fn() }, { label: "Turn off", onPress: jest.fn(), danger: "confirm" as const }],
+    ]) {
+      const page = await render(
+        <Shell section="settings" location={{ title: "Settings" }} footer={{ actions: final }}>
+          <Text>Page</Text>
+        </Shell>,
+      );
+      expect(order(final.map((one) => one.label))).toEqual(final.map((one) => one.label));
+      await page.unmount();
+    }
 
     mockWidth.value = 390;
     await render(
@@ -126,7 +143,7 @@ describe("the shell", () => {
         <Text>Page</Text>
       </Shell>,
     );
-    expect(order()).toEqual(["Approve", "Reject"]);
+    expect(order(["Approve", "Reject"])).toEqual(["Approve", "Reject"]);
     expect(column()).toMatchObject({ flexDirection: "column", gap: 12 });
     expect(column().maxWidth).toBeUndefined(); // The phone's whole width
   });

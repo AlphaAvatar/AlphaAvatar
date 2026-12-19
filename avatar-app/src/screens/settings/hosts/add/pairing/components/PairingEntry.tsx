@@ -100,7 +100,7 @@ export function PairingEntry({
         title={x.invalid[invalid]}
         onClose={onClose}
         banner={banner}
-        footer={{ actions: [{ label: x.manual, onPress: again("manual") }, { label: x.openInvitation, onPress: again("invite"), primary: true }] }}
+        footer={{ actions: [{ label: x.openInvitation, onPress: again("invite"), primary: true }, { label: x.manual, onPress: again("manual") }] }}
       >
         <PageHeading title={x.invalid[invalid]} lead={invalid === "address" ? x.addressLead : x.invalidLead} />
         <Panel>

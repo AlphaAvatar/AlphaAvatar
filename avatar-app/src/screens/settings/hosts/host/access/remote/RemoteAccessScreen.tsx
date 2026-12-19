@@ -372,7 +372,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       cards: [{ caption: f.tag, title: f.value, tone: "failed", lines: [r.cannotConfirm.lastChecked(c.when(outside.evidence.at))] }, ...cards],
       note: f.note(host),
       status: why,
-      actions: [turnOff, checkAction(f.again)],
+      actions: [checkAction(f.again), turnOff],
     };
   }
   // RA02 before any check from outside; RA13 once one was made that no longer says anything now.
@@ -386,7 +386,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       cards,
       note: k.note,
       status: why,
-      actions: [turnOff, checkAction(k.action)],
+      actions: [checkAction(k.action), turnOff],
     };
   }
   const m = r.cannotConfirm;
@@ -398,8 +398,17 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
     cards,
     note: m.note,
     status: why,
-    actions: [turnOff, checkAction(m.again)],
+    actions: [checkAction(m.again), turnOff],
   };
+}
+
+/** Whether `what` may be changed from here now, on its page and when confirming alike: this device
+ * allowed, the Host readable, no change under way or not known, and the evidence the change rests
+ * on current: the setting it is written over, and for a service (devices on this network, the
+ * relay) the Host's word for it too; as last read or not known, it is read again first. */
+function changeable(state: RemoteAccessState, may: boolean, what: AccessPart): boolean {
+  const settled = may && state.load !== "forbidden" && state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
+  return what === "outside" ? settled : settled && state.status.freshness === "current";
 }
 
 /** A0 (Figma 5989:116722): the other ways in, each a row saying how it stands (as read, with its
@@ -411,7 +420,7 @@ function otherPage(c: Ctx, open: (view: RemoteView) => void, onRelayUse: (() => 
   const [nearby, relay] = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, ["nearby", "relay"]);
   const on = (what: "nearby" | "relay") => state.setting.freshness !== "unknown" && state.setting.value[what];
   // Off, and changeable: straight to asking (AL), as the design does; otherwise its own page.
-  const nearbyOpen = () => open(!on("nearby") && remote.mayChange && free ? "nearbyOn" : "nearby");
+  const nearbyOpen = () => open(!on("nearby") && changeable(state, remote.mayChange, "nearby") ? "nearbyOn" : "nearby");
   return {
     title: v.other,
     lead: v.otherLead(host),
@@ -429,7 +438,7 @@ function otherPage(c: Ctx, open: (view: RemoteView) => void, onRelayUse: (() => 
 function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void): Shown {
   const { r, host, state, remote, when } = c;
   const v = r.views;
-  const free = state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
+  const free = changeable(state, remote.mayChange, what);
   const model = state.load === "loading" ? undefined : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, [what])[0];
   const cards = model === undefined ? [] : [model.fact];
   const may = remote.mayChange;
@@ -441,7 +450,7 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   // never as running now (its name only); current: the setting (on or off) and, on, how the
   // service runs as the Host says it (listed, not listed, could not announce; linked, linking,
   // could not listen, no relay service set).
-  const stale = setting.freshness === "last_seen" || (on && status.freshness === "last_seen");
+  const stale = setting.freshness === "last_seen" || status.freshness === "last_seen";
   const read = setting.freshness === "unknown" ? null : status.freshness !== "unknown" && on ? status.at : setting.at;
   // Read again whenever how it stands is not current, or the Host is still settling it.
   const refresh: ButtonProps = { label: v.refresh, onPress: () => void remote.load(), primary: true };
@@ -460,7 +469,9 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
     lead = relay?.state === "unconfigured" ? v.relayUnconfigured(host) : v.relayLead(host);
     settling = relay?.state === "linking" || relay?.state === "unavailable";
   }
-  const again: ButtonProps[] = stale || settling || setting.freshness === "unknown" ? [refresh] : [];
+  // Read again wherever what a change rests on is not current (the setting, or the Host's word for
+  // the service: as last read, or not known), or the Host is still settling it.
+  const again: ButtonProps[] = stale || settling || setting.freshness === "unknown" || status.freshness === "unknown" ? [refresh] : [];
   const change: ButtonProps[] = !may || setting.freshness === "unknown" ? [] : [on ? { label: what === "nearby" ? v.turnOffNearby : v.turnOffRelay, onPress: () => ask(what === "nearby" ? "nearbyOff" : "relayOff"), disabled: !free } : { label: what === "nearby" ? r.partDialog.nearbyOn.confirm : v.turnOnRelay, onPress: () => ask(what === "nearby" ? "nearbyOn" : "relayOn"), primary: again.length === 0, disabled: !free }];
   const pairing: FactModel[] = what === "nearby" && on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [];
   return { title, lead, cards: [...cards, ...pairing], actions: [...again, ...change] };
@@ -559,7 +570,8 @@ export function RemoteAccessScreen({
 
   const up = trail.length > 1 ? () => setTrail(trail.slice(0, -1)) : view === "main" ? undefined : (onExit ?? main);
   // Changing waits for the setting read now, no change under way, and this device allowed.
-  const may = remote.mayChange && state.load !== "forbidden" && state.setting.freshness === "current" && state.change.step !== "sending" && state.change.step !== "unknown";
+  // Confirming waits on the same evidence as the page that asked (read again there).
+  const partAsked = (asked: Asked): AccessPart => (asked === "enable" || asked === "disable" ? "outside" : asked.startsWith("nearby") ? "nearby" : "relay");
   // What a view shows; the one Back returns to names it in the path.
   const build = (one: RemoteView): Shown => {
     if (one === "facts") return factsPage(c, entry, connection, outside);
@@ -568,7 +580,7 @@ export function RemoteAccessScreen({
     if (one !== "main") {
       const asked = one;
       const confirm = asked === "enable" ? () => void enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
-      return askPage(c, asked, overRemote, stays, up ?? main, confirm, may);
+      return askPage(c, asked, overRemote, stays, up ?? main, confirm, changeable(state, remote.mayChange, partAsked(asked)));
     }
     const page = mainPage(c, connection, outside, open);
     // R0's ways on: once read, while no change is under way or not known.

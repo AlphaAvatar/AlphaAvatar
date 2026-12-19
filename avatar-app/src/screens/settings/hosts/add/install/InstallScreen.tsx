@@ -48,7 +48,7 @@ export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenP
       title={phone ? i.phone.title : i.title}
       onClose={() => navigate.close("onboarding", paths.interaction)}
       footer={{
-        actions: here ? [{ label: i.downloads, onPress: downloads }, ...(onAuthorizeHere === undefined ? [] : [{ label: i.authorize, onPress: onAuthorizeHere, primary: true }])] : [...shared, invitation],
+        actions: here ? [...(onAuthorizeHere === undefined ? [] : [{ label: i.authorize, onPress: onAuthorizeHere, primary: true }]), { label: i.downloads, onPress: downloads }] : [invitation, ...shared],
       }}
     >
       {phone ? <PageHeading eyebrow={i.phone.eyebrow} title={i.phone.title} lead={i.phone.lead} /> : <PageHeading title={i.title} lead={i.lead} />}

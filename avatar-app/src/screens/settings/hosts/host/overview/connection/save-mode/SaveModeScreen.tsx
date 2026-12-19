@@ -70,8 +70,8 @@ export function SaveModeScreen({
         lead: t.failed.lead,
         facts: [{ caption: t.failed.kept, title: current === null ? "" : mode(current), lines: [t.failed.reasons[step.reason], t.failed.keptLine], tone: "failed" }],
         actions: [
-          { label: t.failed.keep, onPress: done },
           { label: t.failed.retry, onPress: () => actions.move(step.to), primary: true },
+          { label: t.failed.keep, onPress: done },
         ],
       };
       break;
@@ -109,8 +109,8 @@ export function SaveModeScreen({
               lead: t.incomplete.lead(t.short[step.to]),
               facts: [{ caption: t.incomplete.kept, title: mode(step.to), lines: [t.incomplete.keptLine], tone: "healthy" }],
               actions: [
-                { label: t.incomplete.retry, onPress: actions.check },
                 { label: t.incomplete.done, onPress: done, primary: true },
+                { label: t.incomplete.retry, onPress: actions.check },
               ],
             };
       break;
@@ -127,8 +127,8 @@ export function SaveModeScreen({
                 { caption: t.ask.to, title: mode(OTHER[current]), lines: [t.ask.toLine] },
               ],
               actions: [
-                { label: t.ask.keep, onPress: onDone },
                 { label: t.ask.move, onPress: () => actions.move(OTHER[current]), primary: true },
+                { label: t.ask.keep, onPress: onDone },
               ],
             };
     }

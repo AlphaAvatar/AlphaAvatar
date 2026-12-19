@@ -852,3 +852,114 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
     expect(onExit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a service's change rests on current evidence of it (review of ee2aff92, P2)", () => {
+  /** A Host whose nearby service is on (announced), its setting at `revision`; changes it answers
+   * apply to what it reads after. */
+  function nearbyHost() {
+    const answers = host(true);
+    const now = { nearby: true, revision: 1 };
+    answers.remoteSetting.mockImplementation(async (request) => ({
+      host_id: "hostid-a",
+      setting: { nearby: now.nearby, outside: true, relay: false, revision: now.revision, request_id: null, changed_at: null },
+      request: request === null ? null : { request_id: request.id, state: "applied", revision: now.revision, access: { nearby: now.nearby, outside: true, relay: false } },
+    }));
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("candidate", [OUTSIDE]), nearby: { state: "announced", reason: null, name: "Studio", at: new Date(NOW - 60_000).toISOString() } });
+    return { answers, now };
+  }
+  const lost = new HostError("timeout", "no answer");
+  const disabled = (label: string) => screen.getByLabelText(label).props.accessibilityState?.disabled === true;
+
+  it("control: current setting and service: its page and its confirmation may change it", async () => {
+    const { answers } = nearbyHost();
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(disabled("Turn off discovery…")).toBe(false);
+    expect(screen.queryByLabelText("Refresh status")).toBeNull();
+    await press("Turn off discovery…");
+    expect(disabled("Turn off discovery")).toBe(false);
+  });
+
+  it("a change's answer lost, a reading failing after, the change read back as applied: the setting current, the service as last read: nothing changed from it until read again; read again, it may be", async () => {
+    const { answers, now } = nearbyHost();
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    await press("Turn off discovery…");
+    answers.changeRemote.mockImplementationOnce(async () => {
+      now.nearby = false; // Applied there
+      now.revision = 2;
+      return Promise.reject(lost); // Its answer lost
+    });
+    await press("Turn off discovery");
+    expect(given.remote.snapshot().change).toMatchObject({ step: "unknown" });
+
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    await act(async () => {
+      await given.remote.load(); // Fails: the setting and the service as last read
+    });
+    await press("Check original change"); // Read back: applied; the setting current again
+    expect(given.remote.snapshot()).toMatchObject({ change: { step: "done" }, setting: { freshness: "current" }, status: { freshness: "last_seen" } });
+
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByLabelText("Refresh status")).toBeTruthy();
+    expect(disabled("Allow discovery")).toBe(true); // Never over the service as last read
+    await press("Refresh status");
+    expect(given.remote.snapshot().status.freshness).toBe("current");
+    expect(disabled("Allow discovery")).toBe(false);
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1); // Sent once
+  });
+
+  it("a held change taken up on a page opened again, its first reading failing, read back as applied: the service not known: nothing changed from it, Refresh status offered; read, it may be", async () => {
+    const { answers, now } = nearbyHost();
+    const records = new MemoryRecords();
+    const first = made(supervisorOf(answers), { records });
+    await first.remote.load();
+    answers.changeRemote.mockImplementationOnce(async () => {
+      now.nearby = false;
+      now.revision = 2;
+      return Promise.reject(lost);
+    });
+    await first.remote.change("nearby", false);
+    expect(first.remote.snapshot().change).toMatchObject({ step: "unknown" });
+    first.remote.leave();
+
+    // Opened again: its first reading fails; the held change taken up, read back as applied.
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    const again = made(supervisorOf(answers), { records });
+    await open(again);
+    await press("Check original change");
+    expect(again.remote.snapshot()).toMatchObject({ change: { step: "done" }, setting: { freshness: "current" }, status: { freshness: "unknown" } });
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByLabelText("Refresh status")).toBeTruthy();
+    expect(disabled("Allow discovery")).toBe(true);
+    await press("Refresh status");
+    expect(disabled("Allow discovery")).toBe(false);
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("the evidence failing while its confirmation is shown: confirming waits (says why), nothing sent; read again, it may confirm", async () => {
+    const { answers } = nearbyHost();
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    await press("Turn off discovery…");
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(disabled("Turn off discovery")).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Turn off discovery"));
+    await act(() => settle());
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(disabled("Turn off discovery")).toBe(false);
+  });
+});

@@ -549,7 +549,7 @@ export function HostConnectionScreen(props: ConnectionPageProps) {
 export function LocalRecordRemoved({ onHosts, onFind }: { readonly onHosts: () => void; readonly onFind: () => void }) {
   const r = useText().connection.forgetDialog.removed;
   return (
-    <AppSettingsShell page="hosts" inner={r.title} footer={{ actions: [{ label: r.hosts, onPress: onHosts }, { label: r.find, onPress: onFind, primary: true }] }}>
+    <AppSettingsShell page="hosts" inner={r.title} footer={{ actions: [{ label: r.find, onPress: onFind, primary: true }, { label: r.hosts, onPress: onHosts }] }}>
       <PageHeading title={r.title} lead={r.lead} />
       <FactCard outlined fact={{ caption: r.caption, title: r.value, tone: "inactive" }} />
       <View style={styles.block}>
