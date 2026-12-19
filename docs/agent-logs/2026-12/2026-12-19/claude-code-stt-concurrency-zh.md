@@ -157,6 +157,7 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 - **真实服务**：没有运行真实 OpenAI 转录服务的并发测量（速率限制、真实延迟、服务端对 4 路并发的行为）。离线受控结果只证明插件、Router、Doctor 的行为，不代表真实服务的时延。
 - **字幕顺序**：RTC 字幕按完成顺序送达，尚未解决（见第 1 节）。
 - **完整验收**：真实设备与网络、完整人工端到端验收，留到 v0.7.0 最后。
+- **更正（2026-12-20）**：真实 STT 服务的并发测量已自动完成，见第 10 节；最终人工验收的范围以 10.8 为准。
 
 ## 6. 状态与下一步
 
@@ -324,6 +325,7 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 
 - **离线证据**：Core、Router 和 RTC 的上述测试都是离线测试替身，RTC 用房间替身而不是真实 LiveKit 服务。
 - **真实服务**：没有在真实 LiveKit 房间、真实 STT 服务和外部 Demo 上验证字幕显示，留到 v0.7.0 最后的人工验收。
+  - **更正（2026-12-20）**：真实 LiveKit 房间和真实 STT 服务能自动验证，不应留给人工验收；已在第 10 节完成。外部 Demo 的界面显示仍属最终人工验收（10.8）。
 - **状态**：停在审查；不开始 Batch 3。
 
 ## 9. c5a274f 复核修复（2026-12-20）
@@ -398,9 +400,181 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
   - Quality 50512069009、Linux package 50512069039、macOS package 50512069012、Docs site 50512069409 通过；
   - iOS App 50512069072 仍在运行；
   - Release 未触发。
+  - **更正（2026-12-20）**：iOS App 50512069072 后来被 `bb8f3af` 的推送按非 main 分支的并发规则取消（模拟器作业 16:37–17:02 UTC），没有结论；`bb8f3af` 的运行见 10.10。
 - **本轮修改**：尚未提交，没有自己的 CI。
 
 ### 9.8 状态与未验证项
 
 - 三个 P2 与规范收尾已修复并补回归，停在审查；不开始 Batch 3。
 - **未验证**：真实 LiveKit 房间、真实 STT 服务和外部 Demo 的字幕显示，留到 v0.7.0 最后的人工验收。
+  - **更正（2026-12-20）**：前两项能自动验证，已在第 10 节完成；只有外部 Demo 等界面显示留给最终人工验收（10.8）。
+
+## 10. 真实服务自动验证（bb8f3af，2026-12-20）
+
+### 10.0 开始状态与范围
+
+- **代码**：本地与远端都在 `bb8f3aff8ed3f78d10ef2ca0dce185e1003f5e98`（`dev/v0.7.0`），开始时工作区干净。验证本身没有修改生产代码和测试；之后按用户要求修复了 `alphaavatar dev`（第 11 节）。
+- **配置**：本机应用 home 的 bundle `avatar` 及其 profile，凭据来自 setup 的存储，只按变量名读取，不记录值（`LIVEKIT_URL` 也算存储的凭据，证据中替换为占位）。
+  - STT：`openai_segment`，模型 `gpt-4o-transcribe`；该 profile 生成于模板补上 `max_concurrent_requests` 之前，没有写这一项，按默认 4；`request_queue_size` 默认 8。
+  - VAD：silero，`min_silence_duration` 0.3 秒；主模型 `gpt-5.6-luna`；TTS `openai` / `gpt-4o-mini-tts`；RTC 为 LiveKit Cloud。
+  - 库：Python 3.13.13，livekit（rtc）1.1.2，livekit-api 1.0.7，openai 2.7.2，httpx 0.28.1。
+- **样本**：用 OpenAI TTS 各生成一次，此后固定，文本与 SHA-256 记在样本目录的清单中：
+  - 六个不同的句子，每句一个关键词（apple、river、bottles、bicycle、tower、kite），2.75–3.45 秒；
+  - Doctor 用的两段多段录音，见 10.4。
+- **时间**：2026-12-20 01:09–01:26（UTC+8）；证据目录名用 UTC。
+- **更正**：第 5、8.7、9.8 节把真实 STT 和真实 LiveKit 留给最终人工验收。这两项能自动完成，本轮已完成；那几节已加更正说明。最终人工验收只保留 10.8 所列。
+
+### 10.1 验证分层
+
+| 层 | 内容 | 结果 |
+| --- | --- | --- |
+| 离线回归 | 第 9.6 节的全仓库测试（1818 passed），以及 `bb8f3af` 的 CI Quality；本轮没有改代码，没有重跑 | 通过 |
+| 真实服务 | 真实 STT 并发（10.2）；真实配置的 Doctor，含默认样本（10.3）与独立的多段录音（10.4）；真实 Host 经真实 LiveKit 房间（10.5） | 通过；Doctor 多段场景的答案判定未通过，与 STT 无关（10.4） |
+| 受控故障注入 | 经生产 Core/RTC 注入逆序终稿，经真实房间收发（10.6） | 通过 |
+| 最终人工验收 | v0.7.0 最后（10.8） | 未开始 |
+
+### 10.2 真实 STT 并发
+
+- **方法**：用 bundle 的配置构造生产插件（`config.get_plugin()`），在同一个流上连续提交各段，调用真实的 OpenAI 转录服务。各请求的时间取自插件自己的 `stt.request` 日志：开始时间、提交时前面运行和排队的数量、排队时间；日志写出的时刻就是请求结束的时刻。
+- **默认上限 4，六段**：
+  - 六段都得到 final，每段文本都含自己的关键词，且不含别段的关键词，归属和内容都完整。没有失败。
+  - 同时进行的请求最多 4 个。第 1–4 段在 104.5–106.2 ms 开始；第 5 段在第 2 段结束时开始（都在 1020.3 ms），第 6 段在第 1 段结束时开始（1150.9 ms 结束，1151.0 ms 开始）。
+  - 第 5、6 段提交时，前面分别已有 4、5 个请求，超过上限后排队，排队 1008.7 ms 和 1138.0 ms。
+  - 请求耗时 915–1645 ms。前四个是新连接，第 5、6 段复用连接。
+  - 完成顺序为 2、1、4、3、6、5。这是真实服务自然出现的乱序，不是重复调用凑出来的。
+  - 前四段约 100 ms 的排队来自脚本：它一次推入约 20 秒音频，插件的输入消费者处理完这些积压后，请求任务才开始运行。实时送入时（10.3–10.5）排队为 0.02–0.1 ms。不是生产问题。
+- **对照，上限 1，三段**：同时进行的请求最多 1 个。第 2 段在第 1 段结束时开始（1476.3 ms），第 3 段在第 2 段结束时开始（2039.0 ms 结束，2039.1 ms 开始）；排队 1472.4 ms、2033.8 ms；按 1、2、3 完成，三段的转录和归属都正确。
+
+### 10.3 Doctor：真实配置，默认样本
+
+- **命令**：`alphaavatar doctor avatar --rounds 2 --json host.doctor.external_services=true`。
+- **结果**：PASS（14 项 PASS，1 项 SKIP，即不打开设备的 `devices.media`）。
+  - `voice_vision` 两轮都通过，回答 “The card is green.”；
+  - 8 个 runner，运行时 27.95 秒启动；`services.external` 3 项通过；`session.cleanup` 通过。
+- **STT 行**：每轮都只有一段：
+  - `stt_transcripts` 1，`stt_requests_at_once` 1，`stt_slot_wait` 0（“none waited”），`stt_trailing` 0；
+  - `stt_last_spoken` 等于 `input.final_transcript`：两轮分别为 1610.0 ms 和 672.6 ms；
+  - `transcriptions` 各一条，排队 0.04 ms 和 0.11 ms。
+- **结论**：默认样本（卡片问题）只有一个有声区间，不能证明多段和重叠，因此补做 10.4。
+- **日志**：报告的证据部分带有 `stt.request`、`stt.terminal` 等日志事件。证据按设计有界保留，每段的完整数据在 `transcriptions` 字段中。stderr 为空。
+
+### 10.4 Doctor：独立的多段验证
+
+- **方法**：运行生产 Doctor（同一个 CLI 入口和诊断子进程），只把 voice 任务的录音和答案判定换成固定的多段录音；`vision.enabled=false`，让 voice 场景运行，其余都是真实配置和真实服务。
+- **第一次尝试失败**：脚本没有 `__main__` 保护，Doctor 以 spawn 启动诊断子进程时，子进程把脚本当主模块导入，又跑了一遍 Doctor，报告为 FAIL。属于脚本问题，加保护后重跑；失败的报告保留在证据中。
+- **三段录音**（“What is two” / “plus three” / “plus four?”，相隔约 0.57 秒），三轮：
+  - 每轮都切成 3 段，转录完整，按说话顺序；`stt_transcripts` 都是 3。
+  - 每个请求都在下一段关闭之前结束，没有重叠：`stt_requests_at_once` 1，`stt_slot_wait` 0。
+  - `input.final_transcript` 等于 `stt_last_spoken`：533.3、649.5、540.1 ms，就是末段自己的请求。没有加上前两段的请求（第 1 轮分别为 591 ms 和 636 ms），否则会是约 1760 ms。
+- **四段录音**（“Please add two” / “three” / “four” / “and five.”，每段一两个词，相隔约 0.55 秒，段的关闭相隔约 0.8 秒，比一次请求短），三轮：
+  - 每轮都切成 4 段，转录完整，按说话顺序；`stt_transcripts` 4。
+  - 第 2 轮真实重叠：第 3 段提交时第 2 段的请求仍在进行（`running_at_commit` 1），重叠约 43 ms；`stt_requests_at_once` 2，`stt_slot_wait` 0，因为 2 小于上限 4。
+  - 第 2 轮的输入延迟 1041.1 ms，就是末段的 final；`stt_last_spoken` 619.7 ms；四个请求合计约 3050 ms，并行请求的时间没有叠加进输入延迟。
+  - 第 1、3 轮没有重叠，`stt_requests_at_once` 1。
+- **场景判定**：两组都是 0/3 passed。原因是模型的回答不满足严格的答案判定，例如先问 “Were you speaking to me?”，或把问题反问回来。另有两处孤立单词识别不准：四段录音第 1 轮的 “four” 转成 “For”，三段录音第 3 轮的 “two” 转成 “to”。这些是回答风格和孤立单词的识别质量，与 STT 并发和 Doctor 的多段测量无关，记为观察，不在本轮修改。
+- **未在真实服务上出现**：Doctor 的 `stt_slot_wait` 大于 0。这需要同时有至少 4 个请求，按真实时间说出的语音很难做到；真实服务上的排队已由 10.2 证明，Doctor 的这一行由离线回归覆盖。
+
+### 10.5 真实 Host 经真实 LiveKit 房间
+
+- **方法**：
+  - 新建测试房间，用 SDK 客户端作为用户设备：发布麦克风轨道，订阅 `lk.transcription` 文本流和 legacy transcription；
+  - 以直接连接模式运行 Host，加入该房间，`device_id` 为该客户端的身份；
+  - Host 运行在本次运行专用的应用 home 上：复制 bundle 与 profile；settings 只写默认 bundle；模型缓存以链接方式只读引用真实缓存，并离线运行；凭据从环境传入。这样真实 home、其 Host 身份和 Avatar 的数据都不受影响。
+  - 客户端以 10 ms 帧按真实时间送入六个句子：句前 1 秒，句子去掉首尾静音，句间 0.6 秒。到结束时，发送比计划落后约 1 ms。
+- **`alphaavatar dev` 无法使用**：在本版本上启动即失败（见 10.7），改用 `alphaavatar start`，即同一进程中的 Host，含管理服务。
+- **结果**：16 项检查全部通过。
+  - **数量与顺序**：Host 启动 23.1 秒后订阅了麦克风。两种协议各收到 6 条字幕，都按说话顺序；文本与句子一致，每条只含自己的关键词。
+  - **片段标识**：每条字幕的 `alphaavatar.segment_id` 各不相同；两种协议的 `lk.segment_id` 一致。
+  - **归属**：参与者是用户身份；legacy 的轨道和文本流的 `lk.transcribed_track_id` 都是用户的麦克风轨道。
+  - **媒体时间**：两种协议的媒体时间相同，各段依次递增、互不重叠，只有一个 origin。
+  - **与发送时刻的比对**：origin 加上媒体时间，与各句实际发出的时刻相差 +93～+157 ms（开始）和 +109～+142 ms（结束），即网络与 VAD 的时间。
+  - **legacy**：都标为 final。
+- **真实 STT 的完成顺序**：取 Host 日志中 `stt.request` 的书写顺序，即请求结束的顺序，按说话顺序完成，没有自然乱序。各段相隔约 3.2 秒，请求耗时 0.69–1.19 秒，没有重叠；排队 0.035–0.093 ms；第一个请求新建连接，其余复用。没有为凑乱序而重复运行；乱序下的发送顺序由 10.6 验证。
+- **Host**：日志中没有 ERROR 或 WARNING，`USER TRANSCRIPT SENT` 6 次。SIGINT 后返回 0，其会话中没有残留进程。
+- **观察**：Avatar 没有回答这些陈述句，INFO 日志中没有模型请求。INFO 级别不记录轮次决定，原因未查，与用户字幕无关。
+- **清理**：测试房间已删除，项目中没有遗留的测试房间。本次运行的 home（新建的 Host 身份、由测试语音写入的 Memory/Persona 数据）在记录后删除：先解除缓存链接，真实缓存不受影响。真实 home 的内容与运行前相同。
+
+### 10.6 受控乱序：经生产 Core/RTC 与真实房间
+
+- **方法**：
+  - 新建测试房间。Host 一侧的 SDK 客户端（agent 身份）运行生产的 `PerceptionRuntime` 和 `LiveKitUserTranscriptOutput`；用户一侧的 SDK 客户端发布麦克风轨道，接收两种协议。
+  - 先关闭语音段 A、B，再先发布 B 的终稿，2 秒后发布 A 的终稿。
+  - 这是受控的逆序注入经真实传输的验证，不是真实 STT 的乱序。
+- **结果**：12 项检查全部通过。
+  - 发布 A 之前的 2 秒内，用户端什么都没有收到。
+  - 两种协议都是 A、B 的顺序。从 A 发布起算，文本流的 A 在 6.7 ms、B 在 7.2 ms 到达；legacy 的 A 在 6.8 ms、B 在 9.3 ms 到达。
+  - 两种协议的 `lk.segment_id` 一致，`alphaavatar.segment_id` 为 segment-a、segment-b；参与者和轨道是用户及其麦克风。
+  - 媒体时间为 A (1000, 2200) ms、B (3000, 4400) ms，两种协议相同，等于构造的语音区间相对 `PerceptionRuntime.started_at` 的偏移；只有一个 origin；legacy 为 final。
+  - 测试房间已删除。
+
+### 10.7 发现的问题
+
+- **`alphaavatar dev` 启动即失败**（本轮范围外，先报告；用户随后要求修复，见第 11 节）：
+  - `1f927190`（2026-11-29）把 `load_avatar` 的返回值从 `(config, source)` 元组改成 `LoadedAvatar`（三个字段的 dataclass），但 `cli/commands/run.py:48` 仍是 `config, _ = load_avatar(...)`，任何配置都在这里抛出 `TypeError`。
+  - 日志显示的阶段是 “Cannot import configuration loader”：调用 `load_avatar` 之前没有更新阶段名，名称也有误导。
+  - 唯一运行 `dev` 的测试（`tests/cli/test_entrypoint.py`，被拒绝的配置）在这一行之前就以 2 退出，所以没有发现。
+  - 最小修复：改为取 `.config`，并在调用前把阶段设为加载配置。回归测试：用有效配置运行 `dev`，越过加载阶段。
+- **范围内**：真实 STT 并发、Doctor 多段测量和字幕顺序都没有发现问题，所以没有修改代码。
+- **证据卫生**：Host 日志中第三方 SDK 的一行连接日志含 `LIVEKIT_URL`。日志过滤按设计保留 URL，只去掉查询和用户信息；它不是密钥，不算缺陷。证据中已替换为占位，并确认证据中没有任何凭据值或令牌。
+
+### 10.8 最终人工验收（v0.7.0 最后）
+
+- 只保留需要人参与的普通用户端到端流程：真实设备与网络上，App 或外部 Demo 的配对、会话与字幕显示（外部 Demo 按接收时间显示的问题见 7.3），以及对话体验。
+- 桌面核验、系统授权和攻击性验证不在本轮。
+
+### 10.9 证据位置（仓库外）
+
+- `~/alphaavatar-stt-eval/`：`README.md`（目录说明），`harness/`（脚本，各自的说明写明运行和检查的内容），`samples/`（固定样本及清单），`runs/`（每次运行的报告与日志）。
+  - `20261219T170941Z-stt/`：10.2 的两份报告。
+  - `20261219T171009Z-doctor/`：10.3 的 JSON 报告。
+  - `20261219T171342Z-doctor-multisegment/`：10.4，`sum_three_parts/`（含失败的第一次尝试）与 `add_four_parts/`。
+  - `20261219T172207Z-livekit-host/`：10.5 的报告与 Host 日志；`20261219T171919Z-livekit-host-dev-failed/` 为 `dev` 的失败；`20261219T184139Z-livekit-host-dev/` 为修复后的 `dev`（11.2）。
+  - `20261219T171107Z-livekit/`：10.6 的报告。
+- 不含凭据值；没有残留的 `__pycache__`。本轮开头两次 `--help` 没有设置 `PYTHONDONTWRITEBYTECODE`，在源码树中写下 51 个 `__pycache__`，已删除；`check_docs.py` 留下的一个同样删除。
+
+### 10.10 CI
+
+- **`bb8f3aff8ed3f78d10ef2ca0dce185e1003f5e98` 自己的运行**（push 触发，尝试 1；17:28 UTC 查询，这是最新推送的提交）：
+  - Quality 50514528008、Linux package 50514527839、macOS package 50514527849、Docs site 50514528254 通过；
+  - iOS App 50514527788 的模拟器作业自 17:02 UTC 起仍在运行；18:43 UTC 再查时已通过（17:02–18:00 UTC），五个工作流全部通过；
+  - Release 未触发。
+- **本轮修改**：只有本日志，尚未提交，没有自己的 CI。
+
+### 10.11 状态
+
+- 真实服务自动验证完成：真实 STT 并发、Doctor（默认样本与多段）、真实 Host 经真实房间、受控乱序，都已通过。
+- 发现 `alphaavatar dev` 启动失败（10.7），用户要求后已修复（第 11 节）。
+- 停在审查；不开始 Batch 3。
+
+## 11. `alphaavatar dev` 启动修复（用户要求，2026-12-20）
+
+### 11.1 修改
+
+- **原因**（见 10.7）：`1f927190` 把 `load_avatar` 的返回值改为 `LoadedAvatar`，`cli/commands/run.py` 的 `dev` 仍按 `(config, source)` 元组拆包，任何配置都在启动时抛出 `TypeError`。
+- **修复**：`_develop` 改为取 `load_avatar(...).config`，并在调用前把阶段设为 “load the configuration”，此处的其他错误不再被说成 “import configuration loader”。`start` 走管理服务的路径，原本就正确使用 `LoadedAvatar`，没有改动。
+- **回归**（`avatar-host/tests/cli/test_entrypoint.py`）：
+  - 在子进程中以控制台的方式运行 `dev`，只把 `AvatarHost` 换成记录所收配置并立即结束的替身；加载、路径准备和日志都是真实的。
+  - 配置为测试 home 中的最小有效配置（`avatar.id` 与 realtime loop 的模型）。
+  - 断言：退出码 0；替身收到该配置（`assistant`，`devmode` 为真）；Avatar 工作区已在测试 home 中准备。
+  - 修复前该用例失败，与实际现象相同：`TypeError`，日志为 “Cannot import configuration loader”。修复后通过。
+
+### 11.2 真实验证
+
+- 用修复后的 `alphaavatar dev`（DEBUG 日志，健康检查用空闲端口，没有管理服务）重跑 10.5 的真实房间检查，方法相同：本次运行专用的 home，六个句子，直接连接模式。
+- **结果**：16 项检查全部通过。
+  - 两种协议各 6 条字幕，按说话顺序，文本与句子一致，片段标识、参与者、麦克风轨道和媒体时间都正确；与发送时刻相差 +74～+145 ms（开始）和 +94～+105 ms（结束）。
+  - 真实 STT 按说话顺序完成，没有重叠；排队 0.035–0.091 ms。
+  - Host 收到 SIGINT 后返回 0，没有残留进程；测试房间已删除；`dev` 没有写 Host 身份。本次运行的 home 已删除，真实 home 不变。
+- **观察（范围外，未修改）**：这次会话结束时，Memory 的环境处理（Google 模型）没有在 `shutdown_timeout_sec`（默认 5 秒）内完成，日志一条 ERROR：`ENV processing halted reason=shutdown_timeout`，1217 个环境事件未提交，即这次测试会话的环境记忆没有写入。10.5 的 `start` 运行没有出现。这取决于真实服务的时延，与 STT 和 `dev` 无关。
+
+### 11.3 验证
+
+- **定向**：`tests/cli/test_entrypoint.py` 5 passed。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1819 passed（10 分 12 秒），比 9.6 多 1 项，即本节的回归。
+- **检查**：`uv lock --check`、`check_workspace.py`（16 个成员）、`ruff check .`、`ruff format --check .`（979 个文件）通过；`check_docs.py` 108 份，0 个问题；`git diff --check` 通过。
+- **清理**：没有残留的 `__pycache__`；证据中没有凭据值。
+
+### 11.4 状态
+
+- 修改在工作区：`cli/commands/run.py`、`tests/cli/test_entrypoint.py` 与本日志，尚未提交，没有自己的 CI；`bb8f3af` 的 CI 见 10.10。
+- 停在审查；不开始 Batch 3。

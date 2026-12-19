@@ -44,8 +44,9 @@ def _develop(target: str | None, overrides: Sequence[str]) -> int:
         )
 
         describe = format_failure
+        stage = "load the configuration"
         try:
-            config, _ = load_avatar(target, overrides, logs=logs)
+            config = load_avatar(target, overrides, logs=logs).config
         except AvatarLoadError as error:
             stage = error.stage
             raise error.error from None

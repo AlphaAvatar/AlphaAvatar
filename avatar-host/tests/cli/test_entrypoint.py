@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from config_samples import LAYOUT
+from config_samples import LAYOUT, LOOP
 
 # Base CLI commands must not need models, providers, transports or avatar configuration.
 FORBIDDEN_IMPORTS = (
@@ -67,6 +67,22 @@ importlib.metadata.entry_points = lambda **select: importlib.metadata.EntryPoint
 )
 from alphaavatar.host.cli.app import main
 sys.exit(main(json.loads(sys.argv[1])))
+"""
+
+
+# dev as the console runs it, its runtime a stand-in that says what it was given and stops.
+DEV_RUNTIME = """
+import asyncio, json, sys
+from alphaavatar.host.service.application import application
+class Runtime:
+    def __init__(self, config, *, devmode):
+        self.stop_event = asyncio.Event()
+        print(json.dumps({"avatar": config.avatar.avatar.id, "devmode": devmode}))
+    async def run(self):
+        pass
+application.AvatarHost = Runtime
+from alphaavatar.host.cli.app import main
+sys.exit(main(["dev", sys.argv[1]]))
 """
 
 
@@ -123,6 +139,22 @@ def test_rejected_configuration_secret_never_reaches_cli_output(tmp_path: Path) 
     assert "fields: tools.mcp.token" in output
     assert secret not in output
     assert not (tmp_path / "application").exists()
+
+
+def test_dev_runs_its_runtime_on_the_configuration_it_loaded(tmp_path: Path, home: Path) -> None:
+    config = tmp_path / "avatar.json"
+    config.write_text(json.dumps({"avatar": {"id": "assistant"}, "loop": LOOP}))
+    completed = subprocess.run(
+        [sys.executable, "-c", DEV_RUNTIME, str(config)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=os.environ,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout.splitlines()[-1]) == {"avatar": "assistant", "devmode": True}
+    assert (home / "avatars" / "assistant").is_dir()
 
 
 def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selected() -> None:
