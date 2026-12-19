@@ -26,22 +26,36 @@ from alphaavatar.core.env import EnvObservation
 from alphaavatar.core.env.enums import ObservationKind, SpeechCancellationReason
 from alphaavatar.core.env.schemas import PerceptionSegmentRef, PerceptionSourceRef
 from alphaavatar.core.media import TextPayload
-from alphaavatar.core.perception import OrderedTranscripts, PerceptionRuntime, TranscriptReader
+from alphaavatar.core.perception import PerceptionRuntime, TranscriptReader
 from alphaavatar.core.perception.enums import PerceptionStreamKind
-from alphaavatar.core.time import RuntimeTimeRange
+from alphaavatar.core.perception.schemas import OrderedTranscripts
+from alphaavatar.core.time import RuntimeClock, RuntimeTime, RuntimeTimeRange
 
 HANG_GUARD = 5
+
+
+class Clock(RuntimeClock):
+    """The runtime's clock, moved by the test alone."""
+
+    def __init__(self) -> None:
+        self.at = 1_000_000_000_000
+
+    def now(self) -> RuntimeTime:
+        return RuntimeTime(unix_ns=self.at, monotonic_ns=self.at)
+
+    def advance(self, seconds: float) -> None:
+        self.at += round(seconds * 1e9)
 
 
 class Speech:
     """A session's speech source as Audio Activity and the Router publish to Core: segments
     spoken in turn, one second each with a pause between, then their transcripts."""
 
-    def __init__(self, *, text_maxlen: int = 256) -> None:
+    def __init__(self, *, text_maxlen: int = 256, clock: RuntimeClock | None = None) -> None:
         maxlens = dict.fromkeys(PerceptionStreamKind, 256) | {
             PerceptionStreamKind.TEXT: text_maxlen
         }
-        self.runtime = PerceptionRuntime(session_id="session", stream_maxlens=maxlens)
+        self.runtime = PerceptionRuntime(session_id="session", stream_maxlens=maxlens, clock=clock)
         self.began = self.runtime.clock.now()
         self.source = self.runtime.next_source("router:speech:microphone")
         self.transcripts = self.runtime.next_source("router:transcript:microphone")
@@ -326,3 +340,81 @@ async def test_readers_are_independent_and_closing_or_cancelling_one_leaves_the_
     assert (words(found), [skip.reason for skip in found.skipped]) == ([], ["duplicate"])
     first.close()
     assert speech.runtime.text.latest_seq > 0  # The shared runtime goes on.
+
+
+async def test_a_segment_whose_transcription_ended_before_its_close_is_never_awaited_again() -> (
+    None
+):
+    # Review of c5a274f, P2: A's first frame was refused (or its request failed early), so its
+    # end reached Core before its close; that close must not make it awaited again.
+    speech = Speech()
+    reader = speech.runtime.transcript_reader(consumer_id="captions")
+    a = PerceptionSegmentRef(speech.source, "a")
+    speech.unavailable(a, "rejected", affects_input=False)
+    assert speech.close("a") == a
+    b = speech.close("b")
+    speech.final(b, "plus three?")
+
+    pending = asyncio.create_task(reader.read())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert pending.done()  # At once: nothing held B
+    found = pending.result()
+    # B given, A's own end said as such: nothing waited out a hold.
+    assert words(found) == ["plus three?"]
+    assert [(skip.reason, skip.segment) for skip in found.skipped] == [("rejected", a)]
+    reader.close()
+
+
+async def test_each_held_final_keeps_its_own_deadline_whatever_is_released_before_it() -> None:
+    # Review of c5a274f, P2: C held behind A and B; A released later must not restart C's
+    # wait for B. The runtime's clock is the test's, so no wall-clock threshold.
+    clock = Clock()
+    speech = Speech(clock=clock)
+    reader = speech.runtime.transcript_reader(consumer_id="captions", hold_sec=10)
+    a, b, c = (speech.close(name) for name in "abc")
+    speech.final(c, "three")
+    pending = asyncio.create_task(reader.read())
+    await held(pending)
+
+    clock.advance(8)
+    speech.final(a, "one")
+    async with asyncio.timeout(HANG_GUARD):
+        assert words(await pending) == ["one"]  # C still waits for B: 8 s of its 10
+    pending = asyncio.create_task(reader.read())
+    await held(pending)
+
+    # Past C's own deadline (held at 0, 10 s), B still awaited: C goes, B moved past. A typed
+    # word wakes the reader; nothing of it is a transcript.
+    clock.advance(3)
+    speech.runtime.publish_observation(
+        EnvObservation.text_input(
+            time_range=speech.runtime.clock.point(),
+            source=speech.runtime.next_source("keyboard"),
+            payload=TextPayload.create(text="typed"),
+        )
+    )
+    async with asyncio.timeout(HANG_GUARD):
+        found = await pending
+    assert words(found) == ["three"]
+    assert [(skip.reason, skip.segment) for skip in found.skipped] == [("hold_expired", b)]
+    reader.close()
+
+
+async def test_closing_a_reader_ends_the_read_that_waits_and_releases_what_it_waited_on() -> None:
+    # Review of c5a274f, P2: nothing comes; closing it must end the waiting read and release
+    # its waits, not leave them for good.
+    speech = Speech()
+    reader = speech.runtime.transcript_reader(consumer_id="captions")
+    pending = asyncio.create_task(reader.read())
+    await held(pending)
+
+    reader.close()
+    async with asyncio.timeout(HANG_GUARD):
+        with pytest.raises(RuntimeError, match="closed"):
+            await pending
+    for _ in range(10):
+        await asyncio.sleep(0)
+    # White box: its wake left the shared registry, its wait on the text stream ended.
+    assert speech.runtime._awaited_transcripts._waiters == set()
+    assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("transcript_reader:")]

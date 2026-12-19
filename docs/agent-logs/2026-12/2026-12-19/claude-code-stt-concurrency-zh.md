@@ -325,3 +325,82 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 - **离线证据**：Core、Router 和 RTC 的上述测试都是离线测试替身，RTC 用房间替身而不是真实 LiveKit 服务。
 - **真实服务**：没有在真实 LiveKit 房间、真实 STT 服务和外部 Demo 上验证字幕显示，留到 v0.7.0 最后的人工验收。
 - **状态**：停在审查；不开始 Batch 3。
+
+## 9. c5a274f 复核修复（2026-12-20）
+
+### 9.0 开始状态与范围
+
+- **基线**：`c5a274f364329a7fb950252e525718d18bda45ca`（第 8 节的内容，由用户提交）。本地与远端一致，工作区干净。
+- **复核结论**：方案方向符合约定，确认 3 个 P2 和一处规范收尾。复核方本地定向 70 项测试、Ruff、格式与 diff 检查通过，边界缺陷由额外复现确认；完整 1814 项没有复跑（Host 部分受其环境的 Unix socket 限制）。
+- **保留**：STT 并发、原始转录流及时发布、RTC 独立有序消费、两种出口共用同一段原始语音的媒体时间，没有占位字幕，也没有修改客户端。
+- **边界**：不开始 Batch 3；不暂存、提交、推送、发布或部署。
+
+### 9.1 P2：已结束的转录被后来的关闭事件重新加入等待
+
+- **原因**：A 的首帧被拒绝或请求提前报错时，Router 先发布了 `TRANSCRIPT_UNAVAILABLE`；随后 A 的 speech close 才发布，`AwaitedTranscripts.observe()` 又把 A 加入等待，而 Router 不会再发布终态。正常完成的 B 因此要等满默认 5 秒。复核方经实际 Router → Core 链路复现。
+- **修复**：
+  - `AwaitedTranscripts` 保留一份有界（1024）的已结束片段记录；
+  - 终稿、不可用转录、来源退役、取消和容量结束都记入；
+  - 已结束的片段不会再因为之后的关闭而进入等待，事件的先后顺序不再影响结果。
+- **回归**：
+  - Core：A 的不可用转录先于 A 的关闭发布，B 立即交付，A 只报告自己的结束（`rejected`），没有 `hold_expired`；
+  - Router：segment-a 的首帧被拒绝（`missing_segment_start`）后它才关闭，segment-b 的终稿在 60 秒期限内立即交付。
+
+### 9.2 P2：释放前段字幕延长了后段已经开始的等待期限
+
+- **原因**：期限按 generation 记录（`_held_since`）。A、B、C 中 C 先完成，A 随后完成并被释放时，清除了整个 generation 的计时，C 等待 B 的期限重新开始。复核方实测 `hold_sec=0.2` 时 C 约 0.33 秒才释放。
+- **修复**：
+  - 每个暂存的终稿记下自己被暂存的时刻，截止时间为该时刻加 `hold_sec`，其他段的释放不改变它；
+  - 越过等待段时，只越过截止已到的终稿之前的那些等待段；
+  - 等待超时取最早被暂存的那个终稿；
+  - 时间改用运行时自己的时钟（`PerceptionRuntime.clock`），测试可以控制，不依赖墙钟阈值。
+- **回归**：用可控时钟，`hold_sec=10`。C 在 0 秒暂存；8 秒时 A 完成，只交付 A；11 秒时 C 按自己的截止交付，B 记为 `hold_expired`。
+
+### 9.3 P2：关闭读取方不会结束已挂起的 `read()`
+
+- **原因**：没有新事件时，`close()` 之后读取任务仍然永久等待，它在共享状态中的唤醒等待器和对文本流的等待也没有释放。RTC 先取消任务再关闭，所以避开了这个问题，但 Core 公共接口的关闭语义不完整。
+- **修复**：
+  - 读取方记下本次读取的唤醒 future；
+  - `close()` 在锁下把它移出共享状态并唤醒；
+  - 挂起的读取醒来后以“已关闭”报错结束，并取消它对文本流的等待；
+  - 读取方一次只服务一个读取。
+- **回归**：挂起的读取在关闭后立即以“closed”报错结束；共享状态中没有残留的等待器，也没有残留的读取任务。
+
+### 9.4 规范收尾
+
+- `TranscriptSkip`、`OrderedTranscripts` 移入 `core/perception/schemas/transcript.py`，由 `perception.schemas` 导出；`perception` 包只导出 `TranscriptReader`。测试改为从 `schemas` 导入。
+
+### 9.5 修复前的失败证据
+
+用同一个脚本，经公开接口，分别在 c5a274f 的代码（置于 `PYTHONPATH` 之前）和本轮代码上运行：
+
+| 场景 | c5a274f | 本轮 |
+| --- | --- | --- |
+| A 先结束、后关闭，B 已完成 | B 没有交付（只给出 A 的 `rejected`） | 立即交付 B |
+| A/B/C，C 先完成，`hold_sec=0.2` | C 在 0.30 秒才释放 | C 在 0.20 秒释放 |
+| 挂起的读取被关闭 | 1 秒后仍在等待 | 以 RuntimeError 结束 |
+
+新的测试文件从 `perception.schemas` 导入类型，在 c5a274f 上无法收集，所以用上面的脚本作为行为证据。
+
+### 9.6 验证
+
+- **定向测试**：Core 读取方 18 项、Router 转录 21 项、RTC 2 项，共 41 项，连续 3 次通过。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1818 passed（8 分 13 秒），比上一轮多 4 项（Core 3、Router 1）。
+- **检查**：
+  - `uv lock --check`、`check_workspace.py`、`ruff check .`、`ruff format --check .`（979 个文件）通过；
+  - `check_docs.py` 108 份，0 个问题；`git diff --check` 通过；
+  - 文档站从带本轮改动的本地克隆构建：76 个测试通过，check-export 858 个地址，文档站仓库没有改动。
+- **清理**：没有残留的 `__pycache__`。
+
+### 9.7 CI
+
+- **`c5a274f364329a7fb950252e525718d18bda45ca` 自己的运行**（交接时查询，push 触发，尝试 1）：
+  - Quality 50512069009、Linux package 50512069039、macOS package 50512069012、Docs site 50512069409 通过；
+  - iOS App 50512069072 仍在运行；
+  - Release 未触发。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+### 9.8 状态与未验证项
+
+- 三个 P2 与规范收尾已修复并补回归，停在审查；不开始 Batch 3。
+- **未验证**：真实 LiveKit 房间、真实 STT 服务和外部 Demo 的字幕显示，留到 v0.7.0 最后的人工验收。

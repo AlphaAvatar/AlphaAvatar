@@ -28,15 +28,15 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import OrderedDict
-from dataclasses import dataclass
 from threading import RLock
 
 from alphaavatar.core.env import EnvObservation
 from alphaavatar.core.env.enums import ObservationKind
 from alphaavatar.core.env.schemas import PerceptionSegmentRef
 from alphaavatar.core.log.trace import InputTrace
-from alphaavatar.core.time import RuntimeTimeRange
+from alphaavatar.core.time import RuntimeClock, RuntimeTimeRange
 
+from .schemas import OrderedTranscripts, TranscriptSkip
 from .stream import PerceptionStream
 
 # A source generation, and where a segment of it stands in it: where its speech started and
@@ -55,46 +55,45 @@ def _order(time_range: RuntimeTimeRange) -> _Order:
     return time_range.start.monotonic_ns, time_range.end.monotonic_ns
 
 
-@dataclass(frozen=True, slots=True)
-class TranscriptSkip:
-    """What a reader moved past without a final, and why: an unavailable transcript's outcome,
-    ``hold_expired`` or ``capacity`` (an awaited segment it stopped waiting for), ``late`` or
-    ``duplicate`` (a final behind what it gave), or ``stream_gap`` (finals lost to retention,
-    ``missed_count`` records)."""
-
-    reason: str
-    segment: PerceptionSegmentRef | None = None
-    missed_count: int = 0
+def _resolve(waiter: asyncio.Future[None]) -> None:
+    if not waiter.done():
+        waiter.set_result(None)
 
 
-@dataclass(frozen=True, slots=True)
-class OrderedTranscripts:
-    """One read: the finals given, in the order spoken, and what was moved past."""
-
-    delivered: tuple[EnvObservation, ...] = ()
-    skipped: tuple[TranscriptSkip, ...] = ()
+def _wake(waiter: asyncio.Future[None]) -> None:
+    """Resolves the waiter on its own loop, from any thread; a closed loop has none to wake."""
+    try:
+        waiter.get_loop().call_soon_threadsafe(_resolve, waiter)
+    except RuntimeError:
+        pass
 
 
 class AwaitedTranscripts:
-    """Closed speech segments awaiting their transcript, by source generation. The runtime
-    updates it under its lock as it publishes; readers consult it under the same lock."""
+    """Closed speech segments awaiting their transcript, by source generation, and the
+    segments whose transcription already ended: a close that comes after its segment's end (a
+    first frame refused, an early error) does not make it awaited again. The runtime updates it
+    under its lock as it publishes; readers consult it under the same lock."""
 
     _MAX_AWAITED = 1024
+    _MAX_ENDED = 1024
 
     def __init__(self, trace: InputTrace) -> None:
         self._trace = trace
         self._awaited: dict[PerceptionSegmentRef, _Order] = {}
+        self._ended: OrderedDict[PerceptionSegmentRef, None] = OrderedDict()
         self._waiters: set[asyncio.Future[None]] = set()
 
-    @staticmethod
-    def _resolve(waiter: asyncio.Future[None]) -> None:
-        if not waiter.done():
-            waiter.set_result(None)
+    def _end(self, segment: PerceptionSegmentRef) -> None:
+        self._awaited.pop(segment, None)
+        self._ended[segment] = None
+        self._ended.move_to_end(segment)
+        if len(self._ended) > self._MAX_ENDED:
+            self._ended.popitem(last=False)
 
     def _settle(self, segments: list[PerceptionSegmentRef], reason: str) -> None:
         """Ends segments no transcript will come for, and wakes the readers held by them."""
         for segment in segments:
-            self._awaited.pop(segment, None)
+            self._end(segment)
             self._trace.record(
                 "perception.transcript_unawaited",
                 source_id=segment.source.source_id,
@@ -104,24 +103,22 @@ class AwaitedTranscripts:
             )
         waiters, self._waiters = self._waiters, set()
         for waiter in waiters:
-            try:
-                waiter.get_loop().call_soon_threadsafe(self._resolve, waiter)
-            except RuntimeError:
-                pass
+            _wake(waiter)
 
     def observe(self, observation: EnvObservation, *, current: bool) -> None:
-        """A close of the ``current`` generation awaits its transcript; a final or an
-        unavailable transcript ends the wait for its segment."""
+        """A close of the ``current`` generation awaits its transcript, unless that already
+        ended; a final or an unavailable transcript ends its segment, whenever it comes."""
         segment = observation.segment
         if segment is None:
             return
 
-        if observation.kind == ObservationKind.SPEECH_SEGMENT and current:
-            self._awaited[segment] = _order(observation.time_range)
-            if len(self._awaited) > self._MAX_AWAITED:
-                self._settle([next(iter(self._awaited))], "capacity")
+        if observation.kind == ObservationKind.SPEECH_SEGMENT:
+            if current and segment not in self._ended:
+                self._awaited[segment] = _order(observation.time_range)
+                if len(self._awaited) > self._MAX_AWAITED:
+                    self._settle([next(iter(self._awaited))], "capacity")
         elif observation.kind in _RESULTS:
-            self._awaited.pop(segment, None)
+            self._end(segment)
 
     def retire(self, source_id: str, generation: int, *, cancelled: bool) -> None:
         """The source moved to ``generation``, or cancelled it: its older generations (and that
@@ -164,7 +161,9 @@ class AwaitedTranscripts:
 class TranscriptReader:
     """One consumer's finals, each source generation's in the order spoken (see the module).
     It starts at the text stream's end when made: earlier transcripts are not given, segments
-    still awaited then still come first. Closing it releases its own reading alone."""
+    still awaited then still come first. Each held final keeps its own deadline, ``hold_sec``
+    from when it was held, on the runtime's clock. One read at a time; closing it ends that read
+    and releases its own reading alone."""
 
     _MAX_GENERATIONS = 1024
 
@@ -176,6 +175,7 @@ class TranscriptReader:
         awaited: AwaitedTranscripts,
         lock: RLock,
         trace: InputTrace,
+        clock: RuntimeClock,
         hold_sec: float,
         max_held: int,
     ) -> None:
@@ -186,17 +186,22 @@ class TranscriptReader:
         if max_held <= 0:
             raise ValueError("A transcript reader must hold at least one final")
 
-        # What it reads and the state it shares, under the runtime's lock.
+        # What it reads and the state it shares, under the runtime's lock; its clock.
         self._consumer_id = consumer_id
         self._text, self._awaited, self._lock, self._trace = text, awaited, lock, trace
-        self._hold_sec, self._max_held = hold_sec, max_held
+        self._clock = clock
+        self._hold_ns, self._max_held = round(hold_sec * 1e9), max_held
 
-        # Where each generation's delivery stands, the finals held behind an awaited segment,
-        # and since when the first of them waits.
+        # Where each generation's delivery stands, and the finals held behind an awaited
+        # segment, each with when it was held.
         self._delivered: OrderedDict[_Generation, _Order] = OrderedDict()
-        self._held: dict[_Generation, dict[PerceptionSegmentRef, tuple[_Order, EnvObservation]]]
+        self._held: dict[
+            _Generation, dict[PerceptionSegmentRef, tuple[_Order, EnvObservation, int]]
+        ]
         self._held = {}
-        self._held_since: dict[_Generation, float] = {}
+
+        # Its read's wake, which closing it resolves; whether it is closed.
+        self._wake: asyncio.Future[None] | None = None
         self._closed = False
 
         with self._lock:
@@ -222,19 +227,26 @@ class TranscriptReader:
     def _release_locked(
         self,
         generation: _Generation,
-        now: float,
+        now: int,
         delivered: list[EnvObservation],
         skipped: list[TranscriptSkip],
         force: str | None = None,
     ) -> None:
-        """Gives the generation's held finals in order while nothing earlier is awaited; past
-        the hold, or ``force``d, moves past the awaited ones first."""
+        """Gives the generation's held finals in order while nothing earlier is awaited. For
+        the finals past their own hold, or ``force``d for the first held, it moves past the
+        awaited segments before them; the rest keep waiting, their deadlines unchanged."""
         held = self._held[generation]
-        for segment, (order, observation) in sorted(held.items(), key=lambda item: item[1][0]):
+        entries = sorted(held.items(), key=lambda item: item[1][0])
+        expired = max(
+            (order for _, (order, _, since) in entries if now - since >= self._hold_ns),
+            default=None,
+        )
+        for segment, (order, observation, _) in entries:
             blocking = self._awaited.earlier(generation, self._delivered.get(generation), order)
             if blocking:
-                since = self._held_since.setdefault(generation, now)
-                reason = force or ("hold_expired" if now - since >= self._hold_sec else None)
+                reason = force or (
+                    "hold_expired" if expired is not None and order <= expired else None
+                )
                 if reason is None:
                     return
 
@@ -245,10 +257,21 @@ class TranscriptReader:
             del held[segment]
             delivered.append(observation)
             self._advance(generation, order)
-            self._held_since.pop(generation, None)
         self._held.pop(generation, None)
 
-    def _take_locked(self, now: float) -> OrderedTranscripts:
+    def _first_held(self) -> tuple[_Generation, int] | None:
+        """The generation of the final held longest, and when it was held."""
+        return min(
+            (
+                (generation, since)
+                for generation, held in self._held.items()
+                for _, _, since in held.values()
+            ),
+            key=lambda item: item[1],
+            default=None,
+        )
+
+    def _take_locked(self, now: int) -> OrderedTranscripts:
         read = self._text.read_pending(
             consumer_id=self._consumer_id, predicate=lambda item: item.kind in _RESULTS
         )
@@ -275,58 +298,64 @@ class TranscriptReader:
                 self._skip(skipped, "late" if late else "duplicate", segment)
                 continue
 
-            held[segment] = (order, observation)
+            held[segment] = (order, observation, now)
 
         for generation in tuple(self._held):
             self._release_locked(generation, now, delivered, skipped)
 
-        # Bounded: past it, the generation held longest stops waiting for what it awaits.
+        # Bounded: past it, the generation of the final held longest stops waiting.
         while sum(map(len, self._held.values())) > self._max_held:
-            longest = min(self._held_since, key=self._held_since.__getitem__)
-            self._release_locked(longest, now, delivered, skipped, force="capacity")
+            generation, _ = self._first_held()
+            self._release_locked(generation, now, delivered, skipped, force="capacity")
         return OrderedTranscripts(tuple(delivered), tuple(skipped))
 
-    async def _wait(self, changed: asyncio.Future[None], timeout: float | None) -> None:
-        """Until the text stream has more, a wait ends without a transcript (``changed``, taken
-        with the read that found nothing), or the hold of the finals waiting longest runs out."""
+    async def _wait(self, wake: asyncio.Future[None], timeout: float | None) -> None:
+        """Until the text stream has more, a wait ends without a transcript or the reader
+        closes (``wake``, taken with the read that found nothing), or the hold of the final
+        held longest runs out."""
         text = asyncio.create_task(
             self._text.wait_for_pending(consumer_id=self._consumer_id),
             name=f"transcript_reader:{self._consumer_id}",
         )
         try:
-            await asyncio.wait(
-                (text, changed), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
-            )
+            await asyncio.wait((text, wake), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         finally:
             text.cancel()
             with self._lock:
-                self._awaited.discard(changed)
+                self._awaited.discard(wake)
+                if self._wake is wake:
+                    self._wake = None
             await asyncio.gather(text, return_exceptions=True)
 
     async def read(self) -> OrderedTranscripts:
         """The next finals in the order spoken, and what was moved past to give them; it waits
-        until there is one or the other."""
+        until there is one or the other. Closed, before or while it waits, it raises."""
         loop = asyncio.get_running_loop()
         while True:
-            if self._closed:
-                raise RuntimeError(f"Transcript reader {self._consumer_id!r} is closed")
-
             with self._lock:
-                found = self._take_locked(loop.time())
+                if self._closed:
+                    raise RuntimeError(f"Transcript reader {self._consumer_id!r} is closed")
+
+                now = self._clock.now().monotonic_ns
+                found = self._take_locked(now)
                 if found.delivered or found.skipped:
                     return found
 
-                since = min(self._held_since.values(), default=None)
-                changed = self._awaited.changed(loop)
-            timeout = None if since is None else max(0.0, since + self._hold_sec - loop.time())
-            await self._wait(changed, timeout)
+                first = self._first_held()
+                wake = self._wake = self._awaited.changed(loop)
+            timeout = None if first is None else max(0.0, (first[1] + self._hold_ns - now) / 1e9)
+            await self._wait(wake, timeout)
 
     def close(self) -> None:
-        """Releases its reading of the text stream; the runtime and other readers go on."""
-        if self._closed:
-            return
+        """Ends its read, if one waits, and releases its reading of the text stream; the
+        runtime and other readers go on."""
+        with self._lock:
+            if self._closed:
+                return
 
-        self._closed = True
-        self._text.clear_consumer(self._consumer_id)
-        self._held.clear()
-        self._held_since.clear()
+            self._closed = True
+            if (wake := self._wake) is not None:
+                self._awaited.discard(wake)
+                _wake(wake)
+            self._text.clear_consumer(self._consumer_id)
+            self._held.clear()

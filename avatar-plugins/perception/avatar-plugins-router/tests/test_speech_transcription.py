@@ -48,6 +48,7 @@ from alphaavatar.core.env import EnvObservation
 from alphaavatar.core.env.enums import AnnotationKind, ObservationKind, SpeechCancellationReason
 from alphaavatar.core.env.schemas import PerceptionSegmentRef, PerceptionSourceRef
 from alphaavatar.core.media import AudioFrame, AudioFramePayload
+from alphaavatar.core.perception.schemas import OrderedTranscripts
 from alphaavatar.core.session import SessionRuntime
 from alphaavatar.core.turn.enums import TurnInputModality
 from alphaavatar.core.turn.schemas import TurnNotice
@@ -856,4 +857,29 @@ async def test_finals_come_to_a_transcript_reader_in_the_order_spoken_whichever_
         assert [(skip.reason, skip.segment.segment_id) for skip in found.skipped] == [
             ("error", "segment-a")
         ]
+    reader.close()
+
+
+async def test_a_segment_refused_before_its_close_never_holds_the_next_segments_final(
+    listening: Listening,
+) -> None:
+    # Review of c5a274f, P2: segment-a's first frame is refused (no start), so its end reaches
+    # Core before its close; segment-b's final then goes at once, not after the reader's hold.
+    runtime, source = listening.runtime, listening.speech()
+    reader = runtime.perception.transcript_reader(consumer_id="captions", hold_sec=60)
+    listening.frame(source, "segment-a", 2)  # Not a segment's start: refused
+    listening.close(source, "segment-a")
+    listening.utter(source, "segment-b")
+    await wait_until(
+        lambda: listening.stt.streams and listening.stt.streams[0].committed == ["segment-b"],
+        "segment-b never committed",
+    )
+    assert ends(listening)["segment-a"] == ("rejected", "missing_segment_start", False, None)
+    listening.stt.streams[0].emit(TranscriptionEventType.FINAL_TRANSCRIPT, "segment-b", "words")
+
+    found = OrderedTranscripts()
+    async with asyncio.timeout(HANG_GUARD):  # Well under the 60 s hold
+        while not found.delivered:
+            found = await reader.read()
+    assert [observation.payload.text for observation in found.delivered] == ["words"]
     reader.close()

@@ -19,6 +19,7 @@ from .event import (
     PerceptionSnapshot,
 )
 from .retention import PerceptionRetentionPolicy
+from .transcript import OrderedTranscripts, TranscriptSkip
 
 __all__ = [
     "MediaSourceSnapshot",
@@ -27,4 +28,6 @@ __all__ = [
     "PerceptionEvent",
     "PerceptionSnapshot",
     "PerceptionRetentionPolicy",
+    "OrderedTranscripts",
+    "TranscriptSkip",
 ]

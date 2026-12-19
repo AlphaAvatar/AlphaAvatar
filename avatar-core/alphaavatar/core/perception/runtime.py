@@ -717,6 +717,7 @@ class PerceptionRuntime:
             awaited=self._awaited_transcripts,
             lock=self._lock,
             trace=self.input_trace,
+            clock=self.clock,
             hold_sec=hold_sec,
             max_held=max_held,
         )

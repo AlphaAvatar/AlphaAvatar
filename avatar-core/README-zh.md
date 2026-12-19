@@ -65,10 +65,10 @@ Context、Turn、Run、输出和分块 ID 不可互换。
 文本流按发布顺序给出每个转录，也就是 STT 请求结束的顺序。
 `PerceptionRuntime.transcript_reader()` 为一个消费者，按每个来源 generation 中片段说出的顺序给出终稿，从创建时文本流的末尾开始：
 
-- 当前 generation 中每个已关闭的语音片段都在等待它的转录，直到为它发布终稿或 `TRANSCRIPT_UNAVAILABLE`（无论 `affects_input` 为何），或者它的 generation 被更新的 generation 退役，或者被取消。语音活动不是这个状态：片段关闭时语音活动就结束了。
+- 当前 generation 中每个已关闭的语音片段都在等待它的转录，直到为它发布终稿或 `TRANSCRIPT_UNAVAILABLE`（无论 `affects_input` 为何），或者它的 generation 被更新的 generation 退役，或者被取消。转录已经结束的片段（首帧被拒绝、请求提前出错），不会因为其后才到的关闭而重新进入等待。语音活动不是这个状态：片段关闭时语音活动就结束了。
 - 某个终稿所在的 generation 仍在等待更早的片段时，这个终稿被暂存；读取方在此期间继续读取，等那个片段结束后，连同其后已就绪的终稿一起按顺序给出。没有文字就结束的片段，不发送任何内容。
-- 暂存超过 `hold_sec` 或超过 `max_held` 时，读取方越过仍在等待的片段，并说明原因（`hold_expired`、`capacity`）；这之后才到的那段终稿为 `late`，绝不排在后面的终稿之后。流中的缺口为 `stream_gap`。这些都出现在读取结果的 `skipped` 和输入追踪中（`perception.transcript_skipped`、`perception.transcript_unawaited`）。
-- 不同来源 generation 之间互不等待；等待中的片段数量有上限。关闭读取方只释放它自己对文本流的读取。
+- 每个暂存的终稿保留它自己的截止时间：在运行时的时钟上，从它被暂存时起 `hold_sec`；在它之前释放的终稿不会延长它。超过截止时间或超过 `max_held` 时，读取方越过仍在等待的片段，并说明原因（`hold_expired`、`capacity`）；这之后才到的那段终稿为 `late`，绝不排在后面的终稿之后。流中的缺口为 `stream_gap`。这些都出现在读取结果的 `skipped` 和输入追踪中（`perception.transcript_skipped`、`perception.transcript_unawaited`）。
+- 不同来源 generation 之间互不等待；等待中和已结束的片段数量都有上限。读取方一次只服务一个读取；关闭它会结束正在等待的那次读取（抛出错误），并只释放它自己的等待和对文本流的读取。读取结果为 `perception.schemas` 中的 `OrderedTranscripts` 和 `TranscriptSkip`。
 
 `PerceptionRuntime.started_at` 是会话的媒体原点：`RuntimeTimeRange.offsets_ms()` 在单调时钟上给出某个区间距它的整毫秒数，所有来源和 generation 共用这一个时间基准，其墙钟时间即原点的墙钟时间。
 
