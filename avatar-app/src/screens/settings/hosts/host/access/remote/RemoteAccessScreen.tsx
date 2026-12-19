@@ -37,8 +37,11 @@ type Text = Messages["remote"];
 /** What the page puts in its frame: `inner`, the title of a view of its own (RA14), and `up`,
  * back from it. */
 export interface RemoteFrame {
+  /** The view's own title (Remote access itself included: Access is the page above it). */
   readonly inner?: string;
   readonly up?: () => void;
+  /** The view `up` returns to, when one of the page's own (its title, for the path); none: Access. */
+  readonly parent?: string;
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   readonly children: ReactNode;
 }
@@ -178,11 +181,12 @@ function refusal(c: Ctx, code: string): string {
   return r.refusal.other(host, code);
 }
 
-function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (props: RemoteFrame) => ReactNode; readonly up?: () => void }) {
+function Page({ shown, frame, up, parent }: { readonly shown: Shown; readonly frame: (props: RemoteFrame) => ReactNode; readonly up?: () => void; readonly parent?: string }) {
   const rows = shown.rows ?? [];
   return frame({
-    inner: up === undefined ? undefined : shown.title,
+    inner: shown.title,
     up,
+    parent,
     footer: shown.actions === undefined && shown.status === undefined ? undefined : { status: shown.status, actions: shown.actions ?? [] },
     children: (
       <>
@@ -427,23 +431,39 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   const v = r.views;
   const free = state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
   const model = state.load === "loading" ? undefined : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, [what])[0];
-  const on = state.setting.freshness !== "unknown" && state.setting.value[what];
   const cards = model === undefined ? [] : [model.fact];
   const may = remote.mayChange;
-  if (what === "nearby") {
-    return {
-      title: v.nearby,
-      lead: on ? v.nearbyLead(host) : v.otherLead(host),
-      cards: [...cards, ...(on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [])],
-      actions: !may ? [] : [on ? { label: v.turnOffNearby, onPress: () => ask("nearbyOff"), disabled: !free } : { label: r.partDialog.nearbyOn.confirm, onPress: () => ask("nearbyOn"), primary: true, disabled: !free }],
-    };
+  const name = what === "nearby" ? v.nearby : v.relay(host);
+  const { setting, status } = state;
+  const on = setting.freshness !== "unknown" && setting.value[what];
+  // Its title and lead from the setting and the Host's word as they stand now: never read, not
+  // known; read before and not since (the setting's or the Host's word), as last read with when,
+  // never as running now (its name only); current: the setting (on or off) and, on, how the
+  // service runs as the Host says it (listed, not listed, could not announce; linked, linking,
+  // could not listen, no relay service set).
+  const stale = setting.freshness === "last_seen" || (on && status.freshness === "last_seen");
+  const read = setting.freshness === "unknown" ? null : status.freshness !== "unknown" && on ? status.at : setting.at;
+  // Read again whenever how it stands is not current, or the Host is still settling it.
+  const refresh: ButtonProps = { label: v.refresh, onPress: () => void remote.load(), primary: true };
+  let title = name;
+  let lead: string;
+  let settling = false;
+  if (setting.freshness === "unknown" || (on && status.freshness === "unknown")) lead = v.notKnown(host);
+  else if (stale) lead = v.lastRead(host, when(read!));
+  else if (!on) lead = what === "nearby" ? v.nearbyOff(host) : v.relayOff(host);
+  else if (what === "nearby") {
+    const nearby = status.freshness === "unknown" ? null : status.value.nearby;
+    lead = nearby?.state === "announced" ? v.nearbyLead(host) : nearby?.state === "unavailable" ? v.nearbyUnavailable(host) : v.nearbyNotListed(host);
+  } else {
+    const relay = status.freshness === "unknown" ? null : status.value.relay;
+    title = relay?.state === "linked" ? v.relayConnected : relay?.state === "linking" ? v.relayConnecting : relay?.state === "unavailable" ? v.relayUnavailable : name;
+    lead = relay?.state === "unconfigured" ? v.relayUnconfigured(host) : v.relayLead(host);
+    settling = relay?.state === "linking" || relay?.state === "unavailable";
   }
-  const relay = state.status.freshness === "unknown" ? null : state.status.value.relay;
-  const title = !on || relay === null ? v.relay(host) : relay.state === "linked" ? v.relayConnected : relay.state === "linking" ? v.relayConnecting : relay.state === "unavailable" ? v.relayUnavailable : v.relay(host);
-  // Linking, or no listening entry: how it goes is the Host's to say, read again.
-  const refresh: ButtonProps[] = on && (relay?.state === "linking" || relay?.state === "unavailable") ? [{ label: v.refresh, onPress: () => void remote.load(), primary: true }] : [];
-  const change: ButtonProps[] = !may ? [] : [on ? { label: v.turnOffRelay, onPress: () => ask("relayOff"), disabled: !free } : { label: v.turnOnRelay, onPress: () => ask("relayOn"), primary: true, disabled: !free }];
-  return { title, lead: v.relayLead(host), cards, actions: [...refresh, ...change] };
+  const again: ButtonProps[] = stale || settling || setting.freshness === "unknown" ? [refresh] : [];
+  const change: ButtonProps[] = !may || setting.freshness === "unknown" ? [] : [on ? { label: what === "nearby" ? v.turnOffNearby : v.turnOffRelay, onPress: () => ask(what === "nearby" ? "nearbyOff" : "relayOff"), disabled: !free } : { label: what === "nearby" ? r.partDialog.nearbyOn.confirm : v.turnOnRelay, onPress: () => ask(what === "nearby" ? "nearbyOn" : "relayOn"), primary: again.length === 0, disabled: !free }];
+  const pairing: FactModel[] = what === "nearby" && on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [];
+  return { title, lead, cards: [...cards, ...pairing], actions: [...again, ...change] };
 }
 
 /** R1, R6, AL, AF, LS: asking before a change, a page of its own; Cancel (or Back) returns where
@@ -540,22 +560,28 @@ export function RemoteAccessScreen({
   const up = trail.length > 1 ? () => setTrail(trail.slice(0, -1)) : view === "main" ? undefined : (onExit ?? main);
   // Changing waits for the setting read now, no change under way, and this device allowed.
   const may = remote.mayChange && state.load !== "forbidden" && state.setting.freshness === "current" && state.change.step !== "sending" && state.change.step !== "unknown";
-  let shown: Shown;
-  if (view === "facts") shown = factsPage(c, entry, connection, outside);
-  else if (view === "other") shown = otherPage(c, open, onRelayUse, relayUse);
-  else if (view === "nearby" || view === "relay") shown = partPage(c, view, open);
-  else if (view !== "main") {
-    const asked = view;
-    const confirm = asked === "enable" ? () => void enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
-    shown = askPage(c, asked, overRemote, stays, up ?? main, confirm, may);
-  } else {
+  // What a view shows; the one Back returns to names it in the path.
+  const build = (one: RemoteView): Shown => {
+    if (one === "facts") return factsPage(c, entry, connection, outside);
+    if (one === "other") return otherPage(c, open, onRelayUse, relayUse);
+    if (one === "nearby" || one === "relay") return partPage(c, one, open);
+    if (one !== "main") {
+      const asked = one;
+      const confirm = asked === "enable" ? () => void enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
+      return askPage(c, asked, overRemote, stays, up ?? main, confirm, may);
+    }
     const page = mainPage(c, connection, outside, open);
     // R0's ways on: once read, while no change is under way or not known.
     const settled = state.load !== "loading" && state.load !== "forbidden" && state.setting.freshness !== "unknown" && state.change.step !== "sending" && state.change.step !== "unknown";
     const v = r.views;
-    shown = settled ? { ...page, nav: [{ label: v.facts, detail: v.factsLine, onPress: () => open("facts") }, { label: v.other, detail: v.otherLine, onPress: () => open("other") }] } : page;
-  }
-  return <Page shown={shown} frame={frame} up={up} />;
+    return settled ? { ...page, nav: [{ label: v.facts, detail: v.factsLine, onPress: () => open("facts") }, { label: v.other, detail: v.otherLine, onPress: () => open("other") }] } : page;
+  };
+  const shown = build(view);
+  // The view below in the trail; opened on a view of its own with nowhere to leave to, the page
+  // itself; else Access (the path's page above).
+  const below = trail.at(-2);
+  const parent = below !== undefined ? (below === "main" ? r.page : build(below).title) : view !== "main" && onExit === undefined ? r.page : undefined;
+  return <Page shown={shown} frame={frame} up={up} parent={parent} />;
 }
 
 const styles = StyleSheet.create({

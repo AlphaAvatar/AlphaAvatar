@@ -53,7 +53,7 @@ export default function HostRequestPage() {
         setAsked((count) => count + 1);
       }}
       onOpenApp={() => navigate.replace(paths.welcome)}
-      onDevices={bridge === null ? undefined : () => navigate.replace(paths.hostDevices)}
+      onDevices={bridge === null ? undefined : () => navigate.replace(paths.hostDevicesList)}
       home={bridge === null ? undefined : { label: home.label, onPress: () => navigate.replace(home.path) }}
     />
   );

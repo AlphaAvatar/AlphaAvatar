@@ -47,6 +47,10 @@ interface Handing {
 export interface AccessFrame {
   readonly inner?: string;
   readonly up?: () => void;
+  /** The view `up` returns to, when it is one of the page's own (its title, for the path), and
+   * the page's own list (the path's page above). */
+  readonly parent?: string;
+  readonly home?: () => void;
   readonly footer?: { readonly status?: string; readonly actions: readonly ButtonProps[] };
   readonly children: ReactNode;
 }
@@ -70,6 +74,9 @@ type Text = Messages["access"];
 
 /** A way on from a page (Figma's navigation row, in the page's card). */
 interface Row {
+  /** What the row stands for (a request's or a device's ID, or the way on it is): its identity
+   * among the rows, whatever it says or shows counting down. */
+  readonly id: string;
   readonly label: string;
   readonly detail?: string;
   readonly onPress: () => void;
@@ -107,6 +114,8 @@ interface Ctx {
   readonly setConfirming: (shown: boolean) => void;
   /** Invite a device: the invitation not settled first, otherwise the form. */
   readonly startInvite: () => void;
+  /** The paired devices, from Access (Review devices). */
+  readonly showDevices: () => void;
   /** The check this page began and is waiting for (its key, `invite` or `decide:<id>`), and how
    * one is begun: the same operation read again, said so while it lasts. */
   readonly checking: string | null;
@@ -269,7 +278,7 @@ function attemptSaid(code: string, host: string, a: Text): string {
   return a.attempt.other(code);
 }
 
-function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (props: AccessFrame) => ReactNode; readonly up?: () => void }) {
+function Page({ shown, frame, up, parent, home }: { readonly shown: Shown; readonly frame: (props: AccessFrame) => ReactNode; readonly up?: () => void; readonly parent?: string; readonly home?: () => void }) {
   const a = useText().access;
   const facts = shown.facts ?? [];
   const rows = shown.rows ?? [];
@@ -278,6 +287,8 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
     return frame({
       inner: up === undefined ? undefined : shown.title,
       up,
+      parent,
+      home,
       footer,
       children: (
         <>
@@ -292,7 +303,7 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
                 ))}
                 {/* Keyed by all a row says: rows of one kind share a label (several requests). */}
                 {rows.map((row) => (
-                  <SettingRow key={`${row.label}\n${row.detail ?? ""}`} label={row.label} detail={row.detail} onPress={row.onPress} />
+                  <SettingRow key={row.id} label={row.label} detail={row.detail} onPress={row.onPress} />
                 ))}
               </RowGroup>
             </View>
@@ -314,6 +325,8 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
   return frame({
     inner: up === undefined ? undefined : shown.title,
     up,
+    parent,
+    home,
     footer,
     children: (
       <>
@@ -386,7 +399,7 @@ function separatePage(c: Ctx, openForm: (form: Form) => void): Shown {
 function requestsRow(c: Ctx): Row {
   const waiting = c.state.requests;
   const only = waiting.length === 1 ? waiting[0]! : null;
-  return { label: c.a.shared.viewRequests, detail: c.a.shared.waiting(waiting.length), onPress: () => (only !== null ? c.open({ view: "request", id: only.id }) : waiting.length > 1 ? c.open({ view: "requests" }) : c.home()) };
+  return { id: "requests", label: c.a.shared.viewRequests, detail: c.a.shared.waiting(waiting.length), onPress: () => (only !== null ? c.open({ view: "request", id: only.id }) : waiting.length > 1 ? c.open({ view: "requests" }) : c.home()) };
 }
 
 /** The invitation page for `step`; `again`: its way on while others are held beside it (none:
@@ -472,7 +485,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       if (ended !== "active") {
         // P06 (Figma P6): a new one, reviewed before it is made; or, beside one held, its way on.
         const said = { expired: i.expired, replaced: i.replaced(host), invalidated: i.invalidated, used: i.used }[ended];
-        return { card: true, ...said, rows: again === null ? [{ label: i.newInvitation, detail: i.newInvitationLine, onPress: () => openForm("new") }] : [], actions: again ?? undefined };
+        return { card: true, ...said, rows: again === null ? [{ id: "new-invitation", label: i.newInvitation, detail: i.newInvitationLine, onPress: () => openForm("new") }] : [], actions: again ?? undefined };
       }
       const s = a.shared;
       const expires = a.expiresIn(left(step.issued.expires_at, now));
@@ -560,7 +573,7 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
   const { a, host, access } = c;
   const r = a.request;
   const device = request.device_name;
-  const details: Row = { label: r.details, detail: r.detailsLine, onPress: () => c.open({ view: "details", id: request.id }) };
+  const details: Row = { id: "details", label: r.details, detail: r.detailsLine, onPress: () => c.open({ view: "details", id: request.id }) };
   if (!access.mayDecide(request) && (step === undefined || step.step === "refused")) {
     // Made at the Host's own computer: its own user decides it there; shown (as last confirmed,
     // after a reading that failed), never decided here.
@@ -616,14 +629,14 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
             { caption: r.current, title: r.removedTitle },
           ],
           note: r.removedNote,
-          actions: [{ label: a.reviewDevices, onPress: c.home }],
+          actions: [{ label: a.reviewDevices, onPress: c.showDevices }],
         };
       }
       // P04 (Figma P4): an approval is history; current access is the devices' list to say.
       return { card: true, title: r.approvedTitle, lead: r.approvedLead, actions: [{ label: r.done, onPress: c.home, primary: true }] };
     case "rejected":
       // P05 (Figma P5): nothing granted; a new invitation, reviewed before it is made.
-      return { card: true, title: r.rejectedTitle, lead: r.rejectedLead(device), rows: [{ label: r.inviteRow, detail: r.inviteRowLine, onPress: c.startInvite }], actions: [{ label: r.done, onPress: c.home }] };
+      return { card: true, title: r.rejectedTitle, lead: r.rejectedLead(device), rows: [{ id: "invite", label: r.inviteRow, detail: r.inviteRowLine, onPress: c.startInvite }], actions: [{ label: r.done, onPress: c.home }] };
     case "unknown":
       // P13 (Figma 6064:132011, 132016): read by its request, never decided again.
       if (c.checking === `decide:${request.id}`) return { card: true, title: r.checkingTitle, lead: r.checkingLead, progress: r.checking };
@@ -643,7 +656,7 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
         lead: r.untoldLead(host),
         facts: [{ caption: r.earlier, title: r.untoldTitle, lines: [r.untoldLine(host)] }],
         note: r.untoldNote,
-        actions: [{ label: a.reviewDevices, onPress: c.home }],
+        actions: [{ label: a.reviewDevices, onPress: c.showDevices }],
       };
     case "ended":
       return { card: true, title: r.endedTitle, lead: r.ended(step.state), actions: [{ label: r.done, onPress: c.home }] };
@@ -664,7 +677,7 @@ function detailsPage(c: Ctx, request: PairingRequest, onConnection: (() => void)
     title: d.title,
     lead: d.lead(host, request.device_name),
     facts: [{ caption: d.forHost, title: `${host} · ${request.device_name}`, lines: [read] }, id],
-    rows: onConnection === undefined ? [] : [{ label: d.connection, onPress: onConnection }],
+    rows: onConnection === undefined ? [] : [{ id: "connection", label: d.connection, onPress: onConnection }],
     note: d.note(code),
     actions: [back],
   };
@@ -803,8 +816,8 @@ function requestsPage(c: Ctx, onReview: ((id: string) => void) | undefined): Sho
   const h = a.home;
   const rows: Row[] = state.requests.map((request) =>
     onReview === undefined && !access.mayDecide(request)
-      ? { label: h.browser, detail: h.browserLine(host), onPress: () => open({ view: "request", id: request.id }) }
-      : { label: h.request, detail: h.pendingLine(request.device_name, a.remaining(left(request.expires_at, now))), onPress: () => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id })) },
+      ? { id: request.id, label: h.browser, detail: h.browserLine(host), onPress: () => open({ view: "request", id: request.id }) }
+      : { id: request.id, label: h.request, detail: h.pendingLine(request.device_name, a.remaining(left(request.expires_at, now))), onPress: () => (onReview !== undefined ? onReview(request.id) : open({ view: "request", id: request.id })) },
   );
   return { title: a.requests.title, lead: h.pendingCount(state.requests.length), rows, card: true };
 }
@@ -818,8 +831,8 @@ function devicesPage(c: Ctx): Shown {
   const self = state.devices.find((device) => device.id === access.selfId) ?? null;
   const others = state.devices.filter((device) => device.id !== access.selfId);
   const rows: Row[] = [
-    ...(self === null ? [] : [{ label: h.self, detail: h.selfLine, onPress: () => open({ view: "device", id: self.id }) }]),
-    ...others.map((device) => ({ label: device.name, detail: `${scopes(device.scopes, a)} · ${a.device.lastUsed(when(device.last_seen_at, a))}`, onPress: () => open({ view: "device", id: device.id }) })),
+    ...(self === null ? [] : [{ id: self.id, label: h.self, detail: h.selfLine, onPress: () => open({ view: "device", id: self.id }) }]),
+    ...others.map((device) => ({ id: device.id, label: device.name, detail: `${scopes(device.scopes, a)} · ${a.device.lastUsed(when(device.last_seen_at, a))}`, onPress: () => open({ view: "device", id: device.id }) })),
   ];
   return { title: a.devices.title, lead: a.devices.lead(host, clock(state.confirmedAt)), rows, note: others.length === 0 ? a.devices.none(host) : undefined, card: true };
 }
@@ -903,8 +916,8 @@ export function AccessScreen({
   readonly out: TextOut;
   /** The page's frame (a Host's Settings, the application's window), around what it shows. */
   readonly frame: (props: AccessFrame) => ReactNode;
-  /** What is shown first: the list, or inviting a device. */
-  readonly start?: "home" | "invite";
+  /** What is shown first: the list, inviting a device, or the paired devices. */
+  readonly start?: "home" | "invite" | "devices";
   /** The owner's window: a request is reviewed on its request page. */
   readonly onReview?: (id: string) => void;
   /** Settings: the Host's Connection page (a request's connection details). */
@@ -971,7 +984,12 @@ export function AccessScreen({
     setForm(next);
   };
   const startInvite = () => (unsettled ? open({ view: "invite" }) : openForm("new"));
-  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming, startInvite, checking, check, nearby: nearby === undefined ? null : { ...nearby, asking, setAsking, reviewed, setReviewed } };
+  // Review devices: the paired devices, from the list (Back returns there).
+  const showDevices = () => {
+    home();
+    open({ view: "devices" });
+  };
+  const c: Ctx = { a, state, access, host, now, home, open, confirming, setConfirming, startInvite, showDevices, checking, check, nearby: nearby === undefined ? null : { ...nearby, asking, setAsking, reviewed, setReviewed } };
   const create = () => {
     const another = form === "another";
     setForm(null);
@@ -1006,33 +1024,48 @@ export function AccessScreen({
   const staleNotice = stale(state, host, a);
   // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
   const retry = (shown: Shown, again = () => void access.load()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: a.tryAgain, onPress: again }] });
-  // Back returns to the view it came from: a request to the requests (several waiting), a device
-  // to the devices, a revocation being confirmed to its device (nothing sent).
-  const view = (shown: Shown, up: () => void = back) => <Page shown={shown} frame={frame} up={up} />;
-  if (focus.view === "invite") {
-    // As last confirmed (a reading, or asking about another invitation, that failed): said here
-    // too. Trying again there goes on checking the invitations held (reading the Host first),
-    // unless the page offers that already. The form for a new one only while none is unsettled.
-    const shown = invitePage(c, form === "new" && unsettled ? null : form, out, handing, openForm, create);
-    const noticed = { ...shown, notice: shown.notice ?? staleNotice };
-    const checks = (shown.actions ?? []).some((action) => action.label === a.continueChecking);
-    // Asked to allow devices on this network (PIc): the path's Back returns to the question's page.
-    return view(checks ? noticed : retry(noticed, () => void access.checkInvite()), asking ? () => setAsking(false) : back);
-  }
-  if (focus.view === "request" || focus.view === "details") {
-    const request = state.requests.find((found) => found.id === focus.id) ?? state.decided[focus.id];
-    if (request !== undefined) return view(retry(focus.view === "details" ? detailsPage(c, request, onConnection) : requestPage(c, request, state.decisions[focus.id], staleNotice)));
-  }
-  if (focus.view === "requests" && state.requests.length > 0) return view(retry(requestsPage(c, onReview)));
-  if (focus.view === "devices") return view(retry({ ...devicesPage(c), notice: staleNotice }));
-  if (focus.view === "device" || focus.view === "record") {
-    const device = state.devices.find((found) => found.id === focus.id);
-    const step = state.revocations[focus.id];
-    if (focus.view === "record" && device !== undefined) return view(recordPage(c, device));
-    if (device !== undefined || step?.step === "revoked") {
-      const shown = device ?? { id: focus.id, name: a.device.unnamed, fingerprint: "", scopes: [], created_at: "", confirmed_at: null, last_seen_at: null };
-      return view(retry(devicePage(c, shown, step, focus.id === access.selfId, staleNotice)), confirming ? () => setConfirming(false) : back);
+  // What a view shows (null: nothing of it to show now; the list instead). `current`: the view
+  // shown, with its own question (a revocation being confirmed, devices nearby asked about); one
+  // behind it is shown without (Back returns to it as it was).
+  const shownOf = (f: Focus, current: boolean): Shown | null => {
+    const v: Ctx = current ? c : { ...c, confirming: false, nearby: c.nearby === null ? null : { ...c.nearby, asking: false } };
+    if (f.view === "invite") {
+      // As last confirmed (a reading, or asking about another invitation, that failed): said here
+      // too. Trying again there goes on checking the invitations held (reading the Host first),
+      // unless the page offers that already. The form for a new one only while none is unsettled.
+      const shown = invitePage(v, form === "new" && unsettled ? null : form, out, handing, openForm, create);
+      const noticed = { ...shown, notice: shown.notice ?? staleNotice };
+      const checks = (shown.actions ?? []).some((action) => action.label === a.continueChecking);
+      return checks ? noticed : retry(noticed, () => void access.checkInvite());
     }
+    if (f.view === "request" || f.view === "details") {
+      const request = state.requests.find((found) => found.id === f.id) ?? state.decided[f.id];
+      if (request !== undefined) return retry(f.view === "details" ? detailsPage(v, request, onConnection) : requestPage(v, request, state.decisions[f.id], staleNotice));
+    }
+    // As the devices: shown as last confirmed once a reading failed, with when; read again by asking.
+    if (f.view === "requests" && state.requests.length > 0) return retry({ ...requestsPage(v, onReview), notice: staleNotice });
+    if (f.view === "devices") return retry({ ...devicesPage(v), notice: staleNotice });
+    if (f.view === "device" || f.view === "record") {
+      const device = state.devices.find((found) => found.id === f.id);
+      const step = state.revocations[f.id];
+      if (f.view === "record" && device !== undefined) return recordPage(v, device);
+      if (device !== undefined || step?.step === "revoked") {
+        const shown = device ?? { id: f.id, name: a.device.unnamed, fingerprint: "", scopes: [], created_at: "", confirmed_at: null, last_seen_at: null };
+        return retry(devicePage(v, shown, step, f.id === access.selfId, staleNotice));
+      }
+    }
+    return null;
+  };
+  const viewShown = focus.view === "home" ? null : shownOf(focus, true);
+  if (viewShown !== null) {
+    // Back returns to the view it came from, named for it in the path: a question asked in a view
+    // to that view (a revocation confirmed to its device, devices nearby to the invitation),
+    // nothing sent; the page's own list is the path's page above.
+    const question = (focus.view === "device" && confirming) || (focus.view === "invite" && asking);
+    const before = trail.at(-2);
+    const parent = question ? shownOf(focus, false)?.title : before === undefined || before.view === "home" ? undefined : shownOf(before, false)?.title;
+    const up = !question ? back : focus.view === "device" ? () => setConfirming(false) : () => setAsking(false);
+    return <Page shown={viewShown} frame={frame} up={up} parent={parent} home={home} />;
   }
   // PX: no actions of its own (each row is its way on), but reading again once what is shown is
   // as last confirmed, and clearing again what could not be.

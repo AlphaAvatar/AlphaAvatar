@@ -29,8 +29,8 @@ function RemotePage({ entry, connection, problem, onRetry, start }: { readonly e
   );
   const state = useRemoteAccess(remote);
   // Up from the page goes to Access; from Connection facts, back to the page.
-  const frame = ({ inner, up, footer, children }: RemoteFrame): ReactNode => (
-    <HostShell entry={entry} page="access" inner={inner} up={up ?? (() => navigate.replace(paths.hostAccess(id)))} problem={problem} onRetry={onRetry} footer={footer}>
+  const frame = ({ inner, up, parent, footer, children }: RemoteFrame): ReactNode => (
+    <HostShell entry={entry} page="access" inner={inner} up={up ?? (() => navigate.replace(paths.hostAccess(id)))} parent={parent} problem={problem} onRetry={onRetry} footer={footer}>
       {children}
     </HostShell>
   );

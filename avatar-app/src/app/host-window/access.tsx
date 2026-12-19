@@ -19,7 +19,7 @@ import { useAccess, useServices, useSwitch } from "../../services/react";
  * verification of whoever is at this computer lasts (verified here, or on the recovery page);
  * requests decided on the window's request page. The Host's name is the application's only while
  * it names the Host the page shows (`host_id`): another's is never put on this one. */
-function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; readonly start: "home" | "invite" }) {
+function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; readonly start: "home" | "invite" | "devices" }) {
   const navigate = useNavigate();
   const w = useText().hostWindow;
   const now = useNow(1000);
@@ -52,11 +52,12 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
   const home = () => navigate.replace(paths.hostApp);
   // One back at the top: from a view of the page's own to its list, from the list to the Host
   // application's page.
-  const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
+  // Back named for where it goes: a view of Access's own, or Access itself.
+  const frame = ({ inner, up, parent, footer, children }: AccessFrame): ReactNode => (
     <Shell
       section="host_window"
       location={{ title: inner === undefined ? w.accessTitle : `${w.hostApp} / ${inner}`, subtitle: w.onThisComputer(name) }}
-      leave={up === undefined ? { label: w.backToHost, icon: "back", onPress: home } : { label: w.backToAccess, icon: "back", onPress: up }}
+      leave={up === undefined ? { label: w.backToHost, icon: "back", onPress: home } : { label: parent ?? w.backToAccess, icon: "back", onPress: up }}
       close={{ label: w.close, onPress: () => bridge.close() }}
       footer={footer}
     >
@@ -90,5 +91,5 @@ export default function HostDevicesPage() {
       </Shell>
     );
   }
-  return <OwnerAccess bridge={bridge} start={view === "invite" ? "invite" : "home"} />;
+  return <OwnerAccess bridge={bridge} start={view === "invite" ? "invite" : view === "devices" ? "devices" : "home"} />;
 }

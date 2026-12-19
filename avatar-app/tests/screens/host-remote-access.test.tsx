@@ -9,7 +9,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useMemo, type ReactNode } from "react";
 
-import { Shell } from "../../src/components/shell/shell";
+import { Shell, type Crumb } from "../../src/components/shell/shell";
 import { TextProvider } from "../../src/i18n";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
@@ -91,11 +91,22 @@ function made(
   return { entry, remote };
 }
 
-const frame = ({ inner, up, footer, children }: RemoteFrame): ReactNode => (
-  <Shell section="settings" location={{ title: "My Mac" }} trail={inner === undefined || up === undefined ? [] : [{ label: "Remote access", onPress: up }]} footer={footer}>
-    {children}
-  </Shell>
-);
+/** Leaving Remote access for Access (the route's). */
+const leave = jest.fn();
+/** As the route frames it (HostShell): Access the page above, out of Remote access (or Back, when
+ * the view returns there); then the view above when one of the page's own, named for it. */
+let path: readonly Crumb[] = [];
+const frame = ({ inner, up, parent, footer, children }: RemoteFrame): ReactNode => {
+  const trail = inner === undefined ? [] : [{ label: "Access", onPress: parent === undefined ? (up ?? leave) : leave }, ...(parent === undefined ? [] : [{ label: parent, onPress: up ?? leave }])];
+  path = trail;
+  return (
+    <Shell section="settings" location={{ title: "My Mac" }} trail={trail} footer={footer}>
+      {children}
+    </Shell>
+  );
+};
+/** The path HostShell builds for the view shown (on a phone only the last shows, as Previous). */
+const crumbs = () => path.map((crumb) => crumb.label);
 
 /** The page's own ways in, as the route gives them: the view opened first, leaving it, and this
  * device's relay use. */
@@ -129,10 +140,12 @@ const press = async (label: string | RegExp) => {
 /** A way on of the page (a row: its label, then what it says). */
 const row = (label: string) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, `);
 
-/** Back by the path's crumb (said to go up), never a button of the page. */
-const back = async () => {
-  const crumb = screen.getAllByLabelText("Remote access").find((element) => typeof element.props.accessibilityHint === "string" && element.props.accessibilityHint.length > 0);
+/** Back by the path's last crumb (said to go up), never a button of the page: `named`, what it
+ * must say (where it goes), checked before it is pressed. */
+const back = async (named?: string) => {
+  const crumb = screen.getAllByRole("link").at(-1);
   expect(crumb).toBeTruthy();
+  if (named !== undefined) expect(crumb!.props.accessibilityLabel).toBe(named);
   await fireEvent.press(crumb!);
   await act(() => settle());
 };
@@ -712,4 +725,130 @@ describe("stage 5 ②: the page's own views (Figma R0, A0, AY, AR, R1, R6, R7D)"
       }
     },
   );
+});
+
+describe("review of 74c1efe9: a part's own page as it stands, and the path named for where it goes", () => {
+  const all = { host_id: "hostid-a", setting: { nearby: true, outside: true, relay: true, revision: 1, request_id: null, changed_at: null }, request: null };
+  const at = new Date(NOW - 60_000).toISOString();
+  const lost = () => new HostError("unreachable", "no route");
+  /** The Host with every part on, its nearby and relay as given. */
+  function parts(nearby: RemoteStatus["nearby"], relay: RemoteStatus["relay"]) {
+    const answers = host(true);
+    answers.remoteSetting.mockResolvedValue(all);
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("candidate", [OUTSIDE]), nearby, relay });
+    return answers;
+  }
+  const announced = { state: "announced", reason: null, name: "Studio", at } as RemoteStatus["nearby"];
+  const linked = { state: "linked", service: "relay.example.org", route: null, problem: null, at, published_at: at, publish_problem: null } as RemoteStatus["relay"];
+
+  it("P2: nearby listed now; then a reading failing: its name only, as last read with when, Refresh status; read again: listed again", async () => {
+    const answers = parts(announced, linked);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByText("My Mac is listed on this network. Finding it does not grant access.")).toBeTruthy();
+
+    answers.remoteStatus.mockRejectedValueOnce(lost());
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    expect(screen.queryByText(/is listed on this network/)).toBeNull(); // Never as now
+    expect(screen.getByText(/^As last read from My Mac .+: how it stands now isn't confirmed\.$/)).toBeTruthy();
+    await press("Refresh status");
+    expect(screen.getByText("My Mac is listed on this network. Finding it does not grant access.")).toBeTruthy();
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+  });
+
+  it("P2: nearby on but its announcement unavailable is never said listed; never read, it is not known", async () => {
+    const answers = parts({ state: "unavailable", reason: null, name: null, at } as RemoteStatus["nearby"], linked);
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.queryByText(/is listed on this network/)).toBeNull();
+    expect(screen.getByText("Nearby access is on, but My Mac couldn't announce itself on this network.")).toBeTruthy();
+  });
+
+  it("P2: a part's page before anything is read: not known, read again on asking; nothing to change", async () => {
+    const answers = parts(announced, linked);
+    let release = (_value: RemoteSetting) => undefined as void;
+    answers.remoteSetting.mockImplementationOnce(() => new Promise<RemoteSetting>((done) => (release = done)));
+    try {
+      await open(made(supervisorOf(answers)), undefined, "en", { start: "nearby" });
+      expect(screen.getByText("How this stands on My Mac isn't known yet: it hasn't been read.")).toBeTruthy();
+      expect(screen.queryByLabelText("Turn off discovery…")).toBeNull();
+      expect(screen.getByLabelText("Refresh status")).toBeTruthy();
+    } finally {
+      release(all);
+    }
+  });
+
+  it("P2: the relay connected now; a reading failing: never titled connected, as last read; read again: connected; in Chinese as last read too", async () => {
+    const answers = parts(announced, linked);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await press(row("Other ways to connect"));
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy();
+
+    answers.remoteStatus.mockRejectedValueOnce(lost());
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(screen.queryByRole("header", { name: "Relay service connected" })).toBeNull();
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+    expect(screen.getByText(/^As last read from My Mac .+: how it stands now isn't confirmed\.$/)).toBeTruthy();
+    await press("Refresh status");
+    expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy();
+  });
+
+  it("P2, in Chinese: a reading failing, as last read with when, never as now", async () => {
+    const answers = parts(announced, linked);
+    const given = made(supervisorOf(answers));
+    await open(given, undefined, "zh-Hans", { start: "relay" });
+    expect(screen.getByRole("header", { name: "中继服务已连接" })).toBeTruthy();
+    answers.remoteStatus.mockRejectedValueOnce(lost());
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(screen.queryByRole("header", { name: "中继服务已连接" })).toBeNull();
+    expect(screen.getByText(/^以下为 .+从 My Mac 读到的内容：现在的情况尚未确认。$/)).toBeTruthy();
+  });
+
+  it("P3: each view's path names where Back goes, and Back goes there: Remote access itself to Access; its views to the one they came from; nothing sent", async () => {
+    const answers = parts(announced, linked);
+    leave.mockClear();
+    await open(made(supervisorOf(answers)));
+    expect(crumbs()).toEqual(["Access"]);
+    await back("Access");
+    expect(leave).toHaveBeenCalledTimes(1); // Out of Remote access, to Access
+
+    await press(row("Other ways to connect"));
+    expect(crumbs()).toEqual(["Access", "Remote access"]);
+    await press(row("Nearby devices"));
+    expect(crumbs()).toEqual(["Access", "Other ways to connect"]);
+    await press("Turn off discovery…");
+    expect(crumbs()).toEqual(["Access", "Nearby devices"]); // Asked from the part's page
+    await back("Nearby devices");
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    await back("Other ways to connect");
+    expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy();
+    await press(row("Relay service on My Mac"));
+    expect(crumbs()).toEqual(["Access", "Other ways to connect"]);
+    await back("Other ways to connect");
+    await back("Remote access");
+    // The page itself (titled by where it stands), its own ways on, Access above it.
+    expect(screen.getByLabelText(row("Other ways to connect"))).toBeTruthy();
+    expect(crumbs()).toEqual(["Access"]);
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+  });
+
+  it("P3: opened on the Host's relay service from Access: its path is Access, which leaves the page", async () => {
+    const onExit = jest.fn();
+    await open(made(supervisorOf(parts(announced, linked))), undefined, "en", { start: "relay", onExit });
+    expect(crumbs()).toEqual(["Access"]);
+    await back("Access");
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
 });

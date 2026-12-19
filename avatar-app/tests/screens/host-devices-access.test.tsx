@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react-n
 import { useEffect, useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Shell } from "../../src/components/shell/shell";
+import { Shell, type Crumb } from "../../src/components/shell/shell";
 import { colors } from "../../src/theme";
 import { rowGroupOf } from "../support/screens";
 import type { OwnerSession } from "../../src/platform/desktop";
@@ -76,12 +76,18 @@ const NOW = Date.parse("2026-12-08T00:05:00Z");
 const still = { now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined };
 let operations = 0;
 const newOperation = () => `b3BlcmF0aW9uLTAwMDAw${String((operations += 1) % 100).padStart(2, "0")}`;
-/** As a Host's Settings frames it: a view of the page's own has the page as its crumb ("Access"). */
-const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
-  <Shell section="settings" location={{ title: "Studio Mac" }} trail={inner === undefined || up === undefined ? [] : [{ label: "Access", onPress: up }]} footer={footer}>
-    {children}
-  </Shell>
-);
+/** As a Host's Settings frames it (HostShell): a view of the page's own has the page as its crumb
+ * ("Access", its list), then the view above it when one of the page's own, named for it. */
+let path: readonly Crumb[] = [];
+const frame = ({ inner, up, parent, home, footer, children }: AccessFrame): ReactNode => {
+  const trail = inner === undefined || up === undefined ? [] : [{ label: "Access", onPress: parent === undefined ? up : (home ?? up) }, ...(parent === undefined ? [] : [{ label: parent, onPress: up }])];
+  path = trail;
+  return (
+    <Shell section="settings" location={{ title: "Studio Mac" }} trail={trail} footer={footer}>
+      {children}
+    </Shell>
+  );
+};
 
 function Page({ given, out, onReview, made, now = NOW, onConnection, onRemote }: { readonly given: AccessPort; readonly out: TextOut; readonly onReview?: (id: string) => void; readonly made?: HostAccess; readonly now?: number; readonly onConnection?: () => void; readonly onRemote?: (view?: "relay") => void }) {
   const access = useMemo(() => made ?? new HostAccess(given, { clock: still, newOperation }), [given, made]);
@@ -124,7 +130,24 @@ async function open(given: AccessPort, out: TextOut = NONE, onReview?: (id: stri
 const fill = (label: string) => (StyleSheet.flatten(screen.getByLabelText(label).props.style) as { backgroundColor?: string }).backgroundColor;
 
 const tap = async (label: string | RegExp) => {
+  // The path's page above, Access (its list): shown whole from a tablet up; on a phone only the
+  // view above is (Previous), so it is the path's own crumb that is pressed.
+  if (label === "Access" && screen.queryAllByLabelText("Access").length === 0) {
+    const crumb = path.find((one) => one.label === "Access");
+    expect(crumb).toBeTruthy();
+    await act(async () => crumb!.onPress());
+    await act(() => settle());
+    return;
+  }
   await fireEvent.press(screen.getByLabelText(label));
+  await act(() => settle());
+};
+
+/** Back by the view above (a phone's Previous): it must say where it goes, then it goes there. */
+const up = async (named: string) => {
+  const previous = screen.getAllByRole("link").at(-1)!;
+  expect(previous.props.accessibilityLabel).toBe(named);
+  await fireEvent.press(previous);
   await act(() => settle());
 };
 
@@ -155,8 +178,16 @@ const press = async (label: string | RegExp) => {
 
 /** Up to Access itself, by the path's crumb, through the views between (a request's list). */
 const toAccess = async () => {
-  for (let step = 0; step < 3 && screen.queryAllByText("Devices and invitations").length === 0; step += 1) await tap("Access");
+  await tap("Access");
+  expect(screen.getByText("Devices and invitations")).toBeTruthy(); // The page's list, at once
 };
+
+/** The heading of the view shown (its title; the frame's own is the Host's name). */
+const heading = () => screen.getAllByRole("header").map((one) => String(one.props.children)).filter((text) => text !== "Studio Mac")[0]!;
+
+/** The path HostShell builds for the view shown: Access, then the view above when it is one of
+ * the page's own (on a phone only the last shows, as Previous). */
+const crumbs = () => path.map((crumb) => crumb.label);
 
 describe("Devices & access of a Host", () => {
   it("PX (Figma 5948:79425): the requests waiting, inviting, and the devices paired, each a row of its own; the devices on a page of their own (P7)", async () => {
@@ -195,7 +226,7 @@ describe("Devices & access of a Host", () => {
     expect(screen.queryByLabelText("Back to Overview")).toBeNull();
   });
 
-  it("the Access crumb in a view returns to the list and sends nothing: a request, an invitation not known, a device's revocation not known", async () => {
+  it("the path in a view: Access returns to the list, the view above is named for it and returns there; nothing sent: a request, an invitation not known, a device's revocation not known", async () => {
     const given = port();
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
     given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
@@ -203,8 +234,10 @@ describe("Devices & access of a Host", () => {
     const sent = () => [given.invite, given.recover, given.revoke, given.decides.approve, given.decides.reject, given.decides.decision].map((call) => call.mock.calls.length);
     await press(pending("Studio iPhone"));
     let before = sent();
-    await press("Access");
-    expect(screen.getByRole("header", { name: "Pending requests" })).toBeTruthy(); // Its caller: several waiting
+    expect(crumbs()).toEqual(["Access", "Pending requests"]); // Its caller: several waiting
+    await up("Pending requests");
+    expect(screen.getByRole("header", { name: "Pending requests" })).toBeTruthy();
+    expect(crumbs()).toEqual(["Access"]);
     await toAccess();
     expect(screen.getByText("Devices and invitations")).toBeTruthy();
     expect(sent()).toEqual(before);
@@ -221,7 +254,9 @@ describe("Devices & access of a Host", () => {
     await press("Revoke access");
     await press("Revoke access");
     before = sent();
+    expect(crumbs()).toEqual(["Access", "Paired devices"]);
     await press("Access");
+    expect(screen.getByText("Devices and invitations")).toBeTruthy();
     expect(sent()).toEqual(before);
   });
 
@@ -293,14 +328,16 @@ describe("Devices & access of a Host", () => {
     expect(shownOrder(["qr-code", "Invitation code", "Copy invitation", "Share", "View requests, 2 waiting for approval"])).toEqual(["qr-code", "Invitation code", "Copy invitation", "Share", "View requests, 2 waiting for approval"]);
     expect(screen.queryByText(invitation("https://192.168.1.20:8091"))).toBeNull(); // Handed on by Copy or Share: no link besides
 
+    const invitationTitle = heading();
     await press(/^View requests/); // Two waiting: the list
+    expect(crumbs()).toEqual(["Access", invitationTitle]);
     await press(pending("Studio iPhone"));
     // Stage 5 internal review, finding 3: Back returns to the view each was opened from: the
     // request to the list, the list to the invitation (not Access); nothing sent.
     const asked = given.decides.approve.mock.calls.length;
-    await press("Access");
+    await up("Pending requests");
     expect(screen.getByRole("header", { name: "Pending requests" })).toBeTruthy();
-    await press("Access");
+    await up(invitationTitle); // Named for the invitation, and back to it
     expect(screen.getByLabelText(/^View requests/)).toBeTruthy(); // The invitation again
     expect(given.decides.approve.mock.calls.length).toBe(asked);
     await press(/^View requests/);
@@ -353,8 +390,10 @@ describe("Devices & access of a Host", () => {
     await press("Back to request");
     expect(screen.getByText("Allow Studio iPhone?")).toBeTruthy();
     await press(/^Request details/);
-    await press("Access"); // Up to the request it details, then to the requests' list and Access
+    expect(crumbs()).toEqual(["Access", "Allow Studio iPhone?"]); // The request it details, named
+    await up("Allow Studio iPhone?");
     expect(screen.getByText("Allow Studio iPhone?")).toBeTruthy();
+    expect(crumbs()).toEqual(["Access", "Pending requests"]);
     await toAccess();
     expect(screen.getByText("Devices and invitations")).toBeTruthy();
     expect(given.decides.approve).not.toHaveBeenCalled();
@@ -1276,14 +1315,16 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       const { calls } = await shown({ step: "idle" });
       expect(screen.getByText("No address to share yet")).toBeTruthy();
       expect(screen.getByLabelText(`Nearby devices, Off\nStudio Mac · Read at ${at}`)).toBeTruthy();
-      for (const leave of ["Cancel", "Access"]) {
+      for (const leave of ["Cancel", "No address to share yet"]) {
         await press("Allow nearby devices");
         expect(screen.getByRole("header", { name: "Allow nearby devices?" })).toBeTruthy(); // A page, not a dialog over PI
-        expect(screen.queryByText("No address to share yet")).toBeNull();
+        expect(screen.queryByRole("header", { name: "No address to share yet" })).toBeNull();
+        expect(crumbs()).toEqual(["Access", "No address to share yet"]); // Back named for PI
         expect(screen.getByText("Studio Mac will share its name and address on this network. Finding it grants no access.")).toBeTruthy();
         expect(screen.getByText("Check the code and confirm each pairing request on Studio Mac.")).toBeTruthy();
-        await press(leave);
-        expect(screen.getByText("No address to share yet")).toBeTruthy(); // Back to PI, never to Access
+        if (leave === "Cancel") await press(leave);
+        else await up(leave);
+        expect(screen.getByRole("header", { name: "No address to share yet" })).toBeTruthy(); // Back to PI, never to Access
         expect(calls.allow).not.toHaveBeenCalled();
       }
       await press("Allow nearby devices");
@@ -1743,13 +1784,17 @@ describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 594
     await press(row("Paired devices"));
     await press(row("This device"));
     expect(screen.queryByLabelText("Revoke access")).toBeNull();
-    await tap("Access");
+    expect(crumbs()).toEqual(["Access", "Paired devices"]);
+    await up("Paired devices");
     expect(screen.getByRole("header", { name: "Paired devices" })).toBeTruthy(); // The device's caller
     await press(row("Old laptop"));
-    for (const leave of ["Access", "Keep access"]) {
+    const deviceTitle = heading();
+    for (const leave of [deviceTitle, "Keep access"]) {
       await press("Revoke access");
       expect(screen.getByText("Revoke this device's access?")).toBeTruthy();
-      await press(leave);
+      expect(crumbs()).toEqual(["Access", deviceTitle]); // Its Back named for the device's page
+      if (leave === "Keep access") await press(leave);
+      else await up(leave);
       expect(screen.getByLabelText("Revoke access")).toBeTruthy(); // The device's own page again
       expect(given.revoke).not.toHaveBeenCalled();
     }
@@ -1764,16 +1809,116 @@ describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 594
 });
 
 describe("Remote access from Access (log §110)", () => {
-  it("is a row of Access for any paired device, one that may not manage access included", async () => {
-    for (const allowed of [true, false]) {
-      const onRemote = jest.fn();
-      await render(<Page given={port({ allowed })} out={NONE} onRemote={onRemote} />);
+  // One render each (unmounting within a test leaves the file's later renders empty here).
+  it.each([true, false])("is a row of Access for any paired device, one that may not manage access included (may manage: %s)", async (allowed) => {
+    const onRemote = jest.fn();
+    await render(<Page given={port({ allowed })} out={NONE} onRemote={onRemote} />);
+    await act(() => settle());
+    // A device that may manage access sees it among the Host's remote connections; one that
+    // may not, on the page saying so: the same way there.
+    await fireEvent.press(screen.getByLabelText(allowed ? "Remote access, Not read yet" : "Remote access, Reach Studio Mac from outside its network"));
+    expect(onRemote).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("review of 74c1efe9: rows by identity, requests as last confirmed, the path named for where it goes", () => {
+  /** A request that ends soon: its time left said by the minute. */
+  const soon = (id: string, name: string) => ({ ...request(id, name), expires_at: new Date(NOW + 300_000).toISOString() });
+
+  it("P2: a request's row is the same row as its time left counts down, and as rows before it come and go; nothing sent", async () => {
+    const given = port({ pairing: jest.fn(async () => view([soon("r1", "Studio iPhone"), soon("r2", "Kitchen iPad")])) });
+    const made = new HostAccess(given, { clock: still, newOperation });
+    const shown = await render(<Page given={given} out={NONE} made={made} now={NOW} />);
+    await act(() => settle());
+    await press(row("Pending requests"));
+    const kitchen = screen.getByLabelText(pending("Kitchen iPad"));
+    const said = kitchen.props.accessibilityLabel as string;
+
+    await shown.rerender(<Page given={given} out={NONE} made={made} now={NOW + 61_000} />);
+    await act(() => settle());
+    expect(screen.getByLabelText(pending("Kitchen iPad")).props.accessibilityLabel).not.toBe(said); // Counted down
+    expect(screen.getByLabelText(pending("Kitchen iPad"))).toBe(kitchen); // The same row, never made again
+
+    given.pairing.mockImplementation(async () => view([soon("r0", "Hall tablet"), soon("r1", "Studio iPhone"), soon("r2", "Kitchen iPad")]));
+    await act(async () => {
+      await made.load();
+    });
+    expect(screen.getAllByLabelText(/^Pending request, /)).toHaveLength(3);
+    expect(screen.getByLabelText(pending("Kitchen iPad"))).toBe(kitchen); // A row before it added
+    given.pairing.mockImplementation(async () => view([soon("r2", "Kitchen iPad"), soon("r3", "Desk laptop")]));
+    await act(async () => {
+      await made.load();
+    });
+    expect(screen.getByLabelText(pending("Kitchen iPad"))).toBe(kitchen); // Rows before it gone
+    expect(given.decides.approve).not.toHaveBeenCalled();
+    expect(given.decides.reject).not.toHaveBeenCalled();
+  });
+
+  it("P2: two devices alike in name, access and last use are two rows, each opening its own record", async () => {
+    const given = port({ devices: jest.fn(async () => [device("d0", "This phone"), device("d1", "Old laptop"), device("d3", "Old laptop")]) });
+    await open(given);
+    await press(row("Paired devices"));
+    const alike = screen.getAllByLabelText(row("Old laptop"));
+    expect(alike).toHaveLength(2);
+    for (const [index, id] of [[0, "d1"], [1, "d3"]] as const) {
+      await fireEvent.press(screen.getAllByLabelText(row("Old laptop"))[index]!);
       await act(() => settle());
-      // A device that may manage access sees it among the Host's remote connections; one that
-      // may not, on the page saying so: the same way there.
-      await fireEvent.press(screen.getByLabelText(allowed ? "Remote access, Not read yet" : "Remote access, Reach Studio Mac from outside its network"));
-      expect(onRemote).toHaveBeenCalledTimes(1);
-      screen.unmount();
+      const deviceTitle = heading();
+      expect(crumbs()).toEqual(["Access", "Paired devices"]);
+      await press(row("Authorization details"));
+      expect(screen.getByText(id)).toBeTruthy(); // Its own record
+      expect(crumbs()).toEqual(["Access", deviceTitle]);
+      await up(deviceTitle);
+      await up("Paired devices");
     }
+    expect(given.revoke).not.toHaveBeenCalled();
+  });
+
+  it("P2: the requests waiting as last confirmed once a reading failed, on the list and reached from the list of Access; Try again reads again; nothing decided or sent", async () => {
+    const given = port();
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    await press(row("Pending requests"));
+    given.pairing.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await made.load();
+    });
+    expect(screen.getByText(/^Couldn't read Studio Mac just now \(offline\)\. Shown as last confirmed at .+: not confirmed now\.$/)).toBeTruthy();
+    expect(screen.getAllByLabelText(/^Pending request, /)).toHaveLength(2); // Kept, as last confirmed
+    const reads = given.pairing.mock.calls.length;
+    await press("Try again");
+    expect(given.pairing.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.queryByText(/not confirmed now\.$/)).toBeNull();
+
+    await toAccess();
+    given.pairing.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await made.load();
+    });
+    expect(screen.getByLabelText("Try again")).toBeTruthy(); // The list of Access, as last confirmed
+    await press(row("Pending requests"));
+    expect(screen.getByText(/Shown as last confirmed at .+: not confirmed now\.$/)).toBeTruthy();
+    expect(screen.getAllByLabelText(/^Pending request, /)).toHaveLength(2);
+    expect([given.decides.approve, given.decides.reject, given.invite, given.revoke].map((call) => call.mock.calls.length)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("P3: Review devices, an approval's access gone since (O37), opens the paired devices, their path Access, back there", async () => {
+    const given = port();
+    given.decides.approve.mockResolvedValueOnce({ outcome: "unknown" }); // Its answer lost
+    await open(given);
+    await press(pending("Studio iPhone"));
+    await press("Approve");
+    await toAccess();
+    await press(row("Decision not confirmed"));
+    given.decides.decision.mockResolvedValueOnce({ host_id: HOST, request: { ...request("r1", "Studio iPhone"), state: "approved" }, device: null });
+    await press("Check decision");
+    expect(screen.getByText("Access has been removed")).toBeTruthy();
+    await press("Review devices");
+    expect(screen.getByRole("header", { name: "Paired devices" })).toBeTruthy();
+    expect(crumbs()).toEqual(["Access"]);
+    await up("Access");
+    expect(screen.getByText("Devices and invitations")).toBeTruthy();
+    expect(given.decides.approve).toHaveBeenCalledTimes(1); // Approved once, nothing more
   });
 });

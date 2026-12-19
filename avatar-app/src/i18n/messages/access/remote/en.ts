@@ -113,6 +113,13 @@ export const remote = {
     relayLead: (host: string) => `${host} offers an end-to-end encrypted relay for when no direct route works. A direct connection is still tried first.`,
     turnOffRelay: "Turn off relay…",
     turnOnRelay: "Turn on relay service…",
+    nearbyNotListed: (host: string) => `Nearby access is on, but ${host} isn't listed on this network now.`,
+    nearbyUnavailable: (host: string) => `Nearby access is on, but ${host} couldn't announce itself on this network.`,
+    nearbyOff: (host: string) => `${host} isn't listed on this network: nearby access is off.`,
+    relayOff: (host: string) => `The relay service is off on ${host}.`,
+    relayUnconfigured: (host: string) => `The relay is on, but no relay service is set on ${host}.`,
+    lastRead: (host: string, when: string) => `As last read from ${host} ${when}: how it stands now isn't confirmed.`,
+    notKnown: (host: string) => `How this stands on ${host} isn't known yet: it hasn't been read.`,
     refresh: "Refresh status",
     /** R7D: reading the change back refused for want of `pair`. */
     lost: "This device can view the setting but no longer has permission to manage other devices.",

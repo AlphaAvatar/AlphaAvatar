@@ -60,6 +60,8 @@ export const paths = {
   /** The recovery page, back to the window's Remote access once verified. */
   hostRecoveryForRemote: "/host-window/recovery?next=remote",
   hostDevices: "/host-window/access",
+  /** Access in the Host window, opened on its paired devices (Review devices). */
+  hostDevicesList: "/host-window/access?view=devices",
   hostRemoteAccess: "/host-window/remote",
   hostInvite: "/host-window/access?view=invite",
 } as const;

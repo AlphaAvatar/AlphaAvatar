@@ -66,6 +66,7 @@ Each Settings page shows its path, Settings first; each page above the one shown
 Going up takes the page's place (nothing stacks), and it leaves no flow.
 A Host's Access, Setup and Connection details go up to the Host's Overview, and the Overview to the Hosts.
 A view inside the Access page (the invitation form, an invitation, the requests waiting, a request and its details, the paired devices, a device and its authorization) adds itself to the path after Access, which returns to the list: nothing is sent, withdrawn or cancelled by it. Going back from a view returns to the view it came from: a device to the paired devices, a request to the requests waiting (several), a revocation being confirmed to its device; Remote access's own views (its connection facts, the other ways to connect, a part's page, a page asking before a change) go back to the one they were opened from, and one opened from Access (the Host's relay service) back to Access.
+The path names each step by its own title: Access returns to the Access list (Remote access leaves for it), and the view above, when one of the page's own, is named for that view (Paired devices, Pending requests, a device, Other ways to connect) and returns to it. Review devices opens the paired devices.
 On Large and Laptop the page above is also a link over the content ("← Access"), on any page below a function of the column; a function's own page has none.
 Adding a Host opened from Settings goes up through Add Host to Add a Host, and through Hosts or Settings out of it, closing it up to that page.
 

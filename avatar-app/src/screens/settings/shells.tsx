@@ -87,6 +87,8 @@ export function HostShell({
   page,
   inner,
   up,
+  parent,
+  home,
   problem,
   onRetry,
   onDevicesAndAccess,
@@ -100,6 +102,10 @@ export function HostShell({
    * the page itself (back to its list); else it goes to `page`'s route. */
   readonly inner?: string;
   readonly up?: () => void;
+  /** The view `up` returns to, when one of the page's own (its name in the path, after `page`),
+   * and `page`'s own first view (what `page` in the path then goes to; else its route). */
+  readonly parent?: string;
+  readonly home?: () => void;
   readonly problem: string | null;
   readonly onRetry: () => void;
   /** This computer's Host's Access, in the application's own window. */
@@ -131,7 +137,9 @@ export function HostShell({
     root(navigate, t),
     { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) },
     ...(page === "overview" && inner === undefined ? [] : [{ label: name, onPress: () => navigate.replace(paths.host(id)) }]),
-    ...(inner === undefined || page === "overview" ? [] : [{ label: h.pages[page], onPress: up ?? (() => navigate.replace(own)) }]),
+    ...(inner === undefined || page === "overview" ? [] : [{ label: h.pages[page], onPress: parent === undefined ? (up ?? (() => navigate.replace(own))) : (home ?? (() => navigate.replace(own))) }]),
+    // The view above this one, when it is one of the page's own: named for it, Back going there.
+    ...(inner === undefined || parent === undefined ? [] : [{ label: parent, onPress: up ?? (() => navigate.replace(own)) }]),
   ];
   return (
     <Shell

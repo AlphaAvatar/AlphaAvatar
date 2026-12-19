@@ -43,8 +43,8 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
   }, [nearby, unreachable, hostId]);
   // No Back of its own: the page's path goes up to the Host's Overview, and from a view of its
   // own (a request, a device, the invitation) to its list.
-  const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
-    <HostShell entry={entry} page="access" inner={inner} up={up} problem={problem} onRetry={onRetry} footer={footer}>
+  const frame = ({ inner, up, parent, home, footer, children }: AccessFrame): ReactNode => (
+    <HostShell entry={entry} page="access" inner={inner} up={up} parent={parent} home={home} problem={problem} onRetry={onRetry} footer={footer}>
       {children}
     </HostShell>
   );
