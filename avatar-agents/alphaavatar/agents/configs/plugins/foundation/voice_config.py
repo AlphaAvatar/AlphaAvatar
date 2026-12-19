@@ -53,6 +53,12 @@ class STTConfig(BaseModel):
         max_length=1024,
         description="Text that guides the transcription (its names, its style); none when unset.",
     )
+    max_concurrent_requests: int | None = Field(
+        default=None,
+        ge=1,
+        strict=True,
+        description="Concurrent transcription requests per source; the plugin's limit when unset.",
+    )
     base_url: str | None = Field(default=None, description="Optional provider API base URL.")
     api_key_env: str | None = Field(
         default=None,
@@ -85,6 +91,8 @@ class STTConfig(BaseModel):
             found["language"] = self.language
         if self.prompt is not None:
             found["prompt"] = self.prompt
+        if self.max_concurrent_requests is not None:
+            found["max_concurrent_requests"] = self.max_concurrent_requests
         return found
 
     def unsupported(self, factory: AvatarModulePlugin) -> list[tuple[str, str]]:

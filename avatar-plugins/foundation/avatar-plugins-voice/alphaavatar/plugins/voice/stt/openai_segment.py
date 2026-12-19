@@ -38,6 +38,7 @@ from alphaavatar.agents.avatar.voice import (
     TranscriptionEventType,
 )
 from alphaavatar.agents.utils import credential
+from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.log.events import log_event
 from alphaavatar.core.media import AudioFrame, AudioSampleFormat
 
@@ -166,6 +167,7 @@ class OpenAISegmentSTT(STTBase):
         client: openai.AsyncOpenAI | None = None,
         queue_size: int = 256,
         request_queue_size: int = 8,
+        max_concurrent_requests: int = 4,
         request_timeout_sec: float = 30.0,
         interim_interval_sec: float = 0.1,
     ) -> None:
@@ -175,6 +177,8 @@ class OpenAISegmentSTT(STTBase):
             raise ValueError("temperature must be between 0 and 1")
         if queue_size <= 0 or request_queue_size <= 0:
             raise ValueError("STT queue sizes must be positive")
+        if type(max_concurrent_requests) is not int or max_concurrent_requests <= 0:
+            raise ValueError("max_concurrent_requests must be a positive integer")
         if request_timeout_sec <= 0 or interim_interval_sec < 0:
             raise ValueError("STT timeouts and intervals must be valid")
 
@@ -187,6 +191,7 @@ class OpenAISegmentSTT(STTBase):
         self._client = client
         self._queue_size = queue_size
         self._request_queue_size = request_queue_size
+        self._max_concurrent_requests = max_concurrent_requests
         self._request_timeout_sec = request_timeout_sec
         self._interim_interval_sec = interim_interval_sec
 
@@ -225,12 +230,15 @@ class OpenAISegmentSTT(STTBase):
             client=self._client,
             queue_size=self._queue_size,
             request_queue_size=self._request_queue_size,
+            max_concurrent_requests=self._max_concurrent_requests,
             request_timeout_sec=self._request_timeout_sec,
             interim_interval_sec=self._interim_interval_sec,
         )
 
 
 class OpenAISegmentSTTStream(STTStreamBase):
+    """Bounded concurrent requests whose events retain their original segment identity."""
+
     def __init__(
         self,
         *,
@@ -244,6 +252,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
         client: openai.AsyncOpenAI | None,
         queue_size: int,
         request_queue_size: int,
+        max_concurrent_requests: int,
         request_timeout_sec: float,
         interim_interval_sec: float,
     ) -> None:
@@ -254,6 +263,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
         self._temperature = temperature
         self._request_timeout_sec = request_timeout_sec
         self._interim_interval_sec = interim_interval_sec
+        self._max_concurrent_requests = max_concurrent_requests
 
         self._owns_client = client is None
         self._client = client or openai.AsyncOpenAI(
@@ -279,6 +289,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
         self._accepting_input = True
         self._closed = False
         self._error: BaseException | None = None
+        self._close_task: asyncio.Task[None] | None = None
 
         # Off the event loop, while the segment is still spoken.
         self._prepared = asyncio.create_task(
@@ -418,7 +429,7 @@ class OpenAISegmentSTTStream(STTStreamBase):
             )
         )
 
-    async def _ingest_loop(self) -> None:
+    async def _consume_input(self) -> None:
         segments: dict[str, _SegmentBuffer] = {}
 
         def commit(segment_id: str) -> None:
@@ -467,7 +478,9 @@ class OpenAISegmentSTTStream(STTStreamBase):
                 for segment_id in tuple(segments):
                     commit(segment_id)
 
-                await self._job_q.put(_END_JOBS)
+                # Every consumer exits after the admitted jobs ahead of its stop marker.
+                for _ in range(self._max_concurrent_requests):
+                    await self._job_q.put(_END_JOBS)
                 return
 
             if isinstance(command, _CommitCommand):
@@ -694,15 +707,15 @@ class OpenAISegmentSTTStream(STTStreamBase):
         if isinstance(error, openai.APIStatusError):
             return f"{error.message} status_code={error.status_code} request_id={error.request_id}"
 
-        if isinstance(error, openai.APITimeoutError):
+        if isinstance(error, openai.APITimeoutError | httpx.TimeoutException):
             return "OpenAI STT request timed out"
 
-        if isinstance(error, openai.APIConnectionError):
+        if isinstance(error, openai.APIConnectionError | httpx.TransportError):
             return f"OpenAI STT connection failed: {error}"
 
         return str(error) or error.__class__.__name__
 
-    async def _request_loop(self) -> None:
+    async def _consume_requests(self) -> None:
         # A request waits for the SDK's preparation rather than import it on the event loop;
         # a preparation that failed leaves the import to the request, as without it.
         await asyncio.gather(self._prepared, return_exceptions=True)
@@ -725,16 +738,15 @@ class OpenAISegmentSTTStream(STTStreamBase):
                 reason = self._api_error_reason(error)
                 reason_code = (
                     "request_timeout"
-                    if isinstance(error, openai.APITimeoutError)
+                    if isinstance(error, openai.APITimeoutError | httpx.TimeoutException)
                     else "connection_error"
-                    if isinstance(error, openai.APIConnectionError)
+                    if isinstance(error, openai.APIConnectionError | httpx.TransportError)
                     else "provider_error"
                 )
                 self._emit_error(item.segment_id, reason, reason_code=reason_code)
 
                 if isinstance(
-                    error,
-                    openai.APIStatusError | openai.APITimeoutError | openai.APIConnectionError,
+                    error, openai.APIStatusError | openai.APIConnectionError | httpx.TransportError
                 ):
                     logger.warning(
                         "OpenAI segment STT request failed source_id=%s segment_id=%s reason=%s",
@@ -749,19 +761,46 @@ class OpenAISegmentSTTStream(STTStreamBase):
                         item.segment_id,
                     )
 
+    async def _close_workers(self, tasks: list[asyncio.Task[None]]) -> None:
+        for task in tasks:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        # A closed stream may remain referenced by its consumer; release queued audio.
+        for queue in (self._input_q, self._job_q):
+            while not queue.empty():
+                queue.get_nowait()
+
+        self._open_segments.clear()
+        self._pending_segments.clear()
+        try:
+            if self._owns_client:
+                await self._client.close()
+        finally:
+            self._closed = True
+            self._event_q.put_nowait(_END_EVENTS)
+
     async def _run(self) -> None:
-        ingest_task: asyncio.Task[None] | None = None
-        request_task: asyncio.Task[None] | None = None
+        tasks: list[asyncio.Task[None]] = [self._prepared]
 
         try:
-            ingest_task = asyncio.create_task(
-                self._ingest_loop(), name=f"openai_segment_ingest:{self._source_id}"
+            tasks.append(
+                asyncio.create_task(
+                    self._consume_input(), name=f"openai_segment_ingest:{self._source_id}"
+                )
             )
-            request_task = asyncio.create_task(
-                self._request_loop(), name=f"openai_segment_requests:{self._source_id}"
+            # Fixed consumers bound active requests; the queue bounds jobs waiting for a slot.
+            # Each request publishes as it completes, including when an earlier one is slow.
+            tasks.extend(
+                asyncio.create_task(
+                    self._consume_requests(), name=f"openai_segment_requests:{self._source_id}:{i}"
+                )
+                for i in range(self._max_concurrent_requests)
             )
 
-            await asyncio.gather(ingest_task, request_task)
+            await asyncio.gather(*tasks[1:])
 
         except asyncio.CancelledError:
             raise
@@ -774,31 +813,24 @@ class OpenAISegmentSTTStream(STTStreamBase):
             self._emit_error("unknown", str(error), reason_code="stream_error")
 
         finally:
-            for task in (ingest_task, request_task, self._prepared):
-                if task is not None and not task.done():
-                    task.cancel()
-
-            await asyncio.gather(
-                *(task for task in (ingest_task, request_task, self._prepared) if task is not None),
-                return_exceptions=True,
+            self._accepting_input = False
+            await wait_for_cleanup(
+                asyncio.create_task(
+                    self._close_workers(tasks), name=f"openai_segment_cleanup:{self._source_id}"
+                )
             )
 
-            if self._owns_client:
-                await self._client.close()
-
-            self._closed = True
-            self._accepting_input = False
-            self._event_q.put_nowait(_END_EVENTS)
-
-    async def aclose(self) -> None:
-        if self._closed and self._worker_task.done():
-            return
-
-        self._accepting_input = False
-
+    async def _close(self) -> None:
         if not self._worker_task.done():
             self._worker_task.cancel()
 
         await asyncio.gather(self._worker_task, return_exceptions=True)
 
-        self._closed = True
+    async def aclose(self) -> None:
+        self._accepting_input = False
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(
+                self._close(), name=f"openai_segment_close:{self._source_id}"
+            )
+
+        await wait_for_cleanup(self._close_task)
