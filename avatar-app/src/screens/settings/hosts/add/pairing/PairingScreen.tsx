@@ -278,7 +278,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           title: x.server.title(host),
           lead: x.server.lead,
           facts: [{ caption: x.server.caption, title: x.server.fact, lines: [x.server.line] }],
-          actions: [restart(step.target, context), retry(x.tryAgain)],
+          // A task: trying again first, entering the details instead after it.
+          actions: [retry(x.tryAgain), restart(step.target, context)],
         };
       }
       // Its routes list a relay's this attempt did not take: offered, never taken unasked; or
@@ -356,7 +357,8 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: step.problem === "not_listed" ? x.unverified.notListed : x.unverified.title,
         lead: x.unverified.lead(x.identityProblems[step.problem]),
         notes: [{ title: x.whatToDo, text: entryId !== null ? `${x.unverified.note} ${x.unverified.kept}` : x.unverified.note }],
-        actions: [restart(target, context), ...(retry === null ? [] : [retry])],
+        // A task: trying again first (when there is something to try), the details after it.
+        actions: [...(retry === null ? [] : [retry]), restart(target, context)],
       };
     }
 

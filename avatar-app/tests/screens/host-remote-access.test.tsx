@@ -76,7 +76,7 @@ function supervisorOf(answers: ReturnType<typeof host>, network: "cellular" | "w
 let locks = 0;
 function made(
   supervisor: BorrowedSupervisor,
-  { scopes = ["manage", "pair"] as ("manage" | "pair")[], records = new MemoryRecords(), routes = undefined as HostEntry["routes"] | undefined } = {},
+  { scopes = ["manage", "pair"] as ("manage" | "pair")[], records = new MemoryRecords(), routes = undefined as HostEntry["routes"] | undefined, clock = still as typeof still } = {},
 ) {
   locks += 1;
   const lock = runtimeLock(`remote-page-${locks}`);
@@ -85,7 +85,7 @@ function made(
   const remote = new HostRemoteAccess(() => entry, supervisor, new HeldChanges({ records, lock }).scope(entry.id), new ReachEvidence({ records, lock }), {
     device: "AlphaAvatar on iPhone",
     browser: false,
-    clock: still,
+    clock,
     newRequest: () => `cmVxdWVzdC0wMDAwMDAw${String((requests += 1)).padStart(2, "0")}`,
   });
   return { entry, remote };
@@ -755,7 +755,7 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
     });
     expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
     expect(screen.queryByText(/is listed on this network/)).toBeNull(); // Never as now
-    expect(screen.getByText(/^As last read from My Mac .+: how it stands now isn't confirmed\.$/)).toBeTruthy();
+    expect(screen.getByText(/^The setting is as last read .+: not confirmed now\. My Mac's report on the service is from .+: listed on this network; not confirmed now\.$/)).toBeTruthy();
     await press("Refresh status");
     expect(screen.getByText("My Mac is listed on this network. Finding it does not grant access.")).toBeTruthy();
     expect(answers.changeRemote).not.toHaveBeenCalled();
@@ -776,7 +776,7 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
     answers.remoteSetting.mockImplementationOnce(() => new Promise<RemoteSetting>((done) => (release = done)));
     try {
       await open(made(supervisorOf(answers)), undefined, "en", { start: "nearby" });
-      expect(screen.getByText("How this stands on My Mac isn't known yet: it hasn't been read.")).toBeTruthy();
+      expect(screen.getByText("The setting hasn't been read yet. My Mac's report on the service isn't confirmed yet.")).toBeTruthy();
       expect(screen.queryByLabelText("Turn off discovery…")).toBeNull();
       expect(screen.getByLabelText("Refresh status")).toBeTruthy();
     } finally {
@@ -798,7 +798,7 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
     });
     expect(screen.queryByRole("header", { name: "Relay service connected" })).toBeNull();
     expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
-    expect(screen.getByText(/^As last read from My Mac .+: how it stands now isn't confirmed\.$/)).toBeTruthy();
+    expect(screen.getByText(/^The setting is as last read .+: not confirmed now\. My Mac's report on the service is from .+: linked; not confirmed now\.$/)).toBeTruthy();
     await press("Refresh status");
     expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy();
   });
@@ -813,7 +813,7 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
       await given.remote.load();
     });
     expect(screen.queryByRole("header", { name: "中继服务已连接" })).toBeNull();
-    expect(screen.getByText(/^以下为 .+从 My Mac 读到的内容：现在的情况尚未确认。$/)).toBeTruthy();
+    expect(screen.getByText(/^设置为 .+读到的内容，当前未确认。 My Mac 对这项服务的报告来自 .+：已连接，当前未确认。$/)).toBeTruthy();
   });
 
   it("P3: each view's path names where Back goes, and Back goes there: Remote access itself to Access; its views to the one they came from; nothing sent", async () => {
@@ -961,5 +961,93 @@ describe("a service's change rests on current evidence of it (review of ee2aff92
       await given.remote.load();
     });
     expect(disabled("Turn off discovery")).toBe(false);
+  });
+});
+
+describe("the setting and the Host's report on the service said apart (review of d3f0f285, P3)", () => {
+  /** A Host whose nearby service is on and listed; changes it answers apply to what it reads after. */
+  function nearbyHost() {
+    const answers = host(true);
+    const now = { nearby: true, revision: 1 };
+    answers.remoteSetting.mockImplementation(async (request) => ({
+      host_id: "hostid-a",
+      setting: { nearby: now.nearby, outside: true, relay: false, revision: now.revision, request_id: null, changed_at: null },
+      request: request === null ? null : { request_id: request.id, state: "applied", revision: now.revision, access: { nearby: now.nearby, outside: true, relay: false } },
+    }));
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("candidate", [OUTSIDE]), nearby: { state: "announced", reason: null, name: "Studio", at: new Date(NOW - 60_000).toISOString() } });
+    return { answers, now };
+  }
+  const lost = new HostError("timeout", "no answer");
+  const disabled = (label: string) => screen.getByLabelText(label).props.accessibilityState?.disabled === true;
+
+  it("the setting read back later and confirmed off, the service as read 10 minutes ago: each with its own source and time; changing waits for the report, not the setting; read again, both current", async () => {
+    const { answers, now } = nearbyHost();
+    const clock = { ...still, at: NOW - 600_000, now: () => clock.at };
+    const given = made(supervisorOf(answers), { clock });
+    await open(given); // Read 10 minutes ago: on, listed
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    await press("Turn off discovery…");
+    answers.changeRemote.mockImplementationOnce(async () => {
+      now.nearby = false;
+      now.revision = 2;
+      return Promise.reject(lost); // Applied there, its answer lost
+    });
+    await press("Turn off discovery");
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    await act(async () => {
+      await given.remote.load(); // Fails: both as last read
+    });
+    clock.at = NOW - 120_000;
+    await press("Check original change"); // The setting read back 2 minutes ago: off, current
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByText("Nearby access is off on My Mac. My Mac's report on the service is from 10 min ago: listed on this network; not confirmed now.")).toBeTruthy();
+    expect(screen.getByText(/Confirmed by My Mac · 2 min ago/)).toBeTruthy(); // The setting's own time
+    expect(screen.queryByText(/setting is as last read/)).toBeNull(); // Never the confirmed setting said otherwise
+    expect(screen.getByText("Changing it waits until My Mac's report on the service is read again.")).toBeTruthy();
+    expect(disabled("Allow discovery")).toBe(true);
+
+    clock.at = NOW;
+    await press("Refresh status");
+    expect(screen.queryByText(/report on the service/)).toBeNull();
+    expect(screen.getByText("Nearby access is off on My Mac.")).toBeTruthy();
+    expect(disabled("Allow discovery")).toBe(false);
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("the setting confirmed off, the service never read: the report said not confirmed yet, never that the service is off; read, current", async () => {
+    const { answers, now } = nearbyHost();
+    const records = new MemoryRecords();
+    const first = made(supervisorOf(answers), { records });
+    await first.remote.load();
+    answers.changeRemote.mockImplementationOnce(async () => {
+      now.nearby = false;
+      now.revision = 2;
+      return Promise.reject(lost);
+    });
+    await first.remote.change("nearby", false);
+    first.remote.leave();
+
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    const again = made(supervisorOf(answers), { records });
+    await open(again); // Its first reading fails: nothing known
+    await press("Check original change"); // The setting read back: off, current; the report never read
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByText("Nearby access is off on My Mac. My Mac's report on the service isn't confirmed yet.")).toBeTruthy();
+    expect(screen.getByText("Changing it waits until My Mac's report on the service is read again.")).toBeTruthy();
+    await press("Refresh status");
+    expect(screen.getByText("Nearby access is off on My Mac.")).toBeTruthy();
+    expect(disabled("Allow discovery")).toBe(false);
+  });
+
+  it("control: both current, on: how the service runs, nothing waiting", async () => {
+    const { answers } = nearbyHost();
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByText("My Mac is listed on this network. Finding it does not grant access.")).toBeTruthy();
+    expect(screen.queryByText(/Changing it waits/)).toBeNull();
   });
 });

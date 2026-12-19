@@ -219,6 +219,9 @@ describe("the pairing screens", () => {
     await show({ step: "unverified", problem: "expired", target: TARGET, entryId: null });
     expect(screen.getByText(/its document has expired \(or this device's clock is wrong\)/)).toBeTruthy();
     expect(screen.queryByText("Request access")).toBeNull();
+    // Review of d3f0f285, P3: a task: Try again first, the other way in after it (as rendered, which is
+    // the keyboard's order too).
+    expect(buttonOrder(["Try again", "Open invitation"])).toEqual(["Try again", "Open invitation"]);
   });
 
   it("call a server error what it is: reachable, answering with an error, never \"Cannot reach\"", async () => {
@@ -226,6 +229,8 @@ describe("the pairing screens", () => {
     expect(screen.getByText("192.168.1.20:8091 answered with an error")).toBeTruthy();
     expect(screen.queryByText(/Cannot reach/)).toBeNull();
     expect(screen.queryByText(/not reachable/)).toBeNull();
+    // Review of d3f0f285, P3: a task: Try again first, the other way in after it.
+    expect(buttonOrder(["Try again", "Open invitation"])).toEqual(["Try again", "Open invitation"]);
     await fireEvent.press(screen.getByText("Try again"));
     expect(given.begin).toHaveBeenCalledWith(TARGET);
   });

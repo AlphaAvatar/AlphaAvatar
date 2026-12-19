@@ -445,36 +445,40 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   const name = what === "nearby" ? v.nearby : v.relay(host);
   const { setting, status } = state;
   const on = setting.freshness !== "unknown" && setting.value[what];
-  // Its title and lead from the setting and the Host's word as they stand now: never read, not
-  // known; read before and not since (the setting's or the Host's word), as last read with when,
-  // never as running now (its name only); current: the setting (on or off) and, on, how the
-  // service runs as the Host says it (listed, not listed, could not announce; linked, linking,
-  // could not listen, no relay service set).
-  const stale = setting.freshness === "last_seen" || status.freshness === "last_seen";
-  const read = setting.freshness === "unknown" ? null : status.freshness !== "unknown" && on ? status.at : setting.at;
-  // Read again whenever how it stands is not current, or the Host is still settling it.
-  const refresh: ButtonProps = { label: v.refresh, onPress: () => void remote.load(), primary: true };
+  // Its lead says the setting and the Host's report on the service apart, each as it stands with
+  // its own source and time: the setting confirmed (off said so), as last read with when, or not
+  // read; the report current (how the service runs, the Host says), as last read with its own
+  // time and what it said then, or not confirmed yet. Its title is how the service runs only once
+  // both are current; else its name.
+  const nearby = status.freshness === "unknown" ? null : status.value.nearby;
+  const relay = status.freshness === "unknown" ? null : status.value.relay;
+  const reported = what === "nearby" ? v.reportedNearby[nearby?.state === "announced" ? "announced" : nearby?.state === "unavailable" ? "unavailable" : "unannounced"] : v.reportedRelay[relay?.state ?? "off"];
+  const lines: string[] = [];
+  if (setting.freshness === "unknown") lines.push(v.settingNotRead);
+  else if (setting.freshness === "last_seen") lines.push(v.settingLastRead(when(setting.at)));
+  else if (!on) lines.push(v.settingOff[what](host));
+  if (status.freshness === "unknown") lines.push(v.serviceNotKnown(host));
+  else if (status.freshness === "last_seen") lines.push(v.serviceLastRead(host, when(status.at), reported));
   let title = name;
-  let lead: string;
   let settling = false;
-  if (setting.freshness === "unknown" || (on && status.freshness === "unknown")) lead = v.notKnown(host);
-  else if (stale) lead = v.lastRead(host, when(read!));
-  else if (!on) lead = what === "nearby" ? v.nearbyOff(host) : v.relayOff(host);
-  else if (what === "nearby") {
-    const nearby = status.freshness === "unknown" ? null : status.value.nearby;
-    lead = nearby?.state === "announced" ? v.nearbyLead(host) : nearby?.state === "unavailable" ? v.nearbyUnavailable(host) : v.nearbyNotListed(host);
-  } else {
-    const relay = status.freshness === "unknown" ? null : status.value.relay;
-    title = relay?.state === "linked" ? v.relayConnected : relay?.state === "linking" ? v.relayConnecting : relay?.state === "unavailable" ? v.relayUnavailable : name;
-    lead = relay?.state === "unconfigured" ? v.relayUnconfigured(host) : v.relayLead(host);
-    settling = relay?.state === "linking" || relay?.state === "unavailable";
+  if (on && setting.freshness === "current" && status.freshness === "current") {
+    if (what === "nearby") lines.push(nearby?.state === "announced" ? v.nearbyLead(host) : nearby?.state === "unavailable" ? v.nearbyUnavailable(host) : v.nearbyNotListed(host));
+    else {
+      title = relay?.state === "linked" ? v.relayConnected : relay?.state === "linking" ? v.relayConnecting : relay?.state === "unavailable" ? v.relayUnavailable : name;
+      lines.push(relay?.state === "unconfigured" ? v.relayUnconfigured(host) : v.relayLead(host));
+      settling = relay?.state === "linking" || relay?.state === "unavailable";
+    }
   }
-  // Read again wherever what a change rests on is not current (the setting, or the Host's word for
-  // the service: as last read, or not known), or the Host is still settling it.
-  const again: ButtonProps[] = stale || settling || setting.freshness === "unknown" || status.freshness === "unknown" ? [refresh] : [];
+  const lead = lines.join(" ");
+  // Read again wherever what a change rests on is not current (the setting, or the Host's report
+  // on the service: as last read, or not known), or the Host is still settling it.
+  const refresh: ButtonProps = { label: v.refresh, onPress: () => void remote.load(), primary: true };
+  const again: ButtonProps[] = setting.freshness !== "current" || status.freshness !== "current" || settling ? [refresh] : [];
   const change: ButtonProps[] = !may || setting.freshness === "unknown" ? [] : [on ? { label: what === "nearby" ? v.turnOffNearby : v.turnOffRelay, onPress: () => ask(what === "nearby" ? "nearbyOff" : "relayOff"), disabled: !free } : { label: what === "nearby" ? r.partDialog.nearbyOn.confirm : v.turnOnRelay, onPress: () => ask(what === "nearby" ? "nearbyOn" : "relayOn"), primary: again.length === 0, disabled: !free }];
+  // Changing it waiting: which evidence it waits for, the confirmed setting never said otherwise.
+  const waits = change.length === 0 || free || state.change.step === "sending" || state.change.step === "unknown" ? undefined : setting.freshness !== "current" ? v.waitsSetting : status.freshness !== "current" ? v.waitsService(host) : undefined;
   const pairing: FactModel[] = what === "nearby" && on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [];
-  return { title, lead, cards: [...cards, ...pairing], actions: [...again, ...change] };
+  return { title, lead, cards: [...cards, ...pairing], status: waits, actions: [...again, ...change] };
 }
 
 /** R1, R6, AL, AF, LS: asking before a change, a page of its own; Cancel (or Back) returns where
