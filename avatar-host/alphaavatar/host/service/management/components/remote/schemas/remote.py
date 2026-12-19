@@ -162,7 +162,8 @@ class Status:
     unavailable), the routes it publishes (candidates until a device reaches one), what it read
     of the network, each fact with its own time, and the mappings it holds; on its network
     (``nearby``); and with its relay service (``relay``). Apart from the setting, which is read
-    on its own."""
+    on its own. ``revision``: the setting's revision fully applied when it was read (a setting
+    saved is applied after: its services stand as they run until then)."""
 
     state: RemoteState
     revision: int

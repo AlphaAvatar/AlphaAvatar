@@ -108,10 +108,11 @@ class RemoteRoutes:
         self._relay_of = relay
         self._relay: RelayLink | None = None
 
-        # The setting it keeps (what it allows, its revision), how it stands from outside, and
-        # the entry while it listens.
+        # The setting it keeps (what it allows), the revision of the last setting fully applied
+        # (what its status is for: a setting saved is applied after, its services stopped or
+        # started in turn), how it stands from outside, and the entry while it listens.
         self._wanted = Wanted()
-        self._revision = 0
+        self._applied = 0
         self._status = Status(RemoteState.OFF, 0)
         self._listening: Listening | None = None
         self._automatic: tuple[str, ...] = ()
@@ -213,7 +214,7 @@ class RemoteRoutes:
             routes = self._outside(outcome.routes)
             self._status = Status(
                 RemoteState.CANDIDATE if routes else RemoteState.UNAVAILABLE,
-                self._revision,
+                self._applied,
                 reason=outcome.reason,
                 routes=routes,
                 facts=outcome.facts,
@@ -242,10 +243,10 @@ class RemoteRoutes:
 
     def _start_outside(self, listening: Listening) -> None:
         if self._keeping is not None and not self._keeping.done():
-            self._status = replace(self._status, revision=self._revision)  # Kept as it is
+            self._status = replace(self._status, revision=self._applied)  # Kept as it is
             return
 
-        self._status = Status(RemoteState.CHECKING, self._revision)
+        self._status = Status(RemoteState.CHECKING, self._applied)
         self._keeping = asyncio.create_task(self._consume_network(listening), name="remote_access")
         self._keeping.add_done_callback(self._keeping_done)
 
@@ -286,7 +287,7 @@ class RemoteRoutes:
             self._start_outside(listening)
         else:
             await self._stop_outside()
-            self._status = Status(RemoteState.OFF, self._revision)
+            self._status = Status(RemoteState.OFF, self._applied)
 
     async def _reach(self, wide: bool) -> None:
         """An entry of its own listening otherwise than ``wide`` closed, with what used it as it
@@ -306,11 +307,13 @@ class RemoteRoutes:
         """Keep remote access as the setting at ``revision`` says (what it ``allowed``), or
         (None) as unknown, its setting unreadable: then kept as off and said to be unknown.
         Called for each change, in the order the setting was written. The relay's copy of the
-        Host's document is refreshed after each: its routes may have changed."""
+        Host's document is refreshed after each: its routes may have changed. The status says
+        ``revision`` only once all of it is done (a reading meanwhile keeps the revision before):
+        a setting saved is not a service stopped or started; one that fails partway stays at the
+        revision before."""
         if self._closed:
             return
 
-        self._revision = revision
         wanted = None
         if allowed is not None:
             wanted = Wanted(allowed.nearby, allowed.outside, allowed.relay)
@@ -319,6 +322,7 @@ class RemoteRoutes:
             # Nothing allowed, or the relay alone with none set: nothing opened in its place.
             await self._end()
             self._wanted = wanted or Wanted()
+            self._applied = revision
             state = RemoteState.UNKNOWN if wanted is None else RemoteState.OFF
             self._status = Status(state, revision, problem=UNREAD if wanted is None else None)
             return
@@ -331,6 +335,7 @@ class RemoteRoutes:
             # No entry of its own: a configured one (a proxy's address, say) is all there is.
             await self._end()
             self._wanted = wanted
+            self._applied = revision
             routes, at = self._outside(()), time.time()
             state = RemoteState.CANDIDATE if routes else RemoteState.UNAVAILABLE
             if not wanted.outside:
@@ -342,19 +347,25 @@ class RemoteRoutes:
         await self._keep(wanted, self._listening)
         if self._relay is not None and wanted.relay:
             self._relay.refresh()
+        self._applied = revision
+        self._status = replace(self._status, revision=revision)
 
     """Status"""
 
     def _nearby(self) -> NearbyStatus:
+        # Not wanted: as the announcement stands (off once withdrawn), never off by the setting
+        # alone while it is still being withdrawn.
         if not self._wanted.nearby:
-            return NearbyStatus()
+            return self._announcer.status if self._announcer is not None else NearbyStatus()
         if self._listening is None or self._announcer is None:
             return NearbyStatus(NearbyState.UNAVAILABLE)
         return self._announcer.status
 
     def _relayed(self) -> RelayStatus:
+        # Not wanted: as its link stands (off once closed), never off by the setting alone while
+        # it is still closing.
         if not self._wanted.relay:
-            return RelayStatus()
+            return self._relay.status if self._relay is not None else RelayStatus()
         if self._link() is None or self._relay is None:
             return RelayStatus(RelayState.UNCONFIGURED)
         if self._listening is None:

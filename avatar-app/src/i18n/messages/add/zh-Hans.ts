@@ -688,7 +688,7 @@ export const add: Messages["add"] = {
         lead: "Host 确认你等待中的请求已撤回。",
         caption: "这次请求",
         fact: "在批准前撤回",
-        line: "Host 的撤回应答 · 刚刚检查",
+        line: "Host 的撤回应答",
         note: "你可以查看这台 Host 的访问权限，不会发送新的请求。",
       },
       left: {
@@ -696,7 +696,7 @@ export const add: Messages["add"] = {
         lead: "Host 确认此设备已获批准的访问权限已被移除。",
         caption: "这台 Host 的访问权限",
         fact: "批准后移除",
-        line: "Host 的应答 · 刚刚检查",
+        line: "Host 的应答",
         note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
       },
       leftNotAccepted: {
@@ -704,7 +704,7 @@ export const add: Messages["add"] = {
         lead: "它此前已获批准。Host 不再接受此设备的凭据；是否以及何时被吊销无法确认。",
         caption: "这台 Host 的访问权限",
         fact: "凭据不再被接受",
-        line: "Host 的应答 · 刚刚检查",
+        line: "Host 的应答",
         note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
       },
       leftUnknown: {
@@ -712,7 +712,7 @@ export const add: Messages["add"] = {
         lead: "Host 不再接受此设备的凭据。此前这个请求发生了什么无法确认。",
         caption: "这台 Host 的访问权限",
         fact: "凭据不再被接受",
-        line: "Host 的应答 · 刚刚检查",
+        line: "Host 的应答",
         note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
       },
     },

@@ -24,7 +24,7 @@ import type { Observed } from "../../../../../../../services/connection/connecti
 import type { AccessPart } from "../../../../../../../services/access/held-changes";
 import type { SwitchState } from "../../../../../../../services/access/remote/access-switch";
 import { space } from "../../../../../../../theme";
-import { partModels, type PartModel } from "../../remote/parts";
+import { asOfSetting, partModels, type PartModel } from "../../remote/parts";
 
 export interface HostRemoteActions {
   load(): Promise<void>;
@@ -159,7 +159,7 @@ export function HostRemoteScreen({
   const before = state.change.step === "done" && state.readOrder <= state.change.after;
   const last = state.stale || before;
   const settingSeen: Observed<RemoteSettingView> = observed(setting, state.readAt, last);
-  const status: Observed<RemoteStatus> = observed(state.status, state.readAt, last);
+  const status: Observed<RemoteStatus> = asOfSetting(settingSeen, observed(state.status, state.readAt, last));
   const busy = state.change.step === "verifying" || state.change.step === "sending" || state.change.step === "unknown";
   const free = !busy && !before && !state.stale && state.read === "ready";
   const models = partModels({ r, host, setting: settingSeen, status, may: false, free, when, ask: () => undefined }, PARTS);

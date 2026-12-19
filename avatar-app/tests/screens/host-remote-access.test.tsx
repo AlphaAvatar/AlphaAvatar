@@ -1011,7 +1011,7 @@ describe("the setting and the Host's report on the service said apart (review of
     await press("Check original change"); // The setting read back 2 minutes ago: off, current
     await press(row("Other ways to connect"));
     await press(row("Nearby devices"));
-    expect(screen.getByText("Nearby access is off on My Mac. My Mac's report on the service is from 10 min ago: listed on this network; not confirmed now.")).toBeTruthy();
+    expect(screen.getByText("The nearby access setting is off on My Mac. My Mac's report on the service is from 10 min ago: listed on this network; not confirmed now.")).toBeTruthy();
     expect(screen.getByText(/Confirmed by My Mac · 2 min ago/)).toBeTruthy(); // The setting's own time
     expect(screen.queryByText(/setting is as last read/)).toBeNull(); // Never the confirmed setting said otherwise
     expect(screen.getByText("Changing it waits until My Mac's report on the service is read again.")).toBeTruthy();
@@ -1021,7 +1021,7 @@ describe("the setting and the Host's report on the service said apart (review of
     await press("Refresh status");
     expect(screen.queryByText(/report on the service is from/)).toBeNull(); // No longer as last read
     expect(screen.getByText("Reported for this setting: stopped.")).toBeTruthy(); // The report kept, as it is now
-    expect(screen.getByText("Nearby access is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
+    expect(screen.getByText("The nearby access setting is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
     expect(disabled("Allow discovery")).toBe(false);
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
   });
@@ -1045,10 +1045,10 @@ describe("the setting and the Host's report on the service said apart (review of
     await press("Check original change"); // The setting read back: off, current; the report never read
     await press(row("Other ways to connect"));
     await press(row("Nearby devices"));
-    expect(screen.getByText("Nearby access is off on My Mac. My Mac's report on the service isn't confirmed yet.")).toBeTruthy();
+    expect(screen.getByText("The nearby access setting is off on My Mac. My Mac's report on the service isn't confirmed yet.")).toBeTruthy();
     expect(screen.getByText("Changing it waits until My Mac's report on the service is read again.")).toBeTruthy();
     await press("Refresh status");
-    expect(screen.getByText("Nearby access is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
+    expect(screen.getByText("The nearby access setting is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
     expect(disabled("Allow discovery")).toBe(false);
   });
 
@@ -1100,7 +1100,7 @@ describe("a setting turned off and the Host's report on the service, each its ow
     expect(given.remote.snapshot().status).toMatchObject({ freshness: "current", value: { revision: 1 } }); // Not read since
     await press(row("Other ways to connect"));
     await press(row(page[what][0]));
-    const off = what === "nearby" ? "Nearby access is off on My Mac." : "The relay service is off on My Mac.";
+    const off = what === "nearby" ? "The nearby access setting is off on My Mac." : "The relay setting is off on My Mac.";
     expect(screen.getByText(`${off} My Mac's report on the service is from before this setting (${was[what][1]}): whether it has applied isn't confirmed yet.`)).toBeTruthy();
     expect(screen.getByText(was[what][0])).toBeTruthy(); // The report's own result, kept
     expect(screen.getByText("Reported before this setting: whether it has applied isn't confirmed yet.")).toBeTruthy();
@@ -1110,7 +1110,7 @@ describe("a setting turned off and the Host's report on the service, each its ow
 
   it.each([
     ["stopped", { revision: 2, state: "off" }, "Reported for this setting: stopped.", "The service has stopped, as the Host reports."],
-    ["still applied", { revision: 2, state: "linked" }, "Reported for this setting: the Host is still applying it.", "My Mac is still applying it: the service is reported linked."],
+    ["still running, unlike the setting", { revision: 2, state: "linked" }, "Reported for this setting: the service doesn't match it.", "My Mac reports the service still linked under this setting, unlike it: read again."],
   ] as const)("relay turned off, then the Host reports it %s: said as its report for this setting says", async (_case, next, card, line) => {
     const { answers, report } = apart("relay");
     const given = made(supervisorOf(answers));
@@ -1127,7 +1127,7 @@ describe("a setting turned off and the Host's report on the service, each its ow
     await press(row("Other ways to connect"));
     await press(row("Relay service on My Mac"));
     expect(screen.getByText(card)).toBeTruthy();
-    expect(screen.getByText(new RegExp(`^The relay service is off on My Mac\\. ${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`^The relay setting is off on My Mac\\. ${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))).toBeTruthy();
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
   });
 
@@ -1151,5 +1151,105 @@ describe("a setting turned off and the Host's report on the service, each its ow
     report.state = "off";
     await press("Refresh status");
     expect(screen.getByText("Reported for this setting: stopped.")).toBeTruthy();
+  });
+});
+
+describe("the Host's report says the revision it applied, its services as they run (review of 9ce9d6b1, P2)", () => {
+  /** A Host that saves a setting at once and applies it after: its report keeps the revision it
+   * last applied, and the relay as it runs, until the test says the application is done
+   * (`report`); a setting's revision moving never moves the report. */
+  function applying(relayOn: boolean) {
+    const answers = host(true);
+    const setting = { relay: relayOn, revision: 1 };
+    const report = { revision: 1, relay: relayOn ? "linked" : "off" };
+    answers.remoteSetting.mockImplementation(async () => ({ host_id: "hostid-a", setting: { nearby: false, outside: true, relay: setting.relay, revision: setting.revision, request_id: null, changed_at: null }, request: null }));
+    answers.remoteStatus.mockImplementation(async () => ({
+      ...statusOf("candidate", [OUTSIDE]),
+      revision: report.revision,
+      relay: { state: report.relay as never, service: "relay.example.org", route: null, problem: null, at: null, published_at: null, publish_problem: null },
+    }));
+    answers.changeRemote.mockImplementation(async (change) => {
+      setting.relay = change.access.relay;
+      setting.revision = change.baseRevision + 1;
+      // Its answer: the setting it saved (the relay as asked), at the next revision.
+      return { host_id: "hostid-a", setting: { ...change.access, revision: setting.revision, request_id: change.requestId, changed_at: null }, request: { request_id: change.requestId, state: "applied", revision: setting.revision, access: change.access } };
+    });
+    return { answers, report };
+  }
+  const disabled = (label: string) => screen.getByLabelText(label).props.accessibilityState?.disabled === true;
+  const relayPage = async () => {
+    await press(row("Other ways to connect"));
+    await press(row("Relay service on My Mac"));
+  };
+
+  it("relay turned off: while it is still closing, readings keep the report from before (linked); closed, stopped; nothing said stopped before", async () => {
+    const { answers, report } = applying(true);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await relayPage();
+    await press("Turn off relay…");
+    await press("Turn off relay");
+    // Still closing: a reading answers with the revision applied before, the relay linked.
+    await act(async () => {
+      await given.remote.load();
+    });
+    await relayPage();
+    expect(screen.getByText("The relay setting is off on My Mac. My Mac's report on the service is from before this setting (linked): whether it has applied isn't confirmed yet.")).toBeTruthy();
+    expect(screen.getByText("Reported before this setting: whether it has applied isn't confirmed yet.")).toBeTruthy();
+    expect(screen.queryByText(/stopped/)).toBeNull();
+    expect(screen.getByLabelText("Refresh status")).toBeTruthy();
+    expect(disabled("Turn on relay service…")).toBe(true); // Never changed over it
+    expect(screen.getByText("Changing it waits until My Mac's report on the service is read again.")).toBeTruthy();
+
+    report.revision = 2; // Closed: applied
+    report.relay = "off";
+    await press("Refresh status");
+    expect(screen.getByText("The relay setting is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
+    expect(disabled("Turn on relay service…")).toBe(false);
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("relay turned off, its close failing: the report stays from before, never said stopped nor still applying; applied later, stopped", async () => {
+    const { answers, report } = applying(true);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await relayPage();
+    await press("Turn off relay…");
+    await press("Turn off relay");
+    // Its application failed: the Host keeps revision 1, the relay linked, reading after reading.
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        await given.remote.load();
+      });
+    }
+    await relayPage();
+    expect(screen.getByText("Reported before this setting: whether it has applied isn't confirmed yet.")).toBeTruthy();
+    expect(screen.queryByText(/still applying|stopped/)).toBeNull();
+    report.revision = 2; // Applied later (the Host applying it again)
+    report.relay = "off";
+    await press("Refresh status");
+    expect(screen.getByText("Reported for this setting: stopped.")).toBeTruthy();
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("relay turned on, the report from before (off): said from before wherever it shows (the lead, its card, Other ways to connect); never as running now; applied, current", async () => {
+    const { answers, report } = applying(false);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await relayPage();
+    await press("Turn on relay service…");
+    await press("Use the relay");
+    await press(row("Other ways to connect"));
+    expect(screen.getByLabelText(/^Relay service on My Mac, As last read · Off · Last answered by My Mac/)).toBeTruthy(); // Its summary
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy(); // Never titled as running
+    expect(screen.getByText("My Mac's report on the service is from before this setting (off): whether it has applied isn't confirmed yet.")).toBeTruthy();
+    expect(screen.getAllByText("As last read · Off").length).toBeGreaterThan(0); // Its card
+    expect(screen.getByLabelText("Refresh status")).toBeTruthy();
+
+    report.revision = 2;
+    report.relay = "linked";
+    await press("Refresh status");
+    expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy();
   });
 });

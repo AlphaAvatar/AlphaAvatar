@@ -725,7 +725,7 @@ export const add = {
         lead: "The Host confirmed that your waiting request was withdrawn.",
         caption: "This request",
         fact: "Withdrawn before approval",
-        line: "Host withdrawal response · Just checked",
+        line: "Host withdrawal response",
         note: "You can review access to this Host without sending a new request.",
       },
       left: {
@@ -733,7 +733,7 @@ export const add = {
         lead: "The Host confirmed that this device's approved access has been removed.",
         caption: "Access to this Host",
         fact: "Removed after approval",
-        line: "Host response · Just checked",
+        line: "Host response",
         note: "Other devices keep their access. Review access does not send a new request.",
       },
       /** The Host no longer accepts the credential; its approval known (or not, `leftUnknown`). */
@@ -742,7 +742,7 @@ export const add = {
         lead: "It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed.",
         caption: "Access to this Host",
         fact: "Credential no longer accepted",
-        line: "Host response · Just checked",
+        line: "Host response",
         note: "Other devices keep their access. Review access does not send a new request.",
       },
       leftUnknown: {
@@ -750,7 +750,7 @@ export const add = {
         lead: "The Host no longer accepts this device's credential. What happened to the request before can't be confirmed.",
         caption: "Access to this Host",
         fact: "Credential no longer accepted",
-        line: "Host response · Just checked",
+        line: "Host response",
         note: "Other devices keep their access. Review access does not send a new request.",
       },
     },

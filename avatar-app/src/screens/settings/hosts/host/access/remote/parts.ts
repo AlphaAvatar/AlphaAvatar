@@ -53,6 +53,14 @@ function hostTime(at: string | null): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
+/** The Host's report as evidence of the setting shown: one made for an earlier revision of it (the
+ * Host applies a setting after saving it, and says so by the revision it reports) says nothing of
+ * the service since: as last read, wherever it shows, never as running now. */
+export function asOfSetting(setting: Observed<RemoteSettingView>, status: Observed<RemoteStatus>): Observed<RemoteStatus> {
+  if (setting.freshness === "unknown" || status.freshness !== "current" || status.value.revision >= setting.value.revision) return status;
+  return { freshness: "last_seen", value: status.value, at: status.at };
+}
+
 /** What a part that is on says, by how current the Host's word is: `title` and `good` as the
  * Host says it now, `at` its own time for it. */
 function worded(input: PartsInput, title: string, good: boolean, at: string | null): Worded {

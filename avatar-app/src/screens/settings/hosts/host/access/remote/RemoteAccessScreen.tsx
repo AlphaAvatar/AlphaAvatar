@@ -30,7 +30,7 @@ import type { HostRemoteAccess, RemoteAccessState } from "../../../../../../serv
 import type { ConnectionState } from "../../../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import { space } from "../../../../../../theme";
-import { partModels, type PartDialog } from "./parts";
+import { asOfSetting, partModels, type PartDialog } from "./parts";
 
 type Text = Messages["remote"];
 
@@ -419,7 +419,7 @@ function otherPage(c: Ctx, open: (view: RemoteView) => void, onRelayUse: (() => 
   const { r, host, state, remote, when } = c;
   const v = r.views;
   const free = state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
-  const [nearby, relay] = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, ["nearby", "relay"]);
+  const [nearby, relay] = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: asOfSetting(state.setting, state.status), may: remote.mayChange, free, when, ask: () => undefined }, ["nearby", "relay"]);
   const on = (what: "nearby" | "relay") => state.setting.freshness !== "unknown" && state.setting.value[what];
   // Off, and changeable: straight to asking (AL), as the design does; otherwise its own page.
   const nearbyOpen = () => open(!on("nearby") && changeable(state, remote.mayChange, "nearby") ? "nearbyOn" : "nearby");
@@ -441,7 +441,7 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   const { r, host, state, remote, when } = c;
   const v = r.views;
   const free = changeable(state, remote.mayChange, what);
-  const model = state.load === "loading" ? undefined : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, [what])[0];
+  const model = state.load === "loading" ? undefined : partModels({ r, host, setting: state.setting, status: asOfSetting(state.setting, state.status), may: remote.mayChange, free, when, ask: () => undefined }, [what])[0];
   const cards = model === undefined ? [] : [model.fact];
   const may = remote.mayChange;
   const name = what === "nearby" ? v.nearby : v.relay(host);
@@ -456,9 +456,10 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   const relay = status.freshness === "unknown" ? null : status.value.relay;
   const runs = what === "nearby" ? (nearby?.state ?? "off") : (relay?.state ?? "off");
   const reported = what === "nearby" ? v.reportedNearby[nearby?.state ?? "off"] : v.reportedRelay[relay?.state ?? "off"];
-  // The Host saves a setting first and applies it after: its report is for the setting revision it
-  // was made for. One from before the setting shown never says how it runs since; one for it, the
-  // service off, says it stopped; anything else, still being applied.
+  // The Host saves a setting first and applies it after; its report says the revision it has fully
+  // applied, its services as they run. One from before the setting shown never says how it runs
+  // since; one for it, the service off, says it stopped; the service still running under it is
+  // said as unlike the setting, never taken for its being applied.
   const before = setting.freshness !== "unknown" && status.freshness !== "unknown" && status.value.revision < setting.value.revision;
   const running = runs !== "off";
   const lines: string[] = [];
@@ -468,7 +469,7 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   if (status.freshness === "unknown") lines.push(v.serviceNotKnown(host));
   else if (status.freshness === "last_seen") lines.push(v.serviceLastRead(host, when(status.at), reported));
   else if (before) lines.push(v.serviceBefore(host, reported));
-  else if (!on && setting.freshness === "current") lines.push(running ? v.serviceStopping(host, reported) : v.serviceStopped);
+  else if (!on && setting.freshness === "current") lines.push(running ? v.serviceUnlike(host, reported) : v.serviceStopped);
   let title = name;
   let settling = false;
   if (on && setting.freshness === "current" && status.freshness === "current" && !before) {
@@ -497,7 +498,7 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
             caption: v.report(host),
             title: what === "nearby" ? v.reportTitle.nearby[nearby?.state ?? "off"] : v.reportTitle.relay[relay?.state ?? "off"],
             tone: "inactive",
-            lines: [status.freshness === "current" ? v.reportRead(when(status.at)) : r.hostNetwork.received(host, when(status.at)), ...(setting.freshness === "current" && status.freshness === "current" ? [before ? v.reportBefore : running ? v.reportStopping : v.reportStopped] : [])],
+            lines: [status.freshness === "current" ? v.reportRead(when(status.at)) : r.hostNetwork.received(host, when(status.at)), ...(setting.freshness === "current" && status.freshness === "current" ? [before ? v.reportBefore : running ? v.reportUnlike : v.reportStopped] : [])],
           },
         ];
   const pairing: FactModel[] = what === "nearby" && on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [];

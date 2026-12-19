@@ -833,6 +833,8 @@ describe("the pairing screens", () => {
       const given = await show({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ASKED }, actions(), { onClose, client: BROWSER }); // The local entry's page: a browser
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       expect(screen.getByText("Removed after approval")).toBeTruthy();
+      expect(screen.getByText("Host response")).toBeTruthy(); // Review of 9ce9d6b1, P3: no fixed "Just checked"
+      expect(screen.queryByText(/Just checked/)).toBeNull();
       expect(screen.getByText(/Other devices keep their access/)).toBeTruthy();
       expect(screen.queryByLabelText("Pair again")).toBeNull();
       expect(screen.queryByText(/Zm9yLXRo/)).toBeNull();
@@ -850,6 +852,9 @@ describe("the pairing screens", () => {
       expect(screen.getByText("This device's access has ended")).toBeTruthy();
       expect(screen.getByText(lead)).toBeTruthy();
       expect(screen.getByText("Credential no longer accepted")).toBeTruthy();
+      // Review of 9ce9d6b1, P3: its source only, no time it does not have.
+      expect(screen.getByText("Host response")).toBeTruthy();
+      expect(screen.queryByText(/Just checked/)).toBeNull();
       expect(screen.queryByText("Removed after approval")).toBeNull();
       expect(screen.queryByText(/approved access has been removed/)).toBeNull();
       expect(given.begin).not.toHaveBeenCalled(); // Nothing paired again by showing it

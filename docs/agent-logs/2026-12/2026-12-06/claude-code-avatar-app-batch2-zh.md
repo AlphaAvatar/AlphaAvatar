@@ -8933,13 +8933,13 @@ macOS package 49858058558 的 Apple 传输测试：
   - 核验恢复页与两种入口（普通入口与 `next=remote`）：保留已通过的实现（§139.8），不据新稿改变本机授权流程，也不删除浏览器访问和邀请入口。
   - 这些回答没有在本轮重新读取设计稿逐项核对实现；需要对齐时另行处理。
 - **原先尚未复核的项目，逐项结论**（§142；未重新读取设计稿，结论依据实现与已记录的设计读取）：
-  - R7 与 R7LostStart 的返回目标：实现中，结果未知页和失去权限页都是远程访问的主视图，返回到打开它的上一级（访问页）；设计两帧之间的不一致不影响实现，**关闭**（设计统一后只需核对文字）。
+  - R7 与 R7LostStart 的返回目标：实现中，结果未知页和失去权限页都是远程访问的主视图，返回到对应 Host 的访问权限首页；§143 按用户要求保留，不为进入普通 R0 清除未知操作或改变恢复契约，标签与目标由设计 agent 同步，**关闭**。
   - Laptop 面包屑写 “Enable remote access?”：实现按每个视图自己的标题生成路径（§139.4），不会出现这个错误，**关闭**（属于设计稿的笔误）。
-  - 未确认行的图标与 globe 图标：实现暂用 shield、qr-code、network；globe 需要设计提供图标资源，**保留为设计资源待交付**，不影响功能。
+  - 未确认行的图标与 globe 图标：设计已明确当前远程访问与中继使用 network（§143），不再等待 globe，**关闭**。
   - 中文术语（主机/应用）：较新的设计稿已使用 Host/App，实现按术语表保留 Host、App，**关闭**。
   - N0f（恢复连接各页）：属于 §127.4 的“恢复连接各页”新增能力，**移到下方的排除项**。
   - ZO（C06 中文稿结构）：实现按英文 D1 的结构，按钮为“忘记这台 Host…”，**关闭**。
-  - W0/W1 文案：W0 的首次打开流程与 W1 的“这台 Mac 在 App 设置中”都属于 §127.4 的未批准产品变化，**移到下方的排除项**。
+  - W0/W1：W0 的首次打开流程属于 §127.4 的未批准产品变化（排除项）。W1 分开记录（§143）：已有的本机免配对（这台电脑的 Host 在 App 中自动连接，本机访问在 Host 窗口中管理，不需要与自己配对）已实现；W1 中“这台 Mac 的访问”放在 App 设置里的入口尚未批准，属于 §127.4 的“本机访问移到 App 设置并改为先读后核验”。
   - K0 的跳转（“Can't scan a code?” 的图层名）：实现按文字的目标打开扫描页（无法使用相机时为其说明页），**关闭**。
 - **设计 agent 正在补齐**：“批准后吊销本设备”的结果排版；在它确认之前不改变该流程。
 - **已解除的依赖**：R7D（Host 的请求读回需要 `pair`，已确认并实现）。
@@ -9230,12 +9230,12 @@ macOS package 49858058558 的 Apple 传输测试：
 
 | 状态（`left` 的证据） | 普通配对结果（KLeft 一类） | 本机浏览器结果（O39 一类） |
 | --- | --- | --- |
-| `ended: revoked`，`approved: true` | “This device left the Host” / “It was approved first; it has revoked itself on the Host.”；中文“此设备已离开 Host” / “它先获得了批准，随后已在 Host 上吊销自己。” | 原 O39：“This device's access removed”，事实“Removed after approval · Host response · Just checked”；中文“此设备的访问权限已移除”“批准后移除” |
-| `ended: not_accepted`，`approved: true` | “This device's access has ended” / “It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed.”；中文“此设备的访问已结束” / “它此前已获批准。Host 不再接受此设备的凭据；是否以及何时被吊销无法确认。” | 同左的标题与说明，事实“Credential no longer accepted · Host response · Just checked”；中文“凭据不再被接受” |
+| `ended: revoked`，`approved: true` | “This device left the Host” / “It was approved first; it has revoked itself on the Host.”；中文“此设备已离开 Host” / “它先获得了批准，随后已在 Host 上吊销自己。” | 原 O39：“This device's access removed”，事实“Removed after approval · Host response”；中文“此设备的访问权限已移除”“批准后移除” |
+| `ended: not_accepted`，`approved: true` | “This device's access has ended” / “It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed.”；中文“此设备的访问已结束” / “它此前已获批准。Host 不再接受此设备的凭据；是否以及何时被吊销无法确认。” | 同左的标题与说明，事实“Credential no longer accepted · Host response”；中文“凭据不再被接受” |
 | `ended: not_accepted`，`approved: null` | “This device's access has ended” / “The Host no longer accepts this device's credential. What happened to the request before can't be confirmed.”；中文“此设备的访问已结束” / “Host 不再接受此设备的凭据。此前这个请求发生了什么无法确认。” | 同左，事实同上 |
 
 - 操作不变：普通结果为原有的各个进入方式（不自动开始）；本机浏览器结果为“查看访问”（主要）和“选择其他 Host”，“查看访问”只读取这台 Host 的审批页，不发送新请求。
-- 时间只写“刚刚检查”（Host 这次应答的时间），不补造批准或吊销的时间。
+- （§143.2 更正）不写任何时间：原先固定的“刚刚检查”没有实际应答时间作依据，已删除，只保留来源“Host 的应答”；也不补造批准或吊销的时间。
 
 ### 142.4 §138.9 清理
 
@@ -9258,3 +9258,64 @@ macOS package 49858058558 的 Apple 传输测试：
 - 两项 P3 已修复并补回归；已通过项保持关闭。
 - **未测**：真机、原生动态字号与读屏、真实网络与真实 Host 重启，留到 v0.7.0 最后。
 - 阶段 5 暂不整体关闭；基于 0b011ffa，尚未提交，停在审查。
+
+## 143. 阶段 5 复核修复（9ce9d6b1）：服务报告的版本表示应用完成、本机结果页的固定时间（2026-12-19）
+
+### 143.0 开始状态与范围
+
+- **审查基线**：`9ce9d6b1ee855760413502668cc7cdd9d68fe414`（§142 的内容）。开始时分支 `dev/v0.7.0`，本地 HEAD 与远端一致，工作区干净；已重读编码规范。
+- **保留**：已通过的修复（按钮顺序、过期／未知报告时间分离、禁改与刷新、本机恢复导航、`left` 的三种证据分支）。
+- **当前代码基线**：本轮以 9ce9d6b1 为基线，修改留在工作区。
+- **边界**：不扩展 §127.4 的新能力；不暂存、提交、推送、发布或部署；阶段 5 不整体关闭；设计 agent 并行工作，以实际可读取的设计和用户转交的信息为准。
+
+### 143.1 P2：服务报告的版本不能作为应用完成的证明
+
+- **原因**（Host 与 App 两侧）：
+  - Host 的 `RemoteRoutes.apply()` 一开始就把目标版本 `_revision` 和目标设置 `_wanted` 设为新的，再依次应用（撤回发布、关闭中继、读取网络）。外网开启时，网络读取循环在 `relay.close()` 尚未完成时写入的状态已经带上新版本；`_relayed()` 又按目标设置返回 off。于是 App 读到“新版本 + 中继关闭”，实际中继仍为 linked，页面显示“服务已停止”，刷新入口消失。
+  - App 以“版本相同且服务 off”判断停止完成；把版本相同但仍在运行的情况一律说成“仍在应用”；开启方向上，旧报告在卡片、运行样式和“其他连接方式”的摘要中仍按当前显示。
+- **修复**：
+  - **Host**（`components/remote/routes.py`、`nearby.py`、`schemas/remote.py`）：
+    - 新增 `_applied`：最后一次完整应用的设置版本。状态的 `revision` 只在 `apply()` 全部完成后才更新；应用期间的网络读取、`_start_outside`、`_keep` 都写之前的版本；应用中途失败时保持之前的版本。
+    - `nearby`、`relay` 按服务实际情况报告：不再需要的中继，在它的连接关闭前报告它实际的状态（仍为 linked），关闭后为 off；附近的发布在响应进程结束后才报告为 off。
+    - `Status` 的说明写明 `revision` 是读取时已完整应用的设置版本。
+  - **App**（`RemoteAccessScreen.tsx`、`parts.ts`、`HostRemoteScreen.tsx`）：
+    - 首句写设置：“{Host} 上的中继设置已关闭”“{Host} 上的附近访问设置已关闭”，不提前说服务已关闭。
+    - 报告针对当前设置、服务已停：“已停止”；报告针对当前设置、服务仍在运行：说明“与设置不一致，请重新读取”，不推断为“仍在应用”。
+    - 新增共用的 `asOfSetting()`：版本早于设置的报告在各处都按上次读到、不是当前处理（卡片、运行样式、“其他连接方式”的摘要，以及这台 Mac 的页面），与说明一致。
+    - 缺少修改后的可靠报告时，保留原结果、来源、时间、“刷新状态”和禁改边界（§142 的 `changeable()` 不变）。
+- **回归**：
+  - Host（`avatar-host/tests/management/test_remote_access.py`，可控挂起的中继关闭，在 finally 中释放）：外网开启、关闭中继，关闭尚未完成时网络读取先返回：状态仍为版本 1、中继 linked；关闭完成：版本 2、中继 off；关闭失败：保持版本 1、中继 linked，之后再次应用成功：版本 3、中继 off。在 9ce9d6b1 上两个测试都因缺陷失败（关闭期间报告版本 2；关闭失败后报告中继 off）。
+  - App（测试替身的报告版本只在“应用完成”时由测试推进，不假定版本更新等于应用完成）：关闭期间的读取保持“来自设置之前（已连接）”、刷新入口与禁改，完成后为已停止；关闭失败后多次读取仍为来自设置之前，之后应用完成为已停止；开启时旧报告在说明、卡片和摘要中都为修改之前的证据，标题不写已连接，应用完成后为已连接。修改只发送一次。在 9ce9d6b1 上首句与摘要两个测试失败；关闭失败的测试在 App 侧通过（App 已正确处理版本保持不变的报告，缺陷在 Host 侧，由 Host 测试证明）。
+  - 原有测试的文字随首句与“与设置不一致”的措辞更新。
+
+### 143.2 P3：本机结果页固定显示“刚刚检查”
+
+- **原因**：`localEnded` 中的撤回、批准后移除、凭据不再被接受（两种）结果都写固定的 “Just checked／刚刚检查”，没有实际应答时间，停留一小时仍不变。
+- **修复**：删除这四处固定时间，只保留来源 “Host response／Host 的应答”（撤回为 “Host withdrawal response／Host 的撤回应答”）；不新增数据契约。§142.3 的映射表同步更正，不再把固定文字称为应答时间。
+- **回归**：本机浏览器结果的测试断言来源存在、没有 “Just checked”；在 9ce9d6b1 上三个测试失败。
+
+### 143.3 导航与交接收尾
+
+- R7LostStart 保留当前的返回目标（对应 Host 的访问权限首页），由设计 agent 同步标签与目标；没有为进入普通 R0 清除未知操作或改变恢复契约。
+- globe 不再等待交付：设计已明确当前远程访问与中继使用 network（§138.9 已关闭）。
+- 按钮顺序：规范已确定，实现已对齐（§140.2、§141.1），复核通过。
+- W1 分开记录（§138.9）：已有的本机免配对已实现；App 设置中的“这台 Mac 的访问”入口尚未批准（§127.4）。
+- `left` 三种证据分支保留，实际状态与文案见 §142.3（已更正时间）。
+
+### 143.4 验证
+
+- App：`pnpm typecheck`、`pnpm lint` 通过；`pnpm jest` 71 个套件、1456 个测试全部通过；`pnpm test:integration` 79 个全部通过，之后没有残留的 Host 进程。
+- Host：`avatar-host/tests/management` 464 个测试全部通过；`ruff check`、`ruff format --check` 通过。
+- 验证中一次导入检查在 `avatar-core` 下留下了 `__pycache__`（未纳入版本控制），已删除；之后没有残留。
+- 文档：`docs/cli/host(-zh).md`（远程访问状态的 `revision` 为已完整应用的版本，服务按实际运行情况报告）、`docs/app/hosts(-zh).md`（设置关闭与开启时报告的说明）已更新，只用页面名称和行为；`check_docs.py` 108 份，0 个问题；`git diff --check` 通过。文档站从带本轮改动的本地克隆构建：76 个测试全部通过，check-export 858 个地址，文档站仓库没有改动。
+
+### 143.5 CI
+
+- `9ce9d6b1ee855760413502668cc7cdd9d68fe414` 自己的运行（交接时查询一次）：Quality 50475708672、Docs site 50475709101、Linux package 50475708696、macOS package 50475708681 已通过（尝试 1）；iOS App 50475708679 仍在运行；没有失败或未触发的运行。
+- 本轮修改尚未提交，没有自己的 CI。
+
+### 143.6 状态
+
+- P2、P3 已修复并补回归；§138.9、§142.3 已更新。
+- **未测**：真机、原生动态字号与读屏、真实网络与真实中继服务，留到 v0.7.0 最后。
+- 阶段 5 暂不整体关闭；基于 9ce9d6b1，尚未提交，停在审查。

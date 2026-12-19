@@ -1425,3 +1425,96 @@ async def test_the_entry_of_its_own_listens_on_loopback_alone_for_the_relay(
         assert "0.0.0.0" in [address[0] for address in listeners._remote.addresses]
     finally:
         await listeners.close()
+
+
+class HeldRelay(FakeRelay):
+    """A relay link whose closing waits until released (or fails, as told): it stays linked
+    until its close is done, as the real link does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.fail: Exception | None = None
+
+    async def close(self) -> None:
+        await self.release.wait()
+        if self.fail is not None:
+            raise self.fail
+        self.linked = False
+
+
+async def test_a_setting_saved_is_said_applied_only_once_its_relay_closed_a_reading_meanwhile_keeping_the_revision_before(
+    monkeypatch,
+):
+    # Review of 9ce9d6b1, P2: the relay turned off, outside kept: a network reading while the
+    # relay was still closing said the new revision with the relay off (the setting's word),
+    # though it was still linked. Readings come often here, so that one lands during the close.
+    monkeypatch.setattr(RemoteRoutes, "_wait", lambda self, outcome, failures: 0.02)
+    mapper = FakeMapper(found())
+    relay = HeldRelay()
+    keeper = RemoteRoutes(
+        FakeListeners(),
+        ManagementConfig(local_port=0),
+        certificate,
+        nothing,
+        mapper=mapper,
+        relay=lambda: relay,
+    )
+    try:
+        relay.release.set()
+        await keeper.apply(Wanted(outside=True, relay=True), 1)
+        await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
+        assert (
+            keeper.status(OWNER).revision == 1
+            and keeper.status(OWNER).relay.state == RelayState.LINKED
+        )
+
+        # Turned off; its close held: readings meanwhile keep revision 1, the relay as it runs.
+        relay.release.clear()
+        applying = asyncio.create_task(keeper.apply(Wanted(outside=True), 2))
+        reads = len(mapper.read)
+        await until(lambda: len(mapper.read) > reads)  # A network reading during the close
+        status = keeper.status(OWNER)
+        assert status.revision == 1 and status.relay.state == RelayState.LINKED
+
+        # Its close done: the revision applied, the relay off as it runs.
+        relay.release.set()
+        await applying
+        status = keeper.status(OWNER)
+        assert status.revision == 2 and status.relay.state == RelayState.OFF
+    finally:
+        relay.release.set()
+        await keeper.aclose()
+
+
+async def test_a_setting_whose_application_fails_partway_keeps_the_revision_before_and_a_later_one_applies():
+    mapper = FakeMapper(found())
+    relay = HeldRelay()
+    keeper = RemoteRoutes(
+        FakeListeners(),
+        ManagementConfig(local_port=0),
+        certificate,
+        nothing,
+        mapper=mapper,
+        relay=lambda: relay,
+    )
+    try:
+        relay.release.set()
+        await keeper.apply(Wanted(outside=True, relay=True), 1)
+        await until(lambda: keeper.status(OWNER).state == RemoteState.CANDIDATE)
+
+        relay.fail = RuntimeError("the relay did not close")
+        with pytest.raises(RuntimeError):
+            await keeper.apply(Wanted(outside=True), 2)
+        status = keeper.status(OWNER)
+        assert (
+            status.revision == 1 and status.relay.state == RelayState.LINKED
+        )  # Never said applied
+
+        relay.fail = None
+        await keeper.apply(Wanted(outside=True), 3)  # Applied again: closed now
+        status = keeper.status(OWNER)
+        assert status.revision == 3 and status.relay.state == RelayState.OFF
+    finally:
+        relay.release.set()
+        await keeper.aclose()

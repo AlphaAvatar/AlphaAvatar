@@ -172,13 +172,17 @@ class Announcer:
         """No longer announced: the responder ended (a caller canceled meanwhile still has it
         ended)."""
         keeping, self._keeping = self._keeping, None
-        self._port, self._status = None, NearbyStatus()
+        self._port = None
         if keeping is None:
+            self._status = NearbyStatus()
             return
 
+        # Said off once the responder ended, never while it still answers.
         keeping.cancel()
         try:
             await wait_for_cleanup(keeping)
         except asyncio.CancelledError:
             if (current := asyncio.current_task()) is not None and current.cancelling():
+                self._status = NearbyStatus()
                 raise  # The caller's own, once the responder ended
+        self._status = NearbyStatus()

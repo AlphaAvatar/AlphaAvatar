@@ -414,7 +414,12 @@ from working; the relay then is the way left.
   invitation (`alphaavatar host pair`), a phone scans it, proves the Host's identity and pairs, and
   connects by it from then on. A name, a dynamic DNS name or a forwarder in front is the same
   `url`.
-- **Its status** (`GET /api/remote/status`) is the Host's word, read apart from the setting:
+- **Its status** (`GET /api/remote/status`) is the Host's word, read apart from the setting.
+  A setting is saved first and applied after (devices on this network announced or withdrawn,
+  the relay linked or closed, the network read): the status's `revision` is the setting's revision
+  fully applied when it was read, kept at the one before while applying and if applying fails
+  partway, and `nearby` and `relay` say how those services run (a relay still closing is still
+  linked), never what the setting asks. Its state:
   `off`, `checking`, `candidate` (routes published), `unavailable` with why (`cgnat`,
   `double_nat`, `gateway_unsupported`, `mapping_refused`, `no_network`, `listener_unavailable`,
   `address_unknown`), or `unknown` (a reading failed); what it read of the network, each fact with
