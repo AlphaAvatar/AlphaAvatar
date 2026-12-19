@@ -45,6 +45,8 @@ The package root does not import a backend. RTC adapters must not depend on `alp
 
 Despite its retained class name, `LiveKitTransientAudioOutput` serves both ASSISTANT and TRANSIENT output on one audio track. It does not own a model or a second TTS pipeline. Host supplies the audio format declared by the selected TTS provider.
 
+`LiveKitUserTranscriptOutput` sends the user's words as `lk.transcription` text streams and legacy transcriptions, in the order spoken: it reads Core's transcript reader (`hold_sec`, 5 by default), so a final whose earlier segment is still transcribed waits for it, and a segment that ended without words sends nothing. Each caption keeps its own speech's media time, the same in both protocols: whole milliseconds from the session's media origin (`PerceptionRuntime.started_at`, monotonic clock), unchanged by a source's new generation. Text streams carry it as `alphaavatar.media_start_ms` and `alphaavatar.media_end_ms`, with `alphaavatar.media_origin_unix_ms` for the origin's wall clock, beside the session, source, generation and segment identity; legacy segments as `start_time` and `end_time`. Times say which audio a caption belongs to; the sending order is Core's.
+
 Consumers read `event.output` and its typed scope, source and payload. Interruptions use Runtime-fixed exact targets, not a new broad match against a later output. Playback feedback and final transcript delivery remain distinct from generation completion. Internal status decisions and canonical records are not projected as client status content.
 
 ## Migration status

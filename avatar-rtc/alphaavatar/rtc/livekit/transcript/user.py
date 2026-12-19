@@ -20,6 +20,7 @@ import logging
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from math import isfinite
 from typing import Any
 
@@ -31,7 +32,7 @@ from alphaavatar.core.env.enums import ObservationKind
 from alphaavatar.core.env.schemas import DeviceId, PerceptionSegmentRef, PerceptionSourceRef
 from alphaavatar.core.lifecycle import LifecycleComponent
 from alphaavatar.core.media import TextPayload
-from alphaavatar.core.perception import PerceptionRuntime
+from alphaavatar.core.perception import PerceptionRuntime, TranscriptReader
 from alphaavatar.core.perception.enums import MediaModality, MediaSourceKind, MediaSourceState
 
 logger = logging.getLogger(__name__)
@@ -48,10 +49,14 @@ class _UserTranscript:
     language: str
     size: int
     queued_at: float
+    # Where its speech starts and ends: whole milliseconds from the session's media origin.
+    media_ms: tuple[int, int]
 
 
 class LiveKitUserTranscriptOutput(LifecycleComponent):
-    """Forward final STT observations, independently of Turn admission and assistant output."""
+    """Forward final STT observations, independently of Turn admission and assistant output,
+    in the order spoken: Core's transcript reader holds a final while an earlier segment of its
+    source is still transcribed (``hold_sec`` at most), and each keeps its speech's media time."""
 
     def __init__(
         self,
@@ -67,6 +72,7 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
         max_text_bytes: int = 65_536,
         max_pending_bytes: int = 262_144,
         max_queue_age: float = 30.0,
+        hold_sec: float = 5.0,
     ) -> None:
         if isinstance(device_ids, str) or not device_ids:
             raise ValueError(
@@ -85,13 +91,16 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
             or max_text_bytes > max_pending_bytes
         ):
             raise ValueError("User transcript capacities must be positive and consistent")
-        if not all(isfinite(value) and value > 0 for value in (publish_timeout, max_queue_age)):
+        if not all(
+            isfinite(value) and value > 0 for value in (publish_timeout, max_queue_age, hold_sec)
+        ):
             raise ValueError("User transcript timeouts must be positive and finite")
 
         self._room, self._perception, self._device_ids = room, perception, device_ids
         self._name = consumer_id
         self._legacy, self._text_stream = publish_legacy, publish_text_stream
-        self._timeout, self._max_age = publish_timeout, max_queue_age
+        self._timeout, self._max_age, self._hold = publish_timeout, max_queue_age, hold_sec
+        self._reader: TranscriptReader | None = None
         self._max_text_bytes, self._max_bytes = max_text_bytes, max_pending_bytes
         self._queue: asyncio.Queue[_UserTranscript] = asyncio.Queue(max_pending_segments)
         self._pending_bytes = 0
@@ -205,6 +214,8 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
         language = observation.metadata.get("language")
         if not isinstance(language, str) or len(language) > 64:
             language = ""
+        # Both protocols give this one interval, its speech's however late the final came.
+        media_ms = observation.time_range.offsets_ms(self._perception.started_at)
         self._queue.put_nowait(
             _UserTranscript(
                 segment=segment,
@@ -216,20 +227,22 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
                 language=language,
                 size=size,
                 queued_at=asyncio.get_running_loop().time(),
+                media_ms=media_ms,
             )
         )
         self._pending_bytes += size
 
-    async def _consume(self) -> None:
-        stream = self._perception.text
+    async def _consume(self, reader: TranscriptReader) -> None:
         while True:
-            await stream.wait_for_pending(consumer_id=self._name)
-            window = stream.read_pending(consumer_id=self._name, limit=64)
-            if window.has_gap:
-                logger.warning("USER TRANSCRIPT GAP missed=%s", window.missed_count)
-            for observation in window.items:
+            found = await reader.read()
+            for skip in found.skipped:
+                logger.debug(
+                    "USER TRANSCRIPT ORDER SKIPPED reason=%s missed=%s",
+                    skip.reason,
+                    skip.missed_count,
+                )
+            for observation in found.delivered:
                 self._ingest(observation)
-            stream.commit(consumer_id=self._name, cursor_seq=window.cursor_seq)
             # A perpetually busy producer must not starve the independent sender or media tasks.
             await asyncio.sleep(0)
 
@@ -251,6 +264,13 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
             "alphaavatar.segment_id": item.segment.segment_id,
             "alphaavatar.source_id": item.segment.source.source_id,
             "alphaavatar.source_generation": str(item.segment.source.source_generation),
+            # Its speech, on the session's media time base: milliseconds from the origin, whose
+            # wall clock is the Unix time given; one base for every source and generation.
+            "alphaavatar.media_start_ms": str(item.media_ms[0]),
+            "alphaavatar.media_end_ms": str(item.media_ms[1]),
+            "alphaavatar.media_origin_unix_ms": str(
+                self._perception.started_at.unix_ns // 1_000_000
+            ),
         }
 
     async def _send_text(self, item: _UserTranscript) -> None:
@@ -308,8 +328,8 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
                         rtc.TranscriptionSegment(
                             id=item.segment_id,
                             text=item.text,
-                            start_time=0,
-                            end_time=0,
+                            start_time=item.media_ms[0],
+                            end_time=item.media_ms[1],
                             final=True,
                             language=item.language,
                         )
@@ -383,11 +403,14 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
         if self._started:
             return
         self._started_ns = self._perception.clock.now().monotonic_ns
-        # New attachments do not replay the previous attachment's transcript history.
-        stream = self._perception.text
-        stream.commit(consumer_id=self._name, cursor_seq=stream.latest_seq)
+        # New attachments do not replay the previous attachment's transcript history: the
+        # reader starts at the text stream's end.
+        self._reader = self._perception.transcript_reader(
+            consumer_id=self._name, hold_sec=self._hold
+        )
         try:
-            for worker, suffix in ((self._consume, "intake"), (self._send, "sender")):
+            intake = partial(self._consume, self._reader)
+            for worker, suffix in ((intake, "intake"), (self._send, "sender")):
                 task = asyncio.create_task(worker(), name=f"{self._name}:{suffix}")
                 self._tasks.append(task)
                 task.add_done_callback(self._observe_worker)
@@ -401,7 +424,9 @@ class LiveKitUserTranscriptOutput(LifecycleComponent):
             if not task.done():
                 task.cancel()
         results = await asyncio.gather(*self._tasks, return_exceptions=True)
-        self._perception.text.clear_consumer(self._name)
+        if self._reader is not None:
+            self._reader.close()  # Its own reading alone: the runtime and other readers go on.
+            self._reader = None
         self._tasks.clear()
         while not self._queue.empty():
             self._queue.get_nowait()

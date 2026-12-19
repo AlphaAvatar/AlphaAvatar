@@ -45,6 +45,8 @@ alphaavatar/rtc/livekit/
 
 尽管保留了原来的类名，`LiveKitTransientAudioOutput` 在同一条音频轨道上同时承载 ASSISTANT 和 TRANSIENT 输出。它不拥有模型，也不拥有第二条 TTS 管线。Host 提供所选 TTS 供应商声明的音频格式。
 
+`LiveKitUserTranscriptOutput` 以 `lk.transcription` 文本流和 legacy 转录发送用户的话，按说话顺序：它读取 Core 的转录读取方（`hold_sec`，默认 5），所以前一个片段仍在转录时，后面的终稿会等它；没有文字就结束的片段不发送任何内容。每条字幕保留它自己那段语音的媒体时间，两种协议相同：距会话媒体原点（`PerceptionRuntime.started_at`，单调时钟）的整毫秒数，来源切换到新 generation 时不变。文本流以 `alphaavatar.media_start_ms` 和 `alphaavatar.media_end_ms` 携带，另有 `alphaavatar.media_origin_unix_ms` 给出原点的墙钟时间，与会话、来源、generation 和片段身份并列；legacy 片段以 `start_time` 和 `end_time` 携带。时间说明字幕属于哪段音频；发送顺序由 Core 保证。
+
 消费者读取 `event.output` 及其类型化的 scope、source 和 payload。中断使用 Runtime 固定下来的精确目标，而不是对后来的输出重新做宽泛匹配。播放反馈和最终转写的交付始终与生成完成相区分。内部状态决策和规范记录不会投影为客户端的状态内容。
 
 ## 迁移状态

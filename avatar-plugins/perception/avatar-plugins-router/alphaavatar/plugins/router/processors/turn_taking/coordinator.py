@@ -585,6 +585,11 @@ class TurnTakingCoordinator:
             self._schedule(window)
 
     def _consume_transcript(self, observation: EnvObservation) -> None:
+        if observation.kind == ObservationKind.TRANSCRIPT_UNAVAILABLE and not (
+            observation.metadata.get("affects_input", True)
+        ):
+            return  # Dropped speech's end: for ordered transcript readers, not the input.
+
         segment = self._builder.require_segment(observation)
         if segment in self._retired or segment.source in self._cancelled:
             self._trace_segment(

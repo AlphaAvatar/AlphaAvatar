@@ -231,24 +231,31 @@ class SpeechTranscriptionProcessor(RouterProcessorBase):
             **fields,
         )
 
-        if (
+        if outcome == "final_text":
+            return
+
+        # Every other end reaches Core, so that nothing waits on the segment: ordered
+        # transcript readers move on. Only the end of a live generation's segment, as before,
+        # is the input's to say (``affects_input``), with the STT's notice.
+        affects_input = (
             state is not None
             and self._started
             and outcome in {"final_empty", "error", "rejected", "closed_without_final"}
             and self._generations.get(segment.source.source_id) == segment.source.source_generation
             and self._cancelled_generations.get(segment.source.source_id)
             != segment.source.source_generation
-        ):
-            observation = EnvObservation.transcript_unavailable(
-                outcome=outcome,
-                reason=reason,
-                system_notice_code=self._stt.fallback_code,
-                time_range=self._runtime.clock.point(),
-                source=state.transcript_source or segment.source,
-                segment=segment,
-                device_id=state.device_id,
-            )
-            self._runtime.perception.publish_observation(observation)
+        )
+        observation = EnvObservation.transcript_unavailable(
+            outcome=outcome,
+            reason=reason,
+            system_notice_code=self._stt.fallback_code if affects_input else None,
+            affects_input=affects_input,
+            time_range=self._runtime.clock.point(),
+            source=(state.transcript_source if state is not None else None) or segment.source,
+            segment=segment,
+            device_id=state.device_id if state is not None else None,
+        )
+        self._runtime.perception.publish_observation(observation)
 
     def _finish_source_segments(self, source: _STTSource, *, outcome: str, reason: str) -> None:
         for segment, state in tuple(self._segments.items()):

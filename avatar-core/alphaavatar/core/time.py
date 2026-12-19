@@ -72,6 +72,14 @@ class RuntimeTimeRange:
     def contains_monotonic_ns(self, value: int) -> bool:
         return self.start.monotonic_ns <= value <= self.end.monotonic_ns
 
+    def offsets_ms(self, origin: RuntimeTime) -> tuple[int, int]:
+        """Whole milliseconds from ``origin`` to its start and to its end, on the monotonic
+        clock: a time base whose wall clock is ``origin``'s, unaffected by its changes."""
+        return (
+            max(0, self.start.monotonic_ns - origin.monotonic_ns) // 1_000_000,
+            max(0, self.end.monotonic_ns - origin.monotonic_ns) // 1_000_000,
+        )
+
 
 class RuntimeClock:
     __slots__ = ()

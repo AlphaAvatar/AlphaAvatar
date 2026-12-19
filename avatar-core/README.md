@@ -61,6 +61,30 @@ released as captions according to playback progress. `MIRROR` is observational, 
 second user-visible response. Estimated timing is distinguished from measured duration;
 finalization does not retract an already emitted caption prefix or change audio speed.
 
+## Transcripts in speech order
+
+The text stream gives every transcript as it is published, in the order STT requests end.
+`PerceptionRuntime.transcript_reader()` gives one consumer the finals of each source
+generation in the order their segments were spoken, from the stream's end when made:
+
+- Each closed speech segment of a current generation awaits its transcript until a final or a
+  `TRANSCRIPT_UNAVAILABLE` (whatever its `affects_input`) is published for it, its generation
+  is retired by a newer one, or its generation is cancelled. Speech activity is not this state:
+  it ends when the segment closes.
+- A final whose generation still awaits an earlier segment is held; the reader keeps reading
+  meanwhile, and gives it once that segment ends, with any finals ready after it. Nothing is
+  sent for a segment that ended without words.
+- Held longer than `hold_sec`, or past `max_held`, it moves past the awaited segments and says
+  why (`hold_expired`, `capacity`); a final that comes for one after that is `late` and never
+  follows a later final. A gap in the stream is `stream_gap`. Each is in the read's `skipped`
+  and the input trace (`perception.transcript_skipped`, `perception.transcript_unawaited`).
+- Source generations never wait for one another; awaited segments are bounded. Closing a
+  reader releases its own reading of the text stream alone.
+
+`PerceptionRuntime.started_at` is the session's media origin: `RuntimeTimeRange.offsets_ms()`
+gives a range as whole milliseconds from it on the monotonic clock, one base for every source
+and generation, whose wall clock is the origin's.
+
 ## Lifecycle and diagnostics
 
 `LifecycleComponent` defines asynchronous `on_start()` / `on_stop()`. `LifecycleGroup`

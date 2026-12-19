@@ -37,7 +37,7 @@ This is a configuration fragment; full examples also select Loop and Context. Mo
 - Each completed segment is a request of its own. Up to that many are under way at once; later segments wait in a bounded queue, and one the queue cannot hold is refused (`request_queue_full`), that segment only.
 - Each result keeps its segment, whatever order the requests end in: a failure, a timeout or a flush settles its own segment and leaves the others. Closing the stream ends the requests under way; ending its input lets each one admitted finish first.
 - The Turn's text and the model's input follow the order the segments were spoken, not the order their transcripts came.
-- The user's words shown as captions over RTC are sent as each transcript arrives: a later segment's caption can appear before an earlier one's. Captions are not put back in speech order.
+- The user's words shown as captions over RTC go out in the order spoken too: Core's transcript reader holds a later segment's final until the earlier one ends, and each caption keeps its own speech's time (see the RTC README).
 
 Interruption policy belongs to `router.init_config.turn_taking.interruption`. The unused `voice.allow_interruptions` field is removed and rejected; it is not a second interruption switch.
 

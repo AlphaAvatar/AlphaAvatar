@@ -228,3 +228,100 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 - 两个 P2 已修复并补回归，停在审查。
 - RTC 字幕顺序：修复方案已提交给用户，待确认后实施。
 - 第 5 节的未验证项不变：真实服务的并发测量，以及完整的人工验收。
+
+## 8. RTC 字幕按说话顺序（1d653ce5 之上，2026-12-20）
+
+### 8.0 开始状态与范围
+
+- **基线**：`1d653ce5f3f29bdc33d3374d4127edb9b5a10dea`（第 7 节的两个 Doctor P2，由用户提交并推送；复核 80 项相关测试通过）。本地与远端一致，工作区干净。
+- **确认的方案**：
+  - Core 提供按语音顺序读取转录的能力，RTC 消费这个有序接口；
+  - STT 保持并发，原始结果照常立即写入 Core；
+  - 不发送占位字幕，不修改客户端或 alphaavatar-web，不开始 Batch 3。
+
+### 8.1 Core：按说话顺序读取转录（`core/perception/transcripts.py`）
+
+- **待定状态**：`AwaitedTranscripts`，由 `PerceptionRuntime` 在同一把锁下随发布更新。
+  - 当前 generation 的每个已关闭片段（`SPEECH_SEGMENT`）开始等待转录；
+  - 等待在以下情况结束：为它发布 `TRANSCRIPT_SEGMENT` 或 `TRANSCRIPT_UNAVAILABLE`；更新的 generation 出现（`source_retired`）；该 generation 被 `SPEECH_CANCELLED` 取消（`source_cancelled`）；超过 1024 条上限（`capacity`）。
+  - 不使用 `active_speech_segments`：语音活动在片段关闭时就已结束。
+- **读取方**：`TranscriptReader`，`PerceptionRuntime.transcript_reader(consumer_id, hold_sec=5.0, max_held=64)`。
+  - **订阅起点**：创建时文本流的末尾；创建前已在等待的片段仍排在前面。
+  - **一致的读取**：每次读取在运行时的锁下读取文本流的新记录并核对待定状态。发布与状态更新在同一把锁下完成，所以“A 已不在等待”时 A 的结果一定已在本次读到的记录中。
+  - **交付**：某个终稿所在的 generation 仍在等待更早的片段时，它被暂存；读取循环照常摄取 A、B 及后续结果。A 结束后，交付 A，并连续交付其后已就绪的结果。
+  - **排序依据**：原始语音片段的媒体区间，即其单调时钟上的开始与结束；同一 generation 的片段不重叠。不依据转录返回顺序、UUID 字符串或不同流的游标。
+  - **隔离**：按会话（每个运行时一份）、语音来源和 generation 分开；不同来源和 generation 互不等待。
+  - **异步等待**：文本流的通知、待定状态的变化通知（结束而没有转录记录时），以及最早一组暂存结果的期限，三者先到者唤醒。不轮询，不忙等，不跨 await 持锁；唤醒用的 future 与读取在同一次加锁中登记，不会漏掉通知。
+  - **推进**：暂存超过 `hold_sec` 或超过 `max_held` 时，越过仍在等待的片段，原因写入读取结果的 `skipped` 和输入追踪（`perception.transcript_skipped`，原因 `hold_expired`、`capacity`）。这不是 STT 请求失败。之后才到的那段终稿记为 `late`，不再插入；已交付片段的重复结果记为 `duplicate`；文本流缺口记为 `stream_gap` 并附 `missed_count`。原始流和追踪照常保留这些结果。
+  - **关闭**：只释放自己对文本流的读取，不关闭共享运行时，也不影响其他读取方；重复关闭只释放一次；关闭后再读会报错；读取被取消时状态保持完整。
+- **媒体原点**：`PerceptionRuntime.started_at` 是会话的媒体原点；`RuntimeTimeRange.offsets_ms()` 在单调时钟上给出距原点的整毫秒数。
+
+### 8.2 生产者的终态上报（Router 的 `speech_transcription.py`）
+
+- **检查结果**：原来只有当前、未取消 generation 的 `final_empty`、`error`、`rejected`、`closed_without_final` 会发布 `TRANSCRIPT_UNAVAILABLE`。以下各种结束只写进追踪，没有通知 Core：
+  - flush（`cancelled`）；
+  - 非正常关闭：generation 退役，或 `input_rejected`、`commit_rejected`、`frame_gap`、`processing_error`；
+  - 输入缺口、`stale`、已退役或已取消 generation 的任何结束；
+  - 停止时的结束。
+  这样有序读取会一直等到期限才推进。
+- **修复**：除终稿外，每种结束都发布 `TRANSCRIPT_UNAVAILABLE`。
+  - 原来就发布的那部分保持不变：带 STT 的提示，`affects_input=True`；
+  - 其余（被丢弃的语音）为 `affects_input=False`，`system_notice_code=None`。
+  - Core 的 `transcript_unavailable` 新增 `affects_input`（默认 True），轮次判断只忽略 `affects_input=False` 的记录，所以模型侧处理不变。
+  - 不能用 `system_notice_code=None` 区分，因为 `STTBase.fallback_code` 默认就是 None，表示“不提示”，原本就会进入轮次判断。
+
+### 8.3 RTC：消费有序接口并携带媒体时间（`rtc/livekit/transcript/user.py`）
+
+- **读取**：`LiveKitUserTranscriptOutput` 改为读取 Core 的转录读取方（新增 `hold_sec`，默认 5），在启动时创建，关闭时只关闭自己的读取方。跳过记录在 debug 日志中。发送队列先进先出，两种协议依次发送，顺序由 Core 保证。
+- **时间**：每条字幕的媒体区间只算一次，来自原始语音片段的 Core `time_range`，即距会话媒体原点的整毫秒数（单调时钟，来源切换 generation 时不变），存入待发送项，两种出口共用。
+  - B 即使等 A 之后才发送，仍保留 B 自己的语音时间。
+  - **legacy**：`start_time` / `end_time` 不再固定为 0。锁定版本 `livekit` 1.1.2 的 `TranscriptionSegment` 为整数字段，协议为 `uint64`，未规定单位；JS 客户端 2.18.6 原样转成数字。单位由本契约规定为毫秒，并写入 RTC README。
+  - **文本流**：新增 `alphaavatar.media_start_ms`、`alphaavatar.media_end_ms`，以及 `alphaavatar.media_origin_unix_ms`（原点的墙钟时间）；原有的会话、来源、generation、片段身份不变。
+- **没有改动**：没有发送任何占位文本，没有修改客户端或 alphaavatar-web，没有引入客户端重排。
+
+### 8.4 测试
+
+- **Core**（`avatar-core/tests/test_transcript_reader.py`，15 项，事件门控，用“循环运行后读取仍未返回”判断暂存）：
+  - B 先完成时原始流已有 B，有序读取暂不交付，A 完成后交付 A、B；
+  - 多段逆序完成，按顺序连续交付；
+  - 前段失败、空结果、拒绝、取消、关闭无终稿、stale（参数化）之后，后段继续，不产生占位；
+  - 越过期限后迟到的 A 不倒插，原始流与追踪仍有它；
+  - 流缺口、容量上限、其他来源与 generation 切换、取消 generation、订阅起点；
+  - 多个读取方互不影响，重复关闭、关闭后读取、读取被取消；重复结果。
+- **Router**（`test_speech_transcription.py`）：
+  - 每种非终稿结束都进入 Core，`affects_input` 与提示和原来一致，被丢弃的语音为 False，轮次判断只接收原来那一种；
+  - Router → Core → 有序读取方：B 先完成时交付 A、B；A 的请求失败时交付 B，并说明 A 为 `error`。
+- **RTC**（新建 `avatar-rtc/tests/test_user_transcript.py`，并加入 pytest 的 `testpaths`；此前 RTC 包没有任何测试）：用房间测试替身检查实际发送内容。
+  - 两种协议的文字顺序、片段身份和媒体区间一致；
+  - B 等待 A 后才发送，仍保留 B 原来的语音时间；
+  - 前段没有文字时只发送后段。
+- **既有保证**：配置链上的 Turn 与模型输入顺序、截止期限、Doctor 测量等用例都在全量运行中通过（见 8.5）。
+
+### 8.5 验证
+
+- **定向测试**：
+  - Core 读取方 15 项连续 3 次通过；
+  - Router 的转录测试 20 项连续 3 次通过；
+  - RTC 2 项通过。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1814 passed（8 分 14 秒），比上一轮多 20 项，即本轮新增的 Core 15、Router 3、RTC 2；配置链的 Turn 与模型输入顺序、截止期限和 Doctor 测量用例都在其中。
+- **检查**：
+  - `uv lock --check`、`check_workspace.py`、`ruff check .`、`ruff format --check .`（978 个文件）通过；
+  - `check_docs.py` 108 份，0 个问题；`git diff --check` 通过；
+  - 文档站从带本轮改动的本地克隆构建：76 个测试通过，check-export 858 个地址，文档站仓库没有改动。
+- **修复前的失败证据**（1d653ce5 的生产代码置于 `PYTHONPATH` 之前）：
+  - 用同一个房间替身驱动当时的 `LiveKitUserTranscriptOutput`：B 先完成时，两种协议都先发送 B（“plus three?”）再发送 A（“What is two”），legacy 的 `start_time` / `end_time` 都是 0。
+  - 新的 RTC 测试在旧代码上失败（没有 `started_at`）；Router 的终态测试失败（没有 `affects_input`，被丢弃语音的结束没有发布）；Core 读取方测试无法导入（接口不存在）。
+- **清理**：没有残留的 `__pycache__`；AlphaAvatar-web 没有改动。
+
+### 8.6 CI
+
+- **`1d653ce5f3f29bdc33d3374d4127edb9b5a10dea` 自己的运行**（交接时查询一次，push 触发，尝试 1）：
+  - Quality 50507565790、Linux package 50507565826、macOS package 50507565804、Docs site 50507566212、iOS App 50507565800 全部通过（iOS 第一次查询时仍在运行，交接前再查一次已完成）；
+  - Release 未触发。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+### 8.7 未验证项与状态
+
+- **离线证据**：Core、Router 和 RTC 的上述测试都是离线测试替身，RTC 用房间替身而不是真实 LiveKit 服务。
+- **真实服务**：没有在真实 LiveKit 房间、真实 STT 服务和外部 Demo 上验证字幕显示，留到 v0.7.0 最后的人工验收。
+- **状态**：停在审查；不开始 Batch 3。

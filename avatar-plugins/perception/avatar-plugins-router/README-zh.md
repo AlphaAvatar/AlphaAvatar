@@ -26,7 +26,7 @@ RTC -> PerceptionRuntime.audio -> AudioActivityProcessor
     -> TRANSCRIPT_SEGMENT
 ```
 
-每个来源拥有独立的 VAD／分段状态。前导音频和有界队列使输入接入与转录和模型延迟相互隔离。语音工厂来自 `runtime.foundation.voice`（VoiceBundle）；Router 拥有借用的流／请求，而不是工厂的生命周期。
+每个来源拥有独立的 VAD／分段状态。前导音频和有界队列使输入接入与转录和模型延迟相互隔离。每个片段的转录都在 Core 中结束：`TRANSCRIPT_SEGMENT`，或在其他任何结束情况下的 `TRANSCRIPT_UNAVAILABLE`。只有轮次判断此前就会收到的、当前 generation 片段的结束（带 STT 的提示），`affects_input` 才为真；被丢弃的语音（取消、退役、flush、其流关闭或处理器停止）为假，轮次判断忽略它，Core 的有序转录读取方不再等待它。语音工厂来自 `runtime.foundation.voice`（VoiceBundle）；Router 拥有借用的流／请求，而不是工厂的生命周期。
 
 ## 🎯 寻址与对话焦点
 

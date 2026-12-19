@@ -35,6 +35,7 @@ from .schemas import (
 from .source_registry import MediaSourceRegistry
 from .stream import PerceptionStream, StreamRead
 from .timeline import EnvAnnotationRenderer, PerceptionTimeline
+from .transcripts import AwaitedTranscripts, TranscriptReader
 from .window import PerceptionWindow, PerceptionWindowBuilder
 
 
@@ -111,6 +112,8 @@ class PerceptionRuntime:
         self.session_id = session_id
         self.clock = clock or RuntimeClock()
         self.input_trace = input_trace if input_trace is not None else InputTrace()
+        # The session's media origin: times its consumers give relative to the session.
+        self.started_at = self.clock.now()
 
         # Visual
         self.video = PerceptionStream[EnvObservation](
@@ -174,6 +177,9 @@ class PerceptionRuntime:
         self._speech_idle_event = asyncio.Event()
         self._speech_idle_event.set()
         self._last_speech_idle_cutoff = self._capture_cutoff_locked()
+        # Closed segments awaiting their transcript, apart from speech activity, which ends
+        # at the close: what transcript readers wait on.
+        self._awaited_transcripts = AwaitedTranscripts(self.input_trace)
 
     @property
     def latest_event_sequence(self) -> int:
@@ -239,6 +245,11 @@ class PerceptionRuntime:
             self._speech_generations[source.source_id] = (
                 source.source_generation,
                 observation.kind == ObservationKind.SPEECH_CANCELLED,
+            )
+            self._awaited_transcripts.retire(
+                source.source_id,
+                source.source_generation,
+                cancelled=observation.kind == ObservationKind.SPEECH_CANCELLED,
             )
             if len(self._speech_generations) > self._MAX_SPEECH_SOURCES:
                 self._speech_generations.pop(next(iter(self._speech_generations)))
@@ -315,6 +326,13 @@ class PerceptionRuntime:
     def _publish_observation_locked(self, observation: EnvObservation) -> PerceptionEvent | None:
         if not self._accept_speech_locked(observation):
             return None
+
+        source = observation.source
+        self._awaited_transcripts.observe(
+            observation,
+            current=self._speech_generations.get(source.source_id)
+            == (source.source_generation, False),
+        )
 
         stream_name = self._STREAM_BY_OBSERVATION_KIND.get(observation.kind)
         stream_sequence = None
@@ -686,6 +704,22 @@ class PerceptionRuntime:
 
     def commit_observations(self, window: PerceptionWindow) -> None:
         self.window_builder.commit(window)
+
+    def transcript_reader(
+        self, *, consumer_id: str, hold_sec: float = 5.0, max_held: int = 64
+    ) -> TranscriptReader:
+        """Finals of the text stream in the order spoken, per source generation, from now on
+        (see ``perception.transcripts``): ``hold_sec`` is how long a final waits for an earlier
+        segment's transcript, ``max_held`` how many may wait at once."""
+        return TranscriptReader(
+            consumer_id=consumer_id,
+            text=self.text,
+            awaited=self._awaited_transcripts,
+            lock=self._lock,
+            trace=self.input_trace,
+            hold_sec=hold_sec,
+            max_held=max_held,
+        )
 
     def clear_observation_consumer(
         self, consumer_id: str, *, streams: set[PerceptionStreamKind] | None = None

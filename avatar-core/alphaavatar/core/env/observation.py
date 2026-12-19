@@ -223,10 +223,24 @@ class EnvObservation:
 
     @classmethod
     def transcript_unavailable(
-        cls, *, outcome: str, reason: str, system_notice_code: str | None, **kwargs: Any
+        cls,
+        *,
+        outcome: str,
+        reason: str,
+        system_notice_code: str | None,
+        affects_input: bool = True,
+        **kwargs: Any,
     ) -> EnvObservation:
+        """A segment's transcription ended without a transcript. ``affects_input``: its input
+        is to say so; False when its speech was dropped (cancelled, retired, flushed, its
+        stream closed), which only tells readers waiting on the segment that it ended."""
         metadata = dict(kwargs.pop("metadata", None) or {})
-        metadata.update(outcome=outcome, reason_code=reason, system_notice_code=system_notice_code)
+        metadata.update(
+            outcome=outcome,
+            reason_code=reason,
+            system_notice_code=system_notice_code,
+            affects_input=affects_input,
+        )
         return cls._create(kind=ObservationKind.TRANSCRIPT_UNAVAILABLE, metadata=metadata, **kwargs)
 
     @classmethod

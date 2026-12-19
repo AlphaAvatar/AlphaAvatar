@@ -26,7 +26,7 @@ RTC -> PerceptionRuntime.audio -> AudioActivityProcessor
     -> TRANSCRIPT_SEGMENT
 ```
 
-Each source owns independent VAD/segmentation state. Pre-roll and bounded queues keep ingestion separate from transcription and model latency. Voice factories come from `runtime.foundation.voice` (VoiceBundle); Router owns borrowed streams/requests, not the factory lifecycle.
+Each source owns independent VAD/segmentation state. Pre-roll and bounded queues keep ingestion separate from transcription and model latency. Every segment's transcription ends in Core: a `TRANSCRIPT_SEGMENT`, or a `TRANSCRIPT_UNAVAILABLE` for any other end. Only the end of a live generation's segment that turn taking heard of before, with the STT's notice, has `affects_input`; dropped speech (cancelled, retired, flushed, its stream closed or the processor stopped) has it false, so turn taking ignores it and Core's ordered transcript readers stop waiting for it. Voice factories come from `runtime.foundation.voice` (VoiceBundle); Router owns borrowed streams/requests, not the factory lifecycle.
 
 ## 🎯 Addressing and conversation focus
 

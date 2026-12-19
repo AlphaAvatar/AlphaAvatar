@@ -199,6 +199,7 @@ class Listening:
     stt: OfflineSTT
     # Each transcript wait as Turn Taking began it, its timer with it: the deadline it set.
     waits: list[TranscriptWait] = field(default_factory=list)
+    transcription: SpeechTranscriptionProcessor | None = None
 
     def speech(self, generation: int = 1) -> PerceptionSourceRef:
         return PerceptionSourceRef("router:speech:microphone", generation)
@@ -272,6 +273,7 @@ async def listening(
 
     monkeypatch.setattr(coordinator, "TranscriptWait", began)
     transcription = SpeechTranscriptionProcessor(runtime=runtime, stt=stt, close_timeout_sec=1)
+    listening.transcription = transcription
     # A generous transcript budget unless a test exercises its expiry deliberately.
     settings = {"transcript_wait_sec": HANG_GUARD}
     turns = turn_taking.TurnTakingProcessor(
@@ -762,3 +764,96 @@ async def test_cancelled_speech_epoch_cancels_its_input_and_ignores_later_frames
     reasons = [record["reason"] for record in listening.records("perception.speech_ignored")]
     assert reasons == ["segment_terminal", "speech_source_cancelled"]
     assert runtime.turn.latest is None
+
+
+def ends(listening: Listening) -> dict[str, tuple[str, str, bool, str | None]]:
+    """Each segment's end without a final, as Core got it: (outcome, reason, whether it
+    affects the input, its notice)."""
+    items = listening.runtime.perception.text.read_range(after_seq=0).items
+    return {
+        item.segment.segment_id: (
+            item.metadata["outcome"],
+            item.metadata["reason_code"],
+            item.metadata["affects_input"],
+            item.metadata["system_notice_code"],
+        )
+        for item in items
+        if item.kind == ObservationKind.TRANSCRIPT_UNAVAILABLE
+    }
+
+
+async def test_every_end_without_a_final_reaches_core_and_only_a_live_ones_affects_the_input(
+    listening: Listening,
+) -> None:
+    # VOI-03: an ordered transcript reader waits on every closed segment, so none may end
+    # silently; turn taking hears of those it heard of before, and of no other.
+    runtime, source = listening.runtime, listening.speech()
+    listening.utter(source, "flushed")
+    await wait_until(
+        lambda: listening.stt.streams and listening.stt.streams[0].committed, "no commit"
+    )
+    (stream,) = listening.stt.streams
+    stream.emit(TranscriptionEventType.ERROR, "flushed", reason_code="input_flushed")
+    listening.utter(source, "failed")
+    await wait_until(lambda: "failed" in stream.committed, "the second never committed")
+    stream.emit(TranscriptionEventType.ERROR, "failed", reason_code="provider_error")
+    listening.utter(source, "retired")
+    await wait_until(lambda: "retired" in stream.committed, "the third never committed")
+    # The source's next generation retires the first: its segment awaiting STT is cancelled.
+    listening.frame(listening.speech(2), "next", 1)
+    await wait_until(lambda: "retired" in ends(listening), "the retired segment never ended")
+    listening.utter(listening.speech(2), "stopped", frames=2)
+    await wait_until(
+        lambda: len(listening.stt.streams) == 2 and listening.stt.streams[1].committed, "no commit"
+    )
+    assert listening.transcription is not None
+    await listening.transcription.stop()
+
+    assert ends(listening) == {
+        "flushed": ("cancelled", "input_flushed", False, None),
+        "failed": ("error", "provider_error", True, None),  # As before: this STT has no notice
+        "retired": ("cancelled", "source_generation_retired", False, None),
+        # Stopped while still transcribed: its stream ends without its final.
+        "stopped": ("closed_without_final", "missing_final", False, None),
+        "next": ("closed_without_final", "missing_final", False, None),  # Never closed
+    }
+    # Turn taking took the failed one's end, and neither dropped one's.
+    unavailable = [r for r in listening.records("input.transcript") if r["state"] == "unavailable"]
+    identity = runtime.perception.input_trace.identity
+    assert [r["segment_id"] for r in unavailable] == [identity("failed")]
+
+
+@pytest.mark.parametrize("first", ["final", "error"])
+async def test_finals_come_to_a_transcript_reader_in_the_order_spoken_whichever_ended_first(
+    listening: Listening, first: str
+) -> None:
+    runtime, source = listening.runtime, listening.speech()
+    reader = runtime.perception.transcript_reader(consumer_id="captions")
+    listening.utter(source, "segment-a")
+    listening.utter(source, "segment-b")
+    await wait_until(
+        lambda: listening.stt.streams and len(listening.stt.streams[0].committed) == 2, "no commit"
+    )
+    (stream,) = listening.stt.streams
+    stream.emit(TranscriptionEventType.FINAL_TRANSCRIPT, "segment-b", "plus three?")
+    await wait_until(listening.transcripts, "the later final never reached Core")
+    pending = asyncio.create_task(reader.read())
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not pending.done()  # Held while segment-a is still transcribed
+
+    if first == "final":
+        stream.emit(TranscriptionEventType.FINAL_TRANSCRIPT, "segment-a", "What is two")
+    else:
+        stream.emit(TranscriptionEventType.ERROR, "segment-a", reason_code="provider_error")
+    async with asyncio.timeout(HANG_GUARD):
+        found = await pending
+    given = [observation.payload.text for observation in found.delivered]
+    if first == "final":
+        assert (given, found.skipped) == (["What is two", "plus three?"], ())
+    else:
+        assert given == ["plus three?"]
+        assert [(skip.reason, skip.segment.segment_id) for skip in found.skipped] == [
+            ("error", "segment-a")
+        ]
+    reader.close()
