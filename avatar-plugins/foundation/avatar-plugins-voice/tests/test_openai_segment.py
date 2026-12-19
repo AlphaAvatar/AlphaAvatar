@@ -683,6 +683,46 @@ async def test_four_requests_go_at_once_by_default_and_a_fifth_waits_for_one_to_
     )
 
 
+async def test_five_committed_at_once_the_fifth_records_four_queued_before_it_and_waits(
+    caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
+) -> None:
+    # Review of db95db9: committed back to back, before any request began, none was under way
+    # at any commit; the fifth had four queued before it, and its log says so.
+    caplog.set_level(logging.DEBUG, logger="alphaavatar")
+    service = TranscriptionService(after=0)
+    service.gate(1, 2, 3, 4, 5)
+    server, url = await serve(service, owned_addresses)
+    stt = OpenAISegmentSTT(model="gpt-4o-transcribe", api_key="sk-fictional", base_url=url)
+    stream = stt.stream(source_id="microphone")
+    try:
+        for n in range(1, 6):  # No await between them: one burst for the stream to take in
+            for _ in range(10):
+                stream.push_frame(
+                    AudioFrame(16_000, 1, 160, bytes([n]) * 320), segment_id=f"seg-{n}"
+                )
+            assert stream.commit_segment(f"seg-{n}")
+        await arrived(service, 1, 2, 3, 4)
+        assert 5 not in service.received
+        service.release(3)
+        await arrived(service, 5)
+        assert service.order.index(("answered", 3)) < service.order.index(("received", 5))
+        service.release()
+        await settled(stream, [f"seg-{n}" for n in range(1, 6)])
+    finally:
+        service.release()
+        await stream.aclose()
+        server.close()
+        await server.wait_closed()
+
+    timed = requests(caplog)
+    ahead = [
+        (timed[f"seg-{n}"]["running_at_commit"], timed[f"seg-{n}"]["waiting_at_commit"])
+        for n in range(1, 6)
+    ]
+    assert ahead == [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4)]
+    assert timed["seg-5"]["request_limit"] == 4
+
+
 async def test_failed_and_timed_out_requests_settle_their_own_segments_and_the_others_go_on(
     owned_addresses: set[object],
 ) -> None:

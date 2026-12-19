@@ -315,7 +315,8 @@ def carried(*segments: dict, limit: int | None = 4) -> TurnObservation:
     """The turn, its request carrying a transcript of each of ``segments`` in place of the one
     segment: absolute ms of its speech (``spoken``), close, commit, request start, final and
     request end, and what its plugin says was running and waiting at its commit (``limit``
-    None: a plugin that times no request start nor what was ahead of it)."""
+    None: a plugin that times no request start nor what was ahead of it). A segment's
+    ``lost`` names the trace records (stages) or plugin fields it is without."""
     steps, logs = [], []
     for index, s in enumerate(segments):
         segment, at = f"seg-{index}", 40 + 10 * index
@@ -353,9 +354,17 @@ def carried(*segments: dict, limit: int | None = 4) -> TurnObservation:
                 "started_time_ns": s["started"] * MS,
                 "request_limit": limit,
                 "running_at_commit": s.get("running", 0),
-                "waiting_at_commit": 0,
+                "waiting_at_commit": s.get("waiting", 0),
             }
-        logs.append(log(s["ended"], "stt.request", **fields))
+        lost = set(s.get("lost", ()))
+        steps = [
+            r
+            for r in steps
+            if not (r["stage"] in lost and r.get("segment_id") == identity(segment))
+        ]
+        logs.append(
+            log(s["ended"], "stt.request", **{k: v for k, v in fields.items() if k not in lost})
+        )
     found = observation(trace=steps, logs=logs)
     replaced = {"perception.speech_closed", "stt.commit", "stt.terminal", "model.request_input"}
     found.trace = [
@@ -394,7 +403,7 @@ def test_an_earlier_segments_transcript_coming_last_is_said_and_never_added_to_t
     assert (shown["stt_transcripts"].value, shown["stt_requests_at_once"].value) == (2.0, 2.0)
     assert (shown["stt_slot_wait"].value, shown["stt_slot_wait"].note) == (
         0.0,
-        "none waited: a request was free at each commit",
+        "none waited: fewer requests than run at once were ahead of each",
     )
     # The request parted into its steps is the one the Turn waited for last: the first's.
     assert shown["stt_queue"].value == 1.0 and shown["stt_request_to_final"].value == 699.0
@@ -439,11 +448,83 @@ def test_a_segment_committed_with_every_request_under_way_shows_its_wait_for_one
     assert shown["stt_requests_at_once"].value == 1.0
     assert (shown["stt_slot_wait"].value, shown["stt_slot_wait"].note) == (
         410.0,
-        "committed while every request it allows was under way",
+        "committed behind as many requests as run at once",
     )
     # The last spoken segment's own transcript came last: its transcription held the wait.
     assert (shown["stt_last_spoken"].value, shown["stt_trailing"].value) == (500.0, 0.0)
     assert shown["input"].value == 600.0
+
+
+def test_five_committed_at_once_the_fifth_waits_behind_four_queued_none_yet_under_way() -> None:
+    # Review of db95db9, P2: committed back to back, before any request began, each found none
+    # under way; the fifth still had four queued before it, as many as run at once.
+    found = carried(
+        *(
+            {"spoken": (100 * n, 100 * n + 50), "closed": 600 + n, "committed": 601 + n}
+            | {"started": 602 + n, "final": 800 + n, "ended": 810 + n, "waiting": n}
+            for n in range(4)
+        ),
+        {"spoken": (400, 450), "closed": 604, "committed": 605, "started": 1015}
+        | {"final": 1300, "ended": 1310, "waiting": 4},
+    )
+    shown = figures(scenario(found))
+    assert (shown["stt_slot_wait"].value, shown["stt_slot_wait"].note) == (
+        410.0,
+        "committed behind as many requests as run at once",
+    )
+    assert shown["stt_requests_at_once"].value == 4.0
+
+
+@pytest.mark.parametrize("field", ["waiting_at_commit", "running_at_commit", "request_limit"])
+def test_a_slot_wait_missing_what_was_ahead_is_not_measured_never_zero(field: str) -> None:
+    found = carried(
+        EARLY | {"final": 1500, "ended": 1510},
+        LATE | {"final": 1200, "ended": 1210, "lost": (field,)},
+    )
+    shown = figures(scenario(found))
+    assert shown["stt_slot_wait"].value is None
+    assert (
+        shown["stt_slot_wait"].note
+        == "not measured: its STT plugin does not say what was ahead of each"
+    )
+
+
+@pytest.mark.parametrize(
+    "lost", [("perception.speech_closed", "stt.commit"), ("perception.speech_closed",)]
+)
+def test_a_speech_order_the_trace_lost_is_not_guessed_and_the_wait_for_every_transcript_stays(
+    lost: tuple[str, ...],
+) -> None:
+    # Review of db95db9, P2: spoken A then B, B's records lost from the trace (it may drop
+    # them). With its close and commit gone, A is not taken for the last spoken, nor B for a
+    # trailing earlier segment: the order is not known.
+    found = carried(
+        EARLY | {"final": 1100, "ended": 1110}, LATE | {"final": 1550, "ended": 1560, "lost": lost}
+    )
+    result = scenario(found)
+    shown = figures(result)
+    if lost == ("perception.speech_closed",):
+        # Its commit is left: every segment's commit orders them, B the last spoken.
+        assert [t["last_spoken"] for t in result.transcriptions] == [False, True]
+        assert (shown["stt_last_spoken"].value, shown["stt_trailing"].value) == (None, 0.0)
+        return
+
+    # Input still runs from the last voiced sample to the last transcript in.
+    assert shown["input"].value == 550.0
+    assert shown["input.vad_close"].value is None
+    assert shown["input.vad_close"].note.endswith("its segments' speech order was not recorded")
+    assert shown["input.final_transcript"].value == 550.0
+    assert shown["input.final_transcript"].merged == ("vad_close",)
+    for name in ("stt_last_spoken", "stt_trailing"):
+        assert (shown[name].value, shown[name].note) == (
+            None,
+            "its segments' speech order was not recorded",
+        )
+    # Which came last is known; which was spoken last is not.
+    assert [(t["position"], t["last_spoken"], t["came_last"]) for t in result.transcriptions] == [
+        (None, None, False),
+        (None, None, True),
+    ]
 
 
 def test_without_a_request_start_from_the_plugin_the_overlap_and_slot_wait_are_not_guessed() -> (
@@ -461,7 +542,7 @@ def test_without_a_request_start_from_the_plugin_the_overlap_and_slot_wait_are_n
     assert shown["stt_slot_wait"].value is None
     assert (
         shown["stt_slot_wait"].note
-        == "not measured: its STT plugin does not say what ran before each"
+        == "not measured: its STT plugin does not say what was ahead of each"
     )
     # What the trace itself recorded is still told: the trailing earlier segment.
     assert (shown["stt_last_spoken"].value, shown["stt_trailing"].value) == (100.0, 300.0)

@@ -162,3 +162,69 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 
 - 本轮修改停在审查。
 - 审查通过、提交并核对对应提交的 CI 之后，再进入 Batch 3：先处理长操作的恢复与幂等前提，再做 Setup、配置原文编辑与安全保存、默认 bundle、凭据、Doctor、Avatar 启停和更新；Batch 3 使用自己的日志。
+
+## 7. db95db9 复核修复（2026-12-19）
+
+### 7.0 开始状态与范围
+
+- **基线**：`db95db9fb17eb7d7333549f4befa58924d8da9ef`（第 0–6 节的内容，由用户提交）。本地与远端一致，工作区干净。
+- **复核结论**：独立日志和测试目录调整没有阻断问题；还有两个 Doctor 的 P2，先修复，再关闭这轮 STT/Doctor 收尾。复核方复跑 73 项 STT/Doctor 正式测试通过；Host 全链路测试受复核环境的 Unix socket 权限限制，没有独立复跑全部 1787 项。
+
+### 7.1 P2：真实的额度等待被报告为 0
+
+- **原因**：`stt_slot_wait` 只看 `running_at_commit`，忽略排在前面的待执行任务（`waiting_at_commit`）。连续提交五段、默认四路时，请求 worker 还没调度到，五段记录的 running 都是 0，但第五段前面已有四个排队，仍须等待空位。复核方复现：第五段排队 410 ms，`stt_slot_wait` 却为 0，并称没有等待。
+- **修复**：
+  - 一段提交时，前面的请求（进行中的加上排在它之前的）达到插件的同时上限，才算等待空位。
+  - 四个字段（`queue_ms`、`request_limit`、`running_at_commit`、`waiting_at_commit`）任一缺失都记为未测量，不当作 0。
+  - note 改为 “committed behind as many requests as run at once” 和 “none waited: fewer requests than run at once were ahead of each”。
+- **回归**：
+  - 合成时间线：五段集中提交，前四段 running 0、waiting 0–3，第五段 waiting 4 → 410 ms 并注明；三个字段各自缺失时均为未测量。
+  - 插件：五段在一次突发中提交，没有让出事件循环，日志记录为 (0,0)…(0,4)；第五段的请求在一个请求结束后才发出。这证明生产者如实记录了复核方的场景。
+  - Doctor 真实链路场景的 note 文字同步。
+
+### 7.2 P2：部分时序证据缺失时误判终段和拖尾
+
+- **原因**：`_spoken()` 把无法排序的段排除，再取剩余段中的最后一个当作终段，并且混用两种证据（语音结束时间和提交时间）。复核方复现：实际顺序 A→B，B 的 close 与 commit 记录缺失，报告把 A 标为终段，并把 B 描述为“前段拖尾 450 ms”。InputTrace 本身允许丢记录，所以这个分支必须覆盖。
+- **修复**：
+  - 说出的顺序只用一种证据，所有段都有才用：优先每段关闭记录的语音结束时间，其次每段的提交时间。
+  - 任何一段缺失时顺序为未知：最后说出的段、它的 VAD close、`stt_last_spoken` 与 `stt_trailing` 都为未观测（“its segments' speech order was not recorded”），`input.vad_close` 并入下一行；整体转录齐备的时刻（Final transcript）与 input 总耗时保留。
+  - `transcriptions` 中的位置和 `last_spoken` 为 None，`came_last` 仍按终稿时间给出。
+  - 只有一段时，它的顺序自明。
+- **回归**：B 的 close 与 commit 都缺失时如上；只缺 close 时，按每段的提交时间排出顺序，B 仍是终段。
+
+### 7.3 RTC 字幕的顺序（方案待定，本轮不改代码）
+
+- **确认**：复核方确认用户字幕出口（`LiveKitUserTranscriptOutput`）按结果到达顺序发送。文本属性没有媒体时间，legacy 字幕的 `start_time` / `end_time` 都是 0，客户端仅凭现有消息无法可靠恢复语音顺序。Turn 和模型输入的说话顺序保证没有延伸到 RTC 字幕。
+- **用户决定**：不登记缺陷，要修复；本轮先完成两个 P2，修复方案另行给出。修复不放在 App 侧，而在 Host/RTC 侧。
+- **现有客户端**：本仓库 App 的交互页面仍是占位。外部 Demo（AlphaAvatar-web）用 `useSessionMessages`，它只保留文本、接收时间和发送者，丢掉文本流的属性，并按首次收到的时间排序。所以只给 RTC 消息加字段，现有 Demo 不会改变显示。
+- **改动**：没有修改 AlphaAvatar-web。Roadmap VOI-03 与 Voice README 仍说明字幕按到达顺序发送。
+
+### 7.4 文档
+
+- `docs/cli/doctor(-zh).md`：`stt_slot_wait` 的定义（前面的请求包括排队的；缺字段不当作 0）；说出顺序的证据，以及顺序未知时终段为未观测。
+
+### 7.5 验证
+
+- **测试**：
+  - `avatar-host/tests/doctor/test_measure.py`：33 passed；
+  - Doctor 目录加 CLI 的 Doctor 与渲染测试：136 passed（含经真实链路的多段场景）；
+  - `test_openai_segment.py`：连续 3 次 47 passed；
+  - 全仓库 `uv run --no-sync pytest -p no:cacheprovider`：1794 passed（8 分 15 秒）。
+- **检查**：`uv lock --check`、`check_workspace.py`、`ruff check .`、`ruff format --check .` 通过；`check_docs.py` 108 份，0 个问题；`git diff --check` 通过；文档站从带本轮改动的本地克隆构建，结果见交接。
+- **在 db95db9 上的失败证据**（该提交的 `measure.py` 置于 `PYTHONPATH` 之前）：新增的 6 个测量用例中 5 个失败。
+  - 集中提交：报告 0 并称“none waited”；
+  - 三种缺字段：报告 0，或旧的说明文字；
+  - B 的 close 与 commit 丢失：把 A 当作终段。
+  - 只丢 close 的那一个在旧代码上也通过，因为提交时间仍能排序。
+- **清理**：没有残留的 `__pycache__`；AlphaAvatar-web 没有改动。
+
+### 7.6 CI
+
+- **`db95db9fb17eb7d7333549f4befa58924d8da9ef` 自己的运行**（交接时查询一次，push 触发，尝试 1）：Quality 50499111125、Linux package 50499111142、macOS package 50499111116、iOS App 50499111103、Docs site 50499111466 全部通过；Release 未触发（只在 `v*` 标签上运行）。复核时 Quality 和 iOS 仍在运行，现已完成并通过。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+### 7.7 状态
+
+- 两个 P2 已修复并补回归，停在审查。
+- RTC 字幕顺序：修复方案已提交给用户，待确认后实施。
+- 第 5 节的未验证项不变：真实服务的并发测量，以及完整的人工验收。

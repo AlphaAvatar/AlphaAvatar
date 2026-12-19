@@ -498,23 +498,27 @@ class _Turn:
             None,
         )
 
-    def _spoken(self, finals: list[dict]) -> list[dict]:
-        """The finals in the order their segments were spoken: by where each segment's speech
-        ended, as its close recorded it, else by its commit to STT, which follows each close in
-        that order. A final whose segment recorded neither has no place and is left out."""
-        placed = []
-        for final in finals:
-            closed = self._trace("perception.speech_closed", segment_id=final.get("segment_id"))
-            at = closed.get("end_time_ns") if closed is not None else None
-            if at is None:
-                at = self._at(self._trace("stt.commit", segment_id=final.get("segment_id")))
-            if at is not None:
-                placed.append((at, final))
-        return [final for _, final in sorted(placed, key=lambda item: item[0])]
+    def _spoken(self, finals: list[dict]) -> list[dict] | None:
+        """The finals in the order their segments were spoken, or None when the trace cannot
+        tell it: by where each segment's speech ended, as every one's close recorded it, else
+        by every one's commit to STT, which follows each close in that order. One kind of
+        evidence for all of them, never mixed; the trace may lose records, and a segment left
+        out would make another look last. One final is its own order."""
+        if len(finals) <= 1:
+            return list(finals)
+
+        segments = [final.get("segment_id") for final in finals]
+        closed = [self._trace("perception.speech_closed", segment_id=s) for s in segments]
+        ends = [c.get("end_time_ns") if c is not None else None for c in closed]
+        if None in ends:
+            ends = [self._at(self._trace("stt.commit", segment_id=s)) for s in segments]
+        if None in ends:
+            return None
+        return [final for _, final in sorted(zip(ends, finals, strict=True), key=lambda x: x[0])]
 
     def _last_finals(self) -> tuple[dict | None, dict | None]:
-        """The last spoken segment's final, and the last final to come: with it, every
-        transcript the request carries was in."""
+        """The last spoken segment's final, None when the speech order is not known, and the
+        last final to come: with it, every transcript the request carries was in."""
         finals = self._finals()
         spoken = self._spoken(finals)
         last = max(finals, key=lambda r: r["recorded_time_ns"]) if finals else None
@@ -527,12 +531,11 @@ class _Turn:
         if last_spoken is None or last is None or last is last_spoken:
             return None
 
-        spoken = self._spoken(self._finals())
-        where = f"segment {spoken.index(last) + 1} of {len(spoken)}" if last in spoken else None
+        spoken = self._spoken(self._finals()) or []
         later = round((self._at(last) - self._at(last_spoken)) / 1e6, 3)
         return (
-            f"an earlier segment's transcript came last ({where or 'its order not recorded'}), "
-            f"{later:g} ms after the last spoken segment's"
+            f"an earlier segment's transcript came last (segment {spoken.index(last) + 1} of "
+            f"{len(spoken)}), {later:g} ms after the last spoken segment's"
         )
 
     def transcriptions(self) -> tuple[dict[str, Any], ...]:
@@ -540,13 +543,14 @@ class _Turn:
         voiced sample, on the one clock, when its segment's speech began and ended, closed and
         was committed, its request began, its final came and its request ended; its wait in
         the plugin's queue and what was ahead of it when committed. Whether it is the last
-        spoken, and whether it came last. Only what its producers recorded."""
+        spoken (None while the order is not known), and whether it came last. Only what its
+        producers recorded."""
         finals = self._finals()
         spoken = self._spoken(finals)
         last_spoken, last = self._last_finals()
-        unplaced = [final for final in finals if final not in spoken]
+        placed = list(enumerate(spoken, 1)) if spoken is not None else [(None, f) for f in finals]
         found = []
-        for position, final in [*enumerate(spoken, 1), *((None, f) for f in unplaced)]:
+        for position, final in placed:
             closed = self._trace("perception.speech_closed", segment_id=final.get("segment_id"))
             commit = self._trace("stt.commit", segment_id=final.get("segment_id"))
             timed = self._request_of(final)
@@ -565,7 +569,7 @@ class _Turn:
                     "running_at_commit": fields.get("running_at_commit"),
                     "waiting_at_commit": fields.get("waiting_at_commit"),
                     "request_limit": fields.get("request_limit"),
-                    "last_spoken": final is last_spoken,
+                    "last_spoken": None if spoken is None else final is last_spoken,
                     "came_last": final is last,
                 }
             )
@@ -1064,32 +1068,33 @@ class _Turn:
             )
         )
 
+        # A segment waited for a free request when those ahead of it at its commit, under way
+        # or queued before it, filled what the plugin runs at once. A field missing is not 0.
+        keys = ("queue_ms", "request_limit", "running_at_commit", "waiting_at_commit")
         held = [
             r.fields
             for r in timed
-            if r is not None and r.fields.get("running_at_commit") is not None
+            if r is not None and all(r.fields.get(k) is not None for k in keys)
         ]
         waited = [
             float(f["queue_ms"])
             for f in held
-            if f.get("queue_ms") is not None
-            and f.get("request_limit") is not None
-            and f["running_at_commit"] >= f["request_limit"]
+            if f["running_at_commit"] + f["waiting_at_commit"] >= f["request_limit"]
         ]
         if not finals:
             wait, note = None, none
         elif len(held) < len(finals):
-            wait, note = None, "not measured: its STT plugin does not say what ran before each"
+            wait, note = None, "not measured: its STT plugin does not say what was ahead of each"
         elif waited:
-            wait, note = max(waited), "committed while every request it allows was under way"
+            wait, note = max(waited), "committed behind as many requests as run at once"
         else:
-            wait, note = 0.0, "none waited: a request was free at each commit"
+            wait, note = 0.0, "none waited: fewer requests than run at once were ahead of each"
         found.append(
             Metric(
                 "stt_slot_wait",
                 wait,
                 "ms",
-                "segment committed, every request under way",
+                "segment committed behind a full set of requests",
                 "its request started",
                 boundary,
                 int(wait is not None),
@@ -1102,7 +1107,11 @@ class _Turn:
             if last_spoken is not None
             else None
         )
-        own = "the last spoken segment's close or final was not recorded"
+        own = (
+            "its segments' speech order was not recorded"
+            if last_spoken is None
+            else "the last spoken segment's close or final was not recorded"
+        )
         found += [
             self._metric(
                 "stt_last_spoken",

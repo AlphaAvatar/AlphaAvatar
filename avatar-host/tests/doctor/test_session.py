@@ -1000,7 +1000,7 @@ def test_segments_transcribed_at_once_are_measured_as_they_ran_and_heard_in_spee
         assert second["request_started_ms"] >= first["request_ended_ms"]
         assert value["stt_requests_at_once"] == 1 and value["stt_slot_wait"] > 0
         assert metric["stt_slot_wait"]["note"] == (
-            "committed while every request it allows was under way"
+            "committed behind as many requests as run at once"
         )
 
 

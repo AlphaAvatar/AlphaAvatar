@@ -312,7 +312,11 @@ from the final speech to the last of them in: the wait the Turn had, never reque
 together. Its VAD close is the last spoken segment's. When that segment's transcript came last,
 `input.final_transcript` is its own transcription; when an earlier segment's came after it, the
 row's note says which and how much later, and `stt_last_spoken` and `stt_trailing` part the row
-at the last spoken segment's final. Each segment's times are in `transcriptions` (JSON), in the
+at the last spoken segment's final. The order spoken comes from every segment's close (where its
+speech ended), else every one's commit to STT; when the trace lost those records for any of them
+(it may drop records), the last spoken segment is not observed: its VAD close merges into the next
+row and those two rows are not measured, while the input stage still runs to the last transcript
+in. Each segment's times are in `transcriptions` (JSON), in the
 order spoken, from the final speech on the same clock: its speech, close, commit, request start,
 final and request end, its wait in the plugin's queue, and what was running and waiting when it
 was committed.
@@ -326,7 +330,7 @@ was committed.
 | `audio_rtf` | first answer frame | last: producing time over audio duration, both given |
 | `stt_transcripts` | the request's transcripts | how many it carries |
 | `stt_requests_at_once` | each of their STT requests began | ended: the most under way at once, as the plugin records each (`stt.request`: when it began, and its record's own time when it ended); not measured for a plugin that does not record when each began |
-| `stt_slot_wait` | a segment committed while every request the plugin allows was under way | its request started: the longest such wait; 0, and says so, when a request was free at each commit |
+| `stt_slot_wait` | a segment committed behind as many requests, under way or queued before it, as the plugin runs at once | its request started: the longest such wait; 0, and says so, when fewer were ahead of each commit; not measured, never 0, when the plugin does not record what was ahead of each |
 | `stt_last_spoken`, `stt_trailing` | the last spoken segment's VAD close; its transcript | its transcript; the last transcript in. Together they are `input.final_transcript`; `stt_trailing` is 0 when the last spoken segment's transcript came last |
 | `stt_request_to_final` | the last final's segment committed to STT | that final |
 | `stt_queue`, `stt_connect`, `stt_tls`, `stt_upload`, `stt_wait`, `stt_first_event`, `stt_stream` | the STT request of that final, as its plugin times it (`stt.request`) | its wait in the plugin's queue; the TCP connect and TLS handshake it opened (none, and says so, when the connection was reused); the upload; the wait from the audio sent to the answer's headers, network and service together; from those headers to the first stream event and to the transcript done. A request its transport did not trace (a client of the caller's own, or one that failed before it was sent) has its queue alone: the rest is not observed, neither reused nor opened. A plugin that times nothing leaves them not measured |
