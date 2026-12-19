@@ -830,7 +830,7 @@ describe("the pairing screens", () => {
 
     it("O39: access removed after approval: other devices keep theirs; Review access reviews this Host again, asking nothing", async () => {
       const onClose = jest.fn();
-      const given = await show({ step: "left", entryId: "e", of: ASKED }, actions(), { onClose, client: BROWSER }); // The local entry's page: a browser
+      const given = await show({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ASKED }, actions(), { onClose, client: BROWSER }); // The local entry's page: a browser
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       expect(screen.getByText("Removed after approval")).toBeTruthy();
       expect(screen.getByText(/Other devices keep their access/)).toBeTruthy();
@@ -840,6 +840,20 @@ describe("the pairing screens", () => {
       expect(given.begin).toHaveBeenCalledWith(HERE);
       expect(given.request).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ ended: "not_accepted", approved: null }, "The Host no longer accepts this device's credential. What happened to the request before can't be confirmed."],
+      [{ ended: "not_accepted", approved: true }, "It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed."],
+    ] as const)("review of 0b011ffa, P3: left as the Host's answers show it (%o): never said approved then revoked without evidence; Review access asks nothing", async (evidence, lead) => {
+      const given = await show({ step: "left", entryId: "e", ...evidence, of: ASKED }, actions(), { client: BROWSER });
+      expect(screen.getByText("This device's access has ended")).toBeTruthy();
+      expect(screen.getByText(lead)).toBeTruthy();
+      expect(screen.getByText("Credential no longer accepted")).toBeTruthy();
+      expect(screen.queryByText("Removed after approval")).toBeNull();
+      expect(screen.queryByText(/approved access has been removed/)).toBeNull();
+      expect(given.begin).not.toHaveBeenCalled(); // Nothing paired again by showing it
+      expect(given.request).not.toHaveBeenCalled();
     });
 
     it("O40: a cancellation not confirmed goes on with the same withdrawal (written again, idempotent); no new request, no ID in its words", async () => {
@@ -1002,5 +1016,20 @@ describe("a request kept from going by the relay's withdrawal (KD-63 review)", (
     await act(() => fireEvent.press(screen.getByLabelText("Try direct addresses")));
     expect(given.resume).toHaveBeenCalledWith("e");
     expect(given.begin).not.toHaveBeenCalled();
+  });
+});
+
+describe("leaving told as the Host's answers show it (review of 0b011ffa, P3)", () => {
+  it.each([
+    [{ ended: "revoked", approved: true }, "This device left the Host", "It was approved first; it has revoked itself on the Host."],
+    [{ ended: "not_accepted", approved: true }, "This device's access has ended", "It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed."],
+    [{ ended: "not_accepted", approved: null }, "This device's access has ended", "The Host no longer accepts this device's credential. What happened to the request before can't be confirmed."],
+  ] as const)("%o: its title and lead, approval and revocation said only with evidence; the ways in offered, nothing asked by showing it", async (evidence, title, lead) => {
+    const given = await show({ step: "left", entryId: "e", ...evidence });
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByText(lead)).toBeTruthy();
+    if (evidence.ended === "not_accepted") expect(screen.queryByText(/revoked itself/)).toBeNull();
+    expect(given.begin).not.toHaveBeenCalled();
+    expect(given.request).not.toHaveBeenCalled();
   });
 });

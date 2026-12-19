@@ -699,6 +699,22 @@ export const add: Messages["add"] = {
         line: "Host 的应答 · 刚刚检查",
         note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
       },
+      leftNotAccepted: {
+        title: "此设备的访问已结束",
+        lead: "它此前已获批准。Host 不再接受此设备的凭据；是否以及何时被吊销无法确认。",
+        caption: "这台 Host 的访问权限",
+        fact: "凭据不再被接受",
+        line: "Host 的应答 · 刚刚检查",
+        note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
+      },
+      leftUnknown: {
+        title: "此设备的访问已结束",
+        lead: "Host 不再接受此设备的凭据。此前这个请求发生了什么无法确认。",
+        caption: "这台 Host 的访问权限",
+        fact: "凭据不再被接受",
+        line: "Host 的应答 · 刚刚检查",
+        note: "其他设备保留它们的访问权限。查看访问权限不会发送新的请求。",
+      },
     },
     gone: {
       title: "请求已不可用",
@@ -713,6 +729,8 @@ export const add: Messages["add"] = {
       rejected: { title: "请求已被拒绝", lead: "Host 拒绝了这个请求，没有授予访问权限。请先与另一台设备确认，再重试。" },
       withdrawn: { title: "请求已撤回", lead: "Host 确认在批准前撤回了请求，没有授予访问权限。" },
       left: { title: "此设备已离开 Host", lead: "它先获得了批准，随后已在 Host 上吊销自己。" },
+      leftNotAccepted: { title: "此设备的访问已结束", lead: "它此前已获批准。Host 不再接受此设备的凭据；是否以及何时被吊销无法确认。" },
+      leftUnknown: { title: "此设备的访问已结束", lead: "Host 不再接受此设备的凭据。此前这个请求发生了什么无法确认。" },
     },
     recovering: {
       title: "正在检查原始请求",

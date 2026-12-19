@@ -303,7 +303,7 @@ describe("leaving pages with the real router", () => {
       await press(/^Hosts, /);
       await press("Add Host");
       await press(/^Open an invitation, /);
-      await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
+      await act(() => pairing.set({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ENDED }));
       expect(screen.getByText("This device's access removed")).toBeTruthy();
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
@@ -318,7 +318,7 @@ describe("leaving pages with the real router", () => {
     it("access removed after approval (left), from the first use: the same; Close returns where getting started belongs", async () => {
       const { runtime, pairing } = await app("/welcome");
       await press(/^Open an invitation, /);
-      await act(() => pairing.set({ step: "left", entryId: "e", of: ENDED }));
+      await act(() => pairing.set({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ENDED }));
       await press("Review access");
       const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
       expect(service.begin).toHaveBeenCalledWith(HERE);

@@ -1765,7 +1765,7 @@ describe("a first device on the Host's own computer", () => {
     await settle();
     release();
     await settle();
-    expect(step(service)).toMatchObject({ step: "left", of: { kind: "local", address: HERE, deviceName: "AlphaAvatar in a browser" } });
+    expect(step(service)).toMatchObject({ step: "left", ended: "revoked", approved: true, of: { kind: "local", address: HERE, deviceName: "AlphaAvatar in a browser" } });
     expect(host.devices.size).toBe(0);
   });
 
@@ -2537,5 +2537,45 @@ describe("the relay's permission read by the route each request takes (KD-63 rev
     await settle();
     expect(network.at(tunnelOf()).filter((request) => request.method === "DELETE")).toHaveLength(1);
     expect(host.requests.get(host.lastRequest)?.state).toBe("withdrawn");
+  });
+});
+
+describe("leaving told as the Host's answers show it, nothing more (review of 0b011ffa, P3)", () => {
+  it("a request waiting, withdrawn: withdrawn, never said approved or revoked", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    await service.withdraw(entryId());
+    await settle();
+    expect(step(service).step).toBe("withdrawn");
+  });
+
+  it("approved first, then left: revoked here, the approval known (the withdrawal answered so, the revocation proves it)", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    host.approve(host.lastRequest);
+    await service.withdraw(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "left", ended: "revoked", approved: true });
+    expect(host.devices.size).toBe(0);
+  });
+
+  it("never approved, the Host restarted: the withdrawal finds no request (404), revoking finds no device (401): left as the credential no longer accepted, its history not known; nothing new asked", async () => {
+    const service = pairing();
+    await waitingFor(service);
+    service.stopWaiting();
+    const requests = host.requests.size;
+    host.restart("2026-12-19T00:00:00Z"); // The request gone; it was never approved
+    await service.withdraw(entryId());
+    await settle();
+    expect(step(service)).toMatchObject({ step: "left", ended: "not_accepted", approved: null });
+    // Nothing paired again, no new request made, after it or by showing it.
+    await clock.advance(10_000);
+    await settle();
+    expect(host.requests.size).toBe(0);
+    expect(requests).toBe(1);
+    expect(host.devices.size).toBe(0);
+    expect(step(service).step).toBe("left");
   });
 });

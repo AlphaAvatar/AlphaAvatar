@@ -736,6 +736,23 @@ export const add = {
         line: "Host response · Just checked",
         note: "Other devices keep their access. Review access does not send a new request.",
       },
+      /** The Host no longer accepts the credential; its approval known (or not, `leftUnknown`). */
+      leftNotAccepted: {
+        title: "This device's access has ended",
+        lead: "It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed.",
+        caption: "Access to this Host",
+        fact: "Credential no longer accepted",
+        line: "Host response · Just checked",
+        note: "Other devices keep their access. Review access does not send a new request.",
+      },
+      leftUnknown: {
+        title: "This device's access has ended",
+        lead: "The Host no longer accepts this device's credential. What happened to the request before can't be confirmed.",
+        caption: "Access to this Host",
+        fact: "Credential no longer accepted",
+        line: "Host response · Just checked",
+        note: "Other devices keep their access. Review access does not send a new request.",
+      },
     },
     gone: {
       title: "Request no longer available",
@@ -750,6 +767,8 @@ export const add = {
       rejected: { title: "Request declined", lead: "The Host declined the request. No access was granted. Check with the other device before trying again." },
       withdrawn: { title: "Request withdrawn", lead: "The Host confirmed withdrawal before approval. No access was granted." },
       left: { title: "This device left the Host", lead: "It was approved first; it has revoked itself on the Host." },
+      leftNotAccepted: { title: "This device's access has ended", lead: "It was approved earlier. The Host no longer accepts this device's credential; whether and when it was revoked can't be confirmed." },
+      leftUnknown: { title: "This device's access has ended", lead: "The Host no longer accepts this device's credential. What happened to the request before can't be confirmed." },
     },
     recovering: {
       title: "Checking the original request",

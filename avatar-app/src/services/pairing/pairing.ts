@@ -265,8 +265,12 @@ export type PairingStep =
   /** Leaving: the request withdrawn, or the device revoked if it was approved. `interrupted`:
    * no answer came; what it needs is kept, and `resume` (or `withdraw`) goes on. */
   | { readonly step: "leaving"; readonly entryId: string; readonly interrupted: boolean; readonly of?: Asked }
-  /** Approved first, then left: this device revoked its own access on the Host. */
-  | { readonly step: "left"; readonly entryId: string; readonly of?: Asked }
+  /** Left after the request could no longer be withdrawn, as the Host's answers showed it:
+   * `ended`: this device revoked itself (`revoked`: the Host had it, so it had been approved), or
+   * the Host no longer accepts its credential (`not_accepted`: revoked before, or never approved
+   * and gone with a restart; which, and when, not known); `approved`: whether an approval is known
+   * (the withdrawal answered so, or the revocation proves it), else null. Nothing more is told. */
+  | { readonly step: "left"; readonly entryId: string; readonly of?: Asked; readonly ended: "revoked" | "not_accepted"; readonly approved: true | null }
   /** A step whose outcome is unknown (no answer, or storage failed): what it needs is kept,
    * and `resume` continues from it. */
   | {
@@ -1465,6 +1469,9 @@ export class PairingService {
     }
 
     let withdrawn = false;
+    // What the Host's answers show of the request's history, nothing inferred beyond them.
+    let approved: true | null = null;
+    let ended: "revoked" | "not_accepted" = "revoked";
     let via: Via | null = null;
     try {
       const reached = await this.#reach(entryId, held, signal);
@@ -1479,10 +1486,12 @@ export class PairingService {
       try {
         const answer = await authorized.withdrawPairing(held.requestId, { signal });
         withdrawn = answer.state !== "approved" && answer.state !== "completed";
+        if (!withdrawn) approved = true;
       } catch (error) {
         // Approved first (or gone with a restart, approved or not): the device revokes itself.
         const code = error instanceof HostError ? error.detail.code : undefined;
         if (code !== "already_approved" && !(error instanceof HostError && error.kind === "not_found")) throw error;
+        if (code === "already_approved") approved = true;
       }
       if (!withdrawn) {
         // Disconnected since the withdrawal was answered: neither its challenge nor the revocation
@@ -1492,10 +1501,12 @@ export class PairingService {
         this.#stillConnected(entryId);
         try {
           await authorized.revokeSelf({ signal });
+          approved = true; // The Host had this device: it had been approved
         } catch (error) {
           // A credential the Host does not know, as revoking answers (not the challenge before
-          // it): no device to revoke, as after an answer lost.
+          // it): no device to revoke, as after an answer lost. Whether it ever was, not known.
           if (!(error instanceof HostError && error.kind === "unauthorized")) throw error;
+          ended = "not_accepted";
         }
       }
     } catch (error) {
@@ -1513,7 +1524,7 @@ export class PairingService {
       if (fresh()) this.#interrupted(entryId, error);
       return;
     }
-    if (fresh()) this.#show({ step: withdrawn ? "withdrawn" : "left", entryId, of });
+    if (fresh()) this.#show(withdrawn ? { step: "withdrawn", entryId, of } : { step: "left", entryId, of, ended, approved });
     this.#next();
   }
 

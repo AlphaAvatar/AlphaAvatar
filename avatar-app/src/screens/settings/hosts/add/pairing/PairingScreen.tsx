@@ -173,6 +173,12 @@ function requestDetails(requestId: string, x: Words): FactModel[] {
 }
 
 /** The way back to an entry from a failure: the one it began with (an invitation names its Host). */
+/** How a leaving is told, by what the Host's answers showed: revoked here (after an approval), or
+ * the credential no longer accepted with its approval known, or not. */
+function leftAs(step: Extract<PairingStep, { step: "left" }>): "left" | "leftNotAccepted" | "leftUnknown" {
+  return step.ended === "revoked" ? "left" : step.approved === true ? "leftNotAccepted" : "leftUnknown";
+}
+
 function restart(target: PairingTarget | null, context: Context): ButtonProps {
   const { x, entry } = context;
   return target !== null && target.expected === null ? { label: x.manual, onPress: () => entry("manual") } : { label: x.openInvitation, onPress: () => entry("invite") };
@@ -597,7 +603,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           address === null
             ? context.close
             : () => void actions.begin({ kind: "local", address, routes: [address], code: "", generation: null, expected: null, deviceName, persistence: client.sessionSecrets ? "session" : "remembered" });
-        const shown = x.localEnded[step.step];
+        // Left: said as the Host's answers showed it (revoked here after an approval; else only that
+        // the credential is no longer accepted, its approval known or not), nothing more.
+        const shown = step.step === "left" ? x.localEnded[leftAs(step)] : x.localEnded[step.step];
         return {
           stage: 1,
           title: shown.title,
@@ -621,7 +629,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions: entries(context),
         };
       }
-      const { title, lead } = x.ended[step.step];
+      const { title, lead } = step.step === "left" ? x.ended[leftAs(step)] : x.ended[step.step];
       // Figma KR, KY: back to Add a Host, its ways in all there; leaving the Host says how to again.
       return { stage: 1, title, lead, actions: step.step === "left" ? entries(context) : [{ label: x.backToAdd, onPress: context.addHost, primary: true }] };
     }
