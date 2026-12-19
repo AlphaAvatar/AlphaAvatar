@@ -180,6 +180,7 @@ class TurnTakingCoordinator:
     def _drop(self, window: InputWindow, *, invalidate_context: bool = True) -> None:
         if self._current is not window and self._sealed.get(window.input_id) is not window:
             return
+
         self._work.cancel(window.input_id)
         if window.wait is not None:
             window.wait.cancel_timer()
@@ -191,6 +192,7 @@ class TurnTakingCoordinator:
         self._sealed.pop(window.input_id, None)
         for segment in window.segments:
             self._retire_segment(segment)
+
         self._trace("input.retired", window, evidence_count=len(window.input_observation_ids))
         if invalidate_context and self._current is not None:
             self._context_changed()
@@ -347,6 +349,7 @@ class TurnTakingCoordinator:
         if not self._live(window):
             self._drop(window)
             return
+
         loop = asyncio.get_running_loop()
         if loop.time() < wait.deadline:
             self._trace(
@@ -391,8 +394,10 @@ class TurnTakingCoordinator:
             )
         elif decision is not None:
             window.wait.decision = decision
+
         if decision is not None:
             self._seal(window)
+
         self._publish(
             window, self._operational(self._evidence(window), TurnTakingAction.HOLD, reason)
         )

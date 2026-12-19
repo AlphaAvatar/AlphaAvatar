@@ -443,6 +443,7 @@ class AvatarEngine(LifecycleComponent):
             return False
         if type(deadline) is int and self._runtime.clock.now().monotonic_ns < deadline:
             return False
+
         reason = "admission_expired" if type(deadline) is int else "admission_deadline_invalid"
         self._refuse(event, decision, flags, reason)
         return True
@@ -481,10 +482,12 @@ class AvatarEngine(LifecycleComponent):
                 return
             if self._admission_expired(event, decision, flags):
                 return
+
             context_id = event.annotation.data.get("context_id", self._runtime.state.context_id)
             if self._runtime.state.context_id != context_id:
                 self._refuse(event, decision, flags, "context_changed")
                 return
+
             latest = self._runtime.turn.latest
             if latest is not None and event.sequence <= latest.cutoff.sequence:
                 flags.add(TurnTakingAction.COMMIT)
@@ -544,6 +547,7 @@ class AvatarEngine(LifecycleComponent):
             if notice_only and not self._answerable(decision, observations):
                 self._refuse(event, decision, flags, "notice_superseded")
                 return
+
             if not (has_input or notice_only):
                 logger.info(
                     "Turn admission rejected input_id=%s reason=no_usable_input", decision.input_id

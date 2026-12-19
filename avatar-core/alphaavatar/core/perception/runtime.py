@@ -220,6 +220,7 @@ class PerceptionRuntime:
                 reason = "source_generation_retired"
             elif source.source_generation == generation and cancelled:
                 reason = "speech_source_cancelled"
+
         if reason is not None:
             self.input_trace.record(
                 "perception.speech_ignored",
