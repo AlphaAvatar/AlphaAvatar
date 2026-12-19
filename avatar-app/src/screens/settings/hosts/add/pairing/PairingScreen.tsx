@@ -986,6 +986,46 @@ export function PairingScreen(props: PairingScreenProps) {
   // The design's Rows / Information card: each fact a row (its name, what it says, its evidence),
   // and the page's rows without a heading of their own in the same card (KV's Identity details).
   const joined = page.rows !== undefined && page.rows.title === undefined ? page.rows.items : [];
+
+  // KI (Figma 5948:25140, 5948:25200): the Host's identity, a page of its own over KV; Back to
+  // review (or the path's Review) returns to KV, nothing sent. Every fact KV checked is kept.
+  if (page.identity !== undefined && identityOf === step) {
+    const back = () => setIdentityOf(null);
+    return (
+      <AddHostShell step={page.stage} title={x.confirm.identityTitle} up={{ label: x.confirm.crumb, onPress: back }} onClose={props.onClose} footer={{ actions: [{ label: x.confirm.back, onPress: back }] }}>
+        <PageHeading title={x.confirm.identityTitle} lead={x.confirm.identityLead} />
+        <RowGroup>
+          {page.identity.map((fact) => (
+            <InfoRow key={fact.caption} label={fact.caption} value={fact.title} code={fact.code} lines={fact.lines} technical />
+          ))}
+        </RowGroup>
+      </AddHostShell>
+    );
+  }
+  // KX (Figma 5948:25143, 5948:25203; O25), or this computer's O38: withdrawing asked first, a page
+  // of its own over the page it was asked from (KW waiting, KQ paused). Cancel, or the path back
+  // to that page, withdraws nothing; closing, going back or pausing never withdraws.
+  if (withdrawing) {
+    const keep = () => setAsked(null);
+    const up = { label: page.title, onPress: keep };
+    if (local) {
+      return (
+        <AddHostShell step={page.stage} title={x.cancelAsk.title} up={up} onClose={props.onClose} footer={{ actions: [{ label: x.cancelAsk.keep, onPress: keep }, { label: x.cancelAsk.confirm, onPress: confirmWithdraw, danger: "confirm" }] }}>
+          <PageHeading title={x.cancelAsk.title} lead={x.cancelAsk.lead} />
+          <RowGroup>
+            <InfoRow label={x.information} value={x.cancelAsk.ifTitle} lines={[x.cancelAsk.if]} />
+            <InfoRow label={x.cancelAsk.closingCaption} value={x.cancelAsk.closingTitle} lines={[x.cancelAsk.closing]} />
+          </RowGroup>
+        </AddHostShell>
+      );
+    }
+    const title = x.withdrawAsk.title;
+    return (
+      <AddHostShell step={page.stage} title={title} up={up} onClose={props.onClose} footer={{ actions: [{ label: x.withdrawAsk.cancel, onPress: keep }, { label: x.withdraw, onPress: confirmWithdraw, danger: "confirm" }] }}>
+        <PageHeading title={title} lead={x.withdrawAsk.lead(asked === null ? x.theHost : hostName(asked.entryId))} />
+      </AddHostShell>
+    );
+  }
   return (
     <AddHostShell step={page.stage} title={page.title} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...details, ...(page.actions ?? [])] }}>
       <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
@@ -1034,37 +1074,6 @@ export function PairingScreen(props: PairingScreenProps) {
       >
         <FactCard fact={{ caption: x.relay.ask.seesCaption, title: x.relay.ask.seesTitle, lines: [x.relay.ask.seesLine] }} />
       </Dialog>
-      {/* KI: its facts as the same Rows / Information card (a dialog still: Back to review). */}
-      <Dialog visible={page.identity !== undefined && identityOf === step} title={x.confirm.identityTitle} lead={x.confirm.identityLead} onCancel={{ label: x.confirm.back, onPress: () => setIdentityOf(null) }} actions={[]}>
-        <RowGroup>
-          {(page.identity ?? []).map((fact) => (
-            <InfoRow key={fact.caption} label={fact.caption} value={fact.title} code={fact.code} lines={fact.lines} technical />
-          ))}
-        </RowGroup>
-      </Dialog>
-      {local ? (
-        // O38: withdrawn while waiting; approved first, this device's access is removed instead.
-        // Closing is a different action, which leaves the request as it is.
-        <Dialog
-          visible={withdrawing}
-          title={x.cancelAsk.title}
-          lead={x.cancelAsk.lead}
-          onCancel={{ label: x.cancelAsk.keep, onPress: () => setAsked(null) }}
-          actions={[{ label: x.cancelAsk.confirm, onPress: confirmWithdraw, danger: "confirm" }]}
-        >
-          <FactCard fact={{ caption: x.information, title: x.cancelAsk.ifTitle, lines: [x.cancelAsk.if] }} />
-          <FactCard fact={{ caption: x.cancelAsk.closingCaption, title: x.cancelAsk.closingTitle, lines: [x.cancelAsk.closing] }} />
-        </Dialog>
-      ) : (
-        // O25: withdrawing asks the Host; leaving the page or pausing never does.
-        <Dialog
-          visible={withdrawing}
-          title={x.withdrawAsk.title}
-          lead={x.withdrawAsk.lead(asked === null ? x.theHost : hostName(asked.entryId))}
-          onCancel={{ label: x.withdrawAsk.cancel, onPress: () => setAsked(null) }}
-          actions={[{ label: x.withdraw, onPress: confirmWithdraw, danger: "confirm" }]}
-        />
-      )}
     </AddHostShell>
   );
 }

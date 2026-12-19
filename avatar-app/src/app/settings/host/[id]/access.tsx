@@ -33,10 +33,14 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
   // Devices on this network, offered when an invitation reaches no other device (KD-63).
   const nearby = useMemo(() => new AccessSwitch(port, () => access.snapshot().hostId), [port, access]);
   const switched = useSwitch(nearby);
+  // Read once here: the Host's remote connections said as read (and a change of them not known yet
+  // taken up), again when an invitation reaches no other device.
   const unreachable = state.invite.step === "unreachable";
+  // (Its Host is known once Access has read it: read then.)
+  const hostId = state.hostId;
   useEffect(() => {
-    if (unreachable) void nearby.load();
-  }, [nearby, unreachable]);
+    if (hostId !== null) void nearby.load();
+  }, [nearby, unreachable, hostId]);
   // No Back of its own: the page's path goes up to the Host's Overview, and from a view of its
   // own (a request, a device, the invitation) to its list.
   const frame = ({ inner, up, footer, children }: AccessFrame): ReactNode => (
@@ -53,7 +57,7 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       out={out}
       frame={frame}
       onConnection={() => navigate.replace(paths.hostConnection(id))}
-      onRemote={() => navigate.go(paths.hostRemote(id))}
+      onRemote={(view) => navigate.go(paths.hostRemote(id, view))}
       nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal(), reload: () => void nearby.load() }}
     />
   );

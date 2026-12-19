@@ -100,7 +100,7 @@ describe("the shell", () => {
     expect(screen.getByText("01")).toBeTruthy(); // Steps keep their numbers
   });
 
-  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): from the text's edge, the main one last; on a phone the main one first, one under another", async () => {
+  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): one column at every size, the main one first; 360 at most on a wider window, a phone's whole width", async () => {
     const actions = [{ label: "Reject", onPress: jest.fn() }, { label: "Approve", onPress: jest.fn(), primary: true }];
     const shown = await render(
       <Shell section="settings" location={{ title: "Settings" }} footer={{ status: "Read-only", actions }}>
@@ -114,7 +114,9 @@ describe("the shell", () => {
     };
     expect(inScroll("Approve")).toBe(true);
     const order = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel).filter((label) => label === "Reject" || label === "Approve");
-    expect(order()).toEqual(["Reject", "Approve"]);
+    const column = () => StyleSheet.flatten(screen.getByTestId("page-actions").props.style);
+    expect(order()).toEqual(["Approve", "Reject"]);
+    expect(column()).toMatchObject({ flexDirection: "column", maxWidth: 360, alignSelf: "flex-start", gap: 12 });
     expect(screen.getByText("Read-only")).toBeTruthy();
     await shown.unmount();
 
@@ -125,7 +127,16 @@ describe("the shell", () => {
       </Shell>,
     );
     expect(order()).toEqual(["Approve", "Reject"]);
-    expect(StyleSheet.flatten(screen.getByLabelText("Approve").parent!.props.style)).toMatchObject({ flexDirection: "column" });
+    expect(column()).toMatchObject({ flexDirection: "column", gap: 12 });
+    expect(column().maxWidth).toBeUndefined(); // The phone's whole width
+  });
+
+  it("keeps the content column as wide as the design's layout (Large 960, Laptop 860, Tablet 760, a phone's whole width), in the text's own scale", () => {
+    expect(layoutFor(1920).content).toBe(960);
+    expect(layoutFor(1440).content).toBe(860);
+    expect(layoutFor(1024).content).toBe(760);
+    expect(layoutFor(390).content).toBeNull();
+    expect(layoutFor(1920, 2).content).toBe(1520); // A tablet's 760, its text twice the size
   });
 });
 
@@ -526,17 +537,21 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
   it.each([1920, 1440])("at %i: Back to app the column's first row; the path in the header, each page above a link", async (width) => {
     mockWidth.value = width;
     await render(language());
-    expect(links()).toEqual(["Back to app", "Settings", "Preferences"]);
+    // The path in the header, then the page above again over the content (Figma "← Preferences",
+    // Large and Laptop only), the same way up.
+    expect(links()).toEqual(["Back to app", "Settings", "Preferences", "Preferences"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
     expect(screen.getByText("THIS APP")).toBeTruthy();
     expect(others()).toEqual([]);
     // Review of 68fce750, item 3: each a navigation text link, its focus its own outline inside it.
     for (const name of ["Back to app", "Settings", "Preferences"]) {
-      await fireEvent(screen.getByRole("link", { name }), "focus");
-      expect([name, StyleSheet.flatten(screen.getByRole("link", { name }).props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
+      await fireEvent(screen.getAllByRole("link", { name })[0]!, "focus");
+      expect([name, StyleSheet.flatten(screen.getAllByRole("link", { name })[0]!.props.style)]).toEqual([name, expect.objectContaining({ outlineColor: colors.linkFocus, outlineWidth: 2, outlineOffset: -2 })]);
     }
 
-    await fireEvent.press(screen.getByRole("link", { name: "Preferences" }));
+    await fireEvent.press(screen.getAllByRole("link", { name: "Preferences" })[1]!); // Over the content
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
+    await fireEvent.press(screen.getAllByRole("link", { name: "Preferences" })[0]!); // In the path
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/preferences");
     await fireEvent.press(screen.getByRole("link", { name: "Settings" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings");
@@ -554,7 +569,8 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     // No offset of its own, and no padding on any page in it: one gap apart, separators included.
     expect(flat(path).marginLeft ?? 0).toBe(0);
     expect(flat(path).columnGap).toBeGreaterThan(0);
-    for (const link of screen.getAllByRole("link").filter((link) => link.props.accessibilityLabel !== "Back to app")) {
+    // The path's links (the page above over the content is apart from it).
+    for (const link of screen.getAllByRole("link").filter((link) => link.props.accessibilityLabel !== "Back to app" && flat(link.parent!).alignSelf !== "flex-start")) {
       expect(link.parent).toBe(path);
       expect(flat(link).paddingHorizontal ?? 0).toBe(0);
     }

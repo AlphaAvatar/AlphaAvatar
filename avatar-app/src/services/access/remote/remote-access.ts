@@ -15,6 +15,12 @@
  *   change is made, and a page shown again (or the App restarted) finds it held.
  * - A reading is the setting and the status at once, every few seconds while the page is shown.
  *   One that fails keeps what was read, said to be as last confirmed then, never as now.
+ * - Answers come in any order (a reading begun before a change may answer after it). Each fact
+ *   shown is the newest evidence of it: the Host's revisions only grow, so a fact at a lower
+ *   revision than the one shown is older whenever its answer came; at the same revision, the one
+ *   read by what began later. How reading stands (read, failed, forbidden) is the newest
+ *   answer's by when each began, a failure's included: an older answer never makes a fact
+ *   current again over a newer failure, nor a newer one's word stale.
  * - Checking the connection tries each route the Host publishes from outside over its own
  *   connection, the Host's identity proved over it (`reachOver`), and keeps what each found.
  *   Over Wi-Fi a route reached proves nothing of the Internet, and is kept as such.
@@ -49,8 +55,10 @@ export type ChangeStep =
    * `storage`: it could not be written down first; `not_read`: the setting is not read yet). */
   | { readonly step: "refused"; readonly code: string }
   /** RA07: sent, no answer. `checking`: being read back; `unread`: the last reading back found no
-   * Host either. */
-  | { readonly step: "unknown"; readonly held: HeldRemote; readonly checking: boolean; readonly unread: boolean }
+   * Host either; `refused`: the Host refused reading it back as not this device's (R7D: looking a
+   * change up is for those who may change the setting, `pair`; reading the setting is not), so it
+   * waits until this device may again (shown again, it is tried again). */
+  | { readonly step: "unknown"; readonly held: HeldRemote; readonly checking: boolean; readonly unread: boolean; readonly refused?: true }
   /** Read back: the Host never wrote it. */
   | { readonly step: "not_applied"; readonly access: RemoteAccess; readonly what: AccessPart }
   /** Read back: older than the changes the Host keeps, whether it was written cannot be told. */
@@ -125,6 +133,14 @@ export class HostRemoteAccess {
   #controller = new AbortController();
   #timer: unknown = null;
   #reading: Promise<boolean> | null = null;
+  /** Readings, changes sent and changes read back, numbered as they begin (never reset, so what
+   * a page left began is older than all a later page begins); the newest answered of them, and
+   * whether it read the Host; and the one each fact shown came from. */
+  #begun = 0;
+  #answered = 0;
+  #answeredRead = true;
+  #settingFrom = 0;
+  #statusFrom = 0;
   /** A check asked for once the Host's status of this setting revision is read (RA01's "&
    * check": a Host enabling it publishes its routes after it answers). */
   #checkAfter: number | null = null;
@@ -189,9 +205,51 @@ export class HostRemoteAccess {
     return entry.identity.hostId ?? entry.id;
   }
 
-  /** A setting the Host answered with, as the fact it is now. */
-  #confirmed(answer: RemoteSetting): Partial<RemoteAccessState> {
-    return { setting: current(answer.setting, this.#clock.now()) };
+  /** Whether the answer of what began `order`-th is the newest answered, so says how reading
+   * stands (`read`: it read the Host); an older one's, success or failure, says nothing over it. */
+  #newest(order: number, read: boolean): boolean {
+    if (order <= this.#answered) return false;
+    this.#answered = order;
+    this.#answeredRead = read;
+    return true;
+  }
+
+  /** A fact an answer begun `order`-th brought, if newer evidence than the one shown (from
+   * `from`): a later revision, or the same one read later; current while the newest answer read
+   * the Host, else as last confirmed. Null: older, the one shown stays. */
+  #fact<T extends { readonly revision: number }>(shown: Observed<T>, from: number, order: number, value: T): Observed<T> | null {
+    if (shown.freshness !== "unknown" && (value.revision < shown.value.revision || (value.revision === shown.value.revision && order <= from))) return null;
+    const read = current(value, this.#clock.now());
+    return this.#answeredRead ? read : lastSeen(read);
+  }
+
+  /** What an answer that read the Host (begun `order`-th) shows: the setting, and the status if
+   * it read that too, each where newer; ready if newest. Called only while its page is shown. */
+  #answerRead(order: number, setting: RemoteSettingView, status: RemoteStatus | null): Partial<RemoteAccessState> {
+    const newest = this.#newest(order, true);
+    const state = this.#state;
+    const keptSetting = this.#fact(state.setting, this.#settingFrom, order, setting);
+    const keptStatus = status === null ? null : this.#fact(state.status, this.#statusFrom, order, status);
+    if (keptSetting !== null) this.#settingFrom = order;
+    if (keptStatus !== null) this.#statusFrom = order;
+    // The newest answer read the Host, yet a fact shown is newer than what it found (a lower
+    // revision: read before a change the Host has since confirmed): that fact stands, current
+    // again, never replaced by the older one.
+    const standing = <T,>(shown: Observed<T>): Observed<T> => (newest && shown.freshness === "last_seen" ? { ...shown, freshness: "current" } : shown);
+    const settingNow = keptSetting ?? (standing(state.setting) === state.setting ? null : standing(state.setting));
+    const statusNow = keptStatus ?? (status === null || standing(state.status) === state.status ? null : standing(state.status));
+    return { ...(newest ? { load: "ready" as const, problem: null } : {}), ...(settingNow === null ? {} : { setting: settingNow }), ...(statusNow === null ? {} : { status: statusNow }) };
+  }
+
+  /** What an answer that failed (begun `order`-th) shows, if newest: what was read kept, as last
+   * confirmed; refused as this device's (`forbidden`), no access. Called only while its page is
+   * shown. */
+  #answerFailed(order: number, error: unknown): Partial<RemoteAccessState> {
+    if (!this.#newest(order, false)) return {};
+    const state = this.#state;
+    const forbidden = error instanceof HostError && (error.kind === "forbidden" || error.kind === "unauthorized");
+    const problem = error instanceof Error ? error.message : "The Host could not be read";
+    return { load: forbidden ? "forbidden" : state.load === "ready" ? "ready" : "unreadable", problem, setting: lastSeen(state.setting), status: lastSeen(state.status) };
   }
 
   /** Send work over the supervisor: done, refused before or by the Host, or not known. */
@@ -212,28 +270,22 @@ export class HostRemoteAccess {
   }
 
   /** Read the setting and the status: true when read. */
-  async #read(): Promise<boolean> {
+  async #readHost(): Promise<boolean> {
     const show = this.#on();
     const signal = this.#controller.signal;
+    const order = (this.#begun += 1);
     try {
       const [setting, status] = await this.#supervisor.operate((client, own) => Promise.all([client.remoteSetting(null, { signal: own }), client.remoteStatus({ signal: own })]), { signal });
-      const now = this.#clock.now();
-      const shown = show({ load: "ready", problem: null, setting: current(setting.setting, now), status: current(status, now) });
-      if (shown && this.#checkAfter !== null && status.revision >= this.#checkAfter && status.state !== "checking") {
+      const shown = show(() => this.#answerRead(order, setting.setting, status));
+      // The status of the revision asked for, newly kept and settled: check over its routes.
+      if (shown && this.#statusFrom === order && this.#checkAfter !== null && status.revision >= this.#checkAfter && status.state !== "checking") {
         this.#checkAfter = null;
         void this.check();
       }
       return shown;
     } catch (error) {
       if (signal.aborted) return false;
-      const forbidden = error instanceof HostError && (error.kind === "forbidden" || error.kind === "unauthorized");
-      const problem = error instanceof Error ? error.message : "The Host could not be read";
-      show((state) => ({
-        load: forbidden ? "forbidden" : state.load === "ready" ? "ready" : "unreadable",
-        problem,
-        setting: lastSeen(state.setting),
-        status: lastSeen(state.status),
-      }));
+      show(() => this.#answerFailed(order, error));
       return false;
     }
   }
@@ -241,6 +293,8 @@ export class HostRemoteAccess {
   /** The held change of this Host, if any: still being sent (its answer awaited) or not known. */
   async #takeUp(): Promise<void> {
     const show = this.#on();
+    // Sent before this page began: older than any reading the page begins.
+    const order = (this.#begun += 1);
     let held: readonly HeldChange[];
     try {
       held = await this.#held.list();
@@ -258,14 +312,15 @@ export class HostRemoteAccess {
     show({ change: { step: "sending", access: mine.access, what: mine.what } });
     const sent = await running;
     if (sent === "held") return;
-    this.#settled(show, mine, sent.outcome as Change<RemoteSetting>);
+    this.#settled(show, mine, sent.outcome as Change<RemoteSetting>, order);
   }
 
-  /** What an answer to `change` shows. */
-  #settled(show: Show, change: HeldRemote, outcome: Change<RemoteSetting>): void {
+  /** What an answer to `change` (sent `order`-th) shows: done, the setting the Host answered with
+   * kept as any answer's (never over newer evidence, nor current over a newer failure). */
+  #settled(show: Show, change: HeldRemote, outcome: Change<RemoteSetting>, order: number): void {
     if (outcome.outcome === "done") {
       const revision = outcome.value.request?.revision ?? outcome.value.setting.revision;
-      show({ ...this.#confirmed(outcome.value), change: { step: "done", access: change.access, what: change.what, revision } });
+      show(() => ({ ...this.#answerRead(order, outcome.value.setting, null), change: { step: "done", access: change.access, what: change.what, revision } }));
     } else if (outcome.outcome === "unknown") {
       show({ change: { step: "unknown", held: change, checking: false, unread: false } });
     } else {
@@ -276,7 +331,7 @@ export class HostRemoteAccess {
 
   /** Read the Host now (a read under way is that read): true when it was read. */
   load(): Promise<boolean> {
-    this.#reading ??= this.#read().finally(() => (this.#reading = null));
+    this.#reading ??= this.#readHost().finally(() => (this.#reading = null));
     return this.#reading;
   }
 
@@ -296,6 +351,7 @@ export class HostRemoteAccess {
     const access: RemoteAccess = { nearby, outside, relay, [what]: on };
     const change: HeldRemote = { kind: "remote", hostId: this.#hostId(), requestId: this.#newRequest(), access, what, baseRevision: setting.value.revision };
     show({ change: { step: "sending", access, what } });
+    const order = (this.#begun += 1);
     let sent;
     try {
       sent = await this.#held.send(change, () =>
@@ -310,7 +366,7 @@ export class HostRemoteAccess {
       void this.#takeUp();
       return;
     }
-    this.#settled(show, change, sent.outcome as Change<RemoteSetting>);
+    this.#settled(show, change, sent.outcome as Change<RemoteSetting>, order);
   }
 
   /** Check the connection once the Host has read its network for the setting as it is now (its
@@ -329,11 +385,21 @@ export class HostRemoteAccess {
     const show = this.#on();
     const { held } = step;
     show({ change: { ...step, checking: true } });
+    // A reading of its own (the setting, by the change's request), begun now: in order as any.
+    const order = (this.#begun += 1);
     let answer: RemoteSetting;
     try {
       answer = await this.#supervisor.operate((client, signal) => client.remoteSetting({ id: held.requestId, baseRevision: held.baseRevision }, { signal }));
-    } catch {
-      show({ change: { step: "unknown", held, checking: false, unread: true } });
+    } catch (error) {
+      // Not read: the change still not known, its record kept, never sent again. Refused as not
+      // this device's (`forbidden`, R7D): the Host answered, the setting still readable, so how
+      // reading stands is untouched. Otherwise a failure in its order as any reading's (no
+      // credential at all, `unauthorized`: no access, until a reading reads).
+      if (error instanceof HostError && error.kind === "forbidden") {
+        show({ change: { step: "unknown", held, checking: false, unread: false, refused: true } });
+        return;
+      }
+      show(() => ({ ...this.#answerFailed(order, error), change: { step: "unknown", held, checking: false, unread: true } }));
       return;
     }
 
@@ -344,7 +410,8 @@ export class HostRemoteAccess {
         : request?.state === "not_applied"
           ? { step: "not_applied", access: held.access, what: held.what }
           : { step: "untold" };
-    show({ ...this.#confirmed(answer), change: next });
+    // How the change went, whatever was read since; the setting as any answer's.
+    show(() => ({ ...this.#answerRead(order, answer.setting, null), change: next }));
     await this.#held.settle(held).catch(() => undefined); // Let go again at the next showing
   }
 
@@ -429,6 +496,11 @@ export class HostRemoteAccess {
     this.#timer = null;
     this.#reading = null;
     this.#checkAfter = null;
+    // All begun so far is older than what the next page begins; nothing shown yet.
+    this.#answered = this.#begun;
+    this.#answeredRead = true;
+    this.#settingFrom = 0;
+    this.#statusFrom = 0;
     this.#state = INITIAL;
   }
 }

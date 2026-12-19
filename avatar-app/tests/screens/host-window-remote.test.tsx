@@ -124,15 +124,21 @@ describe("Access on this Mac, in the Host application's own window", () => {
     const of = bridgeOf();
     await open(of);
     expect(screen.getByText("Access on this Mac")).toBeTruthy();
-    expect(screen.getByText('On · announced as "Studio Mac" · Read by this device · just now')).toBeTruthy();
-    expect(screen.getByText("Routes published · not verified from outside · Read by this device · just now")).toBeTruthy();
-    expect(screen.getByText("Off · Confirmed by Studio Mac · just now")).toBeTruthy(); // The relay service
+    expect(screen.getByText("Use this Mac without pairing. Confirm changes with the usual system verification.")).toBeTruthy();
+    expect(screen.getByLabelText("Nearby access, On · This Mac · just now")).toBeTruthy();
+    expect(screen.getByLabelText("Automatic remote access, On · This Mac · just now")).toBeTruthy();
+    expect(screen.getByLabelText("Relay service, Off · This Mac · just now")).toBeTruthy();
     expect(screen.queryByText("Turn off")).toBeNull(); // No buttons on the list
 
-    // Automatic remote access: its own page, then turned off once verified, the others as read.
+    // Automatic remote access: its own page (MC4), how it stands as read and as the Host says it,
+    // then turned off once verified, the others as read.
     await row("Automatic remote access");
     expect(screen.getByText("Turn off automatic remote access?")).toBeTruthy();
-    expect(screen.getByText("Confirm this change on your Mac")).toBeTruthy();
+    expect(screen.getByText("The separate public address may stay open. This will not revoke paired devices.")).toBeTruthy();
+    expect(screen.getByLabelText("This Mac, Automatic remote access · On\nLocal setting · Read just now")).toBeTruthy();
+    expect(screen.getAllByLabelText(/^From outside its network, Routes published · not verified from outside\s+Route: https:\/\/203\.0\.113\.10:8092/).length).toBe(1); // The Host's word, its own fact
+    expect(screen.getByLabelText("System verification, Confirm this change on your Mac\nNo pairing or new account is needed.")).toBeTruthy();
+    expect(screen.getAllByLabelText("Turn off and verify")[0]!.props.accessibilityState).not.toMatchObject({ disabled: true });
     expect(of.changeRemote).not.toHaveBeenCalled();
     await pressAt("Turn off and verify");
     expect(of.changeRemote).toHaveBeenCalledTimes(1);
@@ -159,9 +165,14 @@ describe("Access on this Mac, in the Host application's own window", () => {
     await pressAt("Turn on and verify");
     expect(of.verify).toHaveBeenCalledTimes(1);
     expect(of.changeRemote).not.toHaveBeenCalled();
-    expect(screen.getByText("The verification was canceled: nothing was changed.")).toBeTruthy();
+    // MExpired: nothing assumed changed; the setting as last confirmed.
+    expect(screen.getByText("Verify again on this Mac")).toBeTruthy();
+    expect(screen.getByText("The system verification was canceled before this change was confirmed. No setting is assumed to have changed.")).toBeTruthy();
+    expect(screen.getByLabelText("Relay service, Last confirmed · Off\nThis Mac · just now")).toBeTruthy();
 
-    await row("Relay service");
+    await pressAt("Review change"); // Its own page again, the refusal said there
+    expect(screen.getByText("Turn on relay service?")).toBeTruthy();
+    expect(screen.getByText("The verification was canceled: nothing was changed.")).toBeTruthy();
     await pressAt("Turn on and verify"); // Verified this time
     expect(of.verify).toHaveBeenCalledTimes(2);
     expect(of.changeRemote).toHaveBeenCalledTimes(1);
@@ -208,11 +219,11 @@ describe("Access on this Mac, in the Host application's own window", () => {
           await settle();
         });
         expect(of.remote.mock.calls.length).toBe(reads + 2);
-        expect(screen.queryByLabelText("Nearby access, Off · Confirmed by Studio Mac · just now")).toBeNull(); // Never as current
+        expect(screen.queryByLabelText("Nearby access, Off · This Mac · just now")).toBeNull(); // Never as current
         await row("Nearby access");
         expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).toMatchObject({ disabled: true }); // Nothing over the old value
         await pressAt("Cancel");
-        expect(screen.getByLabelText("Nearby access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
+        expect(screen.getByLabelText("Nearby access, Last read · Off · This Mac · just now · not confirmed now")).toBeTruthy();
         expect(screen.getByText("Studio Mac confirmed: Nearby access on. What's shown was read before this change: not confirmed since.")).toBeTruthy();
         expect(screen.getByText("Reading Studio Mac again…")).toBeTruthy();
 
@@ -228,12 +239,12 @@ describe("Access on this Mac, in the Host application's own window", () => {
         expect(screen.queryByText("Reading Studio Mac again…")).toBeNull();
         if (outcome === "on") {
           expect(screen.getByText("Studio Mac confirmed: Nearby access on.")).toBeTruthy();
-          expect(screen.getByLabelText('Nearby access, On · announced as "Studio Mac" · Read by this device · just now')).toBeTruthy();
+          expect(screen.getByLabelText("Nearby access, On · This Mac · just now")).toBeTruthy();
           await row("Nearby access");
           expect(screen.getAllByLabelText("Turn off and verify")[0]!.props.accessibilityState).not.toMatchObject({ disabled: true });
         } else if (outcome === "off") {
           expect(screen.getByText("Studio Mac confirmed: Nearby access on. A reading after it found it off (just now).")).toBeTruthy();
-          expect(screen.getByLabelText("Nearby access, Off · Confirmed by Studio Mac · just now")).toBeTruthy();
+          expect(screen.getByLabelText("Nearby access, Off · This Mac · just now")).toBeTruthy();
           await row("Nearby access");
           expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).not.toMatchObject({ disabled: true });
           await pressAt("Cancel");
@@ -245,17 +256,20 @@ describe("Access on this Mac, in the Host application's own window", () => {
             await remote.load();
             await settle();
           });
-          expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
+          // MOffLast: not answering; each part as last read, now unknown; nothing changeable.
+          expect(screen.getByText("Can't reach the service on this Mac")).toBeTruthy();
           expect(screen.getByText("Studio Mac confirmed: Nearby access on. A reading after it found it off (just now).")).toBeTruthy();
           expect(screen.queryByText(/ now\.$|现在已/)).toBeNull();
-          expect(screen.getByLabelText("Nearby access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
+          expect(screen.getByLabelText("Nearby access, Last read · Off · Now unknown\nThis Mac · Read just now")).toBeTruthy();
+          expect(screen.getAllByLabelText("Change access settings")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
         } else {
-          // Not answering: the reading before the change as last read, still never as since.
-          expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
+          // Not answering (MOffLast): the reading before the change as last read, still never as
+          // since; no part's page to change it from.
+          expect(screen.getByText("Can't reach the service on this Mac")).toBeTruthy();
           expect(screen.getByText("Studio Mac confirmed: Nearby access on. What's shown was read before this change: not confirmed since.")).toBeTruthy();
-          expect(screen.getByLabelText("Nearby access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
-          await row("Nearby access");
-          expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
+          expect(screen.getByLabelText("Nearby access, Last read · Off · Now unknown\nThis Mac · Read just now")).toBeTruthy();
+          expect(screen.getAllByLabelText("Change access settings")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
+          expect(screen.queryByLabelText("Turn on and verify")).toBeNull();
         }
         expect(of.changeRemote).toHaveBeenCalledTimes(1); // Sent once, never again to set the page right
       } finally {
@@ -302,17 +316,22 @@ describe("Access on this Mac, in the Host application's own window", () => {
         });
         expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
         expect(remote.snapshot()).toMatchObject({ stale: true, read: outcome });
-        if (outcome === "failed") expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
-        else {
+        if (outcome === "failed") {
+          expect(screen.getByText("Can't reach the service on this Mac")).toBeTruthy();
+          expect(screen.getByLabelText("Automatic remote access, Last read · Off · Now unknown\nThis Mac · Read just now")).toBeTruthy(); // As the read-back found it, not current
+          expect(screen.getAllByLabelText("Change access settings")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
+        } else {
           // Review of 093712bd, P3: not readable now, verify to read again; never "nothing was sent".
           expect(screen.getByText("Whoever is at this computer isn't verified now, so Studio Mac can't be read: shown as last read just now, not current. Verify to read it again.")).toBeTruthy();
           expect(screen.queryByText(/nothing was sent/)).toBeNull();
           expect(screen.getAllByLabelText("Verify").length).toBeGreaterThan(0);
         }
-        expect(screen.getByLabelText("Automatic remote access, As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy(); // As the read-back found it, not current
-        await row("Automatic remote access");
-        expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
-        await pressAt("Cancel");
+        if (outcome === "not_verified") {
+          expect(screen.getByLabelText("Automatic remote access, Last read · Off · This Mac · just now · not confirmed now")).toBeTruthy(); // As the read-back found it, not current
+          await row("Automatic remote access");
+          expect(screen.getAllByLabelText("Turn on and verify")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
+          await pressAt("Cancel");
+        }
 
         // A new reading answering: current again.
         await act(async () => {
@@ -321,7 +340,7 @@ describe("Access on this Mac, in the Host application's own window", () => {
         });
         expect(of.remote.mock.calls.length).toBe(read + 1);
         expect(remote.snapshot()).toMatchObject({ stale: false, read: "ready" });
-        expect(screen.getByLabelText("Automatic remote access, Off · Confirmed by Studio Mac · just now")).toBeTruthy();
+        expect(screen.getByLabelText("Automatic remote access, Off · This Mac · just now")).toBeTruthy();
         expect(of.changeRemote).toHaveBeenCalledTimes(1); // Sent once; read back by its request only
         expect(of.remote.mock.calls.filter((call) => call[1] !== null)).toHaveLength(1);
       } finally {
@@ -369,10 +388,10 @@ describe("Access on this Mac, in the Host application's own window", () => {
           expect(screen.getAllByLabelText("Verify").length).toBeGreaterThan(0);
           expect(screen.getByText("Whoever is at this computer isn't verified now, so Studio Mac can't be read: shown as last read just now, not current. Verify to read it again.")).toBeTruthy();
         } else {
-          expect(screen.getByText("Studio Mac isn't answering now: shown as last read just now, not current.")).toBeTruthy();
+          expect(screen.getByText("Can't reach the service on this Mac")).toBeTruthy();
         }
         expect(remote.snapshot()).toMatchObject({ stale: true, read: outcome });
-        expect(screen.queryByLabelText(/^Automatic remote access, Routes published · not verified from outside · Read by this device/)).toBeNull(); // Never current
+        expect(screen.queryByLabelText("Automatic remote access, On · This Mac · just now")).toBeNull(); // Never current
         expect(screen.getByText(/^Do not assume Automatic remote access is off/)).toBeTruthy(); // Still not known
         expect(screen.getAllByLabelText("Check original change").length).toBeGreaterThan(0);
         expect(await kept()).toHaveLength(1); // Its record kept
@@ -410,23 +429,85 @@ describe("Access on this Mac, in the Host application's own window", () => {
     expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
   });
 
-  it("review of 064a3582, L4: a part that is off says whether that is current or as last read, with this device's reading of the setting", async () => {
+  it("review of 064a3582, L4: a part that is off says whether that is current or as last read, with this device's reading of the setting; a reading failing since (MOffLast): each as last read, now unknown, nothing changeable until read again", async () => {
     const of = bridgeOf();
-    const off: RemoteAccess = { nearby: false, outside: false, relay: false };
-    of.remote.mockImplementation(async () => ({ outcome: "done", answer: { setting: settingOf(off, 3), status: { ...STATUS, state: "off", routes: [], nearby: { state: "off", reason: null, name: null, at: null } } } }));
+    of.host.access = { nearby: false, outside: false, relay: false };
     const remote = switchOf(of);
     await open(of, jest.fn(), remote);
-    expect(screen.getAllByText("Off · Confirmed by Studio Mac · just now")).toHaveLength(3);
+    expect(screen.getAllByText("Off · This Mac · just now")).toHaveLength(3);
 
     // The Host stops answering: each off is as last read, with when; none said off now.
+    const real = of.remote.getMockImplementation()!;
     of.remote.mockImplementation(async () => ({ outcome: "unknown" }));
     await act(() => remote.load());
-    expect(screen.queryByText("Off · Confirmed by Studio Mac · just now")).toBeNull();
-    expect(screen.getAllByText("As last read · Off · Last confirmed by Studio Mac just now · not confirmed now")).toHaveLength(3);
+    expect(screen.getByText("Can't reach the service on this Mac")).toBeTruthy();
+    expect(screen.getByText("These saved readings may be out of date. Try again to see the current settings.")).toBeTruthy();
+    expect(screen.queryByText("Off · This Mac · just now")).toBeNull();
+    for (const part of ["Nearby access", "Automatic remote access", "Relay service"]) {
+      expect(screen.getByLabelText(`${part}, Last read · Off · Now unknown\nThis Mac · Read just now`)).toBeTruthy();
+    }
+    expect(screen.getByText("Refresh these settings before you make a change.")).toBeTruthy();
+    expect(screen.getAllByLabelText("Change access settings")[0]!.props.accessibilityState).toMatchObject({ disabled: true });
+    await pressAt("Change access settings"); // Disabled: no page, nothing sent
+    expect(screen.queryByText(/^Turn (on|off) /)).toBeNull();
+    expect(of.changeRemote).not.toHaveBeenCalled();
 
-    // A setting's own page says it in full.
-    await row("Relay service");
-    expect(screen.getByText("As last read · Off")).toBeTruthy();
-    expect(screen.getByText("Last confirmed by Studio Mac just now · not confirmed now")).toBeTruthy();
+    // Refresh status reads again: answering, current again.
+    of.remote.mockImplementation(real);
+    const reads = of.remote.mock.calls.length;
+    await pressAt("Refresh status");
+    expect(of.remote.mock.calls.length).toBe(reads + 1);
+    expect(screen.getAllByText("Off · This Mac · just now")).toHaveLength(3);
+    expect(screen.queryByText("Can't reach the service on this Mac")).toBeNull();
+  });
+
+  it("MCheck: the first reading under way is said, its busy action never a way to do anything; read, the list", async () => {
+    const of = bridgeOf();
+    type Answer = Awaited<ReturnType<typeof of.remote>>;
+    const real = of.remote.getMockImplementation()!;
+    let release = (_answer: Answer) => undefined as void;
+    of.remote.mockImplementationOnce((hostId, request) => new Promise<Answer>((done) => (release = done)).then(() => real(hostId, request)));
+    try {
+      await open(of);
+      expect(screen.getByText("Checking access on this Mac")).toBeTruthy();
+      expect(screen.getByText("Reading local settings. This computer doesn't need to pair with itself.")).toBeTruthy();
+      expect(screen.getAllByLabelText("Reading settings…").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Nearby access")).toBeNull();
+      await act(async () => {
+        release({ outcome: "unknown" } as Answer);
+        await settle();
+      });
+      expect(screen.getByLabelText("Nearby access, On · This Mac · just now")).toBeTruthy();
+    } finally {
+      release({ outcome: "unknown" } as Answer);
+    }
+  });
+
+  it("MExpired: a change refused as whoever is here is no longer verified: nothing sent or assumed changed; Back to access returns to the list, Review change to the part's page", async () => {
+    const of = bridgeOf();
+    of.session.mockResolvedValue({ state: "not_verified" } as never);
+    of.verify.mockResolvedValue("not_verified");
+    await open(of);
+    await row("Nearby access");
+    await pressAt("Turn off and verify");
+    expect(of.verify).toHaveBeenCalledTimes(1);
+    expect(of.changeRemote).not.toHaveBeenCalled();
+    expect(screen.getByText("Verify again on this Mac")).toBeTruthy();
+    expect(screen.getByText("The system verification expired before this change was confirmed. No setting is assumed to have changed.")).toBeTruthy();
+    expect(screen.getByLabelText("Nearby access, Last confirmed · On\nThis Mac · just now")).toBeTruthy();
+
+    await pressAt("Back to access");
+    expect(screen.getByText("Access on this Mac")).toBeTruthy();
+    expect(screen.getByLabelText("Nearby access, On · This Mac · just now")).toBeTruthy();
+    expect(of.changeRemote).not.toHaveBeenCalled();
+
+    await row("Nearby access");
+    await pressAt("Turn off and verify");
+    await pressAt("Review change");
+    expect(screen.getByText("Turn off nearby access?")).toBeTruthy();
+    expect(of.changeRemote).not.toHaveBeenCalled(); // Reviewing sends nothing
+    await pressAt("Cancel");
+    expect(screen.getByText("Access on this Mac")).toBeTruthy();
+    expect(of.changeRemote).not.toHaveBeenCalled();
   });
 });

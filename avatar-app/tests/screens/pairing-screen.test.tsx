@@ -1,6 +1,6 @@
 /** The pairing screens: what each step says and offers, with stand-in actions. */
 import { describe, expect, it, jest } from "@jest/globals";
-import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 
 import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/settings/hosts/add/pairing/PairingScreen";
@@ -70,6 +70,9 @@ async function show(step: PairingStep, given = actions(), more: Partial<PairingS
   await render(<PairingScreen {...props(step, given, more)} />);
   return given;
 }
+
+/** KX, asking before a withdrawal: a page of its own (Figma 5948:25143), shown or not. */
+const asking = () => screen.queryByText("Withdraw this request?");
 
 describe("the pairing screens", () => {
   it("check an invitation the App was opened with at once: the identity key and certificate key it names", async () => {
@@ -158,9 +161,13 @@ describe("the pairing screens", () => {
     expect(screen.queryByText("79CC-80D5-EC05-CD23")).toBeNull();
     expect(screen.queryByText(/A certificate key the Host's identity signs for/)).toBeNull();
     expect(screen.queryByText("0.7.0")).toBeNull();
+    // KI (Figma 5948:25140): a page of its own over KV, nothing of KV's to press meanwhile.
     await fireEvent.press(screen.getByLabelText("Identity details, View the full ID and fingerprint."));
-    const details = within(screen.getByTestId("dialog"));
+    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(screen.queryByLabelText("Request access")).toBeNull();
+    const details = screen;
     expect(details.getByText("Device identity")).toBeTruthy();
+    expect(details.getByText("Compare these details on the other device. If they differ, go back without sending a request.")).toBeTruthy();
     expect(details.getByText("79CC-80D5-EC05-CD23")).toBeTruthy();
     expect(details.getByText("From this invitation")).toBeTruthy();
     // KI: Host ID and Fingerprint first, as rows of one card; the address-like values selectable.
@@ -169,7 +176,7 @@ describe("the pairing screens", () => {
     expect(details.getByText("0.7.0")).toBeTruthy();
     expect(details.getByText(HOST)).toBeTruthy();
     await fireEvent.press(details.getByLabelText("Back to review"));
-    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(screen.queryByText("Device identity")).toBeNull(); // Back to KV
     expect(given.request).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText("Request access"));
     expect(given.request).toHaveBeenCalled();
@@ -258,12 +265,14 @@ describe("the pairing screens", () => {
     await fireEvent.press(screen.getByLabelText("Pause waiting"));
     expect(given.stopWaiting).toHaveBeenCalledTimes(1);
     expect(given.withdraw).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(asking()).toBeNull();
 
-    // Withdrawing asks first (O25), and only its confirmation withdraws that very request.
+    // Withdrawing asks first (O25; Figma KX a page of its own), and only its confirmation
+    // withdraws that very request.
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    const dialog = within(screen.getByTestId("dialog"));
-    expect(dialog.getByText("Withdraw this request?")).toBeTruthy();
+    const dialog = screen;
+    expect(asking()).toBeTruthy();
+    expect(screen.queryByLabelText("Pause waiting")).toBeNull(); // In KW's place
     expect(dialog.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy(); // Figma KX: its Host named
     expect(given.withdraw).not.toHaveBeenCalled();
     await fireEvent.press(dialog.getByLabelText("Withdraw request"));
@@ -275,21 +284,21 @@ describe("the pairing screens", () => {
     const given = actions();
     const shown = await render(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST }, given)} />);
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    expect(screen.getByTestId("dialog")).toBeTruthy();
+    expect(asking()).toBeTruthy();
 
     // R1 ends while asked (its time up): the question goes with it.
     await shown.rerender(<PairingScreen {...props({ step: "expired", entryId: "e" }, given)} />);
-    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(asking()).toBeNull();
 
     // R2 for the same Host, made on the same page: no question comes back for it.
     const next = { ...REQUEST, requestId: "r2" };
     await shown.rerender(<PairingScreen {...props({ step: "waiting", interrupted: false, compatibility: null, request: next }, given)} />);
-    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(asking()).toBeNull();
     expect(given.withdraw).not.toHaveBeenCalled();
 
     // Asked about R2 itself, its confirmation withdraws R2, named as such.
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
     expect(given.withdraw).toHaveBeenCalledWith("e", "r2");
   });
 
@@ -297,22 +306,28 @@ describe("the pairing screens", () => {
     const given = actions();
     const shown = await render(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r1" })} />);
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    expect(screen.getByTestId("dialog")).toBeTruthy();
+    expect(asking()).toBeTruthy();
     await shown.rerender(<PairingScreen {...props({ step: "not_requested", reason: "unknown", target: TARGET, entryId: "e" }, given, { requestOf: () => "r2" })} />);
-    expect(screen.queryByTestId("dialog")).toBeNull(); // The pairing kept is another request now
+    expect(asking()).toBeNull(); // The pairing kept is another request now
     expect(given.withdraw).not.toHaveBeenCalled();
   });
 
-  it("close the question about withdrawing as keeping waiting, by its cancel or Escape (the system's request to close)", async () => {
-    const given = await show({ step: "waiting", interrupted: false, compatibility: null, request: REQUEST });
+  it.each([
+    ["KW", { step: "waiting", interrupted: false, compatibility: null, request: REQUEST } as PairingStep, "Pause waiting"],
+    ["KQ", { step: "stopped", request: REQUEST } as PairingStep, "Resume waiting"],
+  ])("KX (Figma 5948:25143, a page of its own): its Cancel returns to %s, the page it was asked from, withdrawing and pausing nothing", async (_from, step, back) => {
+    const given = await show(step);
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    // The cancel comes first, so focus starts on the choice that changes nothing.
-    const buttons = within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel);
-    expect(buttons).toEqual(["Cancel", "Withdraw request"]); // Figma KX: the safe choice first
-    // Escape on the Web, the back gesture elsewhere: the modal's request to close, from inside it.
-    await fireEvent(screen.getByTestId("dialog"), "requestClose");
-    expect(screen.queryByTestId("dialog")).toBeNull();
+    expect(asking()).toBeTruthy();
+    expect(screen.queryByLabelText(back)).toBeNull();
+    // The cancel comes first, the safe choice (Figma KX), then the withdrawal.
+    const buttons = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+    expect(buttons.filter((label) => label === "Cancel" || label === "Withdraw request")).toEqual(["Cancel", "Withdraw request"]);
+    await fireEvent.press(screen.getByLabelText("Cancel"));
+    expect(asking()).toBeNull();
+    expect(screen.getByLabelText(back)).toBeTruthy(); // Back where it was asked from
     expect(given.stopWaiting).not.toHaveBeenCalled();
+    expect(given.resume).not.toHaveBeenCalled();
     expect(given.withdraw).not.toHaveBeenCalled();
   });
 
@@ -326,7 +341,8 @@ describe("the pairing screens", () => {
     expect(given.begin).not.toHaveBeenCalled(); // Never a new request
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
     expect(given.withdraw).not.toHaveBeenCalled();
-    await fireEvent.press(within(screen.getByTestId("dialog")).getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    expect(given.withdraw).toHaveBeenCalledTimes(1);
     expect(given.withdraw).toHaveBeenCalledWith("e", "r1");
   });
 
@@ -651,10 +667,10 @@ describe("the pairing screens", () => {
 
     // Withdrawing asks first, naming the Host; its confirmation withdraws that very request.
     await fireEvent.press(screen.getByLabelText("Withdraw request…"));
-    const dialog = within(screen.getByTestId("dialog"));
-    expect(dialog.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy();
+    expect(screen.getByText("This request is for Studio. If already approved, withdrawing will revoke this device’s access.")).toBeTruthy();
     expect(given.withdraw).not.toHaveBeenCalled();
-    await fireEvent.press(dialog.getByLabelText("Withdraw request"));
+    await fireEvent.press(screen.getByLabelText("Withdraw request"));
+    expect(given.withdraw).toHaveBeenCalledTimes(1);
     expect(given.withdraw).toHaveBeenCalledWith("e", REQUEST.requestId);
   });
 
@@ -766,6 +782,12 @@ describe("the pairing screens", () => {
       expect(screen.queryByLabelText("Stop waiting")).toBeNull();
       expect(screen.getByLabelText("Keep connecting")).toBeTruthy();
       expect(given.withdraw).not.toHaveBeenCalled();
+      // A page of its own: Keep connecting returns to the wait, nothing withdrawn.
+      await fireEvent.press(screen.getByLabelText("Keep connecting"));
+      expect(screen.queryByText("Cancel connecting?")).toBeNull();
+      expect(screen.getByLabelText("Cancel request")).toBeTruthy();
+      expect(given.withdraw).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByLabelText("Cancel request"));
       await fireEvent.press(screen.getByLabelText("Cancel connection"));
       expect(given.withdraw).toHaveBeenCalledTimes(1);
     });

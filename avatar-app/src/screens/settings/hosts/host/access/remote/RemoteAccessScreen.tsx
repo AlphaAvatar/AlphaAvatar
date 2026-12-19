@@ -18,9 +18,8 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, FactCard, Notice, PageHeading, SectionCaption, type FactModel } from "../../../../../../components/content/blocks";
-import { Dialog } from "../../../../../../components/controls/dialog";
-import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
+import { Body, FactCard, Notice, PageHeading, type FactModel } from "../../../../../../components/content/blocks";
+import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow } from "../../../../../../components/controls/settings-rows";
 import { ago } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
@@ -31,8 +30,7 @@ import type { HostRemoteAccess, RemoteAccessState } from "../../../../../../serv
 import type { ConnectionState } from "../../../../../../services/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import { space } from "../../../../../../theme";
-import { PartDialogs } from "./part-dialogs";
-import { partModels, type PartDialog, type PartModel } from "./parts";
+import { partModels, type PartDialog } from "./parts";
 
 type Text = Messages["remote"];
 
@@ -45,8 +43,13 @@ export interface RemoteFrame {
   readonly children: ReactNode;
 }
 
-/** A dialog the page asks before a change: from outside (`enable`, `disable`), or a part. */
-type Asked = "enable" | "disable" | PartDialog;
+/** A page asking before a change (Figma R1, R6, AL, AF, LS: full pages): from outside (`enable`,
+ * `disable`), or a part. */
+type Asked = "enable" | "disable" | Exclude<PartDialog, "outsideOn" | "outsideOff">;
+
+/** The page's views: where it stands (R0 and its states), its connection facts (R4), the other
+ * ways in (A0), a part's own page (AY; AR, ARx, ARy), and each page asking before a change. */
+export type RemoteView = "main" | "facts" | "other" | "nearby" | "relay" | Asked;
 
 /** What a view shows. */
 interface Shown {
@@ -58,10 +61,8 @@ interface Shown {
   readonly note?: string;
   readonly status?: string;
   readonly actions?: readonly ButtonProps[];
-  /** The other ways in, under their caption. */
-  readonly parts?: { readonly caption: string; readonly models: readonly PartModel[] };
-  /** This device's relay use for the Host, a row that opens its own page. */
-  readonly relayUse?: { readonly label: string; readonly detail: string; readonly onPress: () => void };
+  /** Ways on, each a row opening its own view (R0's Connection facts and Other ways to connect). */
+  readonly nav?: readonly { readonly label: string; readonly detail: string; readonly onPress: () => void }[];
 }
 
 interface Ctx {
@@ -198,19 +199,14 @@ function Page({ shown, frame, up }: { readonly shown: Shown; readonly frame: (pr
           {(shown.cards ?? []).map((card) => (
             <FactCard key={card.caption} fact={card} />
           ))}
-          {shown.note !== undefined ? <Body>{shown.note}</Body> : null}
-          {shown.parts !== undefined && shown.parts.models.length > 0 ? <SectionCaption>{shown.parts.caption}</SectionCaption> : null}
-          {(shown.parts?.models ?? []).map((part) => (
-            <View key={part.key} style={styles.part}>
-              <FactCard fact={part.fact} />
-              {part.action !== undefined ? <Button {...part.action} /> : null}
-            </View>
-          ))}
-          {shown.relayUse !== undefined ? (
+          {(shown.nav ?? []).length > 0 ? (
             <RowGroup>
-              <SettingRow label={shown.relayUse.label} detail={shown.relayUse.detail} onPress={shown.relayUse.onPress} />
+              {(shown.nav ?? []).map((row) => (
+                <SettingRow key={row.label} label={row.label} detail={row.detail} onPress={row.onPress} />
+              ))}
             </RowGroup>
           ) : null}
+          {shown.note !== undefined ? <Body>{shown.note}</Body> : null}
         </View>
       </>
     ),
@@ -248,7 +244,7 @@ function factsPage(c: Ctx, entry: HostEntry, connection: ConnectionState, outsid
 }
 
 /** Where the page stands now, its title the state's (RA00–RA08, RA10, RA13, RA15). */
-function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (dialog: Asked) => void, openFacts: () => void): Shown {
+function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (dialog: Asked) => void): Shown {
   const { r, host, state, remote } = c;
   const change = state.change;
   const setting = state.setting;
@@ -257,14 +253,30 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   const cards = network === null ? [] : [network];
   const check = state.check;
   const checkAction = (label: string, primary = true): ButtonProps => ({ label, onPress: () => void remote.check(), primary, busy: check.step === "checking" ? r.checking.busy : null });
-  const details: ButtonProps = { label: r.verified.details, onPress: openFacts };
 
   // RA15: sent, not answered yet.
   if (change.step === "sending") {
     const g = r.changing;
     return { title: g.title, lead: g.lead(host), rows: [{ label: r.setting.long, value: g.waiting, lines: [g.notConfirmed] }], note: g.note, status: g.checking, actions: [] };
   }
-  // RA07: sent, no answer; read back by its request, never sent again.
+  // No access at all (the credential refused, reading included): said before anything else, a
+  // change not known kept (held) for when access is back, nothing offered that would fail.
+  if (state.load === "forbidden") {
+    const p = r.permission;
+    return { title: p.title, lead: p.lead(host), note: p.note };
+  }
+  // RA07: sent, no answer; read back by its request, never sent again. R7D: reading it back
+  // refused for want of `pair`: kept, the check said waiting for it (shown again, tried again).
+  if (change.step === "unknown" && change.refused === true) {
+    const u = r.unknown;
+    return {
+      title: u.title,
+      lead: r.views.lost,
+      cards: [{ caption: u.tag, title: u.value(r.parts.names[change.held.what], change.held.access[change.held.what]), tone: "waiting", lines: [u.reading(host)], testID: "remote-unknown" }],
+      note: r.views.lostLine,
+      actions: [{ label: u.action, onPress: () => undefined, primary: true, disabled: true }],
+    };
+  }
   if (change.step === "unknown") {
     const u = r.unknown;
     return {
@@ -283,10 +295,6 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   }
   const notice = change.step === "refused" ? refusal(c, change.code) : change.step === "not_applied" ? r.unknown.notApplied(host) : change.step === "untold" ? r.unknown.untold(host) : checkNotice(c);
 
-  if (state.load === "forbidden") {
-    const p = r.permission;
-    return { title: p.title, lead: p.lead(host), note: p.note };
-  }
   if (setting.freshness === "unknown") {
     const failed = state.load === "unreadable";
     return {
@@ -310,7 +318,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       lead: v.only(host),
       notice,
       cards: [{ caption: v.tag, title: setting.value.outside ? v.on : v.off, tone: "inactive", lines: [line] }, ...(setting.value.outside ? cards : offCards)],
-      actions: setting.value.outside ? [checkAction(r.checking.action, false), details] : [],
+      actions: setting.value.outside ? [checkAction(r.checking.action, false)] : [],
     };
   }
 
@@ -321,7 +329,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
     const enable: ButtonProps = { label: r.enable, onPress: () => ask("enable"), primary: true, disabled: stale };
     if (turnedOff) return { title: r.off.title, lead: r.off.lead(host), notice, rows: [settingRow(c)], cards: offCards, note: r.off.note, status: why, actions: [enable] };
     const local = { caption: r.local.title, title: r.local.title, lines: [r.local.line] };
-    return { title: r.page, lead: r.lead(host), notice, rows: [settingRow(c)], cards: [...offCards, local], status: why, actions: [enable] };
+    return { title: r.page, lead: r.views.lead(host), notice, rows: [settingRow(c)], cards: [...offCards, local], status: why, actions: [enable] };
   }
 
   const turnOff: ButtonProps = { label: r.verified.turnOff, onPress: () => ask("disable"), danger: "quiet", disabled: stale };
@@ -348,7 +356,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   // RA03: verified from outside, by this device, on the network and at the time shown.
   if (outside.state === "verified") {
     const v = r.verified;
-    return { title: v.title, lead: v.lead(host), notice, rows: [settingRow(c, true), verificationRow(c, outside)], cards, note: v.note(host), status: why, actions: [turnOff, details] };
+    return { title: v.title, lead: v.lead(host), notice, rows: [settingRow(c, true), verificationRow(c, outside)], cards, note: v.note(host), status: why, actions: [turnOff] };
   }
   // RA04: the latest check from outside reached no route.
   if (outside.state === "failed") {
@@ -360,7 +368,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       cards: [{ caption: f.tag, title: f.value, tone: "failed", lines: [r.cannotConfirm.lastChecked(c.when(outside.evidence.at))] }, ...cards],
       note: f.note(host),
       status: why,
-      actions: [turnOff, { label: f.details, onPress: openFacts }, checkAction(f.again)],
+      actions: [turnOff, checkAction(f.again)],
     };
   }
   // RA02 before any check from outside; RA13 once one was made that no longer says anything now.
@@ -386,8 +394,92 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
     cards,
     note: m.note,
     status: why,
-    actions: [turnOff, details, checkAction(m.again)],
+    actions: [turnOff, checkAction(m.again)],
   };
+}
+
+/** A0 (Figma 5989:116722): the other ways in, each a row saying how it stands (as read, with its
+ * evidence), opening its own page; this device's own relay use for the Host, apart. */
+function otherPage(c: Ctx, open: (view: RemoteView) => void, onRelayUse: (() => void) | undefined, relayUse: string): Shown {
+  const { r, host, state, remote, when } = c;
+  const v = r.views;
+  const free = state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
+  const [nearby, relay] = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, ["nearby", "relay"]);
+  const on = (what: "nearby" | "relay") => state.setting.freshness !== "unknown" && state.setting.value[what];
+  // Off, and changeable: straight to asking (AL), as the design does; otherwise its own page.
+  const nearbyOpen = () => open(!on("nearby") && remote.mayChange && free ? "nearbyOn" : "nearby");
+  return {
+    title: v.other,
+    lead: v.otherLead(host),
+    nav: [
+      ...(nearby === undefined ? [] : [{ label: v.nearby, detail: nearby.summary, onPress: nearbyOpen }]),
+      ...(relay === undefined ? [] : [{ label: v.relay(host), detail: relay.summary, onPress: () => open("relay") }]),
+      ...(onRelayUse === undefined ? [] : [{ label: v.relayUse, detail: relayUse, onPress: onRelayUse }]),
+    ],
+  };
+}
+
+/** AY, AR, ARx, ARy (Figma 5989:116841, 117083, 117190, 117150): a part's own page, how it stands
+ * as read with its evidence, and switching it (asked first) where this device may, the setting
+ * current and no change under way. */
+function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void): Shown {
+  const { r, host, state, remote, when } = c;
+  const v = r.views;
+  const free = state.change.step !== "sending" && state.change.step !== "unknown" && state.setting.freshness === "current";
+  const model = state.load === "loading" ? undefined : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: () => undefined }, [what])[0];
+  const on = state.setting.freshness !== "unknown" && state.setting.value[what];
+  const cards = model === undefined ? [] : [model.fact];
+  const may = remote.mayChange;
+  if (what === "nearby") {
+    return {
+      title: v.nearby,
+      lead: on ? v.nearbyLead(host) : v.otherLead(host),
+      cards: [...cards, ...(on ? [{ caption: v.pairing, title: v.pairingValue, lines: [v.pairingLine] }] : [])],
+      actions: !may ? [] : [on ? { label: v.turnOffNearby, onPress: () => ask("nearbyOff"), disabled: !free } : { label: r.partDialog.nearbyOn.confirm, onPress: () => ask("nearbyOn"), primary: true, disabled: !free }],
+    };
+  }
+  const relay = state.status.freshness === "unknown" ? null : state.status.value.relay;
+  const title = !on || relay === null ? v.relay(host) : relay.state === "linked" ? v.relayConnected : relay.state === "linking" ? v.relayConnecting : relay.state === "unavailable" ? v.relayUnavailable : v.relay(host);
+  // Linking, or no listening entry: how it goes is the Host's to say, read again.
+  const refresh: ButtonProps[] = on && (relay?.state === "linking" || relay?.state === "unavailable") ? [{ label: v.refresh, onPress: () => void remote.load(), primary: true }] : [];
+  const change: ButtonProps[] = !may ? [] : [on ? { label: v.turnOffRelay, onPress: () => ask("relayOff"), disabled: !free } : { label: v.turnOnRelay, onPress: () => ask("relayOn"), primary: true, disabled: !free }];
+  return { title, lead: v.relayLead(host), cards, actions: [...refresh, ...change] };
+}
+
+/** R1, R6, AL, AF, LS: asking before a change, a page of its own; Cancel (or Back) returns where
+ * it was asked from, nothing sent; confirming sends the change once, only while it may be (the
+ * setting current, no change under way, this device allowed): otherwise it waits, saying why. */
+function askPage(c: Ctx, asked: Asked, overRemote: boolean, stays: readonly string[], cancel: () => void, confirm: () => void, may: boolean): Shown {
+  const { r, host } = c;
+  const waits = may ? {} : { status: r.staleAction(host) };
+  if (asked === "enable") {
+    const e = r.enableDialog;
+    return {
+      title: e.title,
+      lead: e.lead(host),
+      rows: [
+        { label: e.method, value: e.methodValue, lines: [e.methodLine] },
+        { label: e.transport, value: e.transportValue, lines: [e.transportLine] },
+      ],
+      note: e.note(host),
+      ...waits,
+      actions: [{ label: e.cancel, onPress: cancel }, { label: e.confirm, onPress: confirm, primary: true, disabled: !may }],
+    };
+  }
+  if (asked === "disable") {
+    const d = r.turnOffDialog;
+    return {
+      title: d.title,
+      lead: d.lead(host),
+      cards: overRemote ? [{ caption: d.using, title: d.using, lines: [d.usingLine], tone: "waiting" }] : [],
+      note: [...(stays.length > 0 ? [r.entries.turnOffKeeps(host, stays.join(", "))] : []), d.restore(host)].join(" "),
+      ...waits,
+      actions: [{ label: d.keep, onPress: cancel }, { label: d.confirm, onPress: confirm, danger: "confirm", disabled: !may }],
+    };
+  }
+  const text = r.partDialog[asked];
+  const on = asked.endsWith("On");
+  return { title: text.title, lead: text.lead(host), note: text.line, ...waits, actions: [{ label: r.partDialog.cancel, onPress: cancel }, { label: text.confirm, onPress: confirm, disabled: !may, ...(on ? { primary: true } : { danger: "confirm" as const }) }] };
 }
 
 export function RemoteAccessScreen({
@@ -398,6 +490,8 @@ export function RemoteAccessScreen({
   now,
   frame,
   onRelayUse,
+  start = "main",
+  onExit,
 }: {
   readonly entry: HostEntry;
   readonly state: RemoteAccessState;
@@ -408,78 +502,62 @@ export function RemoteAccessScreen({
   readonly connection: ConnectionState;
   readonly now: number;
   readonly frame: (props: RemoteFrame) => ReactNode;
+  /** The view shown first (opened from Access: the Host's relay service), and leaving it (Back to
+   * where it was opened from). */
+  readonly start?: RemoteView;
+  readonly onExit?: () => void;
 }) {
   const t = useText();
   const r = t.remote;
   const host = entry.name;
-  const [facts, setFacts] = useState(false);
-  const [dialog, setDialog] = useState<Asked | null>(null);
+  // The views opened, the one shown last: Back returns to the one it was opened from; from the
+  // view the page was opened on, out of it (`onExit`), else to the page itself.
+  const [trail, setTrail] = useState<readonly RemoteView[]>([start]);
+  const view = trail.at(-1)!;
+  const open = (next: RemoteView) => setTrail((now) => (now.includes(next) ? now.slice(0, now.indexOf(next) + 1) : [...now, next]));
   const when = (at: number) => ago(at, now, t.host.facts);
   const c: Ctx = { r, host, now, state, remote, when };
   const outside = remote.outside(now);
+  const main = () => setTrail(["main"]);
 
   const enable = async () => {
-    setDialog(null);
+    main();
     await remote.change("outside", true);
     remote.checkWhenRead(); // RA01's "& check": once the Host has read its network for it
   };
-  const disable = () => {
-    setDialog(null);
-    void remote.change("outside", false);
-  };
+  // A part switched: the page shows the change (sending, done, not known) where it stands.
   const part = (what: AccessPart, on: boolean) => {
-    setDialog(null);
+    main();
     void remote.change(what, on);
   };
   // RA06: this very connection is a remote route: it may close before the answer comes; routes
   // the Host's settings keep open stay so.
   const overRemote = connection.route?.kind === "remote";
   const stays = state.status.freshness === "unknown" ? [] : state.status.value.entries.filter((one) => !one.switched && (one.reach === "public" || one.reach === "named")).map((one) => one.address);
-
-  const main = facts ? null : mainPage(c, connection, outside, setDialog, () => setFacts(true));
-  // The other ways in: none to change while the setting is not current or a change is under way.
-  const busy = state.change.step === "sending" || state.change.step === "unknown";
-  const free = !busy && state.setting.freshness === "current";
-  // Read once at least (or failed to be): while the first reading runs, no card stands for it.
-  const models = state.load === "loading" ? [] : partModels({ r, host, setting: state.setting, status: state.status, may: remote.mayChange, free, when, ask: setDialog }, ["nearby", "relay"]);
-  // This device's own choice of relay use for the Host, apart from the Host's relay service.
   const relay = t.connection.relay;
-  const relayUse = onRelayUse === undefined ? undefined : { label: relay.entry, detail: entry.relayAllowed ? relay.entryAllowed(host) : entry.relayChangedAt === null ? relay.entryAsk : relay.entryOff, onPress: onRelayUse };
-  const shown = main === null ? factsPage(c, entry, connection, outside) : { ...main, parts: { caption: r.parts.caption, models }, relayUse };
-  const asked = dialog === "enable" || dialog === "disable" ? null : dialog;
-  return (
-    <>
-      <Page shown={shown} frame={frame} up={facts ? () => setFacts(false) : undefined} />
-      <Dialog
-        visible={dialog === "enable"}
-        title={r.enableDialog.title}
-        lead={r.enableDialog.lead(host)}
-        onCancel={{ label: r.enableDialog.cancel, onPress: () => setDialog(null) }}
-        actions={[{ label: r.enableDialog.confirm, onPress: () => void enable(), primary: true }]}
-      >
-        <RowGroup>
-          <InfoRow label={r.enableDialog.method} value={r.enableDialog.methodValue} lines={[r.enableDialog.methodLine]} />
-          <InfoRow label={r.enableDialog.transport} value={r.enableDialog.transportValue} lines={[r.enableDialog.transportLine]} />
-        </RowGroup>
-        <Body>{r.enableDialog.note(host)}</Body>
-      </Dialog>
-      <Dialog
-        visible={dialog === "disable"}
-        title={r.turnOffDialog.title}
-        lead={r.turnOffDialog.lead(host)}
-        onCancel={{ label: r.turnOffDialog.keep, onPress: () => setDialog(null) }}
-        actions={[{ label: r.turnOffDialog.confirm, onPress: disable, danger: "confirm" }]}
-      >
-        {overRemote ? <FactCard fact={{ caption: r.turnOffDialog.using, title: r.turnOffDialog.using, lines: [r.turnOffDialog.usingLine], tone: "waiting" }} /> : null}
-        {stays.length > 0 ? <Body>{r.entries.turnOffKeeps(host, stays.join(", "))}</Body> : null}
-        <Body>{r.turnOffDialog.restore(host)}</Body>
-      </Dialog>
-      <PartDialogs r={r} host={host} asked={asked} which={["nearby", "relay"]} onCancel={() => setDialog(null)} onConfirm={part} />
-    </>
-  );
+  const relayUse = entry.relayAllowed ? relay.entryAllowed(host) : entry.relayChangedAt === null ? relay.entryAsk : relay.entryOff;
+
+  const up = trail.length > 1 ? () => setTrail(trail.slice(0, -1)) : view === "main" ? undefined : (onExit ?? main);
+  // Changing waits for the setting read now, no change under way, and this device allowed.
+  const may = remote.mayChange && state.load !== "forbidden" && state.setting.freshness === "current" && state.change.step !== "sending" && state.change.step !== "unknown";
+  let shown: Shown;
+  if (view === "facts") shown = factsPage(c, entry, connection, outside);
+  else if (view === "other") shown = otherPage(c, open, onRelayUse, relayUse);
+  else if (view === "nearby" || view === "relay") shown = partPage(c, view, open);
+  else if (view !== "main") {
+    const asked = view;
+    const confirm = asked === "enable" ? () => void enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
+    shown = askPage(c, asked, overRemote, stays, up ?? main, confirm, may);
+  } else {
+    const page = mainPage(c, connection, outside, open);
+    // R0's ways on: once read, while no change is under way or not known.
+    const settled = state.load !== "loading" && state.load !== "forbidden" && state.setting.freshness !== "unknown" && state.change.step !== "sending" && state.change.step !== "unknown";
+    const v = r.views;
+    shown = settled ? { ...page, nav: [{ label: v.facts, detail: v.factsLine, onPress: () => open("facts") }, { label: v.other, detail: v.otherLine, onPress: () => open("other") }] } : page;
+  }
+  return <Page shown={shown} frame={frame} up={up} />;
 }
 
 const styles = StyleSheet.create({
   blocks: { gap: space.md },
-  part: { gap: space.sm },
 });

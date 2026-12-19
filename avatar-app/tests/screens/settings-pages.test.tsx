@@ -135,7 +135,8 @@ describe("the saved Hosts (Figma C04 3390:53899, 3390:56919)", () => {
 
 describe("no saved Host yet (Figma H00 4761:20929, 4761:21111)", () => {
   it.each([
-    [1440, ["Installation help", "Add Host"]],
+    // One column at every size, the main one first (Figma: buttons stacked, 360 at most).
+    [1440, ["Add Host", "Installation help"]],
     [390, ["Add Host", "Installation help"]],
   ] as const)("at %i: add the first Host by connection details, installation help or Add a Host; no command to run", async (width, order) => {
     mockWidth.value = width;

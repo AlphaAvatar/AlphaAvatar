@@ -39,7 +39,7 @@ function RelayUsePage({ entry, connection, problem, onRetry, from }: { readonly 
       onAllow={async (allowed) => {
         await registry.allowRelay(id, allowed);
       }}
-      onUp={() => navigate.replace(from === "connection" ? paths.hostConnection(id) : paths.hostRemote(id))}
+      onUp={() => navigate.replace(from === "connection" ? paths.hostConnection(id) : paths.hostRemote(id, "other"))}
     />
   );
 }

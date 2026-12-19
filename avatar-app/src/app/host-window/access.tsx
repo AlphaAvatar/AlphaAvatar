@@ -73,7 +73,6 @@ function OwnerAccess({ bridge, start }: { readonly bridge: HostWindowBridge; rea
       frame={frame}
       start={start}
       onReview={(id) => navigate.replace(paths.hostRequestOf(id))}
-      onRecover={() => navigate.replace(paths.hostRecovery)}
       onRemote={() => navigate.replace(paths.hostRemoteAccess)}
       nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal(), reload: () => void nearby.load() }}
     />

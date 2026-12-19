@@ -20,15 +20,19 @@ export interface Layout {
   readonly columns: 1 | 2;
   /** Page padding around the content column. */
   readonly gutter: number;
+  /** The content column's widest (Figma: Large 960, Laptop 860, Tablet 760, in the text's own
+   * scale, so 200% text keeps its proportion); a phone's is the whole width (null). */
+  readonly content: number | null;
   readonly compact: boolean;
 }
 
 export function layoutFor(width: number, fontScale = 1): Layout {
-  const room = width / Math.max(1, fontScale);
-  if (room >= 1680) return { size: "large", sidebar: 272, columns: 2, gutter: 48, compact: false };
-  if (room >= 1180) return { size: "laptop", sidebar: 232, columns: 2, gutter: 40, compact: false };
-  if (room >= 720) return { size: "tablet", sidebar: null, columns: room >= 900 ? 2 : 1, gutter: 32, compact: false };
-  return { size: "mobile", sidebar: null, columns: 1, gutter: 16, compact: true };
+  const scale = Math.max(1, fontScale);
+  const room = width / scale;
+  if (room >= 1680) return { size: "large", sidebar: 272, columns: 2, gutter: 48, content: 960 * scale, compact: false };
+  if (room >= 1180) return { size: "laptop", sidebar: 232, columns: 2, gutter: 40, content: 860 * scale, compact: false };
+  if (room >= 720) return { size: "tablet", sidebar: null, columns: room >= 900 ? 2 : 1, gutter: 32, content: 760 * scale, compact: false };
+  return { size: "mobile", sidebar: null, columns: 1, gutter: 16, content: null, compact: true };
 }
 
 export function useLayout(): Layout {

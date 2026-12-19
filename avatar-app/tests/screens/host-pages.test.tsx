@@ -14,6 +14,7 @@ import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import HostRelayUse from "../../src/app/settings/host/[id]/relay";
 import HostRemote from "../../src/app/settings/host/[id]/remote";
+import HostAccessPage from "../../src/app/settings/host/[id]/access";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { ReachEvidence } from "../../src/services/access/remote/evidence";
 import { HostError } from "../../src/protocol";
@@ -35,7 +36,7 @@ import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { FINGERPRINT, NOW, avatarView, configList, connected, lost, recordedConfigs, rowGroupOf, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
-const mockParams: { id: string; from?: string } = { id: "host-b" };
+const mockParams: { id: string; from?: string; view?: string } = { id: "host-b" };
 // The window's width where a test sets one (the four sizes); the test window's otherwise.
 const mockWidth: { value: number | null } = { value: null };
 const mockServices: { current: unknown } = { current: null };
@@ -1544,20 +1545,28 @@ describe("This device's relay use, back to the page it was opened from (review o
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/relay?from=connection");
   });
 
-  it("Remote access opens it saying so", async () => {
+  it("Remote access opens it saying so, from its other ways to connect", async () => {
     services();
     mockParams.id = "host-a";
     delete mockParams.from;
-    await render(<HostRemote />);
-    await act(() => settle());
-    await act(() => fireEvent.press(screen.getByLabelText(/^Relay use on this device/)));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/relay?from=remote");
+    // The Host never answers here: the page's ways on wait for a reading, so the route is opened on
+    // its other ways in (as the relay-use page's Back does).
+    mockParams.view = "other";
+    try {
+      await render(<HostRemote />);
+      await act(() => settle());
+      expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy();
+      await act(() => fireEvent.press(screen.getByLabelText(/^Relay use on this device/)));
+      expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/relay?from=remote");
+    } finally {
+      delete mockParams.view;
+    }
   });
 
   it.each([
     ["from Connection details", "connection", "Connection details", "/settings/host/host-a/connection"],
-    ["from Remote access", "remote", "Access", "/settings/host/host-a/remote"],
-    ["opened directly (a link, the address typed)", undefined, "Access", "/settings/host/host-a/remote"],
+    ["from Remote access", "remote", "Access", "/settings/host/host-a/remote?view=other"],
+    ["opened directly (a link, the address typed)", undefined, "Access", "/settings/host/host-a/remote?view=other"],
   ])("opened %s, Back returns to its page", async (_, from, crumb, path) => {
     services();
     mockParams.id = "host-a";
@@ -1567,5 +1576,39 @@ describe("This device's relay use, back to the page it was opened from (review o
     await act(() => settle());
     await up(crumb);
     expect(mockRouter.replace).toHaveBeenLastCalledWith(path);
+  });
+});
+
+describe("Access in Settings reads the Host's remote connections once its Host is known (stage 5 internal review, finding 1)", () => {
+  it("its Remote connections rows say the setting as read, not 'Not read yet': read once Access has read the Host", async () => {
+    const entry = savedHost({ id: "host-a", credential: { scopes: ["manage", "pair"] } });
+    const records = new MemoryRecords();
+    const lock = runtimeLock("access-route-1");
+    const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [entry], selectedId: "host-a" });
+    const client = {
+      pairing: jest.fn(async () => ({ host_id: "hostid-a", code: { created_at: "2026-12-08T00:00:00Z", expires_at: "2099-01-01T00:10:00Z", generation: "0123456789abcdef", state: "active" }, first_authorization: "closed", local_window: null, requests: [] })),
+      devices: jest.fn(async () => []),
+      remoteSetting: jest.fn(async () => ({ host_id: "hostid-a", setting: { nearby: false, outside: true, relay: false, revision: 3, request_id: null, changed_at: null }, request: null })),
+      remoteStatus: jest.fn(async () => ({ host_id: "hostid-a", state: "candidate", revision: 3, reason: null, routes: [], entries: [], facts: [], mappings: [], checked_at: null, problem: null, nearby: { state: "off", reason: null, name: null, at: null }, relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null } })),
+    };
+    const supervisor = { ...store<ConnectionView>(connected(entry)), refresh: jest.fn(), operate: jest.fn(async (work: (c: unknown, signal: AbortSignal) => Promise<unknown>) => work(client, new AbortController().signal)), reachOver: jest.fn() };
+    mockServices.current = {
+      client: MOBILE,
+      registry: { ...registry, select: jest.fn(async () => undefined) },
+      supervisor: { ...store<ConnectionView>(connected(entry)), refresh: jest.fn() },
+      connections: { of: () => supervisor },
+      changes: new HeldChanges({ records, lock }),
+      evidence: new ReachEvidence({ records, lock }),
+      localHost: {},
+      pairing: {},
+    };
+    mockParams.id = "host-a";
+    await render(<HostAccessPage />);
+    await act(() => settle());
+    expect(client.pairing).toHaveBeenCalled();
+    expect(client.remoteSetting).toHaveBeenCalled(); // Read once its Host was known
+    expect(screen.getByLabelText(/^Remote access, On · Read at /)).toBeTruthy();
+    expect(screen.getByLabelText(/^Relay service on My Mac, Off · Read at /)).toBeTruthy();
+    expect(screen.queryByText("Not read yet")).toBeNull();
   });
 });

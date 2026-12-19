@@ -586,6 +586,7 @@ export const add: Messages["add"] = {
       request: "请求访问",
       identityTitle: "设备身份",
       back: "返回确认",
+      crumb: "确认",
     },
     requesting: {
       savingTitle: "正在此设备上保存请求",

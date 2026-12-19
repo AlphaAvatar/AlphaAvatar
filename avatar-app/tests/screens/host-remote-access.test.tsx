@@ -13,7 +13,7 @@ import { Shell } from "../../src/components/shell/shell";
 import { TextProvider } from "../../src/i18n";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
-import { RemoteAccessScreen, type RemoteFrame } from "../../src/screens/settings/hosts/host/access/remote/RemoteAccessScreen";
+import { RemoteAccessScreen, type RemoteFrame, type RemoteView } from "../../src/screens/settings/hosts/host/access/remote/RemoteAccessScreen";
 import { HeldChanges } from "../../src/services/access/held-changes";
 import { ReachEvidence } from "../../src/services/access/remote/evidence";
 import { HostRemoteAccess } from "../../src/services/access/remote/remote-access";
@@ -97,16 +97,24 @@ const frame = ({ inner, up, footer, children }: RemoteFrame): ReactNode => (
   </Shell>
 );
 
-function Page({ given, connection }: { readonly given: ReturnType<typeof made>; readonly connection?: ConnectionState }) {
-  const remote = useMemo(() => given.remote, [given]);
-  const state = useRemoteAccess(remote);
-  return <RemoteAccessScreen entry={given.entry} state={state} remote={remote} connection={connection ?? connected(given.entry)} now={NOW} frame={frame} />;
+/** The page's own ways in, as the route gives them: the view opened first, leaving it, and this
+ * device's relay use. */
+interface Ways {
+  readonly start?: RemoteView;
+  readonly onExit?: () => void;
+  readonly onRelayUse?: () => void;
 }
 
-async function open(given: ReturnType<typeof made>, connection?: ConnectionState, language: "en" | "zh-Hans" = "en") {
+function Page({ given, connection, ways }: { readonly given: ReturnType<typeof made>; readonly connection?: ConnectionState; readonly ways?: Ways }) {
+  const remote = useMemo(() => given.remote, [given]);
+  const state = useRemoteAccess(remote);
+  return <RemoteAccessScreen entry={given.entry} state={state} remote={remote} connection={connection ?? connected(given.entry)} now={NOW} frame={frame} {...ways} />;
+}
+
+async function open(given: ReturnType<typeof made>, connection?: ConnectionState, language: "en" | "zh-Hans" = "en", ways?: Ways) {
   const page = await render(
     <TextProvider language={language} system="en">
-      <Page given={given} connection={connection} />
+      <Page given={given} connection={connection} ways={ways} />
     </TextProvider>,
   );
   await act(() => settle());
@@ -118,26 +126,48 @@ const press = async (label: string | RegExp) => {
   await act(() => settle());
 };
 
+/** A way on of the page (a row: its label, then what it says). */
+const row = (label: string) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, `);
+
+/** Back by the path's crumb (said to go up), never a button of the page. */
+const back = async () => {
+  const crumb = screen.getAllByLabelText("Remote access").find((element) => typeof element.props.accessibilityHint === "string" && element.props.accessibilityHint.length > 0);
+  expect(crumb).toBeTruthy();
+  await fireEvent.press(crumb!);
+  await act(() => settle());
+};
+
+/** A step held until released. */
+function held<T>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((done) => (release = done));
+  return { promise, release };
+}
+
 describe("Remote access of a Host", () => {
   it("RA00: off, confirmed by the Host; local access stays; enabling asks first (RA01), then checks", async () => {
     const answers = host(false);
     const supervisor = supervisorOf(answers);
     await open(made(supervisor));
     expect(screen.getAllByRole("header", { name: "Remote access" })[0]).toBeTruthy();
-    expect(screen.getByText("Allow paired devices to try connecting to My Mac outside this network.")).toBeTruthy();
+    expect(screen.getByText("My Mac · Paired devices can try connecting from another network.")).toBeTruthy(); // Figma R0
     expect(screen.getByLabelText(/^Remote access, Off\sConfirmed by My Mac · just now/)).toBeTruthy();
     expect(screen.getByText("Enabling remote access does not confirm that a connection will work.")).toBeTruthy();
 
     await press("Enable remote access");
-    expect(screen.getByText("Enable remote access?")).toBeTruthy();
+    // R1 (Figma 5948:79280): a page of its own, asking first.
+    expect(screen.getByRole("header", { name: "Enable remote access?" })).toBeTruthy();
+    expect(screen.getByText("My Mac will try to accept connections outside its network. Paired devices still need permission.")).toBeTruthy();
     expect(screen.getByLabelText(/^Connection method, Direct to this Host\sNo intermediary service/)).toBeTruthy();
     expect(answers.changeRemote).not.toHaveBeenCalled(); // Asked, nothing sent
     await press("Cancel");
+    expect(screen.queryByRole("header", { name: "Enable remote access?" })).toBeNull(); // Back where it was asked
+    expect(screen.getByLabelText("Enable remote access")).toBeTruthy();
     expect(answers.changeRemote).not.toHaveBeenCalled();
 
     await press("Enable remote access");
     answers.remoteStatus.mockResolvedValue(statusOf("candidate", [OUTSIDE])); // Published once it is on
-    await press("Enable & check");
+    await press("Enable and check");
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
     expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ access: { nearby: false, outside: true, relay: false }, baseRevision: 0 });
     expect(supervisor.reachOver).toHaveBeenCalled(); // "& check"
@@ -154,9 +184,11 @@ describe("Remote access of a Host", () => {
     expect(screen.getByLabelText(/^Remote access setting, On · Confirmed by My Mac/)).toBeTruthy();
 
     await press("Turn off");
-    expect(screen.getByText("Turn off remote access?")).toBeTruthy();
+    // R6 (Figma 5948:79286): a page of its own, saying this very connection may end.
+    expect(screen.getByRole("header", { name: "Turn off automatic remote access?" })).toBeTruthy();
     expect(screen.getAllByText("You are using the remote route").length).toBeGreaterThan(0);
-    await press("Keep enabled");
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Remote connection verified" })).toBeTruthy();
     expect(answers.changeRemote).not.toHaveBeenCalled();
   });
 
@@ -194,8 +226,7 @@ describe("Remote access of a Host", () => {
     const given = made(supervisorOf(answers, "cellular"));
     await open(given);
     await press("Turn off");
-    await fireEvent.press(screen.getAllByLabelText("Turn off").at(-1)!); // The dialog's
-    await act(() => settle());
+    await press("Turn off automatic access"); // The page asking, confirmed
     expect(screen.getByRole("header", { name: "Remote-access result unknown" })).toBeTruthy();
     expect(screen.getByText("Do not assume remote access is off")).toBeTruthy();
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
@@ -213,7 +244,7 @@ describe("Remote access of a Host", () => {
     const given = made(supervisorOf(host(true), "cellular"));
     await open(given, connected(savedHost(), { route: { address: OUTSIDE, kind: "remote", network: "cellular" } }));
     await act(() => given.remote.check());
-    await press("Connection details");
+    await press(row("Connection facts"));
     expect(screen.getByRole("header", { name: "Connection facts" })).toBeTruthy();
     expect(screen.getByLabelText(/^Current connection, Connected · Direct internet connection · Cellular/)).toBeTruthy();
     expect(screen.getByLabelText(/^This check, Cellular · just now\sReached · https:\/\/8\.8\.4\.4:8092/)).toBeTruthy();
@@ -260,8 +291,11 @@ describe("review of 074984cd", () => {
     (viewing.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
     await act(() => viewer.remote.load());
     // The view-only row, and each part that is off (on this network, the relay): the same reading.
-    expect(screen.getAllByText("Last confirmed by My Mac just now · not confirmed now")).toHaveLength(3);
+    expect(screen.getAllByText("Last confirmed by My Mac just now · not confirmed now")).toHaveLength(1);
     expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
+    await press(row("Other ways to connect"));
+    expect(screen.getByLabelText("Nearby devices, As last read · Off · Last confirmed by My Mac just now · not confirmed now")).toBeTruthy();
+    expect(screen.getByLabelText("Relay service on My Mac, As last read · Off · Last confirmed by My Mac just now · not confirmed now")).toBeTruthy();
   });
 
   it("a route the Host's settings keep open (a public IP, an EIP) is said while remote access is off, and when turning it off", async () => {
@@ -314,24 +348,22 @@ describe("review of 7206f47c", () => {
 });
 
 describe("Other ways in: on this network and the relay (KD-63)", () => {
-  const pressAt = async (label: string, index: number) => {
-    await fireEvent.press(screen.getAllByLabelText(label)[index]!);
-    await act(() => settle());
-  };
-
-  it("devices on this network: asked first, then the whole access sent once, the other parts as read", async () => {
+  it("devices on this network: asked first (AL, a page of its own), then the whole access sent once, the other parts as read", async () => {
     const answers = host(true);
     await open(made(supervisorOf(answers)));
-    expect(screen.getByRole("header", { name: "OTHER WAYS IN" })).toBeTruthy();
-    expect(screen.getAllByText("Off").length).toBeGreaterThanOrEqual(2); // Neither allowed yet
+    await press(row("Other ways to connect"));
+    expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy();
+    expect(screen.getByLabelText(/^Nearby devices, Off · Confirmed by My Mac · just now/)).toBeTruthy(); // Neither allowed yet
+    expect(screen.getByLabelText(/^Relay service on My Mac, Off · Confirmed by My Mac · just now/)).toBeTruthy();
 
-    await pressAt("Turn on", 0);
-    expect(screen.getByText("Allow devices on this network?")).toBeTruthy();
-    expect(screen.getByText(/being found grants nothing/)).toBeTruthy();
+    await press(row("Nearby devices")); // Off: straight to asking (Figma A0 → AL)
+    expect(screen.getByRole("header", { name: "Let nearby devices find this Host?" })).toBeTruthy();
+    expect(screen.getByText("People on this network will see its name and address. They still need the pairing code and approval on My Mac.")).toBeTruthy();
     expect(answers.changeRemote).not.toHaveBeenCalled(); // Asked, nothing sent
-    await press("Allow");
+    await press("Allow discovery");
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
     expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ access: { nearby: true, outside: true, relay: false }, baseRevision: 1 });
+    expect(screen.queryByRole("header", { name: "Let nearby devices find this Host?" })).toBeNull(); // The change shown where the page stands
   });
 
   it("the relay on, with no relay service set on the Host: said so, and who sets one up", async () => {
@@ -339,6 +371,10 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
     answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: false, outside: false, relay: true, revision: 1, request_id: null, changed_at: null }, request: null });
     answers.remoteStatus.mockResolvedValue({ ...statusOf("off"), relay: { state: "unconfigured", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null } });
     await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    expect(screen.getByLabelText(/^Relay service on My Mac, On · no relay service is set on this Host · /)).toBeTruthy();
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
     expect(screen.getByText("On · no relay service is set on this Host")).toBeTruthy();
     expect(screen.getByText(/deployed and set on the Host by whoever runs it/)).toBeTruthy();
     expect(screen.getByText(/never the content/)).toBeTruthy();
@@ -348,8 +384,9 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
     const answers = host(false);
     answers.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer")));
     await open(made(supervisorOf(answers)));
-    await pressAt("Turn on", 0);
-    await press("Allow");
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    await press("Allow discovery");
     expect(screen.getByText("Do not assume access on this network is on")).toBeTruthy();
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
 
@@ -370,27 +407,309 @@ describe("Other ways in: on this network and the relay (KD-63)", () => {
     const supervisor = supervisorOf(answers);
     const given = made(supervisor);
     await open(given);
+    await press(row("Other ways to connect"));
+    expect(screen.getByLabelText('Nearby devices, On · announced as "Studio" · Read by this device · just now')).toBeTruthy();
+    expect(screen.getByLabelText("Relay service on My Mac, On · linked · Read by this device · just now")).toBeTruthy();
+
+    // Each part's own page: the Host's time and this device's, each named.
+    await press(row("Nearby devices"));
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
     expect(screen.getByText('On · announced as "Studio"')).toBeTruthy();
+    expect(screen.getAllByText(/by the Host's clock$/).length).toBe(1);
+    expect(screen.getAllByText("Read by this device · just now").length).toBe(1);
+    await back();
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy(); // Figma ARy
     expect(screen.getByText("On · linked")).toBeTruthy();
-    expect(screen.getAllByText(/by the Host's clock$/).length).toBe(2);
-    expect(screen.getAllByText("Read by this device · just now").length).toBe(2);
+    expect(screen.getAllByText(/by the Host's clock$/).length).toBe(1);
+    expect(screen.getAllByText("Read by this device · just now").length).toBe(1);
     expect(screen.getByText(/^Its route document is with the relay · /)).toBeTruthy();
 
     // The Host stops answering: what it said is as last read, with when; nothing is said running.
     (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
     await act(() => given.remote.load());
-    expect(screen.queryByText('On · announced as "Studio"')).toBeNull();
-    expect(screen.getByText('As last read · On · announced as "Studio"')).toBeTruthy();
+    expect(screen.queryByText("On · linked")).toBeNull();
     expect(screen.getByText("As last read · On · linked")).toBeTruthy();
-    expect(screen.getAllByText("Last answered by My Mac just now · not current").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Last answered by My Mac just now · not current")).toBeTruthy();
+    await back();
+    expect(screen.queryByLabelText(/^Nearby devices, On · announced as "Studio" · Read/)).toBeNull();
+    expect(screen.getByLabelText('Nearby devices, As last read · On · announced as "Studio" · Last answered by My Mac just now · not current')).toBeTruthy();
+    expect(screen.getByLabelText("Relay service on My Mac, As last read · On · linked · Last answered by My Mac just now · not current")).toBeTruthy();
   });
 
   it("review of 064a3582, L4: the setting never read, a part is not known, neither off nor on", async () => {
     const answers = host(false);
     const supervisor = supervisorOf(answers);
     (supervisor.operate as jest.Mock).mockImplementation(async () => Promise.reject(new HostError("unreachable", "gone")));
-    await open(made(supervisor));
-    expect(screen.getAllByText("Not known")).toHaveLength(2);
-    expect(screen.queryByText("Off")).toBeNull();
+    // Never read: the page's ways on wait for a reading; opened on the other ways in, each is not known.
+    await open(made(supervisor), undefined, "en", { start: "other" });
+    expect(screen.getAllByLabelText(/^(Nearby devices|Relay service on My Mac), Not known · /)).toHaveLength(2);
+    expect(screen.queryByLabelText(/^(Nearby devices|Relay service on My Mac), Off/)).toBeNull();
   });
+});
+
+describe("stage 5 ②: the page's own views (Figma R0, A0, AY, AR, R1, R6, R7D)", () => {
+  const records = () => new MemoryRecords();
+  const heldOf = (kept: MemoryRecords, entry: HostEntry) => new HeldChanges({ records: kept, lock: runtimeLock(`remote-page-held-${(locks += 1)}`) }).scope(entry.id).list();
+
+  it("R0: once read, its two ways on (Connection facts, Other ways to connect); none while a change is being sent or is not known", async () => {
+    const answers = host(true);
+    const changing = held<RemoteSetting>();
+    try {
+      await open(made(supervisorOf(answers)));
+      expect(screen.getByLabelText("Connection facts, Network and previous checks")).toBeTruthy();
+      expect(screen.getByLabelText("Other ways to connect, Nearby devices and encrypted relay")).toBeTruthy();
+
+      answers.changeRemote.mockImplementationOnce(() => changing.promise);
+      await press("Turn off");
+      await press("Turn off automatic access");
+      expect(screen.queryByLabelText(row("Connection facts"))).toBeNull(); // Being sent (RA15)
+      expect(screen.queryByLabelText(row("Other ways to connect"))).toBeNull();
+      changing.release(settingOf(false, 2, { request_id: "cmVxdWVzdC0wMDAwMDAw01", state: "applied", revision: 2, access: { nearby: false, outside: false, relay: false } }));
+      await act(() => settle());
+      expect(screen.getByLabelText(row("Other ways to connect"))).toBeTruthy();
+      expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    } finally {
+      changing.release(settingOf(false, 2));
+    }
+
+    const lostAnswer = host(true);
+    lostAnswer.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer")));
+    await open(made(supervisorOf(lostAnswer)));
+    await press("Turn off");
+    await press("Turn off automatic access");
+    expect(screen.getByRole("header", { name: "Remote-access result unknown" })).toBeTruthy();
+    expect(screen.queryByLabelText(row("Other ways to connect"))).toBeNull(); // Not known: its check first
+  });
+
+  it("A0: this device's relay use is a row of its own; Back returns to the page", async () => {
+    const onRelayUse = jest.fn();
+    await open(made(supervisorOf(host(true))), undefined, "en", { onRelayUse });
+    await press(row("Other ways to connect"));
+    expect(screen.getByText("My Mac · Change the services it offers or choose how this device connects.")).toBeTruthy();
+    expect(screen.queryByText(/Advanced settings/)).toBeNull(); // No such page in the App yet
+    await press(row("Relay use on this device"));
+    expect(onRelayUse).toHaveBeenCalledTimes(1);
+    await back();
+    expect(screen.queryByRole("header", { name: "Other ways to connect" })).toBeNull();
+    expect(screen.getByLabelText(row("Other ways to connect"))).toBeTruthy();
+  });
+
+  it("stage 5 internal review, finding 2: a page asking before a change confirms only over current evidence: a reading failing while it is shown disables it, nothing sent", async () => {
+    const answers = host(true);
+    const given = made(supervisorOf(answers));
+    await open(given);
+    await press("Turn off");
+    expect(screen.getByRole("header", { name: "Turn off automatic remote access?" })).toBeTruthy();
+    expect(screen.getByLabelText("Turn off automatic access").props.accessibilityState).not.toMatchObject({ disabled: true });
+
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    await act(async () => {
+      await given.remote.load();
+    });
+    expect(given.remote.snapshot().setting.freshness).toBe("last_seen");
+    expect(screen.getByLabelText("Turn off automatic access").props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(screen.getByLabelText("Turn off automatic access"));
+    await act(() => settle());
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await given.remote.load(); // Read again: current, confirming possible again
+    });
+    expect(screen.getByLabelText("Turn off automatic access").props.accessibilityState).not.toMatchObject({ disabled: true });
+  });
+
+  it("stage 5 internal review, finding 3: Back returns to the view a page was opened from: asking from a part's own page returns there; a later visit to the view the page was opened on goes back inside it", async () => {
+    const answers = host(true);
+    const given = made(supervisorOf(answers));
+    const onExit = jest.fn();
+    await open(given, undefined, "en", { start: "relay", onExit });
+    await back(); // The view opened on: out of the page
+    expect(onExit).toHaveBeenCalledTimes(1);
+    onExit.mockClear();
+    await press("Turn on relay service…");
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+    await press("Turn on relay service…");
+    await press("Use the relay"); // Sent: the page shows the change on its main view
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+
+    // Asked from Other ways to connect (nearby off, current): Back returns there.
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+
+    expect(screen.getByRole("header", { name: "Let nearby devices find this Host?" })).toBeTruthy();
+    await back();
+    expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy();
+
+    // Its setting not current: its own page instead; read again, asked from there: Cancel
+    // returns to that page, not the list.
+    answers.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+    await act(async () => {
+      await given.remote.load();
+    });
+    await press(row("Nearby devices"));
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    await act(async () => {
+      await given.remote.load();
+    });
+    await press("Allow discovery");
+    expect(screen.getByRole("header", { name: "Let nearby devices find this Host?" })).toBeTruthy();
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    await back();
+    await press(row("Relay service on My Mac"));
+    await back();
+    expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy(); // Not out of the page
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it("AY → AF: nearby on, its fact and the pairing it still needs; turning it off asks on a page of its own, Cancel and Back return, confirming sends it once", async () => {
+    const answers = host(true);
+    answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: true, outside: true, relay: false, revision: 1, request_id: null, changed_at: null }, request: null });
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("candidate", [OUTSIDE]), nearby: { state: "announced", reason: null, name: "Studio", at: new Date(NOW - 60_000).toISOString() } });
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    expect(screen.getByText("My Mac is listed on this network. Finding it does not grant access.")).toBeTruthy();
+    expect(screen.getByText('On · announced as "Studio"')).toBeTruthy();
+    expect(screen.getByText("Code and approval required")).toBeTruthy();
+    expect(screen.getByText("Check the device name before approving.")).toBeTruthy();
+
+    await press("Turn off discovery…");
+    expect(screen.getByRole("header", { name: "Stop showing this Host nearby?" })).toBeTruthy();
+    expect(screen.getByText("My Mac will stop announcing itself. Devices may still reach it at another address.")).toBeTruthy();
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    await press("Turn off discovery…");
+    await back();
+    expect(screen.getByRole("header", { name: "Nearby devices" })).toBeTruthy();
+    expect(answers.changeRemote).not.toHaveBeenCalled(); // Asked twice, nothing sent
+
+    await press("Turn off discovery…");
+    await press("Turn off discovery");
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    expect(answers.changeRemote.mock.calls[0]![0]).toMatchObject({ access: { nearby: false, outside: true, relay: false }, baseRevision: 1 });
+    expect(screen.queryByRole("header", { name: "Nearby devices" })).toBeNull(); // Shown where the page stands
+  });
+
+  it("A0 → AL: nearby off goes straight to asking; Cancel returns to the other ways in, nothing sent", async () => {
+    const answers = host(true);
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Nearby devices"));
+    expect(screen.getByRole("header", { name: "Let nearby devices find this Host?" })).toBeTruthy();
+    expect(screen.getByText("You can stop sharing from Remote access at any time.")).toBeTruthy();
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Other ways to connect" })).toBeTruthy();
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+  });
+
+  it("AR: the relay linking says so and is read again by Refresh status; off, turning it on asks first", async () => {
+    const answers = host(false);
+    answers.remoteSetting.mockResolvedValue({ host_id: "hostid-a", setting: { nearby: false, outside: false, relay: true, revision: 1, request_id: null, changed_at: null }, request: null });
+    answers.remoteStatus.mockResolvedValue({ ...statusOf("off"), relay: { state: "linking", service: "https://relay.example.org", route: null, problem: null, at: new Date(NOW - 60_000).toISOString(), published_at: null, publish_problem: null } });
+    await open(made(supervisorOf(answers)));
+    await press(row("Other ways to connect"));
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Connecting to the relay" })).toBeTruthy(); // Figma AR
+    const reads = answers.remoteSetting.mock.calls.length;
+    await press("Refresh status");
+    expect(answers.remoteSetting.mock.calls.length).toBe(reads + 1);
+    expect(answers.changeRemote).not.toHaveBeenCalled();
+
+    const off = host(false);
+    await open(made(supervisorOf(off)));
+    await press(row("Other ways to connect"));
+    await press(row("Relay service on My Mac"));
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+    expect(screen.queryByLabelText("Refresh status")).toBeNull();
+    await press("Turn on relay service…");
+    expect(screen.getByRole("header", { name: "Use the encrypted relay?" })).toBeTruthy();
+    await press("Cancel");
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+    expect(off.changeRemote).not.toHaveBeenCalled();
+  });
+
+  it("R7D: reading the change back refused for want of pair: it can still be viewed, the check waits (disabled, said why), never sent again, kept", async () => {
+    const answers = host(true);
+    answers.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer")));
+    const kept = records();
+    const given = made(supervisorOf(answers), { records: kept });
+    await open(given);
+    await press("Turn off");
+    await press("Turn off automatic access");
+    answers.remoteSetting.mockImplementationOnce(async () => Promise.reject(new HostError("forbidden", "needs pair", { status: 403, code: "forbidden" })));
+    await press("Check original change");
+    expect(screen.getByText("This device can view the setting but no longer has permission to manage other devices.")).toBeTruthy();
+    expect(screen.getByText("Check this request on the original device once it has permission to manage devices again.")).toBeTruthy();
+    expect(screen.getByLabelText("Check original change").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    expect(await heldOf(kept, given.entry)).toHaveLength(1);
+    expect(given.remote.snapshot().load).toBe("ready"); // The setting still readable
+  });
+
+  it("a read-back finding this device's credential gone (unauthorized): no access as the newest answer, the change kept not known, never sent again", async () => {
+    const answers = host(true);
+    answers.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer")));
+    const kept = records();
+    const given = made(supervisorOf(answers), { records: kept });
+    await open(given);
+    await press("Turn off");
+    await press("Turn off automatic access");
+    answers.remoteSetting.mockImplementationOnce(async () => Promise.reject(new HostError("unauthorized", "no credential", { status: 401, code: "unauthorized" })));
+    await press("Check original change");
+    expect(given.remote.snapshot()).toMatchObject({ load: "forbidden", change: { step: "unknown", unread: true } });
+    expect(screen.queryByText("This device can view the setting but no longer has permission to manage other devices.")).toBeNull(); // Not R7D
+    // No access said first, nothing offered that would fail the same way; the change kept for later.
+    expect(screen.getByRole("header", { name: "Remote-access permission required" })).toBeTruthy();
+    expect(screen.queryByLabelText("Check original change")).toBeNull();
+    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+    expect(await heldOf(kept, given.entry)).toHaveLength(1);
+  });
+
+  it("opened on the Host's relay service (from Access): Back leaves the page, never to its main view", async () => {
+    const onExit = jest.fn();
+    await open(made(supervisorOf(host(false))), undefined, "en", { start: "relay", onExit });
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+    await back();
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
+  });
+
+  it.each(["read", "failed"] as const)(
+    "a reading begun before a change, answering (%s) after the change's answer: the page keeps the setting the change confirmed, never the older one nor stale over it",
+    async (late) => {
+      const answers = host(false);
+      const reading = held<RemoteSetting>();
+      try {
+        const given = made(supervisorOf(answers));
+        await open(given);
+        answers.remoteSetting.mockImplementationOnce(() => reading.promise.then((value) => (late === "read" ? value : Promise.reject(new HostError("unreachable", "gone")))));
+        await act(async () => {
+          void given.remote.load(); // Begun before the change: its answer held
+          await settle();
+        });
+        await press("Enable remote access");
+        await press("Enable and check");
+        expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText(/^Remote access setting, On · Confirmed by My Mac/)).toBeTruthy();
+
+        // Its answer: the setting as it was before the change (revision 0, off), or none.
+        await act(async () => {
+          reading.release(settingOf(false, 0));
+          await settle();
+        });
+        expect(screen.getByLabelText(/^Remote access setting, On · Confirmed by My Mac/)).toBeTruthy();
+        expect(screen.queryByLabelText("Enable remote access")).toBeNull(); // Never off again
+        expect(screen.queryByText(/not confirmed now/)).toBeNull(); // Nor stale over it
+        expect(given.remote.snapshot()).toMatchObject({ load: "ready", setting: { freshness: "current", value: { outside: true, revision: 1 } } });
+        expect(answers.changeRemote).toHaveBeenCalledTimes(1);
+      } finally {
+        reading.release(settingOf(false, 0));
+      }
+    },
+  );
 });

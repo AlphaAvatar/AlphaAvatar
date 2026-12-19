@@ -466,10 +466,12 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
  * the main one first (P03 4516:96418, H00 4761:21111, S04 5093:10566), never squeezed side by side
  * until labels break inside words. Other paths a page offers in its body (Settings' two, S00)
  * are the page's own buttons, not these. */
+/** The page's actions (Figma: one column at every size, a phone's the whole width, a wider
+ * window's 360 at most, 12 apart; buttons grow and wrap, never shrink): the primary first, then
+ * the others in the page's order. */
 function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
   const { compact } = useLayout();
-  const stacked = compact;
-  const actions = stacked ? [...footer.actions.filter((action) => action.primary), ...footer.actions.filter((action) => !action.primary)] : footer.actions;
+  const actions = [...footer.actions.filter((action) => action.primary), ...footer.actions.filter((action) => !action.primary)];
   return (
     <View style={styles.actions}>
       {footer.status !== undefined ? (
@@ -478,7 +480,7 @@ function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]
         </Text>
       ) : null}
       {actions.length > 0 ? (
-        <View style={[styles.actionsRow, stacked && styles.actionsColumn]}>
+        <View testID="page-actions" style={[styles.actionsColumn, !compact && styles.actionsWide]}>
           {actions.map((action) => (
             <Button key={action.label} {...action} />
           ))}
@@ -489,12 +491,18 @@ function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]
 }
 
 export function Shell({ section, location, leave, trail, exit, nav, footer, close, banner, children }: ShellProps) {
+  const t = useText();
   const layout = useLayout();
   const insets = useSafeAreaInsets();
   // The page's scrolling area: a Tab stop of its own where nothing in it takes focus, ringed.
   const scroll = useScrollFocus();
   // The Host window has no navigation column at any size.
   const sidebar = section === "host_window" ? null : layout.sidebar;
+  // Large and Laptop (the column shown): the page above as a link over the content, "← Access"
+  // (Figma P7 5948:79184, MA 6009:257454, K frames), on a page below a function of the column
+  // (one the column lists is its own root, none above it there).
+  const root = nav?.items.some((item) => item.current && item.label === location.title) ?? false;
+  const parent = sidebar !== null && trail !== undefined && !root ? (trail.at(-1) ?? null) : null;
   return (
     <View style={styles.canvas}>
       {sidebar !== null ? <Sidebar width={sidebar} leave={leave} exit={exit} nav={nav} /> : null}
@@ -509,9 +517,14 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
           <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         )}
         <ScrollView testID="page-scroll" style={[styles.scroll, scroll.style]} {...scroll.handlers} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
-          <View style={styles.content}>
+          <View style={[styles.content, layout.content !== null && { maxWidth: layout.content }]}>
             {/* Without the column a section's functions are the header's middle (CompactHeader);
                 a flow's steps, only shown, are left out (Figma D00's tablet). */}
+            {parent !== null ? (
+              <View style={styles.parent}>
+                <TextLink label={parent.label} icon="back" hint={t.shell.up} onPress={parent.onPress} />
+              </View>
+            ) : null}
             {banner}
             {children}
             {footer !== undefined && footer.actions.length + (footer.status === undefined ? 0 : 1) > 0 ? <Actions footer={footer} /> : null}
@@ -523,6 +536,7 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
 }
 
 const styles = StyleSheet.create({
+  parent: { alignSelf: "flex-start", marginBottom: space.sm },
   canvas: { flex: 1, flexDirection: "row", backgroundColor: colors.canvas },
   sidebar: {
     borderRightWidth: 1,
@@ -580,7 +594,8 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: "row", alignItems: "center", gap: space.xs },
   scroll: { flex: 1 },
   scrollContent: { alignItems: "center", flexGrow: 1 },
-  content: { width: "100%", maxWidth: size.content },
+  // As wide as the layout lets it (`Layout.content`), centred.
+  content: { width: "100%" },
   // Compact / Directory, Previous and Back to app: overlay glass, 44 high, round ends.
   directory: { minHeight: size.control, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: 10, paddingVertical: space.xxs, borderRadius: 22, borderWidth: 1 },
   directoryText: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text, textAlign: "center", flexShrink: 1 },
@@ -596,7 +611,7 @@ const styles = StyleSheet.create({
   menuCurrent: { ...type.caption, color: colors.textSecondary },
   actions: { gap: space.sm, marginTop: space.sm },
   actionsStatus: { ...type.caption, color: colors.textSecondary },
-  actionsRow: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, justifyContent: "flex-start" },
-  // One column, each action its width (wrapping would size them all to the widest).
-  actionsColumn: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
+  // One column, each action the column's width, 12 apart; a wider window's at most 360, at the start.
+  actionsColumn: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch", gap: space.sm },
+  actionsWide: { width: "100%", maxWidth: 360, alignSelf: "flex-start" },
 });

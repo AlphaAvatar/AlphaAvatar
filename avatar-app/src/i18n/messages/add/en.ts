@@ -618,6 +618,8 @@ export const add = {
       request: "Request access",
       identityTitle: "Device identity",
       back: "Back to review",
+      /** KI's way back in the path (Figma KI 5948:25140: "Review"). */
+      crumb: "Review",
     },
     requesting: {
       savingTitle: "Saving the request on this device",

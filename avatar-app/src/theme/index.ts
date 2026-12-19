@@ -120,8 +120,6 @@ export const size = {
   focusRing: 2,
   focusOffset: 2,
   multiline: 96,
-  /** The widest the content column grows. */
-  content: 1100,
   /** Forms and single-column pages. */
   reading: 760,
   icon: 16,

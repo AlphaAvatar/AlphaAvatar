@@ -46,7 +46,8 @@ export const paths = {
   /** Where the Host's credential is kept on this device (the Web): a page of its Connection's. */
   hostSaveMode: (id: string) => `/settings/host/${encodeURIComponent(id)}/save-mode`,
   hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
-  hostRemote: (id: string) => `/settings/host/${encodeURIComponent(id)}/remote`,
+  /** A Host's Remote access; `view`: one of its own views opened first (the Host's relay service). */
+  hostRemote: (id: string, view?: "relay" | "other") => `/settings/host/${encodeURIComponent(id)}/remote${view === undefined ? "" : `?view=${view}`}`,
   /** This device's relay use for the Host (KD-63): its own choice, kept here. `from`: the page it
    * was opened from, which Back returns to (Connection details, or Remote access, the default). */
   hostRelay: (id: string, from?: "connection" | "remote") => `/settings/host/${encodeURIComponent(id)}/relay${from === undefined ? "" : `?from=${from}`}`,

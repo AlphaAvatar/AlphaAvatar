@@ -2,7 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, type ReactNode } from "react";
 
 import { paths, useNavigate } from "../../../../components/shell/navigation";
-import { RemoteAccessScreen, type RemoteFrame } from "../../../../screens/settings/hosts/host/access/remote/RemoteAccessScreen";
+import { RemoteAccessScreen, type RemoteFrame, type RemoteView } from "../../../../screens/settings/hosts/host/access/remote/RemoteAccessScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
@@ -15,7 +15,7 @@ import { useRemoteAccess, useServices } from "../../../../services/react";
 /** A remote Host's Remote access, over this device's own connection to it (its supervisor in the
  * pool). Read by any paired device; changed by one holding `pair`, which the Host checks again.
  * A change sent from here is kept under its saved entry, whatever page comes and goes. */
-function RemotePage({ entry, connection, problem, onRetry }: { readonly entry: HostEntry; readonly connection: ConnectionState; readonly problem: string | null; readonly onRetry: () => void }) {
+function RemotePage({ entry, connection, problem, onRetry, start }: { readonly entry: HostEntry; readonly connection: ConnectionState; readonly problem: string | null; readonly onRetry: () => void; readonly start: RemoteView }) {
   const { connections, changes, evidence, client, registry } = useServices();
   const navigate = useNavigate();
   const now = useNow(1000);
@@ -34,11 +34,13 @@ function RemotePage({ entry, connection, problem, onRetry }: { readonly entry: H
       {children}
     </HostShell>
   );
-  return <RemoteAccessScreen entry={entry} state={state} remote={remote} connection={connection} now={now} frame={frame} onRelayUse={() => navigate.replace(paths.hostRelay(id, "remote"))} />;
+  // Opened on the Host's relay service from Access: Back from it returns there.
+  const exit = start === "relay" ? () => navigate.replace(paths.hostAccess(id)) : undefined;
+  return <RemoteAccessScreen entry={entry} state={state} remote={remote} connection={connection} now={now} frame={frame} onRelayUse={() => navigate.replace(paths.hostRelay(id, "remote"))} start={start} onExit={exit} />;
 }
 
 export default function HostRemoteAccessPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, view } = useLocalSearchParams<{ id: string; view?: string }>();
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const local = managed.entry?.local === true;
@@ -47,5 +49,5 @@ export default function HostRemoteAccessPage() {
     if (local) navigate.replace(paths.host(id));
   }, [id, local, navigate]);
   if (managed.entry === null || managed.connection === null || local) return <HostMissing list={managed.list} />;
-  return <RemotePage key={managed.entry.id} entry={managed.entry} connection={managed.connection} problem={managed.problem} onRetry={managed.retry} />;
+  return <RemotePage key={managed.entry.id} entry={managed.entry} connection={managed.connection} problem={managed.problem} onRetry={managed.retry} start={view === "relay" || view === "other" ? view : "main"} />;
 }
