@@ -286,34 +286,68 @@ class Operations:
         given_up, forgotten = self._prune()
         return self._spawn(self._recorded(operation, given_up, forgotten))
 
+    async def _dropping(self, dropped: list[Operation]) -> None:
+        """Remove the records ``dropped`` from the record: the ended ones as they are now, then
+        their files."""
+        assert self._journal is not None
+        await asyncio.to_thread(self._journal.save_ended, list(self._ended.values()))
+        for record in dropped:
+            await asyncio.to_thread(self._journal.remove, record.id)
+
     async def load(self, directory: Path) -> None:
         """Read the Host's record and keep it from now on. An operation it holds that had not
         ended is ``interrupted``: the Host that ran it stopped without settling it, so whether
-        its work changed anything is not known."""
+        its work changed anything is not known.
+
+        Each request ID is its newest record's, kept whole or ended. A request ID is accepted
+        once while any record of it is kept, so an older record under the same ID can only be
+        what an acceptance left when its write failed and could not be undone: its caller was
+        refused, it never ran, and the retry that followed is the request's. It is dropped from
+        the record, never taken for the request (nor counted interrupted)."""
         journal = Journal(directory)
         contents = await asyncio.to_thread(journal.load)
         self._journal = journal
         self._epoch, self._forgotten = contents.epoch, contents.forgotten_through
         self._recorded_through = contents.forgotten_through
 
-        now, interrupted = time.time(), []
-        for operation in sorted(contents.operations, key=lambda record: record.sequence):
+        wholes = {record.id: record for record in contents.operations}
+        summaries = [item for item in contents.ended if item.id not in wholes]  # The whole wins
+        newest: dict[str, Operation | EndedOperation] = {}
+        for item in sorted([*wholes.values(), *summaries], key=lambda record: record.sequence):
+            if item.request is not None:
+                newest[item.request.key] = item
+        superseded = {
+            item.id
+            for item in [*wholes.values(), *summaries]
+            if item.request is not None and newest[item.request.key] is not item
+        }
+
+        now, interrupted, dropped = time.time(), [], []
+        for operation in sorted(wholes.values(), key=lambda record: record.sequence):
+            if operation.id in superseded:
+                dropped.append(operation)
+                continue
             if not operation.terminal:
                 operation.state, operation.phase = OperationState.INTERRUPTED, "interrupted"
                 operation.error, operation.ended_at = dict(INTERRUPTED), now
                 interrupted.append(operation)
             self._records[operation.id] = operation
-            if operation.request is not None:
-                self._keys[operation.request.key] = operation
-        for summary in sorted(contents.ended, key=lambda item: item.sequence):
-            if summary.id in self._records:  # Stopped between two writes: the whole one wins
-                continue
-            self._ended[summary.id] = summary
-            if summary.request is not None:
-                self._keys.setdefault(summary.request.key, summary)
+        for summary in sorted(summaries, key=lambda item: item.sequence):
+            if summary.id not in superseded:
+                self._ended[summary.id] = summary
+        self._keys.update((key, item) for key, item in newest.items() if item.id not in superseded)
 
+        # Every sequence the record held counts, the dropped included: none is given again.
         sequences = [o.sequence for o in contents.operations] + [e.sequence for e in contents.ended]
         self._sequence = self._issued = max([self._forgotten, *sequences])
+        if superseded:
+            logger.warning(
+                "Operation records left by failed writes dropped ids=%s", sorted(superseded)
+            )
+            try:
+                await self._write(lambda: self._dropping(dropped))
+            except Exception as error:
+                logger.error("Cannot drop superseded records error=%r", error)
         for operation in interrupted:
             logger.warning("Operation interrupted id=%s kind=%s", operation.id, operation.kind)
             await self._save(operation)

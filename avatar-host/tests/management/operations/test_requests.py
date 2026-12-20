@@ -491,3 +491,76 @@ async def test_a_reading_taken_after_a_failed_write_never_goes_back_with_a_resta
         await accept(restarted, against(reading), counted)
     assert refused.value.code == "request_expired" and runs == [1]
     await restarted.aclose()
+
+
+async def test_a_record_a_failed_write_left_never_takes_the_request_from_its_retry(record):
+    # Review of 687d560, P2: a first acceptance's file was written but its write failed after
+    # (the directory's flush) and could not be removed; the retry under the same request ID
+    # succeeded and later was kept ended; after a restart the leftover took the request ID back,
+    # read as interrupted, and a repeat answered it.
+    operations = await loaded(record, keep=1, forget=8)
+    leftover: list[str] = []
+    with pytest.MonkeyPatch.context() as patching:
+        saving = Journal.save
+
+        def flush_fails(journal, operation_id, stored):
+            saving(journal, operation_id, stored)  # Replaced on disk
+            leftover.append(operation_id)
+            raise OSError("the directory could not be flushed")
+
+        def cannot_remove(journal, operation_id):
+            raise OSError("the leftover could not be removed")
+
+        patching.setattr(Journal, "save", flush_fails)
+        patching.setattr(Journal, "remove", cannot_remove)
+        with pytest.raises(ManagementError, match="cannot record"):
+            await accept(operations, asking(), answer)
+    assert (record / f"{leftover[0]}.json").exists()
+
+    # The storage back: the same request ID asked again runs, ends, and is kept ended.
+    retried = await accept(operations, asking(), answer)
+    await operations.settled(retried)
+    assert retried.sequence > 1
+    newer = await accept(operations, asking(key=OTHER_KEY), answer)
+    await operations.settled(newer)
+    before = operations.lookup(OWNER, KEY)
+    assert before["found"] == "ended" and before["ended"]["state"] == "succeeded"
+    await operations.aclose()
+
+    restarted = await loaded(record, keep=1, forget=8)
+    after = restarted.lookup(OWNER, KEY)
+    assert after["found"] == "ended" and after["ended"]["id"] == retried.id
+    assert after["ended"]["state"] == "succeeded"
+    assert restarted.get(leftover[0]) is None and not (record / f"{leftover[0]}.json").exists()
+    with pytest.raises(ManagementError) as repeated:  # Asked again: its own end, nothing run
+        await accept(restarted, asking(), answer)
+    assert repeated.value.code == "operation_ended"
+    assert repeated.value.result["ended"]["id"] == retried.id
+    assert restarted.journal.sequence >= newer.sequence
+    await restarted.aclose()
+
+
+async def test_a_record_a_failed_write_left_alone_reads_as_interrupted_after_a_restart(record):
+    operations = await loaded(record)
+    with pytest.MonkeyPatch.context() as patching:
+        saving = Journal.save
+
+        def flush_fails(journal, operation_id, stored):
+            saving(journal, operation_id, stored)
+            raise OSError("the directory could not be flushed")
+
+        def cannot_remove(journal, operation_id):
+            raise OSError("the leftover could not be removed")
+
+        patching.setattr(Journal, "save", flush_fails)
+        patching.setattr(Journal, "remove", cannot_remove)
+        with pytest.raises(ManagementError, match="cannot record"):
+            await accept(operations, asking(), answer)
+    await operations.aclose()
+
+    # Nothing asked again: what it left is all the record has of it, and whether it ran cannot
+    # be told from the record, so it reads as interrupted, never as succeeded or never accepted.
+    restarted = await loaded(record)
+    looked = restarted.lookup(OWNER, KEY)
+    assert looked["found"] == "operation" and looked["operation"]["state"] == "interrupted"
+    await restarted.aclose()
