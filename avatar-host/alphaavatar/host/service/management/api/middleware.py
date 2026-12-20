@@ -33,7 +33,7 @@ from ..security.access import POLICY, authenticate, permit
 from ..security.enums import Action, Channel, Requirement
 from ..security.limits import GUESS, RateLimit
 from .compatibility import relation
-from .contract import HELLO, HOST_HEADER, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
+from .contract import HELLO, HOST_HEADER, JOURNAL_HEADER, PREFIX, PROTOCOL_HEADER, VERSION_HEADER
 from .responses import refusal
 from .schemas import VersionMismatch, Versions
 
@@ -51,8 +51,8 @@ LIMIT = web.AppKey("limit", RateLimit)  # The network entry's alone
 PUBLIC_BODY = 16 * 1024  # What anyone may send the network entry: a pairing request is far less
 # What a browser may send: the version headers too, which its preflight names but never holds.
 _HEADERS = (
-    f"Authorization, Content-Type, Idempotency-Key, X-Device-Key, {VERSION_HEADER}, "
-    f"{PROTOCOL_HEADER}, {HOST_HEADER}"
+    f"Authorization, Content-Type, Idempotency-Key, {JOURNAL_HEADER}, X-Device-Key, "
+    f"{VERSION_HEADER}, {PROTOCOL_HEADER}, {HOST_HEADER}"
 )
 _METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 MODIFYING = frozenset({"POST", "PUT", "PATCH", "DELETE"})

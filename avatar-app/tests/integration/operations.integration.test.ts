@@ -16,11 +16,12 @@ import { DeviceCredential, HostError, type Scope } from "../../src/protocol";
 import { HostClient, type OperationAsk } from "../../src/services/hosts/host-client";
 import { HeldOperations } from "../../src/services/operations/held-operations";
 import { HostOperations, ended, type OperationsPort } from "../../src/services/operations/host-operations";
-import { MemoryRecords } from "../support/stores";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const hash = async (text: string) => sha256(text);
 const requestId = () => randomBytes(16).toString("base64url");
 const never = new AbortController().signal;
 const CHECK: OperationAsk = { endpoint: "configs.check", body: { target: "missing", overrides: [] } };
@@ -43,6 +44,7 @@ describe("a real Host's long operations, by this App's request IDs", () => {
   let hostId: string;
   let identityKey: string;
   let records: MemoryRecords;
+  let secrets: MemorySecrets;
   let locks = 0;
 
   /** A device paired with `scopes`, as its user approves it. */
@@ -62,8 +64,8 @@ describe("a real Host's long operations, by this App's request IDs", () => {
    * given), kept in the same device records across "restarts" of the App. */
   function operations(port: OperationsPort = { operate: (work, signal) => work(paired, signal) }): HostOperations {
     locks += 1;
-    const store = new HeldOperations({ records, lock: runtimeLock(`operations-it-${locks}`) });
-    return new HostOperations(port, store.scope("entry"));
+    const store = new HeldOperations({ records, secrets, lock: runtimeLock(`operations-it-${locks}`), sha256: hash });
+    return new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
   }
 
   beforeAll(async () => {
@@ -75,6 +77,7 @@ describe("a real Host's long operations, by this App's request IDs", () => {
     const { signed } = await client.identity();
     identityKey = (JSON.parse(signed.document) as { identity_key: string }).identity_key;
     records = new MemoryRecords();
+    secrets = new MemorySecrets();
   });
 
   afterAll(async () => {
@@ -88,9 +91,9 @@ describe("a real Host's long operations, by this App's request IDs", () => {
     if (asked.kind !== "accepted") throw new Error(`not accepted: ${asked.kind}`);
     expect(asked.operation).toMatchObject({ kind: "config.check", key: asked.held.key, requested_by: { kind: "device" } });
 
-    const again = await paired.startOperation(CHECK, asked.held.key);
+    const again = await paired.startOperation(CHECK, asked.held.key, journal);
     expect(again.id).toBe(asked.operation.id);
-    const conflict = await failure(paired.startOperation({ ...CHECK, body: { target: "other" } }, asked.held.key));
+    const conflict = await failure(paired.startOperation({ ...CHECK, body: { target: "other" } }, asked.held.key, journal));
     expect(conflict.detail).toMatchObject({ status: 409, code: "request_conflict", details: { operation: asked.operation.id } });
 
     const end = await asking.follow(asked.operation, () => undefined, never);
@@ -151,6 +154,11 @@ describe("a real Host's long operations, by this App's request IDs", () => {
     expect(again.operation.key).toBe(held!.key);
     await reading.follow(again.operation, () => undefined, never);
     await reading.settle(held!);
+
+    // A copy whose reading the record does not prove (another record's) is refused; nothing runs.
+    const elsewhere = { epoch: "0".repeat(16), sequence: 0, forgotten_through: 0 };
+    const expired = await failure(paired.startOperation(CHECK, requestId(), elsewhere));
+    expect(expired.detail).toMatchObject({ status: 409, code: "request_expired" });
 
     // Without a reading from before, no trace is not known.
     expect(await operations().recover({ ...held!, key: requestId(), reading: null }, never)).toEqual({ kind: "not_known", why: "no_reading" });

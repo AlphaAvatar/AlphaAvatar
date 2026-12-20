@@ -734,13 +734,14 @@ async def test_a_request_id_answers_its_operation_across_a_restart_and_is_read_b
     paths, owned_addresses, socket_root
 ):
     key, other = "U3RhcnQtcmVxdWVzdC0wMQ", "TmV2ZXItc2VudC0wMDAwMA"
-    asked = {"Idempotency-Key": key}
 
     service = host(paths)
     async with serving(service, owned_addresses):
         reached = Channels(service)
         try:
             before = (await reached.call("local", "GET", "/api/operations"))[1]["journal"]
+            reading = f"{before['epoch']}:{before['sequence']}"
+            asked = {"Idempotency-Key": key, "AlphaAvatar-Journal": reading}
             status, first = await reached.call(
                 "local", "POST", "/api/avatar/start", body={}, headers=asked
             )
@@ -762,6 +763,12 @@ async def test_a_request_id_answers_its_operation_across_a_restart_and_is_read_b
                 "local", "POST", "/api/avatar/start", body={}, headers={"Idempotency-Key": "x"}
             )
             assert status == 400 and refused["error"]["code"] == "invalid_request"
+            # Asked against another record's reading, a request ID found nowhere is refused.
+            elsewhere = {"Idempotency-Key": other, "AlphaAvatar-Journal": f"{'0' * 16}:0"}
+            status, refused = await reached.call(
+                "local", "POST", "/api/avatar/start", body={}, headers=elsewhere
+            )
+            assert status == 409 and refused["error"]["code"] == "request_expired"
             assert (await reached.settle(started))["state"] == "succeeded"
 
             # Read back by its ID; one never sent is none, the record unchanged since before.

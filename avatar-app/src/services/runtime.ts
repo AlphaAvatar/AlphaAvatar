@@ -161,7 +161,7 @@ export class AppRuntime {
       localHost: this.#localHost,
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
-      operations: new HeldOperations({ records, lock }),
+      operations: new HeldOperations({ records, secrets, lock, sha256 }),
       evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),

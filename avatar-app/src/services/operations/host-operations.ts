@@ -4,19 +4,22 @@
  * for a request that did nothing, and never sent again unless the Host's record proves it was never
  * accepted.
  *
- * - **Asking** writes the request down first (`HeldOperations`), under a request ID made here, with
- *   the Host's record of operations as last read, then sends it once. Answered, the operation is
- *   followed; refused, nothing ran and it is let go; unanswered, it is kept, not known.
+ * - **Asking** takes one snapshot of what is asked, writes it down (`HeldOperations`, its body
+ *   as a secret) under a request ID made here with the Host's record of operations as last read,
+ *   then sends that same snapshot once, the reading with it. Answered, the operation is followed;
+ *   refused, nothing ran and it is let go; unanswered, it is kept, not known.
  * - **Reading back** asks the Host what became of the request ID: its operation (followed from
  *   there), ended with its result no longer kept, or no trace. No trace proves "never accepted"
  *   only beside a reading taken before the request, of the same record, that forgot nothing since
- *   (`never_accepted`): then sending the same request again is safe, as the Host answers one
- *   request ID with one operation. Otherwise it is `not_known`: what it acts on (the Avatar) is to
+ *   (`never_accepted`): then the same request is sent again, its body as kept, its reading with
+ *   it. The Host answers one request ID with one operation, and refuses a copy found nowhere once
+ *   its record moved past that reading (`request_expired`), so a first copy arriving late and then
+ *   forgotten never runs it twice. Otherwise it is `not_known`: what it acts on (the Avatar) is to
  *   be read as it is now, and asking again is the person's choice.
  * - **Following** waits on the Host for each change until it ends; stopping the wait (a page
  *   left) stops only the wait. Canceling is only ever asked for explicitly.
  */
-import { randomKey } from "../../platform/crypto/random";
+import { randomKey, sha256Hex } from "../../platform/crypto/random";
 import { HostError, type EndedOperationView, type Journal, type OperationList, type OperationView } from "../../protocol";
 import type { HostClient, OperationAsk } from "../hosts/host-client";
 import type { HeldOperation, ScopedOperations } from "./held-operations";
@@ -35,8 +38,12 @@ export type Asked =
   | { readonly kind: "accepted"; readonly operation: OperationView; readonly held: HeldOperation }
   /** Refused, or not sent at all: nothing ran, and it is let go. */
   | { readonly kind: "refused"; readonly code: string; readonly details: unknown }
-  /** Sent, and no answer came (or a server error, which says nothing): kept, to be read back. */
-  | { readonly kind: "unknown"; readonly held: HeldOperation };
+  /** Sent, and no answer came (or a server error, which says nothing), or a copy sent again was
+   * refused as the record moved past its reading: kept, not known. */
+  | { readonly kind: "unknown"; readonly held: HeldOperation }
+  /** Sent again it could not be: its body is no longer kept (a session that ended). Nothing was
+   * sent. */
+  | { readonly kind: "unsendable" };
 
 export type Recovered =
   | { readonly kind: "operation"; readonly operation: OperationView }
@@ -79,12 +86,18 @@ export class HostOperations {
   readonly #held: ScopedOperations;
   readonly #newKey: () => string;
   readonly #now: () => number;
+  readonly #sha256: (text: string) => Promise<string>;
 
-  constructor(port: OperationsPort, held: ScopedOperations, { newKey = () => randomKey(16), now = Date.now }: { readonly newKey?: () => string; readonly now?: () => number } = {}) {
+  constructor(
+    port: OperationsPort,
+    held: ScopedOperations,
+    { newKey = () => randomKey(16), now = Date.now, sha256 = sha256Hex }: { readonly newKey?: () => string; readonly now?: () => number; readonly sha256?: (text: string) => Promise<string> } = {},
+  ) {
     this.#port = port;
     this.#held = held;
     this.#newKey = newKey;
     this.#now = now;
+    this.#sha256 = sha256;
   }
 
   /** The requests held for this scope, to read back (a page shown again, the App restarted). */
@@ -97,18 +110,21 @@ export class HostOperations {
     return this.#port.operate((client, own) => client.operations(null, { signal: own }), signal);
   }
 
-  /** Send `held` once, its request ID with it: the first time, or again once the record proved it
-   * never accepted. */
-  async #send(held: HeldOperation, signal: AbortSignal): Promise<Asked> {
+  /** Send `ask`, the snapshot `held` was written down with, once, its request ID and reading
+   * with it: the first copy, or one `again` once the record proved it never accepted. */
+  async #send(held: HeldOperation, ask: OperationAsk, again: boolean, signal: AbortSignal): Promise<Asked> {
     let sent = false;
     try {
       const operation = await this.#port.operate((client, own) => {
         sent = true; // From here, the Host may have it
-        return client.startOperation(held.ask, held.key, { signal: own });
+        return client.startOperation(ask, held.key, held.reading, { signal: own });
       }, signal);
       await this.#held.answered(held.key, operation.id);
       return { kind: "accepted", operation, held: { ...held, operationId: operation.id } };
     } catch (error) {
+      // A copy sent again, refused as the record moved past its reading: whether the first ran
+      // cannot be told. The first copy refused so: nothing ran, its reading was too old.
+      if (again && error instanceof HostError && error.detail.code === "request_expired") return { kind: "unknown", held };
       const refused = failure(error, sent);
       if (refused === null) return { kind: "unknown", held };
       await this.#held.settle(held.key); // Nothing ran: let go
@@ -116,13 +132,16 @@ export class HostOperations {
     }
   }
 
-  /** Ask the Host of `hostId` for `ask`: written down first, then sent once. `reading` is the
-   * Host's record as last read (`read`); without one, a lost answer cannot be proved never
-   * accepted. A write that fails sends nothing (it throws). */
+  /** Ask the Host of `hostId` for `ask`: one snapshot of it, written down first, then sent once;
+   * changing `ask` afterwards changes neither. `reading` is the Host's record as last read
+   * (`read`); without one, a lost answer cannot be proved never accepted. A write that fails
+   * sends nothing (it throws). */
   async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal): Promise<Asked> {
-    const held: HeldOperation = { hostId, key: this.#newKey(), ask, reading, operationId: null, askedAt: this.#now() };
-    await this.#held.hold(held);
-    return this.#send(held, signal);
+    const body = JSON.stringify(ask.body);
+    const snapshot = { endpoint: ask.endpoint, body: JSON.parse(body) } as OperationAsk;
+    const held: HeldOperation = { hostId, key: this.#newKey(), endpoint: ask.endpoint, bodySha256: await this.#sha256(body), reading, operationId: null, askedAt: this.#now() };
+    await this.#held.hold(held, body);
+    return this.#send(held, snapshot, false, signal);
   }
 
   /** What became of `held`, read back by its request ID: never sent again from here. */
@@ -136,10 +155,13 @@ export class HostOperations {
     return neverAccepted(held.reading, answer.journal);
   }
 
-  /** Send `held` again, the same request: only after `recover` said `never_accepted` (the Host
-   * then answers one operation for it, however many copies arrive). */
-  resend(held: HeldOperation, signal: AbortSignal): Promise<Asked> {
-    return this.#send(held, signal);
+  /** Send `held` again, the same request (its body as kept, its reading): only after `recover`
+   * said `never_accepted`. The Host answers one operation for it however many copies arrive, and
+   * refuses a copy once its record moved past the reading (then it is `unknown`). */
+  async resend(held: HeldOperation, signal: AbortSignal): Promise<Asked> {
+    const body = await this.#held.body(held);
+    if (body === null) return { kind: "unsendable" };
+    return this.#send(held, { endpoint: held.endpoint, body: JSON.parse(body) } as OperationAsk, true, signal);
   }
 
   /** The operation, waited on until it ends; each change seen by `changed`. Stopping `signal`

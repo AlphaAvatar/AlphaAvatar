@@ -368,6 +368,7 @@
         "operation_ended",
         "operation_in_progress",
         "request_conflict",
+        "request_expired",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -381,6 +382,10 @@
       "headers": [
         {
           "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
           "required": false
         }
       ],
@@ -396,6 +401,9 @@
         "header": "Idempotency-Key",
         "kept": "with_the_record",
         "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
         "recorded_before_answer": true,
         "scope": "host",
         "survives_restart": true
@@ -433,6 +441,7 @@
         "operation_ended",
         "operation_in_progress",
         "request_conflict",
+        "request_expired",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -446,6 +455,10 @@
       "headers": [
         {
           "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
           "required": false
         }
       ],
@@ -461,6 +474,9 @@
         "header": "Idempotency-Key",
         "kept": "with_the_record",
         "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
         "recorded_before_answer": true,
         "scope": "host",
         "survives_restart": true
@@ -603,6 +619,7 @@
         "origin_refused",
         "operation_ended",
         "request_conflict",
+        "request_expired",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -616,6 +633,10 @@
       "headers": [
         {
           "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
           "required": false
         }
       ],
@@ -631,6 +652,9 @@
         "header": "Idempotency-Key",
         "kept": "with_the_record",
         "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
         "recorded_before_answer": true,
         "scope": "host",
         "survives_restart": true
@@ -876,6 +900,7 @@
         "operation_ended",
         "operation_in_progress",
         "request_conflict",
+        "request_expired",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -889,6 +914,10 @@
       "headers": [
         {
           "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
           "required": false
         }
       ],
@@ -904,6 +933,9 @@
         "header": "Idempotency-Key",
         "kept": "with_the_record",
         "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
         "recorded_before_answer": true,
         "scope": "host",
         "survives_restart": true
@@ -1912,6 +1944,10 @@
       "details": null,
       "status": 409
     },
+    "request_expired": {
+      "details": null,
+      "status": 409
+    },
     "revision_conflict": {
       "details": null,
       "status": 409
@@ -1960,7 +1996,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "344b5a9b7ccf9caa",
+  "protocol": "8633b33a86fce01f",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -5140,7 +5176,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 8,
+  "semantic_revision": 9,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

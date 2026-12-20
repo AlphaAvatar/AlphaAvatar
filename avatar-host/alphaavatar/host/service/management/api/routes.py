@@ -45,7 +45,7 @@ from ..components.remote.schemas import Access
 from ..security.enums import Channel
 from ..security.limits import RateLimit
 from . import parsing
-from .contract import ENDPOINTS, protocol
+from .contract import ENDPOINTS, JOURNAL_HEADER, protocol
 from .middleware import (
     CHANNEL,
     LIMIT,
@@ -86,9 +86,11 @@ def _operation(operation: Operation) -> dict[str, Any]:
 
 
 def _requested(call: Call, endpoint: str) -> OperationRequest | None:
-    """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks."""
+    """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks, with
+    the reading of the Host's record it was asked against (``AlphaAvatar-Journal``)."""
     body = call.body.model_dump(mode="json") if call.body is not None else None
-    return requested(call.principal, call.headers["Idempotency-Key"], endpoint, body)
+    key, reading = call.headers["Idempotency-Key"], call.headers[JOURNAL_HEADER]
+    return requested(call.principal, key, endpoint, body, reading)
 
 
 class ManagementAPI:

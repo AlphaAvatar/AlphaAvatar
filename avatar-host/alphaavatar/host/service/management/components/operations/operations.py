@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 REQUEST_KEY = re.compile(r"[A-Za-z0-9_-]{22}")  # A request ID: 128 bits, base64url, the caller's
+READING = re.compile(r"([0-9a-f]{16}):(0|[1-9][0-9]{0,17})")  # The record's epoch and sequence
 INTERRUPTED = {
     "code": "interrupted",
     "message": "The Host stopped before this operation ended: what it changed is not known; "
@@ -92,21 +93,30 @@ Work = Callable[[Progress], Awaitable[Any]]
 
 
 def requested(
-    principal: Principal, key: str | None, endpoint: str, body: Any
+    principal: Principal, key: str | None, endpoint: str, body: Any, reading: str | None = None
 ) -> OperationRequest | None:
-    """The request ID ``key`` a caller named, with who calls and the SHA-256 of what it asks (the
-    endpoint and its body as parsed, defaults included): what a repeat is compared with. Only the
-    hash is kept, whatever the body holds."""
+    """The request ID ``key`` a caller named, with who calls, the reading of the Host's record
+    it was asked against (``reading``: ``<epoch>:<sequence>``, the same on every attempt) and
+    the SHA-256 of what it asks (the endpoint, its body as parsed, defaults included, and the
+    reading): what a repeat is compared with. Only the hash is kept, whatever the body holds."""
     if key is None:
+        if reading is not None:
+            raise ManagementError("invalid_request", "A reading belongs to a request ID")
         return None
     if not REQUEST_KEY.fullmatch(key):
         raise ManagementError("invalid_request", "A request ID is 22 base64url characters")
+    read = None
+    if reading is not None:
+        if (matched := READING.fullmatch(reading)) is None:
+            raise ManagementError("invalid_request", "A reading is <epoch>:<sequence>")
+        read = (matched[1], int(matched[2]))
 
     caller = principal.kind.value
     if principal.device_id is not None:
         caller = f"device:{principal.device_id}"
-    asked = json.dumps({"endpoint": endpoint, "body": body}, sort_keys=True, separators=(",", ":"))
-    return OperationRequest(caller, key, hashlib.sha256(asked.encode()).hexdigest())
+    asked = {"endpoint": endpoint, "body": body, "reading": list(read) if read else None}
+    text = json.dumps(asked, sort_keys=True, separators=(",", ":"))
+    return OperationRequest(caller, key, hashlib.sha256(text.encode()).hexdigest(), read)
 
 
 class Operations:
@@ -131,6 +141,7 @@ class Operations:
         self._epoch = secrets.token_hex(8)
         self._sequence = 0
         self._forgotten = 0
+        self._recorded_through = 0  # The horizon as the record holds it
         self._accepting = asyncio.Lock()
         self._writing = asyncio.Lock()
         self._writes: set[asyncio.Task[None]] = set()
@@ -169,31 +180,29 @@ class Operations:
 
     """Record"""
 
-    async def _written(self, prepare: Callable[[], Callable[[], None] | None]) -> None:
-        # One write at a time, prepared under the lock: the last one holds the latest state.
+    async def _locked(self, work: Callable[[], Awaitable[None]]) -> None:
+        # One write at a time, its snapshot taken under the lock: the last holds the latest.
         async with self._writing:
-            if (write := prepare()) is not None:
-                await asyncio.to_thread(write)
+            await work()
 
-    async def _write(self, prepare: Callable[[], Callable[[], None] | None]) -> None:
-        """Write to the record what ``prepare`` gives, to the end however the caller is
-        canceled; a failure is the caller's."""
-        task = asyncio.ensure_future(self._written(prepare))
+    async def _write(self, work: Callable[[], Awaitable[None]]) -> None:
+        """Run ``work`` on the record, alone, to the end however the caller is canceled; a
+        failure is the caller's."""
+        task = asyncio.ensure_future(self._locked(work))
         self._writes.add(task)
         task.add_done_callback(self._writes.discard)
         await asyncio.shield(task)
 
-    def _saving(self, operation: Operation) -> Callable[[], None] | None:
-        if self._journal is None:
-            return None
-        return partial(self._journal.save, operation.id, operation.stored())
+    async def _saved(self, operation: Operation) -> None:
+        if self._journal is not None:
+            await asyncio.to_thread(self._journal.save, operation.id, operation.stored())
 
     async def _save(self, operation: Operation) -> None:
         """The operation as it is now, written; a failure is logged: it runs on regardless."""
         if self._journal is None:
             return
         try:
-            await self._write(lambda: self._saving(operation))
+            await self._write(lambda: self._saved(operation))
         except Exception as error:
             logger.error("Cannot record operation id=%s error=%r", operation.id, error)
 
@@ -221,31 +230,27 @@ class Operations:
             self._forgotten = max(self._forgotten, summary.sequence)
         return given_up, forgotten
 
-    def _pruning(
-        self, given_up: list[Operation], forgotten: list[EndedOperation]
-    ) -> Callable[[], None] | None:
-        if self._journal is None or not (given_up or forgotten):
-            return None
-
+    async def _pruning(self, given_up: list[Operation]) -> None:
+        """Write the ended operations as they are now, then remove the files ``given_up``. One
+        snapshot, taken under the lock, holds both the horizon and the ended ones; the horizon
+        is written first whenever it moved past what the record holds, whichever prune moved
+        it: a stop between two steps leaves every accepted operation kept in some form, or at
+        or below the horizon on disk, never neither."""
+        assert self._journal is not None
         journal, epoch, through = self._journal, self._epoch, self._forgotten
         kept = list(self._ended.values())
-
-        def write() -> None:
-            # Each step leaves a record a restart reads right: the horizon first, then the
-            # ended ones (a full record still there wins over its summary), the files last.
-            if forgotten:
-                journal.save_state(epoch, through)
-            journal.save_ended(kept)
-            for record in given_up:
-                journal.remove(record.id)
-
-        return write
+        if through > self._recorded_through:
+            await asyncio.to_thread(journal.save_state, epoch, through)
+            self._recorded_through = through
+        await asyncio.to_thread(journal.save_ended, kept)
+        for record in given_up:
+            await asyncio.to_thread(journal.remove, record.id)
 
     async def _pruned(self, given_up: list[Operation], forgotten: list[EndedOperation]) -> None:
         if self._journal is None or not (given_up or forgotten):
             return
         try:
-            await self._write(lambda: self._pruning(given_up, forgotten))
+            await self._write(lambda: self._pruning(given_up))
         except Exception as error:
             logger.error("Cannot record ended operations error=%r", error)
 
@@ -277,6 +282,7 @@ class Operations:
         contents = await asyncio.to_thread(journal.load)
         self._journal = journal
         self._epoch, self._forgotten = contents.epoch, contents.forgotten_through
+        self._recorded_through = contents.forgotten_through
 
         now, interrupted = time.time(), []
         for operation in sorted(contents.operations, key=lambda record: record.sequence):
@@ -377,6 +383,20 @@ class Operations:
             )
         return known
 
+    def _provable(self, reading: tuple[str, int]) -> None:
+        """Refuse a request ID found nowhere whose reading the record has since moved past:
+        whether an earlier copy of it was accepted, then forgotten, cannot be told, so it does
+        not run (``request_expired``). Checked where repeats are, under the same lock, for the
+        first copy and every one after."""
+        epoch, sequence = reading
+        if epoch != self._epoch or self._forgotten > sequence:
+            raise ManagementError(
+                "request_expired",
+                "The Host's record has forgotten requests since this one was asked: whether it "
+                "already ran cannot be told, so it did not run now",
+                result={"journal": self.journal.to_dict()},
+            )
+
     async def _accepted(
         self,
         operation: Operation,
@@ -387,6 +407,8 @@ class Operations:
         async with self._accepting:
             if (known := self._repeat(operation.request)) is not None:
                 return known
+            if (request := operation.request) is not None and request.reading is not None:
+                self._provable(request.reading)
             if self._closing:
                 raise ManagementError("host_stopping", "The Host is stopping")
             if check is not None:
@@ -395,7 +417,7 @@ class Operations:
             self._sequence += 1
             operation.sequence = self._sequence
             try:
-                await self._write(lambda: self._saving(operation))
+                await self._write(lambda: self._saved(operation))
             except Exception as error:
                 logger.error("Cannot record operation kind=%s error=%r", operation.kind, error)
                 raise ManagementError(

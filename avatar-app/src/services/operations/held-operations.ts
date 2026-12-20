@@ -6,24 +6,36 @@
  * the request read back. A page left, or the App restarted, keeps it; the page shown again finds
  * it and reads it back, never asks again by itself. Leaving never cancels: the work is the
  * Host's. Kept per scope (a saved Host's entry), each naming the Host it was asked of.
+ *
+ * What a request asks may hold credentials (a configuration's overrides): its body is kept apart,
+ * as a secret (`SecretStore`, as the Host's own credential is kept), and the App's records hold
+ * only what it is (its endpoint) and the SHA-256 of the body sent, so that a body read back is
+ * used only if it is that request's. The body is written before the record and removed after it;
+ * one no record names is removed with the next request let go. Kept for the session alone (the
+ * Host's credential is), a body gone with the session leaves the record, never a body unasked.
  */
 import { z } from "zod";
 
 import type { StorageLock } from "../../platform/storage/lock";
-import { StorageError, type KeyValueStore } from "../../platform/storage/types";
-import { configurationSchema, journalSchema, runDoctorSchema, stopAvatarSchema, type Journal } from "../../protocol";
+import { StorageError, type KeyValueStore, type SecretPersistence, type SecretStore } from "../../platform/storage/types";
+import { journalSchema, type Journal } from "../../protocol";
 import type { OperationAsk } from "../hosts/host-client";
 
 const KEY = "alphaavatar.operations";
+const BODY = "alphaavatar.operation."; // + the request ID: the body it sent, as a secret
 
 export interface HeldOperation {
   /** The Host it was asked of, by its identity. */
   readonly hostId: string;
   /** The request ID made for it (22 base64url characters): sent again, it is the same request. */
   readonly key: string;
-  readonly ask: OperationAsk;
-  /** The Host's record of operations as read before it was asked (null: not read): what lets a
-   * request ID the Host has no trace of prove it was never accepted. */
+  /** What it asks for; its body is kept apart, as a secret. */
+  readonly endpoint: OperationAsk["endpoint"];
+  /** The SHA-256 of the body as sent (its JSON text, in lowercase hex). */
+  readonly bodySha256: string;
+  /** The Host's record of operations as read before it was asked (null: not read): sent with
+   * every copy of it, and what lets a request ID the Host has no trace of prove it was never
+   * accepted. */
   readonly reading: Journal | null;
   /** The operation the Host answered with, once an answer said it. */
   readonly operationId: string | null;
@@ -31,47 +43,50 @@ export interface HeldOperation {
   readonly askedAt: number;
 }
 
-const askSchema = z.discriminatedUnion("endpoint", [
-  z.strictObject({ endpoint: z.literal("avatar.start"), body: configurationSchema }),
-  z.strictObject({ endpoint: z.literal("avatar.stop"), body: stopAvatarSchema }),
-  z.strictObject({ endpoint: z.literal("configs.check"), body: configurationSchema }),
-  z.strictObject({ endpoint: z.literal("doctor.run"), body: runDoctorSchema }),
-]);
 const heldSchema = z.strictObject({
   hostId: z.string(),
   key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  ask: askSchema,
+  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "doctor.run"]),
+  bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
   reading: journalSchema.nullable(),
   operationId: z.string().nullable(),
   askedAt: z.number(),
 });
-const storedSchema = z.strictObject({ version: z.literal(1), held: z.record(z.string(), z.array(heldSchema)) });
+const storedSchema = z.strictObject({ version: z.literal(2), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
 
 /** The operations of one scope, as a page uses them. */
 export interface ScopedOperations {
   list(): Promise<readonly HeldOperation[]>;
-  /** Written down before it is sent: a write that fails sends nothing (it throws). */
-  hold(held: HeldOperation): Promise<void>;
+  /** Written down before it is sent: `body`, the JSON text sent, kept as a secret first, then
+   * the record. A write that fails sends nothing (it throws) and leaves no body behind. */
+  hold(held: HeldOperation, body: string): Promise<void>;
+  /** The body `held` sent, as kept: null when it is no longer kept (a session that ended), or
+   * what is kept is not that request's. */
+  body(held: HeldOperation): Promise<string | null>;
   /** The operation the Host answered `key` with. */
   answered(key: string, operationId: string): Promise<void>;
-  /** What became of `key` is known and shown: let it go. Rejects when it could not be (it stays
-   * held, to be let go again). */
+  /** What became of `key` is known and shown: let it go, its record then its body (and any body
+   * no record names). Rejects when it could not be (it stays held, to be let go again). */
   settle(key: string): Promise<void>;
 }
 
 export class HeldOperations {
   readonly #records: KeyValueStore;
+  readonly #secrets: SecretStore;
   readonly #lock: StorageLock;
+  readonly #sha256: (text: string) => Promise<string>;
 
-  constructor({ records, lock }: { readonly records: KeyValueStore; readonly lock: StorageLock }) {
+  constructor({ records, secrets, lock, sha256 }: { readonly records: KeyValueStore; readonly secrets: SecretStore; readonly lock: StorageLock; readonly sha256: (text: string) => Promise<string> }) {
     this.#records = records;
+    this.#secrets = secrets;
     this.#lock = lock;
+    this.#sha256 = sha256;
   }
 
   async #read(): Promise<Stored> {
     const text = await this.#records.get(KEY);
-    if (text === null) return { version: 1, held: {} };
+    if (text === null) return { version: 2, held: {} };
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -83,29 +98,60 @@ export class HeldOperations {
     return checked.data;
   }
 
+  async #save(stored: Stored, scope: string, list: readonly HeldOperation[]): Promise<void> {
+    const held = { ...stored.held, [scope]: [...list] };
+    if (list.length === 0) delete held[scope];
+    await this.#records.set(KEY, JSON.stringify({ version: 2, held }));
+  }
+
   /** Change the scope's list under the lock, written whole. */
   #write(scope: string, change: (held: readonly HeldOperation[]) => readonly HeldOperation[]): Promise<void> {
     return this.#lock(async () => {
       const stored = await this.#read();
       const before = stored.held[scope] ?? [];
       const after = change(before);
-      if (after === before) return;
-      const held = { ...stored.held, [scope]: [...after] };
-      if (after.length === 0) delete held[scope];
-      await this.#records.set(KEY, JSON.stringify({ version: 1, held }));
+      if (after !== before) await this.#save(stored, scope, after);
     });
   }
 
-  /** The operations of `scope` (a saved Host's entry ID). */
-  scope(scope: string): ScopedOperations {
+  /** The operations of `scope` (a saved Host's entry ID), their bodies kept as `persistence`
+   * (the Host's own credential's), or as the platform keeps secrets when it keeps none so. */
+  scope(scope: string, persistence: SecretPersistence): ScopedOperations {
+    const kept = this.#secrets.persistences.includes(persistence) ? persistence : this.#secrets.persistences[0]!;
     return {
       list: async () => (await this.#read()).held[scope] ?? [],
-      hold: (held) => this.#write(scope, (list) => (list.some((one) => one.key === held.key) ? list : [...list, held])),
+      hold: (held, body) =>
+        this.#lock(async () => {
+          await this.#secrets.set(`${BODY}${held.key}`, body, kept);
+          try {
+            const stored = await this.#read();
+            const list = stored.held[scope] ?? [];
+            if (!list.some((one) => one.key === held.key)) await this.#save(stored, scope, [...list, held]);
+          } catch (error) {
+            await this.#secrets.delete(`${BODY}${held.key}`).catch(() => undefined);
+            throw error;
+          }
+        }),
+      body: async (held) => {
+        const body = await this.#secrets.get(`${BODY}${held.key}`);
+        if (body === null || (await this.#sha256(body)) !== held.bodySha256) return null;
+        return body;
+      },
       answered: (key, operationId) =>
         this.#write(scope, (list) =>
           list.some((one) => one.key === key && one.operationId !== operationId) ? list.map((one) => (one.key === key ? { ...one, operationId } : one)) : list,
         ),
-      settle: (key) => this.#write(scope, (list) => (list.some((one) => one.key === key) ? list.filter((one) => one.key !== key) : list)),
+      settle: (key) =>
+        this.#lock(async () => {
+          const stored = await this.#read();
+          const list = stored.held[scope] ?? [];
+          if (list.some((one) => one.key === key)) await this.#save(stored, scope, list.filter((one) => one.key !== key));
+          // Then the bodies no record names: this one, and any a failure left before.
+          const named = new Set(Object.values((await this.#read()).held).flatMap((held) => held.map((one) => `${BODY}${one.key}`)));
+          for (const name of await this.#secrets.names()) {
+            if (name.startsWith(BODY) && !named.has(name)) await this.#secrets.delete(name);
+          }
+        }),
     };
   }
 }

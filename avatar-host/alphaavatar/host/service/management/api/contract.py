@@ -133,11 +133,16 @@ if TYPE_CHECKING:
 #    outlives the Host: one it stopped under without settling is ``interrupted``. A request ID
 #    is its caller's and its request's; a request ID found nowhere proves the request was never
 #    accepted only beside an earlier reading of the record (``Journal``).
-SEMANTIC_REVISION = 8
+# 9: a request ID sent with the reading it was asked against (``AlphaAvatar-Journal``, the same
+#    on every attempt) and found nowhere is refused (``request_expired``) once the record has
+#    forgotten past that reading: its first copy and every one after are checked where repeats
+#    are, so a copy arriving late never runs a request a second time.
+SEMANTIC_REVISION = 9
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
 HOST_HEADER = "AlphaAvatar-Host"
+JOURNAL_HEADER = "AlphaAvatar-Journal"
 FILE = Path(__file__).with_name("contract.json")
 
 # The status each refusal code answers with: ``{"error": {"code", "message", "details"}}``.
@@ -153,6 +158,7 @@ ERRORS: dict[str, int] = {
     "exists": 409,
     "revision_conflict": 409,
     "request_conflict": 409,
+    "request_expired": 409,
     "already_approved": 409,
     "already_paired": 409,
     "avatar_running": 409,
@@ -220,6 +226,9 @@ IDEMPOTENT: dict[str, Any] = {
     "conflict": "request_conflict",
     "forgotten_result": "operation_ended",
     "read_back": "operations.request",
+    "reading_header": JOURNAL_HEADER,
+    "reading_format": "<epoch>:<sequence>",
+    "reading_moved_past": "request_expired",
 }
 # How an operation that can be canceled stops: ``cancel_requested`` until its work settles,
 # then ``canceled``; a command it runs is interrupted (SIGINT, then killed past its grace) and
@@ -235,6 +244,8 @@ CANCELABLE: dict[str, Any] = {
 UNCANCELABLE: dict[str, Any] = {"endpoint": None, "refused": "not_cancellable"}
 
 _KEY = Header("Idempotency-Key", required=False)
+# The reading of the Host's record a request ID was asked against: the same on every attempt.
+_READING = Header(JOURNAL_HEADER, required=False)
 # A pairing request's own credential, before it is a device's: proof of who made the request.
 _CREDENTIAL = Header("Authorization", required=True)
 
@@ -296,11 +307,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         OperationAnswer,
         status=202,
         body=Configuration,
-        headers=(_KEY,),
+        headers=(_KEY, _READING),
         errors=(
             "avatar_running",
             "operation_in_progress",
             "request_conflict",
+            "request_expired",
             "operation_ended",
             "host_stopping",
             "operations_unavailable",
@@ -316,12 +328,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         OperationAnswer,
         status=202,
         body=StopAvatar,
-        headers=(_KEY,),
+        headers=(_KEY, _READING),
         errors=(
             "avatar_not_running",
             "avatar_changed",
             "operation_in_progress",
             "request_conflict",
+            "request_expired",
             "operation_ended",
             "host_stopping",
             "operations_unavailable",
@@ -358,8 +371,14 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         OperationAnswer,
         status=202,
         body=Configuration,
-        headers=(_KEY,),
-        errors=("request_conflict", "operation_ended", "host_stopping", "operations_unavailable"),
+        headers=(_KEY, _READING),
+        errors=(
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
         idempotency=IDEMPOTENT,
         cancellation=CANCELABLE,
     ),
@@ -401,10 +420,11 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         OperationAnswer,
         status=202,
         body=RunDoctor,
-        headers=(_KEY,),
+        headers=(_KEY, _READING),
         errors=(
             "operation_in_progress",
             "request_conflict",
+            "request_expired",
             "operation_ended",
             "host_stopping",
             "operations_unavailable",

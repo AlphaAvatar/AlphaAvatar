@@ -686,8 +686,12 @@ hash of all of it.
   `details`); older ones are forgotten. Every list and read-back gives where the record stands
   (`journal`: `epoch`, `sequence`, `forgotten_through`): a request ID found nowhere was never
   accepted only if a reading taken before the request has the same `epoch` and a `sequence` at or
-  above `forgotten_through`; otherwise what became of it is not known. Leaving or losing a
-  connection never cancels an operation: only `POST .../cancel` does.
+  above `forgotten_through`; otherwise what became of it is not known. A request sent with that
+  reading (`AlphaAvatar-Journal: <epoch>:<sequence>`, the same on every copy, and part of the
+  request) is refused when its ID is found nowhere and the record has moved past the reading
+  (`request_expired`, 409): a copy arriving late, after an earlier one ran and was forgotten, never
+  runs the request a second time. Leaving or losing a connection never cancels an operation: only
+  `POST .../cancel` does.
 - **A configuration** is a bundle by its name or a file by its absolute path: a relative one is
   refused, as the Host would read it from its own directory. `alphaavatar start` makes a relative
   path absolute before it asks.

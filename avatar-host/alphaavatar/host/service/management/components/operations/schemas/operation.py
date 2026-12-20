@@ -24,19 +24,38 @@ from ..enums import OperationState
 @dataclass(frozen=True, slots=True)
 class OperationRequest:
     """Who asked for an operation and how, as a repeat is compared with it: the caller
-    (``owner``, or ``device:<id>``), the request ID it chose (``Idempotency-Key``) and the
-    SHA-256 of what it asked (the endpoint and its body, as parsed)."""
+    (``owner``, or ``device:<id>``), the request ID it chose (``Idempotency-Key``), the
+    SHA-256 of what it asked (the endpoint, its body as parsed, and its reading), and the
+    reading of the Host's record it was asked against (``epoch``, ``sequence``), the same on
+    every attempt; None: none was given."""
 
     caller: str
     key: str
     fingerprint: str
+    reading: tuple[str, int] | None = None
 
     def requested_by(self) -> dict[str, str | None]:
         kind, _, device = self.caller.partition(":")
         return {"kind": kind, "device": device or None}
 
-    def stored(self) -> dict[str, str]:
-        return {"caller": self.caller, "key": self.key, "fingerprint": self.fingerprint}
+    def stored(self) -> dict[str, Any]:
+        reading = list(self.reading) if self.reading is not None else None
+        return {
+            "caller": self.caller,
+            "key": self.key,
+            "fingerprint": self.fingerprint,
+            "reading": reading,
+        }
+
+    @classmethod
+    def from_stored(cls, data: dict[str, Any]) -> OperationRequest:
+        reading = data.get("reading")
+        return cls(
+            data["caller"],
+            data["key"],
+            data["fingerprint"],
+            (str(reading[0]), int(reading[1])) if reading else None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +127,7 @@ class EndedOperation:
             int(data["sequence"]),
             float(data["created_at"]),
             data.get("ended_at"),
-            OperationRequest(**request) if request else None,
+            OperationRequest.from_stored(request) if request else None,
         )
 
 
@@ -202,7 +221,7 @@ class Operation:
             data["kind"],
             data.get("target") or {},
             bool(data.get("cancellable")),
-            OperationRequest(**request) if request else None,
+            OperationRequest.from_stored(request) if request else None,
             state=state,
             phase=state.value,
             result=data.get("result"),

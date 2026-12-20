@@ -70,7 +70,7 @@ Batch 3 的范围见 [Roadmap 交付计划](../../../ROADMAP/v0.7.0/README-zh.md
 
 - **协议**：`pnpm protocol` 重新生成 `generated.ts`。
 - **`HostClient`**：新增 `startOperation(ask, key)`（带 `Idempotency-Key`）、`operations(kind)`、`operation(id, wait)`（等待时 HTTP 超时相应加长）、`cancelOperation(id)`、`operationRequest(key)`。
-- **`services/operations/held-operations.ts`**：按已保存的 Host 保存请求（请求 ID、接口与请求体、发起前读到的位置、操作 ID、发起时间），键为 `alphaavatar.operations`，在共享存储锁下整体写入，用 zod 校验；无法读取时报 `corrupt`，从不当作空。
+- **`services/operations/held-operations.ts`**（3f5fa63 复核后，请求体改为按秘密保存，记录只保留元数据与哈希，见 8.1）：按已保存的 Host 保存请求（请求 ID、接口与请求体、发起前读到的位置、操作 ID、发起时间），键为 `alphaavatar.operations`，在共享存储锁下整体写入，用 zod 校验；无法读取时报 `corrupt`，从不当作空。
 - **`services/operations/host-operations.ts`**：`ask`（先记下，再发送一次）、`recover`（按请求 ID 读回，从不重发）、`neverAccepted`（位置规则）、`resend`（只在证明从未被接受之后）、`follow`（等待到结束，停止只停等待）、`cancel`（只由用户明确发起）、`settle`。
 - **运行时**：`services.operations` 与 `services.changes` 并列。页面的接入属于后续阶段。
 
@@ -136,3 +136,75 @@ Batch 3 的范围见 [Roadmap 交付计划](../../../ROADMAP/v0.7.0/README-zh.md
 
 - 第一阶段的实现、离线测试和真实 Host 验证已完成，停在审查；不提交、推送或发布。
 - 下一阶段在审查通过后，复用已有的配置服务依次实现 Setup、配置原文编辑与安全保存、默认 bundle、凭据、Doctor、Avatar 启停和更新。
+
+## 8. 3f5fa63 复核修复（2026-12-20）
+
+### 8.0 开始状态与范围
+
+- 本地与远端都在 `3f5fa63f2c03b87fce7537b8859f4091e101b186`（用户提交的第一阶段），开始时工作区干净。
+- 复核指出 4 个可复现的问题，要求先修复再进入管理页面。本轮只修这 4 项并补回归测试，暂不接入页面。
+
+### 8.1 P1：请求中的凭据以明文存入 App 的普通存储
+
+- **原因**：`held-operations.ts` 保存完整的 `ask.body`，落在普通记录中（Web 为 localStorage，iOS 为 AsyncStorage）。合法的覆盖项（如 `memory.vdb_config.api_key=...`）会原样写入，违反 SecretStore 的边界。
+- **修复**：
+  - 记录只保存请求的元数据：接口、请求体文本的 SHA-256、读取位置、操作 ID、发起时间。
+  - 请求体（实际发送的 JSON 文本）作为秘密保存在 SecretStore 中，名称为 `alphaavatar.operation.<请求 ID>`，保存方式与该 Host 的凭据相同（凭据只保存在当前会话时，请求体也只保存在当前会话；平台不支持该方式时，按平台的保存方式）。
+  - 先写请求体，再写记录；记录写入失败时删除请求体。放下请求时先删记录，再删请求体，并清除所有没有记录指向的请求体。
+  - 重发时只使用哈希相符的请求体；请求体已随会话消失或不相符时，返回 `unsendable`，什么都不发送。
+  - 存储格式改为 version 2。3f5fa63 的 version 1 只出现在未发布的开发构建中，不再读取（按未知格式报 `corrupt`），不做迁移。
+- **回归**：含 `api_key` 覆盖项的请求，记录中找不到该值；请求体按会话方式保存在 SecretStore 中，放下后连同遗留的请求体一并删除；请求体被替换或会话结束后重发，返回 `unsendable` 且不发送。
+
+### 8.2 P2：淘汰时崩溃，可能把“已执行”判为“从未接受”
+
+- **原因**：修剪写入使用最新的 `ended` 列表和最新的 `forgotten_through`，但是否写入边界取决于排队时那一次修剪自己的 `forgotten` 列表。几个操作连续结束、写入排队时，可能先写出不含 A 的 `ended.json`，`journal.json` 却还没有更新；此时停止，A 已执行，重启后却满足“从未接受”的条件。
+- **修复**：
+  - 每次修剪写入都在写入锁下取同一份快照（边界和 `ended` 列表）。
+  - 只要边界超过记录中已写入的值（`_recorded_through`），就先写边界，再写 `ended.json`，最后删除被放弃的完整记录。无论哪一次修剪推动了边界，任何一步之后停止，每个已接受的操作要么仍有记录，要么在磁盘上的边界之内。
+- **回归**：`test_a_stop_after_any_write_leaves_every_accepted_operation_kept_or_forgotten_on_disk`：
+  - `keep=1`、`forget=1`，每轮三个操作在同一次事件循环中结束；
+  - 每次写文件后对记录目录做快照；用新的 `Operations` 读取每个快照，检查每个已接受的操作要么仍能找到，要么 `forgotten_through` 不小于它的序号。
+- **修复前**：把 3f5fa63 的 Host 代码放在 `PYTHONPATH` 最前运行同一测试，在第 9 个快照失败：序号 1 的操作已执行，却读作没有记录且不在边界内。修复后通过。
+
+### 8.3 P2：“从未接受”的证明在重发前过期，导致重复执行
+
+- **原因**：`resend()` 不带恢复所依据的位置，Host 接受请求时也不校验。App 证明“从未接受”之后，迟到的原请求先被执行、随后被淘汰；此时重发会被当作新请求再执行一次。
+- **修复**：
+  - **Host**：请求带上发起前读到的位置（新请求头 `AlphaAvatar-Journal: <epoch>:<sequence>`），每一份副本都相同，并计入请求的指纹（同一请求 ID 换了位置即 `request_conflict`）。
+  - **Host 的校验**：在接受的临界区内、紧接重复检查之后执行：请求 ID 查不到，而 epoch 不同或 `forgotten_through` 已超过该位置的序号时，拒绝为 `request_expired`（409，`details` 给出当前位置），不执行。第一份副本和之后的每一份都这样校验。
+  - **格式**：位置格式错误，或没有请求 ID 却带了位置，返回 `invalid_request`。
+  - **契约**：新增该请求头（CORS 允许列表同步加入）和错误码，`SEMANTIC_REVISION` 改为 9，协议版本 `8633b33a86fce01f`。
+  - **App**：`startOperation` 每次发送都带上记录中的位置。首次发送被拒为 `request_expired`，说明位置已过期、什么都没执行，记录放下；重发被拒为 `request_expired`，说明首次的副本是否执行无法确定，记录保留，结果未知。
+- **回归**：
+  - **Host**：迟到的原请求被接受，随后被遗忘，带同一位置的副本被拒、只执行一次；按当前位置的新请求可以执行；另一个 epoch 的位置被拒；同一请求 ID 换位置即冲突；各种格式错误被拒。
+  - **API**：请求头经真实路由传递，重启后的重复请求带同一位置，仍返回原操作；另一 epoch 的位置返回 409。
+  - **App**：每份副本都带位置；重发被拒为 `request_expired` 时记录保留、结果未知；首次发送被拒时放下。
+  - **真实 Host 集成测试**：另一 epoch 的位置返回 409 `request_expired`。
+- **修复前**：脚本（放在仓库外）在 3f5fa63 的 Host 代码上：`keep=1`、`forget=1`，接受请求 K 后令它被遗忘，再发送 K，同一请求 ID 执行了 2 次，副本被作为新操作接受。修复后为 1 次，副本被拒为 `request_expired`。
+
+### 8.4 P2：持久化的内容与实际发送的内容可能不一致
+
+- **原因**：`ask()` 保存调用者传入对象的引用。写盘之后、连接准备期间修改该对象，会改变实际发送的内容。
+- **修复**：入口处一次序列化，得到唯一的快照（JSON 文本）：保存的是这段文本（作为秘密）及其哈希，发送的是由同一段文本解析出的对象；重发时使用保存的文本。
+- **回归**：发送前修改原对象（`target` 和覆盖项）后，发送的内容和保存的内容都是原值。
+
+### 8.5 验证
+
+- **Host**：`tests/management/` 482 项通过（`operations/` 22 项）。
+- **App**：`pnpm test` 1469 项通过；`typecheck`、`lint`、`protocol --check` 通过。
+- **真实 Host**：`pnpm test:integration` 9 个文件、86 项全部通过（含新增的 `request_expired` 检查）。用真实 Host 重新录制契约答案（协议版本变化）。
+- **全仓库与检查**：见 8.6。
+
+### 8.6 检查与 CI
+
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1836 passed（8 分 47 秒），比第一阶段多 3 项，即本轮新增的 Host 回归测试。
+- **检查**：`uv lock --check`、`check_workspace.py`（16 个成员）、`ruff check .`、`ruff format --check .`（981 个文件）通过；`check_docs.py` 108 份，0 个问题；`git diff --check` 通过。
+- **文档站**：从带本轮改动的临时克隆构建，76 个测试通过，check-export 858 个地址，文档站仓库没有改动。
+- **清理**：没有残留的 `__pycache__`；复现脚本和 3f5fa63 的代码副本只放在仓库外的临时目录中。
+
+- **`3f5fa63f` 自己的运行**（07:50 UTC 查询，push 触发，尝试 1）：Docs site 50596225890、Quality 50596225699、macOS package 50596225683、Linux package 50596225679 通过；iOS App 50596225722 仍在运行。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+### 8.7 状态
+
+- 4 项已修复并补回归，停在审查；暂不接入管理页面。

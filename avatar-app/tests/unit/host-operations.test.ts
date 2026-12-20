@@ -3,8 +3,12 @@
  * sent, sent once; a refusal lets go, a lost answer is kept and read back by its request ID; "no
  * trace" is "never accepted" only when the reading taken before proves it, and only then is the
  * same request sent again; following stops waiting without canceling anything; the App restarted
- * finds what it held; a Host that refuses the reading keeps it held.
+ * finds what it held; a Host that refuses the reading keeps it held. Review of 3f5fa63: a body's
+ * credentials never reach the App's records (P1); one snapshot is kept and sent (P2); every copy
+ * carries its reading, and a copy sent again that the Host refuses for it stays not known (P2).
  */
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
@@ -12,10 +16,12 @@ import { HostError, type Journal, type OperationRequestAnswer, type OperationVie
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host-client";
 import { HeldOperations } from "../../src/services/operations/held-operations";
 import { HostOperations, neverAccepted, type OperationsPort } from "../../src/services/operations/host-operations";
-import { MemoryRecords } from "../support/stores";
+import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HOST = "a".repeat(32);
 const START: OperationAsk = { endpoint: "avatar.start", body: { target: "demo", overrides: [] } };
+const SECRET = "sk-fictional-vdb-0042";
+const sha256 = async (text: string) => createHash("sha256").update(text).digest("hex");
 const READING: Journal = { epoch: "e1", sequence: 7, forgotten_through: 0 };
 
 function operation(id: string, state: OperationView["state"], revision = 1, key: string | null = null): OperationView {
@@ -40,7 +46,7 @@ function operation(id: string, state: OperationView["state"], revision = 1, key:
 
 /** A Host as the operations see it: what each call answers, and what it was asked. */
 class FakeHost {
-  readonly asked: { readonly key: string; readonly ask: OperationAsk }[] = [];
+  readonly asked: { readonly key: string; readonly ask: OperationAsk; readonly reading: Journal | null }[] = [];
   readonly canceled: string[] = [];
   start: (key: string) => Promise<OperationView> = async (key) => operation("op1", "running", 1, key);
   request: (key: string) => Promise<OperationRequestAnswer> = async (key) => ({ key, found: "none", operation: null, ended: null, journal: READING });
@@ -50,8 +56,8 @@ class FakeHost {
 
   port(): OperationsPort {
     const client = {
-      startOperation: (ask: OperationAsk, key: string) => {
-        this.asked.push({ key, ask });
+      startOperation: (ask: OperationAsk, key: string, reading: Journal | null) => {
+        this.asked.push({ key, ask: JSON.parse(JSON.stringify(ask)) as OperationAsk, reading });
         return this.start(key);
       },
       operationRequest: (key: string) => this.request(key),
@@ -76,15 +82,16 @@ class FakeHost {
 }
 
 let locks = 0;
-function setup(records = new MemoryRecords(), host = new FakeHost()) {
+function setup(records = new MemoryRecords(), host = new FakeHost(), secrets = new MemorySecrets(), persistence: "session" | "remembered" = "remembered") {
   locks += 1;
-  const store = new HeldOperations({ records, lock: runtimeLock(`operations-${locks}`) });
+  const store = new HeldOperations({ records, secrets, lock: runtimeLock(`operations-${locks}`), sha256 });
   let keys = 0;
-  const operations = new HostOperations(host.port(), store.scope("entry-1"), {
+  const operations = new HostOperations(host.port(), store.scope("entry-1", persistence), {
     newKey: () => `${"K".repeat(21)}${(keys += 1)}`,
     now: () => 1_000,
+    sha256,
   });
-  return { records, host, store, operations };
+  return { records, secrets, host, store, operations };
 }
 const never = new AbortController().signal;
 
@@ -101,7 +108,7 @@ describe("long operations asked of a Host", () => {
     expect(heldWhenSent).toEqual(["KKKKKKKKKKKKKKKKKKKKK1"]);
     expect(asked.kind).toBe("accepted");
     const held = await operations.held();
-    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", ask: START, reading: READING, operationId: "op1", askedAt: 1_000 }]);
+    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", endpoint: "avatar.start", bodySha256: await sha256(JSON.stringify(START.body)), reading: READING, operationId: "op1", askedAt: 1_000 }]);
     await operations.settle(held[0]!);
     expect(await operations.held()).toEqual([]);
   });
@@ -174,7 +181,7 @@ describe("long operations asked of a Host", () => {
 
     const after = setup(first.records); // The same device's records, a new runtime
     const [held] = await after.operations.held();
-    expect(held!.ask).toEqual(START);
+    expect(held!.endpoint).toBe("avatar.start");
     after.host.request = async () => {
       throw new HostError("forbidden", "manage is needed", { status: 403, code: "forbidden" });
     };
@@ -197,5 +204,83 @@ describe("long operations asked of a Host", () => {
     expect(host.canceled).toEqual([]); // Only asked for explicitly
     await operations.cancel("op4", never);
     expect(host.canceled).toEqual(["op4"]);
+  });
+
+  it("keeps a body's credentials out of the App's records, as a secret, and removes it with the request (review of 3f5fa63, P1)", async () => {
+    const { records, secrets, host, operations } = setup(new MemoryRecords(), new FakeHost(), new MemorySecrets(), "session");
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const check: OperationAsk = { endpoint: "configs.check", body: { target: "demo", overrides: [`memory.vdb_config.api_key=${SECRET}`] } };
+    await operations.ask(HOST, check, READING, never);
+
+    expect(JSON.stringify([...records.values.entries()])).not.toContain(SECRET);
+    expect(secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")).toEqual({ value: JSON.stringify(check.body), persistence: "session" });
+    const [held] = await operations.held();
+    await operations.settle(held!);
+    expect(secrets.values.size).toBe(0);
+
+    // A body left behind by a failure is removed with the next request let go.
+    await secrets.set("alphaavatar.operation.left-behind", "{}", "remembered");
+    await operations.ask(HOST, START, READING, never);
+    await operations.settle((await operations.held())[0]!);
+    expect([...secrets.values.keys()]).toEqual([]);
+  });
+
+  it("sends again only the body it kept, and nothing when the body is gone or not that request's", async () => {
+    const { secrets, host, operations } = setup(new MemoryRecords(), new FakeHost(), new MemorySecrets(), "session");
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    await operations.ask(HOST, START, READING, never);
+    const [held] = await operations.held();
+
+    await secrets.set(`alphaavatar.operation.${held!.key}`, JSON.stringify({ target: "other" }), "session");
+    expect(await operations.resend(held!, never)).toEqual({ kind: "unsendable" }); // Not this request's
+    secrets.endSession();
+    expect(await operations.resend(held!, never)).toEqual({ kind: "unsendable" }); // Gone with the session
+    expect(host.asked).toHaveLength(1);
+  });
+
+  it("keeps and sends one snapshot of what was asked, whatever the caller changes after (review of 3f5fa63, P2)", async () => {
+    const { secrets, host, operations } = setup();
+    let release!: () => void;
+    const reached = new Promise<void>((done) => (release = done));
+    host.start = async (key) => {
+      await reached;
+      return operation("op1", "running", 1, key);
+    };
+    const body = { target: "original", overrides: ["a=1"] };
+    const asking = operations.ask(HOST, { endpoint: "configs.check", body }, READING, never);
+    await new Promise((done) => setTimeout(done, 0));
+    body.target = "changed";
+    body.overrides.push("b=2");
+    release();
+    await asking;
+
+    const kept = { target: "original", overrides: ["a=1"] };
+    expect(host.asked[0]!.ask.body).toEqual(kept);
+    expect(JSON.parse(secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")!.value)).toEqual(kept);
+  });
+
+  it("sends its reading with every copy; a copy sent again that the Host refuses for it stays not known (review of 3f5fa63, P2)", async () => {
+    const { host, operations } = setup();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    await operations.ask(HOST, START, READING, never);
+    const [held] = await operations.held();
+    host.start = async () => {
+      throw new HostError("conflict", "The record moved past its reading", { status: 409, code: "request_expired" });
+    };
+    expect(await operations.resend(held!, never)).toEqual({ kind: "unknown", held });
+    expect(await operations.held()).toHaveLength(1); // Whether the first ran cannot be told
+    expect(host.asked.map((copy) => copy.reading)).toEqual([READING, READING]);
+
+    // Its first copy refused so: nothing ran (its reading was too old), and it is let go.
+    const fresh = setup();
+    fresh.host.start = host.start;
+    expect(await fresh.operations.ask(HOST, START, READING, never)).toMatchObject({ kind: "refused", code: "request_expired" });
+    expect(await fresh.operations.held()).toEqual([]);
   });
 });

@@ -23,6 +23,7 @@ import {
   type Hello,
   type HostStatus,
   type IssuedCode,
+  type Journal,
   type LocalState,
   type OperationList,
   type OperationRequestAnswer,
@@ -467,18 +468,18 @@ export class HostClient {
 
   /**
    * Start a long operation (scope `manage`) under `key`, the request ID the caller made and
-   * wrote down first (22 base64url characters, `Idempotency-Key`): sent again, the same
-   * request answers the operation it started, never a second one; another request under the
-   * same ID is refused (`request_conflict`). The Host has recorded the operation before it
-   * answers. A lost answer is read back with `operationRequest`, never by sending another.
+   * wrote down first (22 base64url characters, `Idempotency-Key`), asked against `reading`,
+   * the Host's record of operations as read before (`AlphaAvatar-Journal`; the same on every
+   * copy). Sent again, the same request answers the operation it started, never a second one;
+   * another request under the same ID is refused (`request_conflict`), and one found nowhere
+   * once the record moved past its reading too (`request_expired`: whether an earlier copy ran
+   * cannot be told). The Host has recorded the operation before it answers. A lost answer is
+   * read back with `operationRequest`, never by sending another.
    */
-  startOperation(ask: OperationAsk, key: string, options: CallOptions = {}): Promise<OperationView> {
-    return this.#call(ask.endpoint, this.#timeouts.pairing, {
-      ...options,
-      auth: true,
-      body: ask.body,
-      headers: { "Idempotency-Key": key },
-    }).then((answer) => answer.operation);
+  startOperation(ask: OperationAsk, key: string, reading: Journal | null, options: CallOptions = {}): Promise<OperationView> {
+    const headers: Record<string, string> = { "Idempotency-Key": key };
+    if (reading !== null) headers["AlphaAvatar-Journal"] = `${reading.epoch}:${reading.sequence}`;
+    return this.#call(ask.endpoint, this.#timeouts.pairing, { ...options, auth: true, body: ask.body, headers }).then((answer) => answer.operation);
   }
 
   /** `GET /api/operations` (scope `manage`): the operations the Host keeps whole, newest

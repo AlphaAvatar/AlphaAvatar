@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "344b5a9b7ccf9caa";
-export const SEMANTIC_REVISION = 8;
+export const PROTOCOL = "8633b33a86fce01f";
+export const SEMANTIC_REVISION = 9;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -1044,6 +1044,10 @@ export const ENDPOINTS = {
       {
         "name": "Idempotency-Key",
         "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
       }
     ],
     "versioned": true,
@@ -1062,6 +1066,7 @@ export const ENDPOINTS = {
       "operation_ended",
       "operation_in_progress",
       "request_conflict",
+      "request_expired",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1083,6 +1088,9 @@ export const ENDPOINTS = {
       "header": "Idempotency-Key",
       "kept": "with_the_record",
       "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
       "recorded_before_answer": true,
       "scope": "host",
       "survives_restart": true
@@ -1104,6 +1112,10 @@ export const ENDPOINTS = {
       {
         "name": "Idempotency-Key",
         "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
       }
     ],
     "versioned": true,
@@ -1123,6 +1135,7 @@ export const ENDPOINTS = {
       "operation_ended",
       "operation_in_progress",
       "request_conflict",
+      "request_expired",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1144,6 +1157,9 @@ export const ENDPOINTS = {
       "header": "Idempotency-Key",
       "kept": "with_the_record",
       "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
       "recorded_before_answer": true,
       "scope": "host",
       "survives_restart": true
@@ -1243,6 +1259,10 @@ export const ENDPOINTS = {
       {
         "name": "Idempotency-Key",
         "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
       }
     ],
     "versioned": true,
@@ -1259,6 +1279,7 @@ export const ENDPOINTS = {
       "origin_refused",
       "operation_ended",
       "request_conflict",
+      "request_expired",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1280,6 +1301,9 @@ export const ENDPOINTS = {
       "header": "Idempotency-Key",
       "kept": "with_the_record",
       "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
       "recorded_before_answer": true,
       "scope": "host",
       "survives_restart": true
@@ -1473,6 +1497,10 @@ export const ENDPOINTS = {
       {
         "name": "Idempotency-Key",
         "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
       }
     ],
     "versioned": true,
@@ -1490,6 +1518,7 @@ export const ENDPOINTS = {
       "operation_ended",
       "operation_in_progress",
       "request_conflict",
+      "request_expired",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1511,6 +1540,9 @@ export const ENDPOINTS = {
       "header": "Idempotency-Key",
       "kept": "with_the_record",
       "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
       "recorded_before_answer": true,
       "scope": "host",
       "survives_restart": true
@@ -2370,6 +2402,7 @@ export const ERRORS = {
   pairing_unavailable: 409,
   rate_limited: 429,
   request_conflict: 409,
+  request_expired: 409,
   revision_conflict: 409,
   too_large: 413,
   unauthorized: 401,

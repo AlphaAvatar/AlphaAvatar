@@ -316,13 +316,20 @@ management pages.
 
 - **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
   ID made for it, with the Host's record of operations as last read, before it is sent; it is
-  sent once. Answered, the operation is followed to its end; refused, nothing ran and it is let
-  go; unanswered, it is kept, its outcome not known.
+  sent once. What is kept and what is sent are one snapshot, taken when it is asked. Answered,
+  the operation is followed to its end; refused, nothing ran and it is let go; unanswered, it is
+  kept, its outcome not known.
+- **Its body is a secret.** What a request asks may hold credentials (a configuration's
+  overrides): the App's records keep only what it is and the SHA-256 of its body, and the body is
+  kept as a secret, as the Host's own credential is (for the session alone when that is), removed
+  with the request. Sent again, a body is used only if it hashes to the request's; gone with a
+  session, nothing is sent.
 - **Read back, never sent again.** A request held is read back by its ID: its operation (followed
   from there), ended without its result, or no trace. No trace means "never accepted" only when
   the reading taken before the request proves it (the same record, nothing forgotten since); only
   then is the same request sent again, which the Host answers with one operation however many
-  copies arrive. Otherwise it is not known: what it acts on is read as it is now, and asking
+  copies arrive. Every copy carries the reading it was asked against, and the Host refuses a copy
+  found nowhere once its record moved past that reading: a copy sent again then stays not known. Otherwise it is not known: what it acts on is read as it is now, and asking
   again is the person's choice. A Host that was stopped under it says `interrupted`, never that it
   did not run.
 - **Leaving cancels nothing.** Leaving a page, a lost connection or the App restarting stops only

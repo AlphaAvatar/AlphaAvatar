@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import stat
 import threading
 from pathlib import Path
@@ -343,3 +344,116 @@ async def test_a_cancel_and_the_work_s_end_settle_one_way_and_a_late_cancel_is_r
     assert late.value.code == "operation_ended"
     await operations.aclose()
     assert recorded(record)[operation.id]["state"] == operation.state.value
+
+
+async def test_a_stop_after_any_write_leaves_every_accepted_operation_kept_or_forgotten_on_disk(
+    record, tmp_path
+):
+    # Review of 3f5fa63, P2: prunes queued behind one another wrote the ended list of a later
+    # prune while only an earlier one's horizon: an operation removed from the list, its horizon
+    # not written, read after a stop as never accepted. Every write here is a possible stop.
+    snapshots: list[Path] = []
+    accepted = []
+    with pytest.MonkeyPatch.context() as patching:
+        for name in ("save", "save_state", "save_ended", "remove"):
+            original = getattr(Journal, name)
+
+            def snapshotted(journal, *args, _original=original):
+                _original(journal, *args)
+                copy = tmp_path / f"snapshot-{len(snapshots)}"
+                shutil.copytree(record, copy)
+                snapshots.append(copy)
+
+            patching.setattr(Journal, name, snapshotted)
+
+        operations = await loaded(record, keep=1, forget=1)
+        for round_ in range(3):
+            gate = asyncio.Event()
+
+            async def gated(progress, gate=gate):
+                await gate.wait()
+
+            batch = [
+                await accept(operations, asking(key=f"{'R' * 19}{round_}{index:02d}"), gated)
+                for index in range(3)
+            ]
+            accepted += batch
+            gate.set()  # They end in one turn of the loop: their writes queue behind each other
+            for operation in batch:
+                await operations.settled(operation)
+        await operations.aclose()
+
+    assert len(snapshots) > 10
+    for snapshot in snapshots:
+        after = await loaded(snapshot)
+        for operation in accepted:
+            if operation.sequence > after.journal.sequence:
+                continue  # Not accepted yet at this point
+            found = after.lookup(OWNER, operation.request.key)["found"]
+            assert found != "none" or after.journal.forgotten_through >= operation.sequence, (
+                snapshot.name,
+                operation.sequence,
+            )
+        await after.aclose()
+
+
+def reading_of(operations: Operations) -> str:
+    return f"{operations.journal.epoch}:{operations.journal.sequence}"
+
+
+def against(reading, key=KEY, principal=OWNER):
+    return requested(principal, key, "configs.check", {"target": "demo", "overrides": []}, reading)
+
+
+async def test_a_copy_arriving_once_the_record_moved_past_its_reading_never_runs_it_twice(record):
+    # Review of 3f5fa63, P2: "never accepted" was proved, then the original arrived late, ran
+    # and was forgotten; the copy sent again ran it a second time. Every copy carries the
+    # reading it was asked against, checked where repeats are.
+    operations = await loaded(record, keep=1, forget=1)
+    reading = reading_of(operations)
+    runs = []
+
+    async def counted(progress):
+        runs.append(1)
+
+    late = await accept(operations, against(reading), counted)  # Its record still proves it
+    await operations.settled(late)
+    for index in range(3):  # Others end meanwhile, and the record forgets the original
+        other = await accept(operations, asking(key=f"{'O' * 21}{index}"), answer)
+        await operations.settled(other)
+    assert operations.lookup(OWNER, KEY)["found"] == "none"
+
+    with pytest.raises(ManagementError) as refused:
+        await accept(operations, against(reading), counted)
+    assert refused.value.code == "request_expired"
+    assert refused.value.result == {"journal": operations.journal.to_dict()}
+    assert runs == [1] and operations.lookup(OWNER, KEY)["found"] == "none"
+
+    # Against a reading taken now, a new request runs; against another record's, none does.
+    fresh = await accept(operations, against(reading_of(operations), key=OTHER_KEY), counted)
+    await operations.settled(fresh)
+    assert runs == [1, 1]
+    elsewhere = f"{'0' * 16}:{operations.journal.sequence}"
+    with pytest.raises(ManagementError, match="cannot be told"):
+        await accept(operations, against(elsewhere, key="E" * 22), counted)
+    assert runs == [1, 1]
+    await operations.aclose()
+
+
+async def test_a_reading_is_part_of_its_request_and_has_one_form(record):
+    operations = await loaded(record)
+    reading = reading_of(operations)
+    started = await accept(operations, against(reading), answer)
+    # The same request ID with another reading is another request.
+    with pytest.raises(ManagementError) as refused:
+        await accept(operations, against(f"{operations.journal.epoch}:9"), answer)
+    assert refused.value.code == "request_conflict"
+    # Asked again with its own reading, even after the record moved on: the same operation.
+    assert await accept(operations, against(reading), answer) is started
+
+    for bad in ("nope", f"{operations.journal.epoch}:-1", f"{operations.journal.epoch}:01", ":1"):
+        with pytest.raises(ManagementError, match="<epoch>:<sequence>"):
+            against(bad)
+    with pytest.raises(ManagementError, match="belongs to a request ID"):
+        requested(OWNER, None, "configs.check", {}, reading)
+    await operations.aclose()
