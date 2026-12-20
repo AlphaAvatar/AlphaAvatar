@@ -2,7 +2,7 @@ import type { Messages } from "../en";
 
 export const host: Messages["host"] = {
   caption: "这台 Host",
-  pages: { overview: "总览", access: "访问权限", setup: "Setup", connection: "连接详情" },
+  pages: { overview: "总览", access: "访问权限", avatar: "Avatar", setup: "Setup", connection: "连接详情" },
   subtitle: "Host 管理",
   problemCaption: "管理对象",
   problemTitle: (name) => `无法在设置中管理 ${name}`,

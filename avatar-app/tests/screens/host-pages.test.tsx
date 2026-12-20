@@ -110,7 +110,7 @@ describe("a Host's overview (C05)", () => {
     expect(screen.queryByText(/have not changed/)).toBeNull();
   });
 
-  it("review of cb5c08cc, item 1: the Avatar row keeps its state and last failure, read-only until the Avatar page exists: it opens nothing, and none of Setup's configuration is here", async () => {
+  it("review of cb5c08cc, item 1: the Avatar row keeps its state and last failure, and opens the Avatar page; none of Setup's configuration is here", async () => {
     const entry = savedHost();
     const failure = { code: "x", message: "error: ValueError", problems: null, stage: "construct Host" };
     const run = runOf({ state: "failed", source: { bundle: "home", default: false, file: null }, target: "home", failure });
@@ -118,9 +118,9 @@ describe("a Host's overview (C05)", () => {
     await render(overview(entry, state));
     const avatar = screen.getByLabelText(/^Avatar, /);
     expect(avatar.props.accessibilityLabel).toBe("Avatar, Failed\nLast attempt failed during construct Host · error: ValueError\nChecked just now.");
-    expect(avatar.props.accessibilityRole).not.toBe("button");
-    expect(avatar.props.accessibilityHint).toBeUndefined();
-    expect(screen.queryByRole("button", { name: /^Avatar/ })).toBeNull();
+    expect(avatar.props.accessibilityRole).toBe("button");
+    await fireEvent.press(avatar);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/avatar");
     for (const absent of ["bundles/home.yaml", "Restart required", /Bundle · home/, /Running configuration|Last run used/]) expect(screen.queryByText(absent)).toBeNull();
   });
 
@@ -139,10 +139,11 @@ describe("a Host's overview (C05)", () => {
     }
   });
 
-  it("offers no row leading nowhere: the Avatar's state opens nothing (no Avatar page yet); Devices & access only where this device may open it", async () => {
+  it("offers no row leading nowhere: the Avatar's state opens its page; Devices & access only where this device may open it", async () => {
     const entry = savedHost();
     const shown = await render(overview(entry, connected(entry)));
-    expect(screen.queryByRole("button", { name: /^Avatar/ })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: /^Avatar, / }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/avatar");
     await fireEvent.press(screen.getByLabelText(/^Devices & access, /));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/access");
 
@@ -278,7 +279,7 @@ describe("a Host's pages", () => {
     expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
     await fireEvent.press(menu);
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "Setup"]); // Still not listed
+    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "Avatar", "Setup"]); // Still not listed
     expect(items.every((item) => item.props.accessibilityHint !== "The page shown")).toBe(true);
     expect(screen.queryByText("Current")).toBeNull();
   });

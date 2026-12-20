@@ -1,6 +1,7 @@
 import { access } from "./access/en";
 import { remote } from "./access/remote/en";
 import { add } from "./add/en";
+import { avatar } from "./host/avatar/en";
 import { connection, host, saveMode } from "./host/en";
 import { hostWindow } from "./window/en";
 
@@ -14,6 +15,7 @@ export const en = {
   remote,
   add,
   host,
+  avatar,
   connection,
   saveMode,
   hostWindow,

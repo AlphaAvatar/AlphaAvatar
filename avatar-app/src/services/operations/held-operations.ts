@@ -143,6 +143,8 @@ export class HeldOperations {
       list: async () => (await this.#read()).held[scope] ?? [],
       hold: (held, body) =>
         this.#lock(async () => {
+          // Never a record the next read would refuse: every Host's would then be unreadable.
+          if (!heldSchema.safeParse(held).success) throw new StorageError("write_failed", "An operation for a Host is not in a form it can be kept in");
           await this.#secrets.set(`${BODY}${held.key}`, body, kept);
           try {
             const stored = await this.#read();

@@ -9,6 +9,7 @@ import { connectionState, type ConnectionState, type ConnectionView } from "./co
 import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
 import type { BorrowedNearby, NearbyState } from "./hosts/nearby";
+import type { AvatarControlState, HostAvatar } from "./operations/avatar-control";
 import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
 import type { BorrowedPreferences, PreferencesSnapshot } from "./preferences/app-preferences";
 import type { BorrowedSaveModes, SaveModeStep } from "./hosts/save-mode";
@@ -104,6 +105,16 @@ export function useAccess(access: HostAccess): AccessState {
     return () => access.leave();
   }, [access]);
   return useSyncExternalStore(access.subscribe, access.snapshot, access.snapshot);
+}
+
+/** A Host's Avatar start and stop while its page is shown: what this App asked before taken up,
+ * the waiting stopped (nothing canceled) when the page goes. */
+export function useAvatarControl(control: HostAvatar): AvatarControlState {
+  useEffect(() => {
+    control.start();
+    return () => control.leave();
+  }, [control]);
+  return useSyncExternalStore(control.subscribe, control.snapshot, control.snapshot);
 }
 
 /** A Host's remote access while its page is shown: read now and again, left when it goes. */

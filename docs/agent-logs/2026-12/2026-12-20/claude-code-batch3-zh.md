@@ -375,3 +375,65 @@ Batch 3 的范围见 [Roadmap 交付计划](../../../ROADMAP/v0.7.0/README-zh.md
 ### 11.4 状态
 
 - 已修复并补回归，停在审查；暂不接入管理页面。
+
+## 12. ab502c5 的 CI（2026-12-20）
+
+ab502c5 已通过 ChatGPT 代码审查，以下为它自己的运行（push 触发，均为尝试 1）：
+
+| 工作流 | 运行 | 结论 |
+| --- | --- | --- |
+| Quality | 50614170323 | 通过（10:52 UTC） |
+| Linux package | 50614170306 | 通过（10:41 UTC） |
+| macOS package | 50614170348 | 通过（10:40 UTC） |
+| iOS App | 50614170296 | 通过（simulator，10:36–11:15 UTC） |
+| Docs site | — | 按路径规则未触发 |
+
+- 补记第 11.3 节当时仍在运行的 `e36d5d96`：Quality 50612131787 通过；iOS App 50612131748 被 `ab502c51` 的推送按并发规则取消，没有结论。
+- 第一阶段（长操作恢复与幂等）至此结束，进入管理页面阶段。范围按用户更正：不做“用户可见状态经 Core 对 Avatar 可见”，不做 Host 管理状态同步；复用第一阶段的恢复与幂等服务。
+
+## 13. 管理页面单元 1：Avatar 启停（2026-12-20）
+
+在 ab502c5 上实现，改动留在工作区等待审查。
+
+### 13.1 实现
+
+- **服务** `avatar-app/src/services/operations/avatar-control.ts`（`HostAvatar`）：在 `HostOperations` 之上，一台 Host 一次只发起一个启动或停止。
+  - 页面显示时承接这台 Host 最新一条仍保留的启动或停止：已知操作 ID 时按 ID 跟踪，否则按请求 ID 读回；Host 记录证明从未接受时才重发同一个请求，否则结果未知。
+  - 结果未知时只提供“检查”，从不换请求 ID；离开（`leave`）只停止等待。
+  - 各步骤排队依次执行，每一步按当时的状态决定；每一步只在发起时的那次显示中等待。修复了页面快速挂载两次（先显示、离开、再显示）时，第二次显示的承接被丢弃的问题。
+  - 结果永久无法确定（`no_reading`、`other_record`、`forgotten`、`unsendable`）时，“完成”可以放下请求，是否执行仍为未知；`no_answer` 和 `unreadable` 只能读回。
+  - 请求没能写下（本地存储失败）时说明“没有发送任何内容”（`refused`，`unsaved`）。
+- **组合**：`AppServices.hostOperations(port, scope, persistence)` 在运行时（组合根）创建 `HostOperations`，使用运行时注入的请求 ID 和 SHA-256，与存储校验请求内容的哈希一致。`supervisorPort` 每次使用时都按 ID 查找 supervisor：App 刚启动时它可能还没创建，`connections.of` 返回的是替身。
+- **页面** `screens/settings/hosts/host/avatar/AvatarScreen.tsx`，路由 `app/settings/host/[id]/avatar/`（`index`、`start`、`stop`）：
+  - 已停止或上次启动失败：显示读到的已保存默认配置包及其修订，“Review start”；没有默认值或配置尚未读取时不可用。
+  - 运行中：显示运行配置和运行 ID、重启提示，“Review stop”（quiet danger）。
+  - 启动和停止都先在确认页上确认：输入或运行、目标、权限、说明；请求写明确认时的配置包（`target`）或运行（`run`）。
+  - 已接受（处理中）、结果未知（不要重复）、失败（按 Host 报告的消息；只有确认失败后才能再确认一次启动）、已结束，以及管理连接不可用、无权限、这台电脑的 Host（在桌面应用窗口中管理）各有对应界面。
+  - 确认页：请求被接受、结果未知或已结束后转到 Avatar 页面，由它读回；被拒绝时在确认页上说明。
+  - Avatar 页面每当连接重新连上 Host（`lastReachableAt` 变化）时，自动读回结果未知或读取失败的请求；读回不发送任何内容。
+  - 总览中的 Avatar 一行打开 Avatar 页面；Host 导航在 Access 和 Setup 之间加入 Avatar。
+- **文案**：`i18n/messages/host/avatar/`（en、zh-Hans）。
+- **对第一阶段代码的修正**（由本单元的真实 Host 测试发现）：
+  - `HostOperations.#send`：请求可能已经发出之后，记账失败（写入操作 ID、读取记录）不再抛出，而是返回结果（已接受，或结果未知且保留请求）。原来调用方无法区分“已发送”和“没有发送”。`ask` 只在发送前写入失败时抛出。
+  - `HeldOperations.hold`：写入前按存储格式校验。原来会写入下次读取时被拒绝的记录，使所有 Host 的请求都无法读取。
+- **文档**：`docs/app/hosts.md`（新增“The Avatar page”，并更新长操作、总览中的 Avatar 一行、Setup 卡片的说明）、`docs/app/navigation.md`，以及两份中文文件。
+
+### 13.2 验证
+
+- **App**：`pnpm test` 74 个文件、1496 项通过；`typecheck`、`lint` 通过。新增 `tests/unit/avatar-control.test.ts`、`tests/screens/host-avatar.test.tsx`；`host-operations.test.ts` 增加 3 项。总览、导航相关的旧断言按新行为更新（Avatar 一行可以打开，菜单中有 Avatar）。
+- **修复前失败**：
+  - 换回旧的单飞 `#run`，重新挂载的测试失败。
+  - 换回已提交的 `host-operations.ts`，2 项失败；换回已提交的 `held-operations.ts`，1 项失败。
+  - 单元测试中的假连接按真实 supervisor 的行为处理已中止的等待；原来它忽略中止，使旧代码也能通过。
+- **真实 Host**：`pnpm test:integration` 9 个文件、87 项，连续两次全部通过。新增场景：从 Avatar 页面确认启动、发送一次，中途重启 App，页面读回同一个请求、没有重发；按 Host 报告显示失败（`Cannot construct Host`），点“完成”后不再承接。开发过程中，总览的一个测试失败过一次，之后 4 次运行都没有复现，原因不明。
+- **检查**：`check_docs.py` 108 份，0 个问题；`git diff --check` 通过；文档站从临时克隆（带工作区改动）`pnpm build`、`pnpm test` 通过，文档仓库没有残留改动。没有改动 Python 代码，本单元没有运行 Python 测试。
+
+### 13.3 设计缺口（交设计 agent）
+
+- 停止 Avatar 没有设计稿，目前按启动确认页的结构实现（“Keep running”和“Stop Avatar”，后者为 danger confirm）。
+- 结果永久无法确定时放下请求的“完成”，以及确认页上被拒绝的状态，都没有设计稿。
+- 运行中的 Avatar 页面（运行配置、重启提示）沿用现有组件，没有专门的设计稿。
+
+### 13.4 状态
+
+- 停在审查，没有提交。下一个单元：Setup 配置原文编辑与安全保存。它需要先修正 `HostClient` 多段路径参数的编码（配置包名称可以含 `/`）。

@@ -3,7 +3,7 @@ import type { LocalHostLink } from "../platform/desktop";
 import { systemClock, type AppActivity, type ClientKind, type Clock, type Diagnostics } from "../platform/environment";
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork, LocalNetwork, NearbyBrowser } from "../platform/network";
-import type { KeyValueStore, SecretStore, StorageLock } from "../platform/storage";
+import type { KeyValueStore, SecretPersistence, SecretStore, StorageLock } from "../platform/storage";
 import { HeldChanges } from "./access/held-changes";
 import { ReachEvidence } from "./access/remote/evidence";
 import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
@@ -13,6 +13,7 @@ import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
 import { NearbyHosts, type BorrowedNearby } from "./hosts/nearby";
 import { RouteProber } from "./hosts/routes";
 import { HeldOperations } from "./operations/held-operations";
+import { HostOperations, type OperationsPort } from "./operations/host-operations";
 import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
 import { SaveModes, type BorrowedSaveModes } from "./hosts/save-mode";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
@@ -82,6 +83,9 @@ export interface AppServices {
   /** Long operations asked of Hosts (an Avatar's start or stop, a check, Doctor), written down
    * before they are sent and kept until what became of them is shown. */
   readonly operations: HeldOperations;
+  /** The long operations of `scope` (a saved Host's entry ID) asked over `port`, their bodies
+   * kept as `persistence`: with this runtime's request IDs and hashes, as the store checks them. */
+  readonly hostOperations: (port: OperationsPort, scope: string, persistence: SecretPersistence) => HostOperations;
   /** What this device found when it tried Hosts' routes from outside (remote access). */
   readonly evidence: ReachEvidence;
   /** This App's own preferences on this device (its interface language). */
@@ -154,6 +158,7 @@ export class AppRuntime {
     this.#localHost = new LocalHostService({ registry, link: localHost, crypto, clock });
     this.#pairing = new PairingService({ registry, transport, crypto, activity, network, routes, newKey, sha256, clock, pageOrigin, localNetwork });
     this.#preferences = new AppPreferences({ records });
+    const operations = new HeldOperations({ records, secrets, lock, sha256 });
     this.services = {
       registry: this.#registry,
       supervisor: this.#connections.chosen,
@@ -161,7 +166,8 @@ export class AppRuntime {
       localHost: this.#localHost,
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
-      operations: new HeldOperations({ records, secrets, lock, sha256 }),
+      operations,
+      hostOperations: (port, scope, persistence) => new HostOperations(port, operations.scope(scope, persistence), { newKey: () => newKey(16), sha256 }),
       evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),

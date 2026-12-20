@@ -108,8 +108,8 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
       <View style={styles.gap} />
       <SettingsGroup title={h.onThisHost}>
         <RowGroup>
-          {/* Its state and last failure as read; no Avatar page yet: nothing to open. */}
-          <SettingRow icon="activity" label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} />
+          {/* Its state and last failure as read; its page starts and stops it. */}
+          <SettingRow icon="activity" label={h.avatar} detail={[avatar.title, ...(avatar.lines ?? [])].join("\n")} onPress={() => navigate.replace(paths.hostAvatar(entry.id))} />
           {sidebar === null ? null : setup}
           {access === null ? null : <SettingRow icon="shield" label={h.devicesAndAccess} detail={h.devicesAndAccessDetail} onPress={access} />}
         </RowGroup>

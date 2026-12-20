@@ -95,7 +95,7 @@ A server error answering `/hello` (the Host failing or restarting, a proxy befor
 
 The App shows each of these apart: the Host's Overview gives its status and one Connection details row. Connection details opens with its title and the connection in one line ("My Mac · Connected directly over Wi-Fi"; "Identity check failed" as the title when another Host answered). Then one panel of the connection's evidence, each fact its value and one line of what observed it and when (this device, the identity check or the Host; today, yesterday or its date, to the second for the key and the fingerprint): the connection in use, the address and where it came from, the transport, the identity, compatibility, this device's access, the TLS public key and the Host identity fingerprint, a value read before and not since said to be out of date. Check now is a quiet action under the title while the connection stands as it should, and Check again the step under the facts when it does not. The panel's last row, Technical details, opens the key and the fingerprint in full, each in its own panel with its observation and its own copy button, and the Host behind them (version, build, start, restarts); what was copied is a page of its own. Then what this device keeps for it, in one row (with the save mode and the relay row where they apply), and its actions in a column: Disconnect or Reconnect, and Forget, which asks first.
 Another saved route taken is said as the route taken, nothing more: it may have answered first or be this network's preferred one, and no check shows the usual one failed.
-Until the Avatar page takes them, Setup shows, read-only and directly below the saved bundles and default, a Running configuration card: one summary of what runs, or ran last, and its restart status, with Show details. The details set it beside what is saved (the bundle by name or the default at startup, or a file, named without its directory; one starting with no source reported says so; the saved default compared only while read now, a matching name being no proof of the same contents), the restart the Host reports (required; none reported, which does not mean every saved setting is active; not applicable with no run; unknown when the report is out of date), the files it names as changed, and when the Avatar status and the saved settings were each read. Showing and hiding the details saves, restarts and reads nothing. The Overview's Avatar row says the Avatar's state and last failure only, and opens nothing until the Avatar page exists; its Setup row, "View running and saved configuration", opens Setup: in the Host's list beside the navigation column, under More for this Host without it.
+Setup shows, read-only and directly below the saved bundles and default, a Running configuration card: one summary of what runs, or ran last, and its restart status, with Show details. The details set it beside what is saved (the bundle by name or the default at startup, or a file, named without its directory; one starting with no source reported says so; the saved default compared only while read now, a matching name being no proof of the same contents), the restart the Host reports (required; none reported, which does not mean every saved setting is active; not applicable with no run; unknown when the report is out of date), the files it names as changed, and when the Avatar status and the saved settings were each read. Showing and hiding the details saves, restarts and reads nothing. The Overview's Avatar row says the Avatar's state and last failure, and opens the Avatar page; its Setup row, "View running and saved configuration", opens Setup: in the Host's list beside the navigation column, under More for this Host without it.
 Setup shows the saved bundles and the saved default as read from the Host, each with its source and time; one not read is said so, never shown as an empty configuration, and management access is named only when this device lacks it. A saved default the Host could not read (it reports a settings problem with the bundles listed) is said to be unreadable, with that problem and when the check failed, never "Not set": on the Saved default card and in the Running configuration's details alike.
 What was never read is unknown; what was read before the connection was lost is marked as last seen.
 
@@ -311,12 +311,12 @@ When an invitation names no route another device can use (the Host reached on it
 
 Starting or stopping an Avatar, a configuration check and Doctor run on the Host as long
 operations (see the [management API](../cli/host.md#the-management-api)); the App asks for them
-and finds what became of them (`services/operations/`). The pages that use them come with the
-management pages.
+and finds what became of them (`services/operations/`). The Avatar page uses them (below); the
+other pages come with theirs.
 
 - **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
   ID made for it, with the Host's record of operations as last read, before it is sent; it is
-  sent once. What is kept and what is sent are one snapshot (its endpoint, body and reading),
+  sent once. What is kept and what is sent are one snapshot (what it asks for, its body and reading),
   taken when it is asked. Answered, the operation is followed to its end; refused, nothing ran
   and it is let go; unanswered, it is kept, its outcome not known.
 - **A copy says what became of itself.** Each copy sent is counted first. A refused copy (or one
@@ -340,6 +340,30 @@ management pages.
 - **Leaving cancels nothing.** Leaving a page, a lost connection or the App restarting stops only
   the waiting; the work is the Host's. Canceling is asked for explicitly, and the operation may
   still end otherwise.
+
+### The Avatar page
+
+The Avatar page (`screens/settings/hosts/host/avatar/`, `services/operations/avatar-control.ts`)
+shows the Avatar as the connection reads it, and starts or stops it; the Overview's Avatar row and
+the Host's navigation open it.
+
+- **Reviewed first.** A start is reviewed on a page of its own: the saved default with its
+  revision as read, the target and this device's permission. The request names the bundle as
+  reviewed, so a default changed meanwhile is not what starts; a stop names the run shown, so a
+  run started meanwhile is never stopped by it. Both are offered only to a device holding
+  `manage`; this computer's Host is managed in the application's own window.
+- **One at a time.** While a start or stop asked from here is held, nothing else is asked from
+  this Host's Avatar pages: they show that request.
+- **As the Host answers.** Accepted, it is followed; a reading that failed says so. Ended, its end
+  is shown as the Host reports it (a failure with its message), and only a failure leads to
+  another start being reviewed. Refused, it is said where it was asked: nothing ran. Not known,
+  it is never taken for one that did not run, and only Check is offered: the same request read
+  back, never another. Reading back sends nothing, so it is also done each time the connection
+  reaches the Host again. Where no reading can tell (the Host's record began again, or no longer
+  keeps requests as old), Done lets it go, whether it ran staying unknown.
+- **Shown again, read back.** Shown again, or the App restarted, the page takes up the newest start
+  or stop this App asked of the Host and has not let go: followed when its operation is known,
+  read back by its request ID otherwise. Leaving stops only the waiting.
 
 ## The Web App: developers and demos
 

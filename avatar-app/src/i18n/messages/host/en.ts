@@ -2,7 +2,7 @@
 export const host = {
   caption: "This Host",
   /** Its functions (Overview, Access, Setup), and Connection details, a page of Overview's. */
-  pages: { overview: "Overview", access: "Access", setup: "Setup", connection: "Connection details" },
+  pages: { overview: "Overview", access: "Access", avatar: "Avatar", setup: "Setup", connection: "Connection details" },
   subtitle: "Host management",
   problemCaption: "Management target",
   problemTitle: (name: string) => `Couldn't manage ${name} from Settings`,

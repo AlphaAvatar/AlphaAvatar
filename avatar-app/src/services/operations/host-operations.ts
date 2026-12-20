@@ -125,24 +125,30 @@ export class HostOperations {
         sent = true; // From here, the Host may have it
         return client.startOperation(ask, held.key, held.reading, { signal: own });
       }, signal);
-      await this.#held.answered(held.key, operation.id);
+      // Its operation written down where it can be; if not, it is read back by its request ID.
+      await this.#held.answered(held.key, operation.id).catch(() => undefined);
       return { kind: "accepted", operation, held: { ...held, operationId: operation.id } };
     } catch (error) {
       if (error instanceof HostError && error.detail.code === "operation_ended") {
         const end = endedOperationViewSchema.safeParse((error.detail.details as { ended?: unknown } | undefined)?.ended);
         if (end.success) return { kind: "ended", ended: end.data };
       }
-      const refused = failure(error, sent);
-      if (refused !== null && (await this.#held.refused(held.key))) return refused;
-      const kept = (await this.#held.list()).find((one) => one.key === held.key);
-      return { kind: "unknown", held: kept ?? held };
+      // Its record unreadable now: kept as it was, not known.
+      try {
+        const refused = failure(error, sent);
+        if (refused !== null && (await this.#held.refused(held.key))) return refused;
+        const kept = (await this.#held.list()).find((one) => one.key === held.key);
+        return { kind: "unknown", held: kept ?? held };
+      } catch {
+        return { kind: "unknown", held };
+      }
     }
   }
 
   /** Ask the Host of `hostId` for `ask`: one snapshot of it, written down first, then sent once;
    * changing `ask` afterwards changes neither. `reading` is the Host's record as last read
-   * (`read`); without one, a lost answer cannot be proved never accepted. A write that fails
-   * sends nothing (it throws). */
+   * (`read`); without one, a lost answer cannot be proved never accepted. Only a write that
+   * fails before it is sent throws (nothing was sent); once sent, it is answered. */
   async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal): Promise<Asked> {
     // One snapshot, before anything is awaited: its endpoint, body and reading, kept and sent.
     const endpoint = ask.endpoint;
@@ -189,6 +195,11 @@ export class HostOperations {
       if (current.revision !== seen.revision) changed(current);
     }
     return current;
+  }
+
+  /** The operation `id` as the Host has it now (`not_found`: no longer kept whole). */
+  operation(id: string, signal: AbortSignal): Promise<OperationView> {
+    return this.#port.operate((client, own) => client.operation(id, null, { signal: own }), signal);
   }
 
   /** Ask the operation to stop, as the person asked: it may still end otherwise. */

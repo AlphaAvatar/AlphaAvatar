@@ -14,7 +14,7 @@ The desktop application's Host window is outside all of them: it has none of the
 ## Page hierarchy
 
 Pages are nested by function.
-A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has the ones implemented so far, and Avatar and Doctor get a page and an entry only with the batches that implement them.
+A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has the ones implemented so far, and Doctor gets a page and an entry only with the batch that implements it.
 
 | Page | Route | Goes up to | Listed under |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ Adding a Host connects and authorizes this App; configuring a Host (its capabili
 
 A Host's facts are shown axis by axis (`components/host/facts.ts`): what was never read is unknown, what was read before the connection was lost is "last seen" with its time, and only a state about the Host a page names reaches it.
 A page offers only what this App can do: checking again, pairing where the device is not paired or its refused credential was removed (never for a 403), routes entered here, and forgetting a Host on this device.
-There is no install, update or diagnosis button, and no button starting or stopping the Avatar.
+There is no install, update or diagnosis button. Starting and stopping the Avatar are on its page, each reviewed on a page of its own before anything is sent, and offered only to a device holding manage access ([the Avatar page](hosts.md#the-avatar-page)).
 Starting and stopping the management service is only in the desktop application, for this computer's management service, never the Avatar.
 Outcomes not known are said to be unknown, never failed.
 

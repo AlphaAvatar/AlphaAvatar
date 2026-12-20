@@ -2,8 +2,8 @@
  * Settings' frames (Figma Settings / Host overview 3914:13841 and its sizes): this App's Settings,
  * and the Host Settings manages. Back to app leaves Settings for where it was opened from; the
  * header's path goes up to each page above. A Host's functions are listed as far as they exist:
- * Overview (its Connection a page of its own), Access, Setup. Avatar and Doctor, and App updates,
- * come with the batches that implement them.
+ * Overview (its Connection a page of its own), Access, Avatar, Setup. Doctor, and App updates,
+ * come with the units that implement them.
  */
 import type { ReactNode } from "react";
 
@@ -96,7 +96,7 @@ export function HostShell({
   children,
 }: {
   readonly entry: HostEntry;
-  readonly page: "overview" | "connection" | "access" | "setup";
+  readonly page: "overview" | "connection" | "access" | "avatar" | "setup";
   /** A page inside `page` (its title: `page` is then a crumb), as the save mode is Connection's,
    * or a view of a page's own (a request on Access). `up`: what that crumb does, for a view kept by
    * the page itself (back to its list); else it goes to `page`'s route. */
@@ -129,10 +129,11 @@ export function HostShell({
   const items = [
     { key: "overview", label: h.pages.overview, onPress: () => navigate.replace(paths.host(id)) },
     ...(access === null ? [] : [{ key: "access", label: h.pages.access, onPress: access }]),
+    { key: "avatar", label: h.pages.avatar, onPress: () => navigate.replace(paths.hostAvatar(id)) },
     { key: "setup", label: h.pages.setup, onPress: () => navigate.replace(paths.hostSetup(id)) },
   ];
   const chosen = page === "connection" ? "overview" : page;
-  const own = { overview: paths.host(id), connection: paths.hostConnection(id), access: paths.hostAccess(id), setup: paths.hostSetup(id) }[page];
+  const own = { overview: paths.host(id), connection: paths.hostConnection(id), access: paths.hostAccess(id), avatar: paths.hostAvatar(id), setup: paths.hostSetup(id) }[page];
   const trail = [
     root(navigate, t),
     { label: t.settings.pages.hosts, onPress: () => navigate.replace(paths.hosts) },

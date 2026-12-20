@@ -43,6 +43,10 @@ export const paths = {
   /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
   hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
+  /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
+  hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
+  hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,
+  hostAvatarStop: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/stop`,
   /** Where the Host's credential is kept on this device (the Web): a page of its Connection's. */
   hostSaveMode: (id: string) => `/settings/host/${encodeURIComponent(id)}/save-mode`,
   hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,

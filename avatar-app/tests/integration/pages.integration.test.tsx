@@ -24,6 +24,8 @@ import Start from "../../src/app/index";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
+import HostAvatarPage from "../../src/app/settings/host/[id]/avatar/index";
+import HostAvatarStart from "../../src/app/settings/host/[id]/avatar/start";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
 import HostOverview from "../../src/app/settings/host/[id]/index";
 import Welcome from "../../src/app/welcome";
@@ -361,9 +363,10 @@ describe("the App's pages against real Hosts", () => {
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Stopped\nChecked /);
     expect(screen.getByLabelText(/^Devices & access, /)).toBeTruthy();
     expect(screen.queryByText(/unconfigured\.$|Not configured/)).toBeNull();
-    // Its state and last failure only, opening nothing (no Avatar page yet); Setup, named for what
-    // it opens, opens this Host's Setup.
-    expect(screen.queryByRole("button", { name: /^Avatar/ })).toBeNull();
+    // Its state and last failure, opening its page; Setup, named for what it opens, opens this
+    // Host's Setup.
+    await fireEvent.press(screen.getByRole("button", { name: /^Avatar, / }));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/avatar`);
     await fireEvent.press(screen.getByRole("button", { name: "Setup, View running and saved configuration" }));
     expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup`);
 
@@ -483,6 +486,45 @@ describe("the App's pages against real Hosts", () => {
     expect(screen.getByText("The saved settings could not be read now.")).toBeTruthy();
     await open(<HostOverview />, { id: a.id });
     expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\n[^]*\nChecked (just now|\d+ min ago)\.$/);
+  });
+
+  it("start the Avatar from its page, reviewed first and asked once; the App started again reads it back, and shows its end as the Host reports it", async () => {
+    const a = entryAt(first);
+    const asked = () => sent.filter((one) => one.method === "POST" && one.path === "/api/avatar/start" && one.origin === first.url).length;
+    await open(<HostAvatarPage />, { id: a.id });
+    const review = await findLabel("Review another start"); // Its last start failed
+    await waitFor(() => expect(screen.getByLabelText("Review another start").props.accessibilityState.disabled).toBe(false), { timeout: 30_000 });
+    await fireEvent.press(review);
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/avatar/start`);
+
+    // Reviewed: the saved default as read, then sent once; once answered, followed on the Avatar page.
+    await open(<HostAvatarStart />, { id: a.id });
+    await find(/^lab · Revision /);
+    const before = asked();
+    await fireEvent.press(screen.getByLabelText("Start Avatar"));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/avatar`), { timeout: 30_000 });
+    expect(asked()).toBe(before + 1);
+    await ended(first);
+
+    // The App started again before its end was shown: read back, nothing sent again; its end as
+    // the Host reports it.
+    await open(<Interaction />);
+    await runtime.close();
+    runtime = makeRuntime();
+    await open(<HostAvatarPage />, { id: a.id });
+    await findAll("Avatar did not start", 60_000);
+    const operations = ((await first.local("GET", "/api/operations")).json as { operations: { kind: string; created_at: string; error: { message: string } | null }[] }).operations;
+    const last = operations.filter((one) => one.kind === "avatar.start").sort((x, y) => y.created_at.localeCompare(x.created_at))[0]!;
+    expect(screen.getByText(last.error!.message)).toBeTruthy();
+    expect(asked()).toBe(before + 1);
+
+    // Shown and let go: shown again, nothing is taken up.
+    await fireEvent.press(screen.getByLabelText("Done"));
+    await findLabel("Review another start");
+    await open(<HostAvatarPage />, { id: a.id });
+    await findLabel("Review another start");
+    expect(screen.queryByText("Avatar did not start")).toBeNull();
+    expect(asked()).toBe(before + 1);
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

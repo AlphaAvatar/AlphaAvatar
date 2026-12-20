@@ -1,0 +1,264 @@
+/**
+ * A Host's Avatar (Batch 3): its state as the connection reads it, and starting or stopping it,
+ * each reviewed on a page of its own before anything is sent (the start's review as designed; the
+ * stop's after the same pattern, its own design still to come). What this App asked is said as
+ * the Host answers it: under way while it runs, its end once it ends, not known while it is not,
+ * with only a check of the same request offered then (never another start). Leaving cancels
+ * nothing. Only a device holding manage access is offered either; this computer's Host is managed
+ * in the application's own window.
+ */
+import { StyleSheet, View } from "react-native";
+
+import { ButtonRow, FactCard, PageHeading, type FactModel } from "../../../../../components/content/blocks";
+import { Button } from "../../../../../components/controls/inputs";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
+import { ago, avatarFact, savedDefault } from "../../../../../components/host/facts";
+import { useLayout } from "../../../../../components/shell/layout";
+import { useText, type Messages } from "../../../../../i18n";
+import type { ConfigList, OperationView } from "../../../../../protocol";
+import { SETTLED_UNKNOWN, type AvatarChange, type AvatarControlState } from "../../../../../services/operations/avatar-control";
+import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import { space } from "../../../../../theme";
+import { HostShell } from "../../../shells";
+import type { HostPageProps } from "../page";
+
+type Text = Messages["avatar"];
+
+/** Whether this device may start or stop the Avatar of `entry`: a device holding manage access;
+ * this computer's Host is the application window's. */
+export function canManage({ entry }: Pick<HostPageProps, "entry">): boolean {
+  return !entry.local && entry.credential.state === "held" && entry.credential.scopes.includes("manage");
+}
+
+/** The bundle a start would use: the saved default, as read with its revision (null: none read). */
+export function startInput(connection: ConnectionState): { readonly name: string; readonly revision: string; readonly at: number } | null {
+  const saved = savedDefault(connection.configs);
+  if (saved.state !== "read" || saved.name === null || connection.configs.freshness === "unknown") return null;
+  const configs: ConfigList = connection.configs.value;
+  const bundle = configs.bundles.find((one) => one.name === saved.name);
+  return bundle === undefined ? null : { name: bundle.name, revision: bundle.revision, at: saved.at };
+}
+
+const short = (revision: string) => (revision.length > 12 ? `${revision.slice(0, 4)}…${revision.slice(-4)}` : revision);
+
+/** What was asked, as the Host answers it (A09 under way, A10 not known, A11 failed, its end). */
+function Asked({ state, host, t, onCheck, onDone, onReviewStart }: { readonly state: Exclude<AvatarControlState, { step: "idle" }>; readonly host: string; readonly t: Text; readonly onCheck: () => void; readonly onDone: () => void; readonly onReviewStart: () => void }) {
+  const { compact } = useLayout();
+  const { change } = state;
+  const request = (operation: OperationView | null, line: string) => (
+    <SettingsGroup title={t.request(change)}>
+      <RowGroup>
+        <InfoRow label={operation === null ? t.request(change) : t.operation(operation.id)} value={line} />
+        {change === "start" && operation !== null ? <InfoRow label={String(operation.target["target"] ?? "")} value={t.recorded} /> : null}
+      </RowGroup>
+    </SettingsGroup>
+  );
+  switch (state.step) {
+    case "reading":
+    case "sending":
+      return <FactCard fact={{ caption: t.request(change), title: t.readingTitle, lines: [t.readingLine] }} />;
+    case "accepted":
+      return (
+        <View style={styles.stack}>
+          <PageHeading title={t.pendingTitle(change)} lead={t.pendingLead(host)} />
+          <FactCard outlined fact={{ caption: t.request(change), title: t.waitingTitle, lines: [state.stale ? t.staleLine : t.waitingLine] }} />
+          <ButtonRow>
+            <Button label={t.check(change)} wide={compact} onPress={onCheck} />
+          </ButtonRow>
+          {request(state.operation, t.noFinal)}
+        </View>
+      );
+    case "unknown":
+      return (
+        <View style={styles.stack}>
+          <PageHeading title={t.unknownResult(change)} lead={t.unknownLead} />
+          <FactCard outlined fact={{ caption: t.request(change), title: t.doNotRepeat(change), lines: SETTLED_UNKNOWN.has(state.why) ? [t.notKnown[state.why], t.letGo] : [t.notKnown[state.why]] }} />
+          <ButtonRow>
+            {/* For good: checking cannot tell, so it can be let go (not designed yet). */}
+            {SETTLED_UNKNOWN.has(state.why) ? <Button label={t.done} wide={compact} onPress={onDone} /> : null}
+            <Button label={t.check(change)} primary wide={compact} onPress={onCheck} />
+          </ButtonRow>
+        </View>
+      );
+    case "refused":
+      return (
+        <View style={styles.stack}>
+          <FactCard outlined fact={{ caption: t.request(change), title: t.endedTitle.failed, lines: [t.refused(state.code)] }} />
+          <ButtonRow>
+            <Button label={t.done} wide={compact} onPress={onDone} />
+          </ButtonRow>
+        </View>
+      );
+    case "ended": {
+      const end = state.operation?.state ?? state.summary?.state ?? "failed";
+      const failed = end === "failed";
+      const lines = state.summary !== null ? [t.endedLine.summary] : failed ? [state.operation?.error?.message ?? ""] : end === "canceled" || end === "interrupted" ? [t.endedLine[end]] : [];
+      return (
+        <View style={styles.stack}>
+          {failed ? <PageHeading title={t.failedTitle(change)} lead={t.failedLine(host)} /> : null}
+          <FactCard outlined fact={{ caption: t.request(change), title: failed ? t.failedTitle(change) : t.endedTitle[end as "canceled" | "interrupted" | "succeeded"], lines: lines.filter(Boolean) }} />
+          <ButtonRow>
+            <Button label={t.done} wide={compact} onPress={onDone} />
+            {failed && change === "start" ? <Button label={t.reviewAnother} primary wide={compact} onPress={onReviewStart} /> : null}
+          </ButtonRow>
+          {failed && change === "start" ? <FactCard fact={{ caption: t.request(change), title: t.failedOnly }} /> : null}
+        </View>
+      );
+    }
+  }
+}
+
+export interface AvatarScreenProps extends HostPageProps {
+  readonly control: AvatarControlState;
+  readonly onCheck: () => void;
+  readonly onDone: () => void;
+  readonly onReviewStart: () => void;
+  readonly onReviewStop: () => void;
+  readonly onSetup: () => void;
+}
+
+export function AvatarScreen(props: AvatarScreenProps) {
+  const { entry, connection, now, control, problem, onRetry, onDevicesAndAccess, onCheck, onDone, onReviewStart, onReviewStop, onSetup } = props;
+  const text = useText();
+  const t = text.avatar;
+  const { compact } = useLayout();
+  const allowed = canManage(props);
+  const fact: FactModel = avatarFact(connection, now, text.host.facts);
+  const avatar = connection.avatar.freshness === "unknown" ? null : connection.avatar.value;
+  const input = startInput(connection);
+
+  const body = (() => {
+    if (control.step !== "idle") return <Asked state={control} host={entry.name} t={t} onCheck={onCheck} onDone={onDone} onReviewStart={onReviewStart} />;
+    if (!allowed) return <FactCard outlined fact={{ caption: t.permission, title: t.unavailableTitle, lines: [entry.local ? t.windowLine : t.unavailableLine] }} />;
+    if (avatar === null || connection.avatar.freshness !== "current") {
+      return <FactCard outlined fact={{ caption: t.unknownTitle, title: t.unknownCard, lines: [t.unknownLine] }} />;
+    }
+    if (avatar.state === "running") {
+      const run = avatar.run;
+      const source = run?.source;
+      const name = source?.bundle ?? source?.file ?? run?.target ?? "";
+      return (
+        <View style={styles.stack}>
+          {avatar.restart_required ? <FactCard outlined fact={{ caption: t.runningConfig, title: t.restartTitle, lines: [t.restartLine(avatar.changed_files.join(", "))] }} /> : null}
+          <SettingsGroup title={t.runDetails}>
+            <RowGroup>
+              <InfoRow label={t.runningConfig} value={t.source(name, source?.default === true)} lines={run === null ? [] : [t.runId(run.id)]} />
+            </RowGroup>
+          </SettingsGroup>
+          <ButtonRow>
+            <Button label={t.reviewStop} danger="quiet" wide={compact} onPress={onReviewStop} />
+          </ButtonRow>
+        </View>
+      );
+    }
+    if (avatar.state === "starting" || avatar.state === "stopping") {
+      return <FactCard outlined fact={{ caption: t.state[avatar.state], title: t.inProgress(t.state[avatar.state]), lines: [t.inProgressLine] }} />;
+    }
+    // Stopped, or its last start failed: what a start would use, reviewed before it is sent.
+    const configLine = connection.configs.freshness === "unknown" ? null : ago(connection.configs.at, now, text.host.facts);
+    return (
+      <View style={styles.stack}>
+        <SettingsGroup title={t.startConfig}>
+          <RowGroup>
+            {input === null ? (
+              <InfoRow label={connection.configs.freshness === "unknown" ? t.notRead : t.noDefault} value={connection.configs.freshness === "unknown" ? t.notReadLine : t.noDefaultLine} />
+            ) : (
+              <InfoRow label={t.defaultBundle(input.name, short(input.revision))} value={t.defaultLine} lines={configLine === null ? [] : [t.inputLine(configLine)]} />
+            )}
+          </RowGroup>
+        </SettingsGroup>
+        <FactCard fact={{ caption: t.startConfig, title: t.startNote }} />
+        <ButtonRow>
+          <Button label={avatar.state === "failed" ? t.reviewAnother : t.reviewStart} primary disabled={input === null} wide={compact} onPress={onReviewStart} />
+        </ButtonRow>
+      </View>
+    );
+  })();
+
+  return (
+    <HostShell entry={entry} page="avatar" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+      <PageHeading title={text.host.pages.avatar} lead={entry.name} />
+      <FactCard outlined fact={fact} />
+      <View style={styles.gap} />
+      {body}
+      <View style={styles.gap} />
+      <SettingsGroup title={t.related}>
+        <RowGroup>
+          <SettingRow icon="settings" label={t.editConfig} detail={t.setup} onPress={onSetup} />
+        </RowGroup>
+      </SettingsGroup>
+    </HostShell>
+  );
+}
+
+export interface AvatarReviewProps extends HostPageProps {
+  readonly change: AvatarChange;
+  readonly control: AvatarControlState;
+  readonly onConfirm: () => void;
+  readonly onKeep: () => void;
+  /** A refusal shown: back to the Avatar page. */
+  readonly onDone: () => void;
+}
+
+/** Reviewing a start (Figma A08) or a stop before anything is sent: what it acts on, its target,
+ * this device's permission, what it does. Once sent, what the Host answers is followed on the
+ * Avatar page (its route goes there), but a refusal is said here; anything asked before and not
+ * let go takes the page: nothing else is asked meanwhile. */
+export function AvatarReviewScreen(props: AvatarReviewProps) {
+  const { entry, connection, now, change, control, onConfirm, onKeep, onDone, problem, onRetry, onDevicesAndAccess } = props;
+  const text = useText();
+  const t = text.avatar;
+  const { compact } = useLayout();
+  const input = startInput(connection);
+  const run = connection.avatar.freshness === "unknown" ? null : connection.avatar.value.run;
+  const ready = canManage(props) && (change === "start" ? input !== null : run !== null) && (control.step === "idle" || control.step === "sending");
+  const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
+  return (
+    <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+      <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />
+      {control.step === "refused" ? (
+        // Refused, nothing ran: said here, where it was asked; anything else asked goes on on the Avatar page.
+        <View style={styles.stack}>
+          <FactCard outlined fact={{ caption: t.request(control.change), title: t.endedTitle.failed, lines: [t.refused(control.code)] }} />
+          <ButtonRow>
+            <Button label={t.done} wide={compact} onPress={onDone} />
+          </ButtonRow>
+        </View>
+      ) : control.step !== "idle" && control.step !== "sending" ? (
+        <FactCard outlined fact={{ caption: t.request(control.change), title: t.readingTitle, lines: [t.doNotRepeat(control.change)] }} />
+      ) : (
+        <View style={styles.stack}>
+          <RowGroup>
+            {change === "start" ? (
+              <InfoRow label={t.input} value={input === null ? t.noDefault : t.defaultBundle(input.name, short(input.revision))} lines={input === null ? [t.noDefaultLine] : [t.inputLine(read)]} />
+            ) : (
+              <InfoRow label={t.run} value={run === null ? t.state.stopped : t.source(run.source?.bundle ?? run.source?.file ?? run.target ?? "", run.source?.default === true)} lines={run === null ? [] : [t.runId(run.id)]} />
+            )}
+            <InfoRow label={t.target} value={t.targetValue(entry.name)} lines={[t.targetLine]} />
+          </RowGroup>
+          <RowGroup>
+            <InfoRow label={t.permission} value={canManage(props) ? t.allowed(change) : t.unavailableTitle} lines={[canManage(props) ? t.allowedLine : t.unavailableLine]} />
+          </RowGroup>
+          <FactCard fact={{ caption: t.permission, title: change === "start" ? t.quota : t.stopNote }} />
+          <ButtonRow>
+            <Button label={change === "start" ? t.keepStopped : t.keepRunning} wide={compact} onPress={onKeep} />
+            <Button
+              label={change === "start" ? t.startAvatar : t.stopAvatar}
+              primary={change === "start"}
+              danger={change === "stop" ? "confirm" : undefined}
+              disabled={!ready}
+              busy={control.step === "sending" ? t.sending : null}
+              wide={compact}
+              onPress={onConfirm}
+            />
+          </ButtonRow>
+        </View>
+      )}
+    </HostShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: space.sm },
+  gap: { height: space.md },
+});

@@ -1,6 +1,7 @@
 import { access } from "./access/zh-Hans";
 import { remote } from "./access/remote/zh-Hans";
 import { add } from "./add/zh-Hans";
+import { avatar } from "./host/avatar/zh-Hans";
 import type { Messages } from "./en";
 import { connection, host, saveMode } from "./host/zh-Hans";
 import { hostWindow } from "./window/zh-Hans";
@@ -17,6 +18,7 @@ export const zhHans: Messages = {
   remote,
   add,
   host,
+  avatar,
   connection,
   saveMode,
   hostWindow,

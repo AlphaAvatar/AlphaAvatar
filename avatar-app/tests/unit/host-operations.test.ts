@@ -349,4 +349,33 @@ describe("long operations asked of a Host", () => {
     expect(host.asked[0]!.reading).toEqual(READING);
     expect((await operations.held())[0]!.reading).toEqual(READING);
   });
+
+  it("once a copy may have left, answers what became of it, never throws: an operation it could not write down is still its answer (Batch 3, Avatar page)", async () => {
+    const { records, operations } = setup();
+    records.faults.fail("set", 1, { skip: 1 }); // The record written; then its operation's write fails
+    const asked = await operations.ask(HOST, START, READING, never);
+    expect(asked).toMatchObject({ kind: "accepted", operation: { id: "op1" } });
+    expect((await operations.held()).map((one) => one.operationId)).toEqual([null]); // Read back by its request ID
+  });
+
+  it("a lost answer with its record unreadable now is not known, kept as it was, never thrown", async () => {
+    const { records, host, operations } = setup();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    records.faults.fail("get", 1, { skip: 1 }); // Written down; then reading it back fails
+    const asked = await operations.ask(HOST, START, READING, never);
+    expect(asked).toMatchObject({ kind: "unknown", held: { key: "KKKKKKKKKKKKKKKKKKKKK1" } });
+    expect(host.asked).toHaveLength(1);
+  });
+
+  it("never writes down a request in a form the next read would refuse: nothing is sent, and every Host's requests stay readable", async () => {
+    const records = new MemoryRecords();
+    const host = new FakeHost();
+    const store = new HeldOperations({ records, secrets: new MemorySecrets(), lock: runtimeLock("operations-form"), sha256 });
+    const operations = new HostOperations(host.port(), store.scope("entry-1", "remembered"), { newKey: () => "short", sha256 });
+    await expect(operations.ask(HOST, START, READING, never)).rejects.toMatchObject({ name: "StorageError", failure: "write_failed" });
+    expect(host.asked).toEqual([]);
+    expect(await operations.held()).toEqual([]);
+  });
 });

@@ -1,0 +1,198 @@
+/**
+ * A Host's Avatar page and its reviews (Batch 3): what a start would use, reviewed before anything
+ * is sent; what was asked as the Host answers it (under way, not known with only a check of the
+ * same request offered, failed, ended); start and stop only for a device holding manage access.
+ */
+import { describe, expect, it, jest, beforeEach } from "@jest/globals";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+
+import type { OperationView } from "../../src/protocol";
+import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarScreenProps } from "../../src/screens/settings/hosts/host/avatar/AvatarScreen";
+import type { AvatarControlState } from "../../src/services/operations/avatar-control";
+import { current, type ConnectionState } from "../../src/services/connection/connection-view";
+import type { HostEntry } from "../../src/services/hosts/host-registry";
+import { MOBILE, NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
+
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+
+beforeEach(() => {
+  mockRouter.replace.mockClear();
+});
+
+const REVISION = "a71c0000000000000000000000000000000000000000000000000000000009e2f";
+const withDefault = { configs: current(configList({ bundles: [{ name: "home", revision: REVISION }], default_bundle: "home" }), NOW - 5_000) };
+const IDLE: AvatarControlState = { step: "idle" };
+
+function page(entry: HostEntry, connection: ConnectionState, control: AvatarControlState = IDLE, more: Partial<AvatarScreenProps> = {}) {
+  const props: AvatarScreenProps = {
+    entry,
+    connection,
+    now: NOW,
+    client: MOBILE,
+    problem: null,
+    onRetry: jest.fn(),
+    control,
+    onCheck: jest.fn(),
+    onDone: jest.fn(),
+    onReviewStart: jest.fn(),
+    onReviewStop: jest.fn(),
+    onSetup: jest.fn(),
+    ...more,
+  };
+  return { props, element: <AvatarScreen {...props} /> };
+}
+
+function review(entry: HostEntry, connection: ConnectionState, change: "start" | "stop", control: AvatarControlState = IDLE) {
+  const props: AvatarReviewProps = { entry, connection, now: NOW, client: MOBILE, problem: null, onRetry: jest.fn(), change, control, onConfirm: jest.fn(), onKeep: jest.fn(), onDone: jest.fn() };
+  return { props, element: <AvatarReviewScreen {...props} /> };
+}
+
+const op = (state: OperationView["state"], more: Partial<OperationView> = {}): OperationView => ({
+  id: "op1",
+  kind: "avatar.start",
+  target: { run: "r1", target: "home" },
+  state,
+  phase: state,
+  progress: null,
+  cancellable: false,
+  error: null,
+  key: "k",
+  requested_by: { kind: "device", device: "d" },
+  created_at: "2026-12-01T10:41:00Z",
+  started_at: null,
+  ended_at: null,
+  revision: 1,
+  result: null,
+  ...more,
+});
+
+describe("a Host's Avatar page", () => {
+  it("stopped: what a start would use, the saved default with its revision, and a review of the start", async () => {
+    const entry = savedHost();
+    const shown = page(entry, connected(entry, withDefault));
+    await render(shown.element);
+    expect(screen.getByText("home · Revision a71c…9e2f")).toBeTruthy();
+    expect(screen.getByText("Starting Avatar does not change the App's execution source or start Host management.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review start" }));
+    expect(shown.props.onReviewStart).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Review stop" })).toBeNull();
+  });
+
+  it("offers no start without a saved default, or before the configuration is read", async () => {
+    const entry = savedHost();
+    await render(page(entry, connected(entry)).element);
+    expect(screen.getByText("No saved default")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review start" }).props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("running: its configuration and run, a quiet review of the stop, and saved changes not active said so", async () => {
+    const entry = savedHost();
+    const run = runOf({ id: "r1", state: "running", source: { bundle: "home", default: true, file: null }, target: "home" });
+    const state = connected(entry, { ...withDefault, avatar: current(avatarView({ state: "running", run, restart_required: true, changed_files: ["bundles/home"] }), NOW - 5_000) });
+    const shown = page(entry, state);
+    await render(shown.element);
+    expect(screen.getByText("home · Saved default")).toBeTruthy();
+    expect(screen.getByText("Saved changes aren't active")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review stop" }));
+    expect(shown.props.onReviewStop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Review start" })).toBeNull();
+  });
+
+  it("offers neither start nor stop to a device without manage access, nor here for this computer's Host", async () => {
+    for (const entry of [savedHost({ credential: { scopes: ["pair"] } }), savedHost({ local: true })]) {
+      const shown = await render(page(entry, connected(entry, withDefault)).element);
+      expect(screen.getByText("Start and stop are unavailable here")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+      await shown.unmount();
+    }
+  });
+
+  it("with the management connection lost: current status unknown, the last one said as last known, nothing offered", async () => {
+    const entry = savedHost();
+    await render(page(entry, lost(connected(entry, withDefault))).element);
+    expect(screen.getByText("Management connection unavailable")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+  });
+
+  it("a start accepted: under way, leaving cancels nothing, a check of the same request offered", async () => {
+    const entry = savedHost();
+    const shown = page(entry, connected(entry, withDefault), { step: "accepted", change: "start", operation: op("running"), stale: false });
+    await render(shown.element);
+    expect(screen.getByText("Starting Avatar")).toBeTruthy();
+    expect(screen.getByText("Following the original request. Leaving this page will not cancel it.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Check start result" }));
+    expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+  });
+
+  it("a start not known: never taken for one that did not run; only a check of the same request, no other start", async () => {
+    const entry = savedHost();
+    for (const why of ["no_answer", "forgotten", "unreadable"] as const) {
+      const shown = page(entry, connected(entry, withDefault), { step: "unknown", change: "start", why });
+      const rendered = await render(shown.element);
+      expect(screen.getByText("Start result unknown")).toBeTruthy();
+      expect(screen.getByText("Do not start again")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "Check start result" }));
+      expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
+      // Only when no reading can tell can it be let go (its outcome still unknown).
+      expect(screen.queryByRole("button", { name: "Done" }) !== null).toBe(why === "forgotten");
+      await rendered.unmount();
+    }
+  });
+
+  it("a start that failed: as the Host reported it, and only then another start reviewed", async () => {
+    const entry = savedHost();
+    const failed = op("failed", { error: { code: "avatar_configuration", message: "Cannot load application configuration" } });
+    const shown = page(entry, connected(entry, withDefault), { step: "ended", change: "start", operation: failed, summary: null });
+    await render(shown.element);
+    expect(screen.getAllByText("Avatar did not start").length).toBeGreaterThan(0);
+    expect(screen.getByText("Cannot load application configuration")).toBeTruthy();
+    expect(screen.getByText("Only a confirmed failure can lead to a new start request.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review another start" }));
+    expect(shown.props.onReviewStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reviewing a start or a stop", () => {
+  it("a start: its input, target and permission, then Keep stopped or Start Avatar", async () => {
+    const entry = savedHost();
+    const shown = review(entry, connected(entry, withDefault), "start");
+    await render(shown.element);
+    expect(screen.getByText("Start Avatar on My Mac?")).toBeTruthy();
+    expect(screen.getByText("Avatar start is allowed")).toBeTruthy();
+    const buttons = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel);
+    expect(buttons.indexOf("Keep stopped")).toBeLessThan(buttons.indexOf("Start Avatar"));
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(shown.props.onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing while a start or stop asked from here is still held: it takes the page", async () => {
+    const entry = savedHost();
+    await render(review(entry, connected(entry, withDefault), "start", { step: "unknown", change: "start", why: "no_answer" }).element);
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    expect(screen.getByText("Do not start again")).toBeTruthy();
+  });
+
+  it("a refusal said where it was asked: nothing ran, then Done", async () => {
+    const entry = savedHost();
+    const shown = review(entry, connected(entry, withDefault), "start", { step: "refused", change: "start", code: "avatar_running" });
+    await render(shown.element);
+    expect(screen.getByText("This Host refused the request (avatar_running). Nothing ran.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    expect(shown.props.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stop: the run as shown, and Stop Avatar as the final confirmation", async () => {
+    const entry = savedHost();
+    const run = runOf({ id: "r1", state: "running", source: { bundle: "home", default: false, file: null }, target: "home" });
+    const shown = review(entry, connected(entry, { avatar: current(avatarView({ state: "running", run }), NOW - 5_000) }), "stop");
+    await render(shown.element);
+    expect(screen.getByText("Run r1")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Stop Avatar" }));
+    expect(shown.props.onConfirm).toHaveBeenCalledTimes(1);
+  });
+});

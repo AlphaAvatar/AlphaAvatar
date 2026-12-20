@@ -616,8 +616,8 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(screen.queryByText(/^0\d /)).toBeNull();
     await fireEvent.press(menu);
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "Access", "Setup"]);
-    expect(items[2]!.props.accessibilityHint).toBe("The page shown");
+    expect(items.map((item) => item.props.accessibilityLabel)).toEqual(["Overview", "Access", "Avatar", "Setup"]);
+    expect(items[3]!.props.accessibilityHint).toBe("The page shown");
     expect(screen.getByText("Current")).toBeTruthy();
     await fireEvent.press(items[0]!);
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a");
