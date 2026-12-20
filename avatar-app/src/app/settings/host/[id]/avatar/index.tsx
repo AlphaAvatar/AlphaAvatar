@@ -32,7 +32,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   // Not read back (or followed) for want of the connection: read again each time it reaches the
   // Host, as reading sends nothing; asking again stays the Host's record's to prove.
   const reached = managed.connection!.link.state === "reachable" ? managed.connection!.link.lastReachableAt : null;
-  const waiting = (state.step === "unknown" && state.why === "unreadable") || (state.step === "accepted" && state.stale);
+  const waiting = (state.step === "unknown" && state.why === "unreadable") || (state.step === "accepted" && state.stale) || state.step === "storage";
   useEffect(() => {
     if (reached !== null && waiting) void control.check();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per time the connection reaches it
@@ -50,7 +50,8 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       onCheck={() => void control.check()}
       onDone={() => void control.done()}
       onReviewStart={() => {
-        void control.done().then(() => navigate.replace(paths.hostAvatarStart(entry.id)));
+        // After a failure shown: let it go first; one this device could not let go stays shown.
+        void control.done().then(() => (control.snapshot().step === "idle" ? navigate.replace(paths.hostAvatarStart(entry.id)) : undefined));
       }}
       onReviewStop={() => navigate.replace(paths.hostAvatarStop(entry.id))}
       onSetup={() => navigate.replace(paths.hostSetup(entry.id))}

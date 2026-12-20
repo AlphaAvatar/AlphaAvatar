@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/mviJN8cVEiqaxhTYUPEPXA",
+  "path": "/api/pairing/requests/Nyg45lhDSb_SZL8434C8Yw",
   "status": 200,
   "body": {
-    "id": "mviJN8cVEiqaxhTYUPEPXA",
+    "id": "Nyg45lhDSb_SZL8434C8Yw",
     "state": "approved",
-    "comparison_code": "128253",
-    "device_id": "99fa8fe593802b08"
+    "comparison_code": "985046",
+    "device_id": "50b47d4a933f0930"
   }
 }

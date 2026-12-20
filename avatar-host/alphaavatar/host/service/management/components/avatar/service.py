@@ -199,6 +199,18 @@ class AvatarService:
             "file": None if source.bundle else str(source.path),
             "default": source.default,
         }
+
+        # What its caller reviewed, checked against the files as loaded (their bytes, read once):
+        # one saved since, even after the start was accepted, is not what was reviewed.
+        changed = sorted(
+            name for name, given in run.reviewed.items() if run.files.get(name) != given
+        )
+        if changed:
+            message = "Changed since it was reviewed: " + ", ".join(changed)
+            stage = "check the reviewed configuration"
+            failure = {"stage": stage, "code": "configuration_changed", "message": message}
+            self._end(run, AvatarState.FAILED, failure)
+            raise ManagementError("configuration_changed", message, result={"files": changed})
         if config.paths.root != self._paths.root:
             message = f"Its application home is {config.paths.root}, not this Host's"
             failure = {"stage": "select application configuration", "code": "configuration"}
@@ -302,12 +314,15 @@ class AvatarService:
         target: str | None,
         overrides: Sequence[str],
         *,
+        reviewed: Mapping[str, str] | None = None,
         request: OperationRequest | None = None,
     ) -> Operation:
         """Start an Avatar, as an operation that succeeds once it is ready; refused while one
-        runs or a start or stop is under way. The same request again answers its operation."""
+        runs or a start or stop is under way. Given ``reviewed`` (each file's revision as its
+        caller reviewed it), a file loaded at another revision fails it before anything runs.
+        The same request again answers its operation."""
         permit(principal, Action.AVATAR_START)
-        run = AvatarRun(secrets.token_hex(8), target, tuple(overrides))
+        run = AvatarRun(secrets.token_hex(8), target, tuple(overrides), dict(reviewed or {}))
 
         def check() -> None:
             self._check_idle()

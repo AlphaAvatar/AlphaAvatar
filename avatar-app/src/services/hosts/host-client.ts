@@ -41,6 +41,7 @@ import {
   type SignedChallenge,
   type SignedDocument,
   type Scope,
+  type StartAvatar,
   type StopAvatar,
 } from "../../protocol";
 
@@ -77,7 +78,7 @@ export interface CallOptions {
 
 /** What a long operation is asked for: the endpoint that starts it and its body. */
 export type OperationAsk =
-  | { readonly endpoint: "avatar.start"; readonly body: Configuration }
+  | { readonly endpoint: "avatar.start"; readonly body: StartAvatar }
   | { readonly endpoint: "avatar.stop"; readonly body: StopAvatar }
   | { readonly endpoint: "configs.check"; readonly body: Configuration }
   | { readonly endpoint: "doctor.run"; readonly body: RunDoctor };

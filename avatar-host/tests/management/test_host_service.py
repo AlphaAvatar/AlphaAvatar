@@ -711,6 +711,25 @@ def test_loopback_needs_no_certificate():
     assert not ManagementConfig(bind="0.0.0.0", tls={"certificate": "c", "key": "k"}).loopback
 
 
+async def test_a_start_carries_what_was_reviewed_and_a_malformed_revision_is_refused(channels):
+    """Review of 5cdf947, item 1: the revisions reviewed reach the start whole; one not a
+    revision is refused before anything is accepted, and other configurations take none."""
+    stale = {"bundles/demo": "sha256:" + "0" * 64}
+    status, started = await channels.call(
+        "local", "POST", "/api/avatar/start", body={"target": "demo", "reviewed": stale}
+    )
+    assert status == 202
+    failed = await channels.settle(started["operation"])
+    assert failed["state"] == "failed" and failed["error"]["code"] == "configuration_changed"
+    for given in ({"bundles/demo": "a71c"}, {"": "sha256:" + "0" * 64}, ["bundles/demo"]):
+        status, refused = await channels.call(
+            "local", "POST", "/api/avatar/start", body={"target": "demo", "reviewed": given}
+        )
+        assert status == 400 and refused["error"]["code"] == "invalid_request"
+    body = {"target": "demo", "reviewed": stale}
+    assert (await channels.call("local", "POST", "/api/configs/check", body=body))[0] == 400
+
+
 async def test_a_relative_file_or_another_run_is_refused_by_its_code(channels):
     status, refused = await channels.call(
         "local", "POST", "/api/avatar/start", body={"target": "./avatar.yaml"}

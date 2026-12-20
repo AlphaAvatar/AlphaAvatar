@@ -437,3 +437,50 @@ ab502c5 已通过 ChatGPT 代码审查，以下为它自己的运行（push 触�
 ### 13.4 状态
 
 - 停在审查，没有提交。下一个单元：Setup 配置原文编辑与安全保存。它需要先修正 `HostClient` 多段路径参数的编码（配置包名称可以含 `/`）。
+
+## 14. 5cdf947 复核修复（2026-12-21）
+
+用户把第 13 节的改动提交为 `5cdf947a`。审查结论：本单元暂不能通过，有 5 个 P2 和 1 项检查失败。
+
+### 14.1 更正
+
+- **第 13.2 节“lint 通过”不成立。** 那次 lint 是在页面导入 `SETTLED_UNKNOWN` 之前跑的；加入这个导入后，我只跑了 typecheck 和测试。这个导入违反“页面通过 `services/react` 使用服务层的值”的规则，本地 ESLint 和 5cdf947 的 Quality（App job）都因此失败。
+- **5cdf947 的 CI**（push 触发，尝试 1）：
+  - Linux package 50626278092、Docs site 50626278380、iOS App 50626278048 通过。
+  - Quality 50626278050 失败：App job，即上面的 ESLint 错误。
+  - macOS package 50626277955 失败：安装到 Applications 后的 RealHostTests 在 tear down 挂起，10 分钟超时。进度日志最后一条是 “RealHostTests: tear down”，与第 103 节记录的偶发拆卸挂起相同；这一步只测 Swift 端的 Host 连接，与本单元的 TypeScript 改动无关。没有重跑。
+
+### 14.2 修复
+
+1. **启动绑定确认时的修订。** 原来请求只带配置包名称，Host 接受之后文件被改，实际会加载新内容。
+   - **Host**：新增请求体 `StartAvatar`（在 `Configuration` 上增加 `reviewed`：文件名，如 `bundles/home`，对应 `sha256:<hex>` 修订；格式不对以 400 拒绝；`configs.check` 不接受这个字段）。
+   - **核对位置**：加载之后，用加载时读到的字节算出的修订（`run.files`）逐一核对，再构建运行时。不一致时，运行以 `check the reviewed configuration` 阶段失败，操作错误为 `configuration_changed`，不会构建或运行任何东西。这覆盖了从接受到实际加载之间的保存。
+   - **契约**：`OPERATION_ERRORS` 加入 `configuration_changed`；`SEMANTIC_REVISION` 升到 10，protocol `fab2da925a7c3ae6`；App 的 `generated.ts` 已重新生成，契约 fixtures 已重新录制。
+   - **App**：确认页把显示的修订随请求发送；这种失败会单独说明并提供重新确认。文案改为只承诺绑定配置包这个文件的修订。
+   - **限制**：配置包引用的 profile 在页面上没有显示，因此没有绑定。要绑定，需要 Host 给出一个配置包完整输入的修订，属于后续工作。
+2. **只保留结束状态的操作按请求 ID 读回。** 跟踪时，或“检查结果”按操作 ID 读取得到 `not_found` 时，转为按请求 key 读回（`#byKey`），不再按失效的操作 ID 反复查询。“检查结果”统一走 `#recover`：先按操作 ID，`not_found` 时改按 key。
+3. **本机存储异常不再卡住，也不再放开新请求。**
+   - **存储状态**：每一步遇到存储失败时转为 `storage` 状态，例如重发前计入副本失败、页面挂载时读取已保存请求失败、放下请求失败。请求保留，页面说明“这台设备无法读取它保存的请求”，只提供“再次检查”，自动读回也会重试。
+   - **发起前先查**：发起前先读一遍保存的请求：有未放下的请求时改为读回它，读不出则进入 `storage`。因此任何时候都不会在旧请求之上发起新请求。
+   - **其他**：“完成”也放进排队的步骤里执行。结果未知时能否放下由服务状态的 `final` 给出，页面不再导入服务层的值，ESLint 通过。
+4. **读回时的记账失败不再掩盖 Host 的结果。** `HostOperations.recover()` 写入操作 ID 失败时仍返回 Host 给出的操作；下次按请求 ID 读回。
+5. **设置读不出和没有默认值分开。** 开始配置分五种情况：未读取、Host 无法读取已保存的设置（显示它报告的问题，不再提示去选择默认值）、没有设置默认值、默认值指向不存在的配置包、可以启动。确认页也一样。
+
+### 14.3 验证
+
+- **新增回归**：
+  - Host：服务层“接受后、加载前文件被改”时失败且什么都没构建，修订一致时可以启动；API 层 `reviewed` 生效、格式错误被拒、`configs.check` 不接受。两项在 5cdf947 的 Host 代码上都失败（`git archive` 放在 `PYTHONPATH` 最前）。
+  - App 服务：第 2、3、4 项各有回归，另有“页面未承接时发起也不会叠加新请求”和“放下失败”。
+  - App 页面：用仓库录制的真实 `configs-settings-problem` 应答渲染第 5 项；另有默认值缺失、存储状态、`configuration_changed` 失败。
+  - `host-operations.test.ts` 增加读回记账失败一项。
+- **逐项变异**：去掉各项修复后，对应测试失败（第 2 项 2 项、第 3 项 3 项、发起前检查 1 项、第 4 项 2 项、第 5 项 1 项），恢复后全部通过。
+- **App**：`pnpm test` 74 个文件、1509 项通过；`typecheck`、`lint` 通过。
+- **真实 Host**：重新录制 fixtures 时跑一遍，之后不录制再跑一遍：`pnpm test:integration` 两次都是 9 个文件、87 项通过。页面测试新增：确认页显示修订后把 `lab.yaml` 再保存一次，再确认启动；Host 运行失败于 `check the reviewed configuration`，错误为 `configuration_changed`，页面说明并提供重新确认。fixtures 的变化只有 ID、核对码、时间和 protocol。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1843 passed（8 分 50 秒），比第 11 节多 2 项，即本轮新增的 Host 测试。这次运行在 `service.py` 格式化之前开始，格式化不改变行为。
+- **检查**：`ruff check .`、`ruff format --check .`（981 个文件；`service.py` 一行超宽，已格式化）、`export.py --check`、`uv lock --check`、`check_workspace.py`、`check_docs.py`（108 份，0 个问题）、`git diff --check` 都通过。文档站从临时克隆 `pnpm build`、`pnpm test` 通过。
+- **文档**：`docs/cli/host.md`（启动接口的 `reviewed`）、`docs/app/hosts.md`（Avatar 页面：绑定修订、启动会用什么、本机存储异常、按 key 读回），以及两份中文文件。
+
+### 14.4 状态
+
+- 五项修复和那项 lint 错误都已处理，停在审查，没有提交。
+- 下一个单元：Setup 配置原文编辑与安全保存，先修正 `HostClient` 多段路径参数的编码。

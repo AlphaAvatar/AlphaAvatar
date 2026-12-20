@@ -98,6 +98,7 @@ from .schemas import (
     SavedConfig,
     SignedChallenge,
     SignedDocument,
+    StartAvatar,
     StopAvatar,
     Stopping,
     SubmitLocal,
@@ -137,7 +138,9 @@ if TYPE_CHECKING:
 #    on every attempt) and found nowhere is refused (``request_expired``) once the record has
 #    forgotten past that reading: its first copy and every one after are checked where repeats
 #    are, so a copy arriving late never runs a request a second time.
-SEMANTIC_REVISION = 9
+# 10: a start can be bound to the revisions its caller reviewed (``reviewed``); a file it loads
+#     at another revision fails it (``configuration_changed``) before anything runs.
+SEMANTIC_REVISION = 10
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -202,6 +205,7 @@ OPERATION_ERRORS = (
     "command_failed",
     "command_output",
     "avatar_configuration",
+    "configuration_changed",
     "avatar_failed",
     "internal",
 )
@@ -306,7 +310,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.AVATAR_START,
         OperationAnswer,
         status=202,
-        body=Configuration,
+        body=StartAvatar,
         headers=(_KEY, _READING),
         errors=(
             "avatar_running",

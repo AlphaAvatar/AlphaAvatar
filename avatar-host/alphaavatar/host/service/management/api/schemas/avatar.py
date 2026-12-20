@@ -16,12 +16,15 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 
 from ...components.avatar.enums import AvatarState
 from .base import Answer, Body
+
+_REVISION = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class ConfigSource(Answer):
@@ -102,6 +105,22 @@ class Configuration(Body):
         if not all("=" in item and item.partition("=")[0] for item in overrides):
             raise ValueError("overrides is a list of KEY=VALUE strings")
         return overrides
+
+
+class StartAvatar(Configuration):
+    """Start an Avatar from a configuration, bound to what its caller reviewed: ``reviewed``
+    names files by their name in the home (``bundles/<name>``, ``profiles/<name>``) or their
+    path, each with the revision it was reviewed at. Each must be read at that revision when
+    the start loads it, else the start fails (``configuration_changed``) and nothing runs."""
+
+    reviewed: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("reviewed")
+    @classmethod
+    def _revisions(cls, reviewed: dict[str, str]) -> dict[str, str]:
+        if not all(name and _REVISION.fullmatch(given) for name, given in reviewed.items()):
+            raise ValueError("reviewed maps each file's name to its sha256:<hex> revision")
+        return reviewed
 
 
 class StopAvatar(Body):

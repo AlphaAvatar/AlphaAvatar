@@ -166,7 +166,9 @@ export class HostOperations {
   async recover(held: HeldOperation, signal: AbortSignal): Promise<Recovered> {
     const answer = await this.#port.operate((client, own) => client.operationRequest(held.key, { signal: own }), signal);
     if (answer.operation !== null) {
-      await this.#held.answered(held.key, answer.operation.id);
+      // What the Host answered is the answer: its operation written down where it can be, else
+      // read back by its request ID again.
+      await this.#held.answered(held.key, answer.operation.id).catch(() => undefined);
       return { kind: "operation", operation: answer.operation };
     }
     if (answer.ended !== null) return { kind: "ended", ended: answer.ended };

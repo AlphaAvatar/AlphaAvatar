@@ -369,6 +369,19 @@ describe("long operations asked of a Host", () => {
     expect(host.asked).toHaveLength(1);
   });
 
+  it("review of 5cdf947, item 4: read back, the operation the Host answers is the answer, though writing it down fails", async () => {
+    const { records, host, operations } = setup();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const asked = await operations.ask(HOST, START, READING, never);
+    if (asked.kind !== "unknown") throw new Error(asked.kind);
+    host.request = async (key) => ({ key, found: "operation", operation: operation("op1", "succeeded", 3, key), ended: null, journal: READING });
+    records.faults.fail("set");
+    expect(await operations.recover(asked.held, never)).toMatchObject({ kind: "operation", operation: { id: "op1", state: "succeeded" } });
+    expect((await operations.held())[0]!.operationId).toBeNull(); // Read back by its request ID again
+  });
+
   it("never writes down a request in a form the next read would refuse: nothing is sent, and every Host's requests stay readable", async () => {
     const records = new MemoryRecords();
     const host = new FakeHost();

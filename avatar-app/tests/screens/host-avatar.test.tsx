@@ -11,7 +11,7 @@ import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarSc
 import type { AvatarControlState } from "../../src/services/operations/avatar-control";
 import { current, type ConnectionState } from "../../src/services/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { MOBILE, NOW, avatarView, configList, connected, lost, runOf, savedHost } from "../support/screens";
+import { MOBILE, NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
@@ -21,7 +21,7 @@ beforeEach(() => {
   mockRouter.replace.mockClear();
 });
 
-const REVISION = "a71c0000000000000000000000000000000000000000000000000000000009e2f";
+const REVISION = `sha256:a71c${"0".repeat(56)}9e2f`;
 const withDefault = { configs: current(configList({ bundles: [{ name: "home", revision: REVISION }], default_bundle: "home" }), NOW - 5_000) };
 const IDLE: AvatarControlState = { step: "idle" };
 
@@ -87,6 +87,49 @@ describe("a Host's Avatar page", () => {
     expect(screen.getByRole("button", { name: "Review start" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
+  it("review of 5cdf947, item 5: the Host's settings unreadable are said so, with its problem, never as no default (its real answer)", async () => {
+    const entry = savedHost();
+    const configs = recordedConfigs("configs-settings-problem");
+    expect(configs.settings_problem).not.toBeNull();
+    const shown = await render(page(entry, connected(entry, { configs: current(configs, NOW - 5_000) })).element);
+    expect(screen.getByText("Saved settings unreadable")).toBeTruthy();
+    expect(screen.getByText(configs.settings_problem!)).toBeTruthy();
+    expect(screen.queryByText("No saved default")).toBeNull();
+    expect(screen.queryByText(/Choose one in Setup/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Review start" }).props.accessibilityState).toMatchObject({ disabled: true });
+
+    // Reviewing it says the same; nothing can be confirmed.
+    await shown.unmount();
+    await render(review(entry, connected(entry, { configs: current(configs, NOW - 5_000) }), "start").element);
+    expect(screen.getByText("Saved settings unreadable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start Avatar" }).props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("a saved default naming no saved bundle is said so, never as none set", async () => {
+    const entry = savedHost();
+    await render(page(entry, connected(entry, { configs: current(configList({ bundles: [], default_bundle: "home" }), NOW - 5_000) })).element);
+    expect(screen.getByText("Saved default home not found")).toBeTruthy();
+    expect(screen.queryByText("No saved default")).toBeNull();
+  });
+
+  it("review of 5cdf947, item 3: what this device keeps unreadable is said so; only Check again, nothing new to start", async () => {
+    const entry = savedHost();
+    const shown = page(entry, connected(entry, withDefault), { step: "storage", change: null });
+    await render(shown.element);
+    expect(screen.getByText("This device could not read its requests")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 5cdf947, item 1: a start that failed as the bundle changed after it was reviewed says so, and a new review is offered", async () => {
+    const entry = savedHost();
+    const changed = op("failed", { error: { code: "configuration_changed", message: "Changed since it was reviewed: bundles/home" } });
+    await render(page(entry, connected(entry, withDefault), { step: "ended", change: "start", operation: changed, summary: null }).element);
+    expect(screen.getByText("The bundle was saved again after you reviewed it, so the Host started nothing. Review the start again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review another start" })).toBeTruthy();
+  });
+
   it("running: its configuration and run, a quiet review of the stop, and saved changes not active said so", async () => {
     const entry = savedHost();
     const run = runOf({ id: "r1", state: "running", source: { bundle: "home", default: true, file: null }, target: "home" });
@@ -130,7 +173,7 @@ describe("a Host's Avatar page", () => {
   it("a start not known: never taken for one that did not run; only a check of the same request, no other start", async () => {
     const entry = savedHost();
     for (const why of ["no_answer", "forgotten", "unreadable"] as const) {
-      const shown = page(entry, connected(entry, withDefault), { step: "unknown", change: "start", why });
+      const shown = page(entry, connected(entry, withDefault), { step: "unknown", change: "start", why, final: why === "forgotten" });
       const rendered = await render(shown.element);
       expect(screen.getByText("Start result unknown")).toBeTruthy();
       expect(screen.getByText("Do not start again")).toBeTruthy();
@@ -171,7 +214,7 @@ describe("reviewing a start or a stop", () => {
 
   it("asks nothing while a start or stop asked from here is still held: it takes the page", async () => {
     const entry = savedHost();
-    await render(review(entry, connected(entry, withDefault), "start", { step: "unknown", change: "start", why: "no_answer" }).element);
+    await render(review(entry, connected(entry, withDefault), "start", { step: "unknown", change: "start", why: "no_answer", final: false }).element);
     expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
     expect(screen.getByText("Do not start again")).toBeTruthy();
   });

@@ -106,6 +106,40 @@ async def test_a_configuration_that_does_not_load_fails_the_run_and_a_retry_star
     await operations.settled(await avatar.stop(OWNER))
 
 
+async def test_a_start_bound_to_what_was_reviewed_runs_nothing_when_its_file_loads_otherwise(paths):
+    """Review of 5cdf947, item 1: a bundle saved between the review and its loading, even once the
+    start was accepted, is not what was reviewed: the run fails before anything is built."""
+    from alphaavatar.host.service.management.components.configuration.files import revision
+
+    bundle = paths.configs.bundles_dir / "demo.yaml"
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    bundle.write_text("avatar:\n  id: demo\n")
+    reviewed = {"bundles/demo": revision(bundle.read_bytes())}
+
+    def load(target, overrides):
+        bundle.write_text("avatar:\n  id: demo\n# saved after the start was accepted\n")
+        return configured(paths, target)
+
+    avatar, operations, built = service(paths, load=load)
+    failed = await operations.settled(await avatar.start(OWNER, "demo", [], reviewed=reviewed))
+    assert failed.state == OperationState.FAILED and built == []
+    assert failed.error == {
+        "code": "configuration_changed",
+        "message": "Changed since it was reviewed: bundles/demo",
+    }
+    view = await avatar.describe(OWNER)
+    assert view["state"] == "failed"
+    assert view["run"]["failure"]["stage"] == "check the reviewed configuration"
+    assert view["run"]["failure"]["code"] == "configuration_changed"
+
+    # Reviewed as it is read: it starts; and so does a start bound to nothing.
+    current = {"bundles/demo": revision(bundle.read_bytes())}
+    avatar, operations, built = service(paths)
+    started = await operations.settled(await avatar.start(OWNER, "demo", [], reviewed=current))
+    assert started.state == OperationState.SUCCEEDED and len(built) == 1
+    await operations.settled(await avatar.stop(OWNER))
+
+
 async def test_a_run_that_fails_while_running_keeps_its_reason_and_starts_again(paths):
     avatar, operations, built = service(paths, runtimes=[StandIn(fail_after=0.1), StandIn()])
     await operations.settled(await avatar.start(OWNER, "demo", []))

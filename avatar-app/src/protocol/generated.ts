@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "8633b33a86fce01f";
-export const SEMANTIC_REVISION = 9;
+export const PROTOCOL = "fab2da925a7c3ae6";
+export const SEMANTIC_REVISION = 10;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -712,6 +712,13 @@ export const signedDocumentSchema = z.strictObject({
   signature: z.string(),
 });
 export type SignedDocument = z.infer<typeof signedDocumentSchema>;
+
+export const startAvatarSchema = z.strictObject({
+  overrides: z.array(z.string()).optional(),
+  reviewed: z.record(z.string(), z.string()).optional(),
+  target: z.string().min(1).nullable().optional(),
+});
+export type StartAvatar = z.infer<typeof startAvatarSchema>;
 
 export const stopAvatarSchema = z.strictObject({
   run: z.string().min(1).nullable().optional(),
@@ -2332,7 +2339,7 @@ export const BODIES = {
   "operations.cancel": null,
   "operations.request": null,
   "avatar.get": null,
-  "avatar.start": configurationSchema,
+  "avatar.start": startAvatarSchema,
   "avatar.stop": stopAvatarSchema,
   "configs.list": null,
   "configs.create_bundle": createBundleSchema,

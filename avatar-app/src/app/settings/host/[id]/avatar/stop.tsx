@@ -32,7 +32,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const back = () => navigate.replace(paths.hostAvatar(entry.id));
   // Sent and answered (or taken up from before): followed on the Avatar page, which reads it back;
   // leaving here stops only this page's waiting. A refusal stays here, said where it was asked.
-  const away = state.step === "accepted" || state.step === "unknown" || state.step === "ended";
+  const away = state.step === "accepted" || state.step === "unknown" || state.step === "ended" || state.step === "storage";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when what was asked is answered
   useEffect(() => (away ? back() : undefined), [away]);
   return (

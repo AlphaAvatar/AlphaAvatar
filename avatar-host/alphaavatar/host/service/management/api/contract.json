@@ -348,7 +348,7 @@
         "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
-        "$ref": "#/schemas/Configuration"
+        "$ref": "#/schemas/StartAvatar"
       },
       "cancellation": {
         "ended": "operation_ended",
@@ -1986,6 +1986,7 @@
     "command_failed",
     "command_output",
     "avatar_configuration",
+    "configuration_changed",
     "avatar_failed",
     "internal"
   ],
@@ -1996,7 +1997,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "8633b33a86fce01f",
+  "protocol": "fab2da925a7c3ae6",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -5013,6 +5014,37 @@
       ],
       "type": "object"
     },
+    "StartAvatar": {
+      "additionalProperties": false,
+      "properties": {
+        "overrides": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reviewed": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
     "StopAvatar": {
       "additionalProperties": false,
       "properties": {
@@ -5176,7 +5208,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 9,
+  "semantic_revision": 10,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

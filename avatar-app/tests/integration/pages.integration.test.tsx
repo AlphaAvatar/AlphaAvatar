@@ -10,6 +10,7 @@
  * fail, revokes the device. Credentials are synthetic, made by the App's own pairing.
  */
 import { execFile } from "node:child_process";
+import { appendFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -525,6 +526,23 @@ describe("the App's pages against real Hosts", () => {
     await findLabel("Review another start");
     expect(screen.queryByText("Avatar did not start")).toBeNull();
     expect(asked()).toBe(before + 1);
+
+    // Review of 5cdf947, item 1: reviewed at one revision, the bundle saved again before the Host
+    // loads it: the start is bound to what was reviewed, so it fails before anything runs.
+    await open(<HostAvatarStart />, { id: a.id });
+    await find(/^lab · Revision /);
+    mockRouter.replace.mockClear();
+    await appendFile(join(first.home, "configs", "bundles", "lab.yaml"), "\n# Saved again after the review\n");
+    await fireEvent.press(screen.getByLabelText("Start Avatar"));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/avatar`), { timeout: 30_000 });
+    await ended(first);
+    const failure = ((await first.local("GET", "/api/avatar")).json as { run: { failure: { code: string; stage: string } } }).run.failure;
+    expect(failure).toMatchObject({ code: "configuration_changed", stage: "check the reviewed configuration" });
+    await open(<HostAvatarPage />, { id: a.id });
+    await find("The bundle was saved again after you reviewed it, so the Host started nothing. Review the start again.", 60_000);
+    await fireEvent.press(screen.getByLabelText("Done"));
+    await findLabel("Review another start");
+    expect(asked()).toBe(before + 2);
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

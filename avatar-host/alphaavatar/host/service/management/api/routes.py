@@ -157,7 +157,9 @@ class ManagementAPI:
     async def _start_avatar(self, call: Call) -> Any:
         given, request = call.body, _requested(call, "avatar.start")
         avatar = self._service.avatar
-        started = avatar.start(call.principal, given.target, given.overrides, request=request)
+        started = avatar.start(
+            call.principal, given.target, given.overrides, reviewed=given.reviewed, request=request
+        )
         return _operation(await started)
 
     async def _stop_avatar(self, call: Call) -> Any:

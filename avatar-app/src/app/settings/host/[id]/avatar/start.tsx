@@ -32,7 +32,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const back = () => navigate.replace(paths.hostAvatar(entry.id));
   // Sent and answered (or taken up from before): followed on the Avatar page, which reads it back;
   // leaving here stops only this page's waiting. A refusal stays here, said where it was asked.
-  const away = state.step === "accepted" || state.step === "unknown" || state.step === "ended";
+  const away = state.step === "accepted" || state.step === "unknown" || state.step === "ended" || state.step === "storage";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when what was asked is answered
   useEffect(() => (away ? back() : undefined), [away]);
   return (
@@ -49,9 +49,10 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       onKeep={back}
       onDone={() => void control.done().then(back)}
       onConfirm={() => {
-        // The bundle as reviewed, named: a default changed meanwhile is not what was reviewed.
+        // The bundle as reviewed, named and bound to its revision: one saved after, even once the
+        // Host accepted the start, fails it before anything runs.
         const input = startInput(connection);
-        if (input !== null) void control.ask("start", { target: input.name });
+        if (input.kind === "ready") void control.ask("start", { target: input.name, revision: input.revision });
       }}
     />
   );

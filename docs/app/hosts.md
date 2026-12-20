@@ -348,17 +348,27 @@ shows the Avatar as the connection reads it, and starts or stops it; the Overvie
 the Host's navigation open it.
 
 - **Reviewed first.** A start is reviewed on a page of its own: the saved default with its
-  revision as read, the target and this device's permission. The request names the bundle as
-  reviewed, so a default changed meanwhile is not what starts; a stop names the run shown, so a
-  run started meanwhile is never stopped by it. Both are offered only to a device holding
-  `manage`; this computer's Host is managed in the application's own window.
+  revision as read, the target and this device's permission. The request names the bundle and is
+  bound to that revision (`reviewed`): a default changed meanwhile is not what starts, and the
+  bundle saved again before the Host loads it, even once the start was accepted, fails the start
+  before anything runs, said so with a new review offered. The profiles a bundle names are not
+  shown, so not bound. A stop names the run shown, so a run started meanwhile is never stopped by
+  it. Both are offered only to a device holding `manage`; this computer's Host is managed in the
+  application's own window.
+- **What a start would use, as read.** The saved default and its revision; else why there is
+  none to start: not read yet, the Host's saved settings unreadable (its problem shown, never
+  "no default"), no default set, or a default naming no saved bundle.
 - **One at a time.** While a start or stop asked from here is held, nothing else is asked from
-  this Host's Avatar pages: they show that request.
+  this Host's Avatar pages: they show that request, and asking reads it back instead. When this
+  device cannot read or write what it keeps, the request stays kept, the page says so and offers
+  only Check again, and nothing new is asked until it is read.
 - **As the Host answers.** Accepted, it is followed; a reading that failed says so. Ended, its end
   is shown as the Host reports it (a failure with its message), and only a failure leads to
   another start being reviewed. Refused, it is said where it was asked: nothing ran. Not known,
   it is never taken for one that did not run, and only Check is offered: the same request read
-  back, never another. Reading back sends nothing, so it is also done each time the connection
+  back, never another. An operation the Host keeps only by its end is read back by its request
+  ID, never asked for by its ID again. What the Host answered stands though this device fails to
+  write it down. Reading back sends nothing, so it is also done each time the connection
   reaches the Host again. Where no reading can tell (the Host's record began again, or no longer
   keeps requests as old), Done lets it go, whether it ran staying unknown.
 - **Shown again, read back.** Shown again, or the App restarted, the page takes up the newest start

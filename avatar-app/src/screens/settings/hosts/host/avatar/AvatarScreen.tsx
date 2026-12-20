@@ -15,8 +15,8 @@ import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../com
 import { ago, avatarFact, savedDefault } from "../../../../../components/host/facts";
 import { useLayout } from "../../../../../components/shell/layout";
 import { useText, type Messages } from "../../../../../i18n";
-import type { ConfigList, OperationView } from "../../../../../protocol";
-import { SETTLED_UNKNOWN, type AvatarChange, type AvatarControlState } from "../../../../../services/operations/avatar-control";
+import type { OperationView } from "../../../../../protocol";
+import type { AvatarChange, AvatarControlState } from "../../../../../services/operations/avatar-control";
 import type { ConnectionState } from "../../../../../services/connection/connection-view";
 import { space } from "../../../../../theme";
 import { HostShell } from "../../../shells";
@@ -30,20 +30,65 @@ export function canManage({ entry }: Pick<HostPageProps, "entry">): boolean {
   return !entry.local && entry.credential.state === "held" && entry.credential.scopes.includes("manage");
 }
 
-/** The bundle a start would use: the saved default, as read with its revision (null: none read). */
-export function startInput(connection: ConnectionState): { readonly name: string; readonly revision: string; readonly at: number } | null {
+/** What a start would use: the saved default as read, with its revision (`ready`); else why there
+ * is none to start: not read yet, the Host's settings unreadable (never "none set"), none set, or
+ * a default naming no saved bundle. */
+export type StartInput =
+  | { readonly kind: "unread" }
+  | { readonly kind: "unreadable"; readonly problem: string }
+  | { readonly kind: "none" }
+  | { readonly kind: "missing"; readonly name: string }
+  | { readonly kind: "ready"; readonly name: string; readonly revision: string; readonly at: number };
+
+export function startInput(connection: ConnectionState): StartInput {
   const saved = savedDefault(connection.configs);
-  if (saved.state !== "read" || saved.name === null || connection.configs.freshness === "unknown") return null;
-  const configs: ConfigList = connection.configs.value;
-  const bundle = configs.bundles.find((one) => one.name === saved.name);
-  return bundle === undefined ? null : { name: bundle.name, revision: bundle.revision, at: saved.at };
+  if (saved.state === "unread" || connection.configs.freshness === "unknown") return { kind: "unread" };
+  if (saved.state === "unreadable") return { kind: "unreadable", problem: saved.problem };
+  if (saved.name === null) return { kind: "none" };
+  const bundle = connection.configs.value.bundles.find((one) => one.name === saved.name);
+  return bundle === undefined ? { kind: "missing", name: saved.name } : { kind: "ready", name: bundle.name, revision: bundle.revision, at: saved.at };
 }
 
-const short = (revision: string) => (revision.length > 12 ? `${revision.slice(0, 4)}…${revision.slice(-4)}` : revision);
+// A revision as `sha256:<hex>`, shown by its digest's first and last four characters.
+const short = (revision: string) => {
+  const digest = revision.replace(/^sha256:/, "");
+  return digest.length > 12 ? `${digest.slice(0, 4)}…${digest.slice(-4)}` : digest;
+};
+
+/** The start's input as one row: the bundle and revision, or why there is none to start. */
+function InputRow({ input, label, read, t }: { readonly input: StartInput; readonly label: string | null; readonly read: string; readonly t: Text }) {
+  switch (input.kind) {
+    case "ready":
+      return label === null ? (
+        <InfoRow label={t.defaultBundle(input.name, short(input.revision))} value={t.defaultLine} lines={[t.inputLine(read)]} />
+      ) : (
+        <InfoRow label={label} value={t.defaultBundle(input.name, short(input.revision))} lines={[t.inputLine(read)]} />
+      );
+    case "unread":
+      return <InfoRow label={label ?? t.notRead} value={label === null ? t.notReadLine : t.notRead} lines={label === null ? [] : [t.notReadLine]} />;
+    case "unreadable":
+      return <InfoRow label={label ?? t.settingsUnreadable} value={label === null ? input.problem : t.settingsUnreadable} lines={label === null ? [t.settingsUnreadableLine] : [input.problem, t.settingsUnreadableLine]} />;
+    case "none":
+      return <InfoRow label={label ?? t.noDefault} value={label === null ? t.noDefaultLine : t.noDefault} lines={label === null ? [] : [t.noDefaultLine]} />;
+    case "missing":
+      return <InfoRow label={label ?? t.missingDefault(input.name)} value={label === null ? t.missingLine : t.missingDefault(input.name)} lines={label === null ? [] : [t.missingLine]} />;
+  }
+}
 
 /** What was asked, as the Host answers it (A09 under way, A10 not known, A11 failed, its end). */
 function Asked({ state, host, t, onCheck, onDone, onReviewStart }: { readonly state: Exclude<AvatarControlState, { step: "idle" }>; readonly host: string; readonly t: Text; readonly onCheck: () => void; readonly onDone: () => void; readonly onReviewStart: () => void }) {
   const { compact } = useLayout();
+  if (state.step === "storage") {
+    // What this device keeps could not be read or written: kept, nothing new asked until read.
+    return (
+      <View style={styles.stack}>
+        <FactCard outlined fact={{ caption: state.change === null ? t.requests : t.request(state.change), title: t.storageTitle, lines: [t.storageLine] }} />
+        <ButtonRow>
+          <Button label={t.checkAgain} primary wide={compact} onPress={onCheck} />
+        </ButtonRow>
+      </View>
+    );
+  }
   const { change } = state;
   const request = (operation: OperationView | null, line: string) => (
     <SettingsGroup title={t.request(change)}>
@@ -72,10 +117,10 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart }: { readonly st
       return (
         <View style={styles.stack}>
           <PageHeading title={t.unknownResult(change)} lead={t.unknownLead} />
-          <FactCard outlined fact={{ caption: t.request(change), title: t.doNotRepeat(change), lines: SETTLED_UNKNOWN.has(state.why) ? [t.notKnown[state.why], t.letGo] : [t.notKnown[state.why]] }} />
+          <FactCard outlined fact={{ caption: t.request(change), title: t.doNotRepeat(change), lines: state.final ? [t.notKnown[state.why], t.letGo] : [t.notKnown[state.why]] }} />
           <ButtonRow>
             {/* For good: checking cannot tell, so it can be let go (not designed yet). */}
-            {SETTLED_UNKNOWN.has(state.why) ? <Button label={t.done} wide={compact} onPress={onDone} /> : null}
+            {state.final ? <Button label={t.done} wide={compact} onPress={onDone} /> : null}
             <Button label={t.check(change)} primary wide={compact} onPress={onCheck} />
           </ButtonRow>
         </View>
@@ -92,7 +137,10 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart }: { readonly st
     case "ended": {
       const end = state.operation?.state ?? state.summary?.state ?? "failed";
       const failed = end === "failed";
-      const lines = state.summary !== null ? [t.endedLine.summary] : failed ? [state.operation?.error?.message ?? ""] : end === "canceled" || end === "interrupted" ? [t.endedLine[end]] : [];
+      // Changed after it was reviewed: said so, as nothing ran; any other failure as reported.
+      const changed = state.operation?.error?.code === "configuration_changed";
+      const reported = changed ? [t.changedLine, state.operation?.error?.message ?? ""] : [state.operation?.error?.message ?? ""];
+      const lines = state.summary !== null ? [t.endedLine.summary] : failed ? reported : end === "canceled" || end === "interrupted" ? [t.endedLine[end]] : [];
       return (
         <View style={styles.stack}>
           {failed ? <PageHeading title={t.failedTitle(change)} lead={t.failedLine(host)} /> : null}
@@ -155,21 +203,17 @@ export function AvatarScreen(props: AvatarScreenProps) {
       return <FactCard outlined fact={{ caption: t.state[avatar.state], title: t.inProgress(t.state[avatar.state]), lines: [t.inProgressLine] }} />;
     }
     // Stopped, or its last start failed: what a start would use, reviewed before it is sent.
-    const configLine = connection.configs.freshness === "unknown" ? null : ago(connection.configs.at, now, text.host.facts);
+    const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
     return (
       <View style={styles.stack}>
         <SettingsGroup title={t.startConfig}>
           <RowGroup>
-            {input === null ? (
-              <InfoRow label={connection.configs.freshness === "unknown" ? t.notRead : t.noDefault} value={connection.configs.freshness === "unknown" ? t.notReadLine : t.noDefaultLine} />
-            ) : (
-              <InfoRow label={t.defaultBundle(input.name, short(input.revision))} value={t.defaultLine} lines={configLine === null ? [] : [t.inputLine(configLine)]} />
-            )}
+            <InputRow input={input} label={null} read={read} t={t} />
           </RowGroup>
         </SettingsGroup>
         <FactCard fact={{ caption: t.startConfig, title: t.startNote }} />
         <ButtonRow>
-          <Button label={avatar.state === "failed" ? t.reviewAnother : t.reviewStart} primary disabled={input === null} wide={compact} onPress={onReviewStart} />
+          <Button label={avatar.state === "failed" ? t.reviewAnother : t.reviewStart} primary disabled={input.kind !== "ready"} wide={compact} onPress={onReviewStart} />
         </ButtonRow>
       </View>
     );
@@ -211,7 +255,7 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   const { compact } = useLayout();
   const input = startInput(connection);
   const run = connection.avatar.freshness === "unknown" ? null : connection.avatar.value.run;
-  const ready = canManage(props) && (change === "start" ? input !== null : run !== null) && (control.step === "idle" || control.step === "sending");
+  const ready = canManage(props) && (change === "start" ? input.kind === "ready" : run !== null) && (control.step === "idle" || control.step === "sending");
   const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
   return (
     <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
@@ -225,12 +269,13 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
           </ButtonRow>
         </View>
       ) : control.step !== "idle" && control.step !== "sending" ? (
-        <FactCard outlined fact={{ caption: t.request(control.change), title: t.readingTitle, lines: [t.doNotRepeat(control.change)] }} />
+        // Anything else asked is followed on the Avatar page, where this page's route goes.
+        <FactCard outlined fact={{ caption: t.request(change), title: t.readingTitle, lines: [t.doNotRepeat(change)] }} />
       ) : (
         <View style={styles.stack}>
           <RowGroup>
             {change === "start" ? (
-              <InfoRow label={t.input} value={input === null ? t.noDefault : t.defaultBundle(input.name, short(input.revision))} lines={input === null ? [t.noDefaultLine] : [t.inputLine(read)]} />
+              <InputRow input={input} label={t.input} read={read} t={t} />
             ) : (
               <InfoRow label={t.run} value={run === null ? t.state.stopped : t.source(run.source?.bundle ?? run.source?.file ?? run.target ?? "", run.source?.default === true)} lines={run === null ? [] : [t.runId(run.id)]} />
             )}

@@ -37,10 +37,12 @@ class LoadedAvatar:
 class AvatarRun:
     """One start of an Avatar on this Host, from its request to its end."""
 
-    # What was asked for: a bundle or file (None, the default bundle), and KEY=VALUE overrides.
+    # What was asked for: a bundle or file (None, the default bundle), KEY=VALUE overrides, and
+    # the revision each file was reviewed at (loaded at another, the run fails).
     id: str
     target: str | None
     overrides: tuple[str, ...]
+    reviewed: dict[str, str] = field(default_factory=dict)
 
     # What it loaded: its bundle or file, its Avatar, and each configuration file's revision then.
     source: dict[str, Any] | None = None
