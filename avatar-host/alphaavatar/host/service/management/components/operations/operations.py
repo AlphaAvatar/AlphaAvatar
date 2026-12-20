@@ -299,6 +299,10 @@ class Operations:
         ended is ``interrupted``: the Host that ran it stopped without settling it, so whether
         its work changed anything is not known.
 
+        An operation kept both whole and ended is its whole record when that has ended, else
+        its summary: a whole record that never had its end written never hides the end a
+        summary kept.
+
         Each request ID is its newest record's, kept whole or ended. A request ID is accepted
         once while any record of it is kept, so an older record under the same ID can only be
         what an acceptance left when its write failed and could not be undone: its caller was
@@ -310,8 +314,13 @@ class Operations:
         self._epoch, self._forgotten = contents.epoch, contents.forgotten_through
         self._recorded_through = contents.forgotten_through
 
-        wholes = {record.id: record for record in contents.operations}
-        summaries = [item for item in contents.ended if item.id not in wholes]  # The whole wins
+        # One operation kept twice (a stop, or a failed write, between two writes): its whole
+        # record when that holds its end (and its result); else the summary, which does (the
+        # whole one's end was never written), the whole one dropped.
+        ended_ids = {item.id for item in contents.ended}
+        stale = [o for o in contents.operations if o.id in ended_ids and not o.terminal]
+        wholes = {o.id: o for o in contents.operations if o not in stale}
+        summaries = [item for item in contents.ended if item.id not in wholes]
         newest: dict[str, Operation | EndedOperation] = {}
         for item in sorted([*wholes.values(), *summaries], key=lambda record: record.sequence):
             if item.request is not None:
@@ -322,7 +331,7 @@ class Operations:
             if item.request is not None and newest[item.request.key] is not item
         }
 
-        now, interrupted, dropped = time.time(), [], []
+        now, interrupted, dropped = time.time(), [], list(stale)
         for operation in sorted(wholes.values(), key=lambda record: record.sequence):
             if operation.id in superseded:
                 dropped.append(operation)
@@ -340,10 +349,9 @@ class Operations:
         # Every sequence the record held counts, the dropped included: none is given again.
         sequences = [o.sequence for o in contents.operations] + [e.sequence for e in contents.ended]
         self._sequence = self._issued = max([self._forgotten, *sequences])
-        if superseded:
-            logger.warning(
-                "Operation records left by failed writes dropped ids=%s", sorted(superseded)
-            )
+        if dropped or superseded:
+            ids = sorted({*superseded, *(record.id for record in stale)})
+            logger.warning("Operation records left by failed writes dropped ids=%s", ids)
             try:
                 await self._write(lambda: self._dropping(dropped))
             except Exception as error:

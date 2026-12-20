@@ -564,3 +564,69 @@ async def test_a_record_a_failed_write_left_alone_reads_as_interrupted_after_a_r
     looked = restarted.lookup(OWNER, KEY)
     assert looked["found"] == "operation" and looked["operation"]["state"] == "interrupted"
     await restarted.aclose()
+
+
+async def test_an_end_a_summary_kept_is_never_hidden_by_a_whole_record_that_missed_its_end(record):
+    # Review of e36d5d9, P2: an operation's end was not written to its whole record, a prune
+    # then kept its summary (succeeded) and could not remove the whole one (still queued);
+    # after a restart the whole one won, read as interrupted.
+    operations = await loaded(record, keep=1, forget=8)
+    with pytest.MonkeyPatch.context() as patching:
+        saving = Journal.save
+
+        def end_not_written(journal, operation_id, stored):
+            if stored["state"] != "queued" and stored["request"]["key"] == KEY:
+                raise OSError("its end could not be written")
+            saving(journal, operation_id, stored)
+
+        def cannot_remove(journal, operation_id):
+            raise OSError("the whole record could not be removed")
+
+        patching.setattr(Journal, "save", end_not_written)
+        patching.setattr(Journal, "remove", cannot_remove)
+        ran = await accept(operations, asking(), answer)
+        await operations.settled(ran)
+        newer = await accept(operations, asking(key=OTHER_KEY), answer)
+        await operations.settled(newer)  # The first given up: its summary kept, its file not
+        await operations.aclose()
+    assert recorded(record)[ran.id]["state"] == "queued"
+    ended = json.loads((record / "ended.json").read_text())["ended"]
+    assert [item["state"] for item in ended if item["id"] == ran.id] == ["succeeded"]
+
+    restarted = await loaded(record, keep=1, forget=8)
+    looked = restarted.lookup(OWNER, KEY)
+    assert looked["found"] == "ended" and looked["ended"]["id"] == ran.id
+    assert looked["ended"]["state"] == "succeeded"
+    assert restarted.get(ran.id) is None and not (record / f"{ran.id}.json").exists()
+    with pytest.raises(ManagementError) as found:  # Read by its ID: its end, its result gone
+        restarted.find(OWNER, ran.id)
+    assert found.value.result["ended"]["state"] == "succeeded"
+    with pytest.raises(ManagementError) as repeated:
+        await accept(restarted, asking(), answer)
+    assert repeated.value.code == "operation_ended"
+    await restarted.aclose()
+
+
+async def test_an_operation_whose_whole_record_holds_its_end_is_kept_whole_beside_its_summary(
+    record,
+):
+    # A stop between writing the summary and removing the whole record: both hold its end,
+    # and the whole one keeps its result.
+    operations = await loaded(record, keep=1, forget=8)
+    with pytest.MonkeyPatch.context() as patching:
+
+        def cannot_remove(journal, operation_id):
+            raise OSError("the whole record could not be removed")
+
+        patching.setattr(Journal, "remove", cannot_remove)
+        ran = await accept(operations, asking(), answer)
+        await operations.settled(ran)
+        newer = await accept(operations, asking(key=OTHER_KEY), answer)
+        await operations.settled(newer)
+        await operations.aclose()
+
+    restarted = await loaded(record, keep=8, forget=8)
+    looked = restarted.lookup(OWNER, KEY)
+    assert looked["found"] == "operation" and looked["operation"]["state"] == "succeeded"
+    assert looked["operation"]["result"] == {"answer": 42}
+    await restarted.aclose()

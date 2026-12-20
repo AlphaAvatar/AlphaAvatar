@@ -327,3 +327,51 @@ Batch 3 的范围见 [Roadmap 交付计划](../../../ROADMAP/v0.7.0/README-zh.md
 ### 10.4 状态
 
 - 已修复并补回归，停在审查；暂不接入管理页面。
+
+## 11. e36d5d9 复核修复（2026-12-20）
+
+### 11.0 开始状态与范围
+
+- 本地与远端都在 `e36d5d96ec87e0b9278a608ef546537e50800aaf`（第 10 节的修复，由我按用户要求提交并推送），开始时工作区干净。
+- 复核确认第 10 节已修复，清理失败及中途崩溃的补充验证也通过。同一段恢复逻辑中还有 1 个既有 P2（687d560 上也能复现，是此前遗漏的边界），要求一并收尾后再接管理页面。
+
+### 11.1 P2：同一操作 ID 的旧完整记录覆盖已保存的终态摘要
+
+- **过程**（复核用生产代码和故障注入复现）：
+  1. A 执行成功，但写入结束状态失败，完整记录仍是旧的 `queued`；
+  2. 随后的修剪成功写入了 A 的 succeeded 摘要；
+  3. 删除旧完整记录也失败，两种记录同时留在磁盘上；
+  4. 重启时，加载无条件让同一 ID 的完整记录胜出，A 被恢复为 `interrupted`。
+
+  已持久化的成功证据因此被盖住，读回从 succeeded 退为 interrupted。
+- **原因**：同一操作 ID 同时有完整记录和摘要时，加载一律以完整记录为准。这只在完整记录已写入结束状态时才成立（写摘要和删文件之间停止，两者记录的是同一个结束）。
+- **修复**（`Operations.load`）：选择分两层。
+  - **同一操作 ID**：完整记录已结束时，它胜出，并保留结果；完整记录未结束而有摘要时，摘要胜出（完整记录的结束从未写入），返回结束摘要，表明完整结果已不保留，旧的完整记录文件随之删除。
+  - **不同操作 ID**：同一请求 ID 仍按序号归属（第 10 节）。
+- **回归**：
+  - `test_an_end_a_summary_kept_is_never_hidden_by_a_whole_record_that_missed_its_end`，故障注入只针对这个请求：
+    - A 的结束状态写入失败，修剪写入 succeeded 摘要，删除完整记录失败；磁盘上同时有 `queued` 的完整记录和 succeeded 的摘要。
+    - 重启后读回为 `ended`、succeeded、同一操作 ID；不再保留完整记录，文件已删除。
+    - 按 ID 读取得到 `not_found`，`details.ended` 为 succeeded；再次提交同一请求 ID，以 `operation_ended` 拒绝。
+  - `test_an_operation_whose_whole_record_holds_its_end_is_kept_whole_beside_its_summary`：完整记录已写入结束状态、只有删除失败时，仍以完整记录为准，结果保留。
+- **修复前**：把 e36d5d9 的 Host 代码放在 `PYTHONPATH` 最前，第一项失败于重启后读回 `operation`（interrupted）而不是 `ended`；第二项在新旧代码上都通过，行为未变。
+
+### 11.2 验证
+
+- **Host**：`tests/management/` 487 项通过（`operations/` 27 项）。
+- **真实 Host**：`pnpm test:integration` 9 个文件、86 项全部通过。App 代码本轮没有改动。
+- **全仓库与检查**：见 11.3。
+
+### 11.3 检查与 CI
+
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1841 passed（8 分 43 秒），比第 10 节多 2 项，即本轮新增的 Host 回归测试。
+- **检查**：`uv lock --check`、`check_workspace.py`（16 个成员）、`ruff check .`、`ruff format --check .`（981 个文件）通过；`check_docs.py` 108 份，0 个问题；`git diff --check` 通过。发布的文档没有变化，文档站无需重新构建。
+- **清理**：没有残留的 `__pycache__`；e36d5d9 的代码副本只放在仓库外的临时目录中。
+
+- **`e36d5d96` 自己的运行**（10:24 UTC 查询，push 触发，尝试 1）：macOS package 50612131738、Linux package 50612131798 通过；Quality 50612131787、iOS App 50612131748 仍在运行；Docs site 按路径规则未触发。
+- **`687d5606`**：Quality 50609846470 通过；iOS App 50609846476 被 `e36d5d96` 的推送按非 main 分支的并发规则取消，没有结论。
+- **本轮修改**：尚未提交，没有自己的 CI。
+
+### 11.4 状态
+
+- 已修复并补回归，停在审查；暂不接入管理页面。
