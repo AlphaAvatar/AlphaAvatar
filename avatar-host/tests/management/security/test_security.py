@@ -144,12 +144,14 @@ async def test_every_route_is_checked_for_its_action_and_every_action_has_a_rout
 
 
 async def test_components_refuse_callers_the_policy_does_not_allow_without_http(service):
-    assert refused(lambda: service.avatar.start(PAIRING, "demo", [])) == "forbidden"
-    assert refused(lambda: service.avatar.stop(ANONYMOUS)) == "unauthorized"
+    assert await refused_async(lambda: service.avatar.start(PAIRING, "demo", [])) == "forbidden"
+    assert await refused_async(lambda: service.avatar.stop(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.operations.listed(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.operations.cancel(PAIRING, "any")) == "forbidden"
     assert await refused_async(lambda: service.configuration.credentials(PAIRING)) == "forbidden"
-    assert refused(lambda: service.configuration.check(PAIRING, None, [])) == "forbidden"
+    assert (
+        await refused_async(lambda: service.configuration.check(PAIRING, None, [])) == "forbidden"
+    )
     assert await refused_async(lambda: service.pairing.new_code(MANAGING)) == "forbidden"
     assert (
         await refused_async(

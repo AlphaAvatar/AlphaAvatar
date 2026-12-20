@@ -17,7 +17,9 @@ from enum import StrEnum
 
 
 class OperationState(StrEnum):
-    """Where an operation is. ``CANCEL_REQUESTED`` is not an end: only its work settling is."""
+    """Where an operation is. ``CANCEL_REQUESTED`` is not an end: only its work settling is.
+    ``INTERRUPTED`` is the end of one the Host stopped under without settling it (it was
+    killed, or lost power): whether its work changed anything is not known."""
 
     QUEUED = "queued"
     RUNNING = "running"
@@ -25,7 +27,13 @@ class OperationState(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELED = "canceled"
+    INTERRUPTED = "interrupted"
 
     @property
     def terminal(self) -> bool:
-        return self in (OperationState.SUCCEEDED, OperationState.FAILED, OperationState.CANCELED)
+        return self in (
+            OperationState.SUCCEEDED,
+            OperationState.FAILED,
+            OperationState.CANCELED,
+            OperationState.INTERRUPTED,
+        )

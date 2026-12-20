@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
     from ...security.schemas import Principal
     from ..operations import Operations, Progress
-    from ..operations.schemas import Operation
+    from ..operations.schemas import Operation, OperationRequest
     from .schemas import LoadedAvatar
 
 
@@ -296,62 +296,76 @@ class AvatarService:
         permit(principal, Action.AVATAR_READ)
         return await self.view()
 
-    def start(
+    async def start(
         self,
         principal: Principal,
         target: str | None,
         overrides: Sequence[str],
         *,
-        key: str | None = None,
+        request: OperationRequest | None = None,
     ) -> Operation:
         """Start an Avatar, as an operation that succeeds once it is ready; refused while one
-        runs or a start or stop is under way."""
+        runs or a start or stop is under way. The same request again answers its operation."""
         permit(principal, Action.AVATAR_START)
-        if key is not None and (known := self._operations.keyed("avatar.start", key)):
-            return known
-
-        self._check_idle()
-        if self._run is not None and self._run.state.active:
-            raise ManagementError(
-                "avatar_running", f"An Avatar is {self._run.state.value}: stop it first"
-            )
-
         run = AvatarRun(secrets.token_hex(8), target, tuple(overrides))
-        self._run = run
-        self._ended.clear()
-        self._lifecycle = self._operations.start(
-            "avatar.start", partial(self._start, run), target=run.request(), key=key
-        )
-        return self._lifecycle
 
-    def stop(
-        self, principal: Principal, *, run_id: str | None = None, key: str | None = None
+        def check() -> None:
+            self._check_idle()
+            if self._run is not None and self._run.state.active:
+                raise ManagementError(
+                    "avatar_running", f"An Avatar is {self._run.state.value}: stop it first"
+                )
+
+        def started(operation: Operation) -> None:
+            # Before its work's first step: the run is this one from its start.
+            self._run, self._lifecycle = run, operation
+            self._ended.clear()
+
+        return await self._operations.start(
+            "avatar.start",
+            partial(self._start, run),
+            target=run.request(),
+            request=request,
+            check=check,
+            started=started,
+        )
+
+    async def stop(
+        self,
+        principal: Principal,
+        *,
+        run_id: str | None = None,
+        request: OperationRequest | None = None,
     ) -> Operation:
         """Stop the running Avatar, as an operation that ends once its run has released what
         it owns; refused when none runs, or, given ``run_id``, when the run is another: whoever
-        follows one run never stops the next. A start under way is canceled instead."""
+        follows one run never stops the next. A start under way is canceled instead. The same
+        request again answers its operation."""
         permit(principal, Action.AVATAR_STOP)
-        if key is not None and (known := self._operations.keyed("avatar.stop", key)):
-            return known
-
-        self._check_idle()
         run = self._run
-        if run is None or run.state != AvatarState.RUNNING:
-            state = run.state.value if run is not None else AvatarState.STOPPED.value
-            raise ManagementError("avatar_not_running", f"No Avatar runs: it is {state}")
-        if run_id is not None and run.id != run_id:
-            raise ManagementError(
-                "avatar_changed", "Another run is the Avatar now", result={"run": run.id}
-            )
 
-        self._lifecycle = self._operations.start(
+        def check() -> None:
+            self._check_idle()
+            if run is None or run is not self._run or run.state != AvatarState.RUNNING:
+                current = self._run.state.value if self._run else AvatarState.STOPPED.value
+                raise ManagementError("avatar_not_running", f"No Avatar runs: it is {current}")
+            if run_id is not None and run.id != run_id:
+                raise ManagementError(
+                    "avatar_changed", "Another run is the Avatar now", result={"run": run.id}
+                )
+
+        def started(operation: Operation) -> None:
+            self._lifecycle = operation
+
+        return await self._operations.start(
             "avatar.stop",
             partial(self._stop, run),
-            target={"run": run.id},
-            key=key,
+            target={"run": run.id} if run is not None else {},
+            request=request,
             cancellable=False,
+            check=check,
+            started=started,
         )
-        return self._lifecycle
 
     async def aclose(self) -> None:
         """Stop a run under way and wait for it to release what it owns."""

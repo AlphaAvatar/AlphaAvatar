@@ -167,5 +167,5 @@ def test_the_semantic_revision_rose_when_a_remote_status_came_to_say_the_setting
     # App relies on; an earlier Host or App saying revision 6 is of another protocol (its
     # requests refused, its /hello incompatible), never taken for this one.
     document = contract.document()
-    assert contract.SEMANTIC_REVISION == 7
+    assert contract.SEMANTIC_REVISION >= 7
     assert contract.revision({**document, "semantic_revision": 6}) != contract.protocol()

@@ -98,9 +98,10 @@ def _failure(report: Report, failure: dict[str, Any] | None) -> None:
 
 def _phases(report: Report) -> Callable[[dict[str, Any]], None]:
     """What shows an operation's phase as it changes, until it ends."""
+    from alphaavatar.host.service.management.client import ENDED
 
     def changed(operation: dict[str, Any]) -> None:
-        if operation["state"] not in ("succeeded", "failed", "canceled"):
+        if operation["state"] not in ENDED:
             report.pending(f"{operation['phase'].capitalize()}…")
 
     return changed

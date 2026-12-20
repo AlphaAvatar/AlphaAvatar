@@ -47,6 +47,9 @@ export interface RunningHost {
   approve(id: string): Promise<LocalAnswer>;
   /** Stop the Host process (as `alphaavatar host stop` does), keeping its home. */
   halt(): Promise<void>;
+  /** Kill the Host process (SIGKILL), keeping its home: as a crash or a power loss leaves it,
+   * nothing settled. */
+  kill(): Promise<void>;
   /** Start it again on its home and port: the same Host, its devices kept, restarted. */
   resume(): Promise<void>;
   /** Stop the Host and remove its home. */
@@ -206,6 +209,10 @@ export async function startHost({ bind = "127.0.0.1", other = null }: { bind?: s
       return socketCall(running.socket, "POST", `/api/pairing/requests/${encodeURIComponent(id)}/approve`, named, other);
     },
     halt: () => halt(running),
+    async kill() {
+      running.child.kill("SIGKILL");
+      await exited(running.child, 5_000);
+    },
     async resume() {
       running = await launch(home, port, localPort, bind, other);
       if (running.url !== url) throw new Error(`The Host came back at ${running.url}, not ${url}`);

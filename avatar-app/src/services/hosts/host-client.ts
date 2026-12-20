@@ -17,12 +17,17 @@ import {
   type AvatarView,
   type CodeOperation,
   type ConfigList,
+  type Configuration,
   type DeviceView,
   type EndpointId,
   type Hello,
   type HostStatus,
   type IssuedCode,
   type LocalState,
+  type OperationList,
+  type OperationRequestAnswer,
+  type OperationSummary,
+  type OperationView,
   type PairingDecision,
   type PairingPoll,
   type PairingRequest,
@@ -31,9 +36,11 @@ import {
   type RemoteAccess,
   type RemoteSetting,
   type RemoteStatus,
+  type RunDoctor,
   type SignedChallenge,
   type SignedDocument,
   type Scope,
+  type StopAvatar,
 } from "../../protocol";
 
 /** How long each kind of call may take, the answer's body included (plan §13.10). */
@@ -66,6 +73,13 @@ export interface HostClientOptions {
 export interface CallOptions {
   readonly signal?: AbortSignal;
 }
+
+/** What a long operation is asked for: the endpoint that starts it and its body. */
+export type OperationAsk =
+  | { readonly endpoint: "avatar.start"; readonly body: Configuration }
+  | { readonly endpoint: "avatar.stop"; readonly body: StopAvatar }
+  | { readonly endpoint: "configs.check"; readonly body: Configuration }
+  | { readonly endpoint: "doctor.run"; readonly body: RunDoctor };
 
 /** A pairing request as this device makes it: its own ID, and the hash of the credential it
  * made and keeps; the Host keeps only that hash. */
@@ -254,9 +268,9 @@ export class HostClient {
     path: string,
     schema: T,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown },
+    options: CallOptions & { auth?: boolean; body?: unknown; headers?: Record<string, string> },
   ): Promise<{ value: z.infer<T>; tls: TlsTrust | null; spki: string | null }> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { ...options.headers, Accept: "application/json" };
     if (path !== HELLO_PATH) {
       headers[VERSION_HEADER] = APP_VERSIONS.version;
       headers[PROTOCOL_HEADER] = APP_VERSIONS.protocol;
@@ -330,7 +344,13 @@ export class HostClient {
   async #call<Id extends EndpointId>(
     id: Id,
     timeoutMs: number,
-    options: CallOptions & { auth?: boolean; body?: unknown; params?: Record<string, string>; query?: Record<string, string> },
+    options: CallOptions & {
+      auth?: boolean;
+      body?: unknown;
+      headers?: Record<string, string>;
+      params?: Record<string, string>;
+      query?: Record<string, string>;
+    },
   ): Promise<z.infer<(typeof ANSWERS)[Id]>> {
     const endpoint = ENDPOINTS[id];
     const named = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
@@ -443,6 +463,52 @@ export class HostClient {
   /** `GET /api/configs` (scope `manage`). */
   configs(options: CallOptions = {}): Promise<ConfigList> {
     return this.#call("configs.list", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /**
+   * Start a long operation (scope `manage`) under `key`, the request ID the caller made and
+   * wrote down first (22 base64url characters, `Idempotency-Key`): sent again, the same
+   * request answers the operation it started, never a second one; another request under the
+   * same ID is refused (`request_conflict`). The Host has recorded the operation before it
+   * answers. A lost answer is read back with `operationRequest`, never by sending another.
+   */
+  startOperation(ask: OperationAsk, key: string, options: CallOptions = {}): Promise<OperationView> {
+    return this.#call(ask.endpoint, this.#timeouts.pairing, {
+      ...options,
+      auth: true,
+      body: ask.body,
+      headers: { "Idempotency-Key": key },
+    }).then((answer) => answer.operation);
+  }
+
+  /** `GET /api/operations` (scope `manage`): the operations the Host keeps whole, newest
+   * first, of `kind` if given, and where its record of operations stands (`journal`): a
+   * reading taken before a request, against which a read-back of that request proves it was
+   * never accepted. */
+  operations(kind: OperationSummary["kind"] | null = null, options: CallOptions = {}): Promise<OperationList> {
+    return this.#call("operations.list", this.#timeouts.read, { ...options, auth: true, ...(kind === null ? {} : { query: { kind } }) });
+  }
+
+  /** `GET /api/operations/{id}` (scope `manage`): an operation; with `wait`, once its revision
+   * passes `wait.after`, or as it is when `wait.seconds` (up to 60) end. `not_found`: no
+   * longer kept whole, its end in `details.ended` when the Host still has it. */
+  operation(id: string, wait: { readonly seconds: number; readonly after: number } | null = null, options: CallOptions = {}): Promise<OperationView> {
+    const query = wait === null ? undefined : { wait: String(wait.seconds), after: String(wait.after) };
+    const timeout = this.#timeouts.read + (wait === null ? 0 : wait.seconds * 1000);
+    return this.#call("operations.get", timeout, { ...options, auth: true, params: { id }, ...(query === undefined ? {} : { query }) }).then((answer) => answer.operation);
+  }
+
+  /** `POST /api/operations/{id}/cancel` (scope `manage`): asks it to stop; it is
+   * `cancel_requested` until its work settles, which may still end it otherwise. */
+  cancelOperation(id: string, options: CallOptions = {}): Promise<OperationView> {
+    return this.#call("operations.cancel", this.#timeouts.pairing, { ...options, auth: true, params: { id }, body: {} }).then((answer) => answer.operation);
+  }
+
+  /** `GET /api/operations/requests/{key}` (scope `manage`): what became of the request named
+   * `key`: its operation kept whole, or ended without its result, or none, with where the
+   * record stands. Never starts anything. */
+  operationRequest(key: string, options: CallOptions = {}): Promise<OperationRequestAnswer> {
+    return this.#call("operations.request", this.#timeouts.read, { ...options, auth: true, params: { key } });
   }
 
   /** `POST /api/pairing/codes` (scope `pair`): a new invitation, the code before it invalidated

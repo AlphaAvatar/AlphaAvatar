@@ -50,6 +50,8 @@ if TYPE_CHECKING:
 
 RUN_FILE = "host.json"
 LOCK_FILE = "host.lock"
+# An operation's terminal states; ``interrupted``: the Host stopped under it without settling it.
+ENDED = ("succeeded", "failed", "canceled", "interrupted")
 
 
 class HostUnavailable(Exception):
@@ -243,7 +245,7 @@ class HostClient:
 
     def settle(self, operation: dict[str, Any], *, on_change: Any = None) -> dict[str, Any]:
         """The operation once it ends, waiting on the Host; ``on_change`` sees each change."""
-        while operation["state"] not in ("succeeded", "failed", "canceled"):
+        while operation["state"] not in ENDED:
             path = f"/api/operations/{operation['id']}?wait=30&after={operation['revision']}"
             status, answer = self.call("GET", path)
             if status != 200:

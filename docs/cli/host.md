@@ -643,7 +643,8 @@ hash of all of it.
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
-| `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list, read (`?wait=` seconds for the next change), cancel |
+| `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
+| `GET /api/operations/requests/{key}` | manage | What became of the request named `key`: its operation, ended without its result, or none, with where the record stands; never starts anything |
 | `POST /api/pairing/codes`, `GET /api/pairing` | pair | A new code and its invitation (at `url`, if given, then every route of the Host's document, each answered with its source in `routes`), named by `operation` (22 base64url characters): sent again while the Host keeps it, the code it made, never a second one. With `replaces` (the generation the caller last saw, or null), made only while that is still the current code; else `pairing_code_changed`, nothing made, so a creation arriving late never ends a newer code or its waiting requests. The current one and its requests |
 | `GET /api/pairing/codes/operations/{operation}` | pair | What became of the code asked for as `operation` (`pending`, `done` with the code as it is now, `failed`); never makes one. `not_found`: no record of it now, which says neither that it ended nor that it was never made (it may not have arrived yet); the current code is left as it is |
 | `PUT /api/pairing/requests/{id}` | anyone | A device's request under its own ID: the code, a name, the scopes and its credential's hash; the same again finds the same request |
@@ -667,10 +668,26 @@ hash of all of it.
   operation: `queued`, `running`, then `succeeded`, `failed` or `canceled`. Canceling marks
   `cancel_requested` until the work settles. Its `phase` says where it is; its `result` holds the
   run, the check's answer or Doctor's report with the revision of each configuration file it read.
-  A canceled Doctor keeps the report of what finished. An `Idempotency-Key` header returns the
-  same operation for a repeated request of the same kind, while that operation is kept (running,
-  or among the last 64 ended); the request's body and caller are not compared, and keys do not
-  outlive the Host. One Avatar start or stop, and one Doctor, at a time.
+  A canceled Doctor keeps the report of what finished. One Avatar start or stop, and one Doctor,
+  at a time.
+- **A request ID** (`Idempotency-Key`, 22 base64url characters the caller makes) names one
+  request of one caller. Sent again, the same request from the same caller (the same endpoint and
+  body, as parsed) answers the operation it started, whatever its state, and nothing runs again;
+  from another caller, or for another request, it is refused with `request_conflict` (409, the
+  operation in `details`). The operation is recorded before the Host answers and before its work
+  begins (`settings/host/operations`, see the
+  [application home](../layouts/application-home.md)), so a request whose answer was lost is read
+  back by its ID (`GET /api/operations/requests/{key}`), also after the Host restarted. An
+  operation the Host was stopped under without settling it (killed, a power loss) is
+  `interrupted`: whether its work changed anything is not known, so what it acts on is to be read
+  as it is now. A Host stopping as usual cancels what runs, as before.
+- **What is kept.** Running operations, and the last 64 ended whole; then up to 1,024 more ended
+  without their result (a repeat of one is refused with `operation_ended`, how it ended in
+  `details`); older ones are forgotten. Every list and read-back gives where the record stands
+  (`journal`: `epoch`, `sequence`, `forgotten_through`): a request ID found nowhere was never
+  accepted only if a reading taken before the request has the same `epoch` and a `sequence` at or
+  above `forgotten_through`; otherwise what became of it is not known. Leaving or losing a
+  connection never cancels an operation: only `POST .../cancel` does.
 - **A configuration** is a bundle by its name or a file by its absolute path: a relative one is
   refused, as the Host would read it from its own directory. `alphaavatar start` makes a relative
   path absolute before it asks.

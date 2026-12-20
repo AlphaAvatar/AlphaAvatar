@@ -16,16 +16,30 @@ terminal state, whoever asked for it and however it ends.
 
 A record says what runs (``kind``, ``target``), where it is (``phase``, ``progress`` when the
 work can count), and how it ended: ``succeeded`` with its result, ``failed`` with a stable code
-and a message safe to show, or ``canceled``. Asking to cancel marks ``cancel_requested``; only
-the work settling makes it ``canceled``, so a caller never mistakes the request for the end.
-Each change raises ``revision``, which ``wait`` blocks on. Terminal records are kept, the most
-recent first, up to a bound.
+and a message safe to show, ``canceled``, or ``interrupted`` when the Host stopped without
+settling it. Asking to cancel marks ``cancel_requested``; only the work settling makes it
+``canceled``, so a caller never mistakes the request for the end. Each change raises
+``revision``, which ``wait`` blocks on. The work belongs to the Host: a caller leaving, or its
+connection ending, changes nothing.
+
+A request ID names what a caller asked for. Asked again by the same caller for the same thing, it
+answers the operation it started, whatever that operation's state; for another caller or another
+request it is refused (``request_conflict``) and nothing runs. ``start`` accepts one request
+at a time, to its end once begun: the repeat check, the caller's own check, then the operation
+recorded before its work begins and before anyone is answered.
+
+With its record (``load``), operations and their request IDs outlive the Host. Ended ones are kept
+whole up to ``keep``, then without their result up to ``forget``; ``journal`` says how far back
+the record goes, so a caller can tell an operation never accepted from one no longer kept.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
+import re
 import secrets
 import time
 from collections import OrderedDict
@@ -39,12 +53,22 @@ from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
 from .enums import OperationState
-from .schemas import Operation
+from .journal import Journal
+from .schemas import EndedOperation, JournalPosition, Operation, OperationRequest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ...security.schemas import Principal
 
 logger = logging.getLogger(__name__)
+
+REQUEST_KEY = re.compile(r"[A-Za-z0-9_-]{22}")  # A request ID: 128 bits, base64url, the caller's
+INTERRUPTED = {
+    "code": "interrupted",
+    "message": "The Host stopped before this operation ended: what it changed is not known; "
+    "read what it acts on as it is now",
+}
 
 
 class Progress:
@@ -67,22 +91,57 @@ class Progress:
 Work = Callable[[Progress], Awaitable[Any]]
 
 
+def requested(
+    principal: Principal, key: str | None, endpoint: str, body: Any
+) -> OperationRequest | None:
+    """The request ID ``key`` a caller named, with who calls and the SHA-256 of what it asks (the
+    endpoint and its body as parsed, defaults included): what a repeat is compared with. Only the
+    hash is kept, whatever the body holds."""
+    if key is None:
+        return None
+    if not REQUEST_KEY.fullmatch(key):
+        raise ManagementError("invalid_request", "A request ID is 22 base64url characters")
+
+    caller = principal.kind.value
+    if principal.device_id is not None:
+        caller = f"device:{principal.device_id}"
+    asked = json.dumps({"endpoint": endpoint, "body": body}, sort_keys=True, separators=(",", ":"))
+    return OperationRequest(caller, key, hashlib.sha256(asked.encode()).hexdigest())
+
+
 class Operations:
     """Every long operation of one Host: started here, awaited here, closed with the Host."""
 
-    def __init__(self, *, keep: int = 64) -> None:
-        # How many ended operations stay listed, and what redacts their messages.
-        self._keep = keep
+    def __init__(self, *, keep: int = 64, forget: int = 1024) -> None:
+        # How many ended operations stay whole, then without their result; what redacts
+        # their messages.
+        self._keep, self._forget = keep, forget
         self._redact = Redactor()
 
-        # The operations, newest last; the tasks of those still running; idempotency keys.
+        # The operations kept whole, newest last; the ended ones kept without their result,
+        # oldest first; the tasks of those still running; each request ID's operation.
         self._records: OrderedDict[str, Operation] = OrderedDict()
+        self._ended: OrderedDict[str, EndedOperation] = OrderedDict()
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._keys: dict[tuple[str, str], str] = {}  # (kind, key) -> operation ID
+        self._keys: dict[str, Operation | EndedOperation] = {}
+
+        # The record kept across restarts (none until loaded: memory only) and where it stands;
+        # what serializes accepting and the record's writes; the work on the record under way.
+        self._journal: Journal | None = None
+        self._epoch = secrets.token_hex(8)
+        self._sequence = 0
+        self._forgotten = 0
+        self._accepting = asyncio.Lock()
+        self._writing = asyncio.Lock()
+        self._writes: set[asyncio.Task[None]] = set()
 
         # Lifecycle: what waiters block on, and whether the Host is closing.
         self._changed = asyncio.Condition()
         self._closing = False
+
+    @property
+    def journal(self) -> JournalPosition:
+        return JournalPosition(self._epoch, self._sequence, self._forgotten)
 
     @staticmethod
     def _observe(task: asyncio.Future[Any]) -> None:
@@ -108,22 +167,148 @@ class Operations:
         reason = "the Host is stopping" if self._closing else "canceled on request"
         return {"code": "canceled", "message": reason}
 
-    def _prune(self) -> None:
-        """Forget the ended operations past the bound, the longest ended first: one that just
-        ended stays, however long ago it started, for whoever waits on its result."""
+    """Record"""
+
+    async def _written(self, prepare: Callable[[], Callable[[], None] | None]) -> None:
+        # One write at a time, prepared under the lock: the last one holds the latest state.
+        async with self._writing:
+            if (write := prepare()) is not None:
+                await asyncio.to_thread(write)
+
+    async def _write(self, prepare: Callable[[], Callable[[], None] | None]) -> None:
+        """Write to the record what ``prepare`` gives, to the end however the caller is
+        canceled; a failure is the caller's."""
+        task = asyncio.ensure_future(self._written(prepare))
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        await asyncio.shield(task)
+
+    def _saving(self, operation: Operation) -> Callable[[], None] | None:
+        if self._journal is None:
+            return None
+        return partial(self._journal.save, operation.id, operation.stored())
+
+    async def _save(self, operation: Operation) -> None:
+        """The operation as it is now, written; a failure is logged: it runs on regardless."""
+        if self._journal is None:
+            return
+        try:
+            await self._write(lambda: self._saving(operation))
+        except Exception as error:
+            logger.error("Cannot record operation id=%s error=%r", operation.id, error)
+
+    def _prune(self) -> tuple[list[Operation], list[EndedOperation]]:
+        """Keep the newest ended operations whole, the longest ended first given up, then
+        forget the oldest of those kept without their result: what was given up and forgotten.
+        One that just ended stays whole, however long ago it started, for whoever waits on it."""
         ended = sorted(
             (record for record in self._records.values() if record.terminal),
             key=lambda record: record.ended_at or 0.0,
         )
-        for record in ended[: max(0, len(ended) - self._keep)]:
+        given_up = ended[: max(0, len(ended) - self._keep)]
+        for record in given_up:
             del self._records[record.id]
-            self._keys = {k: v for k, v in self._keys.items() if v != record.id}
+            self._ended[record.id] = summary = record.ended()
+            if record.request is not None and self._keys.get(record.request.key) is record:
+                self._keys[record.request.key] = summary
+
+        forgotten = []
+        while len(self._ended) > self._forget:
+            _, summary = self._ended.popitem(last=False)
+            forgotten.append(summary)
+            if summary.request is not None and self._keys.get(summary.request.key) is summary:
+                del self._keys[summary.request.key]
+            self._forgotten = max(self._forgotten, summary.sequence)
+        return given_up, forgotten
+
+    def _pruning(
+        self, given_up: list[Operation], forgotten: list[EndedOperation]
+    ) -> Callable[[], None] | None:
+        if self._journal is None or not (given_up or forgotten):
+            return None
+
+        journal, epoch, through = self._journal, self._epoch, self._forgotten
+        kept = list(self._ended.values())
+
+        def write() -> None:
+            # Each step leaves a record a restart reads right: the horizon first, then the
+            # ended ones (a full record still there wins over its summary), the files last.
+            if forgotten:
+                journal.save_state(epoch, through)
+            journal.save_ended(kept)
+            for record in given_up:
+                journal.remove(record.id)
+
+        return write
+
+    async def _pruned(self, given_up: list[Operation], forgotten: list[EndedOperation]) -> None:
+        if self._journal is None or not (given_up or forgotten):
+            return
+        try:
+            await self._write(lambda: self._pruning(given_up, forgotten))
+        except Exception as error:
+            logger.error("Cannot record ended operations error=%r", error)
+
+    async def _recorded(
+        self, operation: Operation, given_up: list[Operation], forgotten: list[EndedOperation]
+    ) -> None:
+        await self._save(operation)
+        await self._pruned(given_up, forgotten)
+
+    def _spawn(self, work: Awaitable[Any]) -> asyncio.Future[Any]:
+        """Work on the record that runs to its end whoever awaits it; ``aclose`` waits for it."""
+        task = asyncio.ensure_future(work)
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        task.add_done_callback(self._observe)
+        return task
+
+    def _settle(self, operation: Operation) -> asyncio.Future[Any]:
+        """An operation that just ended: the kept ones pruned at once, then both written, to the
+        end whatever cancels its caller."""
+        given_up, forgotten = self._prune()
+        return self._spawn(self._recorded(operation, given_up, forgotten))
+
+    async def load(self, directory: Path) -> None:
+        """Read the Host's record and keep it from now on. An operation it holds that had not
+        ended is ``interrupted``: the Host that ran it stopped without settling it, so whether
+        its work changed anything is not known."""
+        journal = Journal(directory)
+        contents = await asyncio.to_thread(journal.load)
+        self._journal = journal
+        self._epoch, self._forgotten = contents.epoch, contents.forgotten_through
+
+        now, interrupted = time.time(), []
+        for operation in sorted(contents.operations, key=lambda record: record.sequence):
+            if not operation.terminal:
+                operation.state, operation.phase = OperationState.INTERRUPTED, "interrupted"
+                operation.error, operation.ended_at = dict(INTERRUPTED), now
+                interrupted.append(operation)
+            self._records[operation.id] = operation
+            if operation.request is not None:
+                self._keys[operation.request.key] = operation
+        for summary in sorted(contents.ended, key=lambda item: item.sequence):
+            if summary.id in self._records:  # Stopped between two writes: the whole one wins
+                continue
+            self._ended[summary.id] = summary
+            if summary.request is not None:
+                self._keys.setdefault(summary.request.key, summary)
+
+        sequences = [o.sequence for o in contents.operations] + [e.sequence for e in contents.ended]
+        self._sequence = max([self._forgotten, *sequences])
+        for operation in interrupted:
+            logger.warning("Operation interrupted id=%s kind=%s", operation.id, operation.kind)
+            await self._save(operation)
+        await self._pruned(*self._prune())
+
+    """Work"""
 
     async def _run(self, operation: Operation, work: Work) -> None:
-        self._change(
-            operation, state=OperationState.RUNNING, phase="running", started_at=time.time()
-        )
         try:
+            # Not written: begun or not, one the Host stops under is interrupted all the same.
+            self._change(
+                operation, state=OperationState.RUNNING, phase="running", started_at=time.time()
+            )
             result = await work(Progress(operation, partial(self._change, operation)))
         except asyncio.CancelledError:
             # Cancellation is this operation's outcome, not its caller's: nothing awaits it.
@@ -153,37 +338,110 @@ class Operations:
             self._change(
                 operation, state=OperationState.SUCCEEDED, result=result, ended_at=time.time()
             )
-        finally:
-            self._tasks.pop(operation.id, None)
-            self._prune()
+        # Its end is written whatever cancels this task now, the Host closing included.
+        await asyncio.shield(self._settle(operation))
 
-    def start(
+    def _run_done(self, operation: Operation, task: asyncio.Task[None]) -> None:
+        self._tasks.pop(operation.id, None)
+        self._observe(task)
+        if not operation.terminal:
+            # Canceled before its work began (or as its end was written): it ends canceled.
+            self._change(
+                operation,
+                state=OperationState.CANCELED,
+                error=self._canceled(),
+                ended_at=time.time(),
+            )
+            self._settle(operation)
+
+    def _repeat(self, request: OperationRequest | None) -> Operation | None:
+        """The operation ``request`` started, when it asks again what it asked (the same caller,
+        the same request). Refused, and nothing started: a request ID another caller or another
+        request used, and a repeat of an operation that ended and is kept only without its result
+        (``details``: how it ended)."""
+        known = None if request is None else self._keys.get(request.key)
+        if known is None:
+            return None
+        if known.request != request:
+            raise ManagementError(
+                "request_conflict",
+                "This request ID was used for another request",
+                result={"operation": known.id},
+            )
+        if isinstance(known, EndedOperation):
+            raise ManagementError(
+                "operation_ended",
+                f"This request's operation already {known.state.value}; its result is no longer "
+                "kept",
+                result={"ended": known.to_dict()},
+            )
+        return known
+
+    async def _accepted(
+        self,
+        operation: Operation,
+        work: Work,
+        check: Callable[[], None] | None,
+        started: Callable[[Operation], None] | None,
+    ) -> Operation:
+        async with self._accepting:
+            if (known := self._repeat(operation.request)) is not None:
+                return known
+            if self._closing:
+                raise ManagementError("host_stopping", "The Host is stopping")
+            if check is not None:
+                check()
+
+            self._sequence += 1
+            operation.sequence = self._sequence
+            try:
+                await self._write(lambda: self._saving(operation))
+            except Exception as error:
+                logger.error("Cannot record operation kind=%s error=%r", operation.kind, error)
+                raise ManagementError(
+                    "operations_unavailable",
+                    "The Host cannot record the operation, so it did not start it",
+                ) from None
+
+            self._records[operation.id] = operation
+            if operation.request is not None:
+                self._keys[operation.request.key] = operation
+            if started is not None:
+                started(operation)
+            if self._closing:  # Closed while it was written: recorded, it never begins.
+                self._change(
+                    operation,
+                    state=OperationState.CANCELED,
+                    error=self._canceled(),
+                    ended_at=time.time(),
+                )
+                self._settle(operation)
+                return operation
+
+            name = f"operation_{operation.kind}"
+            task = asyncio.create_task(self._run(operation, work), name=name)
+            task.add_done_callback(partial(self._run_done, operation))
+            self._tasks[operation.id] = task
+            return operation
+
+    async def start(
         self,
         kind: str,
         work: Work,
         *,
         target: dict[str, Any] | None = None,
-        key: str | None = None,
+        request: OperationRequest | None = None,
         cancellable: bool = True,
+        check: Callable[[], None] | None = None,
+        started: Callable[[Operation], None] | None = None,
     ) -> Operation:
-        """Accept ``work`` as a new operation, or return the one ``key`` already started."""
-        if self._closing:
-            raise ManagementError("host_stopping", "The Host is stopping")
-        if key is not None and (known := self._keys.get((kind, key))) in self._records:
-            return self._records[known]
-
-        operation = Operation(secrets.token_hex(8), kind, target or {}, cancellable)
-        self._records[operation.id] = operation
-        if key is not None:
-            self._keys[(kind, key)] = operation.id
-        task = asyncio.create_task(self._run(operation, work), name=f"operation_{kind}")
-        task.add_done_callback(self._observe)
-        self._tasks[operation.id] = task
-        return operation
-
-    def keyed(self, kind: str, key: str) -> Operation | None:
-        """The operation of ``kind`` that idempotency key ``key`` started, while it is kept."""
-        return self._records.get(self._keys.get((kind, key), ""))
+        """Accept a request for ``work``: the operation ``request`` already started, when it
+        repeats one; else, once ``check`` refused nothing (it raises to refuse), a new
+        operation, recorded before its work begins and before anyone is answered, ``started``
+        told of it before its work's first step. One acceptance at a time, each finished once
+        begun, however its caller is canceled. Refused when it cannot be recorded."""
+        operation = Operation(secrets.token_hex(8), kind, target or {}, cancellable, request)
+        return await asyncio.shield(self._spawn(self._accepted(operation, work, check, started)))
 
     def get(self, operation_id: str) -> Operation | None:
         return self._records.get(operation_id)
@@ -196,12 +454,18 @@ class Operations:
 
     def _found(self, operation_id: str) -> Operation:
         operation = self._records.get(operation_id)
-        if operation is None:
-            raise ManagementError("not_found", "No such operation (or no longer kept)")
-        return operation
+        if operation is not None:
+            return operation
+        if (summary := self._ended.get(operation_id)) is not None:
+            raise ManagementError(
+                "not_found",
+                f"The operation {summary.state.value} and is no longer kept whole",
+                result={"ended": summary.to_dict()},
+            )
+        raise ManagementError("not_found", "No such operation (or no longer kept)")
 
     def listed(self, principal: Principal, kind: str | None = None) -> list[Operation]:
-        """The operations kept, newest first, of ``kind`` if given."""
+        """The operations kept whole, newest first, of ``kind`` if given."""
         permit(principal, Action.OPERATIONS_READ)
         return [operation for operation in self.recent() if kind in (None, operation.kind)]
 
@@ -209,6 +473,22 @@ class Operations:
         """The operation ``operation_id``, while it is kept; ``wait`` follows its changes."""
         permit(principal, Action.OPERATIONS_READ)
         return self._found(operation_id)
+
+    def lookup(self, principal: Principal, key: str) -> dict[str, Any]:
+        """What became of the request named ``key``: its operation, kept whole or ended without
+        its result, or none, with where the record stands. None proves the request was never
+        accepted only to a caller whose reading of the record, taken before it asked, has this
+        ``epoch`` and a ``sequence`` at or above ``forgotten_through``; else it is not known."""
+        permit(principal, Action.OPERATIONS_READ)
+        known = self._keys.get(key)
+        found = "operation" if isinstance(known, Operation) else "ended" if known else "none"
+        return {
+            "key": key,
+            "found": found,
+            "operation": known.to_dict() if isinstance(known, Operation) else None,
+            "ended": known.to_dict() if isinstance(known, EndedOperation) else None,
+            "journal": self.journal.to_dict(),
+        }
 
     def cancel(self, principal: Principal, operation_id: str) -> Operation:
         """Ask the operation to stop: ``cancel_requested`` until its work settles."""
@@ -221,6 +501,7 @@ class Operations:
 
         if operation.state != OperationState.CANCEL_REQUESTED:
             self._change(operation, state=OperationState.CANCEL_REQUESTED, phase="canceling")
+            self._spawn(self._save(operation))
             if (task := self._tasks.get(operation_id)) is not None:
                 task.cancel()
         return operation
@@ -248,9 +529,12 @@ class Operations:
         return operation
 
     async def aclose(self) -> None:
-        """Cancel what still runs and wait for every operation to reach its terminal state."""
+        """Cancel what still runs, wait for every operation to reach its terminal state, and
+        for the record to hold it."""
         self._closing = True
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        while self._writes:
+            await asyncio.gather(*list(self._writes), return_exceptions=True)

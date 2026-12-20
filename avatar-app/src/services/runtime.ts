@@ -12,6 +12,7 @@ import type { BorrowedSupervisor } from "./connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
 import { NearbyHosts, type BorrowedNearby } from "./hosts/nearby";
 import { RouteProber } from "./hosts/routes";
+import { HeldOperations } from "./operations/held-operations";
 import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
 import { SaveModes, type BorrowedSaveModes } from "./hosts/save-mode";
 import { PairingService, type BorrowedPairing } from "./pairing/pairing";
@@ -78,6 +79,9 @@ export interface AppServices {
   /** Changes sent to Hosts from Devices & access whose outcome is not known yet, kept apart
    * from any page. */
   readonly changes: HeldChanges;
+  /** Long operations asked of Hosts (an Avatar's start or stop, a check, Doctor), written down
+   * before they are sent and kept until what became of them is shown. */
+  readonly operations: HeldOperations;
   /** What this device found when it tried Hosts' routes from outside (remote access). */
   readonly evidence: ReachEvidence;
   /** This App's own preferences on this device (its interface language). */
@@ -157,6 +161,7 @@ export class AppRuntime {
       localHost: this.#localHost,
       pairing: this.#pairing,
       changes: new HeldChanges({ records, lock }),
+      operations: new HeldOperations({ records, lock }),
       evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),

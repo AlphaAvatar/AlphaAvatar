@@ -38,9 +38,17 @@ class OperationError(Answer):
     message: str
 
 
+class RequestedBy(Answer):
+    """Who asked for an operation: the Host's own user, or a paired device by its ID."""
+
+    kind: Literal["owner", "device"]
+    device: str | None
+
+
 class OperationSummary(Answer):
     """An operation without its result, as lists show it: a report can be large. ``target``
-    is what was asked for, its kind's own; ``progress`` null is indeterminate, not none."""
+    is what was asked for, its kind's own; ``progress`` null is indeterminate, not none.
+    ``key`` is the request ID it was asked with (null: none), ``requested_by`` who asked."""
 
     id: str
     kind: OperationKind
@@ -50,6 +58,8 @@ class OperationSummary(Answer):
     progress: Progress | None
     cancellable: bool
     error: OperationError | None
+    key: str | None
+    requested_by: RequestedBy | None
     created_at: str
     started_at: str | None
     ended_at: str | None
@@ -66,8 +76,44 @@ class OperationAnswer(Answer):
     operation: OperationView
 
 
+class Journal(Answer):
+    """Where the Host's record of operations stands. An operation accepted after a reading of
+    the same ``epoch`` is still kept, at least ended, while ``forgotten_through`` is at or below
+    that reading's ``sequence``: a request ID found in neither was then never accepted."""
+
+    epoch: str
+    sequence: int
+    forgotten_through: int
+
+
 class OperationList(Answer):
     operations: list[OperationSummary]
+    journal: Journal
+
+
+class EndedOperationView(Answer):
+    """An ended operation kept without its result: how it ended and who asked for it."""
+
+    id: str
+    kind: OperationKind
+    state: OperationState
+    error: OperationError | None
+    key: str | None
+    requested_by: RequestedBy | None
+    created_at: str
+    ended_at: str | None
+
+
+class OperationRequestAnswer(Answer):
+    """What became of the request named ``key``: its ``operation`` kept whole, or ``ended``
+    without its result, or ``none``. None proves it was never accepted only beside a reading
+    of ``journal`` taken before the request, as ``Journal`` says; else it is not known."""
+
+    key: str
+    found: Literal["operation", "ended", "none"]
+    operation: OperationView | None
+    ended: EndedOperationView | None
+    journal: Journal
 
 
 class OperationsQuery(Query):

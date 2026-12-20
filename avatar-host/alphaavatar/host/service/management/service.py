@@ -475,6 +475,7 @@ class HostService:
                 await self.own_tls()
             await self.prepare()
             await self.devices.load()
+            await self.operations.load(self.paths.host.operations_dir)
             await self.listeners.start(ManagementAPI(self).application, self._served)
             await self.remote.load()
             await asyncio.to_thread(self._write_run_file)
@@ -524,7 +525,7 @@ class HostService:
         await self._start()
         try:
             if avatar is not None:
-                self.avatar.start(OWNER, avatar[0], avatar[1])
+                await self.avatar.start(OWNER, avatar[0], avatar[1])
             waits = [asyncio.ensure_future(self._stop.wait())]
             if self._bound:
                 waits.append(asyncio.ensure_future(self.avatar.ended.wait()))

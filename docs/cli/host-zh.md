@@ -242,7 +242,8 @@ limits:
 | `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
 | `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
-| `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出、读取（`?wait=` 秒数，等待下一次变化）、取消 |
+| `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出（附 Host 操作记录的当前位置）、读取（`?wait=` 秒数，等待下一次变化）、取消 |
+| `GET /api/operations/requests/{key}` | manage | 以 `key` 命名的请求后来怎样：它的操作、只留结束状态而不留结果，或没有记录，并附记录的当前位置；从不启动任何操作 |
 | `POST /api/pairing/codes`、`GET /api/pairing` | pair | 新的配对码及其邀请（给出 `url` 时先用它，再列出 Host 文档中的全部路线，每条在 `routes` 中标明来源），以 `operation`（22 个 base64url 字符）命名：Host 仍保留该操作时再次发送，得到的是它当时创建的配对码，不会再建第二个。给出 `replaces`（调用方最后看到的代次，或 null）时，只有它仍是当前配对码才会创建；否则返回 `pairing_code_changed`，什么也不创建，晚到的创建请求因此不会作废更新的配对码及其待审批申请。当前配对码及其请求 |
 | `GET /api/pairing/codes/operations/{operation}` | pair | 以 `operation` 请求的配对码的结果（`pending`、`done` 及配对码现在的状态、`failed`）；从不创建配对码。`not_found` 只表示现在没有记录，既不说明它已结束，也不说明它从未执行（请求可能还没到达）；当前配对码保持不变 |
 | `PUT /api/pairing/requests/{id}` | 任何人 | 设备用自己的 ID 提交的配对请求：配对码、名称、权限范围和凭据的哈希；再次发送相同内容得到同一个请求 |
@@ -265,8 +266,14 @@ limits:
 - **操作。** 启动或停止 Avatar、检查配置和运行 Doctor 都返回 `202` 和一个操作：先是 `queued`、`running`，再到 `succeeded`、`failed` 或 `canceled`。
   - 请求取消后，在工作真正结束前一直是 `cancel_requested`。
   - `phase` 说明进行到哪一步。`result` 里是这次运行的信息、检查结果或 Doctor 报告，并附上读取的每个配置文件的版本号。被取消的 Doctor 会保留已完成部分的报告。
-  - 带 `Idempotency-Key` 请求头重复提交同一类操作时，只要那个操作的记录还保留着（正在运行，或在最近结束的 64 个之内），就返回同一个操作；不比较请求内容和调用者，Host 重启后不再保留。
   - Avatar 的启动或停止同一时间只能有一个，Doctor 也是。
+- **请求 ID**（`Idempotency-Key`，调用者生成的 22 个 base64url 字符）对应一个调用者的一次请求。
+  - 同一调用者再次发送同样的请求（同一接口、解析后相同的请求体），返回它当初启动的操作，不论处于什么状态，不会再执行一次；换了调用者或换了请求内容，会以 `request_conflict`（409，`details` 给出那个操作）拒绝。
+  - 操作在 Host 应答之前、工作开始之前就已记录（`settings/host/operations`，见[应用 home](../layouts/application-home-zh.md)），所以应答丢失的请求可以按它的 ID 读回（`GET /api/operations/requests/{key}`），Host 重启后也可以。
+  - Host 在操作结束前被中止、没能收尾（被强制结束、断电），这个操作是 `interrupted`：不知道它的工作改变了什么，需要按现状读取它所作用的对象。Host 正常停止时，正在运行的操作照旧被取消。
+- **保留的范围。** 正在运行的操作和最近结束的 64 个保留完整记录；之后最多再保留 1024 个结束的操作，只记它们怎样结束、不留结果（重复这样的请求会以 `operation_ended` 拒绝，`details` 给出结束情况）；更早的不再保留。
+  - 每次列出和读回都附带记录的当前位置（`journal`：`epoch`、`sequence`、`forgotten_through`）。只有在请求之前读到的位置 `epoch` 相同、`sequence` 不小于现在的 `forgotten_through` 时，查不到的请求 ID 才说明从未被接受；否则无法确定它后来怎样。
+  - 离开页面或连接中断都不会取消操作，只有 `POST .../cancel` 会。
 - **配置**用 bundle 名称，或用绝对路径指定文件：相对路径会被拒绝，因为 Host 会从它自己的工作目录读取。`alphaavatar start` 在发出请求前会把相对路径转为绝对路径。
 - **版本号**是文件原始字节（包括换行符）的 SHA-256。Avatar 的运行记录它加载时实际读取的文件；检查和 Doctor 的结果记录命令运行前后的文件，运行期间文件有变化时 `files` 为 null、`files_changed` 为 true，因为无法确定命令读到的是哪个版本。
 - **已保存不等于正在运行。** 保存文件只检查它是不是 YAML 映射；是否有效以检查的结果为准，正在运行的 Avatar 会一直使用它加载时的内容，直到再次启动。

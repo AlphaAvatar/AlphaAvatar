@@ -34,7 +34,7 @@ from alphaavatar.host.service.management.api.contract import (
     VERSION_HEADER,
     protocol,
 )
-from alphaavatar.host.service.management.client import RUN_FILE, running_host
+from alphaavatar.host.service.management.client import ENDED, RUN_FILE, running_host
 from alphaavatar.host.service.management.components.avatar import AvatarLoadError
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.security.access import OWNER
@@ -141,7 +141,7 @@ class Channels:
         return await self.call(channel, "POST", path, body=named, headers=headers)
 
     async def settle(self, operation: dict) -> dict:
-        while operation["state"] not in ("succeeded", "failed", "canceled"):
+        while operation["state"] not in ENDED:
             path = f"/api/operations/{operation['id']}?wait=5&after={operation['revision']}"
             operation = (await self.call("local", "GET", path))[1]["operation"]
         return operation
@@ -600,7 +600,7 @@ async def test_a_host_start_began_ends_with_its_avatar_and_answers_starts_code(p
     running = asyncio.create_task(service.run(("demo", [])))
     while service.avatar.run is None or service.avatar.run.state != "running":
         await asyncio.sleep(0.01)
-    service.avatar.stop(OWNER)  # As a device would: the Avatar stops, and this Host with it.
+    await service.avatar.stop(OWNER)  # As a device would: the Avatar stops, and this Host with it.
     assert await asyncio.wait_for(running, 10) == 0
     assert running_host(paths) is None
 
@@ -730,6 +730,71 @@ async def test_a_relative_file_or_another_run_is_refused_by_its_code(channels):
     assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
 
 
+async def test_a_request_id_answers_its_operation_across_a_restart_and_is_read_back(
+    paths, owned_addresses, socket_root
+):
+    key, other = "U3RhcnQtcmVxdWVzdC0wMQ", "TmV2ZXItc2VudC0wMDAwMA"
+    asked = {"Idempotency-Key": key}
+
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        try:
+            before = (await reached.call("local", "GET", "/api/operations"))[1]["journal"]
+            status, first = await reached.call(
+                "local", "POST", "/api/avatar/start", body={}, headers=asked
+            )
+            started = first["operation"]
+            assert status == 202 and started["key"] == key
+            assert started["requested_by"] == {"kind": "owner", "device": None}
+
+            # Asked again: the same operation; for something else under the same ID: refused.
+            status, again = await reached.call(
+                "local", "POST", "/api/avatar/start", body={}, headers=asked
+            )
+            assert status == 202 and again["operation"]["id"] == started["id"]
+            status, refused = await reached.call(
+                "local", "POST", "/api/avatar/start", body={"target": "other"}, headers=asked
+            )
+            assert status == 409 and refused["error"]["code"] == "request_conflict"
+            assert refused["error"]["details"] == {"operation": started["id"]}
+            status, refused = await reached.call(
+                "local", "POST", "/api/avatar/start", body={}, headers={"Idempotency-Key": "x"}
+            )
+            assert status == 400 and refused["error"]["code"] == "invalid_request"
+            assert (await reached.settle(started))["state"] == "succeeded"
+
+            # Read back by its ID; one never sent is none, the record unchanged since before.
+            status, looked = await reached.call("local", "GET", f"/api/operations/requests/{key}")
+            assert status == 200 and looked["found"] == "operation"
+            assert looked["operation"]["id"] == started["id"]
+            status, none = await reached.call("local", "GET", f"/api/operations/requests/{other}")
+            assert none["found"] == "none" and none["journal"]["epoch"] == before["epoch"]
+            assert none["journal"]["forgotten_through"] <= before["sequence"]
+            path = f"/api/operations/requests/{key}"
+            assert (await reached.call("network", "GET", path))[0] == 401
+        finally:
+            await reached.close()
+
+    # Another Host process on the same home: the start is still there, ended; asked again it
+    # answers that one and starts nothing.
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        try:
+            status, again = await reached.call(
+                "local", "POST", "/api/avatar/start", body={}, headers=asked
+            )
+            assert status == 202 and again["operation"]["id"] == started["id"]
+            assert again["operation"]["state"] == "succeeded"
+            assert (await reached.call("local", "GET", "/api/avatar"))[1]["state"] == "stopped"
+            looked = (await reached.call("local", "GET", f"/api/operations/requests/{key}"))[1]
+            assert looked["operation"]["result"]["id"] == started["target"]["run"]
+            assert looked["journal"]["epoch"] == before["epoch"]
+        finally:
+            await reached.close()
+
+
 async def test_a_run_file_a_killed_host_left_is_never_taken_for_the_next(
     paths, owned_addresses, socket_root
 ):
@@ -832,14 +897,18 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
 
     monkeypatch.setattr(commands, "check_configuration", checked)
     service = host(paths)
-    operation = await service.operations.settled(service.configuration.check(OWNER, str(file), []))
+    operation = await service.operations.settled(
+        await service.configuration.check(OWNER, str(file), [])
+    )
     assert operation.result["files_changed"] is True and operation.result["files"] is None
 
     async def unchanged(target, overrides, **_):
         return {"exit_code": 0, "check": {"valid": True}}
 
     monkeypatch.setattr(commands, "check_configuration", unchanged)
-    operation = await service.operations.settled(service.configuration.check(OWNER, str(file), []))
+    operation = await service.operations.settled(
+        await service.configuration.check(OWNER, str(file), [])
+    )
     assert operation.result["files_changed"] is False
     assert set(operation.result["files"]) == {str(file), "profiles/demo/plugins/foundation/voice"}
 

@@ -276,6 +276,45 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/OperationRequestAnswer"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "operations.request",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/operations/requests/{key}",
+      "path_params": [
+        {
+          "name": "key",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/AvatarView"
       },
       "body": null,
@@ -326,7 +365,9 @@
         "forbidden",
         "origin_refused",
         "avatar_running",
+        "operation_ended",
         "operation_in_progress",
+        "request_conflict",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -334,7 +375,8 @@
         "version_mismatch",
         "rate_limited",
         "internal",
-        "host_stopping"
+        "host_stopping",
+        "operations_unavailable"
       ],
       "headers": [
         {
@@ -344,13 +386,19 @@
       ],
       "id": "avatar.start",
       "idempotency": {
-        "compares_body": false,
-        "compares_caller": false,
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
         "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
         "header": "Idempotency-Key",
-        "kept": "while_the_operation_is_kept",
-        "scope": "operation_kind",
-        "survives_restart": false
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
       },
       "method": "POST",
       "path": "/api/avatar/start",
@@ -382,7 +430,9 @@
         "origin_refused",
         "avatar_changed",
         "avatar_not_running",
+        "operation_ended",
         "operation_in_progress",
+        "request_conflict",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -390,7 +440,8 @@
         "version_mismatch",
         "rate_limited",
         "internal",
-        "host_stopping"
+        "host_stopping",
+        "operations_unavailable"
       ],
       "headers": [
         {
@@ -400,13 +451,19 @@
       ],
       "id": "avatar.stop",
       "idempotency": {
-        "compares_body": false,
-        "compares_caller": false,
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
         "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
         "header": "Idempotency-Key",
-        "kept": "while_the_operation_is_kept",
-        "scope": "operation_kind",
-        "survives_restart": false
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
       },
       "method": "POST",
       "path": "/api/avatar/stop",
@@ -544,6 +601,8 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "operation_ended",
+        "request_conflict",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -551,7 +610,8 @@
         "version_mismatch",
         "rate_limited",
         "internal",
-        "host_stopping"
+        "host_stopping",
+        "operations_unavailable"
       ],
       "headers": [
         {
@@ -561,13 +621,19 @@
       ],
       "id": "configs.check",
       "idempotency": {
-        "compares_body": false,
-        "compares_caller": false,
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
         "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
         "header": "Idempotency-Key",
-        "kept": "while_the_operation_is_kept",
-        "scope": "operation_kind",
-        "survives_restart": false
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
       },
       "method": "POST",
       "path": "/api/configs/check",
@@ -807,7 +873,9 @@
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "operation_ended",
         "operation_in_progress",
+        "request_conflict",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -815,7 +883,8 @@
         "version_mismatch",
         "rate_limited",
         "internal",
-        "host_stopping"
+        "host_stopping",
+        "operations_unavailable"
       ],
       "headers": [
         {
@@ -825,13 +894,19 @@
       ],
       "id": "doctor.run",
       "idempotency": {
-        "compares_body": false,
-        "compares_caller": false,
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
         "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
         "header": "Idempotency-Key",
-        "kept": "while_the_operation_is_kept",
-        "scope": "operation_kind",
-        "survives_restart": false
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
       },
       "method": "POST",
       "path": "/api/doctor",
@@ -1795,6 +1870,10 @@
       "details": null,
       "status": 409
     },
+    "operations_unavailable": {
+      "details": null,
+      "status": 503
+    },
     "origin_refused": {
       "details": null,
       "status": 403
@@ -1867,6 +1946,7 @@
   },
   "operation_errors": [
     "canceled",
+    "interrupted",
     "command_failed",
     "command_output",
     "avatar_configuration",
@@ -1880,7 +1960,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "e02781435e2bb08e",
+  "protocol": "344b5a9b7ccf9caa",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2789,6 +2869,80 @@
       ],
       "type": "object"
     },
+    "EndedOperationView": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/OperationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "avatar.start",
+            "avatar.stop",
+            "config.check",
+            "doctor"
+          ],
+          "type": "string"
+        },
+        "requested_by": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RequestedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/OperationState"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "error",
+        "key",
+        "requested_by",
+        "created_at",
+        "ended_at"
+      ],
+      "type": "object"
+    },
     "ErrorEnvelope": {
       "additionalProperties": false,
       "properties": {
@@ -3135,6 +3289,26 @@
       ],
       "type": "object"
     },
+    "Journal": {
+      "additionalProperties": false,
+      "properties": {
+        "epoch": {
+          "type": "string"
+        },
+        "forgotten_through": {
+          "type": "integer"
+        },
+        "sequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch",
+        "sequence",
+        "forgotten_through"
+      ],
+      "type": "object"
+    },
     "LocalOperation": {
       "additionalProperties": false,
       "properties": {
@@ -3443,6 +3617,9 @@
     "OperationList": {
       "additionalProperties": false,
       "properties": {
+        "journal": {
+          "$ref": "#/schemas/Journal"
+        },
         "operations": {
           "items": {
             "$ref": "#/schemas/OperationSummary"
@@ -3451,7 +3628,55 @@
         }
       },
       "required": [
-        "operations"
+        "operations",
+        "journal"
+      ],
+      "type": "object"
+    },
+    "OperationRequestAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/EndedOperationView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "found": {
+          "enum": [
+            "operation",
+            "ended",
+            "none"
+          ],
+          "type": "string"
+        },
+        "journal": {
+          "$ref": "#/schemas/Journal"
+        },
+        "key": {
+          "type": "string"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/OperationView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "found",
+        "operation",
+        "ended",
+        "journal"
       ],
       "type": "object"
     },
@@ -3462,7 +3687,8 @@
         "cancel_requested",
         "succeeded",
         "failed",
-        "canceled"
+        "canceled",
+        "interrupted"
       ],
       "type": "string"
     },
@@ -3498,6 +3724,16 @@
         "id": {
           "type": "string"
         },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "enum": [
             "avatar.start",
@@ -3514,6 +3750,16 @@
           "anyOf": [
             {
               "$ref": "#/schemas/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_by": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RequestedBy"
             },
             {
               "type": "null"
@@ -3550,6 +3796,8 @@
         "progress",
         "cancellable",
         "error",
+        "key",
+        "requested_by",
         "created_at",
         "started_at",
         "ended_at",
@@ -3589,6 +3837,16 @@
         "id": {
           "type": "string"
         },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "enum": [
             "avatar.start",
@@ -3605,6 +3863,16 @@
           "anyOf": [
             {
               "$ref": "#/schemas/Progress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_by": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RequestedBy"
             },
             {
               "type": "null"
@@ -3642,6 +3910,8 @@
         "progress",
         "cancellable",
         "error",
+        "key",
+        "requested_by",
         "created_at",
         "started_at",
         "ended_at",
@@ -4546,6 +4816,33 @@
       ],
       "type": "string"
     },
+    "RequestedBy": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "owner",
+            "device"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "device"
+      ],
+      "type": "object"
+    },
     "RouteSource": {
       "enum": [
         "asked",
@@ -4843,7 +5140,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 7,
+  "semantic_revision": 8,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

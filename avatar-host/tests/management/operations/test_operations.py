@@ -42,9 +42,10 @@ async def test_an_operation_succeeds_fails_or_is_canceled_and_says_which():
     async def broken(progress):
         raise RuntimeError("OPENAI_API_KEY=sk-not-shown")
 
-    ok, no, bad = (
-        operations.start(kind, work) for kind, work in (("a", done), ("b", refused), ("c", broken))
-    )
+    ok, no, bad = [
+        await operations.start(kind, work)
+        for kind, work in (("a", done), ("b", refused), ("c", broken))
+    ]
     for operation in (ok, no, bad):
         await operations.settled(operation)
 
@@ -68,7 +69,7 @@ async def test_cancel_is_requested_until_the_work_settles_and_keeps_what_it_retu
             await released.wait()  # Its cleanup, which the cancellation waits for.
             raise ManagementError("canceled", "Stopped", result={"kept": 1})
 
-    operation = operations.start("slow", slow)
+    operation = await operations.start("slow", slow)
     await asyncio.sleep(0)
     operations.cancel(OWNER, operation.id)
     assert operation.state == OperationState.CANCEL_REQUESTED and not operation.terminal
@@ -83,16 +84,16 @@ async def test_cancel_is_requested_until_the_work_settles_and_keeps_what_it_retu
 
 async def test_closing_cancels_what_runs_as_the_host_stopping():
     operations = Operations()
-    operation = operations.start("slow", lambda progress: asyncio.sleep(60))
+    operation = await operations.start("slow", lambda progress: asyncio.sleep(60))
     await asyncio.sleep(0)
     await operations.aclose()
     assert operation.state == OperationState.CANCELED
     assert operation.error["message"] == "the Host is stopping"
     with pytest.raises(ManagementError, match="stopping"):
-        operations.start("late", lambda progress: asyncio.sleep(0))
+        await operations.start("late", lambda progress: asyncio.sleep(0))
 
 
-async def test_a_waiter_wakes_on_the_next_change_and_a_key_returns_the_same_operation():
+async def test_a_waiter_wakes_on_the_next_change():
     operations = Operations()
     gate = asyncio.Event()
 
@@ -100,9 +101,7 @@ async def test_a_waiter_wakes_on_the_next_change_and_a_key_returns_the_same_oper
         await gate.wait()
         progress.phase("after the gate")
 
-    operation = operations.start("gated", gated, key="k")
-    assert operations.start("gated", gated, key="k") is operation
-    assert operations.keyed("gated", "k") is operation
+    operation = await operations.start("gated", gated)
     await asyncio.sleep(0)
     seen = operation.revision
     waiting = asyncio.create_task(operations.wait(operation.id, after=seen, timeout=5))
@@ -115,9 +114,9 @@ async def test_a_waiter_wakes_on_the_next_change_and_a_key_returns_the_same_oper
 async def test_an_operation_that_just_ended_is_kept_however_long_it_ran():
     operations = Operations(keep=2)
     gate = asyncio.Event()
-    long = operations.start("long", lambda progress: gate.wait())
+    long = await operations.start("long", lambda progress: gate.wait())
     for index in range(3):
-        quick = operations.start(f"quick{index}", lambda progress: asyncio.sleep(0))
+        quick = await operations.start(f"quick{index}", lambda progress: asyncio.sleep(0))
         await operations.settled(quick)
     gate.set()
     await operations.settled(long)
@@ -177,7 +176,7 @@ async def test_a_canceled_command_is_reaped_even_when_canceled_again_while_it_st
         finished = await run_command([sys.executable, "-c", script], environ={}, scrub=str)
         raise ManagementError("canceled", "Stopped", result={"code": finished.code})
 
-    operation = operations.start("command", work)
+    operation = await operations.start("command", work)
     while not marker.exists() or not marker.read_text():
         await asyncio.sleep(0.05)
     pid = int(marker.read_text())

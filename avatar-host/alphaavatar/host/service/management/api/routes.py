@@ -38,6 +38,7 @@ from aiohttp import web
 from alphaavatar.host.version import __version__
 
 from ..components.entries.web_app import WebApp, app_root
+from ..components.operations import requested
 from ..components.pairing import invitation
 from ..components.pairing.schemas import Replacing
 from ..components.remote.schemas import Access
@@ -67,7 +68,7 @@ if TYPE_CHECKING:
 
     from aiohttp.typedefs import Middleware
 
-    from ..components.operations.schemas import Operation
+    from ..components.operations.schemas import Operation, OperationRequest
     from ..components.pairing.schemas import PairingCode
     from ..service import HostService
     from .schemas import Endpoint
@@ -82,6 +83,12 @@ def _summary(operation: Operation) -> dict[str, Any]:
 
 def _operation(operation: Operation) -> dict[str, Any]:
     return {"operation": operation.to_dict()}
+
+
+def _requested(call: Call, endpoint: str) -> OperationRequest | None:
+    """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks."""
+    body = call.body.model_dump(mode="json") if call.body is not None else None
+    return requested(call.principal, call.headers["Idempotency-Key"], endpoint, body)
 
 
 class ManagementAPI:
@@ -121,8 +128,10 @@ class ManagementAPI:
     """Operations"""
 
     async def _operations(self, call: Call) -> Any:
-        listed = self._service.operations.listed(call.principal, call.query.kind)
-        return {"operations": [_summary(operation) for operation in listed]}
+        operations = self._service.operations
+        listed = operations.listed(call.principal, call.query.kind)
+        journal = operations.journal.to_dict()
+        return {"operations": [_summary(operation) for operation in listed], "journal": journal}
 
     async def _get_operation(self, call: Call) -> Any:
         operations = self._service.operations
@@ -135,19 +144,23 @@ class ManagementAPI:
     async def _cancel(self, call: Call) -> Any:
         return _operation(self._service.operations.cancel(call.principal, call.params["id"]))
 
+    async def _operation_request(self, call: Call) -> Any:
+        return self._service.operations.lookup(call.principal, call.params["key"])
+
     """Avatar"""
 
     async def _avatar(self, call: Call) -> Any:
         return await self._service.avatar.describe(call.principal)
 
     async def _start_avatar(self, call: Call) -> Any:
-        given, key = call.body, call.headers["Idempotency-Key"]
+        given, request = call.body, _requested(call, "avatar.start")
         avatar = self._service.avatar
-        return _operation(avatar.start(call.principal, given.target, given.overrides, key=key))
+        started = avatar.start(call.principal, given.target, given.overrides, request=request)
+        return _operation(await started)
 
     async def _stop_avatar(self, call: Call) -> Any:
-        avatar, key = self._service.avatar, call.headers["Idempotency-Key"]
-        return _operation(avatar.stop(call.principal, run_id=call.body.run, key=key))
+        avatar, request = self._service.avatar, _requested(call, "avatar.stop")
+        return _operation(await avatar.stop(call.principal, run_id=call.body.run, request=request))
 
     """Configuration"""
 
@@ -173,11 +186,12 @@ class ManagementAPI:
         return await self._service.configuration.set_default(call.principal, call.body.bundle)
 
     async def _check(self, call: Call) -> Any:
-        given, key = call.body, call.headers["Idempotency-Key"]
+        given, request = call.body, _requested(call, "configs.check")
         configuration = self._service.configuration
-        return _operation(
-            configuration.check(call.principal, given.target, given.overrides, key=key)
+        checked = configuration.check(
+            call.principal, given.target, given.overrides, request=request
         )
+        return _operation(await checked)
 
     """Credentials"""
 
@@ -195,14 +209,14 @@ class ManagementAPI:
 
     async def _doctor(self, call: Call) -> Any:
         given = call.body
-        operation = self._service.configuration.diagnose(
+        operation = await self._service.configuration.diagnose(
             call.principal,
             given.target,
             given.overrides,
             metrics=given.metrics,
             rounds=given.rounds,
             authorize=given.authorize,
-            key=call.headers["Idempotency-Key"],
+            request=_requested(call, "doctor.run"),
         )
         return _operation(operation)
 
@@ -406,6 +420,7 @@ class ManagementAPI:
             "operations.list": self._operations,
             "operations.get": self._get_operation,
             "operations.cancel": self._cancel,
+            "operations.request": self._operation_request,
             "avatar.get": self._avatar,
             "avatar.start": self._start_avatar,
             "avatar.stop": self._stop_avatar,

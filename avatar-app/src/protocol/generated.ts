@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "e02781435e2bb08e";
-export const SEMANTIC_REVISION = 7;
+export const PROTOCOL = "344b5a9b7ccf9caa";
+export const SEMANTIC_REVISION = 8;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -267,6 +267,33 @@ export const doctorChecksSchema = z.strictObject({
 });
 export type DoctorChecks = z.infer<typeof doctorChecksSchema>;
 
+export const operationErrorSchema = z.strictObject({
+  code: z.string(),
+  message: z.string(),
+});
+export type OperationError = z.infer<typeof operationErrorSchema>;
+
+export const operationStateSchema = z.enum(["queued", "running", "cancel_requested", "succeeded", "failed", "canceled", "interrupted"]);
+export type OperationState = z.infer<typeof operationStateSchema>;
+
+export const requestedBySchema = z.strictObject({
+  device: z.string().nullable(),
+  kind: z.enum(["owner", "device"]),
+});
+export type RequestedBy = z.infer<typeof requestedBySchema>;
+
+export const endedOperationViewSchema = z.strictObject({
+  created_at: z.string(),
+  ended_at: z.string().nullable(),
+  error: operationErrorSchema.nullable(),
+  id: z.string(),
+  key: z.string().nullable(),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
+  requested_by: requestedBySchema.nullable(),
+  state: operationStateSchema,
+});
+export type EndedOperationView = z.infer<typeof endedOperationViewSchema>;
+
 export const refusalSchema = z.strictObject({
   code: z.string(),
   details: z.unknown(),
@@ -322,15 +349,6 @@ export const managementSchema = z.strictObject({
 });
 export type Management = z.infer<typeof managementSchema>;
 
-export const operationErrorSchema = z.strictObject({
-  code: z.string(),
-  message: z.string(),
-});
-export type OperationError = z.infer<typeof operationErrorSchema>;
-
-export const operationStateSchema = z.enum(["queued", "running", "cancel_requested", "succeeded", "failed", "canceled"]);
-export type OperationState = z.infer<typeof operationStateSchema>;
-
 export const progressSchema = z.strictObject({
   completed: z.number().int(),
   total: z.number().int().nullable(),
@@ -344,9 +362,11 @@ export const operationSummarySchema = z.strictObject({
   ended_at: z.string().nullable(),
   error: operationErrorSchema.nullable(),
   id: z.string(),
+  key: z.string().nullable(),
   kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
+  requested_by: requestedBySchema.nullable(),
   revision: z.number().int(),
   started_at: z.string().nullable(),
   state: operationStateSchema,
@@ -379,6 +399,13 @@ export const hostStatusSchema = z.strictObject({
   version: z.string(),
 });
 export type HostStatus = z.infer<typeof hostStatusSchema>;
+
+export const journalSchema = z.strictObject({
+  epoch: z.string(),
+  forgotten_through: z.number().int(),
+  sequence: z.number().int(),
+});
+export type Journal = z.infer<typeof journalSchema>;
 
 export const pairingKindSchema = z.enum(["invitation", "local"]);
 export type PairingKind = z.infer<typeof pairingKindSchema>;
@@ -450,9 +477,11 @@ export const operationViewSchema = z.strictObject({
   ended_at: z.string().nullable(),
   error: operationErrorSchema.nullable(),
   id: z.string(),
+  key: z.string().nullable(),
   kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
+  requested_by: requestedBySchema.nullable(),
   result: z.unknown(),
   revision: z.number().int(),
   started_at: z.string().nullable(),
@@ -467,9 +496,19 @@ export const operationAnswerSchema = z.strictObject({
 export type OperationAnswer = z.infer<typeof operationAnswerSchema>;
 
 export const operationListSchema = z.strictObject({
+  journal: journalSchema,
   operations: z.array(operationSummarySchema),
 });
 export type OperationList = z.infer<typeof operationListSchema>;
+
+export const operationRequestAnswerSchema = z.strictObject({
+  ended: endedOperationViewSchema.nullable(),
+  found: z.enum(["operation", "ended", "none"]),
+  journal: journalSchema,
+  key: z.string(),
+  operation: operationViewSchema.nullable(),
+});
+export type OperationRequestAnswer = z.infer<typeof operationRequestAnswerSchema>;
 
 export const operationWaitSchema = z.strictObject({
   after: z.number().int().nullable().optional(),
@@ -940,6 +979,39 @@ export const ENDPOINTS = {
     "idempotency": null,
     "cancellation": null
   },
+  "operations.request": {
+    "method": "GET",
+    "path": "/api/operations/requests/{key}",
+    "pathParams": [
+      {
+        "name": "key",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
   "avatar.get": {
     "method": "GET",
     "path": "/api/avatar",
@@ -987,7 +1059,9 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "avatar_running",
+      "operation_ended",
       "operation_in_progress",
+      "request_conflict",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -995,16 +1069,23 @@ export const ENDPOINTS = {
       "version_mismatch",
       "rate_limited",
       "internal",
-      "host_stopping"
+      "host_stopping",
+      "operations_unavailable"
     ],
     "idempotency": {
-      "compares_body": false,
-      "compares_caller": false,
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
       "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
       "header": "Idempotency-Key",
-      "kept": "while_the_operation_is_kept",
-      "scope": "operation_kind",
-      "survives_restart": false
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
     },
     "cancellation": {
       "ended": "operation_ended",
@@ -1039,7 +1120,9 @@ export const ENDPOINTS = {
       "origin_refused",
       "avatar_changed",
       "avatar_not_running",
+      "operation_ended",
       "operation_in_progress",
+      "request_conflict",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1047,16 +1130,23 @@ export const ENDPOINTS = {
       "version_mismatch",
       "rate_limited",
       "internal",
-      "host_stopping"
+      "host_stopping",
+      "operations_unavailable"
     ],
     "idempotency": {
-      "compares_body": false,
-      "compares_caller": false,
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
       "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
       "header": "Idempotency-Key",
-      "kept": "while_the_operation_is_kept",
-      "scope": "operation_kind",
-      "survives_restart": false
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
     },
     "cancellation": {
       "endpoint": null,
@@ -1167,6 +1257,8 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "operation_ended",
+      "request_conflict",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1174,16 +1266,23 @@ export const ENDPOINTS = {
       "version_mismatch",
       "rate_limited",
       "internal",
-      "host_stopping"
+      "host_stopping",
+      "operations_unavailable"
     ],
     "idempotency": {
-      "compares_body": false,
-      "compares_caller": false,
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
       "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
       "header": "Idempotency-Key",
-      "kept": "while_the_operation_is_kept",
-      "scope": "operation_kind",
-      "survives_restart": false
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
     },
     "cancellation": {
       "ended": "operation_ended",
@@ -1388,7 +1487,9 @@ export const ENDPOINTS = {
       "unauthorized",
       "forbidden",
       "origin_refused",
+      "operation_ended",
       "operation_in_progress",
+      "request_conflict",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -1396,16 +1497,23 @@ export const ENDPOINTS = {
       "version_mismatch",
       "rate_limited",
       "internal",
-      "host_stopping"
+      "host_stopping",
+      "operations_unavailable"
     ],
     "idempotency": {
-      "compares_body": false,
-      "compares_caller": false,
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
       "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
       "header": "Idempotency-Key",
-      "kept": "while_the_operation_is_kept",
-      "scope": "operation_kind",
-      "survives_restart": false
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
     },
     "cancellation": {
       "ended": "operation_ended",
@@ -2142,6 +2250,7 @@ export const ANSWERS = {
   "operations.list": operationListSchema,
   "operations.get": operationAnswerSchema,
   "operations.cancel": operationAnswerSchema,
+  "operations.request": operationRequestAnswerSchema,
   "avatar.get": avatarViewSchema,
   "avatar.start": operationAnswerSchema,
   "avatar.stop": operationAnswerSchema,
@@ -2189,6 +2298,7 @@ export const BODIES = {
   "operations.list": null,
   "operations.get": null,
   "operations.cancel": null,
+  "operations.request": null,
   "avatar.get": null,
   "avatar.start": configurationSchema,
   "avatar.stop": stopAvatarSchema,
@@ -2250,6 +2360,7 @@ export const ERRORS = {
   not_found: 404,
   operation_ended: 409,
   operation_in_progress: 409,
+  operations_unavailable: 503,
   origin_refused: 403,
   other_host: 421,
   pairing_code_changed: 409,

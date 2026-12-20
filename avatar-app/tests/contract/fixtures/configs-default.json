@@ -34,7 +34,7 @@
       },
       {
         "name": "demo/plugins/foundation/voice",
-        "revision": "sha256:d9e6d6d2b09f04ffd399e0184282e6d0c27ac585b72301679c165d2517b12d35"
+        "revision": "sha256:feb6ba7ef2100de3642009e85f5c1943ae17200454126e75e375d0ef281588f7"
       },
       {
         "name": "demo/plugins/perception/character",

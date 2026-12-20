@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import pathlib
 import tempfile
 from collections.abc import Iterator
@@ -35,8 +36,10 @@ def locked_directory(path: pathlib.Path, *, timeout: float = 10.0) -> Iterator[N
         yield
 
 
-def write_text_atomic(path: pathlib.Path, text: str) -> None:
-    """Replace one complete UTF-8 file using an exclusive same-directory temporary file."""
+def write_text_atomic(path: pathlib.Path, text: str, *, durable: bool = False) -> None:
+    """Replace one complete UTF-8 file using an exclusive same-directory temporary file;
+    ``durable`` also flushes the file and its directory to the disk, so that the replacement
+    outlasts a power loss, not only the process."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -50,7 +53,16 @@ def write_text_atomic(path: pathlib.Path, text: str) -> None:
         ) as stream:
             temporary = pathlib.Path(stream.name)
             stream.write(text)
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         temporary.replace(path)
+        if durable:
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

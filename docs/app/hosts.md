@@ -307,6 +307,28 @@ When an invitation names no route another device can use (the Host reached on it
 - **The local window, by operation.** Opening or closing it is an operation of an ID the page made (`POST /api/pairing/local/open` or `close`); what became of it is read by that ID (`GET /api/pairing/local/operations/{operation}`), and a Host restarted keeps no operation, which is said as unknown.
 - **A window kept while hidden** keeps its page, so it follows a request by its ID: a new request shows itself once the one shown has ended, a result not known first.
 
+## Long operations
+
+Starting or stopping an Avatar, a configuration check and Doctor run on the Host as long
+operations (see the [management API](../cli/host.md#the-management-api)); the App asks for them
+and finds what became of them (`services/operations/`). The pages that use them come with the
+management pages.
+
+- **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
+  ID made for it, with the Host's record of operations as last read, before it is sent; it is
+  sent once. Answered, the operation is followed to its end; refused, nothing ran and it is let
+  go; unanswered, it is kept, its outcome not known.
+- **Read back, never sent again.** A request held is read back by its ID: its operation (followed
+  from there), ended without its result, or no trace. No trace means "never accepted" only when
+  the reading taken before the request proves it (the same record, nothing forgotten since); only
+  then is the same request sent again, which the Host answers with one operation however many
+  copies arrive. Otherwise it is not known: what it acts on is read as it is now, and asking
+  again is the person's choice. A Host that was stopped under it says `interrupted`, never that it
+  did not run.
+- **Leaving cancels nothing.** Leaving a page, a lost connection or the App restarting stops only
+  the waiting; the work is the Host's. Canceling is asked for explicitly, and the operation may
+  still end otherwise.
+
 ## The Web App: developers and demos
 
 On Linux, and for demos, the App runs in a browser, a client authorized of its own.

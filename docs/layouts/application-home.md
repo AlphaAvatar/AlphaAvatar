@@ -64,7 +64,8 @@ sets `application.home`, it must name that same home. See
 │       ├── identity.key           # Its identity key: the Host itself.
 │       ├── identity.json          # Its signed document's sequence.
 │       ├── management.json        # The paired devices, and whether a first device may ask.
-│       └── management.key, .crt   # Off loopback without tls: its own TLS key and certificate.
+│       ├── management.key, .crt   # Off loopback without tls: its own TLS key and certificate.
+│       └── operations/            # Its long operations, kept across its restarts.
 ├── run/
 │   └── host/                      # The running Host's lock and run file; readable only by you.
 │       ├── host.lock
@@ -105,7 +106,10 @@ the Avatar ID.
   `management.json` holds the devices paired with it, each with its credential's hash, and whether a first device may still ask on this computer without a code;
   `management.key` and `management.crt`, the TLS key and certificate it serves when it listens
   beyond loopback without `management.tls` (a new key is followed by paired devices once the
-  identity signs it). `run/host/` holds the lock one running Host takes and `host.json`, naming its
+  identity signs it); `operations/` keeps its long operations (one file each, results included,
+  the last 64 ended; then how up to 1,024 more ended; where the record stands), so that a request
+  whose answer was lost is read back after a restart ([host](../cli/host.md#the-management-api)): an
+  unreadable file is set aside as `<name>.unreadable`. `run/host/` holds the lock one running Host takes and `host.json`, naming its
   local socket (a short private path elsewhere), removed when it stops. The lock file stays.
 - **An earlier layout** kept the Host's files directly in `settings/` (its `management` settings in
   `settings/settings.yaml`) and `run/`. The Host moves them once as it starts, keeping them as

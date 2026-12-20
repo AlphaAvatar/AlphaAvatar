@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from ...security.schemas import Principal
     from ..operations import Operations, Progress
-    from ..operations.schemas import Operation
+    from ..operations.schemas import Operation, OperationRequest
 
 
 class ConfigurationService:
@@ -138,19 +138,20 @@ class ConfigurationService:
         permit(principal, Action.CONFIGS_WRITE)
         return await asyncio.to_thread(files.set_default, self._paths, name)
 
-    def check(
+    async def check(
         self,
         principal: Principal,
         target: str | None,
         overrides: Sequence[str],
         *,
-        key: str | None = None,
+        request: OperationRequest | None = None,
     ) -> Operation:
-        """``config check`` of a configuration, as an operation: its answer is the result."""
+        """``config check`` of a configuration, as an operation: its answer is the result. The
+        same request again answers its operation."""
         permit(principal, Action.CONFIGS_CHECK)
         work = partial(self._checked, target, list(overrides))
-        request = {"target": target, "override_keys": [o.partition("=")[0] for o in overrides]}
-        return self._operations.start("config.check", work, target=request, key=key)
+        asked = {"target": target, "override_keys": [o.partition("=")[0] for o in overrides]}
+        return await self._operations.start("config.check", work, target=asked, request=request)
 
     """Credentials"""
 
@@ -183,7 +184,7 @@ class ConfigurationService:
 
         return await asyncio.to_thread(listed)
 
-    def diagnose(
+    async def diagnose(
         self,
         principal: Principal,
         target: str | None,
@@ -192,18 +193,12 @@ class ConfigurationService:
         metrics: bool,
         rounds: int,
         authorize: bool,
-        key: str | None = None,
+        request: OperationRequest | None = None,
     ) -> Operation:
         """Doctor on a configuration, as an operation whose result is its report; one at a
-        time, as each starts a runtime of its own."""
+        time, as each starts a runtime of its own. The same request again answers its
+        operation."""
         permit(principal, Action.DOCTOR_RUN)
-        if key is not None and (known := self._operations.keyed("doctor", key)):
-            return known
-        if (running := self._operations.running("doctor")) is not None:
-            raise ManagementError(
-                "operation_in_progress", "Doctor is running", result={"operation": running.id}
-            )
-
         work = partial(
             self._diagnosed,
             target,
@@ -212,11 +207,20 @@ class ConfigurationService:
             rounds=rounds,
             authorize=authorize,
         )
-        request = {
+        asked = {
             "target": target,
             "override_keys": [o.partition("=")[0] for o in overrides],
             "metrics": metrics,
             "rounds": rounds,
             "authorize": authorize,
         }
-        return self._operations.start("doctor", work, target=request, key=key)
+
+        def check() -> None:
+            if (running := self._operations.running("doctor")) is not None:
+                raise ManagementError(
+                    "operation_in_progress", "Doctor is running", result={"operation": running.id}
+                )
+
+        return await self._operations.start(
+            "doctor", work, target=asked, request=request, check=check
+        )

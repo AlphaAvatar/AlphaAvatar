@@ -653,3 +653,14 @@ Batch 2／3 之间的 STT 补丁（[Roadmap VOI-03](../../../ROADMAP/v0.7.0/READ
 ### 12.6 状态
 
 - 两处结论已按证据更正，停在审查；不开始 Batch 3。
+
+## 13. 收尾（2026-12-20）
+
+- **审查**：第 12 节的更正（`ea270d72`）与 `dev` 修复（`47d975ed`）已通过审查。
+- **自动验证**：真实服务的自动验证已完成（第 10–12 节）；多段 Doctor 的完整场景未通过，原因已逐轮记录，不属于 STT 并发或测量。
+- **CI**（交接时 20:34 UTC 查询，均为 push 触发，尝试 1）：
+  - `bb8f3aff`：Quality、Linux package、macOS package、Docs site、iOS App 全部通过（10.10）。
+  - `47d975ed`：Quality 50529344762、Linux package 50529344701、macOS package 50529344702、iOS App 50529344729 通过；Docs site 按路径规则未触发。
+  - `ea270d72`（只改本日志）：Quality 50531906075 通过；其余工作流按路径规则未触发。
+- **Roadmap**：VOI-03 改为 `implemented`，说明中分别写明审查、自动验证和 CI；完整的人工端到端验收在 v0.7.0 最后。
+- **结束**：STT 补丁到此结束，本日志不再追加。Batch 3 使用自己的日志（`docs/agent-logs/2026-12/2026-12-20/claude-code-batch3-zh.md`）。

@@ -13,6 +13,6 @@
 # limitations under the License.
 """Long operations of the management service; see ``operations``."""
 
-from .operations import Operations, Progress, Work
+from .operations import Operations, Progress, Work, requested
 
-__all__ = ["Operations", "Progress", "Work"]
+__all__ = ["Operations", "Progress", "Work", "requested"]

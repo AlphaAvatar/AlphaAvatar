@@ -81,6 +81,7 @@ from .schemas import (
     OpenedLocal,
     OperationAnswer,
     OperationList,
+    OperationRequestAnswer,
     OperationsQuery,
     OperationWait,
     PairingDecision,
@@ -128,7 +129,11 @@ if TYPE_CHECKING:
 #    one before while a setting is applied and when applying fails partway; ``nearby`` and
 #    ``relay`` say how those services run (a relay still closing is still linked), never what the
 #    setting asks. An App relying on it must not take an earlier Host's word for it.
-SEMANTIC_REVISION = 7
+# 8: an operation is recorded before the Host answers and before its work begins, and the record
+#    outlives the Host: one it stopped under without settling is ``interrupted``. A request ID
+#    is its caller's and its request's; a request ID found nowhere proves the request was never
+#    accepted only beside an earlier reading of the record (``Journal``).
+SEMANTIC_REVISION = 8
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -174,6 +179,7 @@ ERRORS: dict[str, int] = {
     "internal": 500,
     "unreadable": 500,
     "host_stopping": 503,
+    "operations_unavailable": 503,
 }
 # Refusals whose details have a shape of their own; every other code's are its own JSON.
 DETAILS: dict[str, type[BaseModel]] = {
@@ -183,9 +189,10 @@ DETAILS: dict[str, type[BaseModel]] = {
 # What the Host signs, as the texts its signed answers carry: a client parses each after it
 # verified the signature over its bytes.
 SIGNED: dict[str, type[BaseModel]] = {"host_document": HostDocument, "challenge": Challenge}
-# The codes an operation's ``error`` holds when it fails or is canceled.
+# The codes an operation's ``error`` holds when it fails, is canceled or was interrupted.
 OPERATION_ERRORS = (
     "canceled",
+    "interrupted",
     "command_failed",
     "command_output",
     "avatar_configuration",
@@ -193,16 +200,26 @@ OPERATION_ERRORS = (
     "internal",
 )
 
-# How repeating a request that starts an operation behaves: the same key, for the same kind,
-# answers the operation it started, while that operation is kept.
+# How repeating a request that starts an operation behaves: the same request ID (22 base64url
+# characters), from the same caller for the same endpoint and body, answers the operation it
+# started, whatever its state; from another caller or for another request it is refused
+# (``request_conflict``), and a repeat of one kept only ended is refused (``operation_ended``,
+# its end in ``details``): nothing runs again. The operation is recorded before the answer, and
+# the record outlives the Host; ``operations.request`` reads back what became of a request ID.
 IDEMPOTENT: dict[str, Any] = {
     "header": "Idempotency-Key",
-    "scope": "operation_kind",
-    "kept": "while_the_operation_is_kept",
+    "format": "base64url_22",
+    "scope": "host",
+    "kept": "with_the_record",
     "ended_kept": 64,
-    "compares_body": False,
-    "compares_caller": False,
-    "survives_restart": False,
+    "ended_kept_without_result": 1024,
+    "compares_body": True,
+    "compares_caller": True,
+    "survives_restart": True,
+    "recorded_before_answer": True,
+    "conflict": "request_conflict",
+    "forgotten_result": "operation_ended",
+    "read_back": "operations.request",
 }
 # How an operation that can be canceled stops: ``cancel_requested`` until its work settles,
 # then ``canceled``; a command it runs is interrupted (SIGINT, then killed past its grace) and
@@ -262,6 +279,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         status=202,
         errors=("not_found", "operation_ended", "not_cancellable"),
     ),
+    Endpoint(
+        "operations.request",
+        "GET",
+        "/api/operations/requests/{key}",
+        Action.OPERATIONS_READ,
+        OperationRequestAnswer,
+    ),
     # Avatar
     Endpoint("avatar.get", "GET", "/api/avatar", Action.AVATAR_READ, AvatarView),
     Endpoint(
@@ -273,7 +297,14 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         status=202,
         body=Configuration,
         headers=(_KEY,),
-        errors=("avatar_running", "operation_in_progress", "host_stopping"),
+        errors=(
+            "avatar_running",
+            "operation_in_progress",
+            "request_conflict",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
         idempotency=IDEMPOTENT,
         cancellation=CANCELABLE,
     ),
@@ -286,7 +317,15 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         status=202,
         body=StopAvatar,
         headers=(_KEY,),
-        errors=("avatar_not_running", "avatar_changed", "operation_in_progress", "host_stopping"),
+        errors=(
+            "avatar_not_running",
+            "avatar_changed",
+            "operation_in_progress",
+            "request_conflict",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
         idempotency=IDEMPOTENT,
         cancellation=UNCANCELABLE,
     ),
@@ -320,7 +359,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         status=202,
         body=Configuration,
         headers=(_KEY,),
-        errors=("host_stopping",),
+        errors=("request_conflict", "operation_ended", "host_stopping", "operations_unavailable"),
         idempotency=IDEMPOTENT,
         cancellation=CANCELABLE,
     ),
@@ -363,7 +402,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         status=202,
         body=RunDoctor,
         headers=(_KEY,),
-        errors=("operation_in_progress", "host_stopping"),
+        errors=(
+            "operation_in_progress",
+            "request_conflict",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
         idempotency=IDEMPOTENT,
         cancellation=CANCELABLE,
     ),

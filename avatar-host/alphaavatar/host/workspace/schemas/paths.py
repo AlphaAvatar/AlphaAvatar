@@ -32,12 +32,13 @@ class ConfigPaths:
 @dataclass(frozen=True, slots=True)
 class HostPaths:
     """The Host's own files, apart from the user's settings: its management settings, identity,
-    paired devices and certificate (``settings/host``), and the running Host's lock and the file
-    naming its local socket (``run/host``)."""
+    paired devices, certificate and the record of its long operations (``settings/host``), and
+    the running Host's lock and the file naming its local socket (``run/host``)."""
 
     settings_dir: Path
     settings_file: Path
     run_dir: Path
+    operations_dir: Path  # Kept across restarts: a lost answer is read back from it
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +82,12 @@ class ApplicationPaths:
             configs=ConfigPaths(configs, configs / "profiles", configs / "bundles"),
             settings_dir=settings,
             settings_file=settings / "settings.yaml",
-            host=HostPaths(settings / "host", settings / "host" / "settings.yaml", run / "host"),
+            host=HostPaths(
+                settings / "host",
+                settings / "host" / "settings.yaml",
+                run / "host",
+                settings / "host" / "operations",
+            ),
             cache=CachePaths(
                 cache,
                 cache / "models",

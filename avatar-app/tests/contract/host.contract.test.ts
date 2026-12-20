@@ -76,6 +76,7 @@ describe("answers a real Host gave", () => {
       "error-unauthorized.json",
       "host-status.json",
       "identity.json",
+      "operation-request.json",
       "pairing-poll-approved.json",
       "pairing-poll-pending.json",
       "pairing-request.json",
@@ -105,6 +106,14 @@ describe("answers a real Host gave", () => {
     expect(failed.state).toBe("failed");
     expect(failed.run?.failure?.stage).toBe("select application configuration");
     expect(failed.run?.failure?.problems?.action).toEqual(expect.any(String));
+  });
+
+  it("what became of a request ID: its operation, who asked, and where the record stands", async () => {
+    const recorded = fixture("operation-request").body as { key: string };
+    const answer = await answering("operation-request").operationRequest(recorded.key);
+    expect(answer).toMatchObject({ found: "operation", ended: null, operation: { kind: "config.check", key: recorded.key, requested_by: { kind: "device" } } });
+    expect(answer.journal.sequence).toBeGreaterThanOrEqual(1);
+    expect(answer.journal.forgotten_through).toBe(0);
   });
 
   it("configurations, without and with a default bundle", async () => {
