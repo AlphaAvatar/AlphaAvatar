@@ -272,7 +272,7 @@ limits:
   - 操作在 Host 应答之前、工作开始之前就已记录（`settings/host/operations`，见[应用 home](../layouts/application-home-zh.md)），所以应答丢失的请求可以按它的 ID 读回（`GET /api/operations/requests/{key}`），Host 重启后也可以。
   - Host 在操作结束前被中止、没能收尾（被强制结束、断电），这个操作是 `interrupted`：不知道它的工作改变了什么，需要按现状读取它所作用的对象。Host 正常停止时，正在运行的操作照旧被取消。
 - **保留的范围。** 正在运行的操作和最近结束的 64 个保留完整记录；之后最多再保留 1024 个结束的操作，只记它们怎样结束、不留结果（重复这样的请求会以 `operation_ended` 拒绝，`details` 给出结束情况）；更早的不再保留。
-  - 每次列出和读回都附带记录的当前位置（`journal`：`epoch`、`sequence`、`forgotten_through`）。只有在请求之前读到的位置 `epoch` 相同、`sequence` 不小于现在的 `forgotten_through` 时，查不到的请求 ID 才说明从未被接受；否则无法确定它后来怎样。
+  - 每次列出和读回都附带记录的当前位置（`journal`：`epoch`、`sequence`、`forgotten_through`；`sequence` 只会是记录中确实保存了的序号，所以在同一个 epoch 内不会回退，Host 重启后也一样）。只有在请求之前读到的位置 `epoch` 相同、`sequence` 不小于现在的 `forgotten_through` 时，查不到的请求 ID 才说明从未被接受；否则无法确定它后来怎样。
   - 请求可以带上这个位置（`AlphaAvatar-Journal: <epoch>:<sequence>`，每一份副本都相同，也是请求的一部分）：请求 ID 查不到、而记录已越过这个位置时，请求被拒绝（`request_expired`，409）。这样，早先的一份已经执行并被遗忘之后，迟到的副本不会让请求再执行一次。
   - 离开页面或连接中断都不会取消操作，只有 `POST .../cancel` 会。
 - **配置**用 bundle 名称，或用绝对路径指定文件：相对路径会被拒绝，因为 Host 会从它自己的工作目录读取。`alphaavatar start` 在发出请求前会把相对路径转为绝对路径。

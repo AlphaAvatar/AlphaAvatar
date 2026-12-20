@@ -53,6 +53,8 @@ class FakeHost {
   waits: OperationView[] = [];
   /** Before anything is sent: the Host not reached at all. */
   unreachable = false;
+  /** Awaited as the Host is reached, before the request goes (a connection being made). */
+  preparing: Promise<void> | null = null;
 
   port(): OperationsPort {
     const client = {
@@ -75,6 +77,7 @@ class FakeHost {
     return {
       operate: async (work, signal) => {
         if (this.unreachable) throw new HostError("unreachable", "no route", { code: "disconnected" });
+        if (this.preparing !== null) await this.preparing;
         return work(client, signal);
       },
     };
@@ -108,7 +111,7 @@ describe("long operations asked of a Host", () => {
     expect(heldWhenSent).toEqual(["KKKKKKKKKKKKKKKKKKKKK1"]);
     expect(asked.kind).toBe("accepted");
     const held = await operations.held();
-    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", endpoint: "avatar.start", bodySha256: await sha256(JSON.stringify(START.body)), reading: READING, operationId: "op1", askedAt: 1_000 }]);
+    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", endpoint: "avatar.start", bodySha256: await sha256(JSON.stringify(START.body)), reading: READING, operationId: "op1", copies: 1, askedAt: 1_000 }]);
     await operations.settle(held[0]!);
     expect(await operations.held()).toEqual([]);
   });
@@ -273,7 +276,7 @@ describe("long operations asked of a Host", () => {
     host.start = async () => {
       throw new HostError("conflict", "The record moved past its reading", { status: 409, code: "request_expired" });
     };
-    expect(await operations.resend(held!, never)).toEqual({ kind: "unknown", held });
+    expect(await operations.resend(held!, never)).toEqual({ kind: "unknown", held: { ...held!, copies: 2 } });
     expect(await operations.held()).toHaveLength(1); // Whether the first ran cannot be told
     expect(host.asked.map((copy) => copy.reading)).toEqual([READING, READING]);
 
@@ -282,5 +285,68 @@ describe("long operations asked of a Host", () => {
     fresh.host.start = host.start;
     expect(await fresh.operations.ask(HOST, START, READING, never)).toMatchObject({ kind: "refused", code: "request_expired" });
     expect(await fresh.operations.held()).toEqual([]);
+  });
+
+  it("takes an operation that ended, answered to a copy sent again, for the request's end, and keeps it (review of fca03d7, P2)", async () => {
+    const { host, operations } = setup();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    await operations.ask(HOST, START, READING, never);
+    const [held] = await operations.held();
+    const ended = { id: "op5", kind: "avatar.start" as const, state: "succeeded" as const, error: null, key: held!.key, requested_by: null, created_at: "2026-12-20T00:00:00Z", ended_at: "2026-12-20T00:01:00Z" };
+    host.start = async () => {
+      throw new HostError("conflict", "It already succeeded", { status: 409, code: "operation_ended", details: { ended } });
+    };
+    expect(await operations.resend(held!, never)).toEqual({ kind: "ended", ended });
+    expect(await operations.held()).toHaveLength(1); // Let go by its page, once shown
+  });
+
+  it("never lets a request go for a copy sent again that is refused or never leaves (review of fca03d7, P2)", async () => {
+    const { host, operations } = setup();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    await operations.ask(HOST, START, READING, never);
+    const [held] = await operations.held();
+    for (const [kind, status, code] of [["forbidden", 403, "forbidden"], ["unauthorized", 401, "unauthorized"]] as const) {
+      host.start = async () => {
+        throw new HostError(kind, "refused", { status, code });
+      };
+      expect((await operations.resend(held!, never)).kind).toBe("unknown");
+    }
+    host.unreachable = true;
+    expect((await operations.resend(held!, never)).kind).toBe("unknown");
+    expect(await operations.held()).toEqual([expect.objectContaining({ key: held!.key, copies: 4 })]);
+  });
+
+  it("never lets a request go for a late first copy refused after another copy was answered (review of fca03d7, P2)", async () => {
+    const { host, operations } = setup();
+    let refuseFirst!: (error: unknown) => void;
+    host.start = () => new Promise<OperationView>((_, reject) => (refuseFirst = reject));
+    const first = operations.ask(HOST, START, READING, never);
+    while (host.asked.length === 0) await new Promise((done) => setTimeout(done, 0)); // On its way
+    const [held] = await operations.held();
+
+    expect(await operations.recover(held!, never)).toEqual({ kind: "never_accepted" });
+    host.start = async (key) => operation("op7", "running", 1, key);
+    expect((await operations.resend(held!, never)).kind).toBe("accepted");
+    refuseFirst(new HostError("conflict", "The record moved past its reading", { status: 409, code: "request_expired" }));
+    expect((await first).kind).toBe("unknown");
+    expect(await operations.held()).toEqual([expect.objectContaining({ key: held!.key, operationId: "op7", copies: 2 })]);
+  });
+
+  it("keeps and sends the reading as it was asked with, whatever the caller changes after (review of fca03d7, P2)", async () => {
+    const { host, operations } = setup();
+    let release!: () => void;
+    host.preparing = new Promise<void>((done) => (release = done));
+    const reading = { ...READING };
+    const asking = operations.ask(HOST, START, reading, never);
+    while ((await operations.held()).length === 0) await new Promise((done) => setTimeout(done, 0)); // Written down
+    reading.sequence = 8; // As the connection is being made
+    release();
+    await asking;
+    expect(host.asked[0]!.reading).toEqual(READING);
+    expect((await operations.held())[0]!.reading).toEqual(READING);
   });
 });

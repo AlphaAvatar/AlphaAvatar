@@ -457,3 +457,37 @@ async def test_a_reading_is_part_of_its_request_and_has_one_form(record):
     with pytest.raises(ManagementError, match="belongs to a request ID"):
         requested(OWNER, None, "configs.check", {}, reading)
     await operations.aclose()
+
+
+async def test_a_reading_taken_after_a_failed_write_never_goes_back_with_a_restart(record):
+    # Review of fca03d7, P2: a failed write still raised the sequence a reading gives; rebuilt
+    # from disk after a restart it went back, so a request asked against the earlier reading
+    # passed after it ran and was forgotten, and ran twice.
+    operations = await loaded(record, keep=1, forget=1)
+    record.chmod(0o500)  # The record cannot be written: the operation is refused
+    try:
+        with pytest.raises(ManagementError, match="cannot record"):
+            await accept(operations, asking(key=OTHER_KEY), answer)
+    finally:
+        record.chmod(0o700)
+    reading = reading_of(operations)  # As a client reads it now
+    before = operations.journal
+    await operations.aclose()
+
+    restarted = await loaded(record, keep=1, forget=1)
+    assert restarted.journal.epoch == before.epoch
+    assert restarted.journal.sequence >= before.sequence  # Never back within its epoch
+    runs = []
+
+    async def counted(progress):
+        runs.append(1)
+
+    first = await accept(restarted, against(reading), counted)
+    await restarted.settled(first)
+    for index in range(3):  # Then it is forgotten
+        other = await accept(restarted, asking(key=f"{'P' * 21}{index}"), answer)
+        await restarted.settled(other)
+    with pytest.raises(ManagementError) as refused:
+        await accept(restarted, against(reading), counted)
+    assert refused.value.code == "request_expired" and runs == [1]
+    await restarted.aclose()

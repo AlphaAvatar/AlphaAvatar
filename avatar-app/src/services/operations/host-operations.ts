@@ -20,7 +20,7 @@
  *   left) stops only the wait. Canceling is only ever asked for explicitly.
  */
 import { randomKey, sha256Hex } from "../../platform/crypto/random";
-import { HostError, type EndedOperationView, type Journal, type OperationList, type OperationView } from "../../protocol";
+import { HostError, endedOperationViewSchema, type EndedOperationView, type Journal, type OperationList, type OperationView } from "../../protocol";
 import type { HostClient, OperationAsk } from "../hosts/host-client";
 import type { HeldOperation, ScopedOperations } from "./held-operations";
 
@@ -36,13 +36,15 @@ export interface OperationsPort {
 export type Asked =
   /** The Host answered with the operation it started (or had started for this request). */
   | { readonly kind: "accepted"; readonly operation: OperationView; readonly held: HeldOperation }
-  /** Refused, or not sent at all: nothing ran, and it is let go. */
+  /** Its one copy refused, or not sent at all: nothing ran, and it is let go. */
   | { readonly kind: "refused"; readonly code: string; readonly details: unknown }
-  /** Sent, and no answer came (or a server error, which says nothing), or a copy sent again was
-   * refused as the record moved past its reading: kept, not known. */
+  /** The Host says its operation ended, and keeps only how (`operation_ended`): its end. */
+  | { readonly kind: "ended"; readonly ended: EndedOperationView }
+  /** No answer came (or a server error, which says nothing), or a copy was refused while another
+   * was sent or answered: what became of the request is not known from this copy. Kept. */
   | { readonly kind: "unknown"; readonly held: HeldOperation }
-  /** Sent again it could not be: its body is no longer kept (a session that ended). Nothing was
-   * sent. */
+  /** Sent again it could not be: its body is no longer kept (a session that ended), or it was let
+   * go meanwhile. Nothing was sent. */
   | { readonly kind: "unsendable" };
 
 export type Recovered =
@@ -69,8 +71,9 @@ export function neverAccepted(before: Journal | null, now: Journal): Recovered {
   return { kind: "never_accepted" };
 }
 
-/** A failure as an asking's end: before anything left, or refused by the Host (any 4xx): nothing
- * ran; sent and unanswered, or a server error: not known. */
+/** A copy's failure: refused by the Host (any 4xx), or never sent, says nothing ran for that copy;
+ * sent and unanswered, or a server error: not known. What it says of the request is the held
+ * record's to decide (`refused`). */
 function failure(error: unknown, sent: boolean): { readonly kind: "refused"; readonly code: string; readonly details: unknown } | null {
   if (error instanceof HostError) {
     const status = error.detail.status;
@@ -110,9 +113,12 @@ export class HostOperations {
     return this.#port.operate((client, own) => client.operations(null, { signal: own }), signal);
   }
 
-  /** Send `ask`, the snapshot `held` was written down with, once, its request ID and reading
-   * with it: the first copy, or one `again` once the record proved it never accepted. */
-  async #send(held: HeldOperation, ask: OperationAsk, again: boolean, signal: AbortSignal): Promise<Asked> {
+  /** Send one copy of `held` (`ask`, the snapshot it was written down with), its request ID and
+   * reading with it, counted before it goes. Its failure says what became of this copy alone:
+   * the request is let go only when it was its one copy and nothing answered with its
+   * operation (the store decides, as the copies stand then: another sent meanwhile, or answered,
+   * keeps it); an operation that ended is its end. */
+  async #send(held: HeldOperation, ask: OperationAsk, signal: AbortSignal): Promise<Asked> {
     let sent = false;
     try {
       const operation = await this.#port.operate((client, own) => {
@@ -122,13 +128,14 @@ export class HostOperations {
       await this.#held.answered(held.key, operation.id);
       return { kind: "accepted", operation, held: { ...held, operationId: operation.id } };
     } catch (error) {
-      // A copy sent again, refused as the record moved past its reading: whether the first ran
-      // cannot be told. The first copy refused so: nothing ran, its reading was too old.
-      if (again && error instanceof HostError && error.detail.code === "request_expired") return { kind: "unknown", held };
+      if (error instanceof HostError && error.detail.code === "operation_ended") {
+        const end = endedOperationViewSchema.safeParse((error.detail.details as { ended?: unknown } | undefined)?.ended);
+        if (end.success) return { kind: "ended", ended: end.data };
+      }
       const refused = failure(error, sent);
-      if (refused === null) return { kind: "unknown", held };
-      await this.#held.settle(held.key); // Nothing ran: let go
-      return refused;
+      if (refused !== null && (await this.#held.refused(held.key))) return refused;
+      const kept = (await this.#held.list()).find((one) => one.key === held.key);
+      return { kind: "unknown", held: kept ?? held };
     }
   }
 
@@ -137,11 +144,16 @@ export class HostOperations {
    * (`read`); without one, a lost answer cannot be proved never accepted. A write that fails
    * sends nothing (it throws). */
   async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal): Promise<Asked> {
+    // One snapshot, before anything is awaited: its endpoint, body and reading, kept and sent.
+    const endpoint = ask.endpoint;
     const body = JSON.stringify(ask.body);
-    const snapshot = { endpoint: ask.endpoint, body: JSON.parse(body) } as OperationAsk;
-    const held: HeldOperation = { hostId, key: this.#newKey(), endpoint: ask.endpoint, bodySha256: await this.#sha256(body), reading, operationId: null, askedAt: this.#now() };
+    const snapshot = { endpoint, body: JSON.parse(body) } as OperationAsk;
+    const read = reading === null ? null : { epoch: reading.epoch, sequence: reading.sequence, forgotten_through: reading.forgotten_through };
+    const key = this.#newKey();
+    const askedAt = this.#now();
+    const held: HeldOperation = { hostId, key, endpoint, bodySha256: await this.#sha256(body), reading: read, operationId: null, copies: 1, askedAt };
     await this.#held.hold(held, body);
-    return this.#send(held, snapshot, false, signal);
+    return this.#send(held, snapshot, signal);
   }
 
   /** What became of `held`, read back by its request ID: never sent again from here. */
@@ -157,11 +169,14 @@ export class HostOperations {
 
   /** Send `held` again, the same request (its body as kept, its reading): only after `recover`
    * said `never_accepted`. The Host answers one operation for it however many copies arrive, and
-   * refuses a copy once its record moved past the reading (then it is `unknown`). */
+   * refuses a copy once its record moved past the reading; a refused copy sent again never lets
+   * the request go (it is `unknown`, as an earlier copy may have run). */
   async resend(held: HeldOperation, signal: AbortSignal): Promise<Asked> {
     const body = await this.#held.body(held);
     if (body === null) return { kind: "unsendable" };
-    return this.#send(held, { endpoint: held.endpoint, body: JSON.parse(body) } as OperationAsk, true, signal);
+    const counted = await this.#held.again(held.key);
+    if (counted === null) return { kind: "unsendable" }; // Let go meanwhile: nothing to send
+    return this.#send(counted, { endpoint: counted.endpoint, body: JSON.parse(body) } as OperationAsk, signal);
   }
 
   /** The operation, waited on until it ends; each change seen by `changed`. Stopping `signal`

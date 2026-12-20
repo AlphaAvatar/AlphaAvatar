@@ -139,7 +139,11 @@ class Operations:
         # what serializes accepting and the record's writes; the work on the record under way.
         self._journal: Journal | None = None
         self._epoch = secrets.token_hex(8)
+        # The newest sequence published (``journal``), only ever one whose operation the record
+        # holds, so that a restart rebuilds at least as much; and the newest given out, never
+        # given again in this process, written or not.
         self._sequence = 0
+        self._issued = 0
         self._forgotten = 0
         self._recorded_through = 0  # The horizon as the record holds it
         self._accepting = asyncio.Lock()
@@ -196,6 +200,14 @@ class Operations:
     async def _saved(self, operation: Operation) -> None:
         if self._journal is not None:
             await asyncio.to_thread(self._journal.save, operation.id, operation.stored())
+
+    async def _unwritten(self, operation: Operation) -> None:
+        if self._journal is None:
+            return
+        try:
+            await asyncio.to_thread(self._journal.remove, operation.id)
+        except OSError as error:
+            logger.error("Cannot remove a partial record id=%s error=%r", operation.id, error)
 
     async def _save(self, operation: Operation) -> None:
         """The operation as it is now, written; a failure is logged: it runs on regardless."""
@@ -301,7 +313,7 @@ class Operations:
                 self._keys.setdefault(summary.request.key, summary)
 
         sequences = [o.sequence for o in contents.operations] + [e.sequence for e in contents.ended]
-        self._sequence = max([self._forgotten, *sequences])
+        self._sequence = self._issued = max([self._forgotten, *sequences])
         for operation in interrupted:
             logger.warning("Operation interrupted id=%s kind=%s", operation.id, operation.kind)
             await self._save(operation)
@@ -414,16 +426,21 @@ class Operations:
             if check is not None:
                 check()
 
-            self._sequence += 1
-            operation.sequence = self._sequence
+            self._issued += 1
+            operation.sequence = self._issued
             try:
                 await self._write(lambda: self._saved(operation))
             except Exception as error:
+                # Not published: a reading never names a sequence the record may not hold. What
+                # the write left is removed if it can be; if it stays, a restart reads it (as
+                # interrupted, as the caller was answered with no outcome it can rely on).
                 logger.error("Cannot record operation kind=%s error=%r", operation.kind, error)
+                await self._unwritten(operation)
                 raise ManagementError(
                     "operations_unavailable",
                     "The Host cannot record the operation, so it did not start it",
                 ) from None
+            self._sequence = max(self._sequence, operation.sequence)
 
             self._records[operation.id] = operation
             if operation.request is not None:

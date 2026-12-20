@@ -316,9 +316,14 @@ management pages.
 
 - **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
   ID made for it, with the Host's record of operations as last read, before it is sent; it is
-  sent once. What is kept and what is sent are one snapshot, taken when it is asked. Answered,
-  the operation is followed to its end; refused, nothing ran and it is let go; unanswered, it is
-  kept, its outcome not known.
+  sent once. What is kept and what is sent are one snapshot (its endpoint, body and reading),
+  taken when it is asked. Answered, the operation is followed to its end; refused, nothing ran
+  and it is let go; unanswered, it is kept, its outcome not known.
+- **A copy says what became of itself.** Each copy sent is counted first. A refused copy (or one
+  that never left) lets the request go only while it is its one copy and no answer named its
+  operation; a copy sent again that is refused, or a first copy refused after another was
+  answered, leaves it held, not known. An operation the Host says ended (`operation_ended`) is the
+  request's end.
 - **Its body is a secret.** What a request asks may hold credentials (a configuration's
   overrides): the App's records keep only what it is and the SHA-256 of its body, and the body is
   kept as a secret, as the Host's own credential is (for the session alone when that is), removed

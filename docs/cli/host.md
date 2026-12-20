@@ -684,7 +684,8 @@ hash of all of it.
 - **What is kept.** Running operations, and the last 64 ended whole; then up to 1,024 more ended
   without their result (a repeat of one is refused with `operation_ended`, how it ended in
   `details`); older ones are forgotten. Every list and read-back gives where the record stands
-  (`journal`: `epoch`, `sequence`, `forgotten_through`): a request ID found nowhere was never
+  (`journal`: `epoch`, `sequence`, `forgotten_through`; the `sequence` is only ever one the record
+  holds, so within an epoch it never goes back, a restart included): a request ID found nowhere was never
   accepted only if a reading taken before the request has the same `epoch` and a `sequence` at or
   above `forgotten_through`; otherwise what became of it is not known. A request sent with that
   reading (`AlphaAvatar-Journal: <epoch>:<sequence>`, the same on every copy, and part of the

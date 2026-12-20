@@ -37,8 +37,11 @@ export interface HeldOperation {
    * every copy of it, and what lets a request ID the Host has no trace of prove it was never
    * accepted. */
   readonly reading: Journal | null;
-  /** The operation the Host answered with, once an answer said it. */
+  /** The operation the Host answered with, once an answer to any copy said it. */
   readonly operationId: string | null;
+  /** How many copies of it were sent (each counted before it goes): one refused says what
+   * became of the request only while it is its one copy. */
+  readonly copies: number;
   /** When it was asked, by this device's clock: for display only. */
   readonly askedAt: number;
 }
@@ -50,9 +53,10 @@ const heldSchema = z.strictObject({
   bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
   reading: journalSchema.nullable(),
   operationId: z.string().nullable(),
+  copies: z.number().int().min(1),
   askedAt: z.number(),
 });
-const storedSchema = z.strictObject({ version: z.literal(2), held: z.record(z.string(), z.array(heldSchema)) });
+const storedSchema = z.strictObject({ version: z.literal(3), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
 
 /** The operations of one scope, as a page uses them. */
@@ -66,6 +70,12 @@ export interface ScopedOperations {
   body(held: HeldOperation): Promise<string | null>;
   /** The operation the Host answered `key` with. */
   answered(key: string, operationId: string): Promise<void>;
+  /** One more copy of `key` is about to be sent: counted first. Null when it is no longer
+   * held (nothing is to be sent). */
+  again(key: string): Promise<HeldOperation | null>;
+  /** A copy of `key` was refused (or never left): let the request go only if that was its one
+   * copy and no answer named its operation, as then nothing ran; true when let go. */
+  refused(key: string): Promise<boolean>;
   /** What became of `key` is known and shown: let it go, its record then its body (and any body
    * no record names). Rejects when it could not be (it stays held, to be let go again). */
   settle(key: string): Promise<void>;
@@ -86,7 +96,7 @@ export class HeldOperations {
 
   async #read(): Promise<Stored> {
     const text = await this.#records.get(KEY);
-    if (text === null) return { version: 2, held: {} };
+    if (text === null) return { version: 3, held: {} };
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -101,7 +111,7 @@ export class HeldOperations {
   async #save(stored: Stored, scope: string, list: readonly HeldOperation[]): Promise<void> {
     const held = { ...stored.held, [scope]: [...list] };
     if (list.length === 0) delete held[scope];
-    await this.#records.set(KEY, JSON.stringify({ version: 2, held }));
+    await this.#records.set(KEY, JSON.stringify({ version: 3, held }));
   }
 
   /** Change the scope's list under the lock, written whole. */
@@ -112,6 +122,17 @@ export class HeldOperations {
       const after = change(before);
       if (after !== before) await this.#save(stored, scope, after);
     });
+  }
+
+  /** Let `key` go, under the lock: its record, then the bodies no record names (its own, and any
+   * a failure left before). */
+  async #letGo(stored: Stored, scope: string, key: string): Promise<void> {
+    const list = stored.held[scope] ?? [];
+    if (list.some((one) => one.key === key)) await this.#save(stored, scope, list.filter((one) => one.key !== key));
+    const named = new Set(Object.values((await this.#read()).held).flatMap((held) => held.map((one) => `${BODY}${one.key}`)));
+    for (const name of await this.#secrets.names()) {
+      if (name.startsWith(BODY) && !named.has(name)) await this.#secrets.delete(name);
+    }
   }
 
   /** The operations of `scope` (a saved Host's entry ID), their bodies kept as `persistence`
@@ -141,17 +162,25 @@ export class HeldOperations {
         this.#write(scope, (list) =>
           list.some((one) => one.key === key && one.operationId !== operationId) ? list.map((one) => (one.key === key ? { ...one, operationId } : one)) : list,
         ),
-      settle: (key) =>
+      again: (key) =>
         this.#lock(async () => {
           const stored = await this.#read();
           const list = stored.held[scope] ?? [];
-          if (list.some((one) => one.key === key)) await this.#save(stored, scope, list.filter((one) => one.key !== key));
-          // Then the bodies no record names: this one, and any a failure left before.
-          const named = new Set(Object.values((await this.#read()).held).flatMap((held) => held.map((one) => `${BODY}${one.key}`)));
-          for (const name of await this.#secrets.names()) {
-            if (name.startsWith(BODY) && !named.has(name)) await this.#secrets.delete(name);
-          }
+          const found = list.find((one) => one.key === key);
+          if (found === undefined) return null;
+          const counted = { ...found, copies: found.copies + 1 };
+          await this.#save(stored, scope, list.map((one) => (one.key === key ? counted : one)));
+          return counted;
         }),
+      refused: (key) =>
+        this.#lock(async () => {
+          const stored = await this.#read();
+          const found = (stored.held[scope] ?? []).find((one) => one.key === key);
+          if (found === undefined || found.copies !== 1 || found.operationId !== null) return false;
+          await this.#letGo(stored, scope, key);
+          return true;
+        }),
+      settle: (key) => this.#lock(async () => this.#letGo(await this.#read(), scope, key)),
     };
   }
 }
