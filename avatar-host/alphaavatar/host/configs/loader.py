@@ -212,10 +212,13 @@ def _composed(
 
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source))
-    config_path = source.path.expanduser().resolve(strict=True)
+    # Resolved once and read once: recorded by the name it was chosen by (a bundle through a link
+    # in the home is that bundle), with these bytes, whatever the link leads to afterwards.
+    named = source.path.expanduser().absolute()
+    config_path = named.resolve(strict=True)
     read = config_path.read_bytes()
     if files is not None:
-        files[config_path] = read
+        files[named] = read
     text = read.decode("utf-8")
 
     try:

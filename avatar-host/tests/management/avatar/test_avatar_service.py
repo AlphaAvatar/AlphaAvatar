@@ -19,10 +19,13 @@ import asyncio
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from management_doubles import StandIn, configured
 
+# Imported first, as loading the reference bundle imports them: their import sets variables.
+import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs.bundles import ConfigReferenceError
 from alphaavatar.host.service.management.components.avatar import AvatarLoadError, AvatarService
 from alphaavatar.host.service.management.components.avatar.enums import AvatarState
@@ -138,6 +141,93 @@ async def test_a_start_bound_to_what_was_reviewed_runs_nothing_when_its_file_loa
     started = await operations.settled(await avatar.start(OWNER, "demo", [], reviewed=current))
     assert started.state == OperationState.SUCCEEDED and len(built) == 1
     await operations.settled(await avatar.stop(OWNER))
+
+
+def _loading(paths, *, during=None):
+    """Loading as start's chain does it, its evidence included: the configuration selected,
+    composed and recorded as read (``during``: run once the file was resolved, before it is
+    read). Its environment, plugin and capability checks read no configuration file."""
+    from alphaavatar.host.configs import load_application, select_configuration
+    from alphaavatar.host.service.management.components.avatar.schemas import LoadedAvatar
+    from alphaavatar.host.service.management.components.configuration.files import files_read
+
+    resolve = Path.resolve
+
+    def resolving(self: Path, strict: bool = False) -> Path:
+        resolved = resolve(self, strict=strict)
+        if strict and during is not None and self.parent == paths.configs.bundles_dir:
+            during()
+        return resolved
+
+    def load(target, overrides):
+        overrides = [f"application.home={paths.root}", *overrides]
+        source, files = select_configuration(target, overrides), {}
+        with mock.patch.object(Path, "resolve", resolving):
+            config = load_application(source, overrides, files=files)
+        return LoadedAvatar(config, source, files_read(config.paths, files))
+
+    return load
+
+
+async def test_a_bundle_linked_in_the_home_starts_bound_to_what_was_reviewed(paths):
+    """Review of 77cafd02: a bundle reached through a link inside the home, unchanged since it
+    was reviewed, starts bound to its revision; saved again after the review, it does not."""
+    from alphaavatar.host.service.management.components.configuration import files as home
+
+    home.create_bundle(paths, "original", "demo")
+    alias = paths.configs.bundles_dir / "alias.yaml"
+    alias.symlink_to("original.yaml")
+    reviewed = {"bundles/alias": home.revision(alias.read_bytes())}  # As the list shows it
+
+    avatar, operations, built = service(paths, load=_loading(paths))
+    started = await operations.settled(await avatar.start(OWNER, "alias", [], reviewed=reviewed))
+    assert started.state == OperationState.SUCCEEDED and len(built) == 1
+    assert (await avatar.describe(OWNER))["run"]["files"]["bundles/alias"] == reviewed[
+        "bundles/alias"
+    ]
+    await operations.settled(await avatar.stop(OWNER))
+
+    # Saved again (through the link) after the review: the start fails, nothing is built.
+    alias.write_text(alias.read_text() + "# Saved after the review\n")
+    avatar, operations, built = service(paths, load=_loading(paths))
+    failed = await operations.settled(await avatar.start(OWNER, "alias", [], reviewed=reviewed))
+    assert failed.state == OperationState.FAILED and built == []
+    assert failed.error["code"] == "configuration_changed"
+
+
+async def test_a_link_repointed_while_the_start_loads_is_checked_by_what_it_loaded(paths):
+    """Review of 77cafd02: repointed once the start's load resolved it, the check is of the bytes
+    that load read: what was reviewed and loaded starts; what the link leads to by then fails."""
+    from alphaavatar.host.service.management.components.configuration import files as home
+
+    home.create_bundle(paths, "original", "demo")
+    home.create_bundle(paths, "other", "demo")
+    other = paths.configs.bundles_dir / "other.yaml"
+    other.write_text(other.read_text() + "# Another bundle\n")
+    alias = paths.configs.bundles_dir / "alias.yaml"
+
+    def repoint():
+        alias.unlink()
+        alias.symlink_to("other.yaml")
+
+    for reviewed, ends in (
+        ("original.yaml", OperationState.SUCCEEDED),
+        ("other.yaml", OperationState.FAILED),
+    ):
+        if alias.is_symlink():
+            alias.unlink()
+        alias.symlink_to("original.yaml")
+        given = {
+            "bundles/alias": home.revision((paths.configs.bundles_dir / reviewed).read_bytes())
+        }
+        avatar, operations, built = service(paths, load=_loading(paths, during=repoint))
+        ended = await operations.settled(await avatar.start(OWNER, "alias", [], reviewed=given))
+        assert alias.readlink() == Path("other.yaml")  # It changed while the start loaded
+        assert (ended.state, len(built)) == (ends, 1 if ends == OperationState.SUCCEEDED else 0)
+        if ends == OperationState.SUCCEEDED:
+            await operations.settled(await avatar.stop(OWNER))
+        else:
+            assert ended.error["code"] == "configuration_changed"
 
 
 async def test_a_run_that_fails_while_running_keeps_its_reason_and_starts_again(paths):

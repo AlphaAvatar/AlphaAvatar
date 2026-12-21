@@ -183,14 +183,16 @@ def scrubber(paths: ApplicationPaths, environ: Mapping[str, str]) -> Callable[[s
 def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str, str]:
     """The revision of each file a load read (``load_application(files=...)``), as it read it:
     a bundle or profile by its name in the home (``bundles/<name>``, ``profiles/<name>``), any
-    other file by its path."""
+    other file by its path. A load records each by the path it was named by, so a home reached
+    through an alias matches as named, or as resolved."""
     named = {}
     for path, data in files.items():
         key = str(path)
         for kind in KINDS:
-            directory = _directory(paths, kind).resolve()
-            if path.is_relative_to(directory) and path.suffix == ".yaml":
-                key = f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+            for directory in (_directory(paths, kind), _directory(paths, kind).resolve()):
+                if path.is_relative_to(directory) and path.suffix == ".yaml":
+                    key = f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+                    break
         named[key] = revision(data)
     return named
 

@@ -484,3 +484,62 @@ ab502c5 已通过 ChatGPT 代码审查，以下为它自己的运行（push 触�
 
 - 五项修复和那项 lint 错误都已处理，停在审查，没有提交。
 - 下一个单元：Setup 配置原文编辑与安全保存，先修正 `HostClient` 多段路径参数的编码。
+
+## 15. 77cafd02 复核修复：符号链接配置包（2026-12-21）
+
+用户把第 14 节的改动提交为 `77cafd02`。复审结论：此前五项问题和 lint 错误已修复；另有一个 P2：合法的符号链接配置包被误判为配置已改变。本轮只修这一项，不进入 Setup 单元，也不扩展 profile 的完整输入快照。
+
+### 15.1 复现与原因
+
+- **复现**：配置目录内 `alias.yaml → original.yaml`，默认配置选 alias，内容不变。配置列表和 App 提交的修订都用 `bundles/alias`。启动时以 `configuration_changed` 失败，重新确认也解决不了；不绑定修订时可以启动。在当前代码上用新回归测试复现：服务层“链接配置包内容未变”的启动失败，加载证据里没有 `bundles/alias`。
+- **原因**：`loader._composed` 先 `resolve(strict=True)`，再按解析后的路径记录读到的字节，所以证据里是 `bundles/original`。`snapshot`（启动现在会读什么）却按逻辑名记 `bundles/alias`。原有不变式“加载证据 == snapshot”对链接配置包不成立，第 14 节的核对又按逻辑名查，于是找不到。
+
+### 15.2 修复
+
+- **加载器**（`configs/loader.py`）：按选择时的路径记录（`source.path.expanduser().absolute()`，与 `snapshot` 用的形式相同），字节是这次解析后读到的那一份。只解析一次、只读一次，加载结束后不再解析链接，也不再重读文件，所以核对的始终是本次实际加载的字节。
+- **`files_read`**：同时按未解析的目录和解析后的目录匹配。按名称记录之后，经由别名访问的 home 里的配置包仍要对应到 `bundles/<name>`。
+- **原有缺陷，顺带修正**：profile 一直按未解析路径记录，原来只按解析后的目录匹配，所以经由别名访问的 home 中，profile 在运行记录（`run.files`、`changed_files`）里显示为完整路径，而不是 `profiles/<name>`。新回归在 77cafd02 的代码上也会失败。
+- **重启检测随之对齐**：`current_files` 按 `run.files` 的键重读。现在键是 `bundles/alias`，链接改指向其他文件时会被识别为已改变；原来跟踪的是解析后的 `original`。
+- **文档**：`docs/cli/host.md`（及中文）：`reviewed` 按选择它的名称给出，经由 home 内链接访问的配置包仍用它自己的名称。
+- 契约没有变化（`export.py --check`：protocol `fab2da925a7c3ae6`），App 没有改动。
+
+### 15.3 回归
+
+- **配置层**（`tests/management/configuration/test_home.py`，生产 `load_application` + `files_read`）：
+  - 链接配置包按 `bundles/alias` 记录，修订等于读到的字节，没有 `bundles/original`，且与 `snapshot(paths, "alias")` 相等。
+  - 加载解析之后、读取之前把链接改指向 `other`：加载的配置是 original（avatar id 为 `demo`），证据里 `bundles/alias` 是 original 的修订，不是 other 的。
+  - 经由别名访问的 home：配置包和 profile 都按名称记录，与 `snapshot` 相等。
+- **服务层**（`tests/management/avatar/test_avatar_service.py`）：加载函数走生产的 `select_configuration`、`load_application`、`files_read`，跳过环境替换和能力检查（这两步不读配置文件），运行时用测试替身。
+  - 链接配置包内容未变，绑定修订后正常启动，`run.files["bundles/alias"]` 就是确认时的修订。
+  - 确认后经由链接保存过，启动失败于 `configuration_changed`，没有构建运行时。
+  - 加载过程中链接改指向：确认的是 original 时启动成功（核对的是实际加载的字节）；确认的是链接之后指向的 other 时失败，同样没有构建运行时。
+- **变异**：
+  - 只撤回加载器改动：4 项链接测试失败。
+  - 只撤回 `files_read` 改动：别名 home 那项失败。
+  - 恢复后全部通过。
+
+### 15.4 观察（未修，待决定）
+
+- `select_configuration` 在选择时用 `check_inside` 解析链接，确认它在 home 内；`_composed` 稍后再解析一次并读取。两次之间链接如果被改指到 home 外，加载会读到 home 外的文件，而“链接指向 home 外即报错”的规则只在选择时检查过；profile 也是先 `check_inside`、后读取。
+- 这是原有的“先检查、后使用”间隙，与本轮无关。能改动配置目录链接的人本来就能改配置，影响有限。按规则先记录，等你决定是否处理。
+
+### 15.5 验证
+
+- **Host**：`tests/management/avatar/test_avatar_service.py` 和 `tests/management/configuration/test_home.py` 共 41 项通过。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1848 passed（8 分 47 秒），比第 14 节多 5 项，即本轮新增的回归。
+- **真实 Host**：`pnpm test:integration tests/integration/pages.integration.test.tsx` 13 项通过，非链接配置包的启动和绑定路径不受影响。
+- **检查**：`ruff check .`、`ruff format --check .`（981 个文件）、`export.py --check`（protocol 未变）、`check_docs.py`（108 份，0 个问题）、`git diff --check` 通过；文档站从临时克隆 `pnpm build`、`pnpm test` 通过；没有残留的 `__pycache__`。
+
+### 15.6 77cafd02 的 CI
+
+- **结果**（push 触发，尝试 1）：
+  - Docs site 50664977469、Linux package 50664977160、macOS package 50664977162、iOS App 50664977285（19:25 UTC）通过。
+  - Quality 50664977158 失败：build、lint、app 三个作业通过，install 作业的 “Run deterministic offline tests” 20 分钟超时。
+- **挂起位置**：
+  - faulthandler 在挂起测试开始后 60 秒打印线程栈（18:57:04）。它前一行进度（`test_host_service.py` 的 22 个点，53%）恰好在 60.00 秒前输出，所以挂起的是该文件第 23 个测试，即第 14 节新增的 `test_a_start_carries_what_was_reviewed_and_a_malformed_revision_is_refused`，在 `channels` fixture 拆卸时挂起。
+  - 主线程正在执行 `Operations.aclose()` 第 621 行，即等待写入的循环 `while self._writes: await gather(...)`：转储时这个协程处于被执行状态，而不是挂起等待，像是写入集合一直不空。
+  - 线程池工作线程空闲，说明没有写入在执行。另一个线程是 `avatar-agents` 的 `loop_thread`，来自更早的测试。
+- **本地复现均未成功**：
+  - 这个测试单独跑 25 次；整个文件 8 个并发跑 3 轮，共 24 次；全仓库 2 次。
+  - 把 `os.fsync` 人为放慢 0.3 秒和 1 秒（仓库外注入），单独跑和整个文件都通过。
+- **差异与结论**：CI 用 Python 3.13.18，本地是 3.13.13，本机的 uv 不提供 3.13.18。原因未明，没有按猜测改生产代码。下一次提交的 CI 会再跑这个测试；如果再次出现，就给 `aclose` 的写入循环加诊断（每轮剩余写入的数量和名称），找到原因再修。

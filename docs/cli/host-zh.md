@@ -234,7 +234,7 @@ limits:
 | `POST /api/host/challenge` | 任何人 | 设备的随机数（及它访问的来源），由身份签名并绑定到这条连接 |
 | `GET /api/host/status` | manage | Host、它的协议修订和构建、它的 Avatar，以及正在运行的操作 |
 | `GET /api/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
-| `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行。启动时给出 `reviewed`（调用方确认时每个文件的修订，例如 `{"bundles/home": "sha256:…"}`），Host 会用实际加载的文件逐一核对：确认之后再次保存过的文件，即使启动已被接受，也会使启动失败（`configuration_changed`），不会运行任何内容 |
+| `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行。启动时给出 `reviewed`（调用方确认时每个文件的修订，按选择它的名称给出，例如 `{"bundles/home": "sha256:…"}`；经由 home 内符号链接访问的配置包仍用它自己的名称），Host 会用实际加载的字节逐一核对：确认之后再次保存过的文件，即使启动已被接受，也会使启动失败（`configuration_changed`），不会运行任何内容 |
 | `GET /api/configs` | manage | bundle 和 profile 及其版本号，以及默认 bundle |
 | `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或在读取时的 `base_revision` 之上保存；profile 的 `{name}` 是它的完整路径，如 `my-avatar/plugins/foundation/voice` |
 | `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |

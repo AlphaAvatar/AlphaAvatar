@@ -189,6 +189,71 @@ def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
     assert home.snapshot(paths, "demo", overrides) == read  # As a command would read it now
 
 
+def _linked(paths: ApplicationPaths) -> tuple[Path, bytes]:
+    """A bundle ``original`` and ``alias.yaml``, a link to it inside the home."""
+    home.create_bundle(paths, "original", "demo")
+    alias = paths.configs.bundles_dir / "alias.yaml"
+    alias.symlink_to("original.yaml")
+    return alias, (paths.configs.bundles_dir / "original.yaml").read_bytes()
+
+
+def test_a_bundle_reached_through_a_link_in_the_home_is_recorded_by_its_name(paths):
+    """Review of 77cafd02: a bundle chosen by a link's name is that name in what a load read,
+    with the bytes it read through it, as start would read it now."""
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    alias, data = _linked(paths)
+    files = {}
+    load_application(ConfigSource(alias, "alias", home=paths.root), files=files)
+
+    read = home.files_read(paths, files)
+    assert read["bundles/alias"] == home.revision(data) and "bundles/original" not in read
+    assert home.snapshot(paths, "alias") == read
+
+
+def test_a_home_reached_through_an_alias_records_its_files_by_their_names(paths, tmp_path):
+    """Its bundle and profiles named as start would read them now, the alias not resolved."""
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    home.create_bundle(paths, "demo", "demo")
+    (tmp_path / "alias").symlink_to(paths.root)
+    aliased = ApplicationPaths.from_root(tmp_path / "alias")
+    files = {}
+    source = ConfigSource(aliased.configs.bundles_dir / "demo.yaml", "demo", home=aliased.root)
+    load_application(source, files=files)
+
+    read = home.files_read(aliased, files)
+    assert "bundles/demo" in read and any(name.startswith("profiles/demo/") for name in read)
+    assert home.snapshot(aliased, "demo") == read
+
+
+def test_a_link_repointed_while_its_bundle_loads_records_what_was_loaded(paths):
+    """Review of 77cafd02: repointed after loading resolved it, the link's name keeps the bytes
+    loaded, never those it leads to by the time the load is compared."""
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    alias, data = _linked(paths)
+    home.create_bundle(paths, "other", "other-avatar")
+    other = (paths.configs.bundles_dir / "other.yaml").read_bytes()
+    resolve = Path.resolve
+
+    def repointing(self: Path, strict: bool = False) -> Path:
+        resolved = resolve(self, strict=strict)
+        if self == alias and strict and alias.readlink() == Path("original.yaml"):
+            alias.unlink()
+            alias.symlink_to("other.yaml")  # Saved meanwhile, after this load resolved it
+        return resolved
+
+    files = {}
+    with mock.patch.object(Path, "resolve", repointing):
+        config = load_application(ConfigSource(alias, "alias", home=paths.root), files=files)
+
+    assert alias.readlink() == Path("other.yaml")  # It changed while it loaded
+    assert config.avatar.avatar.id == "demo"  # What was loaded: the original
+    read = home.files_read(paths, files)
+    assert read["bundles/alias"] == home.revision(data) != home.revision(other)
+
+
 @pytest.mark.parametrize(
     "written",
     [
