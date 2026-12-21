@@ -617,5 +617,13 @@ class Operations:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        while self._writes:
-            await asyncio.gather(*list(self._writes), return_exceptions=True)
+
+        # Then every write to its end, those begun meanwhile included. The loop runs before each
+        # look: what a finished task still has due runs then (its removal from the writes, an
+        # operation's end to write). Waiting on finished tasks returns at once without letting
+        # it run, so a look at finished ones alone would see the same set forever.
+        while True:
+            await asyncio.sleep(0)
+            if not (running := [task for task in self._writes if not task.done()]):
+                break
+            await asyncio.gather(*running, return_exceptions=True)

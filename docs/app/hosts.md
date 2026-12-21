@@ -373,7 +373,9 @@ the Host's navigation open it.
   keeps requests as old), Done lets it go, whether it ran staying unknown.
 - **Shown again, read back.** Shown again, or the App restarted, the page takes up the newest start
   or stop this App asked of the Host and has not let go: followed when its operation is known,
-  read back by its request ID otherwise. Leaving stops only the waiting.
+  read back by its request ID otherwise. Leaving stops only the waiting. Once a review page has
+  sent its request it offers Back to Avatar instead of Keep stopped or Keep running: leaving then
+  cancels nothing, the request may still run, and returning reads it back without asking again.
 
 ## The Web App: developers and demos
 

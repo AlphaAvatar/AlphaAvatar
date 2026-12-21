@@ -259,7 +259,12 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
   return (
     <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
-      <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />
+      {control.step === "sending" ? (
+        // Sent: leaving stops only the waiting; the request may still run, and is not sent again.
+        <PageHeading title={t.sendingTitle(change)} lead={t.sendingLead} />
+      ) : (
+        <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />
+      )}
       {control.step === "refused" ? (
         // Refused, nothing ran: said here, where it was asked; anything else asked goes on on the Avatar page.
         <View style={styles.stack}>
@@ -286,7 +291,7 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
           </RowGroup>
           <FactCard fact={{ caption: t.permission, title: change === "start" ? t.quota : t.stopNote }} />
           <ButtonRow>
-            <Button label={change === "start" ? t.keepStopped : t.keepRunning} wide={compact} onPress={onKeep} />
+            <Button label={control.step === "sending" ? t.backToAvatar : change === "start" ? t.keepStopped : t.keepRunning} wide={compact} onPress={onKeep} />
             <Button
               label={change === "start" ? t.startAvatar : t.stopAvatar}
               primary={change === "start"}

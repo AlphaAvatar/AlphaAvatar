@@ -180,21 +180,24 @@ def scrubber(paths: ApplicationPaths, environ: Mapping[str, str]) -> Callable[[s
     return scrub
 
 
+def _named(paths: ApplicationPaths, path: Path) -> str:
+    """A file's name in the home, matched first as named in either directory, and only when
+    neither holds it so, as resolved: a directory linked to the other kind's never renames a
+    file of that kind."""
+    for resolved in (False, True):
+        for kind in KINDS:
+            directory = _directory(paths, kind).resolve() if resolved else _directory(paths, kind)
+            if path.is_relative_to(directory) and path.suffix == ".yaml":
+                return f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+    return str(path)
+
+
 def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str, str]:
     """The revision of each file a load read (``load_application(files=...)``), as it read it:
     a bundle or profile by its name in the home (``bundles/<name>``, ``profiles/<name>``), any
     other file by its path. A load records each by the path it was named by, so a home reached
     through an alias matches as named, or as resolved."""
-    named = {}
-    for path, data in files.items():
-        key = str(path)
-        for kind in KINDS:
-            for directory in (_directory(paths, kind), _directory(paths, kind).resolve()):
-                if path.is_relative_to(directory) and path.suffix == ".yaml":
-                    key = f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
-                    break
-        named[key] = revision(data)
-    return named
+    return {_named(paths, path): revision(data) for path, data in files.items()}
 
 
 def snapshot(

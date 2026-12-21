@@ -227,6 +227,26 @@ def test_a_home_reached_through_an_alias_records_its_files_by_their_names(paths,
     assert home.snapshot(aliased, "demo") == read
 
 
+def test_a_directory_linked_to_another_kind_never_renames_a_file_matched_as_named(paths):
+    """Review of 0924e25a, item 2: with ``configs/profiles`` a link to ``configs/bundles`` inside
+    the home, a bundle is ``bundles/<name>`` as named, never renamed by the profiles' resolved
+    directory, and the profiles keep their names: as start would read them now."""
+    from alphaavatar.host.configs import ConfigSource, load_application
+
+    paths.configs.bundles_dir.mkdir(parents=True)
+    paths.configs.profiles_dir.symlink_to("bundles")
+    home.create_bundle(paths, "demo", "demo")
+    files = {}
+    source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
+    load_application(source, files=files)
+
+    read = home.files_read(paths, files)
+    bundle = (paths.configs.bundles_dir / "demo.yaml").read_bytes()
+    assert read["bundles/demo"] == home.revision(bundle) and "profiles/demo" not in read
+    assert any(name.startswith("profiles/demo/") for name in read)
+    assert home.snapshot(paths, "demo") == read
+
+
 def test_a_link_repointed_while_its_bundle_loads_records_what_was_loaded(paths):
     """Review of 77cafd02: repointed after loading resolved it, the link's name keeps the bytes
     loaded, never those it leads to by the time the load is compared."""

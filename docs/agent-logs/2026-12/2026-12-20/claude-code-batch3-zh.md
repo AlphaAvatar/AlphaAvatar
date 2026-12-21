@@ -543,3 +543,82 @@ ab502c5 已通过 ChatGPT 代码审查，以下为它自己的运行（push 触�
   - 这个测试单独跑 25 次；整个文件 8 个并发跑 3 轮，共 24 次；全仓库 2 次。
   - 把 `os.fsync` 人为放慢 0.3 秒和 1 秒（仓库外注入），单独跑和整个文件都通过。
 - **差异与结论**：CI 用 Python 3.13.18，本地是 3.13.13，本机的 uv 不提供 3.13.18。原因未明，没有按猜测改生产代码。下一次提交的 CI 会再跑这个测试；如果再次出现，就给 `aclose` 的写入循环加诊断（每轮剩余写入的数量和名称），找到原因再修。
+
+## 16. 0924e25a 复核收尾：关闭空转、目录链接、发送后文案（2026-12-21）
+
+用户把第 15 节的改动提交为 `0924e25a` 并推送。复审结论：
+- **已通过**：文件级符号链接修复；Figma 补齐的状态、关键交互分支和移动端压力稿。
+- **本轮处理**：两个 P2 和一项 App 文案；不开始 Setup。
+
+### 16.1 `Operations.aclose()` 空转
+
+- **机制**（审查独立复现，本地再确认）：
+  - 写入任务已完成，但 `self._writes.discard` 的完成回调还没执行，任务仍留在集合里。
+  - 子任务全部已完成时，`asyncio.gather()` 直接返回，不让出执行权。本机 Python 3.13.13 验证：`gather` 一个已完成的 future 之后，事先 `call_soon` 排队的回调没有执行。
+  - 于是 `while self._writes` 每一轮都看到同一个集合，一直空转，移除回调永远轮不到执行，整个事件循环被阻塞。
+- **区分**：
+  - **代码缺陷已复现**：真实路径 `Operations.load` → `_spawn(_save)` → `_write`/`_locked`/`_saved` → `Journal.save`（fsync）。下面第一项回归在 0924e25a 的代码上，关闭 10 秒内不结束。
+  - **那次 CI 的完整触发过程尚未证实**：77cafd02 那次 Quality 挂起的线程栈（主线程正在执行 `aclose` 第 621 行，线程池空闲）与这个机制一致，但旧日志没有记录集合中任务的状态，无法确认当时就是这样触发的。
+- **修复**（`components/operations/operations.py`）：每轮先 `await asyncio.sleep(0)` 让出一次，已完成任务的移除回调和它们安排的后续工作（例如再写一次操作的结束）先执行；然后只等待真正未完成的写入，没有了才结束。新开始的写入会在下一轮被看到并等待。没有加超时，也没有跳过写盘。
+- **回归**（`tests/management/operations/test_operations.py`，都走真实 `Journal` 写盘）：
+  1. 写入已完成、移除回调尚未执行时关闭：场景在独立线程的事件循环里运行，旧代码会把循环卡死，循环内部的超时也触发不了，所以用 `join` 判断是否结束。断言确实进入了“已完成、仍在集合里”的状态，关闭后记录已落盘。在 0924e25a 的 `operations.py` 上失败，修复后通过。
+  2. 关闭期间仍有未完成写入：`Journal.save` 被阻塞时关闭不结束，放行后结束，写入落盘。旧代码上同样通过，用来保证修复没有跳过未完成的写入。
+  3. 关闭等待期间开始新的写入：第一条放行后关闭仍不结束，第二条放行后才结束，两条都落盘。旧代码上同样通过。
+  - 为证明第 3 项有效，把修复改成“只看一次当时未完成的写入”，这一项稳定失败。
+  - 初稿里第 3 项在这个变异下也通过：`settled()` 在操作进入终态时就返回，结束记录可能还在写，打桩之后才调用 `Journal.save` 的那条结束写入被阻塞，挡住了关闭。改为等所有写入完成（`_written`）再打桩。
+
+### 16.2 目录链接导致的逻辑名称覆盖
+
+- **原因**：第 15 节的 `files_read` 在内层用 `break` 跳出目录循环，外层仍继续检查下一个类别。`configs/profiles` 是指向 `configs/bundles` 的目录链接时，`bundles/demo` 先按逻辑目录匹配，又被 profiles 解析后的目录（即 bundles 的真实目录）覆盖成 `profiles/demo`，启动返回 `configuration_changed`。
+- **修复**（`configuration/files.py`）：
+  - 新增 `_named`：先在所有类别里按逻辑目录匹配，只有都没匹配上时才尝试解析后的目录。
+  - `files_read` 改用它。仍然用加载时读到的那份字节，不重新读取配置，也不扩大 profile 快照范围。
+- **回归**：
+  - 配置层（`test_home.py`）：profiles 链接到 bundles 时，配置包记为 `bundles/demo`，profile 仍记为 `profiles/demo/...`，并与 `snapshot` 相等。
+  - 服务层（`test_avatar_service.py`，生产选择、组合、证据链路）：内容未变时绑定 `bundles/demo` 正常启动；再次保存后返回 `configuration_changed`，没有构建运行时。
+  - 两项在修复前都失败：配置层 `KeyError: 'bundles/demo'`；服务层状态为 failed 而不是 succeeded。修复后通过。
+  - 文件链接、别名 home、加载中链接改指向的原有测试都保留并通过。
+
+### 16.3 发送后文案
+
+- **依据**：已通过复审的 Figma Avatar 功能页，启动和停止发送中两帧，英文和中文。
+- **改动**：确认页发送中时，标题为 “Sending start request” / “Sending stop request”（“正在发送启动请求” / “正在发送停止请求”），说明为 “Leaving stops the wait. The request may still run. Returning won't send it again.”（“离开只会停止等待，请求仍可能执行。返回不会再次提交。”），“保持停止／保持运行”改为 “Back to Avatar” / “返回 Avatar”。发送前的确认页不变。
+- **回归**（`tests/screens/host-avatar.test.tsx`）：
+  - 启动和停止的发送中状态：标题、说明、“Back to Avatar”调用离开、不调用确认、没有“保持”按钮。
+  - 发送前仍是“Keep stopped”。
+  - 中文渲染。
+  - 换回 0924e25a 的页面和文案，这两项失败。
+- **文档**：`docs/app/hosts.md`（及中文）写明发送后按钮改为“返回 Avatar”，离开不取消、请求仍可能执行、返回后读回。
+- **需确认的一点**：返回 Avatar 页面后，页面会按请求 ID 读回；Host 的记录证明请求从未被接受时，会按第一阶段已批准的规则用同一个请求 ID 发送一次。“返回不会再次提交”指不会产生重复执行，这条路径不违反，但字面上有差异，留待复审确认。
+
+### 16.4 登记
+
+- 链接边界检查与实际读取之间的竞态（第 15.4 节）登记为 `docs/bugs-zh.md`、`docs/bugs.md` 的 O-39，本轮不修改。
+
+### 16.5 验证
+
+- **Host**：`tests/management/operations/` 30 项；`test_avatar_service.py` 与 `test_home.py` 43 项通过。
+- **全仓库**（`uv run --no-sync pytest -p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`）：1853 passed（8 分 51 秒），比第 15 节多 5 项，即本轮新增的回归；没有残留的 `__pycache__`。
+- **App**：`pnpm test` 74 个文件、1511 项通过；`typecheck`、`lint` 通过。
+- **真实 Host**：`pnpm test:integration` 9 个文件、87 项通过（Host 的启动和关闭都走修改后的 `aclose`）。
+- **检查**：`ruff check .`、`ruff format --check .`（981 个文件）、`export.py --check`（protocol `fab2da925a7c3ae6`，未变）、`check_docs.py`（108 份，0 个问题）、`git diff --check` 通过；文档站从临时克隆 `pnpm build`、`pnpm test` 通过。
+
+### 16.6 0924e25a 的 CI
+
+`0924e25a`（push 触发，均为尝试 1）的运行全部通过：
+
+| 工作流 | 运行 | 结论 |
+| --- | --- | --- |
+| Quality | 50733802594 | 通过（05:28 UTC） |
+| Linux package | 50733802465 | 通过（05:20 UTC） |
+| macOS package | 50733802552 | 通过（05:20 UTC） |
+| Docs site | 50733803154 | 通过（05:18 UTC） |
+| iOS App | 50733802468 | 通过（06:07 UTC） |
+
+- 0924e25a 的 Quality 没有再出现关闭挂起，但这只说明那次没有触发；空转是时序问题，修复依据是第 16.1 节的复现，而不是这次 CI 通过。
+- 本轮改动尚未提交，没有自己的 CI。
+
+### 16.7 状态
+
+- 两个 P2 和发送后文案已处理，停在审查，没有提交。
+- 本单元复审及对应 CI 通过后，再开始 Setup 配置原文编辑与安全保存。

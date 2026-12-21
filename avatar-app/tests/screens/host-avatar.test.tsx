@@ -6,6 +6,7 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
+import { TextProvider } from "../../src/i18n";
 import type { OperationView } from "../../src/protocol";
 import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarScreenProps } from "../../src/screens/settings/hosts/host/avatar/AvatarScreen";
 import type { AvatarControlState } from "../../src/services/operations/avatar-control";
@@ -217,6 +218,42 @@ describe("reviewing a start or a stop", () => {
     await render(review(entry, connected(entry, withDefault), "start", { step: "unknown", change: "start", why: "no_answer", final: false }).element);
     expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
     expect(screen.getByText("Do not start again")).toBeTruthy();
+  });
+
+  it("review of 0924e25a, item 3: once sent, Back to Avatar: leaving stops only the waiting, the request may still run, never sent again", async () => {
+    const entry = savedHost();
+    for (const change of ["start", "stop"] as const) {
+      const run = runOf({ id: "r1", state: "running", source: { bundle: "home", default: true, file: null }, target: "home" });
+      const state = change === "start" ? connected(entry, withDefault) : connected(entry, { ...withDefault, avatar: current(avatarView({ state: "running", run }), NOW - 5_000) });
+      const shown = review(entry, state, change, { step: "sending", change });
+      const rendered = await render(shown.element);
+      expect(screen.getByText(change === "start" ? "Sending start request" : "Sending stop request")).toBeTruthy();
+      expect(screen.getByText("Leaving stops the wait. The request may still run. Returning won't send it again.")).toBeTruthy();
+      expect(screen.getByText("Sending…")).toBeTruthy();
+      for (const before of ["Keep stopped", "Keep running", "Start Avatar on My Mac?"]) expect(screen.queryByRole("button", { name: before })).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "Back to Avatar" }));
+      expect(shown.props.onKeep).toHaveBeenCalledTimes(1);
+      expect(shown.props.onConfirm).not.toHaveBeenCalled();
+      await rendered.unmount();
+    }
+
+    // Before anything is sent, the review keeps its own way out.
+    await render(review(entry, connected(entry, withDefault), "start").element);
+    expect(screen.getByRole("button", { name: "Keep stopped" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to Avatar" })).toBeNull();
+  });
+
+  it("review of 0924e25a, item 3: the sent state in Chinese", async () => {
+    const entry = savedHost();
+    await render(
+      <TextProvider language="zh-Hans" system="zh-Hans">
+        {review(entry, connected(entry, withDefault), "start", { step: "sending", change: "start" }).element}
+      </TextProvider>,
+    );
+    expect(screen.getByText("正在发送启动请求")).toBeTruthy();
+    expect(screen.getByText("离开只会停止等待，请求仍可能执行。返回不会再次提交。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "返回 Avatar" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "保持停止" })).toBeNull();
   });
 
   it("a refusal said where it was asked: nothing ran, then Done", async () => {

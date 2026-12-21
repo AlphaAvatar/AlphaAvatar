@@ -195,6 +195,28 @@ async def test_a_bundle_linked_in_the_home_starts_bound_to_what_was_reviewed(pat
     assert failed.error["code"] == "configuration_changed"
 
 
+async def test_a_bundle_beside_profiles_linked_to_its_directory_starts_as_reviewed(paths):
+    """Review of 0924e25a, item 2: ``configs/profiles`` a link to ``configs/bundles`` inside the
+    home: an unchanged bundle reviewed as ``bundles/demo`` starts; saved again, it does not."""
+    from alphaavatar.host.service.management.components.configuration import files as home
+
+    paths.configs.bundles_dir.mkdir(parents=True)
+    paths.configs.profiles_dir.symlink_to("bundles")
+    home.create_bundle(paths, "demo", "demo")
+    bundle = paths.configs.bundles_dir / "demo.yaml"
+    reviewed = {"bundles/demo": home.revision(bundle.read_bytes())}
+
+    avatar, operations, built = service(paths, load=_loading(paths))
+    started = await operations.settled(await avatar.start(OWNER, "demo", [], reviewed=reviewed))
+    assert started.state == OperationState.SUCCEEDED and len(built) == 1
+    await operations.settled(await avatar.stop(OWNER))
+
+    bundle.write_text(bundle.read_text() + "# Saved after the review\n")
+    avatar, operations, built = service(paths, load=_loading(paths))
+    failed = await operations.settled(await avatar.start(OWNER, "demo", [], reviewed=reviewed))
+    assert failed.error["code"] == "configuration_changed" and built == []
+
+
 async def test_a_link_repointed_while_the_start_loads_is_checked_by_what_it_loaded(paths):
     """Review of 77cafd02: repointed once the start's load resolved it, the check is of the bytes
     that load read: what was reviewed and loaded starts; what the link leads to by then fails."""

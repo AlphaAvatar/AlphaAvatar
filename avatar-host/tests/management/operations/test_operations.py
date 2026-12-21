@@ -16,14 +16,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
+import threading
+from pathlib import Path
 
 import pytest
 
 from alphaavatar.host.service.management.components.configuration.commands import run_command
 from alphaavatar.host.service.management.components.operations import Operations
 from alphaavatar.host.service.management.components.operations.enums import OperationState
+from alphaavatar.host.service.management.components.operations.journal import Journal
+from alphaavatar.host.service.management.components.operations.schemas import Operation
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 
@@ -91,6 +96,107 @@ async def test_closing_cancels_what_runs_as_the_host_stopping():
     assert operation.error["message"] == "the Host is stopping"
     with pytest.raises(ManagementError, match="stopping"):
         await operations.start("late", lambda progress: asyncio.sleep(0))
+
+
+def _closes(scenario, timeout: float = 10.0) -> bool:
+    """Whether ``scenario`` ends on an event loop of its own, in a thread of its own: a loop kept
+    busy never ends, and never lets a timeout within it fire."""
+    thread = threading.Thread(target=asyncio.run, args=(scenario(),), daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return not thread.is_alive()
+
+
+async def _written(operations: Operations) -> None:
+    """Every write begun so far finished: an operation's end is written after it is terminal."""
+    while operations._writes:
+        await asyncio.sleep(0.01)
+
+
+async def _ended(directory: Path) -> tuple[Operations, Operation]:
+    """Operations kept in ``directory``, with one that ended and was written down."""
+    operations = Operations()
+    await operations.load(directory)
+    operation = await operations.start("config.check", lambda progress: asyncio.sleep(0))
+    await operations.settled(operation)
+    await _written(operations)
+    return operations, operation
+
+
+def _saved(directory: Path, operation: Operation) -> dict:
+    return json.loads((directory / f"{operation.id}.json").read_text())["operation"]
+
+
+def test_closing_after_a_write_finished_but_before_it_left_the_set_ends(tmp_path):
+    """Review of 0924e25a, item 1: a write that finished, its removal from the writes still due
+    on the loop, holds nothing up. Waiting on finished tasks alone returns at once without
+    letting the loop run, so a close looking again at the same set never ended."""
+    directory, seen = tmp_path / "operations", {}
+
+    async def scenario():
+        operations, operation = await _ended(directory)
+        write = operations._spawn(operations._save(operation))  # The record's own path
+        while not write.done():
+            await asyncio.sleep(0)
+        seen["due"] = write in operations._writes  # Finished, its removal not run yet
+        await operations.aclose()
+        seen["saved"] = _saved(directory, operation)["state"]
+
+    assert _closes(scenario)
+    assert seen == {"due": True, "saved": "succeeded"}
+
+
+async def test_closing_waits_for_a_write_still_running(tmp_path, monkeypatch):
+    """Review of 0924e25a, item 1: a write not finished is waited for, to its end on disk."""
+    directory = tmp_path / "operations"
+    operations, operation = await _ended(directory)
+    release, saving = threading.Event(), Journal.save
+
+    def held(journal, operation_id, stored):
+        release.wait(5)
+        saving(journal, operation_id, {**stored, "phase": "written again"})
+
+    monkeypatch.setattr(Journal, "save", held)
+    operations._spawn(operations._save(operation))
+    await asyncio.sleep(0.05)
+    closing = asyncio.create_task(operations.aclose())
+    await asyncio.sleep(0.1)
+    assert not closing.done()
+    release.set()
+    await asyncio.wait_for(closing, 5)
+    assert _saved(directory, operation)["phase"] == "written again"
+
+
+async def test_closing_waits_for_a_write_begun_while_it_waits(tmp_path, monkeypatch):
+    """Review of 0924e25a, item 1: a write that begins while the close waits on others is
+    waited for too, however late it begins."""
+    directory = tmp_path / "operations"
+    operations, first = await _ended(directory)
+    second = await operations.settled(
+        await operations.start("config.check", lambda progress: asyncio.sleep(0))
+    )
+    await _written(operations)
+    releases = {first.id: threading.Event(), second.id: threading.Event()}
+    saving = Journal.save
+
+    def held(journal, operation_id, stored):
+        releases[operation_id].wait(5)
+        saving(journal, operation_id, {**stored, "phase": "written again"})
+
+    monkeypatch.setattr(Journal, "save", held)
+    operations._spawn(operations._save(first))
+    await asyncio.sleep(0.05)
+    closing = asyncio.create_task(operations.aclose())
+    await asyncio.sleep(0.05)
+    operations._spawn(operations._save(second))  # Begun as the close waits
+    releases[first.id].set()
+    await asyncio.sleep(0.1)
+    assert not closing.done()
+    releases[second.id].set()
+    await asyncio.wait_for(closing, 5)
+    assert (
+        _saved(directory, first)["phase"] == _saved(directory, second)["phase"] == "written again"
+    )
 
 
 async def test_a_waiter_wakes_on_the_next_change():

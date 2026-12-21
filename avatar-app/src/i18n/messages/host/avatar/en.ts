@@ -49,6 +49,10 @@ export const avatar = {
   keepStopped: "Keep stopped",
   startAvatar: "Start Avatar",
   sending: "Sending…",
+  // Once sent: leaving stops only the waiting.
+  sendingTitle: (change: "start" | "stop"): string => (change === "start" ? "Sending start request" : "Sending stop request"),
+  sendingLead: "Leaving stops the wait. The request may still run. Returning won't send it again.",
+  backToAvatar: "Back to Avatar",
   // Reviewing a stop.
   stopTitle: (host: string) => `Stop Avatar on ${host}?`,
   stopLead: "Review the run before stopping it.",
