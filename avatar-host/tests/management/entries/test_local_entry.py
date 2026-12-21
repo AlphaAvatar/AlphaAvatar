@@ -71,7 +71,9 @@ def host(paths, **config) -> HostService:
 @contextlib.asynccontextmanager
 async def serving(service: HostService, owned: set) -> AsyncIterator[HostService]:
     running = asyncio.create_task(service.run())
-    while service.local is None and not running.done():
+    # The local entry listens first, then the network entry when one is set: both, before use.
+    network = service.config.bind is not None
+    while (service.local is None or (network and service.listen is None)) and not running.done():
         await asyncio.sleep(0.01)
     owned.add(service.socket_path)
     owned.add(("127.0.0.1", int(service.local.rsplit(":", 1)[1])))

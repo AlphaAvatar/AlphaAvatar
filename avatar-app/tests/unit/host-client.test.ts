@@ -177,6 +177,38 @@ describe("refusals and failures, by kind", () => {
   });
 });
 
+describe("addresses with names (Batch 3, Setup)", () => {
+  const TEXT = { kind: "profiles", name: "my avatar/plugins/foundation/voice", revision: `sha256:${"a".repeat(64)}`, text: "voice: {}\n", editable: true, problem: null };
+
+  it("sends a profile's whole path as its segments, each encoded, never its slashes as %2F", async () => {
+    const { transport, sent } = scripted((request) => (request.method === "GET" ? { status: 200, body: TEXT } : { status: 200, body: { kind: "profiles", name: TEXT.name, revision: TEXT.revision } }));
+    const paired = client(transport, CREDENTIAL);
+    expect(await paired.readConfig("profiles", TEXT.name)).toEqual(TEXT);
+    await paired.writeConfig("profiles", TEXT.name, "voice: {}\n", TEXT.revision);
+    expect(sent.map((request) => [request.method, request.url.replace("http://127.0.0.1:8091", "")])).toEqual([
+      ["GET", "/api/configs/profiles/my%20avatar/plugins/foundation/voice"],
+      ["PUT", "/api/configs/profiles/my%20avatar/plugins/foundation/voice"],
+    ]);
+    expect(JSON.parse(sent[1]!.body!)).toEqual({ text: "voice: {}\n", base_revision: TEXT.revision });
+  });
+
+  it("keeps a one-segment value one segment: its slash encoded", async () => {
+    const { transport, sent } = scripted(() => ({ status: 404, body: { error: { code: "not_found", message: "No such operation" } } }));
+    await failure(client(transport, CREDENTIAL).operation("a/b", null));
+    expect(sent[0]!.url).toBe("http://127.0.0.1:8091/api/operations/a%2Fb");
+  });
+
+  it("refuses an empty, . or .. part before sending anything: an address resolves them to another path", async () => {
+    const { transport, sent } = scripted(() => ({ status: 200, body: TEXT }));
+    const paired = client(transport, CREDENTIAL);
+    for (const name of ["demo/../bundles/x", "./demo", "demo//voice", "demo/", "%2e%2E/x"]) {
+      expect((await failure(paired.readConfig("profiles", name))).kind).toBe("invalid_request");
+    }
+    for (const id of [".", "..", ""]) expect((await failure(paired.operation(id, null))).kind).toBe("invalid_request");
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("pairing v2", () => {
   const PAIRING = {
     id: "AAAAAAAAAAAAAAAAAAAAAA",

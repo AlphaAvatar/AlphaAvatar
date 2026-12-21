@@ -660,3 +660,59 @@ ab502c5 已通过 ChatGPT 代码审查，以下为它自己的运行（push 触�
 
 - **交付**：措辞更正留在工作区，由用户提交、推送。
 - **之后**：我核对包含这次修改的提交 SHA 应触发的 CI，全部通过后直接开始 Setup 配置原文编辑与安全保存单元。先处理配置路径参数编码这个前置项；用户可见状态向 Avatar 同步、profile 完整快照不在这个单元扩展。
+
+### 17.5 0f5401d2 的 CI
+
+用户把第 17 节的措辞更正提交为 `0f5401d2` 并推送。它应触发的运行（push，均为尝试 1）全部通过；`release.yml` 只在发布时运行，不适用：
+
+| 工作流 | 运行 | 结论 |
+| --- | --- | --- |
+| Quality | 50767358614 | 通过（09:27 UTC） |
+| Linux package | 50767358723 | 通过（09:18 UTC） |
+| macOS package | 50767358430 | 通过（09:17 UTC） |
+| Docs site | 50767359462 | 通过（09:15 UTC） |
+| iOS App | 50767358453 | 通过（09:43 UTC） |
+
+Avatar 启停单元到此结束。
+
+## 18. Setup 第一个单元：配置基础与原文编辑（2026-12-21 起）
+
+用户的架构要求：Setup 的选项、默认值、必填条件、凭据需求、依赖和模型资源需求都来自实际所属模块；Host 负责权限、管理接口和编排，只保留平台、权限、发行产物和安装策略的过滤。只装基础包时 Setup 仍要能给出选择（用户 2026-12-21：基于已有代码，而不是安装以后）。三个单元依次审查；本节为第一个单元。
+
+### 18.1 配置来源盘点
+
+逐一核对了 `tools/setup/choices.py`、模板、CLI 提问（`cli/commands/setup.py`）、配置校验、管理 API、App Setup、Doctor、启动和安装需求解析，按事实分类：
+
+- **所属模块已声明、但 Host 另有副本**：
+  - 实现清单：入口点 `alphaavatar.<type>` 与构建目录。副本是 `choices.TRANSCRIPTION`/`SYNTHESIS`、Doctor 的 `_BUILT_IN`。
+  - 依赖：runner `REQUIRES`、`plugin_requirement`、`vdb_requirement`。副本是手写的 `choices.requirements()`；`bundle_requirements` 为了在只装基础包时规划，复刻了 router/persona 的 runner 规划。
+  - 各实现默认读取的凭据变量（写在插件的 `get_plugin` 和建模代码里）。副本是 `choices.KEYS`/`OPENAI_KEY`、`credentials()` 里的 LiveKit 与 Qdrant、`credentials.DEFAULT_CREDENTIALS`（还漏了插件读取的 `GEMINI_API_KEY`）、模板的 `REQUIRED_ENVIRONMENT`。
+  - TTS 规则：语音插件创建实例时执行；Agents 的 `TTSConfig` 又按 `voiceai`、`openai`、`tts-1`/`tts-1-hd` 写死一份。
+- **所属模块没有声明，只能写死在 Host**：
+  - 后端可服务的服务商及其凭据变量（LangChain 的映射写在建模函数里）、哪些部分接受自托管服务器（`SERVED`/`SPEECH_SERVED`）。
+  - 模型设置的位置和默认值：`MODEL_SETTINGS`、`EMBEDDINGS`，以及 `PROCESSORS`——它照抄 memory/persona 插件配置的默认开关和任务名。
+  - 显示名：`NAMES`、`USES`、CLI 的 `SPEECH`/`PARTS`/`LABELS`。`AvatarModulePlugin.title` 存的是模块名，没有用于显示。
+- **已由所属模块负责、Host 没有副本**：本地感知模型的文件（Silero、语义寻址、Smart Turn、说话人、人脸），通过 Agents 的解析器下载和缓存。模板中只有模型名这类取值，属于 Bundle/Profile 的内容。
+- **App**：没有写死的服务商、模型或凭据清单。
+
+### 18.2 第一版方案（已否决、已回退，2026-12-22）
+
+- **第一版做法**：
+  - 每个插件新增 `description.py`（入口点组 `alphaavatar.descriptions`），声明凭据、服务商和模型位置；
+  - 安装包目录携带这些代码，供只装基础包时读取；
+  - Host 的 Setup 和启动改为读这些声明。
+- **否决理由**（用户）："还是硬编码"；改动 118 个文件，范围过大，而且另起了一层声明。
+  - avatar-core/avatar-agents 随 Host 一起安装，配置结构可以直接从 avatar-agents 读取。
+  - 插件先由用户选择并安装，再由 `.plugin` 找到 factory；runner、模型和 key 都从实例配置得出。
+- **回退**：回到 0f5401d2。
+  - 保留：App `HostClient` 多段路径按段编码及其测试；`test_local_entry.py` 中等待网络入口的测试辅助函数修复（两个入口都打开后再使用）。
+  - 整个工作区事先存为补丁：scratchpad `setup-round-backup/`（`tracked.patch` 加 16 个新文件）。
+  - 已重新安装 12 个插件包的元数据，环境中不再有 `alphaavatar.descriptions` 入口点。
+- **本轮核实的事实**（与方案无关，仍然成立）：
+  - RAG 未配置 `openai_api_key` 时读取 `OPENAI_API_KEY`；
+  - Google 对话模型缺 key 时改用应用默认凭据（`required=False`），但模板注释和 `config init` 把 `GOOGLE_API_KEY` 列为必需；
+  - 向量库未写地址时，`QDRANT_URL` 有值就连接该服务器，没有就用本地 LanceDB。
+
+### 18.3 新方案（待用户确认）
+
+见本轮回复："选择 → 安装 → 由 factory 得到配置、runner、模型和 key → 凭据 → 校验并启用"。用户确认后再细化到文件，并开始实现。

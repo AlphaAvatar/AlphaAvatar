@@ -17,6 +17,7 @@ import {
   type AvatarView,
   type CodeOperation,
   type ConfigList,
+  type ConfigText,
   type Configuration,
   type DeviceView,
   type EndpointId,
@@ -41,6 +42,7 @@ import {
   type SignedChallenge,
   type SignedDocument,
   type Scope,
+  type SavedConfig,
   type StartAvatar,
   type StopAvatar,
 } from "../../protocol";
@@ -176,6 +178,23 @@ export async function relayDocument(transport: HttpTransport, route: RelayRoute,
  * request on its own: whether and when to call again is the caller's decision, and a dropped
  * client stops nothing on the Host.
  */
+/** How a path parameter of `endpoint` takes its value: one segment, or (`many`) several. */
+function segmentsOf(endpoint: (typeof ENDPOINTS)[EndpointId], name: string): "one" | "many" {
+  const params = (endpoint as { readonly pathParams?: readonly { readonly name: string; readonly segments: "one" | "many" }[] }).pathParams ?? [];
+  return params.find((param) => param.name === name)?.segments ?? "one";
+}
+
+/** A path parameter as sent: each of its segments encoded (a `many` value keeps its own `/`
+ * between them; a `one` value's `/` is encoded). An empty segment, `.` or `..` is refused
+ * before anything is sent: an address resolves those (encoded or not) to another path. */
+function pathValue(value: string, segments: "one" | "many"): string {
+  const parts = segments === "many" ? value.split("/") : [value];
+  if (parts.some((part) => part === "" || /^(\.|%2e){1,2}$/i.test(part))) {
+    throw new HostError("invalid_request", "A name in the address has an empty, . or .. part");
+  }
+  return parts.map(encodeURIComponent).join("/");
+}
+
 export class HostClient {
   readonly baseUrl: string;
   readonly #transport: HttpTransport;
@@ -358,7 +377,7 @@ export class HostClient {
     const named = endpoint.path.replace(/\{(\w+)\}/g, (_, name: string) => {
       const value = options.params?.[name];
       if (value === undefined) throw new Error(`${id}: no ${name}`);
-      return encodeURIComponent(value);
+      return pathValue(value, segmentsOf(endpoint, name));
     });
     const query = options.query === undefined ? "" : `?${new URLSearchParams(options.query).toString()}`;
     const path = named + query;
@@ -466,6 +485,20 @@ export class HostClient {
   configs(options: CallOptions = {}): Promise<ConfigList> {
     return this.#call("configs.list", this.#timeouts.read, { ...options, auth: true });
   }
+
+  /** `GET /api/configs/{kind}/{name}` (scope `manage`): a bundle or a profile as written, a
+   * profile named by its whole path (`my-avatar/plugins/foundation/voice`). */
+  readConfig(kind: ConfigText["kind"], name: string, options: CallOptions = {}): Promise<ConfigText> {
+    return this.#call("configs.read", this.#timeouts.read, { ...options, auth: true, params: { kind, name } });
+  }
+
+  /** `PUT /api/configs/{kind}/{name}` (scope `manage`): saved over `baseRevision`, the revision
+   * it was read at (null: created). Sent once: whatever became of it is read back, never sent
+   * again by itself. */
+  writeConfig(kind: ConfigText["kind"], name: string, text: string, baseRevision: string | null, options: CallOptions = {}): Promise<SavedConfig> {
+    return this.#call("configs.write", this.#timeouts.pairing, { ...options, auth: true, params: { kind, name }, body: { text, base_revision: baseRevision } });
+  }
+
 
   /**
    * Start a long operation (scope `manage`) under `key`, the request ID the caller made and

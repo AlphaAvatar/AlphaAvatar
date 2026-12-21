@@ -191,6 +191,27 @@ describe("a real Host with no configuration", () => {
     expect(configs.bundles.map((file) => file.name)).toEqual(["demo"]);
   });
 
+  it("reads and saves a profile by its whole path, each segment its own; saved over a revision gone, it is refused (Batch 3, Setup)", async () => {
+    const paired = client.withCredential(held);
+    // Every profile several segments deep, by its whole path; one holding no credential's value
+    // (such a one is read masked, not editable) saved over its revision.
+    const names = (await paired.configs()).profiles.map((file) => file.name).filter((name) => name.split("/").length > 2);
+    const reads = await Promise.all(names.map((name) => paired.readConfig("profiles", name)));
+    expect(reads.map((one) => [one.kind, one.name])).toEqual(names.map((name) => ["profiles", name]));
+    const read = reads.find((one) => one.editable)!;
+    expect(read.name).toMatch(/^demo\/[^/]+\/[^/]+/);
+
+    const text = `${read.text}# Saved through the App's client\n`;
+    const saved = await paired.writeConfig("profiles", read.name, text, read.revision);
+    expect(saved.revision).toBe(`sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`);
+    expect(await paired.readConfig("profiles", read.name)).toMatchObject({ revision: saved.revision, text });
+
+    // Over the revision it was first read at, now gone: refused, nothing written.
+    const refused = await failure(paired.writeConfig("profiles", read.name, read.text, read.revision));
+    expect([refused.kind, refused.detail.code]).toEqual(["conflict", "revision_conflict"]);
+    expect((await paired.readConfig("profiles", read.name)).revision).toBe(saved.revision);
+  });
+
   it("lists the bundles while its settings cannot be read: no default read, and why (review of a6a8c379)", async () => {
     // Settings that are not YAML: the list answers all the same, the default unknown, not "none".
     const settings = join(host.home, "settings", "settings.yaml");
