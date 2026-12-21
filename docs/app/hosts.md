@@ -329,11 +329,12 @@ other pages come with theirs.
   kept as a secret, as the Host's own credential is (for the session alone when that is), removed
   with the request. Sent again, a body is used only if it hashes to the request's; gone with a
   session, nothing is sent.
-- **Read back, never sent again.** A request held is read back by its ID: its operation (followed
+- **Read back first.** A request held is read back by its ID: its operation (followed
   from there), ended without its result, or no trace. No trace means "never accepted" only when
   the reading taken before the request proves it (the same record, nothing forgotten since); only
-  then is the same request sent again, which the Host answers with one operation however many
-  copies arrive. Every copy carries the reading it was asked against, and the Host refuses a copy
+  then, and only while its body is still kept here, is it recovered: the same request sent
+  again, with its request ID, body and reading, which the Host answers with one operation however
+  many copies arrive. Never another request in its place. Every copy carries the reading it was asked against, and the Host refuses a copy
   found nowhere once its record moved past that reading: a copy sent again then stays not known. Otherwise it is not known: what it acts on is read as it is now, and asking
   again is the person's choice. A Host that was stopped under it says `interrupted`, never that it
   did not run.
@@ -375,7 +376,10 @@ the Host's navigation open it.
   or stop this App asked of the Host and has not let go: followed when its operation is known,
   read back by its request ID otherwise. Leaving stops only the waiting. Once a review page has
   sent its request it offers Back to Avatar instead of Keep stopped or Keep running: leaving then
-  cancels nothing, the request may still run, and returning reads it back without asking again.
+  cancels nothing, the request may still run, and returning goes on checking what became of this
+  request. It is read back by its request ID; only when the Host's record proves it was never
+  accepted and its body is still kept here is it recovered, with the same request ID, body and
+  reading. When that cannot be proved it stays not known, and no other request is made.
 
 ## The Web App: developers and demos
 

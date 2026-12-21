@@ -260,7 +260,8 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   return (
     <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
       {control.step === "sending" ? (
-        // Sent: leaving stops only the waiting; the request may still run, and is not sent again.
+        // Sent: leaving stops only the waiting, and the request may still run; returning goes on
+        // checking what became of this request (read back, never asked anew).
         <PageHeading title={t.sendingTitle(change)} lead={t.sendingLead} />
       ) : (
         <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />

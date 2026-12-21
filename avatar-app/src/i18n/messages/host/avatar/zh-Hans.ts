@@ -50,7 +50,7 @@ export const avatar: Messages["avatar"] = {
   startAvatar: "启动 Avatar",
   sending: "正在发送…",
   sendingTitle: (change) => (change === "start" ? "正在发送启动请求" : "正在发送停止请求"),
-  sendingLead: "离开只会停止等待，请求仍可能执行。返回不会再次提交。",
+  sendingLead: "离开只会停止等待，请求仍可能执行。返回后会继续确认这次请求的结果。",
   backToAvatar: "返回 Avatar",
   stopTitle: (host) => `停止 ${host} 上的 Avatar？`,
   stopLead: "停止前确认这次运行。",

@@ -220,7 +220,7 @@ describe("reviewing a start or a stop", () => {
     expect(screen.getByText("Do not start again")).toBeTruthy();
   });
 
-  it("review of 0924e25a, item 3: once sent, Back to Avatar: leaving stops only the waiting, the request may still run, never sent again", async () => {
+  it("review of 0924e25a, item 3 (worded as of 15f6629f): once sent, Back to Avatar: leaving stops only the waiting, the request may still run, and returning checks its outcome", async () => {
     const entry = savedHost();
     for (const change of ["start", "stop"] as const) {
       const run = runOf({ id: "r1", state: "running", source: { bundle: "home", default: true, file: null }, target: "home" });
@@ -228,7 +228,7 @@ describe("reviewing a start or a stop", () => {
       const shown = review(entry, state, change, { step: "sending", change });
       const rendered = await render(shown.element);
       expect(screen.getByText(change === "start" ? "Sending start request" : "Sending stop request")).toBeTruthy();
-      expect(screen.getByText("Leaving stops the wait. The request may still run. Returning won't send it again.")).toBeTruthy();
+      expect(screen.getByText("Leaving stops the wait. The request may still run. Return to check the outcome of this request.")).toBeTruthy();
       expect(screen.getByText("Sending…")).toBeTruthy();
       for (const before of ["Keep stopped", "Keep running", "Start Avatar on My Mac?"]) expect(screen.queryByRole("button", { name: before })).toBeNull();
       await fireEvent.press(screen.getByRole("button", { name: "Back to Avatar" }));
@@ -251,7 +251,7 @@ describe("reviewing a start or a stop", () => {
       </TextProvider>,
     );
     expect(screen.getByText("正在发送启动请求")).toBeTruthy();
-    expect(screen.getByText("离开只会停止等待，请求仍可能执行。返回不会再次提交。")).toBeTruthy();
+    expect(screen.getByText("离开只会停止等待，请求仍可能执行。返回后会继续确认这次请求的结果。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "返回 Avatar" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "保持停止" })).toBeNull();
   });
