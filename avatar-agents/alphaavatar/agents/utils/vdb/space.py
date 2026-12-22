@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.workspace import WorkspacePaths
 
 logger = logging.getLogger(__name__)
@@ -276,47 +277,37 @@ def claim(
 
 
 def recorded_conflicts(
-    settings: Mapping[str, Any], workspace: WorkspacePaths, modules: Mapping[str, Mapping[str, str]]
+    config: AvatarConfig, workspace: WorkspacePaths, modules: Mapping[str, Mapping[str, str]]
 ) -> list[str]:
-    """Each LanceDB store an Avatar's ``settings`` (its sections as plain data) open with
-    another embedding than its record holds: what ``claim`` refuses at start, told from the
-    records alone, before anything is installed.
+    """Each LanceDB store an Avatar's settings (``config``) open with another embedding than its
+    record holds: what ``claim`` refuses at start, told from the records alone, before anything
+    is installed.
 
-    Each store is found as its runner finds it: in each section selecting a plugin and naming
-    LanceDB, the directory ``lancedb_directory`` gives for the Avatar's ``workspace`` and the
-    plugin's storage namespace, from the module its entry point names in ``modules`` (by
-    capability type, which is the section's path, and name, as a build's catalog records them);
-    there, the record of each table a setting of the section names. Nothing is opened, so
-    neither LanceDB nor the model is needed: the model's size, unknown until it is asked, is not
-    compared; a remote store, such as Qdrant's, and a plugin the catalog does not name are
-    checked only as they are opened.
+    Each store is found as its runner finds it: in each selected part keeping one on LanceDB,
+    the directory ``lancedb_directory`` gives for the Avatar's ``workspace`` and the plugin's
+    storage namespace, from the module its entry point names in ``modules`` (by capability
+    type, which is the section's path, and name, as a build's catalog records them); there, the
+    record of each table a setting of its store names. Nothing is opened, so neither LanceDB
+    nor the model is needed: the model's size, unknown until it is asked, is not compared; a
+    remote store, such as Qdrant's, and a plugin the catalog does not name are checked only as
+    they are opened.
     """
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin.schemas.resolved_plugin import ResolvedPlugin
 
-    from .backend import lancedb_directory, vdb_backend
-
-    def sections(value: Any, path: tuple[str, ...] = ()):
-        # Each section selecting a plugin beside its store settings, by its path: tools.mcp.
-        if isinstance(value, Mapping):
-            if "plugin" in value and isinstance(value.get("vdb_config"), Mapping):
-                yield ".".join(path), value
-            for key, item in value.items():
-                yield from sections(item, (*path, str(key)))
+    from .backend import lancedb_directory
 
     found = []
-    for path, section in sections(settings):
-        vdb, plugin = section["vdb_config"], section.get("plugin")
-        module = (modules.get(path) or {}).get(plugin) if isinstance(plugin, str) else None
-        embedding = vdb.get("embedding")
-        if module is None or section.get("enabled", True) is False:
-            continue  # No plugin the build installs opens it.
-        try:
-            if vdb_backend(dict(vdb)) != "lancedb" or not isinstance(embedding, Mapping):
-                continue  # A Qdrant server's.
-        except ValueError:
-            continue
+    for location, (_, plugin) in config.plugin_factories().items():
+        path = location.rpartition(".")[0]
+        vdb = getattr(config.section(location), "vdb_config", None)
+        module = (modules.get(path) or {}).get(plugin)
+        if module is None or not isinstance(vdb, VectorStoreConfig) or vdb.backend != "lancedb":
+            continue  # No plugin the build installs opens it, or a Qdrant server's.
 
-        directory = lancedb_directory(vdb, workspace, ResolvedPlugin.namespace_of(module))
+        namespace = ResolvedPlugin.namespace_of(module)
+        directory = lancedb_directory(vdb.client_path, workspace, namespace)
+        configured = EmbeddingSpace.configured(vdb.embedding.model_dump())
         for item in sorted(directory.glob("*.embedding.json")):
             store = item.name.removesuffix(".embedding.json")
             try:
@@ -326,11 +317,10 @@ def recorded_conflicts(
             if not is_any_record(record, store=store):
                 continue
             owner, _, key = str(record["setting"]).rpartition(".")
-            if owner != f"{path}.vdb_config" or vdb.get(key) != store:
-                continue  # Not a table this section's settings name now.
+            if owner != f"{path}.vdb_config" or getattr(vdb, key, None) != store:
+                continue  # Not a table this part's store settings name now.
 
             recorded = EmbeddingSpace.from_record(record)
-            configured = EmbeddingSpace.configured(embedding)
             if not recorded.same(configured):
                 label = f"LanceDB table {store!r} in {directory}"
                 found.append(refusal(label, str(record["setting"]), recorded, configured))

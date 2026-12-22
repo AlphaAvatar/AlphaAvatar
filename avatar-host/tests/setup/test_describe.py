@@ -56,11 +56,17 @@ def test_a_new_bundle_is_described_by_names_never_values(environment: Path, tmp_
     assert needs["OPENAI_API_KEY"]["required"] and needs["LIVEKIT_URL"]["required"]
     # Each capability its schema marks, with what it uses while on.
     switches = {".".join(found["path"]): found for found in answer["switches"]}
-    environment = switches["memory.init_config.environment.enabled"]
-    assert environment["value"] is True
-    assert [model["task"] for model in environment["models"]] == ["memory.env_delta"]
-    assert environment["credentials"] == [{"name": "GOOGLE_API_KEY", "required": False}]
+    env_memory = switches["memory.init_config.environment.enabled"]
+    assert env_memory["value"] is True
+    assert [model["task"] for model in env_memory["models"]] == ["memory.env_delta"]
+    assert env_memory["credentials"] == [{"name": "GOOGLE_API_KEY", "required": False}]
     assert switches["persona.init_config.face.enabled"]["local"]  # Runs on this machine.
+    # What the runners of the capabilities on require: the second stage of the installation.
+    face = "alpha-avatar-plugins-persona[face]"
+    assert face in {found["requirement"] for found in answer["requires"]}
+    off = request | {"given": {"persona": {"init_config": {"face": {"enabled": False}}}}}
+    answer = _described(environment, off, dict(os.environ))
+    assert face not in {found["requirement"] for found in answer["requires"]}
 
 
 def test_an_existing_bundle_is_described_by_the_credentials_its_parts_read(
@@ -80,7 +86,7 @@ def test_an_existing_bundle_is_described_by_the_credentials_its_parts_read(
 def test_a_bundle_the_packages_refuse_is_refused_by_the_setting(
     environment: Path, tmp_path: Path
 ) -> None:
-    given = {"voice": {"tts": {"speed": 9.0}}}
+    given = {"voice": {"tts": {"init_config": {"speed": 9.0}}}}
     request = {
         "home": str(tmp_path / "home"),
         "name": "alpha",
@@ -89,4 +95,24 @@ def test_a_bundle_the_packages_refuse_is_refused_by_the_setting(
     }
     with pytest.raises(SetupError, match="The new environment refuses the bundle") as refused:
         _described(environment, request, dict(os.environ))
-    assert "voice.tts.speed" in str(refused.value)
+    assert "voice.tts.init_config.speed" in str(refused.value)
+
+
+def test_a_mark_its_field_cannot_answer_refuses_the_bundle_by_its_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An installed implementation marking a setting it cannot answer, such as a switch that
+    is no bool: nothing of the bundle is asked, and the field is named."""
+    from pydantic import BaseModel, Field
+
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.setup_marks import SWITCH
+    from alphaavatar.host.tools.setup.describe import switches
+    from alphaavatar.plugins.memory.factory import MemoryPlugin
+
+    class Settings(BaseModel):
+        retention: str = Field(default="long", json_schema_extra=SWITCH)
+
+    monkeypatch.setattr(MemoryPlugin, "settings", lambda self, value: Settings())
+    with pytest.raises(ValueError, match="memory.init_config.retention: a switch is a bool"):
+        switches(AvatarConfig.model_validate({"avatar": {"id": "alpha"}}))

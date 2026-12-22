@@ -187,11 +187,11 @@ def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selec
     # Checking it names every selection nothing installed provides, by capability type and
     # implementation, before importing any plugin; provider backends wait for their plugins.
     assert missing(run(["config", "check"], "alphaavatar.plugins.")) == [
-        "loop.plugin: no installed package provides loop 'realtime'",
         "context.plugin: no installed package provides context 'default'",
-        "voice.vad.plugin: no installed package provides voice.vad 'silero'",
+        "loop.plugin: no installed package provides loop 'realtime'",
         "voice.stt.plugin: no installed package provides voice.stt 'openai_segment'",
         "voice.tts.plugin: no installed package provides voice.tts 'openai'",
+        "voice.vad.plugin: no installed package provides voice.vad 'silero'",
         "status.plugin: no installed package provides status 'default'",
         "router.plugin: no installed package provides router 'default'",
         "memory.plugin: no installed package provides memory 'default'",
@@ -206,9 +206,6 @@ def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selec
     ]
     checked = run(["config", "check", "character.plugin=airi"], "alphaavatar.plugins.character")
     assert missing(checked) == ["character.plugin: no installed package provides character 'airi'"]
-    # Status selected off needs no package of its own.
-    checked = run(["config", "check", "status.plugin=null"], "alphaavatar.plugins.status")
-    assert checked.returncode == 0, checked.stderr
     voiceless = [f"voice.{part}.plugin=null" for part in ("vad", "stt", "tts")]
     checked = run(["config", "check", *voiceless], "alphaavatar.plugins.voice")
     assert checked.returncode == 0, checked.stderr

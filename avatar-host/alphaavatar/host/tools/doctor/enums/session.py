@@ -31,7 +31,7 @@ class ServiceKind(StrEnum):
     MODEL = "model"
     STT = "stt"
     TTS = "tts"
-    QDRANT = "qdrant"
+    VECTOR_SERVER = "vector_server"  # A vector database server a part keeps its vectors on.
     TOOLS = "tools"
     MCP = "mcp"
     CUSTOM = "custom"

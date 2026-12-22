@@ -17,9 +17,20 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import SELECTS
+
+# The session backends' capability type: their setting's section in a bundle, and the entry
+# point group their packages declare them in, ``alphaavatar.host.rtc``.
+SESSION_BACKENDS = "host.rtc"
+
 
 class SessionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    backend: str = Field(default="livekit", min_length=1)
+    backend: str = Field(
+        default="livekit",
+        min_length=1,
+        description="The session backend sessions arrive through.",
+        json_schema_extra=SELECTS,
+    )
     init_config: dict[str, Any] = Field(default_factory=dict, repr=False)

@@ -569,16 +569,26 @@ def _dev(source: ConfigSource) -> str:
     return _command("dev", source)
 
 
+def _service(location: str) -> str:
+    """A part as the list of services names it, in running text: its title, the first letter
+    lowered unless the title capitalizes more than that (RAG, MCP, DeepResearch)."""
+    from alphaavatar.host.tools.setup.choices import title
+
+    found = title(location)
+    return found[:1].lower() + found[1:] if found[1:] == found[1:].lower() else found
+
+
 def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
     """The external services the configured session reaches, by kind; the RTC server is apart.
 
     Kinds tell the diagnostic session which stage shows a service answered: model, stt, tts,
-    qdrant, tools, mcp, or custom for a plugin whose reach is unknown.
+    vector_server, tools, mcp, or custom for a plugin whose reach is unknown.
     """
     from packaging.utils import canonicalize_name
 
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugins
-    from alphaavatar.agents.utils.vdb.backend import vdb_backend
+    from alphaavatar.agents.utils.vdb.backend import SERVER_BACKEND
     from alphaavatar.host.configs.capabilities import offered
 
     avatar = config.avatar
@@ -590,21 +600,25 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
     if backends:
         services.append((f"model providers ({', '.join(backends)})", ServiceKind.MODEL))
 
-    voice = avatar.voice
-    if voice.stt.plugin:
-        services.append((f"speech recognition ({voice.stt.plugin})", ServiceKind.STT))
-    if voice.tts.plugin:
-        services.append((f"speech synthesis ({voice.tts.plugin})", ServiceKind.TTS))
-
-    mcp = avatar.tools.mcp
-    stores = [avatar.memory, avatar.persona] + ([mcp] if mcp.plugin else [])
-    if any(s.plugin == "default" and vdb_backend(s.vdb_config) == "qdrant" for s in stores):
-        services.append(("Qdrant", ServiceKind.QDRANT))
-    if tools := [name for name in ("deepresearch", "rag") if getattr(avatar.tools, name).plugin]:
-        services.append((f"tool services ({', '.join(tools)})", ServiceKind.TOOLS))
-    if mcp.plugin is not None:
-        count = len(mcp.servers)
-        services.append((f"{count} MCP server{'' if count == 1 else 's'}", ServiceKind.MCP))
+    # Each selected part of a capability type reaching a service of its own, by the kind whose
+    # stage shows it answered; a part idle, as MCP with no server, reaches none.
+    reaches = {
+        AvatarModule.VOICE_STT: ServiceKind.STT,
+        AvatarModule.VOICE_TTS: ServiceKind.TTS,
+        AvatarModule.DEEPRESEARCH: ServiceKind.TOOLS,
+        AvatarModule.RAG: ServiceKind.TOOLS,
+        AvatarModule.MCP: ServiceKind.MCP,
+    }
+    remote = []
+    for location, (module, name) in avatar.plugin_factories().items():
+        if (kind := reaches.get(module)) is not None:
+            services.append((f"{_service(location)} ({name})", kind))
+        section = avatar.section(location)
+        values = (getattr(section, field) for field in type(section).model_fields)
+        if any(isinstance(v, VectorStoreConfig) and v.backend == SERVER_BACKEND for v in values):
+            remote.append(_service(location))
+    if remote:
+        services.append((f"vector store server ({', '.join(remote)})", ServiceKind.VECTOR_SERVER))
 
     # A plugin or provider backend this release does not ship, by the package declaring it
     # (one not installed, by its catalog offering it): what it reaches is unknown.

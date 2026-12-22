@@ -53,9 +53,7 @@ def get_client(
             prefer_grpc=prefer_grpc,
         )
     else:
-        raise ValueError(
-            "We currently only support remote/local client creation, please enter a valid host:port or QDRANT_API_KEY and QDRANT_URL."
-        )
+        raise ValueError("A Qdrant client needs the server's URL, or its host and port")
 
     return client
 

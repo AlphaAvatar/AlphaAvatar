@@ -34,6 +34,7 @@ import errno
 import os
 import re
 import stat
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -71,29 +72,26 @@ def format_failure(error: BaseException, *, details: bool = False) -> str:
     return format_error(error, details=details)
 
 
-# The layer of every section a profile may fill: where `config init` writes its profile, and
-# how `config check` groups it. The Avatar identity stays in the bundle.
-LAYERS = {
-    "host": "host",
-    "runtime": "agent",
-    "context": "plugins/foundation",
-    "loop": "plugins/foundation",
-    "voice": "plugins/foundation",
-    "vision": "plugins/foundation",
-    "status": "plugins/perception",
-    "router": "plugins/perception",
-    "character": "plugins/perception",
-    "memory": "plugins/perception",
-    "persona": "plugins/perception",
-    "tools": "plugins/tools",
-}
+@cache
+def layers() -> dict[str, str]:
+    """The layer of every section a profile may fill, as its schema declares it (``profile``):
+    where `config init` and setup write its profile, and how `config check` groups it. The
+    Host's section first, then the Avatar's in their order; the Avatar identity, which declares
+    none, stays in the bundle."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.setup_marks import mark
+    from alphaavatar.host.service.application.host_config import HostConfig
+
+    found = {"host": HostConfig.model_config["json_schema_extra"]["layer"]}
+    for name, field in AvatarConfig.model_fields.items():
+        if (declared := mark(field)) is not None and declared["setup"] == "profile":
+            found[name] = declared["layer"]
+    return found
 
 
 def profile_sections() -> frozenset[str]:
     """Sections a profile may fill: the Host, the Agent runtime and every Avatar plugin."""
-    from alphaavatar.agents.configs import AvatarConfig
-
-    return frozenset(AvatarConfig.model_fields) - {"avatar"} | {"host"}
+    return frozenset(layers())
 
 
 def check_bundle_name(name: str) -> str:

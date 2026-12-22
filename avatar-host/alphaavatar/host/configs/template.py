@@ -26,7 +26,7 @@ import os
 import textwrap
 from typing import TYPE_CHECKING, Any, get_args
 
-from .bundles import LAYERS, bundle_path, check_bundle_name, check_inside, read_settings
+from .bundles import bundle_path, check_bundle_name, check_inside, layers, read_settings
 from .schemas import CreatedBundle
 from .settings import commit_default, create_directories
 
@@ -133,7 +133,8 @@ def section_settings(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """A section's settings in full, and their descriptions: its schema's defaults with
     ``given`` in place, and the settings of each implementation it selects (``init_config``)
-    as that implementation's own schema gives them, where its package is installed."""
+    as that implementation's own schema makes them of what is given, where its package is
+    installed."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.service.sessions.factory import session_settings
@@ -161,13 +162,28 @@ def section_settings(
                 if (found := _implementation(location, owner.get("plugin"))) is not None:
                     places[tuple(where[1:])] = found
 
+    # What is given is written as given, over the defaults; each setting not given, as the
+    # implementation's schema makes it of what is given: a default another setting decides
+    # is the implementation's to give. What it refuses keeps its defaults, for validation to
+    # name where it reads it.
+    from pydantic import ValidationError
+
     for where, found in places.items():
         owner, described = values, notes
         for key in where:
             owner, described = owner[key], described[key][1]
         written = owner.get("init_config") or {}
         settings, explained = _schema(found)
-        owner["init_config"] = _merged(settings, written)
+        merged = _merged(settings, written)
+        try:
+            made = found.model_validate({name: merged[name] for name in written})
+        except ValidationError:
+            made = None
+        taken = {} if made is None else made.model_dump(mode="json")
+        owner["init_config"] = {
+            name: value if name in written or name not in taken else taken[name]
+            for name, value in merged.items()
+        }
         described["init_config"] = (described["init_config"][0], explained)
     return values, notes
 
@@ -235,14 +251,14 @@ def bundle_settings(
     from alphaavatar.agents.configs.avatar_info_config import AvatarInfoConfig
 
     given = dict(given or {})
-    if unknown := set(given) - {*LAYERS, "avatar"}:
+    if unknown := set(given) - {*layers(), "avatar"}:
         raise ValueError(f"Unknown sections: {', '.join(sorted(unknown))}")
 
     # Validate the identifier itself: YAML would fold line breaks such as U+0085 into spaces.
     AvatarConfig.model_validate({"avatar": {"id": avatar_id}})
     avatar, notes = _schema(AvatarInfoConfig)
     avatar = _merged(avatar, {**given.get("avatar", {}), "id": avatar_id})
-    sections = {section: section_settings(section, given.get(section)) for section in LAYERS}
+    sections = {section: section_settings(section, given.get(section)) for section in layers()}
     return {"avatar": (avatar, notes), **sections}
 
 
@@ -257,7 +273,7 @@ def render_bundle(
     check_bundle_name(name)
     sections = bundle_settings(avatar_id, given)
     avatar, notes = sections.pop("avatar")
-    names = {section: f"{name}/{LAYERS[section]}/{section}" for section in sections}
+    names = {section: f"{name}/{layers()[section]}/{section}" for section in sections}
     texts = {
         f"bundles/{name}.yaml": _BUNDLE.format(
             name=name,

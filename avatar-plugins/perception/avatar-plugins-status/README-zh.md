@@ -49,7 +49,7 @@ status:
       publish_timeout: 1.0
 ```
 
-`plugin: null` 时不创建 Status，也就没有状态事件：这是关闭它们的唯一方式。`init_config: {}` 仍然有效。中文规则播报使用 `language: zh`。`text_topic` 已移除；文本和同步转写使用共享的 Output／RTC 路径。各项限制计数的是已发布的播报决定，不能证明语音已被听到。
+每个 Avatar 都有 Status：无论设置如何都会创建，`narration.enabled: false` 可让它不播报。`init_config: {}` 仍然有效。中文规则播报使用 `language: zh`。`text_topic` 已移除；文本和同步转写使用共享的 Output／RTC 路径。各项限制计数的是已发布的播报决定，不能证明语音已被听到。
 
 Status 是有界的、尽力而为的观测／呈现。它的失败不能改变真实的工具结果，也不意味着规范记录已经持久化。
 

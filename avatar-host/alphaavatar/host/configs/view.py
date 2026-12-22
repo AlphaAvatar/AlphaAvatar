@@ -193,64 +193,77 @@ def describe_application(config: ApplicationConfig) -> dict[str, Any]:
     return output_scrubber(config)(view)
 
 
+def _switched(model: BaseModel) -> dict[str, bool]:
+    """Each capability ``model``'s schema marks as switched on or off (``Switch``), as ``model``
+    has it, by the keys of the settings holding it: ``conversation`` for
+    ``conversation.enabled``; its own name where ``model`` holds it itself."""
+    from alphaavatar.agents.configs.setup_marks import marked
+
+    found = {}
+    for location, _ in marked(type(model), "switch"):
+        *keys, name = location.split(".")
+        value: Any = model
+        for key in location.split("."):
+            value = getattr(value, key, None)
+        if isinstance(value, bool):
+            found[".".join(keys) or name] = value
+    return found
+
+
+def _part(section: BaseModel, name: str, settings: BaseModel | None) -> dict[str, Any]:
+    """A part as its setting ``name`` selects it: its implementation; selected, why it creates
+    nothing yet where its settings say (``idle``), else its vector stores' backends, found by
+    their type, and its capabilities switched as its implementation's settings have them."""
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
+
+    part: dict[str, Any] = {"plugin": getattr(section, name)}
+    if part["plugin"] is None:
+        return part
+    if idle := getattr(section, "idle", None):
+        return part | {"idle": idle}
+
+    values = (getattr(section, field) for field in type(section).model_fields)
+    stores = {value.backend for value in values if isinstance(value, VectorStoreConfig)}
+    if stores:
+        part["vdb"] = ", ".join(sorted(stores))
+    if settings is not None and (switched := _switched(settings)):
+        part["switches"] = switched
+    return part
+
+
 def describe_summary(
     config: ApplicationConfig, source: ConfigSource | None = None
 ) -> dict[str, Any]:
     """What check reports, through the same boundary as the full view.
 
-    Only the selected file or bundle, typed selections and facts derived from them: plugin
-    names, vector backend kinds, the on/off switches of vision and of the built-in router,
-    memory and persona processors, enabled tools, runner workers and the health address,
-    never service URLs or other plugin-defined settings.
+    Only the selected file or bundle, typed selections and facts derived from them, never
+    service URLs or other plugin-defined settings: each part, by its section, in the schemas'
+    order, as ``_part`` says it; each other Avatar section its schema switches, with its
+    switches; runner workers and the health address.
     """
     from alphaavatar.agents.runtime.inference import plan_inference_runners
-    from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
     from .loader import validate_plugin_settings
 
     avatar, host = config.avatar, config.host
-
-    def store(section: BaseModel) -> dict[str, Any]:
-        # The same backend choice the inference plan makes when the Host starts.
-        backend = vdb_backend(section.vdb_config) if section.plugin == "default" else None
-        return {"plugin": section.plugin, "vdb": backend}
-
-    def switches(options: BaseModel, **paths: str) -> dict[str, bool]:
-        # The plugin's own schema, as at start: omitted switches take its defaults, and one
-        # its schema lacks, another implementation's, is not reported.
-        values = {}
-        for name, path in paths.items():
-            section: Any = options
-            for part in path.split("."):
-                section = getattr(section, part, None)
-            if isinstance(enabled := getattr(section, "enabled", None), bool):
-                values[name] = enabled
-        return values
-
     settings = validate_plugin_settings(config)
 
-    memory = store(avatar.memory)
-    if "memory" in settings:
-        names = ("conversation", "tool", "environment")
-        memory |= switches(settings["memory"], **{name: name for name in names})
+    parts: dict[str, dict[str, Any]] = {}
+    for location in host.selections():
+        *keys, name = location.split(".")
+        section: Any = host
+        for key in keys[1:]:
+            section = getattr(section, key)
+        parts[".".join(keys)] = _part(section, name, None)
+    for field in type(avatar).model_fields:
+        inside = [found for found in avatar.selections() if found.split(".")[0] == field]
+        for location in inside:
+            path, _, name = location.rpartition(".")
+            parts[path] = _part(avatar.section(location), name, settings.get(path))
+        if not inside and isinstance(section := getattr(avatar, field), BaseModel):
+            if switched := _switched(section):
+                parts[field] = {"switches": switched}
 
-    persona = store(avatar.persona)
-    if "persona" in settings:
-        persona |= switches(
-            settings["persona"], profiler="profiler", speaker="speaker", face="face"
-        )
-
-    router: dict[str, Any] = {"plugin": avatar.router.plugin}
-    if "router" in settings:
-        router |= switches(
-            settings["router"],
-            semantic_addressing="addressing.semantic",
-            visual_addressing="addressing.visual",
-            turn_taking="turn_taking",
-            interruption="turn_taking.interruption",
-        )
-
-    mcp = avatar.tools.mcp
     inference = avatar.runtime.inference
     runners = plan_inference_runners(avatar)  # The plan the Host will start, checked again.
 
@@ -265,30 +278,7 @@ def describe_summary(
             "avatar_id": avatar.avatar.id,
             "home": str(config.paths.root),
             "workspace": str(config.workspace.root),
-            "plugins": {
-                "rtc": host.rtc.backend,
-                "loop": avatar.loop.plugin,
-                "context": avatar.context.plugin,
-                "voice": {
-                    part: getattr(avatar.voice, part).plugin for part in ("vad", "stt", "tts")
-                },
-                "vision": {
-                    "enabled": avatar.vision.enabled,
-                    "input": avatar.vision.input_mode.value,
-                },
-                "router": router,
-                "status": avatar.status.plugin,
-                "character": avatar.character.plugin,
-                "memory": memory,
-                "persona": persona,
-                "tools": {
-                    "deepresearch": avatar.tools.deepresearch.plugin,
-                    "rag": avatar.tools.rag.plugin,
-                    "mcp": {"plugin": mcp.plugin, "servers": len(mcp.servers)}
-                    if mcp.plugin is not None
-                    else None,
-                },
-            },
+            "plugins": parts,
             "inference": {method: inference.workers(method) for method in runners},
             "health": {"bind": host.health.bind, "port": host.health.port},
         }

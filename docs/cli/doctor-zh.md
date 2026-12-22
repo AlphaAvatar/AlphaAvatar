@@ -142,7 +142,7 @@ Doctor 只运行给定的配置，不运行其他任何东西：没有备用配�
 
 阶段内缺失或乱序到达的节点并入下一行：该行从按顺序观测到的最后一个节点开始（其 `start` 指明该节点，`merged` 列出被略过的节点），且不作为这两行中任何一行的样本。缺少边界的阶段不测量，并说明是哪个节点以及原因（`Model request sent not observed: its provider logs no request sent`）；不涉及该边界的行仍照常测量。请求的重试是一次独立的尝试：`model_request_attempts` 统计尝试次数，证据逐一列出，节点取第一次。首个请求没有流式输出文本、由后来的请求作答时，output 阶段不测量：其第一个音频帧回答的是后来的请求。
 
-请求可能携带多个片段的转录，它们的 STT 请求同时进行（`voice.stt.max_concurrent_requests`），结束顺序不定。input 阶段仍从最终语音到其中最后一个到达：这是 Turn 实际等待的时间，从不把同时进行的请求相加。其 VAD close 是最后说出的片段的。该片段的转录最后到达时，`input.final_transcript` 就是它自己的转录；较早片段的转录在其后到达时，该行的 note 说明是哪一段、晚了多少，`stt_last_spoken` 和 `stt_trailing` 在最后说出片段的终稿处把这一行分开。说出的顺序取自每个片段的关闭记录（其语音结束处），否则取每个片段提交给 STT 的时间；追踪丢失了其中任一片段的这些记录时（追踪可能丢记录），最后说出的片段为未观测：其 VAD close 并入下一行，这两行不测量，input 阶段仍到最后一个转录到达为止。每个片段的时间在 JSON 的 `transcriptions` 中，按说出的顺序，从最终语音起、在同一时钟上：其语音、关闭、提交、请求开始、终稿和请求结束，在插件队列中的等待，以及提交时正在进行和排队的请求数。
+请求可能携带多个片段的转录，它们的 STT 请求同时进行（`voice.stt.init_config.max_concurrent_requests`），结束顺序不定。input 阶段仍从最终语音到其中最后一个到达：这是 Turn 实际等待的时间，从不把同时进行的请求相加。其 VAD close 是最后说出的片段的。该片段的转录最后到达时，`input.final_transcript` 就是它自己的转录；较早片段的转录在其后到达时，该行的 note 说明是哪一段、晚了多少，`stt_last_spoken` 和 `stt_trailing` 在最后说出片段的终稿处把这一行分开。说出的顺序取自每个片段的关闭记录（其语音结束处），否则取每个片段提交给 STT 的时间；追踪丢失了其中任一片段的这些记录时（追踪可能丢记录），最后说出的片段为未观测：其 VAD close 并入下一行，这两行不测量，input 阶段仍到最后一个转录到达为止。每个片段的时间在 JSON 的 `transcriptions` 中，按说出的顺序，从最终语音起、在同一时钟上：其语音、关闭、提交、请求开始、终稿和请求结束，在插件队列中的等待，以及提交时正在进行和排队的请求数。
 
 | 指标 | 起点 | 终点 |
 | --- | --- | --- |
@@ -202,7 +202,7 @@ Doctor 只运行给定的配置，不运行其他任何东西：没有备用配�
 | `2` | 参数无效 |
 | `130` | 被中断；报告仍显示已运行的内容 |
 
-下面是一份完整的报告，按 100 列宽的终端显示，保留颜色等全部效果：`alphaavatar doctor avatar.json --rounds 3`，视觉关闭，于 2026-11-27 由 51e81aeb 的源码（0.6.9）在 Doctor 测试的离线测试替身上录制。替身代替的是模型、STT 和 TTS 服务，Memory 和 Persona 插件，VAD 和 turn taking 的模型，以及朗读的样本；Router、Context、Loop、Engine、输出运行时和共享推理都是生产代码。第 2 轮的 STT 只给出求和问题的第一句，因此该轮停在 `stt.final`，并保留在报告中。其中的数值属于替身，而非某个服务，不能作为真实服务性能的依据；替身的 TTS 不记录 first PCM，其 STT 插件也不为请求计时，所以这些行是 `—` 并说明原因。每个数值都止于 Host 的输出：LiveKit 的传输、客户端的播放和设备都没有测量。`$WORK` 是录制时的目录。[cli-zh.html](cli-zh.html) 收录了这份录制和其他录制；其中其余测量运行的 Doctor 面板属于历史录制，由更早的构建录制，布局早于当前布局：
+下面是一份完整的报告，按 100 列宽的终端显示，保留颜色等全部效果：`alphaavatar doctor avatar.json --rounds 3`，视觉关闭，于 2026-12-23 由基于 466c6888 的源码（0.6.9）在 Doctor 测试的离线测试替身上录制。替身代替的是模型、STT 和 TTS 服务，Memory 和 Persona 插件，VAD 和 turn taking 的模型，以及朗读的样本；Router、Context、Loop、Engine、输出运行时和共享推理都是生产代码。第 2 轮的 STT 只给出求和问题的第一句，因此该轮停在 `stt.final`，并保留在报告中。其中的数值属于替身，而非某个服务，不能作为真实服务性能的依据；替身的 TTS 不记录 first PCM，其 STT 插件也不为请求计时，所以这些行是 `—` 并说明原因。每个数值都止于 Host 的输出：LiveKit 的传输、客户端的播放和设备都没有测量。`$WORK` 是录制时的目录。[cli-zh.html](cli-zh.html) 收录了这份录制和同时录制的其他面板；其中只有 doctor-partial 属于历史录制，由更早的构建录制，布局早于当前布局：
 
 ```terminal doctor-rounds
 AlphaAvatar / Doctor
@@ -253,33 +253,33 @@ Scenarios · 3 rounds, a session each
   SKIP  voice_vision           Vision is off or text only: voice runs instead
   SKIP  image_input            No input transport delivers images to a session yet
   SKIP  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision off
+  With model m · stt openai_segment m · tts openai m ash · vision off
   Sample sum_question sha256:0f72883c4ad4
 
 Failed rounds · voice
-  Round 2 · stopped at stt.final · measured: Runtime first text 466 ms; First audio frame 487 ms;
-  Response complete 716 ms; Text complete 466 ms; Last audio frame 716 ms; Input 412 ms; Context 3.2
-  ms; Output 72 ms
+  Round 2 · stopped at stt.final · measured: Runtime first text 468 ms; First audio frame 490 ms;
+  Response complete 719 ms; Text complete 469 ms; Last audio frame 719 ms; Input 413 ms; Context 3.6
+  ms; Output 73 ms
 
 Latency · voice · 2 of 3 rounds passed
   Metric                                               Round 1   n   Median    Range
   End to end
-    Runtime first text                                  465 ms   1   463 ms   463 ms
-    First audio frame                                   486 ms   1   485 ms   485 ms
-    Response complete                                   715 ms   1   715 ms   715 ms
-    Text complete                                       465 ms   1   464 ms   464 ms
-    Last audio frame                                    714 ms   1   715 ms   715 ms
-  Input                                                 410 ms   1   410 ms   410 ms
-    Final speech → VAD close                            360 ms   1   359 ms   359 ms
-    VAD close → Final transcript                         50 ms   1    51 ms    51 ms
-  Context                                               3.5 ms   1   2.7 ms   2.7 ms
-    Final transcript → Turn commit                      0.8 ms   1   0.7 ms   0.7 ms
-    Turn commit → Context readiness check complete      0.9 ms   1   0.6 ms   0.6 ms
-    Context readiness check complete → Context built    1.2 ms   1   0.9 ms   0.9 ms
-    Context built → Model request sent                  0.6 ms   1   0.5 ms   0.5 ms
-  Output                                                 72 ms   1    73 ms    73 ms
+    Runtime first text                                  466 ms   1   465 ms   465 ms
+    First audio frame                                   488 ms   1   486 ms   486 ms
+    Response complete                                   717 ms   1   716 ms   716 ms
+    Text complete                                       466 ms   1   466 ms   466 ms
+    Last audio frame                                    716 ms   1   715 ms   715 ms
+  Input                                                 411 ms   1   411 ms   411 ms
+    Final speech → VAD close                            360 ms   1   360 ms   360 ms
+    VAD close → Final transcript                         51 ms   1    51 ms    51 ms
+  Context                                               4.2 ms   1   3.4 ms   3.4 ms
+    Final transcript → Turn commit                      0.9 ms   1   0.8 ms   0.8 ms
+    Turn commit → Context readiness check complete      1.2 ms   1   0.9 ms   0.9 ms
+    Context readiness check complete → Context built    1.5 ms   1   1.2 ms   1.2 ms
+    Context built → Model request sent                  0.6 ms   1   0.6 ms   0.6 ms
+  Output                                                 73 ms   1    72 ms    72 ms
     Model request sent → First text delta                51 ms   1    51 ms    51 ms
-    First text delta → TTS request                      0.9 ms   1   0.6 ms   0.6 ms
+    First text delta → TTS request                      1.5 ms   1   0.8 ms   0.8 ms
     TTS request → First PCM                                  —   0        —        —
     First PCM → First audio frame                            —   0        —        —
   n: later rounds that passed and observed it; the stages add up to First audio frame
@@ -292,22 +292,22 @@ Latency · voice · 2 of 3 rounds passed
 Latency · voice · every round, the 1 not passed included
   Metric                                               Round 1   n   Median        Range
   End to end
-    Runtime first text                                  465 ms   2   465 ms   463–466 ms
-    First audio frame                                   486 ms   2   486 ms   485–487 ms
-    Response complete                                   715 ms   2   716 ms   715–716 ms
-    Text complete                                       465 ms   2   465 ms   464–466 ms
-    Last audio frame                                    714 ms   2   715 ms   715–716 ms
-  Input                                                 410 ms   2   411 ms   410–412 ms
-    Final speech → VAD close                            360 ms   2   360 ms   359–360 ms
-    VAD close → Final transcript                         50 ms   2    51 ms     51–52 ms
-  Context                                               3.5 ms   2   2.9 ms   2.7–3.2 ms
-    Final transcript → Turn commit                      0.8 ms   2   0.8 ms   0.7–0.9 ms
-    Turn commit → Context readiness check complete      0.9 ms   2   0.7 ms   0.6–0.8 ms
-    Context readiness check complete → Context built    1.2 ms   2   1.0 ms   0.9–1.0 ms
-    Context built → Model request sent                  0.6 ms   2   0.5 ms       0.5 ms
-  Output                                                 72 ms   2    72 ms     72–73 ms
+    Runtime first text                                  466 ms   2   467 ms   465–468 ms
+    First audio frame                                   488 ms   2   488 ms   486–490 ms
+    Response complete                                   717 ms   2   718 ms   716–719 ms
+    Text complete                                       466 ms   2   467 ms   466–469 ms
+    Last audio frame                                    716 ms   2   717 ms   715–719 ms
+  Input                                                 411 ms   2   412 ms   411–413 ms
+    Final speech → VAD close                            360 ms   2   361 ms   360–362 ms
+    VAD close → Final transcript                         51 ms   2    51 ms     51–52 ms
+  Context                                               4.2 ms   2   3.5 ms   3.4–3.6 ms
+    Final transcript → Turn commit                      0.9 ms   2   0.8 ms       0.8 ms
+    Turn commit → Context readiness check complete      1.2 ms   2   1.0 ms   0.9–1.0 ms
+    Context readiness check complete → Context built    1.5 ms   2   1.2 ms       1.2 ms
+    Context built → Model request sent                  0.6 ms   2   0.6 ms       0.6 ms
+  Output                                                 73 ms   2    72 ms     72–73 ms
     Model request sent → First text delta                51 ms   2    51 ms        51 ms
-    First text delta → TTS request                      0.9 ms   2   0.6 ms   0.6–0.7 ms
+    First text delta → TTS request                      1.5 ms   2   0.8 ms   0.8–0.9 ms
     TTS request → First PCM                                  —   0        —            —
     First PCM → First audio frame                            —   0        —            —
   n: later rounds that observed it; the stages add up to First audio frame
@@ -319,8 +319,14 @@ Latency · voice · every round, the 1 not passed included
 
 Details · voice · every round, the 1 not passed included
   Metric                                               Round 1   n    Median        Range
+  STT, across the Turn's transcripts
+    Transcripts the request carries                          1   2         1            1
+    Their requests under way at once, at most                —   0         —            —
+    Longest wait for a free request                          —   0         —            —
+    Last spoken segment: VAD close → its transcript      51 ms   2     51 ms     51–52 ms
+    Its transcript → every transcript in                0.0 ms   2    0.0 ms       0.0 ms
   STT, the Turn's final
-    Segment committed → STT final                        50 ms   2     51 ms     50–51 ms
+    Segment committed → STT final                        51 ms   2     51 ms     51–52 ms
     Queued in the plugin                                     —   0         —            —
     TCP connect                                              —   0         —            —
     TLS handshake                                            —   0         —            —
@@ -343,17 +349,21 @@ Details · voice · every round, the 1 not passed included
     Pictures                                                 0   2         0            0
     Body sent                                          20.0 KB   2   20.0 KB      20.0 KB
     Attempts                                                 1   2         1            1
-    Sent → first stream event, network and service      0.1 ms   2    0.1 ms       0.1 ms
+    Sent → first stream event, network and service      0.2 ms   2    0.2 ms       0.2 ms
   Audio out
     Answer audio                                        0.24 s   2    0.24 s       0.24 s
     Frame interval, median                               21 ms   2     21 ms        21 ms
-    Largest gap between frames                           21 ms   2     21 ms     21–22 ms
+    Largest gap between frames                           21 ms   2     22 ms     21–22 ms
     Underruns of a real-time queue                          11   2        11           11
-    Producing time over audio duration                    0.95   2      0.95    0.95–0.96
+    Producing time over audio duration                    0.95   2      0.95         0.95
     Output events dropped                                    0   2         0            0
   Doctor's input
-    Sample frames late, at worst                        2.1 ms   2    2.0 ms   2.0–2.1 ms
+    Sample frames late, at worst                        2.0 ms   2    2.0 ms   2.0–2.1 ms
   n: later rounds that observed it; each row from its own start
+  — Their requests under way at once, at most: not measured: its STT plugin does not time when each
+  request began
+  — Longest wait for a free request: not measured: its STT plugin does not say what was ahead of
+  each
   — Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network
   and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT
   plugin times no request
@@ -364,14 +374,14 @@ Details · voice · every round, the 1 not passed included
   — Client ready, Request taken → sent: not measured: its provider logs no such step
 
 Session
-  Ready                  2.7 ms at the median of 3, 2.4–61 ms
+  Ready                  2.6 ms at the median of 3, 2.4–41 ms
 
 Runners
-  Runtime start          568 ms · the model cache did not grow (net)
+  Runtime start          1,835 ms · the model cache did not grow (net)
   PASS  alphaavatar.voice.vad.silero
-        started in 0.28 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
+        started in 0.92 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
   PASS  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.28 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+        started in 0.92 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 Run again as JSON
   alphaavatar doctor avatar.json --rounds 3 --json

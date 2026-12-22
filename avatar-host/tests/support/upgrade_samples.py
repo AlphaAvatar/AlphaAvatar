@@ -52,7 +52,7 @@ case "$1" in
     [ -z "$UPGRADE_LOAD" ] || UPGRADE_SECRET=$("$UPGRADE_PYTHON" -c "$UPGRADE_LOAD" "$2") || exit 2
     log "plan:$2${{UPGRADE_SECRET:+:$UPGRADE_SECRET}}"
     if [ "$UPGRADE_PLAN" = refuse ]; then
-      printf '%s\\n' '{{"error": {{"diagnostic": "  error: ValidationError\\n    voice.stt.model: Field required"}}}}'
+      printf '%s\\n' '{{"error": {{"diagnostic": "  error: ValidationError\\n    voice.stt.init_config.model: String should match pattern"}}}}'
       exit 2
     fi
     printf '%s\\n' '{{"requirements": {needs}}}' ;;

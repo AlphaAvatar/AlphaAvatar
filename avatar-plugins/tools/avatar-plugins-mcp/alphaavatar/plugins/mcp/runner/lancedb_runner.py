@@ -20,9 +20,8 @@ import time
 from collections.abc import Coroutine
 from typing import Any
 
-from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.avatar.provider.factory import create_embedding_model
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.configs.plugins.tools.tools_config import MCPStoreConfig
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.tools.schemas import ToolError
 from alphaavatar.agents.utils.loop_thread import AsyncLoopThread
@@ -538,7 +537,7 @@ class LanceDBRunner(InferenceRunner):
             raise RuntimeError("MCP runner can only initialize once")
 
         options = self.config_for(NAMESPACE)
-        config = options.get("vdb_config", {})
+        store = MCPStoreConfig.model_validate(options.get("vdb_config", {}))
         servers = options.get("servers", {})
         if not isinstance(servers, dict) or not servers or len(servers) > 64:
             raise ValueError("MCP requires between one and 64 configured servers")
@@ -548,32 +547,17 @@ class LanceDBRunner(InferenceRunner):
                 raise ValueError("MCP server keys must be nonempty names")
             self._servers[key] = MCPServerConfig.model_validate(values).model_dump()
 
-        self._collection_name = config.get("collection_name")
-        if not self._collection_name:
-            raise ValueError("collection_name is required in tools.mcp.vdb_config")
-
-        embedding = config.get("embedding") or {}
-        if not embedding.get("provider") or not embedding.get("model"):
-            raise ValueError("MCP embedding.provider and embedding.model are required")
-
-        vdb_config = {key: value for key, value in config.items() if key != "embedding"}
+        self._collection_name = store.collection_name
         workspace = WorkspacePaths.from_root(self.launch.workspace_root)
-        vdb_config["client_path"] = str(lancedb_directory(vdb_config, workspace, NAMESPACE))
+        directory = lancedb_directory(store.client_path, workspace, NAMESPACE)
 
-        self._client = lancedb.get_client(**vdb_config)
-        self._embeddings = create_embedding_model(
-            ProviderTaskConfig(
-                kind=ProviderKind.EMBEDDING,
-                provider=embedding["provider"],
-                model=embedding["model"],
-                extra=embedding.get("extra") or {},
-            )
-        )
+        self._client = lancedb.get_client(client_path=str(directory))
+        self._embeddings = create_embedding_model(store.embedding)
         dimension = probe_dimension(self._embeddings)
         # Never vectors of two models in one table: checked against its record first.
         self._client.claim_space(
             self._collection_name,
-            EmbeddingSpace.configured(embedding, dimension),
+            EmbeddingSpace.configured(store.embedding.model_dump(), dimension),
             setting="tools.mcp.vdb_config.collection_name",
             ensure=lambda: self._ensure_collection(self._collection_name, dimension),
         )

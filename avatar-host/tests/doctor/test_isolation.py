@@ -40,8 +40,8 @@ THIRD_PARTY = Path(__file__).parents[1] / "fixtures" / "thirdparty"
 # A voice session, as Doctor's spoken scenarios need.
 VOICE = {
     "vad": {"plugin": "silero"},
-    "stt": {"plugin": "openai_segment", "model": "m"},
-    "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+    "stt": {"plugin": "openai_segment", "init_config": {"model": "m"}},
+    "tts": {"plugin": "openai", "init_config": {"model": "m", "speaker": "ash"}},
 }
 
 
@@ -64,7 +64,7 @@ def test_local_stores_move_into_the_workspace_and_remote_ones_are_never_written(
     workspace = str(tmp_path / "doctor" / "workspace")
     derived, rebound = session.isolate(config, workspace)
     assert rebound == ("memory's LanceDB path",)
-    moved = Path(derived.avatar.memory.vdb_config["client_path"])
+    moved = Path(derived.avatar.memory.vdb_config.client_path)
     assert moved == Path(workspace) / "data" / "indexes" / "memory" / "lancedb"
     assert str(derived.workspace.root) == workspace and not real.exists()
     # Only Doctor's storage changed: the rest is the snapshot that was authorized.
@@ -74,10 +74,10 @@ def test_local_stores_move_into_the_workspace_and_remote_ones_are_never_written(
         data["memory"]["vdb_config"].pop("client_path")
     assert before == after
     # A remote store holds real Avatar data: authorization to call out does not cover it.
-    assert session.unisolated(config) == ["persona's Qdrant store"]
+    assert session.unisolated(config) == ["persona's store on a server"]
     names = [name for name, _ in _external(config)]
     reason = session.blocked(config, names)
-    assert reason == "real Avatar data cannot be isolated: persona's Qdrant store"
+    assert reason == "real Avatar data cannot be isolated: persona's store on a server"
     assert not session.starts(config, names)
 
 
@@ -123,12 +123,12 @@ def test_a_remote_store_blocks_the_diagnosis_unless_the_configuration_names_it_a
 ) -> None:
     qdrant = {"vdb_config": {"url": "http://qdrant.invalid:6333"}}
     config = load(tmp_path, memory=qdrant, host={"doctor": {"external_services": True}})
-    assert session.unisolated(config) == ["memory's Qdrant store"]
+    assert session.unisolated(config) == ["memory's store on a server"]
     assert session.blocked(config, []).startswith("real Avatar data cannot be isolated")
     # Named a test store: written by the diagnosis, and said so in its report.
     tested = session.derive(config, {"host.doctor.test_stores": True})
     assert session.unisolated(tested) == [] and session.blocked(tested, []) is None
-    assert session.remote_stores(tested) == ["memory's Qdrant store"]
+    assert session.remote_stores(tested) == ["memory's store on a server"]
 
 
 def test_the_plan_is_one_spoken_scenario_by_vision_and_none_without_voice(tmp_path: Path) -> None:

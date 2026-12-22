@@ -37,6 +37,7 @@ from unittest import mock
 
 import openai
 import pytest
+from pydantic import ValidationError
 
 from alphaavatar.agents.configs.plugins.foundation.voice_config import STTConfig
 from alphaavatar.core.media import AudioFrame
@@ -575,10 +576,12 @@ async def test_the_configured_language_and_prompt_are_what_the_request_carries(
     server, url = await serve(service, owned_addresses)
     settings = STTConfig(
         plugin="openai_segment",
-        model="gpt-4o-transcribe",
-        language=language,
-        prompt=prompt,
-        base_url=url,
+        init_config={
+            "model": "gpt-4o-transcribe",
+            "language": language,
+            "prompt": prompt,
+            "base_url": url,
+        },
     )
     with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-fictional"}):
         seen = await transcribe(settings.get_plugin(), "seg-1")
@@ -593,13 +596,23 @@ async def test_the_configured_language_and_prompt_are_what_the_request_carries(
     assert (form["model"], form["stream"]) == ("gpt-4o-transcribe", "true")
 
 
+def refused(plugin: str, **settings: object) -> list[tuple[object, ...]]:
+    """Where the STT ``plugin``'s own schema refuses ``settings``, as its section's plugins
+    resolve, before anything is built."""
+    from alphaavatar.plugins.voice.stt import OpenAIRealtimeSTTPlugin, OpenAISegmentSTTPlugin
+
+    factory = {"openai_realtime": OpenAIRealtimeSTTPlugin, "openai_segment": OpenAISegmentSTTPlugin}
+    with pytest.raises(ValidationError) as found:
+        factory[plugin]().settings(settings)
+    return [error["loc"] for error in found.value.errors()]
+
+
 def test_a_setting_its_stt_does_not_take_is_refused_before_it_is_built() -> None:
-    realtime = STTConfig(plugin="openai_realtime", model="gpt-realtime-whisper", prompt="Hi.")
-    with pytest.raises(ValueError, match="voice.stt.prompt: .*'openai_realtime' does not take"):
-        realtime.get_plugin()
-    segment = STTConfig(plugin="openai_segment", model="gpt-4o-transcribe", delay="high")
-    with pytest.raises(ValueError, match="voice.stt.delay: .*'openai_segment' does not take"):
-        segment.get_plugin()
+    """Each implementation's schema holds what it takes: a setting of another's is refused at
+    it, before anything is built."""
+    assert refused("openai_realtime", prompt="Hi.") == [("prompt",)]
+    assert refused("openai_segment", delay="high") == [("delay",)]
+    assert refused("openai_segment", model=" ") == [("model",)]
 
 
 """Requests under way at once"""
@@ -915,23 +928,21 @@ async def test_two_sources_keep_their_own_segments_and_words(owned_addresses: se
 
 @pytest.mark.parametrize("value", [0, -1, "2", 1.5, True])
 def test_the_request_limit_is_a_whole_number_of_one_or_more(value: object) -> None:
-    with pytest.raises(ValueError, match="max_concurrent_requests"):
-        STTConfig(plugin="openai_segment", model="gpt-4o-transcribe", max_concurrent_requests=value)
+    assert refused("openai_segment", max_concurrent_requests=value) == [
+        ("max_concurrent_requests",)
+    ]
 
 
 async def test_the_request_limit_is_a_setting_of_the_segment_stt_alone(
     caplog: pytest.LogCaptureFixture, owned_addresses: set[object]
 ) -> None:
-    realtime = STTConfig(
-        plugin="openai_realtime", model="gpt-realtime-whisper", max_concurrent_requests=2
-    )
-    with pytest.raises(ValueError, match="voice.stt.max_concurrent_requests: .*does not take"):
-        realtime.get_plugin()
+    assert refused("openai_realtime", max_concurrent_requests=2) == [("max_concurrent_requests",)]
 
     caplog.set_level(logging.DEBUG, logger="alphaavatar")
     server, url = await serve(TranscriptionService(after=0), owned_addresses)
     settings = STTConfig(
-        plugin="openai_segment", model="gpt-4o-transcribe", base_url=url, max_concurrent_requests=2
+        plugin="openai_segment",
+        init_config={"model": "gpt-4o-transcribe", "base_url": url, "max_concurrent_requests": 2},
     )
     with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-fictional"}):
         seen = await transcribe(settings.get_plugin(), "seg-1")

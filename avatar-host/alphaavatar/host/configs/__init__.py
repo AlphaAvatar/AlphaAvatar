@@ -15,10 +15,10 @@
 
 from .application_config import ApplicationConfig
 from .bundles import (
-    LAYERS,
     ConfigReferenceError,
     application_paths,
     format_failure,
+    layers,
     read_settings,
     select_configuration,
 )
@@ -37,7 +37,7 @@ from .template import create_bundle, render_bundle
 from .view import describe_application, describe_summary, output_scrubber
 
 __all__ = [
-    "LAYERS",
+    "layers",
     "Need",
     "ApplicationConfig",
     "Capabilities",

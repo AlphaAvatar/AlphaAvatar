@@ -13,12 +13,10 @@
 # limitations under the License.
 import json
 from threading import RLock
-from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.avatar.provider.factory import create_embedding_model
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.configs.plugins.perception.persona_config import PersonaStoreConfig
 from alphaavatar.agents.persona.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.utils.vdb import lancedb
@@ -331,59 +329,21 @@ class LanceDBRunner(InferenceRunner):
     # Runner Interface
     #
 
-    def _get_vdb_config(self, config: dict[str, Any]) -> dict[str, Any]:
-        vdb_config = dict(config)
-        vdb_config.pop("embedding", None)
-        return vdb_config
-
-    def _get_profiler_embeddings(self, config: dict[str, Any]):
-        embedding_config = config.get("embedding")
-
-        if not embedding_config:
-            raise ValueError("`embedding` is required in persona.vdb_config")
-
-        provider = embedding_config.get("provider")
-        model = embedding_config.get("model")
-        extra = embedding_config.get("extra") or {}
-
-        if not provider:
-            raise ValueError("`embedding.provider` is required in persona.vdb_config")
-        if not model:
-            raise ValueError("`embedding.model` is required in persona.vdb_config")
-
-        task_config = ProviderTaskConfig(
-            kind=ProviderKind.EMBEDDING, provider=provider, model=model, extra=extra
-        )
-
-        return create_embedding_model(task_config)
-
     def initialize(self) -> None:
-        # get config
-        config = self.config_for(NAMESPACE)
-
-        self._profiler_collection_name = config.get("profiler_collection_name")
-        self._speaker_collection_name = config.get("speaker_collection_name")
-        self._face_collection_name = config.get("face_collection_name")
-
-        if not self._profiler_collection_name:
-            raise ValueError("`profiler_collection_name` is required in persona.vdb_config")
-        if not self._speaker_collection_name:
-            raise ValueError("`speaker_collection_name` is required in persona.vdb_config")
-        if not self._face_collection_name:
-            raise ValueError("`face_collection_name` is required in persona.vdb_config")
+        store = PersonaStoreConfig.model_validate(self.config_for(NAMESPACE))
+        self._profiler_collection_name = store.profiler_collection_name
+        self._face_collection_name = store.face_collection_name
         self._speaker_collection_name = speaker_vector_collection(
-            self._speaker_collection_name, SpeakerVectorRunner.MODEL_TYPE
+            store.speaker_collection_name, SpeakerVectorRunner.MODEL_TYPE
         )
 
         # init client
-        vdb_config = self._get_vdb_config(config)
         workspace = WorkspacePaths.from_root(self.launch.workspace_root)
-        vdb_config["client_path"] = str(lancedb_directory(vdb_config, workspace, NAMESPACE))
-
-        self._client = lancedb.get_client(**vdb_config)
+        directory = lancedb_directory(store.client_path, workspace, NAMESPACE)
+        self._client = lancedb.get_client(client_path=str(directory))
 
         # init embeddings for details_items
-        self._profiler_embeddings = self._get_profiler_embeddings(config)
+        self._profiler_embeddings = create_embedding_model(store.embedding)
         profiler_dim = probe_dimension(self._profiler_embeddings)
 
         # init profiler table
@@ -402,7 +362,7 @@ class LanceDBRunner(InferenceRunner):
         # Never vectors of two models in one table: checked against its record first.
         self._client.claim_space(
             self._profiler_collection_name,
-            EmbeddingSpace.configured(config.get("embedding") or {}, profiler_dim),
+            EmbeddingSpace.configured(store.embedding.model_dump(), profiler_dim),
             setting="persona.vdb_config.profiler_collection_name",
             ensure=lambda: self._ensure_table(self._profiler_collection_name, profiler_seed),
         )

@@ -42,6 +42,10 @@ livekit = [
 [project.scripts]
 alphaavatar = "alphaavatar.host.main:main"
 
+# Session backends, by name: each one's client library is the extra named after it.
+[project.entry-points."alphaavatar.host.rtc"]
+livekit = "alphaavatar.host.service.sessions.livekit:LiveKitSessionPlugin"
+
 [project.urls]
 Source = "https://github.com/AlphaAvatar/AlphaAvatar"
 Issues = "https://github.com/AlphaAvatar/AlphaAvatar/issues"

@@ -170,7 +170,8 @@ def test_selections_resolve_by_type_and_name_and_plan_the_runners_they_use(run) 
         "config", "check", "loop.plugin=probe", "memory.plugin=probe", workers, *off, "--json"
     )
     summary = json.loads(checked.stdout)
-    assert (summary["plugins"]["loop"], summary["plugins"]["memory"]["plugin"]) == ("probe",) * 2
+    plugins = summary["plugins"]
+    assert (plugins["loop"]["plugin"], plugins["memory"]["plugin"]) == ("probe",) * 2
     assert summary["inference"]["probe.loop.echo"] == 2
     assert "alphaavatar.memory.vdb.lancedb" not in summary["inference"]  # The probe uses none.
 
@@ -257,7 +258,9 @@ def test_another_memorys_own_schema_is_summarized_by_what_it_holds(run) -> None:
     distribution(run.site, "schema-probe", "[alphaavatar.memory]\nschema = MODULE:SchemaMemory\n")
     checked = run("config", "check", "memory.plugin=schema", "memory.init_config.depth=3", "--json")
     assert checked.returncode == 0, checked.stderr
-    assert json.loads(checked.stdout)["plugins"]["memory"] == {"plugin": "schema", "vdb": None}
+    # Its section's store, whatever implementation; no switch its schema does not mark.
+    summary = json.loads(checked.stdout)["plugins"]["memory"]
+    assert summary == {"plugin": "schema", "vdb": "lancedb"}
     checked = run("config", "check", "memory.plugin=schema", "memory.init_config.depth=deep")
     assert checked.returncode == 2 and "memory.init_config.depth" in checked.stderr
 

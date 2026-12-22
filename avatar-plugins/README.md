@@ -78,29 +78,34 @@ A factory also says what its implementation reads, for setup and for the check b
 
 ### Settings setup asks
 
-`alphaavatar setup` asks a person for a setting only where its field carries one of the marks in `alphaavatar.agents.configs.setup_marks` as its `json_schema_extra`; Setup keeps no list, so marking a field is all a plugin does, and an unmarked one keeps its schema's default without a question:
+`alphaavatar setup` asks a person for a setting only where its field carries a mark from `alphaavatar.agents.configs.setup_marks` as its `json_schema_extra`; Setup keeps no list, so marking a field is all a plugin does, and an unmarked one keeps its schema's default without a question:
 
-| Mark | Asked | Example |
-| --- | --- | --- |
-| `SWITCH` | Whether the capability is on, at 03 Capabilities, its schema's value first. Off, the provider tasks under it ask no model and its credentials are not asked | `enabled` of Memory's `environment` |
-| `ASKED` | Its value, at 04 Models; its default offered for the default implementation alone; Enter leaves it unset where the schema takes it without one | speech's `model` and `speaker` |
-| `SERVER` | Whether a server of one's own serves it, at 04 Models, then its URL; the key is read from a variable named after that URL | speech's `base_url` |
+| Mark | On | Asked | Example |
+| --- | --- | --- | --- |
+| `SELECTS` | the setting selecting a part's implementation (its `plugin`), a string, or a string or null | Its implementation, at 01 Parts, however few there are: those of the capability type its section's path is (`voice.stt.plugin`: `voice.stt`) this release's catalog installs, else those installed, never typed; Off where it takes null | every part's `plugin`; the Host's `rtc.backend` |
+| `Switch` (the type) | a bool | Whether the capability is on, at 03 Capabilities, its schema's value first. Off, the provider tasks under it ask no model and its credentials are not asked | `enabled` of Memory's `environment` |
+| `asked(options, custom=)` | a string, or a string or null | Its value, at 04 Models: one of `options`, another typed where `custom`; Enter leaves it unset where its schema takes null. Options that depend on the implementation belong in that implementation's own settings schema | OpenAI speech's `model` and `speaker`; Voice.ai's `voice_id`, typed |
+| `credentials(*keys)` | a setting whose values read credentials | Each credential it reads, at 05 Credentials, where its part is selected: each `<NAME>` placeholder in it, which its owner resolves, and each `${oc.env:NAME}` in the texts under the keys named | MCP's `servers`, keys `Authorization` |
+| `server(remote_https=)` | a string or null | Whether a server of one's own serves it, at 04 Models, then its URL, over HTTPS on another machine where `remote_https`; the key is read from a variable named after that URL | each speech implementation's `base_url` |
 
 ```python
 from pydantic import BaseModel, Field
 
-from alphaavatar.agents.configs.setup_marks import SWITCH
+from alphaavatar.agents.configs.setup_marks import Switch, asked
 
 
 class EnvironmentConfig(BaseModel):
-    enabled: bool = Field(
-        default=True,
-        description="Memories drawn from the session's audio and video by a model.",
-        json_schema_extra=SWITCH,
+    enabled: Switch = Field(
+        default=True, description="Memories drawn from the session's audio and video by a model."
     )
+    voice: str = Field(default="ash", json_schema_extra=asked(("ash", "coral"), custom=True))
 ```
 
-The field's `description` is what Setup and the App show for it, and what the profile writes above it. Mark a switch a person needs to choose, because the capability calls a model with a cost or a credential, runs a model on the machine, or sends what is seen or heard: never one that tunes behavior, one another capability cannot do without, or a diagnostic such as `trace.enabled`. A part a person decides by selecting it or not (`plugin: null`) needs no `enabled` of its own.
+A mark its field cannot answer, such as a switch that is no bool or a default that is not one of its options, is refused: `check_marks` names it by its keys, Setup refuses the bundle, and the workspace's tests check every installed schema. The field's `description` is what Setup and the App show for it, and what the profile writes above it. Mark a switch a person needs to choose, because the capability calls a model with a cost or a credential, runs a model on the machine, or sends what is seen or heard: never one that tunes behavior, one another capability cannot do without, or a diagnostic such as `trace.enabled`. A part a person decides by selecting it or not (`plugin: null`) needs no `enabled` of its own.
+
+A capability type's implementations are the entry points its packages declare in the group `alphaavatar.<type>`, the Host's session backends too (`alphaavatar.host.rtc`); nothing lists them by name. A part that, selected, still creates nothing until a setting is given says why in an `idle` property of its settings (MCP with no server): start creates nothing for it, and Setup and the App show the reason beside its implementation.
+
+Models need no mark: Setup finds each provider task by its type, `ProviderTaskConfig`, wherever a part's settings hold one, a vector store's `embedding` (`VectorStoreConfig`) included. It offers the providers the task's backend serves, and for each the models its `ServedProvider.models` lists for that kind of task; another may be typed.
 
 `alphaavatar.core.lifecycle.LifecycleComponent` defines `on_start()` and `on_stop()`. `LifecycleGroup` owns ordered startup phases, parallel independent components within a phase, and reverse-phase cleanup. Cleanup also covers partial and unstarted initialization. Repeated close requests share owned work, and a closed instance is not restarted.
 

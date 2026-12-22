@@ -18,7 +18,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import Provid
 from alphaavatar.agents.runtime.plugin import ServedProvider
 from alphaavatar.agents.utils import credential
 
-from .. import EMBEDDINGS, GOOGLE_EMBEDDINGS, OPENAI
+from .. import EMBEDDINGS, GOOGLE_EMBEDDINGS, OPENAI_EMBEDDINGS
 
 
 def _create_openai_embedding(config: ProviderTaskConfig):
@@ -32,7 +32,7 @@ def _create_openai_embedding(config: ProviderTaskConfig):
 
     kwargs = dict(config.extra or {})
     # Explicitly, as the LLMs read theirs: unset, the client would fall back to OPENAI_API_KEY.
-    env_name = kwargs.pop("api_key_env", OPENAI.credential)
+    env_name = kwargs.pop("api_key_env", OPENAI_EMBEDDINGS.credential)
     key = kwargs.pop("api_key", None) or credential(env_name)
     if not key:
         raise RuntimeError(f"Environment variable {env_name!r} is required")
@@ -89,7 +89,7 @@ def _create_google_embedding(config: ProviderTaskConfig):
 
 def create_embedding_model(config: ProviderTaskConfig):
     served = ServedProvider.find(EMBEDDINGS, config.provider)
-    if served is OPENAI:
+    if served is OPENAI_EMBEDDINGS:
         return _create_openai_embedding(config)
     if served is GOOGLE_EMBEDDINGS:
         return _create_google_embedding(config)

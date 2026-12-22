@@ -287,40 +287,42 @@ PY
 report="$(run "$tree/bin/alphaavatar" config check 2>&1)" && die "config check passed bare"
 grep -q "voice.vad.plugin: no installed package provides voice.vad 'silero'" <<< "$report" \
   || { echo "$report" >&2; die "config check does not name what is missing"; }
-# The catalog plans offline (the base is not installed into a prefix here) what setup installs:
-# a bundle as config init and setup write it in the package, each part at its default where the
-# catalog installs it and off where not, from its settings in this bare base as
-# `alphaavatar setup <bundle>` plans it; and the same with no model on this machine.
+# The catalog plans offline (the base is not installed into a prefix here) the first stage of
+# what setup installs, the parts: a bundle as config init and setup write it in the package,
+# each part at its default where the catalog installs it and off where not, from its settings
+# in this bare base as `alphaavatar setup <bundle>` plans it; then the most the local models of
+# its capabilities add, the second stage. The parts never hold a local model library.
 run "$py" -I - "$tree" <<'PY' || die "The catalog cannot plan the default bundle"
 import json, sys
 from pathlib import Path
 from alphaavatar.host.configs import application_paths, load_selections, select_configuration
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given
+from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given, local_models
 from alphaavatar.host.tools.setup.plan import plan_install
 catalog = json.loads((Path(sys.argv[1]) / "share/alphaavatar/catalog.json").read_text())
 plugins = catalog["plugins"]
 chosen = {choice.location: choice.default for choice in choices(plugins)}
-remote = {
-    ("router", "init_config", "turn_taking", "enabled"): False,
-    ("router", "init_config", "addressing", "semantic", "enabled"): False,
-    ("persona", "init_config", "speaker", "enabled"): False,
-    ("persona", "init_config", "face", "enabled"): False,
-    ("tools", "rag", "plugin"): None,  # Its document parsing runs layout models here.
-}
+rag_off = {("tools", "rag", "plugin"): None}  # Its document parsing runs layout models here.
 for name, label, answered in (
     ("planned", "default bundle", {}),
-    ("remote", "no model on this machine", remote),
+    ("parts", "RAG off", rag_off),
 ):
     create_bundle(application_paths(), name, avatar_id=name, given=given(chosen, answered))
     host, avatar = load_selections(select_configuration(name))
     needs, unserved = bundle_requirements(host, avatar, plugins)
     assert not unserved, unserved
     plan = plan_install(catalog, sorted(needs), base="build")
-    print(f"    {label}: {len(plan.artifacts)} packages, {plan.download_bytes / 1e6:,.0f} MB")
-# With no model on this machine, no local model library nor its accelerators is planned.
+    local = local_models(needs, catalog["requirements"])
+    upper = plan_install(catalog, sorted({*needs, *local}), base="build")
+    added = (upper.download_bytes - plan.download_bytes) / 1e6
+    print(
+        f"    {label}: {len(plan.artifacts)} packages, {plan.download_bytes / 1e6:,.0f} MB; "
+        f"local models up to {added:,.0f} MB more"
+    )
+# The parts, RAG off, hold no local model library nor its accelerators: the second stage does.
 local = {"torch", "torchaudio", "llama-cpp-python", "insightface", "transformers", "onnx", "scipy"}
 assert not local & {artifact.name for artifact in plan.artifacts}, sorted(local & {a.name for a in plan.artifacts})
+assert local <= {artifact.name for artifact in upper.artifacts}
 # What config check says setup installs: the implementations this build's wheels declare.
 assert catalog["plugins"]["voice.vad"]["silero"] == "alpha-avatar-plugins-voice[silero]"
 PY

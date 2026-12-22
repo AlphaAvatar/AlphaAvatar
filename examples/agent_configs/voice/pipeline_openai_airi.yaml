@@ -66,27 +66,29 @@ voice:
 
   stt:
     plugin: openai_segment
-    model: gpt-4o-transcribe
+    init_config:
+      model: gpt-4o-transcribe
 
   tts:
     plugin: openai
-    model: gpt-4o-mini-tts
-    speaker: alloy
-    instructions: >
-      Voice: Use a light, energetic, and playful anime-style young female
-      voice. Speak quickly but clearly, with lively pitch variation and
-      occasional cute rising intonation.
+    init_config:
+      model: gpt-4o-mini-tts
+      speaker: alloy
+      instructions: >
+        Voice: Use a light, energetic, and playful anime-style young female
+        voice. Speak quickly but clearly, with lively pitch variation and
+        occasional cute rising intonation.
 
-      Tone: Sound cheerful, enthusiastic, expressive, and friendly without
-      becoming overwhelming or difficult to understand.
+        Tone: Sound cheerful, enthusiastic, expressive, and friendly without
+        becoming overwhelming or difficult to understand.
 
-      Delivery: Maintain an energetic conversational pace while keeping every
-      sentence clearly audible. Use natural emotional variation rather than
-      sounding flat or robotic.
+        Delivery: Maintain an energetic conversational pace while keeping every
+        sentence clearly audible. Use natural emotional variation rather than
+        sounding flat or robotic.
 
-      Pronunciation: Speak clearly and confidently, with a light and charming
-      sense of excitement. Emphasize important words naturally without making
-      every response sound like an advertisement or auction.
+        Pronunciation: Speak clearly and confidently, with a light and charming
+        sense of excitement. Emphasize important words naturally without making
+        every response sound like an advertisement or auction.
 
 vision:
   enabled: false

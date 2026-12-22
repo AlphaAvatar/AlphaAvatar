@@ -17,36 +17,45 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import SELECTS
+from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 from alphaavatar.agents.persona import PersonaBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.backend import default_embedding, snapshot_vdb_config
+
+
+class PersonaStoreConfig(VectorStoreConfig):
+    """Where Persona keeps its vectors: profiles, voices and faces apart."""
+
+    profiler_collection_name: str = Field(
+        default="persona_profiler", min_length=1, description="The collection of user profiles."
+    )
+    speaker_collection_name: str = Field(
+        default="persona_speaker", min_length=1, description="The collection of stored voices."
+    )
+    face_collection_name: str = Field(
+        default="persona_face", min_length=1, description="The collection of stored faces."
+    )
 
 
 class PersonaConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    plugin: str = Field(default="default", description="Persona runtime plugin name.")
-    vdb_config: dict[str, Any] = Field(
-        default_factory=lambda: {
-            "profiler_collection_name": "persona_profiler",
-            "speaker_collection_name": "persona_speaker",
-            "face_collection_name": "persona_face",
-            "embedding": default_embedding(),
-        },
+    plugin: str = Field(
+        default="default", description="Persona runtime plugin name.", json_schema_extra=SELECTS
+    )
+    vdb_config: PersonaStoreConfig = Field(
+        default_factory=PersonaStoreConfig,
         repr=False,
-        description="Persona VDB initialization parameters.",
+        description="Where its vectors are kept, and the embeddings profiles are made with.",
     )
     init_config: dict[str, Any] = Field(
         default_factory=dict, description="Persona plugin-owned configuration."
     )
 
-    def model_post_init(self, __context: Any) -> None:
-        self.vdb_config = snapshot_vdb_config(self.vdb_config)
-
     def runner_config(self) -> dict[str, Any]:
         """What the plugin's inference runners read at launch; it holds credentials."""
-        return self.vdb_config
+        return self.vdb_config.model_dump(mode="json")
 
     def get_plugin(self, runtime: AvatarRuntime) -> PersonaBase:
         persona = AvatarModulePlugin.create(

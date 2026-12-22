@@ -1,0 +1,90 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The marks setup asks settings by: each field marked answers its mark, or is named."""
+
+from __future__ import annotations
+
+from importlib.metadata import entry_points
+
+import pytest
+from pydantic import BaseModel, Field, ValidationError
+
+from alphaavatar.agents.configs import AvatarConfig
+from alphaavatar.agents.configs.setup_marks import (
+    SELECTS,
+    SWITCH,
+    Switch,
+    asked,
+    check_marks,
+    server,
+)
+from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugin
+
+# Every installed implementation, loaded at collection: some adjust process variables while
+# importing (O-2).
+FACTORIES = [
+    (f"{module.value} {entry.name}", resolve_plugin(module, entry.name).factory)
+    for module in AvatarModule
+    for entry in entry_points(group=module.group)
+]
+
+
+class Marked(BaseModel):
+    enabled: Switch = Field(default=True)
+    voice: str | None = Field(default="ash", json_schema_extra=asked(("ash",), custom=True))
+    url: str | None = Field(default=None, json_schema_extra=server())
+
+
+class Misused(BaseModel):
+    on: str = Field(default="yes", json_schema_extra=SWITCH)
+    voice: str = Field(default="coral", json_schema_extra=asked(("ash",)))
+    url: str = Field(default="https://speech.example", json_schema_extra=server())
+    level: int = Field(default=1, json_schema_extra={"setup": "dial"})
+    plugin: int = Field(default=1, json_schema_extra=SELECTS)
+    servers: dict = Field(default_factory=dict, json_schema_extra={"setup": "credentials"})
+    section: dict = Field(default_factory=dict, json_schema_extra={"setup": "profile"})
+    nested: Marked = Field(default_factory=Marked)
+
+
+def test_a_mark_its_field_cannot_answer_is_named_by_its_keys() -> None:
+    assert check_marks(Marked, "memory.init_config") == []
+    assert check_marks(Misused, "memory.init_config") == [
+        "memory.init_config.on: a switch is a bool with a bool default",
+        "memory.init_config.voice: its default 'coral' is not one of its options",
+        "memory.init_config.url: a server is a string or null, null by default (the provider's "
+        "own)",
+        "memory.init_config.level: an unknown setup mark 'dial'",
+        "memory.init_config.plugin: a selection is a string, or a string or null (Off)",
+        "memory.init_config.servers: a credentials mark is made by credentials()",
+        "memory.init_config.section: a profile mark is made by profile()",
+    ]
+    with pytest.raises(ValueError, match="needs options, or custom input"):
+        asked(())
+    # A switch is a bool, given or by default.
+    with pytest.raises(ValidationError):
+        Marked(enabled="yes")
+
+    class Defaulted(BaseModel):
+        enabled: Switch = Field(default="no")
+
+    with pytest.raises(ValidationError):
+        Defaulted()
+
+
+def test_every_installed_schema_answers_its_marks() -> None:
+    found = check_marks(AvatarConfig)
+    for name, factory in FACTORIES:
+        if (settings := factory.settings({})) is not None:
+            found += check_marks(type(settings), name)
+    assert found == []

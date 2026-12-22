@@ -13,44 +13,18 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Mapping
-from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-from alphaavatar.agents.utils.env_utils import check_server_key, credential
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime.plugin import AvatarModule
     from alphaavatar.agents.workspace import WorkspacePaths
 
 
-# What a store's settings read from the environment where they give no server or key.
-QDRANT_URL, QDRANT_API_KEY = "QDRANT_URL", "QDRANT_API_KEY"
-
-
-def default_embedding() -> dict[str, Any]:
-    """The embeddings a vector store indexes with unless its settings name others."""
-    return {"provider": "openai", "model": "text-embedding-3-small"}
-
-
-def snapshot_vdb_config(value: dict[str, Any]) -> dict[str, Any]:
-    """Capture environment defaults without opening clients or changing process state; the
-    embeddings' key variable checked against their URL, as their provider task checks it."""
-    config = deepcopy(value)
-    embedding = config.get("embedding")
-    extra = embedding.get("extra") if isinstance(embedding, dict) else None
-    if isinstance(extra, dict):
-        try:
-            check_server_key(extra.get("api_key_env"), extra.get("base_url"))
-        except ValueError as error:
-            raise ValueError(f"vdb_config.embedding.extra: {error}") from None
-    if not config.get("client_path"):
-        # Explicit nulls preserve an absent default when a launch payload is restored later.
-        if not config.get("host"):
-            config.setdefault("url", credential(QDRANT_URL))
-        config.setdefault("api_key", credential(QDRANT_API_KEY))
-    return config
+# A store on a server where its settings name one, else on this machine; the server's key is
+# read from SERVER_KEY where its settings give none.
+SERVER_BACKEND, LOCAL_BACKEND = "qdrant", "lancedb"
+SERVER_KEY = "QDRANT_API_KEY"
 
 
 def vdb_embeddings() -> tuple[tuple[AvatarModule, str], ...]:
@@ -66,20 +40,10 @@ def vdb_requirement(backend: str) -> str:
     return f"alpha-avatar-agents[{backend}]"
 
 
-def vdb_backend(config: dict[str, Any]) -> str:
-    if config.get("url"):
-        return "qdrant"
-    if config.get("host"):
-        if not config.get("port"):
-            raise ValueError("A Qdrant host requires an explicit port")
-        return "qdrant"
-    return "lancedb"
-
-
-def lancedb_directory(config: Mapping[str, Any], workspace: WorkspacePaths, namespace: str) -> Path:
+def lancedb_directory(client_path: str | None, workspace: WorkspacePaths, namespace: str) -> Path:
     """The directory a LanceDB store is in, as its runner opens it and setup looks for it: the
-    one ``client_path`` names, else the Avatar ``workspace``'s own for the plugin's storage
+    one its ``client_path`` names, else the Avatar ``workspace``'s own for the plugin's storage
     ``namespace``."""
-    if named := config.get("client_path"):
-        return Path(str(named)).expanduser()
+    if client_path is not None:
+        return Path(client_path).expanduser()
     return workspace.data.indexes.namespace(namespace).backend("lancedb").root

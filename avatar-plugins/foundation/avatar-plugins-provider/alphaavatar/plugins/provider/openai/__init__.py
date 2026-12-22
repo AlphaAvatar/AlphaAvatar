@@ -24,7 +24,13 @@ if TYPE_CHECKING:
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
 
 # A server of one's own with its Responses API can stand in for it.
-OPENAI = ServedProvider("openai", "OpenAI", "OPENAI_API_KEY", server=True)
+OPENAI = ServedProvider(
+    "openai",
+    "OpenAI",
+    "OPENAI_API_KEY",
+    server=True,
+    models=("gpt-5.6-luna", "gpt-4o", "gpt-4o-mini"),
+)
 
 
 class OpenAIResponsesPlugin(AvatarModulePlugin):

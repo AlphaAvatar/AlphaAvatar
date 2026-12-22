@@ -49,15 +49,21 @@ def test_safe_projection_keeps_useful_settings_without_credentials(
         "tools": {"mcp": {"servers": servers}},
     }
     config = load_application(
-        write(tmp_path / "avatar.json", value), ["voice.tts.speed=1.3", "loop.plugin=realtime"]
+        write(tmp_path / "avatar.json", value),
+        ["voice.tts.init_config.speed=1.3", "loop.plugin=realtime"],
     )
     view = describe_application(config)
     text = json.dumps(view)
 
     # Useful, non-sensitive facts stay: selections, parameters, overrides and resolved paths.
-    assert (view["voice"]["tts"]["speed"], view["loop"]["plugin"]) == (1.3, "realtime")
+    assert (view["voice"]["tts"]["init_config"]["speed"], view["loop"]["plugin"]) == (
+        1.3,
+        "realtime",
+    )
     assert view["avatar"]["workspace_root"] == str(config.workspace.root)
-    assert view["memory"]["vdb_config"] == {"url": "[hidden]", "api_key": "[hidden]"}
+    # A store's settings are typed: its server is a setting as any other, its key redacted.
+    memory = view["memory"]["vdb_config"]
+    assert (memory["url"], memory["api_key"]) == ("https://vectors.invalid", "[redacted]")
     assert view["tools"]["mcp"]["servers"]["docs"]["headers"] == {"Authorization": "[hidden]"}
     assert set(view["tools"]["mcp"]["servers"]) == {"docs", "plain", "blank"}
     assert view["host"]["health"]["bind"] == "127.0.0.1"

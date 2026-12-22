@@ -17,23 +17,27 @@ voice:
 
   stt:
     plugin: openai_segment
-    model: gpt-4o-transcribe
+    init_config:
+      model: gpt-4o-transcribe
 
   tts:
     plugin: openai
-    model: gpt-4o-mini-tts
-    speaker: ash
-    instructions: Speak in a friendly and conversational tone.
+    init_config:
+      model: gpt-4o-mini-tts
+      speaker: ash
+      instructions: Speak in a friendly and conversational tone.
 ```
 
 This is a configuration fragment; full examples also select Loop and Context. Model availability and credentials are deployment-specific.
 
-`voice.stt.language` and `voice.stt.prompt` are optional; both are unset by default.
+Each part's `plugin` selects its implementation, and the implementation's own settings go under `init_config`, as its schema has them ([stt/config.py](alphaavatar/plugins/voice/stt/config.py), [tts/config.py](alphaavatar/plugins/voice/tts/config.py), [vad/config.py](alphaavatar/plugins/voice/vad/config.py)). Each implementation declares only what it takes: a setting the selected one does not take is refused by `config check` at its location, as any unknown setting is. Setup asks what the schema marks: the model and voice, each from its options or typed, and a server of one's own.
+
+`voice.stt.init_config.language` and `voice.stt.init_config.prompt` are optional; both are unset by default.
 - `language` is an ISO-639-1 code (`zh`, `en`) the model takes as given. Unset, or `auto`, sends none: the model detects the language itself, which is what speech that mixes or switches languages needs. A fixed language is a hint, not detected evidence; `TranscriptionEvent.language` repeats this setting and is never a detection.
 - `prompt` guides the transcription (names, style, keeping every sentence).
-- `openai_segment` takes both; `openai_realtime` takes `language` and `delay` but no `prompt`. A setting the selected implementation does not take is refused by `config check`, at its location (`voice.stt.prompt`), as any unknown setting is.
+- `openai_segment` takes both; `openai_realtime` takes `language` and `delay` but no `prompt` (refused at `voice.stt.init_config.prompt`).
 
-`voice.stt.max_concurrent_requests` is `openai_segment`'s alone: how many segments of one audio source it transcribes at once, 4 when unset (a whole number, 1 or more).
+`max_concurrent_requests` is `openai_segment`'s alone: how many segments of one audio source it transcribes at once, 4 when unset (a whole number, 1 or more).
 - Each completed segment is a request of its own. Up to that many are under way at once; later segments wait in a bounded queue, and one the queue cannot hold is refused (`request_queue_full`), that segment only.
 - Each result keeps its segment, whatever order the requests end in: a failure, a timeout or a flush settles its own segment and leaves the others. Closing the stream ends the requests under way; ending its input lets each one admitted finish first.
 - The Turn's text and the model's input follow the order the segments were spoken, not the order their transcripts came.
@@ -41,7 +45,7 @@ This is a configuration fragment; full examples also select Loop and Context. Mo
 
 Interruption policy belongs to `router.init_config.turn_taking.interruption`. The unused `voice.allow_interruptions` field is removed and rejected; it is not a second interruption switch.
 
-Selecting Silero selects its inference runner. Models are resolved during runner initialization, not plugin import. See [Model cache](../../../docs/layouts/models-cache.md) and [Plugin Layout and Boundaries](../../README.md).
+Silero's thresholds and durations (`activation_threshold`, `min_silence_duration`, …) are its own settings, under `voice.vad.init_config`. Selecting Silero selects its inference runner. Models are resolved during runner initialization, not plugin import. See [Model cache](../../../docs/layouts/models-cache.md) and [Plugin Layout and Boundaries](../../README.md).
 
 ## Native TTS and media contract
 
@@ -75,19 +79,20 @@ Closing the factory first closes all streams, including dormant ones, then the
 HTTP session. Concurrent close callers share managed cleanup, and a caller's
 cancellation is propagated after that cleanup has completed.
 
-These optional `voice.tts` settings retain the flat configuration layout:
+OpenAI's and Voice.ai's speech synthesis share these optional settings:
 
 ```yaml
 voice:
   tts:
     plugin: openai
-    model: gpt-4o-mini-tts
-    speaker: ash
-    timeout: 30.0
-    frame_size_ms: 20
-    queue_frames: 8
-    max_streams: 4
-    max_audio_seconds: 120.0
+    init_config:
+      model: gpt-4o-mini-tts
+      speaker: ash
+      timeout: 30.0
+      frame_size_ms: 20
+      queue_frames: 8
+      max_streams: 4
+      max_audio_seconds: 120.0
 ```
 
 `timeout` is the request's HTTP and retry waiting budget; frames waiting in the
@@ -114,18 +119,20 @@ content type; a mismatched live response fails, never guesses or plays MP3 as PC
 Vendor-account integration and listening tests remain required before release.
 
 Keys come from `OPENAI_API_KEY` and `VOICEAI_API_KEY`, or the variable
-`voice.stt.api_key_env` / `voice.tts.api_key_env` names, never YAML key fields. For
-TTS, OpenAI also honors `OPENAI_BASE_URL`; `voice.tts.base_url` explicitly overrides
+`api_key_env` in a part's `init_config` names, never YAML key fields. For
+TTS, OpenAI also honors `OPENAI_BASE_URL`; `voice.tts.init_config.base_url` explicitly overrides
 the URL base for either provider. TTS servers require HTTPS; loopback HTTP is
 permitted for local gateways/tests. Embedded URL credentials, query strings,
 fragments and redirect following are rejected. Errors omit credentials, input text
 and HTTP error bodies. A local provider server remains a trusted operator
-configuration. STT uses OpenAI's API unless `voice.stt.base_url` names another, and
+configuration. STT uses OpenAI's API unless `voice.stt.init_config.base_url` names another, and
 does not read `OPENAI_BASE_URL`.
 
-OpenAI instructions are passed through when configured; models `tts-1` and `tts-1-hd`
-reject them. Voice.ai does not accept this instructions setting and rejects it
-rather than ignoring it. User-facing applications must disclose AI-generated speech.
+OpenAI's instructions default to a relaxed conversational delivery and are passed
+through; models `tts-1` and `tts-1-hd` read none, so left out they are none and given
+they are refused. Voice.ai takes neither instructions nor speed, refusing them rather
+than ignoring them; its voice is `voice_id`, a Voice.ai voice ID (unset: its default
+voice). User-facing applications must disclose AI-generated speech.
 
 Router still owns phrase segmentation, output identity, interruption, alignment and
 completion barriers. TTS transport closure is not proof of playout or a new source

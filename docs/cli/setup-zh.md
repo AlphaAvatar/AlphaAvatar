@@ -13,28 +13,28 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 | `BUNDLE` | 一个现有 bundle：不询问能力、模型或凭据，凭据来自环境、`.env` 或已存储的凭据；在终端中显示它的摘要和 `Install and enable?`。省略时，setup 在终端中询问 |
 | `--name`, `--avatar-id` | 新 bundle 的名称（默认 `avatar`）和 Avatar ID（默认与名称相同）；不能与 `BUNDLE` 同时使用 |
 | `--artifacts DIR\|URL` | 当前构建不是 release 时，其自身 wheel 所在的位置：CI 或本地构建的目录。不提供时，这类构建会在第一个问题之前被拒绝 |
-| `--plan` | 以 JSON 输出安装计划：包、大小、SHA-256；不安装也不写入任何内容。被拒绝时同样在那里输出 `{"error": {"diagnostic": …}}`，原因与报告中给出的一致 |
+| `--plan` | 以 JSON 输出第一段的安装计划，即各部分：包、大小、SHA-256，以及 `local_models_up_to_bytes`（第二段最多再增加的下载量）；不安装也不写入任何内容。被拒绝时同样在那里输出 `{"error": {"diagnostic": …}}`，原因与报告中给出的一致 |
 
 ## 询问：新 bundle
 
 `alphaavatar setup` 以 `config init` 的方式生成新 bundle，同时询问需要人选择的内容；按 Enter 即保留每个默认值。每个默认值都是 schema 自身的默认值，也就是 demo 配置所用的取值。在终端中，它逐步询问：
 
-1. **部分**：bundle 名称（已有 bundle 使用该名称时会再次询问）和 Avatar ID；然后按 Avatar 配置列出的顺序，逐个询问选择实现的设置，问题使用 schema 给出的部分名称（`voice.stt.plugin` 为 `Speech recognition`，`tools.rag.plugin` 为 `RAG` 等）：从此版本 catalog 能安装的实现中选择一个，或在该设置允许关闭时选择 `Off`（语音、Status events、虚拟形象和工具）。catalog 未提供的实现（例如此版本的 Character）为关闭。MCP 默认开启但不带服务器：在其设置中添加服务器之前，它不连接任何服务器。
-2. **安装**：显示 bundle、每个部分的实现和安装计划，然后询问是否安装。
-3. **能力**，按已安装的包的 schema 列出：各部分 schema 标记为需要用户选择开关的每个能力（视觉；从对话、工具使用和会话音视频中提取的记忆；Persona 的画像、说话人和人脸识别），显示开或关、schema 对它的说明、它的设置，以及开启时用到的东西：模型及其供应商、它们读取的 key（缺少也能工作的标为 `if set`）、在本机运行的模型。按 Enter 即按所列接受；输入编号或名称（如 `4` 或 `environment`）会切换该项并再次列出，直到按 Enter。关闭的能力不再询问它自己的模型和凭据。
-4. **模型**，按已安装的包询问：bundle 的设置为开启的能力所选择的每个模型（对话模型、Memory 和 Persona 的每个任务、每个存储的 embedding、语音的模型和音色）。任务的供应商从其后端支持的供应商中选择，并标出当前的供应商：ENV 记忆读取音频和视频，只能用 Google。已为同类任务选择的模型会排在最前面（`As for memory.conversation_delta: …`）；当某个供应商的 API 可由自有服务器代替时，还会提供自有服务器选项，并询问其 URL。然后询问模型，只有沿用默认供应商时才提供默认模型。语音的模型和音色同样只在使用默认实现时提供默认值；实现不需要的音色（Voice.ai 的）可以按 Enter 留空。语音输入和输出各自询问是否由提供其实现 API 的自有服务器提供服务：除非服务器在本机上，否则需要 `https://`；后端会拒绝的 URL 会被再次询问。服务器读取它自己的 key 变量（见[凭据](#凭据)）。
+1. **部分**：bundle 名称（已有 bundle 使用该名称时会再次询问）和 Avatar ID；然后按 schema 的顺序，逐个询问 schema 标记为「选择实现」的部分，问题使用 schema 给出的部分名称（`voice.stt.plugin` 为 `Speech recognition`，`tools.rag.plugin` 为 `RAG` 等）：从此版本 catalog 能安装的、该能力类型的实现中选择一个，或在该设置允许关闭时选择 `Off`（语音、虚拟形象和工具；Status events 与对话、Memory、Persona 一样始终存在）。catalog 未提供的实现（例如此版本的 Character）为关闭。MCP 默认开启但不带服务器：在其设置中添加服务器之前，它不连接任何服务器。
+2. **安装**，第一段：显示 bundle、每个部分的实现和安装内容（现在下载的各部分的包，以及之后最多为你保留的能力下载的本机模型），然后询问是否安装，这是下载任何内容之前唯一的一次询问。这一段安装每个部分的实现、供应商后端、向量存储和会话传输，不含任何能力在本机运行的模型。
+3. **能力**，按已安装的包的 schema 列出：各部分 schema 标记为需要用户选择开关的每个能力（视觉；从对话、工具使用和会话音视频中提取的记忆；Persona 的画像、说话人和人脸识别），显示开或关、schema 对它的说明、它的设置，以及开启时用到的东西：模型及其供应商、它们读取的 key（缺少也能工作的标为 `if set`）、在本机运行的模型。按 Enter 即按所列接受；输入编号或名称（如 `4` 或 `environment`）会切换该项并再次列出，直到按 Enter。关闭的能力不再询问它自己的模型和凭据。然后，在这一步的同一行进行第二段安装：按已安装的部分所说，安装保留下来的能力的 runner 所需的内容，即轮次判断、寻址、人脸和说话人的模型及其库；关闭的能力不下载它自己的任何内容。
+4. **模型**，按已安装的包询问：bundle 的设置为开启的能力所选择的每个模型（对话模型、Memory 和 Persona 的每个任务、每个存储的 embedding、语音的模型和音色）。任务的供应商从其后端支持的供应商中选择，并标出当前的供应商：ENV 记忆读取音频和视频，只能用 Google。已为同类任务选择的模型会排在最前面（`As for memory.conversation_delta: …`）；当某个供应商的 API 可由自有服务器代替时，还会提供自有服务器选项，并询问其 URL。然后询问模型：从后端为该供应商、该类任务列出的模型中选择；供应商不变时当前模型排在最前面，最后一项为 `Another: type it`（自行输入）。不列出模型的供应商（OpenRouter）和自有服务器则直接输入。语音的模型和音色从所选实现列出的选项中选择，默认值在其中时被标出，也可以自行输入；实现不列出任何音色时（Voice.ai 的，即你自己的 voice ID），直接输入或按 Enter 留空。语音输入和输出各自询问是否由提供其实现 API 的自有服务器提供服务：除非服务器在本机上，否则需要 `https://`；后端会拒绝的 URL 会被再次询问。服务器读取它自己的 key 变量（见[凭据](#凭据)）。
 5. **凭据**：按已安装的包所说的，各部分读取的凭据（见[凭据](#凭据)）；然后询问是否存储这些凭据。
 6. **校验**：在新环境中对该 bundle 运行 `config check`，然后按这些包的描述写出 bundle 并设为默认。
 
 不支持语速或 instructions 的语音合成（Voice.ai；`tts-1`、`tts-1-hd`）写为语速 1.0 和 `instructions: null`；配置中省略这两项时也取这两个值。
 
-在终端中，从列表中选择供应商：方向键移动，输入文字会把列表缩小到包含所输入内容的选项，Escape 清除输入，Enter 选择标记的选项。使用 `TERM=dumb` 或 `NO_COLOR` 时，选项带编号：输入编号，或输入只有一个选项包含的文字；Enter 选择默认项。Ctrl+C 或输入结束（Ctrl+D）会让终端保持原样，不写入任何内容。
+在终端中，从列表中选择供应商或模型：方向键移动，输入文字会把列表缩小到包含所输入内容的选项，Escape 清除输入，Enter 选择标记的选项。使用 `TERM=dumb` 或 `NO_COLOR` 时，选项带编号：输入编号，或输入只有一个选项包含的文字；Enter 选择默认项。Ctrl+C 或输入结束（Ctrl+D）会让终端保持原样，不写入任何内容。
 
 没有终端时，setup 以退出码 1 拒绝运行，并给出 `alphaavatar setup <bundle>`。
 
 ## 指定：现有 bundle
 
-`alphaavatar setup <bundle>` 按 `start` 的解析方式，安装 bundle 设置所选的内容（包括覆盖项和修改）：每个部分的插件、供应商的后端、向量存储，以及开关保留开启的本地模型。只写明模型名称的模型任务，与 `start` 一样，从 provider schema 的默认值中取得其类型和后端。制定计划时不导入任何插件。bundle 的插件打开的 LanceDB 索引，如果是用不同于 bundle 为其指定的 embedding 模型生成的，同样会在安装任何内容之前失败：给该存储换一个名称，或配置生成它时所用的模型。查找索引的位置与 `start` 打开它的位置相同：其 `client_path` 指定的目录，否则是 Avatar 自身为该插件准备的目录；Qdrant 索引按 `start` 打开它的方式检查。此版本的 setup 不为其安装任何内容的选择（例如不在 catalog 中的插件），会在安装任何内容之前失败，并按其设置项指出：
+`alphaavatar setup <bundle>` 按 `start` 的解析方式，安装 bundle 设置所选的内容（包括覆盖项和修改）：每个部分的插件、供应商的后端、向量存储，以及开关保留开启的本地模型，同样分两段：先装各部分，再按已安装的部分对其设置的说明，装其能力的本地模型。只写明模型名称的模型任务，与 `start` 一样，从 provider schema 的默认值中取得其类型和后端。规划各部分时不导入任何插件；对当前环境已含全部这些部分的 bundle 再次运行时，由当前环境说明之后要装什么，不会先装第一段。bundle 的插件打开的 LanceDB 索引，如果是用不同于 bundle 为其指定的 embedding 模型生成的，同样会在安装任何内容之前失败：给该存储换一个名称，或配置生成它时所用的模型。查找索引的位置与 `start` 打开它的位置相同：其 `client_path` 指定的目录，否则是 Avatar 自身为该插件准备的目录；Qdrant 索引按 `start` 打开它的方式检查。此版本的 setup 不为其安装任何内容的选择（例如不在 catalog 中的插件），会在安装任何内容之前失败，并按其设置项指出：
 
 ```text
 FAIL  Setup failed; nothing was enabled
@@ -69,8 +69,9 @@ setup 询问 bundle 读取的凭据，与启动时读取和检查的一致：每
 
 ## 执行过程
 
-- 根据包内的 catalog 制定计划：每个产物都带有版本和 SHA-256。当前环境已有的内容保留在计划中，因此之前的 bundle 仍能工作。默认 bundle 约需下载 815 MB（语义寻址需要 x86-64-v3 CPU）；本机除语音活动检测外不运行任何模型、RAG 也关闭时，约为 220 MB。
-- 首先检查机器（glibc、CPU）和可用空间（约为下载量的四倍）。
+- 根据包内的 catalog 分两段制定计划：先是各部分，再是保留下来的能力的本机模型；每个产物都带有版本和 SHA-256。当前环境已有的内容保留在计划中，因此之前的 bundle 仍能工作。默认 bundle 两段合计约需下载 815 MB（语义寻址需要 x86-64-v3 CPU）；本机除语音活动检测外不运行任何模型、RAG 也关闭时，约为 220 MB，只有第一段。
+- 首先检查机器（glibc、CPU）和可用空间（约为下载量的四倍，第二段最多可能增加的部分也计入）。
+- 先把各部分装进本次运行自己的一个环境，由它说明 bundle；再按完整计划安装（已下载的文件直接使用），然后删除第一段的那个环境。
 - 在当前版本旁安装到 `<prefix>/envs/<plan>/`，或复用相同计划的环境，然后检查它：其原生库能够加载，且其 `alphaavatar config check` 接受该 bundle。
 - 只有这时才将 `<prefix>/current` 切换到它并启用 bundle。对 `settings.yaml` 的一次替换同时把该 bundle 设为默认，并指明随它存储的凭据，因此即使 setup 被强制终止，两者也要么都保持原样，要么都是新的。
 - 在此之前失败或被中断时，当前版本、命令、bundle、设置和凭据都保持原样，本次运行创建的环境会被删除：先将它整体移入一个带标记的暂存目录；暂存目录（本次运行的，或某次被停止的运行留下的）在最后才去掉标记，因此即使运行在这时被停止，留下的也只有带标记的暂存目录，下一次安装会删除它们。模型权重不属于计划：runner 在启动时将其下载到模型缓存中，在 `start` 和 [`doctor`](doctor.md#runtime-start) 的运行时诊断中都是如此。
@@ -123,16 +124,17 @@ AlphaAvatar / Setup
     Each part starts from its default: Enter keeps it.
     Bundle name [avatar]: first
     Avatar ID [first]:
-    Conversation loop: realtime, the only one
-    Context: default, the only one
-    Voice activity detection: silero
+    Session transport: livekit
+    Context: default
+    Conversation loop: realtime
     Speech recognition: openai_segment
     Speech synthesis: openai
+    Voice activity detection: silero
     Status events: default
-    Interaction router: default, the only one
-    Virtual character: Off, the only one
-    Memory: default, the only one
-    Persona: default, the only one
+    Interaction router: default
+    Virtual character: Off
+    Memory: default
+    Persona: default
     DeepResearch: default
     RAG: default
     MCP: default
@@ -145,11 +147,12 @@ AlphaAvatar / Setup
       Version                    0.6.9 · linux-x86_64
 
     Parts
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -160,13 +163,12 @@ AlphaAvatar / Setup
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   219
-      Download                   815 MB
-      Plan                       17aa1ac700b63c42
-      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Packages                   213, then up to 13 for local models
+      Download                   773 MB, then up to 49 MB for the local models of the capabilities
+                                 you keep
 
-    Install, then choose the models and enable? [Y/n]:
-02  Install        219 packages
+    Install, then choose the capabilities and models, and enable? [Y/n]:
+02  Install        213 packages
 03  Capabilities
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -189,27 +191,27 @@ AlphaAvatar / Setup
       7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
               runs on this machine: alphaavatar.persona.face.analysis
     Switch which (Enter takes them as listed):
-03  Capabilities   7 on · 0 off
+03  Capabilities   7 on · 0 off · local models: 6 packages, 42 MB
 04  Models
     Provider for loop.init_config.model: OpenAI
-      Model for loop.init_config.model [gpt-5.6-luna]:
+      Model for loop.init_config.model: gpt-5.6-luna
     Provider for memory.conversation_delta: OpenAI
-      Model for memory.conversation_delta [gpt-4o]:
+      Model for memory.conversation_delta: gpt-4o
     Provider for memory.tool_delta: OpenAI
-      Model for memory.tool_delta [gpt-4o]:
+      Model for memory.tool_delta: gpt-4o
     Provider for memory.env_delta: Google
-      Model for memory.env_delta [gemini-2.5-flash]:
+      Model for memory.env_delta: gemini-2.5-flash
     Provider for persona.profile_delta: OpenAI
-      Model for persona.profile_delta [gpt-4o]:
-    voice.stt.model [gpt-4o-transcribe]:
-    voice.stt.base_url: a server of your own with openai_segment's API? [y/N]:
-    voice.tts.model [gpt-4o-mini-tts]:
-    voice.tts.speaker [ash]:
-    voice.tts.base_url: a server of your own with openai's API? [y/N]:
+      Model for persona.profile_delta: gpt-4o
     Provider for memory.vdb_config.embedding: OpenAI
-      Model for memory.vdb_config.embedding [text-embedding-3-small]:
+      Model for memory.vdb_config.embedding: text-embedding-3-small
     Provider for persona.vdb_config.embedding: OpenAI
-      Model for persona.vdb_config.embedding [text-embedding-3-small]:
+      Model for persona.vdb_config.embedding: text-embedding-3-small
+    voice.stt.init_config.model: gpt-4o-transcribe
+    voice.stt.init_config.base_url: a server of your own with openai_segment's API? [y/N]:
+    voice.tts.init_config.model: gpt-4o-mini-tts
+    voice.tts.init_config.speaker: ash
+    voice.tts.init_config.base_url: a server of your own with openai's API? [y/N]:
 04  Models         10 chosen
 05  Credentials
     Read if set: GOOGLE_API_KEY, for memory.env_delta, from Google
@@ -227,7 +229,7 @@ AlphaAvatar / Setup
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
       Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 

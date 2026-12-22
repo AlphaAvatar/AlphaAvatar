@@ -59,13 +59,14 @@ _DISABLED = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED, as python-
 def default_credentials() -> tuple[str, ...]:
     """Every variable a part reads where its settings name none of their own: as each installed
     implementation says under its kind's default settings, each provider a provider backend
-    serves (and the one read in its place), the session backend's and a vector store's."""
+    serves (and the one read in its place), each installed session backend's and a vector
+    store's."""
     from importlib.metadata import entry_points
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
-    from alphaavatar.agents.utils.vdb.backend import QDRANT_API_KEY, QDRANT_URL
-    from alphaavatar.host.service.sessions.livekit.livekit_config import livekit_credentials
+    from alphaavatar.agents.utils.vdb.backend import SERVER_KEY
+    from alphaavatar.host.service.sessions.factory import session_backends, session_credentials
 
     def installed(module: AvatarModule) -> Iterator[Any]:
         for entry in entry_points(group=module.group):
@@ -84,8 +85,9 @@ def default_credentials() -> tuple[str, ...]:
             for served in factory.providers():
                 names |= dict.fromkeys(filter(None, (served.credential, served.fallback)))
 
-    names |= dict.fromkeys(need.name for need in livekit_credentials())
-    return (*names, QDRANT_URL, QDRANT_API_KEY)
+    for backend in session_backends():
+        names |= dict.fromkeys(need.name for need in session_credentials(backend))
+    return (*names, SERVER_KEY)
 
 
 def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]:
@@ -242,11 +244,41 @@ def load_credentials(paths: ApplicationPaths, file: Mapping[str, str] | None = N
     return settings
 
 
-def _servers(data: Mapping[str, Any]) -> Mapping[str, Any]:
-    tools = data.get("tools")
-    mcp = tools.get("mcp") if isinstance(tools, Mapping) else None
-    servers = mcp.get("servers") if isinstance(mcp, Mapping) else None
-    return servers if isinstance(servers, Mapping) else {}
+def _held(data: Any, keys: tuple[str, ...]) -> Any:
+    """What ``data``, as written, holds at ``keys``; None where nothing is."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, Mapping) else None
+    return data
+
+
+def _credential_settings() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]:
+    """Each setting the Avatar's schemas mark as reading credentials (``credentials``), by its
+    keys, with the keys under it whose texts read them, casefolded."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.setup_marks import marked
+
+    return tuple(
+        (tuple(location.split(".")), frozenset(key.casefold() for key in found["keys"]))
+        for location, found in marked(AvatarConfig, "credentials")
+    )
+
+
+def selected(data: Any, keys: tuple[str, ...]) -> bool:
+    """Whether the part holding the setting at ``keys`` is selected in ``data``, as written: the
+    setting selecting its implementation not null, its schema's default where left out."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    for location in sorted(AvatarConfig.selections(), key=len, reverse=True):
+        *section, name = location.split(".")
+        if tuple(section) == keys[: len(section)]:
+            held = _held(data, tuple(section))
+            if isinstance(held, Mapping) and name in held:
+                return held[name] is not None
+            model: Any = AvatarConfig
+            for key in section:
+                model = model.model_fields[key].annotation
+            return model.model_fields[name].default is not None
+    return True
 
 
 def env_calls(value: str) -> Iterator[tuple[str, str, bool, bool]]:
@@ -283,45 +315,59 @@ def env_calls(value: str) -> Iterator[tuple[str, str, bool, bool]]:
     yield from walk(tree, True)
 
 
-def authorizations(data: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], str]]:
-    """Each MCP server's ``Authorization`` header, however cased, that holds text: the keys
+def credential_texts(data: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Each text ``data``, as written, holds under a setting marked as reading credentials, in
+    a key its mark names, however cased, such as an MCP server's ``Authorization``: the keys
     leading to it, and the text."""
-    for name, server in _servers(data).items():
-        headers = server.get("headers") if isinstance(server, Mapping) else None
-        for header, value in headers.items() if isinstance(headers, Mapping) else ():
-            if str(header).casefold() == "authorization" and isinstance(value, str):
-                yield ("tools", "mcp", "servers", str(name), "headers", str(header)), value
+
+    def walk(value: Any, keys: tuple[str, ...], named: frozenset[str]) -> Iterator:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                at = (*keys, str(key))
+                if str(key).casefold() in named and isinstance(item, str):
+                    yield at, item
+                else:
+                    yield from walk(item, at, named)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                yield from walk(item, (*keys, str(index)), named)
+
+    for location, named in _credential_settings():
+        yield from walk(_held(data, location), location, named)
 
 
 def interpolated_credentials(data: Mapping[str, Any]) -> set[str]:
     """The variables a composed configuration, as written, interpolates as credentials: each
-    ``${oc.env:NAME}`` of an MCP server's ``Authorization`` header, which once interpolated no
-    longer says what it read. Any other interpolation reads an ordinary variable."""
-    return {name for _, value in authorizations(data) for name, *_ in env_calls(value)}
+    ``${oc.env:NAME}`` of a text its schemas mark as one (``credential_texts``), such as an MCP
+    server's ``Authorization`` header, which once interpolated no longer says what it read. Any
+    other interpolation reads an ordinary variable."""
+    return {name for _, value in credential_texts(data) for name, *_ in env_calls(value)}
 
 
 def configured_credentials(data: Mapping[str, Any]) -> set[str]:
     """The variables a composed, interpolated configuration reads credentials from by name:
-    each ``api_key_env`` it holds, wherever, and the ``<NAME>`` placeholders of its MCP servers,
-    which resolve as credentials when it is validated."""
+    each ``api_key_env`` it holds, wherever, and the ``<NAME>`` placeholders of the settings its
+    schemas mark as reading credentials, such as MCP's servers, which resolve as credentials
+    when it is validated."""
     from alphaavatar.agents.utils.env_utils import ENV_PATTERN
 
     names: set[str] = set()
 
-    def walk(value: Any, servers: bool) -> None:
+    def walk(value: Any, placeholders: bool) -> None:
         if isinstance(value, Mapping):
             for key, item in value.items():
                 if key == "api_key_env" and isinstance(item, str):
                     names.add(item)
-                walk(item, servers)
+                walk(item, placeholders)
         elif isinstance(value, list):
             for item in value:
-                walk(item, servers)
-        elif servers and isinstance(value, str):
+                walk(item, placeholders)
+        elif placeholders and isinstance(value, str):
             names.update(ENV_PATTERN.findall(value))
 
     walk(data, False)
-    walk(_servers(data), True)
+    for location, _ in _credential_settings():
+        walk(_held(data, location), True)
     return names
 
 

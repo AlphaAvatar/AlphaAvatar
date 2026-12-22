@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .session_config import SESSION_BACKENDS
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -22,26 +24,36 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.runtime.plugin import CredentialNeed
 
-    from .base import SessionBackend
+    from .base import SessionBackend, SessionPlugin
     from .session_config import SessionConfig
+
+GROUP = f"alphaavatar.{SESSION_BACKENDS}"  # The entry points session backends are declared as.
+
+
+def session_backends() -> tuple[str, ...]:
+    """The session backends the installed packages declare, by name."""
+    from importlib.metadata import entry_points
+
+    return tuple(sorted({entry.name for entry in entry_points(group=GROUP)}))
+
+
+def session_plugin(backend: str) -> SessionPlugin:
+    """The session backend ``backend`` names, as the installed package declaring it says."""
+    from importlib.metadata import entry_points
+
+    for entry in entry_points(group=GROUP, name=backend):
+        return entry.load()()
+    raise ValueError(f"Unsupported RTC backend: {backend!r}; no installed package declares it")
 
 
 def session_settings(backend: str) -> type[BaseModel]:
     """The schema of the settings (``init_config``) of the session backend ``backend`` names."""
-    if backend != "livekit":
-        raise ValueError(f"Unsupported RTC backend: {backend!r}")
-
-    from .livekit.livekit_config import LiveKitConfig
-
-    return LiveKitConfig
+    return session_plugin(backend).settings
 
 
 def session_credentials(backend: str) -> tuple[CredentialNeed, ...]:
     """What the session backend ``backend`` names reads, whatever its settings."""
-    session_settings(backend)
-    from .livekit.livekit_config import livekit_credentials
-
-    return livekit_credentials()
+    return session_plugin(backend).credentials()
 
 
 def validate_session_config(config: SessionConfig) -> None:
@@ -51,15 +63,11 @@ def validate_session_config(config: SessionConfig) -> None:
 def check_session_credentials(config: SessionConfig, env: Mapping[str, str]) -> None:
     """The selected backend's credentials in ``env``, as start would read them: present and
     well formed. Offline: nothing is contacted, and only their names appear in an error."""
-    validate_session_config(config)
-    from .livekit.livekit_config import LiveKitCredentials
-
-    LiveKitCredentials.from_env(env)
+    plugin = session_plugin(config.backend)
+    plugin.settings.model_validate(config.init_config)
+    plugin.check_credentials(env)
 
 
 def create_session_backend(config: SessionConfig) -> SessionBackend:
-    validate_session_config(config)
-    from .livekit.backend import LiveKitBackend
-    from .livekit.livekit_config import LiveKitConfig
-
-    return LiveKitBackend(LiveKitConfig.model_validate(config.init_config))
+    plugin = session_plugin(config.backend)
+    return plugin.create(plugin.settings.model_validate(config.init_config))

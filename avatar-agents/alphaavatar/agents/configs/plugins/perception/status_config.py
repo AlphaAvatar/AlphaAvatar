@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import SELECTS
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
 from alphaavatar.agents.status import StatusBase
 
@@ -28,7 +29,9 @@ class StatusConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin: str = Field(
-        default="default", description="Avatar status plugin to use for intermediate status events."
+        default="default",
+        description="Avatar status plugin to use for intermediate status events.",
+        json_schema_extra=SELECTS,
     )
     action_topic: str = Field(
         default="agent.status.action",

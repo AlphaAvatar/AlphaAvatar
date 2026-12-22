@@ -133,15 +133,51 @@ def test_accepted_configuration_only_reads_its_inputs(
 
     assert first.model_dump() == second.model_dump()
     assert first.avatar.workspace_root is None
-    assert first.memory.vdb_config["url"] == ambient["QDRANT_URL"]
-    assert first.memory.vdb_config["api_key"] == ambient["QDRANT_API_KEY"]
-    # An explicit host takes no ambient URL; only the absent credential is captured.
-    assert "url" not in first.persona.vdb_config
-    assert first.persona.vdb_config["api_key"] == ambient["QDRANT_API_KEY"]
+    # Where a store is, its settings alone say: an ambient URL names no server.
+    memory = first.memory.vdb_config
+    assert (memory.backend, memory.url, memory.api_key) == ("lancedb", None, None)
+    # A server named, its absent key is captured.
+    assert first.persona.vdb_config.api_key == ambient["QDRANT_API_KEY"]
     headers = first.tools.mcp.servers["docs"]["headers"]
     assert headers == {"Authorization": "Bearer mcp-token"}
     for secret in ambient.values():
         assert secret not in repr(first)
+
+
+@pytest.mark.parametrize(
+    ("section", "store", "location"),
+    [
+        ("memory", {"collection": "memory"}, ("memory", "vdb_config", "collection")),
+        ("memory", {"embedding": {"model": " "}}, ("memory", "vdb_config", "embedding", "model")),
+        ("persona", {"host": "vectors.internal"}, ("persona", "vdb_config")),
+        ("tools", {"url": "https://vectors.example"}, ("tools", "mcp", "vdb_config")),
+    ],
+    ids=["unknown-setting", "blank-model", "host-without-port", "mcp-server"],
+)
+def test_a_store_setting_its_schema_refuses_is_refused_at_it(
+    section: str, store: dict[str, object], location: tuple[str, ...], ambient: dict[str, str]
+) -> None:
+    value = {"avatar": {"id": "alphaavatar_demo"}, section: {"vdb_config": store}}
+    if section == "tools":
+        value["tools"] = {"mcp": {"vdb_config": store}}  # MCP's stores stay on this machine.
+    with pytest.raises(ValidationError) as refused:
+        AvatarConfig.model_validate(value)
+    assert [error["loc"] for error in refused.value.errors()] == [location]
+
+
+def test_a_part_its_settings_say_is_idle_selects_nothing(ambient: dict[str, str]) -> None:
+    """MCP selected with no server creates nothing, as its own settings say (``idle``); with
+    one, it is selected as any part is."""
+    from alphaavatar.agents.runtime.plugin import AvatarModule
+
+    idle = AvatarConfig.model_validate({"avatar": {"id": "alphaavatar_demo"}})
+    assert idle.tools.mcp.idle and "tools.mcp.plugin" not in idle.plugin_factories()
+    servers = {"docs": {"url": "https://mcp.example/mcp"}}
+    served = AvatarConfig.model_validate(
+        {"avatar": {"id": "alphaavatar_demo"}, "tools": {"mcp": {"servers": servers}}}
+    )
+    assert served.tools.mcp.idle is None
+    assert served.plugin_factories()["tools.mcp.plugin"] == (AvatarModule.MCP, "default")
 
 
 def test_unresolved_placeholder_is_rejected_without_side_effects(
@@ -192,108 +228,3 @@ def test_rejected_mcp_input_never_reaches_error_output(
         "json": error.json(include_input=False),
     }
     assert [name for name, text in outputs.items() if SECRET in text] == []
-
-
-class ModelOnlySTT:
-    """A third party's STT: it takes a model and nothing else."""
-
-    def __init__(self, *, model: str) -> None:
-        self.model = model
-
-
-def third_party(supported: frozenset[str] = frozenset()) -> object:
-    from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
-
-    class Forwarding(AvatarModulePlugin):
-        """Passes every keyword on, as factories do: taking any is not supporting each."""
-
-        def __init__(self) -> None:
-            super().__init__("third", "1.0", "third_party_stt")
-
-        def supports(self, option: str) -> bool:
-            return option in supported or super().supports(option)
-
-        def get_plugin(self, *args, **kwargs):
-            return ModelOnlySTT(*args, **kwargs)
-
-    return Forwarding()
-
-
-@pytest.mark.parametrize("supported", [frozenset(), frozenset({"language"})])
-def test_a_forwarding_stt_factory_gets_only_the_settings_set_that_it_supports(
-    supported: frozenset[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from alphaavatar.agents.configs.plugins.foundation.voice_config import STTConfig
-    from alphaavatar.agents.runtime.plugin import AvatarModule, ResolvedPlugin, resolution
-
-    factory = third_party(supported)
-    key = (AvatarModule.VOICE_STT, "third")
-    monkeypatch.setitem(resolution._resolved, key, ResolvedPlugin(*key, factory, "third_party_stt"))
-    # No delay forced on it: the default asks for nothing, and it never named one.
-    built = STTConfig(plugin="third", model="whisper").get_plugin()
-    assert isinstance(built, ModelOnlySTT) and built.model == "whisper"
-    hinted = STTConfig(plugin="third", model="whisper", language="zh")
-    if not supported:
-        # A setting it does not say it supports is refused before it is built.
-        assert hinted.unsupported(factory) == [
-            ("language", "voice.stt.plugin 'third' does not take language")
-        ]
-        with pytest.raises(ValueError, match="voice.stt.language"):
-            hinted.get_plugin()
-        return
-    assert hinted.unsupported(factory) == []
-    with pytest.raises(TypeError, match="language"):  # Passed on as it said it would be
-        hinted.get_plugin()
-
-
-@pytest.mark.parametrize(
-    ("stt", "refused"),
-    [
-        ({"plugin": None}, False),
-        ({"plugin": "openai_segment", "model": None}, True),
-        ({"plugin": "openai_segment", "model": ""}, True),
-        ({"plugin": "openai_segment", "model": " \t"}, True),
-        ({"plugin": "openai_segment", "model": "gpt-4o-transcribe"}, False),
-    ],
-    ids=["off", "null", "empty", "blank", "set"],
-)
-def test_an_enabled_stt_needs_a_model_and_validation_names_its_field(
-    stt: dict[str, str], refused: bool, ambient: dict[str, str]
-) -> None:
-    """As TTS: validation refuses an STT plugin without a model, null, empty or blank, at
-    voice.stt.model, where config check, Doctor, setup and start each validate; off, none is
-    needed. Before, the session refused it as it was assembled."""
-    value = {**SECTIONS, "avatar": {"id": "assistant"}, "voice": {"stt": stt}}
-    if not refused:
-        AvatarConfig.model_validate(value)  # Off, its model is kept to switch it on again.
-        return
-    with pytest.raises(ValidationError) as rejected:
-        AvatarConfig.model_validate(value)
-    assert [row["loc"] for row in rejected.value.errors()] == [("voice", "stt", "model")]
-
-
-@pytest.mark.parametrize(
-    ("tts", "taken"),
-    [
-        ({"plugin": "voiceai", "model": "voiceai-tts-v1", "speaker": None}, (1.0, None)),
-        ({"plugin": "openai", "model": "tts-1", "speaker": "alloy"}, (1.15, None)),
-        ({"plugin": "openai", "model": "gpt-4o-mini-tts", "speaker": "ash"}, (1.15, "set")),
-        ({"plugin": "voiceai", "model": "voiceai-tts-v1", "speed": 1.2}, None),
-    ],
-    ids=["voiceai", "tts-1", "instructions-read", "voiceai-speed-given"],
-)
-def test_speech_out_left_out_takes_what_its_implementation_and_model_take(
-    tts: dict[str, object], taken: tuple[float, str | None] | None, ambient: dict[str, str]
-) -> None:
-    """Speed and instructions left out take their defaults where the implementation and model
-    read them, else 1.0 and null: a Voice.ai or tts-1 configuration written without them loads.
-    Given, one they do not take is refused as before."""
-    value = {**SECTIONS, "avatar": {"id": "assistant"}, "voice": {"tts": tts}}
-    if taken is None:
-        with pytest.raises(ValidationError):
-            AvatarConfig.model_validate(value)
-        return
-    speech = AvatarConfig.model_validate(value).voice.tts
-    speed, instructions = taken
-    assert speech.speed == speed
-    assert (speech.instructions is not None) == (instructions == "set")

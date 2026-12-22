@@ -59,23 +59,25 @@ voice:
 
   stt:
     plugin: openai_segment
-    model: gpt-4o-transcribe
+    init_config:
+      model: gpt-4o-transcribe
 
   tts:
     plugin: openai
-    model: gpt-4o-mini-tts
-    speaker: ash
-    speed: 1.15
-    instructions: >
-      Speak naturally, as if having a relaxed, attentive conversation with one person.
-      Use a warm voice, a steady conversational rhythm, and clear articulation.
-      Keep pauses brief and meaningful. Connect phrases smoothly without stretching
-      vowels or lingering at sentence endings. Use subtle, natural intonation;
-      avoid a formal announcer style or exaggerated emotion.
-      Follow the language of the supplied text. Use natural Mandarin for Chinese
-      and clear pronunciation for names, numbers, and English words.
-      Read only the supplied text. Do not add greetings, fillers, reactions,
-      translations, or explanations, and do not rewrite or omit words.
+    init_config:
+      model: gpt-4o-mini-tts
+      speaker: ash
+      speed: 1.15
+      instructions: >
+        Speak naturally, as if having a relaxed, attentive conversation with one person.
+        Use a warm voice, a steady conversational rhythm, and clear articulation.
+        Keep pauses brief and meaningful. Connect phrases smoothly without stretching
+        vowels or lingering at sentence endings. Use subtle, natural intonation;
+        avoid a formal announcer style or exaggerated emotion.
+        Follow the language of the supplied text. Use natural Mandarin for Chinese
+        and clear pronunciation for names, numbers, and English words.
+        Read only the supplied text. Do not add greetings, fillers, reactions,
+        translations, or explanations, and do not rewrite or omit words.
 
 vision:
   enabled: false

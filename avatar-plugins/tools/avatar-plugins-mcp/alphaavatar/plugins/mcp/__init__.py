@@ -21,6 +21,7 @@ from .version import __version__
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime import AvatarRuntime
     from alphaavatar.agents.runtime.inference import InferenceRunner
     from alphaavatar.agents.tools import ToolBase
@@ -41,7 +42,7 @@ class MCPRemotePlugin(AvatarModulePlugin):
         runtime: AvatarRuntime,
         init_config: dict[str, Any],
         servers: dict[str, dict[str, Any]],
-        vdb_config: dict[str, Any],
+        vdb_config: VectorStoreConfig,
     ) -> ToolBase:
         from .inference import get_vdb_runner
         from .service import MCPToolService

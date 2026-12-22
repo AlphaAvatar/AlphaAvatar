@@ -17,6 +17,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import SELECTS
+from alphaavatar.agents.runtime.plugin import AvatarModule
+
 if TYPE_CHECKING:
     from alphaavatar.agents.avatar.context import ContextManager
     from alphaavatar.agents.configs import AvatarConfig
@@ -26,12 +29,12 @@ if TYPE_CHECKING:
 class ContextConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    plugin: str = Field(default="default", min_length=1)
+    plugin: str = Field(default="default", min_length=1, json_schema_extra=SELECTS)
     init_config: dict[str, Any] = Field(default_factory=dict)
 
     def get_plugin(self, *, runtime: AvatarRuntime, avatar_config: AvatarConfig) -> ContextManager:
         from alphaavatar.agents.avatar.context import ContextManager
-        from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
+        from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
 
         manager = AvatarModulePlugin.create(
             AvatarModule.CONTEXT,

@@ -1011,3 +1011,178 @@ Avatar 启停单元到此结束。
 - describe 的能力、模型与凭据清单；
 - 提交开关、模型答案与凭据；
 - 校验与启用。
+
+### 18.13 标记的约束与校验、部分的选择、模型选项、向量库配置的类型（2026-12-22）
+
+开始前，用户要求先把当时的工作区提交并推送：466c6888（`update`），本节的改动都在它之上，未提交。
+
+用户在复查中指出并决定：
+
+- **Status 必须有**，不加开关，默认 `default`，与其他必选部分一样：`status.plugin` 恢复为必填，`get_plugin` 总是返回 Status，Engine 恢复为 `self._status`（与 30e9b082 一致）。`status.enabled` 仍然删除，状态事件不再有总开关，只能用 `narration.enabled` 关掉播报。
+- **标记要有约束和校验**：`asked` 必须给出选项或允许自行输入；`SWITCH` 只能用在 bool 字段上。此前 `check_marks` 写了却没有任何调用方，等于没有校验，这是我的疏漏。
+- **选项写在 schema 里**，允许自行输入；服务商任务的模型选项由后端声明（见下）。
+- **各部分的 `plugin` 字段由标记声明它选哪种能力**，取代 `AvatarConfig.selections()` 的手写表。
+- **向量库配置改为带 schema 的类型**，用一个通用类型，不出现 Qdrant 命名；**不再从环境变量读 `QDRANT_URL`**（方案 A）。
+
+实现：
+
+- **`setup_marks.py`**（Agents）：
+  - `selects(module)`：写在存放某部分设置的字段上（与 title 同处），因为 `deepresearch`、`rag` 共用 `ToolPluginConfig`，写在 `plugin` 字段上就得为它们各拆一个子类。13 个部分都已标上；`selections()` 改为从 schema 读出，顺序随 schema：Context、Conversation loop、语音（识别、合成、VAD）、Status……
+  - `Switch`：`Annotated[bool, Field(strict=True, validate_default=True, …)]`。7 个开关都改用它，非 bool 的值和默认值都被拒绝。
+  - `asked(options, custom=)`：没有选项又不允许自行输入时，定义时就报错；选项可以按实现分组（语音几种实现共用一个字段）。
+  - `server(remote_https=)`：「其他机器必须用 HTTPS」由字段的所有者声明，Host 不再假定是语音。
+  - `check_marks(model)`：递归检查，按字段路径指出问题。两处调用：Setup 的 describe 对每个 Avatar 段和每个所选插件的设置先检查，有问题就拒绝；契约测试检查 AvatarConfig 和全部 18 个已安装实现的设置 schema。
+- **语音的选项**（`voice_config.py`）：
+  - STT 模型：openai_segment 为 gpt-4o-transcribe / gpt-4o-mini-transcribe / whisper-1；openai_realtime 另含 gpt-realtime-whisper。
+  - TTS 模型：openai 为 gpt-4o-mini-tts / tts-1 / tts-1-hd；voiceai 为 voiceai-tts-v1-latest。
+  - 音色：openai 的 11 个；Voice.ai 没有选项（voice ID 自行输入）。
+  - 都允许自行输入。默认值只在属于所选实现的选项时才预选，取代「只对默认实现给默认值」的写死规则。
+- **服务商的模型选项**：`ServedProvider.models`。
+  - openai 后端：gpt-5.6-luna / gpt-4o / gpt-4o-mini。
+  - langchain 后端：OpenAI 对话（同上）和 embedding（text-embedding-3-small / -large），为此拆成 `OPENAI_CHAT` 与 `OPENAI_EMBEDDINGS`；Anthropic 为 claude-sonnet-5-5 / claude-opus-5-5 / claude-haiku-5-5；Google 对话为 gemini-2.5-flash / gemini-2.5-pro，embedding 为 gemini-embedding-001；OpenRouter 不列，直接输入。
+  - 这些列表需要随服务商更新，只维护在后端模块这一处。
+- **describe 与 CLI**：
+  - describe 用一次通用遍历（Avatar 各段和所选插件的设置，任意深度）找全部标记，关掉的部分和开关下面的不再读。服务商任务按 `ProviderTaskConfig` 类型找，包括向量库的 embedding；每个服务商带上它的模型列表。
+  - CLI 的 04 中，模型、语音的模型和音色都从列表中选，最后一项是「Another: type it」；没有列表时直接输入。「可以留空」仍以字段所有者的 schema 校验为准：只看类型的话，OpenAI 的音色也会被当作可留空。
+- **向量库配置**（`agents/configs/vdb_config.py`）：
+  - `VectorEmbeddingConfig`：`ProviderTaskConfig` 的子类，类型固定为 embedding，后端须是 runner 加载的那个。
+  - `VectorStoreConfig` 是通用类型，字段为 `embedding`、`client_path`、`url`、`host`、`port`、`api_key`、`prefer_grpc`；`extra="forbid"`。
+  - 有 `url` 或 `host` 时用服务器，否则用本机存储；「服务器即 Qdrant」只写在 `utils/vdb/backend.py`（`SERVER_BACKEND`、`LOCAL_BACKEND`、`SERVER_KEY`）。
+  - 指定了服务器且没给 key 时，读 `QDRANT_API_KEY`；不再读 `QDRANT_URL`，存储在哪只看 profile。
+  - Memory、Persona、MCP 各有子类，加上自己的 collection 名；MCP 以 `servers = False` 声明只存本机，配了服务器就在该字段处拒绝。
+  - 删除 `default_embedding`、`snapshot_vdb_config`、`vdb_backend`。五个 runner 改为校验类型后读取（`server_settings()`，`create_embedding_model(store.embedding)`）。凭据统计、冲突检查（`recorded_conflicts` 改收 AvatarConfig）、Doctor、配置视图、Setup 规划都改读类型。
+  - `config check` 现在会在出错的字段处拒绝未知键、空白模型名、没有端口的 host、给 MCP 配服务器。
+  - 改为不读 `QDRANT_URL` 的原因：profile 会把每个字段都写出来，「键缺失才读环境变量」这一区分就不成立了，而 execution 子进程恢复快照时必须得到同一个存储。
+- **上一轮遗漏的修复**：`configs/problems.py` 判断 MCP 是否创建时还在读已删除的 `enabled`，导致 MCP 服务器 Authorization 里的变量不被认作凭据。现在只看 `plugin`。
+- **测试**：
+  - 新增：标记的误用被按路径指出、`Switch` 拒绝非 bool、全部已安装 schema 的契约测试、describe 拒绝误用标记的 bundle、向量库错误设置在字段处被拒绝。
+  - 改动：配置不读环境里的 URL；快照冻结的对象由 URL 改为 key；冲突检查改用校验后的配置；CLI 从列表选模型并自行输入一个；Persona profile 测试用 fixture 替换 embedding。
+  - 原先依赖「Status 可关」的测试改为接受状态事件：`answering()` 排除状态输出。Doctor 和执行测试的样例删去已移除的开关。
+  - 变异验证：去掉 describe 里的检查、去掉 `Switch` 的 strict，对应测试都会失败。
+
+行为变化，需在报告中说明：
+- 只设了环境变量 `QDRANT_URL` 的部署，要把 URL 写进 profile。
+- Persona 的 Qdrant 存储以前没写 `face_collection_name` 时用 `<speaker>_face`，现在用 schema 默认的 `persona_face`。
+- 配置视图里向量库的服务器地址以类型字段显示，key 显示为 `[redacted]`；以前整个字典都隐藏。
+
+讨论中、未实现（用户要求先讨论）：把语音的模型、音色、instructions、语速移到各实现自己的设置 schema（`voice.*.init_config`）。届时 `takes_speed`、`takes_instructions`、`_taken_defaults`、STT 的 `options()` / `unsupported()`、按实现分组的选项，以及 Host 的 TTS 特例都可以去掉。代价是配置路径改变（如 `voice.tts.model` → `voice.tts.init_config.model`）。我建议把构建和重录放在语音迁移之后统一做一次，等用户决定。
+
+### 18.14 18.13 之后：plugin 字段的标记、会话传输作为部分、去掉写死、两段安装、语音设置迁移（2026-12-22）
+
+18.13 记的是当时的做法，下面几处之后按用户的复查改了，以本节为准。
+
+**选择标记放在 `plugin` 字段上。** 18.13 的 `selects(module)` 写在存放设置的字段上，用户指出位置不对，也不必拆子类：
+- 改为常量 `SELECTS`，写在每个部分的 `plugin` 字段上，不带参数；能力类型就是该段的路径（`voice.stt.plugin` 的能力类型是 `voice.stt`）。
+- `AvatarConfig.selections()` 和 `HostConfig.selections()` 都从标记读出；`check_marks` 检查它只用在字符串或可空字符串字段上。
+
+**会话传输也是一个部分。** 用户要求：标了选择的都要问，只有一个实现也列出来，rtc 同理，并且要通用：
+- 01 Parts 里每个部分都作为列表问。
+- Host 的会话后端改为插件：`SessionPlugin`（`service/sessions/base.py`），入口点组 `alphaavatar.host.rtc`，LiveKit 在 `avatar-host/pyproject.toml` 注册。凭据、校验、创建都经它；`host.rtc.backend` 标了 `SELECTS`。
+- 会话后端需要的包从入口点所在的发行包得到，不再写死。
+
+**去掉 Host 的写死**（用户：「写死的都改」），按 E → C1 → D → A → B → C2 → F：
+- **E**：MCP 总是收到 `vdb_config`，由实现决定用不用。MCPConfig 新增 `idle` 属性（没有服务器时说明原因），`plugin_factories`、`get_tools`、Setup 摘要、config check、Doctor 都通用地读它。
+- **C1**：Setup 规划按类型找 `VectorStoreConfig` 字段，按其 `backend` 装对应 extra 和 embedding 后端，不再写死 Memory、Persona、MCP。
+- **D**：MCP 的 `servers` 标了 `credentials("Authorization")`，Host 按标记扫描凭据；是否创建看 `plugin` 和 `idle`。
+- **A**：config check 的摘要按部分通用生成：所选实现、`vdb`、`Switch` 开关、`idle` 原因。JSON 的 `plugins` 以段路径为键。
+- **B**：profile 分层由 AvatarConfig 字段上的 `profile(layer)` 标记声明（HostConfig 写在 `model_config`），`layers()` 取代手写的 `LAYERS`。
+- **C2**：按开关决定装哪些本机模型，改为两段安装（见下），同时解决 KD-65。
+- **F**：Doctor 的服务清单按能力类型生成；对话模型按任务类型在 loop 的设置里找；`ServiceKind.QDRANT` 改名为 `VECTOR_SERVER`。
+
+**两段安装。** 用户选「只确认一次」，第二段放在 03 结尾：
+- 第一段只装各部分的实现包，放在 `stage/parts`，保留 wheel。
+- 03 问完开关后，在第一段的环境里运行 describe，得出所选 runner 需要的包（`requires`），算出整体方案，再装成 `envs/<id>`。下载时复用 stage 里已校验的文件。
+- 摘要分两段写，只问一次：
+  - 包：「N, then up to M for local models」；
+  - 下载：「X MB, then up to Y MB for the local models of the capabilities you keep」。
+- `--plan` 只算第一段，另给 `local_models_up_to_bytes`。
+- 当前环境已含各部分时（`holds()`），用它来 describe；这时未发布的构建不需要 `--artifacts`。
+- 已核对：本机模型库被屏蔽时，runner 模块仍能导入，所以第一段的环境就能读出 `requires`。
+
+**语音设置迁移。** 用户批准了迁移计划，并决定：VAD 参数迁到 Silero，Voice.ai 的音色字段叫 `voice_id`，STT 各实现只声明自己支持的项。
+- **Agents 侧**：`STTConfig`、`TTSConfig`、`VADConfig` 只剩 `plugin`（`SELECTS`）和 `init_config`。删除了：
+  - 模型和音色列表；
+  - `takes_speed`、`takes_instructions`、`_taken_defaults`；
+  - STT 的 `options()`、`unsupported()`；
+  - `AvatarModulePlugin.supports()`；
+  - `resolve_plugins` 里按 `unsupported` 拒绝的逻辑。
+
+  实现不接受的设置，由该实现 schema 的 `extra="forbid"` 在 `voice.stt.init_config.<名>` 处拒绝。
+- **语音插件**：
+  - 新增 `stt/config.py`、`tts/config.py`、`vad/config.py`。
+  - 各工厂实现 `settings()`；`credentials()` 和 `get_plugin(init_config=)` 都从校验后的设置构建。
+  - 模型、音色、voice ID 都要求非空白。
+  - Voice.ai 的 `speed` 参数删除：schema 已拒绝 speed，也没有调用方再传。
+- **标记**：`asked()` 的选项不再按实现分组，`offered()` 删除。Host `choices.given()` 里的 TTS 特例删除。
+- **生成 profile**（`template.py`）：
+  - 给出的设置照旧与默认值合并后写出。
+  - 没给的设置，取实现 schema 按给出值算出的默认，例如 tts-1 的 instructions 为空。
+  - schema 拒绝时按原样写出，留给校验在字段处报错。
+
+  第一版曾把整个设置校验后写出，结果只给出部分的嵌套设置会丢掉默认值（loop 的 `model` 只给 provider 和 model 时，backend 变成 langchain），测试发现后改成上面的做法。
+- **Doctor**：标签从语音实现自己的设置里读 `asked` 的值。describe 让同一部分先问它的值，再问服务器。
+- **迁移暴露的一个问题**：`vad/__init__.py` 缺 `from __future__ import annotations`，只在类型检查时导入的 `InferenceExecutor` 让模块加载失败，Silero 因此解析不出来。已修复。
+- **文档与示例**：
+  - 5 个示例 profile、语音 README、插件 README（选项不再分组）、CLI 的 config 和 doctor 文档、Host README、Roadmap VOI-03 都改成新路径。
+  - O-27（TTS 缺 model 时只定位到 `voice.tts`）随之修复，移到已修复。
+  - setup 文档中由面板生成的示例暂时保留旧路径，重录面板时一并更新。
+
+**测试。**
+- **删除**：Agents 里三个已不适用的语音测试，分别针对转发式 STT 工厂的 `supports`、段级 STT model，以及 TTS 默认值随实现变化。
+- **新增**：语音插件的 `test_speech_settings.py`，覆盖：
+  - OpenAI TTS 的 instructions 随模型取默认；
+  - Voice.ai 只接受 `voice_id`，拒绝 speed、instructions、speaker；
+  - 首音对冲的约束。
+- **改写**：
+  - 段级 STT 的测试改为在实现的 schema 处检查拒绝；
+  - Setup 测试改为检查写出的 bundle 按实现的 schema 取值；
+  - 已有 bundle 里 STT model 为空白的测试，改为验证第一段装完、describe 读到时拒绝，整体方案不再安装，什么也不启用。用一个记录步骤的替身验证；把空白值换成有效值时，测试确实失败。
+- **路径**：其余测试的语音设置一律移到 `init_config` 下。
+
+**录制中发现、经用户同意后修复：Doctor 服务清单的大小写。**
+- **现象**：F 项改为直接用各部分的标题后，Doctor 提问和 `services.external` 里的清单变成 `model providers (...)`、`Speech recognition (...)` 大小写混排。
+- **修法**：新增 `doctor.py` 的 `_service()`，只在这个清单中把标题的首字母转小写，条件是标题除首字母外没有其他大写字母，所以 `RAG`、`MCP`、`DeepResearch` 保持原样。标题本身仍保持首字母大写（用户确认），因为它们主要用作 Setup 列表、摘要表格和 schema 中的标签。
+- **测试**：断言 `speech recognition (openai_segment)`、`vector store server (memory)`、`MCP (default)`、`DeepResearch (default)`。只看第二个字母的写法会把 `DeepResearch` 改成 `deepResearch`，变异检查中测试失败。
+- **我的疏漏**：Doctor 测试中按前缀 `"Speech s"`、`"Speech r"` 查找服务的两处一开始漏改，单独重跑时发现，已改正。
+
+**构建与录制。**
+- **包**：用工作区源码构建，`build.sh --app <App Web 导出> --allow-dirty --max-glibc 2.32`，uv 0.14.0，Build ID `0.6.9-466c68884042-dirty.20261222155004`。App 自 12-22 的 Web 导出以来没有改动，沿用该导出。
+- **包内的规划检查**：
+
+  | 情况 | 第一段 | 之后本机模型最多再加 |
+  | --- | --- | --- |
+  | 默认 bundle | 213 个包、773 MB | 49 MB |
+  | 关闭 RAG | 86 个包、221 MB | 302 MB |
+
+  默认 bundle 的第二段很小，因为 RAG 的文档解析在第一段已带进大部分重依赖。setup-first 实际在 03 结尾装了 6 个包、42 MB，两段合计 815 MB，与文档中的「约 815 MB」一致。
+- **沙箱录制**（与 18.8 相同的环境，即 bubblewrap、空 home、包自带的 install.sh、虚构凭据）：
+  - init-bare、check-bare、setup-unserved、setup-first、setup-bundle、check、setup-cancel、setup-interrupt、setup-nocolor；
+  - 新增从包中录制的 doctor-declined、doctor-nometrics。
+
+  setup-first 真实安装了第一段 213 个包，03 结尾安装 6 个本机模型包，`PASS · 8 runners`。setup-bundle、setup-cancel、setup-nocolor 显示 219 个包：当前环境（setup-first 留下的）已有的本机模型按设计保留在规划中（`installed_requirements()`），不是两段安装失效。
+- **Doctor 离线测试替身面板**：agreed、agreed-72、voice、fetch、rounds、noimages、interrupt 由同一份源码，按 Doctor 测试的方式在伪终端中录制。录制脚本放在 scratchpad，不进仓库。工作目录显示为 `$WORK`。doctor-partial 的标题写明是历史录制，保留不动。
+- **核对**：各面板的退出码与旧面板一致，作答规则全部用上；页面和文档里没有本机路径和凭据值。
+- **文档**：
+  - 中英页面导语改为 2026-12-23 的录制条件；
+  - doctor 文档中 doctor-rounds 的录制说明同步更新；
+  - setup、doctor 文档中嵌入的面板块由 `cli_preview.py blocks` 重新生成。
+
+**验证。**
+- **全量测试**：语音迁移后，离线全量测试 1740 个全部通过：
+
+  | 组 | 通过 |
+  | --- | --- |
+  | core | 62 |
+  | agents | 132 |
+  | rtc | 2 |
+  | plugins | 386 |
+  | host setup | 166 |
+  | host cli | 122 |
+  | host configs | 118 |
+  | host doctor | 92 |
+  | host management | 500 |
+  | host execution | 32 |
+  | host 其余 | 128 |
+- **Doctor 服务名修复之后**：重跑了受影响的 Doctor 测试（Doctor 组和 `cli/test_doctor.py`），97 个全部通过。期间与构建同时运行时，曾有 2 个计时敏感的测试失败，单独重跑后通过。
+- **静态检查**：ruff check 和 format、`git diff --check`、`uv lock --check`、工作区检查、协议导出（`fab2da925a7c3ae6`，未变）、check_docs（108 份，0 问题）均通过；没有留下字节码。
+- **文档站**：用本地克隆（工作区改动只在克隆里提交）在 alphaavatar-docs 构建：`v0.7.0 ← dev/v0.7.0`，生成 141 个文件，站点测试 76 个通过，check-export 858 个地址全部可达。

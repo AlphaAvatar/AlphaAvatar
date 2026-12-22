@@ -65,12 +65,14 @@ voice:
 
   stt:
     plugin: openai_segment
-    model: gpt-4o-transcribe
+    init_config:
+      model: gpt-4o-transcribe
 
   tts:
     plugin: voiceai
-    model: voiceai-tts-v1-latest
-    speaker: a931a6af-fb01-42f0-a8c0-bd14bc302bb1
+    init_config:
+      model: voiceai-tts-v1-latest
+      voice_id: a931a6af-fb01-42f0-a8c0-bd14bc302bb1
 
 vision:
   enabled: false

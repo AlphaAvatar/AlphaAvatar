@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from alphaavatar.host.tools.setup.schemas import Choice
 
 LOCAL_SERVER = "http://localhost:8000/v1"
+TYPED = object()  # The option to type another value than those listed.
 
 
 def _ask(out: Report, question: str, default: str) -> str:
@@ -59,15 +60,50 @@ def _needed(out: Report, question: str, default: str = "") -> str:
     return answer
 
 
-def _server(out: Report, question: str, *, speech: bool, default: str) -> str:
+def _server(out: Report, question: str, *, remote_https: bool, default: str) -> str:
     from alphaavatar.host.tools.setup.choices import server_problem
 
     while True:
         url = _needed(out, question, default).rstrip("/")
-        if (problem := server_problem(url, speech=speech)) is None:
+        if (problem := server_problem(url, remote_https=remote_https)) is None:
             return url
 
         out.wrapped(problem[0].upper() + problem[1:], indent=6)
+
+
+def _picked_or_typed(
+    out: Report, question: str, options: list[str], default: str | None, *, typed: bool
+) -> str:
+    """One of ``options``, ``default`` marked (else the first), or, where ``typed``, another
+    typed; typed alone where there are none."""
+    if not options:
+        return _needed(out, question, default or "")
+
+    listed = [Option(option, option) for option in options]
+    if typed:
+        listed.append(Option("Another: type it", TYPED))
+    picked = out.choose(question, listed, options.index(default) if default in options else 0)
+    return _needed(out, f"  {question}") if picked is TYPED else picked
+
+
+def _asked(out: Report, where: str, found: dict[str, Any]) -> str | None:
+    """A setting a schema marks for setup to ask: one of the options its implementation has,
+    its value marked where it is one; another typed where it takes one; none where it may be
+    unset."""
+    if not found["options"] and found["optional"]:
+        return out.ask(f"{where} (Enter: none): ").strip() or None
+    if not found["optional"]:
+        return _picked_or_typed(
+            out, where, found["options"], found["default"], typed=found["custom"]
+        )
+
+    listed = [Option(option, option) for option in found["options"]] + [Option("None", None)]
+    if found["custom"]:
+        listed.append(Option("Another: type it", TYPED))
+    values = [option.value for option in listed]
+    default = found["default"] if found["value"] is not None else None
+    picked = out.choose(where, listed, values.index(default) if default in values else 0)
+    return _needed(out, f"  {where}") if picked is TYPED else picked
 
 
 def _yes(out: Report, question: str, default: bool = True) -> bool:
@@ -138,8 +174,8 @@ def _session_credentials(rtc, env, *, typed: bool = False) -> None:
 
 
 def _implementations(out: Report, offered: tuple[Choice, ...]) -> dict[str, str | None]:
-    """Each setting that selects an implementation: one of those offered, its schema's default
-    marked, or off where it can be."""
+    """Each setting that selects an implementation, chosen however few there are: one of those
+    offered, its schema's default marked, or off where it can be."""
     chosen: dict[str, str | None] = {}
     for choice in offered:
         options = [Option(name, name) for name in choice.offered]
@@ -149,10 +185,6 @@ def _implementations(out: Report, offered: tuple[Choice, ...]) -> dict[str, str 
             continue
 
         values = [option.value for option in options]
-        if len(options) == 1:
-            out.wrapped(f"{choice.title}: {options[0].label}, the only one", indent=4)
-            chosen[choice.location] = values[0]
-            continue
         chosen[choice.location] = out.choose(choice.title, options, values.index(choice.default))
     return chosen
 
@@ -254,16 +286,18 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
         path = tuple(found["path"])
         where = path[-1] if "tasks" in path else ".".join(path)
         if found["kind"] == "setting":
-            if found["optional"] and found["value"] is None:
-                answered[path] = out.ask(f"{where} (Enter: none): ").strip() or None
-            else:
-                answered[path] = _needed(out, where, str(found["value"] or ""))
+            answered[path] = _asked(out, where, found)
             continue
         if found["kind"] == "server":
             question = f"{where}: a server of your own with {found['of']}'s API?"
             if _yes(out, question, found["value"] is not None):
                 url = found["value"] or (servers or [LOCAL_SERVER])[-1]
-                url = _server(out, f"  Server URL for {where}", speech=True, default=url)
+                url = _server(
+                    out,
+                    f"  Server URL for {where}",
+                    remote_https=found["remote_https"],
+                    default=url,
+                )
                 servers.append(url)
                 answered[path] = url
                 answered[(*path[:-1], "api_key_env")] = server_key(url)
@@ -293,13 +327,18 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
             url = _server(
                 out,
                 f"  Server URL for {where}",
-                speech=False,
+                remote_https=False,
                 default=(servers or [LOCAL_SERVER])[-1],
             )
             servers.append(url)
             picked = stands_in["name"]
         same = picked == found["provider"] and url is None
-        model = _needed(out, f"  Model for {where}", found["model"] if same else "")
+        # Its provider's models offered, the one chosen already first; a server's, typed.
+        offered = [] if url else next(p["models"] for p in served if p["name"] == picked)
+        if same and found["model"] not in offered:
+            offered = [found["model"], *offered] if offered else []
+        current = found["model"] if same else None
+        model = _picked_or_typed(out, f"  Model for {where}", offered, current, typed=True)
         chosen = {"provider": picked, "model": model}
         if url is not None:
             chosen["extra"] = {"base_url": url, "api_key_env": server_key(url)}
@@ -407,50 +446,53 @@ def _described(environment: Path, request: dict[str, Any], env: dict[str, str]) 
     return answer
 
 
-def _parts(avatar) -> list[tuple[str, tuple[str, ...]]]:
-    """Each part by its name, as its setting selects it: its implementation, or off."""
-    from alphaavatar.host.tools.setup.choices import title
+def _parts(host, avatar) -> list[tuple[str, tuple[str, ...]]]:
+    """Each part by its name, the Host's and the Avatar's, as its setting selects it: its
+    implementation, with why it creates nothing yet where its settings say (``idle``), or
+    off."""
+    from alphaavatar.host.tools.setup.choices import selections, title
 
     rows = []
-    for location in avatar.selections():
-        section = avatar.section(location)
-        value = section.plugin or "Off"
-        if location == "tools.mcp.plugin" and section.plugin and not section.servers:
-            value = f"{section.plugin} · no server yet: add one in its settings"
+    for location in selections():
+        *keys, name = location.split(".")
+        section = host if keys[0] == "host" else avatar
+        for key in keys[1:] if keys[0] == "host" else keys:
+            section = getattr(section, key)
+        selected = getattr(section, name)
+        idle = getattr(section, "idle", None) if selected else None
+        value = f"{selected} · {idle}" if idle else selected or "Off"
         rows.append((title(location), (value,)))
     return rows
 
 
 def _summary(
-    out: Report,
-    avatar,
-    *,
-    bundle: str,
-    default: bool,
-    plan,
-    target: Path,
-    reused: bool,
-    kept: list[str],
+    out: Report, host, avatar, *, bundle: str, default: bool, plan, upper, kept: list[str]
 ) -> None:
     """What will be installed and enabled: the bundle, each part's implementation, then the
-    plan. The models and credentials follow, as the installed packages describe them."""
+    installation's two stages: the parts now, then at most the local models (``upper``) of the
+    capabilities kept. The models and credentials follow, as the installed packages say."""
     from alphaavatar.host.tools.setup.environment import megabytes
 
     becomes = "already the default" if default else "will become the default"
-    size = "None · installed already" if reused else megabytes(plan.download_bytes)
+    later = len(upper.artifacts) - len(plan.artifacts)
     groups = {
         "Configuration": [
             ("Bundle", (f"{bundle} · {becomes}",)),
             ("Avatar ID", (avatar.avatar.id,)),
             ("Version", (f"{plan.version} · {plan.platform}",)),
         ],
-        "Parts": _parts(avatar),
+        "Parts": _parts(host, avatar),
         "Installation": [
-            ("Packages", (str(len(plan.artifacts)),)),
+            ("Packages", (f"{len(plan.artifacts)}, then up to {later} for local models",)),
             *([("Kept", (f"{', '.join(kept)} · from the current environment",))] if kept else []),
-            ("Download", (size,)),
-            ("Plan", (plan.id[:16],)),
-            ("Environment", (home_relative(target) + (" · reused" if reused else ""),)),
+            (
+                "Download",
+                (
+                    f"{megabytes(plan.download_bytes)}, then up to "
+                    f"{megabytes(upper.download_bytes - plan.download_bytes)} for the local "
+                    "models of the capabilities you keep",
+                ),
+            ),
         ],
     }
     column = out.column([label for rows in groups.values() for label, _ in rows])
@@ -461,9 +503,7 @@ def _summary(
     out.write()
 
 
-def _vectors(
-    paths, catalog: dict[str, Any], avatar_id: str, root: str | None, settings: dict[str, Any]
-) -> None:
+def _vectors(paths, catalog: dict[str, Any], avatar) -> None:
     """The vector stores the Avatar keeps where the bundle's plugins open them: one the bundle
     names another embedding for than made it is refused before anything is installed, as start
     would refuse it. The plugins are found by the modules the catalog records, uninstalled."""
@@ -474,8 +514,9 @@ def _vectors(
     if not isinstance(modules := catalog.get("modules"), dict):
         raise SetupError("This build's catalog does not name its plugins' modules")
 
-    workspace = WorkspacePaths.from_root(root) if root else paths.workspace(avatar_id)
-    if found := recorded_conflicts(settings, workspace, modules):
+    root = avatar.avatar.workspace_root
+    workspace = WorkspacePaths.from_root(root) if root else paths.workspace(avatar.avatar.id)
+    if found := recorded_conflicts(avatar, workspace, modules):
         raise SetupError("\n".join(found))
 
 
@@ -546,7 +587,9 @@ def _setup(args: argparse.Namespace) -> int:
         Sources,
         check_environment,
         check_machine,
+        holds,
         install,
+        megabytes,
     )
     from alphaavatar.host.tools.setup.plan import PlanError, plan_install
 
@@ -587,7 +630,8 @@ def _setup(args: argparse.Namespace) -> int:
             avatar_id = args.avatar_id or _ask(out, "Avatar ID", name)
             chosen = _implementations(out, choices.choices(plugins))
             given = choices.given(chosen)
-            avatar = AvatarConfig.model_validate({"avatar": {"id": avatar_id}, **given})
+            parts = {section: value for section, value in given.items() if section != "host"}
+            avatar = AvatarConfig.model_validate({"avatar": {"id": avatar_id}, **parts})
             host = HostConfig.model_validate(given.get("host", {}))
             out.step(1, "Parts", f"Bundle {name} · {len(avatar.plugin_factories())} parts")
         else:
@@ -596,9 +640,7 @@ def _setup(args: argparse.Namespace) -> int:
             host, avatar = load_selections(select_configuration(name, (), settings), (), settings)
             out.step(1, "Parts", f"Bundle {name} · as its settings choose them")
 
-        _vectors(
-            paths, catalog, avatar.avatar.id, avatar.avatar.workspace_root, avatar.model_dump()
-        )
+        _vectors(paths, catalog, avatar)
         found, unserved = choices.bundle_requirements(host, avatar, plugins)
         if unserved:
             raise SetupError("This release's setup installs nothing for: " + "; ".join(unserved))
@@ -608,20 +650,22 @@ def _setup(args: argparse.Namespace) -> int:
         needed = tuple(sorted(found))
         kept = installation.installed_requirements()
         plan = plan_install(catalog, {*needed, *kept}, base=manifest["id"])
+        # The second stage at most, before the capabilities are chosen: every extra of the
+        # parts' distributions the catalog lists, the local models their runners may need.
+        local = choices.local_models(plan.requirements, catalog.get("requirements", {}))
+        upper = plan_install(catalog, {*plan.requirements, *local}, base=manifest["id"])
         if args.plan:
             document = plan.document() | {"id": plan.id, "download_bytes": plan.download_bytes}
+            document["local_models_up_to_bytes"] = upper.download_bytes - plan.download_bytes
             print(json.dumps(document, indent=1))
             return 0
 
-        check_machine(installation, plan)
-        target = installation.environment(plan)
-        reused = installation.reusable(plan)
-        if not reused and not sources.own:
+        check_machine(installation, upper)
+        if not sources.own and not holds(installation, plan):
             raise SetupError(_unpublished(manifest["id"]))
         if existing is not None:
             _session_credentials(host.rtc, os.environ)  # Its start's, before installing.
 
-        planned = f"{len(plan.artifacts)} packages"
         out.begin(2, "Install")
         extra = sorted(set(kept) - set(needed))
         if extra and not terminal:
@@ -629,16 +673,18 @@ def _setup(args: argparse.Namespace) -> int:
         if terminal:
             _summary(
                 out,
+                host,
                 avatar,
                 bundle=name,
                 default=existing is not None and read_settings(paths).get("default_bundle") == name,
                 plan=plan,
-                target=target,
-                reused=reused,
+                upper=upper,
                 kept=extra,
             )
             asked = (
-                "Install and enable?" if existing else "Install, then choose the models and enable?"
+                "Install and enable?"
+                if existing
+                else "Install, then choose the capabilities and models, and enable?"
             )
             if not _yes(out, asked):
                 out.write()
@@ -650,21 +696,48 @@ def _setup(args: argparse.Namespace) -> int:
 
         written: dict[str, Any] = {}
         saved: dict[str, str] = {}
+        asked_of: dict[str, Any] = {}  # What 03 chose, and how its step ends, for 04 on.
+        env, home = dict(os.environ), str(paths.root)
+
+        def capabilities(parts: Path, installed) -> Any:
+            """03, in the environment holding the parts: each capability, asked of a new
+            bundle, shown as an existing one's settings choose it; then the whole plan, the
+            parts' and the local models the runners of the capabilities on require."""
+            out.step(2, "Install", f"{len(installed.artifacts)} packages")
+            out.begin(3, "Capabilities")
+            if existing is None:
+                request = {"home": home, "name": name, "avatar_id": avatar_id, "given": given}
+                switched = _switches(out, _described(parts, request, env)["switches"])
+                request["given"] = choices.given(chosen, switched)
+                requires = _described(parts, request, env)["requires"]
+                on = sum(switched.values())
+                chosen_as = f"{on} on · {len(switched) - on} off"
+                asked_of.update(request=request, switched=switched)
+            else:
+                described = _described(parts, {"home": home, "bundle": name}, env)
+                _shown_switches(out, described["switches"])
+                requires = described["requires"]
+                chosen_as = "As the bundle's settings choose them"
+
+            needs = {*installed.requirements, *(found["requirement"] for found in requires)}
+            whole = plan_install(catalog, needs, base=manifest["id"])
+            if not sources.own and not installation.reusable(whole):
+                raise SetupError(_unpublished(manifest["id"]))
+            added = len(whole.artifacts) - len(installed.artifacts)
+            size = megabytes(whole.download_bytes - installed.download_bytes)
+            models = (
+                f"local models: {added} packages, {size}" if added else "local models: none to add"
+            )
+            asked_of["step"] = f"{chosen_as} · {models}"
+            out.begin(3, "Capabilities")  # The local models' progress, on its line.
+            return whole
 
         def check(environment: Path) -> None:
-            out.step(2, "Install", planned)
-            env = dict(os.environ)
-            home = str(paths.root)
+            out.step(3, "Capabilities", asked_of["step"])
             if existing is None:
-                # Asked of what the installed packages say: each capability, each model of
-                # those on, then the credentials they read.
-                out.begin(3, "Capabilities")
-                request = {"home": home, "name": name, "avatar_id": avatar_id, "given": given}
-                switched = _switches(out, _described(environment, request, env)["switches"])
-                request["given"] = choices.given(chosen, switched)
-                on = sum(switched.values())
-                out.step(3, "Capabilities", f"{on} on · {len(switched) - on} off")
-
+                # Asked of what the installed packages say: each model of the capabilities
+                # on, then the credentials they read.
+                request, switched = asked_of["request"], asked_of["switched"]
                 out.begin(4, "Models")
                 answered = _models(out, _described(environment, request, env)["models"])
                 request["given"] = choices.given(chosen, switched | answered)
@@ -672,7 +745,8 @@ def _setup(args: argparse.Namespace) -> int:
                 written.update(described["texts"])
                 # The embeddings now chosen, against the vectors the Avatar keeps.
                 document = _inlined(written, name)
-                _vectors(paths, catalog, avatar_id, avatar.avatar.workspace_root, document)
+                document.pop("host", None)
+                _vectors(paths, catalog, AvatarConfig.model_validate(document))
                 out.step(4, "Models", f"{len(answered)} chosen")
 
                 out.begin(5, "Credentials")
@@ -684,13 +758,9 @@ def _setup(args: argparse.Namespace) -> int:
                 saved.update(kept_values)
                 out.step(5, "Credentials", f"Ready · {len(saved)} to store" if saved else "Ready")
             else:
-                # Its capabilities and models, shown as its settings choose them; then what its
-                # installed parts read, filled as start fills it. Nothing is asked.
+                # Its models, shown as its settings choose them; then what its installed parts
+                # read, filled as start fills it. Nothing is asked.
                 described = _described(environment, {"home": home, "bundle": name}, env)
-                out.begin(3, "Capabilities")
-                _shown_switches(out, described["switches"])
-                out.step(3, "Capabilities", "As the bundle's settings choose them")
-
                 out.begin(4, "Models")
                 _shown(out, described["models"])
                 out.step(4, "Models", "As the bundle's settings choose them")
@@ -752,6 +822,7 @@ def _setup(args: argparse.Namespace) -> int:
             sources,
             check=check,
             enable=enable,
+            describe=capabilities,
             replan=replan,
             progress=progress,
         )

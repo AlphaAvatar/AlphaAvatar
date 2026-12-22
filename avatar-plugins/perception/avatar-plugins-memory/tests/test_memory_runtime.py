@@ -37,6 +37,7 @@ from alphaavatar.agents.avatar.provider.schemas.model_input import (
     ModelTextPart,
 )
 from alphaavatar.agents.avatar.provider.schemas.model_result import ProviderModelResult
+from alphaavatar.agents.configs.plugins.perception.memory_config import MemoryStoreConfig
 from alphaavatar.agents.memory.enums import MemoryKind, MemoryOwnerKind, MemoryScopeKind, MemoryType
 from alphaavatar.agents.memory.schemas import (
     MemoryCheckpointAdvance,
@@ -182,7 +183,7 @@ def memory_for(runtime: AvatarRuntime, *, environment: bool = False):
         runtime=runtime,
         avatar_id="avatar",
         maximum_memory_num=24,
-        vdb_config={},
+        vdb_config=MemoryStoreConfig(),
         init_config=init_config,
     )
 

@@ -31,7 +31,7 @@ from config_samples import CONFIG, LOOP, SECRETS, files, write
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.cli.app import main
-from alphaavatar.host.cli.render import ATTENTION, GROUP
+from alphaavatar.host.cli.render import GROUP
 from alphaavatar.host.log.format import BRAND_BLUE, GREEN, RESET
 
 
@@ -86,22 +86,22 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
         "plugins/foundation",
         "  context        default",
         "  loop           realtime",
-        "  voice          vad=silero  stt=openai_segment  tts=openai",
-        "  vision         on  (input: vlm)",
+        "  stt            openai_segment",
+        "  tts            openai",
+        "  vad            silero",
+        "  vision         on",
         "",
         "plugins/perception",
         "  status         default",
-        "  router         default  (audio activity on, semantic addressing on, "
-        "visual addressing on, turn taking on, interruption on)",
+        "  router         default",
         "  character      none",
-        "  memory         default  "
-        "(vdb: qdrant; retrieval on, conversation on, tool on, environment on)",
+        "  memory         default  (vdb: qdrant; conversation on, tool on, environment on)",
         "  persona        default  (vdb: lancedb; profiler on, speaker on, face on)",
         "",
         "plugins/tools",
         "  deepresearch   default",
         "  rag            default",
-        "  mcp            default  (1 server)",
+        "  mcp            default  (vdb: lancedb)",
         "",
     ]
     # Selections and backend kinds only: no service URL, collection or plugin-defined setting.
@@ -119,15 +119,14 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
     }
     assert report["config"] == {"bundle": None, "default": False, "file": str(config)}
     assert report["valid"] and report["avatar_id"] == "renamed"
+    # Each part by its section: its stores by type, its switches by their marks.
     assert report["plugins"]["memory"] == {
         "plugin": "default",
         "vdb": "qdrant",
-        "retrieval": True,
-        "conversation": True,
-        "tool": True,
-        "environment": True,
+        "switches": {"conversation": True, "tool": True, "environment": True},
     }
-    assert report["plugins"]["tools"]["mcp"] == {"plugin": "default", "servers": 1}
+    assert report["plugins"]["tools.mcp"] == {"plugin": "default", "vdb": "lancedb"}
+    assert report["plugins"]["vision"] == {"switches": {"enabled": True}}
     assert report["health"] == {"bind": "127.0.0.1", "port": None}
     assert report["workspace"] == f"{report['home']}/avatars/renamed"
     # Switches follow the configuration: environment memory and vision, as start would run.
@@ -137,7 +136,7 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
     with mock.patch.dict(os.environ, {"COLUMNS": "200"}):
         assert main(["config", "check", str(config), *switched]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "  vision         on  (input: vlm)" in lines
+    assert "  vision         on" in lines
     assert any(line.endswith("tool on, environment on)") for line in lines)
 
     assert main(["config", "check", str(config), "tools.mcp.token=leak"]) == 2
@@ -148,11 +147,9 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
     assert output.out == ""  # The result goes to stderr alone.
     assert output.err.endswith("\n\n")
     assert "fields: tools.mcp.token" in output.err and "leak" not in output.out + output.err
-    # A remote store without a port fails the inference plan at startup; loading reports it.
+    # A server's host without a port is refused at its store's settings.
     assert main(["config", "check", str(config), "persona.vdb_config.host=vectors.invalid"]) == 2
-    assert "caused by: ValueError\n    at alphaavatar.agents.utils.vdb.backend" in (
-        capsys.readouterr().err
-    )
+    assert "fields: persona.vdb_config\n" in (capsys.readouterr().err)
     assert main(["config", "check", str(config), "avatar.timezone=Not/AZone", "--json"]) == 2
     failure = json.loads(capsys.readouterr().out)
     assert failure["valid"] is False
@@ -193,7 +190,6 @@ MCP = """deepresearch: {plugin: null}
 rag: {plugin: null}
 mcp:
   plugin: default
-  enabled: true
   servers:
     docs:
       url: https://mcp.invalid/
@@ -373,27 +369,30 @@ def test_an_enabled_stt_without_a_model_fails_validation_at_its_field_in_each_co
     model: str, home: Path, sandbox: list[str], capsys: pytest.CaptureFixture
 ) -> None:
     """config check, in text and JSON, Doctor's config.load and start: each refuses an STT
-    plugin without a model as it validates, at voice.stt.model (O-10); before, config check
+    plugin without a model as it validates, at voice.stt.init_config.model (O-10), as the STT
+    implementation's own settings read it; before, config check
     and Doctor passed it and start refused it as the session was assembled."""
     assert main(["config", "init", "alpha", "--avatar-id", "alpha"]) == 0
     capsys.readouterr()
     voice = home / "configs/profiles/alpha/plugins/foundation/voice.yaml"
     settings = yaml.safe_load(voice.read_text())
     assert settings["stt"]["plugin"] is not None
-    settings["stt"]["model"] = model
+    settings["stt"]["init_config"]["model"] = model
     voice.write_text(yaml.safe_dump(settings))
     with mock.patch.dict(os.environ, {"COLUMNS": "1000"}):
         assert main(["config", "check"]) == 2
-        assert "    fields: voice.stt.model\n" in capsys.readouterr().err
+        assert "    fields: voice.stt.init_config.model\n" in capsys.readouterr().err
         assert main(["config", "check", "--json"]) == 2
-        assert json.loads(capsys.readouterr().out)["error"]["fields"] == ["voice.stt.model"]
+        fields = json.loads(capsys.readouterr().out)["error"]["fields"]
+        assert fields == ["voice.stt.init_config.model"]
         assert main(["doctor", "--no-metrics", "--json"]) == 1
         load = {c["id"]: c for c in json.loads(capsys.readouterr().out)["checks"]}["config.load"]
-        assert load["status"] == "FAIL" and "fields: voice.stt.model" in load["details"]
+        assert load["status"] == "FAIL" and "fields: voice.stt.init_config.model" in load["details"]
     started = subprocess.run(
         [sys.executable, "-c", STARTS, "start"], capture_output=True, text=True, timeout=120
     )
-    assert started.returncode == 2 and "fields: voice.stt.model" in started.stderr, started.stderr
+    refused = "fields: voice.stt.init_config.model"
+    assert started.returncode == 2 and refused in started.stderr, started.stderr
     assert sandbox == []
 
 
@@ -455,22 +454,20 @@ def test_check_summary_passes_the_same_output_boundary(
 def test_a_narrow_terminal_keeps_every_switch_going_on_under_its_value(
     tmp_path: Path, sandbox: list[str], credentials: object, capsys: pytest.CaptureFixture
 ) -> None:
-    """Router's, memory's and persona's switches, too long for 60 columns: wrapped at spaces,
-    each line going on under the value's start, nothing left out."""
+    """Memory's and persona's switches, too long for 60 columns: wrapped at spaces, each line
+    going on under the value's start, nothing left out."""
     config = write(tmp_path / "avatar.json", CONFIG)
     with mock.patch.dict(os.environ, {"COLUMNS": "60"}):
         assert main(["config", "check", str(config)]) == 0
     lines = capsys.readouterr().out.splitlines()
     start = lines.index("plugins/perception")
     hang = " " * 17
-    assert lines[start + 1 : start + 10] == [
+    assert lines[start + 1 : start + 8] == [
         "  status         default",
-        "  router         default  (audio activity on, semantic",
-        f"{hang}addressing on, visual addressing on, turn",
-        f"{hang}taking on, interruption on)",
+        "  router         default",
         "  character      none",
-        "  memory         default  (vdb: qdrant; retrieval on,",
-        f"{hang}conversation on, tool on, environment on)",
+        "  memory         default  (vdb: qdrant; conversation on,",
+        f"{hang}tool on, environment on)",
         "  persona        default  (vdb: lancedb; profiler on,",
         f"{hang}speaker on, face on)",
     ]
@@ -508,10 +505,9 @@ def test_only_an_enabled_terminal_gets_styles_and_json_stays_plain(
     assert checked.getvalue().startswith(f"\n{title}\n{ok}Configuration and read-only")
     assert checked.getvalue().endswith("\n\n")
     lines = checked.getvalue().splitlines()
-    # Group headings in their own look, a tool not on marked; labels and values not styled.
+    # Group headings in their own look; labels and values, a part off too, not styled.
     assert (f"{GROUP}plugins/tools{RESET}" if styled else "plugins/tools") in lines
-    none = f"{ATTENTION}none{RESET}" if styled else "none"
-    assert f"  {'rag'.ljust(len('deepresearch') + 3)}{none}" in lines
+    assert f"  {'rag'.ljust(len('deepresearch') + 3)}none" in lines
     assert f"  {'avatar_id'.ljust(len('deepresearch') + 3)}assistant" in lines
     assert ("\x1b" in checked.getvalue()) == styled
     # JSON never carries terminal styling, even on a terminal.

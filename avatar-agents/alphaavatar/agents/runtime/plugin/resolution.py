@@ -135,18 +135,6 @@ def _provider_tasks(
     errors: list[Any] = []
     for location, plugin in selection.plugins.items():
         section = location.rpartition(".")[0]
-        # Settings of the section that implementations of its kind may or may not take.
-        if (unsupported := getattr(config.section(location), "unsupported", None)) is not None:
-            errors += [
-                {
-                    "type": PydanticCustomError(
-                        "unsupported_setting", "{message}", {"message": why}
-                    ),
-                    "loc": (*section.split("."), name),
-                    "input": getattr(config.section(location), name),
-                }
-                for name, why in unsupported(plugin.factory)
-            ]
         if (init_config := getattr(config.section(location), "init_config", None)) is None:
             continue
         try:
@@ -268,9 +256,8 @@ def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:
     says (``credentials``, and each provider backend of the tasks in their settings,
     ``task_credentials``), with each vector store's: each variable once (``merged_needs``).
     A selection not installed reads nothing known."""
-    from alphaavatar.agents.avatar.provider.enums import ProviderKind
-    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.agents.utils.vdb.backend import QDRANT_API_KEY, vdb_backend, vdb_embeddings
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
+    from alphaavatar.agents.utils.vdb.backend import SERVER_BACKEND, SERVER_KEY
 
     selection = resolve_plugins(config)
     selected = config.plugin_factories()  # The parts; their tasks' backends are apart.
@@ -292,13 +279,10 @@ def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:
     # Each vector store a selected part keeps: its embeddings, and a Qdrant server's key.
     for location in selected:
         vdb = getattr(config.section(location), "vdb_config", None)
-        if not isinstance(vdb, dict):
+        if not isinstance(vdb, VectorStoreConfig):
             continue
         section = location.rsplit(".", 1)[0]
-        if isinstance(embedding := vdb.get("embedding"), dict):
-            (_, backend), *_ = vdb_embeddings()
-            made = {"backend": backend, **embedding, "kind": ProviderKind.EMBEDDING}
-            task(ProviderTaskConfig.model_validate(made), f"{section} embeddings")
-        if vdb_backend(vdb) == "qdrant":
-            needs.append(CredentialNeed(QDRANT_API_KEY, f"{section} vectors", required=False))
+        task(vdb.embedding, f"{section} embeddings")
+        if vdb.backend == SERVER_BACKEND:
+            needs.append(CredentialNeed(SERVER_KEY, f"{section} vectors", required=False))
     return merged_needs(needs)

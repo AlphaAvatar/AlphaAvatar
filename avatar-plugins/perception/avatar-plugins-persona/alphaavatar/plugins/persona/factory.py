@@ -29,6 +29,7 @@ from .version import __version__
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.inference import InferenceRunner
 
 logger = logging.getLogger(__name__)
@@ -49,11 +50,11 @@ class PersonaPlugin(AvatarModulePlugin):
         *,
         runtime: AvatarRuntime,
         init_config: dict[str, Any] | None = None,
-        vdb_config: dict[str, Any] | None = None,
+        vdb_config: VectorStoreConfig,
     ) -> PersonaBase:
         config = self.settings(init_config or {})
         store = PersonaStore(
-            runtime=runtime, inference_method=get_vdb_runner(vdb_config or {}).INFERENCE_METHOD
+            runtime=runtime, inference_method=get_vdb_runner(vdb_config).INFERENCE_METHOD
         )
         persona = PersonaRuntime(runtime=runtime, store=store)
         processors: list[PersonaProcessorBase] = []

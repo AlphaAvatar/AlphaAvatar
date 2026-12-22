@@ -13,6 +13,7 @@
 # limitations under the License.
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, ServedProvider
@@ -24,13 +25,34 @@ if TYPE_CHECKING:
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
     from alphaavatar.agents.runtime.plugin import CredentialNeed
 
-# A server of one's own with its API can stand in for it.
-OPENAI = ServedProvider("openai", "OpenAI", "OPENAI_API_KEY", server=True)
+# A server of one's own with its API can stand in for it. Each with the models offered for
+# its chat or embeddings; OpenRouter's are typed, by their vendor's name.
+OPENAI_CHAT = ServedProvider(
+    "openai",
+    "OpenAI",
+    "OPENAI_API_KEY",
+    server=True,
+    models=("gpt-5.6-luna", "gpt-4o", "gpt-4o-mini"),
+)
+OPENAI_EMBEDDINGS = replace(
+    OPENAI_CHAT, models=("text-embedding-3-small", "text-embedding-3-large")
+)
 OPENROUTER = ServedProvider("openrouter", "OpenRouter", "OPENROUTER_API_KEY")
-ANTHROPIC = ServedProvider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", aliases=("claude",))
+ANTHROPIC = ServedProvider(
+    "anthropic",
+    "Anthropic",
+    "ANTHROPIC_API_KEY",
+    aliases=("claude",),
+    models=("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"),
+)
 # Without a key, Google's chat models take application default credentials.
 GOOGLE_CHAT = ServedProvider(
-    "google", "Google", "GOOGLE_API_KEY", required=False, aliases=("gemini", "google_genai")
+    "google",
+    "Google",
+    "GOOGLE_API_KEY",
+    required=False,
+    aliases=("gemini", "google_genai"),
+    models=("gemini-2.5-flash", "gemini-2.5-pro"),
 )
 # Its embeddings read GEMINI_API_KEY where GOOGLE_API_KEY holds none, as Google's SDK does.
 GOOGLE_EMBEDDINGS = ServedProvider(
@@ -39,12 +61,13 @@ GOOGLE_EMBEDDINGS = ServedProvider(
     "GOOGLE_API_KEY",
     fallback="GEMINI_API_KEY",
     aliases=("gemini", "google_genai"),
+    models=("gemini-embedding-001",),
 )
 
 
 # The providers each kind of task takes, by name or another name each is given.
-CHAT = (OPENAI, ANTHROPIC, GOOGLE_CHAT, OPENROUTER)
-EMBEDDINGS = (OPENAI, GOOGLE_EMBEDDINGS)
+CHAT = (OPENAI_CHAT, ANTHROPIC, GOOGLE_CHAT, OPENROUTER)
+EMBEDDINGS = (OPENAI_EMBEDDINGS, GOOGLE_EMBEDDINGS)
 
 
 class LangChainLLMPlugin(AvatarModulePlugin):

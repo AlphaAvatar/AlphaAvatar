@@ -66,7 +66,7 @@ profiles:
 - The spelling decides. A missing bundle is an error and never falls back to a file of a
   similar name, nor the reverse.
 - With no argument and no default bundle, the command fails and says how to create one.
-- `KEY=VALUE` arguments are always overrides, so `alphaavatar config check voice.tts.speed=1.2`
+- `KEY=VALUE` arguments are always overrides, so `alphaavatar config check voice.tts.init_config.speed=1.2`
   checks the default bundle.
 - `profiles.<section>=<name>` chooses another profile. Every other override applies to the
   composed configuration, after profiles are placed.
@@ -85,11 +85,12 @@ neither empty nor only whitespace ([`cleanup`](cleanup.md) reads the first two s
 
 - The credentials are the variables the configuration names for them, under any name: each
   `api_key_env` as it is once interpolated, such as `${oc.env:TTS_KEY_NAME,MODEL_AUTH}` (a
-  bundle's own, a server of your own's `ALPHAAVATAR_SERVER_KEY_<hash>`); in its MCP servers,
-  each `<NAME>` placeholder and each `${oc.env:NAME}` of an `Authorization` header; those its
+  bundle's own, a server of your own's `ALPHAAVATAR_SERVER_KEY_<hash>`); in a setting its
+  schema marks as reading credentials, of a part selected, each `<NAME>` placeholder and each
+  `${oc.env:NAME}` of the keys the mark names (MCP's servers, their `Authorization` header); those its
   parts read when it names none, as each installed implementation says (such as
   `OPENAI_API_KEY` or `TAVILY_API_KEY`), with the three `LIVEKIT_*` of the session transport and
-  `QDRANT_URL`, `QDRANT_API_KEY` of a vector store; and those setup stored.
+  `QDRANT_API_KEY` of a vector store on a server; and those setup stored.
 - An empty or blank credential counts as unset: it gives way to the next source and never takes
   another's place, and a value is taken as it is set, spaces and all.
 - `.env` itself loads as python-dotenv loads it: a variable the environment sets stays, empty
@@ -336,16 +337,19 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   text. Their lines print whole where the terminal holds them; a narrower one shows each
   setting at fault with its problem, package and what installs it on lines of their own.
 - `--json` prints `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins",
-  "inference", "health"}` (`config` is `{"bundle", "default", "file"}`; `inference` maps each
-  runner method to its workers) or `{"valid": false, "error": {"type", "fields",
+  "inference", "health"}` (`config` is `{"bundle", "default", "file"}`; `plugins` maps each part,
+  by its section such as `voice.stt`, to `{"plugin"}`, with, where they apply, `"vdb"` (its
+  stores' backends), `"switches"` (each capability its schema marks, on or off) and `"idle"` (why
+  it creates nothing yet), and a section only switched, such as `vision`, to `{"switches"}`;
+  `inference` maps each runner method to its workers) or `{"valid": false, "error": {"type", "fields",
   "diagnostic", "problems", "action"}}`: `fields` are the settings at fault, `problems` each
   one with its `line`, `location`, `problem`, `package`, `action` and `variable`, and `action`
   the next step, as [`doctor`](doctor.md)'s `config.load` gives it; credentials and control
   characters removed.
 - The text follows the [commands' shared layout](README.md#output): a value too long for the
-  terminal goes on under its own start, as `router` does above at 100 columns. On a terminal,
-  the groups are bold signal cyan and a tool not on, `none`, is yellow; pipes, `NO_COLOR` and
-  `TERM=dumb` get the same text, plain.
+  terminal goes on under its own start. Each part is listed by the last key of its section, in
+  its profile's layer: a part off is `none`. On a terminal, the groups are bold signal cyan;
+  pipes, `NO_COLOR` and `TERM=dumb` get the same text, plain.
 
 ## Exit codes
 

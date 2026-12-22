@@ -278,9 +278,12 @@ def download(url: str, stream: BinaryIO, problems: list[str]) -> bool:
 
 
 def fetch(artifact: Artifact, sources: Sources, stage: Path) -> Path:
-    """The artifact, copied or downloaded into this run's stage and verified there."""
+    """The artifact, copied or downloaded into this run's stage and verified there; one this
+    run got already, as its parts' environment did, is taken as it is."""
     problems: list[str] = []
     target, partial = stage / artifact.file, stage / f"{artifact.file}.part"
+    if target.is_file() and _verified(target, artifact):
+        return target
     for source in sources.candidates(artifact):
         if isinstance(source, Path):
             # A copy of its own: the file checked is the file installed, whatever the source does.
@@ -345,9 +348,12 @@ def switch_current(prefix: Path, target: Path, stage: Path) -> None:
     os.replace(link, prefix / "current")
 
 
-def _create(installation: Installation, environment: Path, wheels: list[Path]) -> None:
+def _create(
+    installation: Installation, environment: Path, wheels: list[Path], *, keep: bool = False
+) -> None:
     """The virtual environment over the base Python, each wheel in it, in the plan's order, and
-    its command; the directory exists already, marked as setup's.
+    its command; the directory exists already, marked as setup's. Each wheel is removed once
+    installed, unless ``keep``: another environment of this run installs it again.
 
     Two wheels may hold the same file (a module a fork keeps the name of, a script of the same
     name): the later one's is kept, as pip and uv install them. A file anything else put there
@@ -389,7 +395,8 @@ def _create(installation: Installation, environment: Path, wheels: list[Path]) -
     for wheel in wheels:
         with WheelFile.open(wheel) as source:
             install(source, destination, additional_metadata={"INSTALLER": b"alphaavatar-setup\n"})
-        wheel.unlink()  # The stage's copy: space goes back as the environment grows.
+        if not keep:
+            wheel.unlink()  # The stage's copy: space goes back as the environment grows.
 
     launcher = environment / "bin" / "alphaavatar"
     launcher.write_text(LAUNCHER, encoding="utf-8")
@@ -489,6 +496,22 @@ def check_machine(installation: Installation, plan: Plan) -> None:
         )
 
 
+def holds(installation: Installation, plan: Plan) -> bool:
+    """Whether the current environment was planned for all ``plan`` requires."""
+    planned = installation.installed_requirements()
+    return installation.current() is not None and set(plan.requirements) <= set(planned)
+
+
+def _fetched(
+    plan: Plan, sources: Sources, stage: Path, progress: Callable[[str], None]
+) -> list[Path]:
+    files = []
+    for index, artifact in enumerate(plan.artifacts, 1):
+        progress(f"[{index}/{len(plan.artifacts)}] {artifact.file}")
+        files.append(fetch(artifact, sources, stage))
+    return files
+
+
 def install_locked(
     installation: Installation,
     plan: Plan,
@@ -496,6 +519,7 @@ def install_locked(
     *,
     check: Callable[[Path], None],
     enable: Callable[[], None],
+    describe: Callable[[Path, Plan], Plan] | None = None,
     replan: Callable[[tuple[str, ...]], Plan] | None = None,
     replacing: str | None = None,
     progress: Callable[[str], None] = lambda line: None,
@@ -519,7 +543,6 @@ def install_locked(
             f"Another setup installed {', '.join(missing)} meanwhile; kept, plan {plan.id[:16]}"
         )
 
-    environment = installation.environment(plan)
     if (prefix / "envs").is_symlink():  # What is made through it would be elsewhere.
         raise SetupError(f"{prefix / 'envs'} is not this installation's own directory")
 
@@ -529,10 +552,25 @@ def install_locked(
 
     stage: Path | None = None
     created = enabled = False
+    environment = installation.environment(plan)
     try:
         with signals_deferred():  # It appears marked, and this run's to remove.
             stage = Path(tempfile.mkdtemp(prefix=SETUP_STAGE, dir=prefix / "envs"))
             (stage / OWNER).touch()
+
+        if describe is not None and holds(installation, plan):
+            # The current environment holds the parts already: they describe the bundle there.
+            plan = describe(installation.current(), plan)
+            environment = installation.environment(plan)
+        elif describe is not None:
+            # The parts first, in an environment of this run's stage: what they say of the
+            # bundle decides the rest of the plan. Their files stay for the plan's own.
+            files = _fetched(plan, sources, stage, progress)
+            progress(f"Installing {len(files)} packages, the parts, to describe the bundle")
+            (stage / "parts").mkdir()
+            _create(installation, stage / "parts", files, keep=True)
+            plan = describe(stage / "parts", plan)
+            environment = installation.environment(plan)
 
         if installation.reusable(plan):
             progress(f"Environment {environment} is already installed; checking it")
@@ -545,10 +583,7 @@ def install_locked(
 
                 discard(environment, SETUP_STAGE)
 
-            files = []
-            for index, artifact in enumerate(plan.artifacts, 1):
-                progress(f"[{index}/{len(plan.artifacts)}] {artifact.file}")
-                files.append(fetch(artifact, sources, stage))
+            files = _fetched(plan, sources, stage, progress)
             progress(f"Installing {len(files)} packages into {environment}")
 
             (stage / "env").mkdir()
@@ -598,10 +633,16 @@ def install(
     *,
     check: Callable[[Path], None],
     enable: Callable[[], None],
+    describe: Callable[[Path, Plan], Plan] | None = None,
     replan: Callable[[tuple[str, ...]], Plan] | None = None,
     progress: Callable[[str], None] = lambda line: None,
 ) -> Path:
     """Install the plan into its environment, check it, switch to it, then enable.
+
+    With ``describe``, the plan is the parts': installed first in an environment of this run,
+    which ``describe`` asks of the bundle, given it and the plan as installed there, for the
+    whole plan, the parts' and more; that is installed as its own, and the parts' environment
+    is removed with the run's stage.
 
     ``check`` runs the environment's own command before the switch; ``enable`` writes the
     configuration after it. Under the lock, a plan missing what the current environment holds
@@ -616,6 +657,7 @@ def install(
             sources,
             check=check,
             enable=enable,
+            describe=describe,
             replan=replan,
             progress=progress,
         )

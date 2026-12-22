@@ -19,6 +19,11 @@ from typing import TYPE_CHECKING
 from alphaavatar.core.lifecycle import LifecycleComponent
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
@@ -61,3 +66,25 @@ class SessionBackend(ABC):
 
     @abstractmethod
     async def aclose(self) -> None: ...
+
+
+class SessionPlugin(ABC):
+    """A session backend an installed package declares, by name, as an entry point of the
+    session backends' capability type (``SESSION_BACKENDS``): the schema of its settings
+    (``host.rtc.init_config``), what it reads whatever they are, and the backend it makes.
+    Declaring and loading it imports no client library."""
+
+    @property
+    @abstractmethod
+    def settings(self) -> type[BaseModel]: ...
+
+    @abstractmethod
+    def credentials(self) -> tuple[CredentialNeed, ...]: ...
+
+    @abstractmethod
+    def check_credentials(self, env: Mapping[str, str]) -> None:
+        """Its credentials in ``env``, as start reads them: present and well formed. Offline:
+        nothing is contacted, and an error names them, never their values."""
+
+    @abstractmethod
+    def create(self, settings: BaseModel) -> SessionBackend: ...

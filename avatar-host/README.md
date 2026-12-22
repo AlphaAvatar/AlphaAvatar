@@ -58,7 +58,7 @@ and as the default if none is set), and optionally check it without starting any
 
 ```bash
 alphaavatar config init my-avatar --avatar-id my-avatar
-alphaavatar config check my-avatar voice.tts.speed=1.2
+alphaavatar config check my-avatar voice.tts.init_config.speed=1.2
 alphaavatar doctor my-avatar          # installation, configuration, a diagnostic session
 alphaavatar dev                       # the default bundle
 ```

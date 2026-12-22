@@ -28,8 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.records import clean
 from alphaavatar.host.cli.enums import ReportStatus
-from alphaavatar.host.cli.render import ATTENTION, Report, home_relative
-from alphaavatar.host.cli.schemas import Span
+from alphaavatar.host.cli.render import Report, home_relative
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -37,53 +36,39 @@ if TYPE_CHECKING:
 SCOPE = "Configuration and read-only path checks"
 
 
-def _name(plugin: str | None) -> str:
-    return plugin if plugin is not None else "none"
-
-
-def _tool(plugin: str | None) -> str | Span:
-    """A tool's plugin; not on, ``none``, worth noticing though no fault."""
-    return plugin if plugin is not None else Span("none", ATTENTION)
-
-
-def _switch(enabled: bool) -> str:
-    return "on" if enabled else "off"
-
-
-def _switches(section: dict[str, Any], skip: tuple[str, ...] = ()) -> str:
-    """A plugin's processor switches, e.g. ``turn taking on, environment off``."""
+def _switches(switched: dict[str, bool]) -> str:
+    """Capabilities switched on or off, e.g. ``conversation on, environment off``."""
     return ", ".join(
-        f"{name.replace('_', ' ')} {_switch(value)}"
-        for name, value in section.items()
-        if name not in ("plugin", *skip)
+        f"{name.replace('_', ' ').replace('.', ' ')} {'on' if value else 'off'}"
+        for name, value in switched.items()
     )
 
 
-def _lines(summary: dict[str, Any]) -> dict[str, dict[str, str | Span]]:
-    """Aligned facts by layer, as bundles lay out their profiles; "" holds the selection.
+def _part(part: dict[str, Any]) -> str:
+    """A part as the summary has it: its implementation, ``none`` if off, then its stores'
+    backends, its switches and why it creates nothing yet; a section only switched, its
+    switch, or each of them."""
+    if "plugin" not in part:
+        switched = part["switches"]
+        if len(switched) == 1:
+            return "on" if next(iter(switched.values())) else "off"
+        return _switches(switched)
 
-    Plugins, tools and health are summarized, not listed raw; a tool not on is marked so.
-    """
-    from alphaavatar.host.configs import LAYERS
+    details = [f"vdb: {part['vdb']}"] if part.get("vdb") else []
+    if part.get("switches"):
+        details.append(_switches(part["switches"]))
+    if part.get("idle"):
+        details.append(part["idle"])
+    name = part["plugin"] if part["plugin"] is not None else "none"
+    return name + (f"  ({'; '.join(details)})" if details else "")
 
-    plugins, tools, health = summary["plugins"], summary["plugins"]["tools"], summary["health"]
 
-    stores = {}
-    for name in ("memory", "persona"):
-        store = plugins[name]
-        details = [f"vdb: {store['vdb']}"] if store["vdb"] else []
-        if switches := _switches(store, ("vdb",)):
-            details.append(switches)
-        stores[name] = _name(store["plugin"]) + (f"  ({'; '.join(details)})" if details else "")
+def _lines(summary: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Aligned facts by layer, as bundles lay out their profiles; "" holds the selection. Each
+    part by the last key of its section, in its profile's layer."""
+    from alphaavatar.host.configs import layers
 
-    router = _name(plugins["router"]["plugin"])
-    if switches := _switches(plugins["router"]):
-        router += f"  ({switches})"
-
-    vision = plugins["vision"]
-    mcp = tools["mcp"]
-    if mcp is not None:
-        mcp = f"{mcp['plugin']}  ({mcp['servers']} server{'' if mcp['servers'] == 1 else 's'})"
+    health = summary["health"]
     port = health["port"] if health["port"] is not None else "8081 (dev: free port)"
 
     runners = summary["inference"]
@@ -98,28 +83,7 @@ def _lines(summary: dict[str, Any]) -> dict[str, dict[str, str | Span]]:
     config = f"bundle {source['bundle']}" if source["bundle"] else source["file"]
     config += "  (default)" if source["default"] else ""
 
-    sections = {
-        "host": {"rtc": plugins["rtc"], "health": f"{health['bind']}:{port}"},
-        "runtime": {"inference": inference},
-        "context": {"context": _name(plugins["context"])},
-        "loop": {"loop": _name(plugins["loop"])},
-        "voice": {
-            "voice": "  ".join(f"{part}={_name(name)}" for part, name in plugins["voice"].items())
-        },
-        "vision": {"vision": f"on  (input: {vision['input']})" if vision["enabled"] else "off"},
-        "status": {"status": _name(plugins["status"])},
-        "router": {"router": router},
-        "character": {"character": _name(plugins["character"])},
-        "memory": {"memory": stores["memory"]},
-        "persona": {"persona": stores["persona"]},
-        "tools": {
-            "deepresearch": _tool(tools["deepresearch"]),
-            "rag": _tool(tools["rag"]),
-            "mcp": _tool(mcp),
-        },
-    }
-
-    layers: dict[str, dict[str, str | Span]] = {
+    grouped: dict[str, dict[str, str]] = {
         "": {
             "config": config,
             "avatar_id": summary["avatar_id"],
@@ -127,9 +91,14 @@ def _lines(summary: dict[str, Any]) -> dict[str, dict[str, str | Span]]:
             "workspace": summary["workspace"],
         }
     }
-    for section, layer in LAYERS.items():
-        layers.setdefault(layer, {}).update(sections[section])
-    return layers
+    by_section = layers()
+    for layer in by_section.values():
+        grouped.setdefault(layer, {})
+    for section, part in summary["plugins"].items():
+        grouped[by_section[section.split(".")[0]]][section.rpartition(".")[2]] = _part(part)
+    grouped[by_section["host"]]["health"] = f"{health['bind']}:{port}"
+    grouped[by_section["runtime"]]["inference"] = inference
+    return {layer: rows for layer, rows in grouped.items() if rows}
 
 
 def _bare_package() -> bool:

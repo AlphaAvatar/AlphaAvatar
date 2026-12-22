@@ -128,24 +128,6 @@ def _strings(value: Any, keys: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str
         yield keys, value
 
 
-def _creates_mcp(data: Any) -> bool:
-    """Whether ``data`` creates MCP, as ``MCPConfig`` decides it; settings it refuses create
-    none here, and validation names them."""
-    from pydantic import ValidationError
-
-    from alphaavatar.agents.configs.plugins.tools.tools_config import MCPConfig
-
-    tools = data.get("tools") if isinstance(data, dict) else None
-    mcp = tools.get("mcp") if isinstance(tools, dict) else None
-    switches = (
-        {k: mcp[k] for k in ("enabled", "plugin") if k in mcp} if isinstance(mcp, dict) else {}
-    )
-    try:
-        return MCPConfig.model_validate(switches).creates
-    except ValidationError:
-        return False
-
-
 def _sends(config: Any, keys: tuple[str, ...], call: str) -> bool | None:
     """Whether ``call``, evaluated by OmegaConf beside the header at ``keys``, nested defaults
     and all, holds a value: not empty, blank or null; None when it does not evaluate."""
@@ -164,18 +146,19 @@ def _sends(config: Any, keys: tuple[str, ...], call: str) -> bool | None:
     return value is not None and bool(str(value).strip())
 
 
-def _unset(written: Any, *, ordinary: bool, creates: bool) -> list[Problem]:
+def _unset(written: Any, *, ordinary: bool, selection: Any) -> list[Problem]:
     """Each ``${oc.env:NAME}`` that ``written`` reads to no value, at its setting, as OmegaConf
-    parses and evaluates it. In an MCP server's ``Authorization``, where MCP is created
-    (``creates``), a credential: each outermost call evaluated as it is sent, once filled, and
-    refused empty, blank or null; one that does not evaluate, only if unset with no default.
-    With ``ordinary``, any other call without a default whose variable is unset: empty is a
-    value, and a call whose default reads an unset one fails as that one does."""
+    parses and evaluates it. In a text its schemas mark as a credential (``credential_texts``),
+    such as an MCP server's ``Authorization``, where its part is selected (in ``selection``), a
+    credential: each outermost call evaluated as it is sent, once filled, and refused empty,
+    blank or null; one that does not evaluate, only if unset with no default. With
+    ``ordinary``, any other call without a default whose variable is unset: empty is a value,
+    and a call whose default reads an unset one fails as that one does."""
     from omegaconf import OmegaConf
 
-    from .credentials import authorizations, env_calls
+    from .credentials import credential_texts, env_calls, selected
 
-    sent = {keys for keys, _ in authorizations(written)} if creates else set()
+    sent = {keys for keys, _ in credential_texts(written) if selected(selection, keys)}
     config = OmegaConf.create(written) if sent else None
     items: dict[tuple[str, str], Problem] = {}
     for keys, value in _strings(written):
@@ -192,11 +175,12 @@ def _unset(written: Any, *, ordinary: bool, creates: bool) -> list[Problem]:
 
 
 def unset_credentials(written: Any, data: Any) -> MissingVariables | None:
-    """The credentials a configuration, as ``written``, interpolates in an MCP server's
-    ``Authorization`` that hold no value, where it creates MCP once interpolated (``data``):
-    empty or blank interpolates, as ``Bearer ``, but sends none. Each at its setting, as a
-    ``<NAME>`` placeholder is; None when every one holds one."""
-    items = _unset(written, ordinary=False, creates=_creates_mcp(data))
+    """The credentials a configuration, as ``written``, interpolates in the texts its schemas
+    mark as credentials, such as an MCP server's ``Authorization``, that hold no value, where
+    their part is selected once interpolated (``data``): empty or blank interpolates, as
+    ``Bearer ``, but sends none. Each at its setting, as a ``<NAME>`` placeholder is; None when
+    every one holds one."""
+    items = _unset(written, ordinary=False, selection=data)
     return _missing(items) if items else None
 
 
@@ -204,7 +188,7 @@ def unresolved(written: Any, error: Exception) -> Exception:
     """Why a composed configuration, as ``written``, did not interpolate: each ``${oc.env:NAME}``
     without a default whose variable holds no value (``_unset``), at its setting, and the setting
     whose interpolation failed where it is another; else the file or an override is not valid."""
-    items = _unset(written, ordinary=True, creates=_creates_mcp(written))
+    items = _unset(written, ordinary=True, selection=written)
 
     key = getattr(error, "full_key", None)
     location = _INDEX.sub(r".\1", key) if isinstance(key, str) else ""

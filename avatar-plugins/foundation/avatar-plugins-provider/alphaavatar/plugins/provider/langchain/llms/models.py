@@ -22,7 +22,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import Provid
 from alphaavatar.agents.runtime.plugin import ServedProvider
 from alphaavatar.agents.utils import credential
 
-from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENAI, OPENROUTER
+from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENAI_CHAT, OPENROUTER
 from ..resources import ModelResources
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -75,7 +75,7 @@ def _create_openai_llm(config: ProviderTaskConfig, resources: ModelResources) ->
 
     kwargs = _build_common_kwargs(config)
     openrouter = ServedProvider.find(CHAT, config.provider) is OPENROUTER
-    key = _api_key(kwargs, (OPENROUTER if openrouter else OPENAI).credential)
+    key = _api_key(kwargs, (OPENROUTER if openrouter else OPENAI_CHAT).credential)
     if openrouter:
         kwargs.setdefault("base_url", OPENROUTER_BASE_URL)
     # Supplying transports bypasses LangChain's default cache. Handle its proxy explicitly.
@@ -126,7 +126,7 @@ def _create_google_llm(config: ProviderTaskConfig, resources: ModelResources) ->
 def create_llm_model(config: ProviderTaskConfig, resources: ModelResources) -> Any:
     """Blocking construction only; the owner runs this in a tracked initialization task."""
     served = ServedProvider.find(CHAT, config.provider)
-    if served in (OPENAI, OPENROUTER):
+    if served in (OPENAI_CHAT, OPENROUTER):
         return _create_openai_llm(config, resources)
     if served is GOOGLE_CHAT:
         return _create_google_llm(config, resources)

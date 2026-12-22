@@ -32,6 +32,7 @@ import alphaavatar.plugins.memory  # noqa: F401  Registers the default Memory pl
 import alphaavatar.plugins.persona  # noqa: F401  Registers the default Persona plugin.
 from alphaavatar.agents.avatar.provider.base import LLMBase
 from alphaavatar.agents.avatar.provider.schemas.model_result import ProviderModelResult
+from alphaavatar.agents.configs.plugins.perception.persona_config import PersonaStoreConfig
 from alphaavatar.agents.memory.enums import MemoryScopeKind, MemoryType
 from alphaavatar.agents.persona.schemas import FaceDetectionResult
 from alphaavatar.agents.runtime import AvatarRuntime, StateRuntime
@@ -227,7 +228,7 @@ def persona_for(
         AvatarModule.PERSONA,
         "default",
         runtime=runtime,
-        vdb_config={},
+        vdb_config=PersonaStoreConfig(),
         init_config={
             "profiler": {"enabled": False} if profiler is None else profiler,
             other: {"enabled": False},
@@ -1720,7 +1721,7 @@ async def remembered_session(tmp_path: Path, **speaker: object):
         runtime=runtime,
         avatar_id="avatar",
         maximum_memory_num=24,
-        vdb_config={},
+        vdb_config=PersonaStoreConfig(),
         init_config={
             "conversation": {
                 "provider": {"task": "task", "gateway": gateway("conversation")},

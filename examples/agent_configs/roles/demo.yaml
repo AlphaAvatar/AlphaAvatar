@@ -74,40 +74,42 @@ context:
 voice:
   vad:
     plugin: silero
-    min_speech_duration: 0.05
-    # Silence after speech before a segment closes; the next segment continues the same input.
-    min_silence_duration: 0.3
-    activation_threshold: 0.5
-    deactivation_threshold: null  # null: activation_threshold - 0.15
+    init_config:
+      min_speech_duration: 0.05
+      # Silence after speech before a segment closes; the next segment continues the same input.
+      min_silence_duration: 0.3
+      activation_threshold: 0.5
+      deactivation_threshold: null  # null: activation_threshold - 0.15
 
   stt:
     plugin: openai_segment
-    model: gpt-4o-transcribe
-    language: null  # An ISO-639-1 code (zh, en) the model takes as given; null or auto: detected
-    prompt: null  # openai_segment: names and style to guide the transcription; null: none
-    max_concurrent_requests: null  # openai_segment: requests at once per source; null: 4
-    delay: low  # openai_realtime: latency against quality
+    init_config:
+      model: gpt-4o-transcribe
+      language: null  # An ISO-639-1 code (zh, en) the model takes as given; null or auto: detected
+      prompt: null  # Names and style to guide the transcription; null: none
+      max_concurrent_requests: 4  # Requests at once per source
 
   tts:
     plugin: openai
-    model: gpt-4o-mini-tts
-    speaker: ash
-    speed: 1.15
-    instructions: >
-      Speak naturally, as if having a relaxed, attentive conversation with one person.
-      Use a warm voice, a steady conversational rhythm, and clear articulation.
-      Keep pauses brief and meaningful. Connect phrases smoothly without stretching
-      vowels or lingering at sentence endings. Use subtle, natural intonation;
-      avoid a formal announcer style or exaggerated emotion.
-      Follow the language of the supplied text. Use natural Mandarin for Chinese
-      and clear pronunciation for names, numbers, and English words.
-      Read only the supplied text. Do not add greetings, fillers, reactions,
-      translations, or explanations, and do not rewrite or omit words.
-    timeout: 30.0
-    first_audio_timeout: 5.0
-    # A second request when the first audio is this late; it may be billed twice. null: never.
-    first_audio_hedge_after: 2.5
-    max_retries: 1
+    init_config:
+      model: gpt-4o-mini-tts
+      speaker: ash
+      speed: 1.15
+      instructions: >
+        Speak naturally, as if having a relaxed, attentive conversation with one person.
+        Use a warm voice, a steady conversational rhythm, and clear articulation.
+        Keep pauses brief and meaningful. Connect phrases smoothly without stretching
+        vowels or lingering at sentence endings. Use subtle, natural intonation;
+        avoid a formal announcer style or exaggerated emotion.
+        Follow the language of the supplied text. Use natural Mandarin for Chinese
+        and clear pronunciation for names, numbers, and English words.
+        Read only the supplied text. Do not add greetings, fillers, reactions,
+        translations, or explanations, and do not rewrite or omit words.
+      timeout: 30.0
+      first_audio_timeout: 5.0
+      # A second request when the first audio is this late; it may be billed twice. null: never.
+      first_audio_hedge_after: 2.5
+      max_retries: 1
 
 vision:
   enabled: true

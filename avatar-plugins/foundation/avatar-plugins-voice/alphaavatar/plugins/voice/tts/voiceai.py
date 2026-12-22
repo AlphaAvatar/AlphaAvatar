@@ -28,7 +28,6 @@ class VoiceAITTS(PCMHTTPProvider):
         *,
         model: str,
         speaker: str | None = None,
-        speed: float = 1.0,
         language: str = "en",
         api_key: str | None = None,
         api_key_env: str = "VOICEAI_API_KEY",
@@ -41,9 +40,6 @@ class VoiceAITTS(PCMHTTPProvider):
             raise ValueError("Voice.ai speaker must be nonempty when supplied")
         if not isinstance(language, str) or not language.strip():
             raise ValueError("Voice.ai TTS requires a language")
-
-        if type(speed) not in (int, float) or speed != 1.0:
-            raise ValueError("Voice.ai TTS does not support voice.tts.speed")
 
         self._model, self._speaker, self._language = model, speaker, language
         base = base_url if base_url is not None else "https://dev.voice.ai"

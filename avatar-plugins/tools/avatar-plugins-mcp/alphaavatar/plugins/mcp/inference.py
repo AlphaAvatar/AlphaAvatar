@@ -13,20 +13,17 @@
 # limitations under the License.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from alphaavatar.agents.runtime.inference import InferenceRunner
-from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs.avatar_config import AvatarConfig
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 
 
-def get_vdb_runner(config: dict[str, Any]) -> type[InferenceRunner]:
-    backend = vdb_backend(config)
-    if backend != "lancedb":
-        raise ValueError(f"Unsupported MCP vector backend: {backend!r}")
-
+def get_vdb_runner(config: VectorStoreConfig) -> type[InferenceRunner]:
+    """Its tools' vectors are in LanceDB, as ``config``'s schema keeps them."""
     from .runner import LanceDBRunner
 
     return LanceDBRunner

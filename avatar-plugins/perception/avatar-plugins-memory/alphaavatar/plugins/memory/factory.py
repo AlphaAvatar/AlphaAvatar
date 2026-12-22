@@ -34,6 +34,7 @@ from .version import __version__
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.inference import InferenceRunner
 
 logger = logging.getLogger(__name__)
@@ -55,13 +56,13 @@ class MemoryPlugin(AvatarModulePlugin):
         runtime: AvatarRuntime,
         avatar_id: str,
         maximum_memory_num: int,
-        vdb_config: dict[str, Any] | None = None,
+        vdb_config: VectorStoreConfig,
         init_config: dict[str, Any] | None = None,
     ) -> MemoryBase:
         config = self.settings(init_config or {})
 
         store = MemoryStore(
-            runtime=runtime, inference_method=get_vdb_runner(vdb_config or {}).INFERENCE_METHOD
+            runtime=runtime, inference_method=get_vdb_runner(vdb_config).INFERENCE_METHOD
         )
         memory = MemoryRuntime(
             runtime=runtime, avatar_id=avatar_id, store=store, maximum_memory_num=maximum_memory_num

@@ -199,7 +199,7 @@ def test_a_variable_a_bundle_names_takes_the_first_value_neither_empty_nor_blank
     lines += [] if file is None else [f'MODEL_AUTH="{file}"']
     (tmp_path / "chosen.env").write_text("\n".join(lines))
     overrides = [  # Its speech's key, and two MCP servers': names of its own choosing.
-        "voice.tts.api_key_env=MODEL_AUTH",
+        "voice.tts.init_config.api_key_env=MODEL_AUTH",
         "tools.mcp.plugin=default",
         "tools.mcp.servers.docs.url=https://mcp.invalid/",
         "tools.mcp.servers.docs.headers.Authorization=Bearer <MCP_PAT>",
@@ -501,7 +501,7 @@ def test_the_variable_an_interpolated_api_key_env_names_is_a_credential(
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, credentials=kept)
     lines = [f"ALPHAAVATAR_HOME={paths.root}", f'{chosen}="{file}"']
     (tmp_path / "chosen.env").write_text("\n".join(lines))
-    overrides = ["voice.tts.api_key_env=${oc.env:TTS_KEY_NAME,MODEL_AUTH}"]
+    overrides = ["voice.tts.init_config.api_key_env=${oc.env:TTS_KEY_NAME,MODEL_AUTH}"]
     variables = {"ENV_FILE": str(tmp_path / "chosen.env"), chosen: environment}
     with mock.patch.dict(os.environ, variables):
         for name in ("ALPHAAVATAR_HOME", *([] if chooses else ["TTS_KEY_NAME"])):
@@ -512,7 +512,7 @@ def test_the_variable_an_interpolated_api_key_env_names_is_a_credential(
         config = load_application(
             select_configuration(None, overrides, settings), overrides, settings
         )
-        assert config.avatar.voice.tts.api_key_env == chosen
+        assert config.avatar.voice.tts.init_config["api_key_env"] == chosen
         assert credential(chosen) == left
         # The name it holds is no secret; the value of the one it names is.
         assert chosen in _hidden() and "TTS_KEY_NAME" not in _hidden()

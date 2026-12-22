@@ -390,8 +390,11 @@ async def outputs(chain: Chain) -> AsyncIterator[list[EnvOutput]]:
 
 
 def answering(seen: list[EnvOutput], turn_id: str) -> bool:
+    """Whether the Turn's answer has begun: its own output, not a control nor a status event."""
     return any(
-        output.kind != OutputKind.CONTROL and output.scope and output.scope.turn_id == turn_id
+        output.kind not in (OutputKind.CONTROL, OutputKind.STATUS)
+        and output.scope
+        and output.scope.turn_id == turn_id
         for output in seen
     )
 

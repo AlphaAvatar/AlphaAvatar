@@ -55,7 +55,7 @@ alphaavatar host start   # 只运行管理服务，供 App 连接、配置和启
 
 ```bash
 alphaavatar config init my-avatar --avatar-id my-avatar
-alphaavatar config check my-avatar voice.tts.speed=1.2
+alphaavatar config check my-avatar voice.tts.init_config.speed=1.2
 alphaavatar doctor my-avatar          # installation, configuration, a diagnostic session
 alphaavatar dev                       # the default bundle
 ```

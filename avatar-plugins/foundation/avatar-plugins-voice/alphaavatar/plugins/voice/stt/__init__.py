@@ -18,50 +18,64 @@ from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
 
 from ..log import logger
 from ..version import __version__
+from .config import OpenAIRealtimeSTTConfig, OpenAISegmentSTTConfig, OpenAISTTConfig
 from .openai_realtime import OpenAIRealtimeSTT
 from .openai_segment import OpenAISegmentSTT
+
+
+def _credentials(settings: OpenAISTTConfig, implementation: type) -> tuple[CredentialNeed, ...]:
+    """The variable its settings name (``api_key_env``), else its own; OpenAI's, unless a
+    server of one's own (``base_url``) stands in for it."""
+    default = inspect.signature(implementation).parameters["api_key_env"].default
+    source = None if settings.base_url else "OpenAI"
+    return (CredentialNeed(settings.api_key_env or default, "speech recognition", source=source),)
+
+
+def _server(settings: OpenAISTTConfig) -> dict[str, str]:
+    """A server of one's own and the variable its key is in, where the settings name them."""
+    named = {"base_url": settings.base_url, "api_key_env": settings.api_key_env}
+    return {name: value for name, value in named.items() if value is not None}
 
 
 class OpenAIRealtimeSTTPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def supports(self, option: str) -> bool:
-        return option in inspect.signature(OpenAIRealtimeSTT).parameters
+    def settings(self, init_config: dict[str, Any]) -> OpenAIRealtimeSTTConfig:
+        return OpenAIRealtimeSTTConfig.model_validate(init_config)
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
-        """The variable its section names (``api_key_env``), else its own; OpenAI's, unless a
-        server of one's own (``base_url``) stands in for it."""
-        variable = (
-            section.api_key_env
-            or inspect.signature(OpenAIRealtimeSTT).parameters["api_key_env"].default
-        )
-        source = None if section.base_url else "OpenAI"
-        return (CredentialNeed(variable, "speech recognition", source=source),)
+        return _credentials(self.settings(section.init_config), OpenAIRealtimeSTT)
 
-    def get_plugin(self, *args, **kwargs):
-        return OpenAIRealtimeSTT(*args, **kwargs)
+    def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAIRealtimeSTT:
+        settings = self.settings(init_config)
+        return OpenAIRealtimeSTT(
+            model=settings.model,
+            language=settings.detected,
+            delay=settings.delay,
+            **_server(settings),
+        )
 
 
 class OpenAISegmentSTTPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def supports(self, option: str) -> bool:
-        return option in inspect.signature(OpenAISegmentSTT).parameters
+    def settings(self, init_config: dict[str, Any]) -> OpenAISegmentSTTConfig:
+        return OpenAISegmentSTTConfig.model_validate(init_config)
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
-        """The variable its section names (``api_key_env``), else its own; OpenAI's, unless a
-        server of one's own (``base_url``) stands in for it."""
-        variable = (
-            section.api_key_env
-            or inspect.signature(OpenAISegmentSTT).parameters["api_key_env"].default
-        )
-        source = None if section.base_url else "OpenAI"
-        return (CredentialNeed(variable, "speech recognition", source=source),)
+        return _credentials(self.settings(section.init_config), OpenAISegmentSTT)
 
-    def get_plugin(self, *args, **kwargs):
-        return OpenAISegmentSTT(*args, **kwargs)
+    def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAISegmentSTT:
+        settings = self.settings(init_config)
+        return OpenAISegmentSTT(
+            model=settings.model,
+            language=settings.detected,
+            prompt=settings.prompt,
+            max_concurrent_requests=settings.max_concurrent_requests,
+            **_server(settings),
+        )
 
 
 __all__ = ["OpenAIRealtimeSTTPlugin", "OpenAISegmentSTTPlugin"]

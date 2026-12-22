@@ -29,9 +29,8 @@ from qdrant_client.models import (
     VectorParams,
 )
 
-from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.avatar.provider.factory import create_embedding_model
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.configs.plugins.perception.memory_config import MemoryStoreConfig
 from alphaavatar.agents.memory.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.utils.vdb import qdrant
@@ -511,47 +510,18 @@ class QdrantRunner(InferenceRunner):
                     wait=True,
                 )
 
-    @staticmethod
-    def _get_vdb_config(config: dict[str, Any]) -> dict[str, Any]:
-        vdb_config = dict(config)
-        vdb_config.pop("embedding", None)
-        return vdb_config
-
-    @staticmethod
-    def _get_memory_embeddings(config: dict[str, Any]):
-        embedding_config = config.get("embedding")
-        if not embedding_config:
-            raise ValueError("`embedding` is required in memory.vdb_config")
-
-        provider = embedding_config.get("provider")
-        model = embedding_config.get("model")
-        extra = embedding_config.get("extra") or {}
-
-        if not provider:
-            raise ValueError("`embedding.provider` is required in memory.vdb_config")
-        if not model:
-            raise ValueError("`embedding.model` is required in memory.vdb_config")
-
-        return create_embedding_model(
-            ProviderTaskConfig(
-                kind=ProviderKind.EMBEDDING, provider=provider, model=model, extra=extra
-            )
-        )
-
     def initialize(self) -> None:
-        config = self.config_for(NAMESPACE)
-        self._collection_name = config.get("collection_name")
-        if not self._collection_name:
-            raise ValueError("collection_name is required in memory.vdb_config")
+        store = MemoryStoreConfig.model_validate(self.config_for(NAMESPACE))
+        self._collection_name = store.collection_name
 
-        self._client = qdrant.get_client(**self._get_vdb_config(config))
-        self._embeddings = self._get_memory_embeddings(config)
+        self._client = qdrant.get_client(**store.server_settings())
+        self._embeddings = create_embedding_model(store.embedding)
         embedding_dim = probe_dimension(self._embeddings)
         # Never vectors of two models in one collection: checked against its record first.
         qdrant.claim_space(
             self._client,
             self._collection_name,
-            EmbeddingSpace.configured(config.get("embedding") or {}, embedding_dim),
+            EmbeddingSpace.configured(store.embedding.model_dump(), embedding_dim),
             setting="memory.vdb_config.collection_name",
             ensure=lambda: self._ensure_collection(self._collection_name, embedding_dim),
         )

@@ -17,9 +17,9 @@
 
 The request is JSON on stdin; the answer is JSON on stdout. Given a new bundle (``name``,
 ``avatar_id`` and ``given``, the settings chosen by section), it answers its profiles as they
-are written there, the capabilities it can switch, the models its settings choose with the
-providers each can take, and the credentials its parts read; given an existing bundle
-(``bundle``), its switches, models and credentials. Nothing starts, connects or downloads. A
+are written there, the capabilities it can switch, what the runners its settings start
+require, the models its settings choose with the providers each can take, and the credentials
+its parts read; given an existing bundle (``bundle``), the same but its texts. Nothing starts, connects or downloads. A
 failure answers ``{"error": {"diagnostic": ...}}``, exit 1.
 """
 
@@ -30,9 +30,9 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.agents.configs.setup_marks import ASKED, SERVER, SWITCH
-
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from pydantic import BaseModel
 
     from alphaavatar.agents.configs import AvatarConfig
@@ -41,7 +41,8 @@ if TYPE_CHECKING:
 
 
 def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
-    """A provider task as setup asks it, with the providers its backend serves."""
+    """A provider task as setup asks it, with the providers its backend serves and the models
+    each offers for it."""
     from alphaavatar.agents.avatar.provider.enums import ProviderKind
     from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
 
@@ -57,61 +58,11 @@ def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
         "provider": task.provider,
         "model": task.model,
         "server": task.extra.get("base_url"),
-        "providers": [{"name": p.name, "title": p.title, "server": p.server} for p in served],
+        "providers": [
+            {"name": p.name, "title": p.title, "server": p.server, "models": list(p.models)}
+            for p in served
+        ],
     }
-
-
-def _optional(section: BaseModel, name: str) -> bool:
-    """Whether a section's schema takes it without the setting ``name``."""
-    try:
-        type(section).model_validate(section.model_dump() | {name: None})
-    except ValueError:
-        return False
-    return True
-
-
-def models(config: AvatarConfig) -> list[dict[str, Any]]:
-    """Each model a person chooses, by the keys leading to it: each provider task in the
-    selected parts' settings, each vector store's embeddings, and each setting a part's schema
-    marks for setup to ask (``ASKED``), or to offer a server of one's own for in place of its
-    provider's (``SERVER``), with the implementation whose API it serves. An
-    asked setting's default is its default implementation's, offered for that one alone; it is
-    optional where its schema takes the section without it."""
-    from alphaavatar.agents.avatar.provider.enums import ProviderKind
-    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.agents.runtime.plugin import resolve_plugins, settings_tasks
-    from alphaavatar.agents.utils.vdb.backend import vdb_embeddings
-
-    found = [_task(path, task) for path, task in settings_tasks(resolve_plugins(config))]
-    for location in config.plugin_factories():
-        section, where = config.section(location), location.split(".")[:-1]
-        vdb = getattr(section, "vdb_config", None)
-        if isinstance(vdb, dict) and isinstance(embedding := vdb.get("embedding"), dict):
-            (_, backend), *_ = vdb_embeddings()
-            made = {"backend": backend, **embedding, "kind": ProviderKind.EMBEDDING}
-            task = ProviderTaskConfig.model_validate(made)
-            found.append(_task((*where, "vdb_config", "embedding"), task))
-
-        for name, field in type(section).model_fields.items():
-            extra = field.json_schema_extra
-            if extra == ASKED:
-                default = type(section).model_fields["plugin"].default
-                value = getattr(section, name) if section.plugin == default else None
-                optional = _optional(section, name)
-                found.append(
-                    {
-                        "path": [*where, name],
-                        "kind": "setting",
-                        "value": value,
-                        "optional": optional,
-                    }
-                )
-            elif extra == SERVER:
-                value, implementation = getattr(section, name), section.plugin
-                found.append(
-                    {"path": [*where, name], "kind": "server", "value": value, "of": implementation}
-                )
-    return found
 
 
 def _tasks_in(value: Any, path: tuple[str, ...]) -> list[tuple[tuple[str, ...], Any]]:
@@ -129,6 +80,109 @@ def _tasks_in(value: Any, path: tuple[str, ...]) -> list[tuple[tuple[str, ...], 
     else:
         return []
     return [found for key, item in items for found in _tasks_in(item, (*path, str(key)))]
+
+
+def _marked(config: AvatarConfig) -> Iterator[tuple[tuple[str, ...], BaseModel, dict, str | None]]:
+    """Each field a setup mark is on, as the settings have it, by the keys leading to it: its
+    owner, its mark and the implementation its section selects. Read in each Avatar section and
+    each selected part's installed implementation's settings, every one of whose marks is
+    checked first: one its field cannot answer refuses the bundle, by its keys. Nothing is read
+    of a part that is off, nor under a switch that is."""
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.configs.setup_marks import check_marks, mark
+    from alphaavatar.agents.runtime.plugin import resolve_plugins
+
+    roots: list[tuple[tuple[str, ...], BaseModel, str | None]] = []
+    for name in type(config).model_fields:
+        if isinstance(section := getattr(config, name), BaseModel):
+            roots.append(((name,), section, None))
+    selected = config.plugin_factories()
+    for location, plugin in resolve_plugins(config).plugins.items():
+        if location not in selected:
+            continue  # A provider backend a task names, not a part.
+        section = config.section(location)
+        if (settings := plugin.factory.settings(getattr(section, "init_config", {}))) is not None:
+            roots.append(((*location.split(".")[:-1], "init_config"), settings, section.plugin))
+
+    if problems := [p for at, root, _ in roots for p in check_marks(type(root), ".".join(at))]:
+        raise ValueError("Setup marks their fields cannot answer: " + "; ".join(problems))
+
+    def walk(model: BaseModel, path: tuple[str, ...], implementation: str | None) -> Iterator:
+        if "plugin" in type(model).model_fields:
+            if (implementation := model.plugin) is None:
+                return  # Off: nothing of it is asked.
+        for name, field in type(model).model_fields.items():
+            if (found := mark(field)) is not None:
+                yield (*path, name), model, found, implementation
+        if getattr(model, "enabled", True) is False:
+            return  # Switched off: what it holds is not asked.
+        for name in type(model).model_fields:
+            if isinstance(value := getattr(model, name), BaseModel):
+                yield from walk(value, (*path, name), implementation)
+
+    for path, root, implementation in roots:
+        yield from walk(root, path, implementation)
+
+
+def _optional(owner: BaseModel, name: str) -> bool:
+    """Whether a setting's owner takes it as null, as its schema's own rules say."""
+    try:
+        type(owner).model_validate(owner.model_dump() | {name: None})
+    except ValueError:
+        return False
+    return True
+
+
+def models(config: AvatarConfig) -> list[dict[str, Any]]:
+    """Each model a person chooses, by the keys leading to it: each provider task in the
+    selected parts' settings and in their sections, such as a vector store's embeddings; and
+    each setting a schema marks for setup to ask (``asked``), with its options, its value
+    offered where it is one of them, or to offer a server of one's own for in place of its
+    provider's (``server``), with the implementation whose API it serves."""
+    from alphaavatar.agents.runtime.plugin import resolve_plugins, settings_tasks
+
+    found = [_task(path, task) for path, task in settings_tasks(resolve_plugins(config))]
+    for location in config.plugin_factories():
+        where = tuple(location.split(".")[:-1])
+        found += [_task(path, task) for path, task in _tasks_in(config.section(location), where)]
+
+    # Each part's own, what is asked of it before the server it may have.
+    first: dict[int, int] = {}
+    marked = sorted(
+        _marked(config),
+        key=lambda found: (
+            first.setdefault(id(found[1]), len(first)),
+            found[2]["setup"] != "asked",
+        ),
+    )
+    for path, owner, mark, implementation in marked:
+        value = getattr(owner, path[-1])
+        if mark["setup"] == "asked":
+            options = list(mark["options"])
+            found.append(
+                {
+                    "path": list(path),
+                    "kind": "setting",
+                    "value": value,
+                    "default": value if value in options else None,
+                    "options": options,
+                    "custom": mark["custom"],
+                    "optional": _optional(owner, path[-1]),
+                    "description": type(owner).model_fields[path[-1]].description,
+                }
+            )
+        elif mark["setup"] == "server":
+            found.append(
+                {
+                    "path": list(path),
+                    "kind": "server",
+                    "value": value,
+                    "of": implementation,
+                    "remote_https": mark["remote_https"],
+                }
+            )
+    return found
 
 
 def _uses(config: AvatarConfig, path: tuple[str, ...], owner: BaseModel) -> dict[str, Any]:
@@ -168,40 +222,31 @@ def _uses(config: AvatarConfig, path: tuple[str, ...], owner: BaseModel) -> dict
 
 def switches(config: AvatarConfig) -> list[dict[str, Any]]:
     """Each capability a person switches on or off, by the keys leading to it: each field the
-    Avatar's sections, or the selected parts' installed implementations, mark ``SWITCH``, as
-    the settings have it, with what its schema says of it and what it uses while on (``_uses``).
+    Avatar's sections, or the selected parts' installed implementations, mark a switch, as the
+    settings have it, with what its schema says of it and what it uses while on (``_uses``).
     A switch under one that is off is not asked: nothing creates it."""
-    from pydantic import BaseModel
+    return [
+        {
+            "path": list(path),
+            "value": getattr(owner, path[-1]),
+            "description": type(owner).model_fields[path[-1]].description,
+        }
+        | _uses(config, path, owner)
+        for path, owner, mark, _ in _marked(config)
+        if mark["setup"] == "switch"
+    ]
 
+
+def requires(config: AvatarConfig) -> list[dict[str, str]]:
+    """What the inference runners the settings start require, each with the part using it:
+    the local models of the capabilities switched on, as start plans them (``REQUIRES``)."""
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
-    found: list[dict[str, Any]] = []
-
-    def walk(model: BaseModel, path: tuple[str, ...]) -> None:
-        for name, field in type(model).model_fields.items():
-            if field.json_schema_extra == SWITCH:
-                at = (*path, name)
-                value = getattr(model, name)
-                info = {"path": list(at), "value": value, "description": field.description}
-                found.append(info | _uses(config, at, model))
-        if getattr(model, "enabled", True) is False:
-            return
-        for name in type(model).model_fields:
-            if isinstance(value := getattr(model, name), BaseModel):
-                walk(value, (*path, name))
-
-    selected = config.plugin_factories()
-    for name in type(config).model_fields:
-        section = getattr(config, name)
-        if isinstance(section, BaseModel) and not hasattr(section, "plugin"):
-            walk(section, (name,))  # An Avatar section no setting selects, such as vision.
-    for location, plugin in resolve_plugins(config).plugins.items():
-        if location not in selected:
-            continue
-        settings = plugin.factory.settings(getattr(config.section(location), "init_config", {}))
-        if settings is not None:
-            walk(settings, (*location.split(".")[:-1], "init_config"))
-    return found
+    return [
+        {"requirement": requirement, "location": location, "method": method}
+        for method, (location, runner) in resolve_plugins(config).runners.items()
+        for requirement in runner.REQUIRES
+    ]
 
 
 def needs(config: ApplicationConfig) -> list[dict[str, Any]]:
@@ -225,7 +270,12 @@ def describe(request: dict[str, Any]) -> dict[str, Any]:
         path = bundle_path(ApplicationPaths.from_root(home), request["bundle"])
         config = load_application(ConfigSource(path, request["bundle"], home=home))
         avatar = config.avatar
-        return {"switches": switches(avatar), "models": models(avatar), "needs": needs(config)}
+        return {
+            "switches": switches(avatar),
+            "requires": requires(avatar),
+            "models": models(avatar),
+            "needs": needs(config),
+        }
 
     name, avatar_id, given = request["name"], request["avatar_id"], request.get("given") or {}
     texts = render_bundle(name, avatar_id, given)
@@ -235,6 +285,7 @@ def describe(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "texts": texts,
         "switches": switches(avatar),
+        "requires": requires(avatar),
         "models": models(avatar),
         "needs": needs(config),
     }

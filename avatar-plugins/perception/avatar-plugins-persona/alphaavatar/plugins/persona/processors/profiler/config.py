@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import SWITCH
+from alphaavatar.agents.configs.setup_marks import Switch
 
 
 class ProfilerProviderConfig(BaseModel):
@@ -34,9 +34,7 @@ class ProfilerProviderConfig(BaseModel):
 class ProfilerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(
-        default=True,
-        description="User profiles extracted from the conversation by a model.",
-        json_schema_extra=SWITCH,
+    enabled: Switch = Field(
+        default=True, description="User profiles extracted from the conversation by a model."
     )
     provider: ProfilerProviderConfig = Field(default_factory=ProfilerProviderConfig)

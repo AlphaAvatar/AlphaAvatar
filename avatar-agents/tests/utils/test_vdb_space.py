@@ -17,17 +17,22 @@ never count as another model. Real stores: LanceDB in a directory, Qdrant in mem
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import threading
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from alphaavatar.agents.utils.vdb import lancedb, qdrant
 from alphaavatar.agents.utils.vdb.space import EmbeddingSpace, EmbeddingSpaceError
+
+if TYPE_CHECKING:
+    from alphaavatar.agents.configs import AvatarConfig
 
 SETTING = "memory.vdb_config.collection_name"
 # The module each plugin's entry point names, as a build's catalog records them.
@@ -42,6 +47,17 @@ ROWS = [
     {"id": f"m{n}", "vector": [float(n), 1.0, 0.0, 0.0], "page_content": f"memory {n}"}
     for n in range(3)
 ]
+
+
+def avatar(settings: dict) -> AvatarConfig:
+    """Avatar settings as setup checks them: validated, MCP with a server where it is given, so
+    it is created and opens its store."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    value = copy.deepcopy(settings)
+    if mcp := value.get("tools", {}).get("mcp"):
+        mcp.setdefault("servers", {"docs": {"url": "https://mcp.example/mcp"}})
+    return AvatarConfig.model_validate({"avatar": {"id": "alphaavatar_demo"}, **value})
 
 
 class Lance:
@@ -252,25 +268,24 @@ def test_recorded_stores_are_told_from_their_records_alone(tmp_path: Path) -> No
         }
 
     # Persona's in its own namespace's directory; MCP's named by its own: another model too.
-    found = recorded_conflicts(settings(OTHER), workspace, MODULES)
+    found = recorded_conflicts(avatar(settings(OTHER)), workspace, MODULES)
     assert [line.split(" holds ")[0] for line in found] == [
         f"LanceDB table 'memories' in {memory}",
         f"LanceDB table 'profiles' in {indexes.namespace('persona').backend('lancedb').root}",
         f"LanceDB table 'mcp' in {elsewhere}",
     ]
     assert "give memory.vdb_config.collection_name another name" in found[0]
-    # The same model, its key elsewhere; another store; memory off: nothing for memory.
+    # The same model, its key elsewhere; another store: nothing for memory.
     for embedding, changes in (
         (SMALL | {"extra": {"api_key_env": "MY_KEY"}}, {}),
         (
             OTHER,
             {"memory": {"vdb_config": {"collection_name": "memories_google", "embedding": OTHER}}},
         ),
-        (OTHER, {"memory": {"plugin": None}}),
     ):
         assert [
             f
-            for f in recorded_conflicts(settings(embedding, **changes), workspace, MODULES)
+            for f in recorded_conflicts(avatar(settings(embedding, **changes)), workspace, MODULES)
             if "memories" in f
         ] == []
 
@@ -423,7 +438,7 @@ def test_setup_checks_the_store_the_settings_open_not_one_of_the_same_name(tmp_p
                 | vdb_config,
             }
         }
-        return recorded_conflicts(settings, workspace, modules)
+        return recorded_conflicts(avatar(settings), workspace, modules)
 
     assert found(url="https://vectors.invalid:6333") == []  # Qdrant: not the LanceDB table.
     assert found(client_path=str(tmp_path / "own")) == []  # A directory of its own.
@@ -477,7 +492,9 @@ def test_setup_tells_each_table_once_and_for_the_section_naming_it(tmp_path: Pat
             }
         },
     }
-    found = recorded_conflicts(settings, WorkspacePaths.from_root(tmp_path / "avatar"), MODULES)
+    found = recorded_conflicts(
+        avatar(settings), WorkspacePaths.from_root(tmp_path / "avatar"), MODULES
+    )
     assert [line.split(" holds ")[0] for line in found] == [
         f"LanceDB table 'memories' in {shared}",
         f"LanceDB table 'profiles' in {shared}",
@@ -486,7 +503,9 @@ def test_setup_tells_each_table_once_and_for_the_section_naming_it(tmp_path: Pat
     assert "give persona.vdb_config.profiler_collection_name" in found[1]
     # Persona naming memory's table for its own: not the table its runner recorded.
     settings["persona"]["vdb_config"]["profiler_collection_name"] = "memories"
-    found = recorded_conflicts(settings, WorkspacePaths.from_root(tmp_path / "avatar"), MODULES)
+    found = recorded_conflicts(
+        avatar(settings), WorkspacePaths.from_root(tmp_path / "avatar"), MODULES
+    )
     assert len(found) == 1 and "give memory.vdb_config.collection_name" in found[0]
 
 
@@ -619,7 +638,7 @@ def test_records_an_earlier_version_wrote_are_kept_to_and_never_written(tmp_path
             "vdb_config": {"collection_name": "memories", "embedding": OTHER, "url": None},
         }
     }
-    assert len(recorded_conflicts(settings, workspace, MODULES)) == 1
+    assert len(recorded_conflicts(avatar(settings), workspace, MODULES)) == 1
     assert record.read_bytes() == written
 
     client = QdrantClient(location=":memory:")

@@ -16,8 +16,8 @@
 The selections resolve as start resolves them (``resolve_plugins``): each implementation by
 capability type and name from the installed package declaring it, the provider backends their
 settings name, and the inference runners they use. Each needs its package, with the extra
-named after it when the package has one; the RTC backend needs its Host extra and each runner
-its ``REQUIRES``. In an installed package, what `alphaavatar setup` offers is named as such,
+named after it when the package has one, as does the session backend; each runner its
+``REQUIRES``. In an installed package, what `alphaavatar setup` offers is named as such,
 with the command for the bundle the configuration came from.
 Resolving loads factory modules and reads package metadata; no runner, model, client or
 session starts.
@@ -28,6 +28,7 @@ from __future__ import annotations
 from importlib import metadata
 from typing import TYPE_CHECKING
 
+from alphaavatar.host.service.sessions.factory import GROUP as SESSION_GROUP
 from alphaavatar.host.version import DISTRIBUTION as HOST
 
 from .problems import ConfigProblems, setup_installs
@@ -170,7 +171,10 @@ def resolve_capabilities(config: ApplicationConfig) -> Capabilities:
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
     selection = resolve_plugins(config.avatar)
-    needs = [Need("host.rtc.backend", with_extra(HOST, config.host.rtc.backend))]
+    backend = config.host.rtc.backend
+    # Its declaring package, found as loading the configuration found it.
+    (declared,) = metadata.entry_points(group=SESSION_GROUP, name=backend)
+    needs = [Need("host.rtc.backend", with_extra(declared.dist.name, backend))]
     for location, plugin in selection.plugins.items():
         if plugin.distribution is not None:
             needs.append(Need(location, with_extra(plugin.distribution, plugin.name)))

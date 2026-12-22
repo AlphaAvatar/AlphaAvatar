@@ -58,8 +58,8 @@ from alphaavatar.host.tools.doctor.schemas import Budget
 CARD = samples.VOICE_VISION.prompt
 SUM = samples.VOICE.prompt
 # What the test configuration's rounds run with, vision on and off, as the report labels them.
-LABEL = "model m · stt openai_segment m · tts openai m · vision vlm, max_frames 4"
-BLIND = "model m · stt openai_segment m · tts openai m · vision off"
+LABEL = "model m · stt openai_segment m · tts openai m ash · vision vlm, max_frames 4"
+BLIND = "model m · stt openai_segment m · tts openai m ash · vision off"
 OFFLINE = ("ALPHAAVATAR_MODEL_OFFLINE", "HF_HUB_OFFLINE")
 
 
@@ -90,8 +90,8 @@ def configuration(tmp_path: Path, **sections: object) -> Path:
         },
         "voice": {
             "vad": {"plugin": "silero"},
-            "stt": {"plugin": "openai_segment", "model": "m"},
-            "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+            "stt": {"plugin": "openai_segment", "init_config": {"model": "m"}},
+            "tts": {"plugin": "openai", "init_config": {"model": "m", "speaker": "ash"}},
         },
         "vision": {"enabled": True, "input_mode": "vlm"},
         "router": {
@@ -99,11 +99,10 @@ def configuration(tmp_path: Path, **sections: object) -> Path:
                 "addressing": {"semantic": {"enabled": False}, "visual": {"enabled": False}}
             }
         },
-        "status": {"enabled": False},
         "tools": {
             "deepresearch": {"plugin": None},
             "rag": {"plugin": None},
-            "mcp": {"enabled": False},
+            "mcp": {"plugin": None},
         },
         "memory": {"plugin": "doctor"},
         "persona": {"plugin": "doctor"},
@@ -175,7 +174,10 @@ def test_the_scenario_follows_the_effective_vision_and_nothing_stands_in_for_voi
     assert planned.session_type == ("video" if task == "voice_vision" else "audio")
     assert planned.missing is None
     # Without speech output there is no voice session: no scenario at all, never a typed turn.
-    voice = {"vad": {"plugin": "silero"}, "stt": {"plugin": "openai_segment", "model": "m"}}
+    voice = {
+        "vad": {"plugin": "silero"},
+        "stt": {"plugin": "openai_segment", "init_config": {"model": "m"}},
+    }
     silent = doctor_session.plan(
         load_application(
             configuration(tmp_path, vision=vision, voice=voice | {"tts": {"plugin": None}})
@@ -951,14 +953,14 @@ def test_segments_transcribed_at_once_are_measured_as_they_ran_and_heard_in_spee
         "speech": TWO_SEGMENTS,
         "runners": {"voice": ["SpeechRunner"], "router": ["WholeTurnRunner"]},
     }
-    stt = {"plugin": "openai_segment", "model": "m"}
-    stt |= {"base_url": f"http://127.0.0.1:{transcriber.port}/v1"}
+    settings = {"model": "m", "base_url": f"http://127.0.0.1:{transcriber.port}/v1"}
+    stt = {"plugin": "openai_segment", "init_config": settings}
     if limit is not None:
-        stt["max_concurrent_requests"] = limit
+        settings["max_concurrent_requests"] = limit
     voice = {
         "vad": {"plugin": "silero"},
         "stt": stt,
-        "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+        "tts": {"plugin": "openai", "init_config": {"model": "m", "speaker": "ash"}},
     }
     path = configuration(tmp_path, voice=voice, vision={"enabled": False})
     _, checks = doctor(capsys, chain, str(path), extra={"OPENAI_API_KEY": "sk-doctor-stand-in"})

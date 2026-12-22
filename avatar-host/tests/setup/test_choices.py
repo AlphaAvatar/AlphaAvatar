@@ -33,12 +33,17 @@ from setup_catalog import ROOT, catalog_keys, catalog_plugins
 
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
-from alphaavatar.agents.configs.plugins.foundation.voice_config import TTS_INSTRUCTIONS
 from alphaavatar.agents.utils.env_utils import server_key
 from alphaavatar.host.configs import ConfigSource, resolve_capabilities, validate_application
 from alphaavatar.host.configs.credentials import configuration_needs
 from alphaavatar.host.configs.template import create_bundle, render_bundle
-from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given, server_problem
+from alphaavatar.host.tools.setup.choices import (
+    bundle_requirements,
+    choices,
+    given,
+    local_models,
+    server_problem,
+)
 from alphaavatar.host.tools.setup.plan import plan_install
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -86,8 +91,8 @@ def own_servers(models: str | None, speech: str | None) -> dict[tuple[str, ...],
             answered[path] = {"provider": "openai", "model": "embed", "extra": extra}
     if speech is not None:
         for part in ("stt", "tts"):
-            answered[("voice", part, "base_url")] = speech
-            answered[("voice", part, "api_key_env")] = server_key(speech)
+            answered[("voice", part, "init_config", "base_url")] = speech
+            answered[("voice", part, "init_config", "api_key_env")] = server_key(speech)
     return answered
 
 
@@ -137,10 +142,16 @@ KEYED = {
         (*CHAT["persona"], "extra"),
         "profiler.provider.gateway.tasks.persona.profile_delta",
     ),
-    "memory embeddings": (("memory", "vdb_config", "embedding", "extra"), "memory"),
-    "persona embeddings": (("persona", "vdb_config", "embedding", "extra"), "persona"),
-    "transcription": (("voice", "stt"), "voice.stt"),
-    "synthesis": (("voice", "tts"), "voice.tts"),
+    "memory embeddings": (
+        ("memory", "vdb_config", "embedding", "extra"),
+        "memory.vdb_config.embedding",
+    ),
+    "persona embeddings": (
+        ("persona", "vdb_config", "embedding", "extra"),
+        "persona.vdb_config.embedding",
+    ),
+    "transcription": (("voice", "stt", "init_config"), "voice.stt.init_config"),
+    "synthesis": (("voice", "tts", "init_config"), "voice.tts.init_config"),
 }
 
 
@@ -216,8 +227,8 @@ def test_a_server_url_is_taken_where_the_backends_it_serves_take_it(url: str) ->
 
     models = accepts(lambda: OpenAIClientConfig(base_url=url))
     speech = accepts(lambda: OpenAITTS(model="m", speaker="s", api_key="k", base_url=url))
-    assert (server_problem(url, speech=False) is None) == models
-    assert (server_problem(url, speech=True) is None) == speech
+    assert (server_problem(url, remote_https=False) is None) == models
+    assert (server_problem(url, remote_https=True) is None) == speech
 
 
 class Server:
@@ -306,7 +317,6 @@ async def _request_each(avatar, models: bool, speech: bool) -> None:
 
 def check_keys(own: str, model_server: Server, speech_server: Server, tmp_path: Path) -> None:
     from alphaavatar.agents.avatar.provider.factory import create_embedding_model
-    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
 
     models = model_server.url if own != "speech" else None
     speech = speech_server.url if own != "models" else None
@@ -322,10 +332,7 @@ def check_keys(own: str, model_server: Server, speech_server: Server, tmp_path: 
         names = {need.name for need in configuration_needs(config)}
         avatar = config.avatar
         asyncio.run(_request_each(avatar, own != "speech", own != "models"))
-        embedding = avatar.memory.vdb_config["embedding"]
-        embedder = create_embedding_model(
-            ProviderTaskConfig.model_validate(embedding | {"kind": "embedding"})
-        )
+        embedder = create_embedding_model(avatar.memory.vdb_config.embedding)
     model_key = f"Bearer {keys[MODELS_KEY]}"
     if own == "one server":
         assert len(model_server.keys) == 4 and set(model_server.keys) == {model_key}
@@ -344,7 +351,8 @@ def check_keys(own: str, model_server: Server, speech_server: Server, tmp_path: 
         assert "api_key_env" not in avatar.loop.init_config["model"].get("extra", {})
         assert embedder._model.openai_api_key.get_secret_value() == keys[OPENAI_KEY]
     if own == "models":
-        assert avatar.voice.stt.api_key_env is avatar.voice.tts.api_key_env is None
+        speech = (avatar.voice.stt.init_config, avatar.voice.tts.init_config)
+        assert [settings.get("api_key_env") for settings in speech] == [None, None]
 
 
 @pytest.mark.parametrize("own", ["models", "speech", "both", "one server"])
@@ -365,33 +373,32 @@ def test_each_server_of_ones_own_receives_its_own_key_and_never_openais(
 
 
 @pytest.mark.parametrize(
-    ("plugin", "model", "voice", "instructions", "speed"),
+    ("plugin", "answered", "taken"),
     [
-        ("openai", "gpt-4o-mini-tts", "ash", TTS_INSTRUCTIONS, 1.15),
-        ("openai", "tts-1", "alloy", None, 1.15),
-        ("voiceai", "voiceai-tts-v1", None, None, 1.0),
+        ("openai", {"model": "gpt-4o-mini-tts"}, {"instructions": True, "speed": 1.15}),
+        ("openai", {"model": "tts-1", "speaker": "alloy"}, {"instructions": False, "speed": 1.15}),
+        ("voiceai", {"voice_id": "a931a6af"}, {}),
     ],
     ids=["gpt-4o-mini-tts", "tts-1", "voiceai"],
 )
-def test_speech_out_keeps_the_settings_its_implementation_and_model_take(
-    plugin: str,
-    model: str,
-    voice: str | None,
-    instructions: str | None,
-    speed: float,
-    tmp_path: Path,
+def test_speech_out_is_written_with_what_its_implementation_and_model_take(
+    plugin: str, answered: dict[str, str], taken: dict[str, object], tmp_path: Path
 ) -> None:
-    """Chosen speech out keeps the defaults' speed and instructions where its implementation and
-    model take them, and writes what they take where not, so the bundle loads."""
-    answered = {("voice", "tts", "model"): model, ("voice", "tts", "speaker"): voice}
-    settings = given({"voice.tts.plugin": plugin}, answered)
-    tts = validated(inlined(settings), tmp_path / "home").avatar.voice.tts
-    assert (tts.plugin, tts.model, tts.speaker) == (plugin, model, voice)
-    assert (tts.instructions, tts.speed) == (instructions, speed)
+    """Chosen speech out is written as its implementation's schema makes its settings of the
+    answers: instructions where its model reads them, none where not, and no speed nor
+    instructions where the implementation takes neither, so the bundle loads as written."""
+    paths = {("voice", "tts", "init_config", name): value for name, value in answered.items()}
+    tts = validated(inlined(given({"voice.tts.plugin": plugin}, paths)), tmp_path / "home")
+    written = tts.avatar.voice.tts.init_config
+    assert tts.avatar.voice.tts.plugin == plugin and answered.items() <= written.items()
+    found = {"instructions": bool(written["instructions"])} if "instructions" in written else {}
+    assert found | ({"speed": written["speed"]} if "speed" in written else {}) == taken
 
 
-def test_remote_inference_plans_no_local_model_nor_its_accelerators(tmp_path: Path) -> None:
-    """From uv.lock through the Linux build's own catalog logic to setup's plan."""
+def test_the_parts_plan_no_local_model_nor_its_accelerators(tmp_path: Path) -> None:
+    """From uv.lock through the Linux build's own catalog logic to setup's first stage: the
+    parts, whatever their switches, hold no local model; the second stage at most holds them
+    all, and never a CUDA library."""
     spec = importlib.util.spec_from_file_location("catalog", ROOT / "packaging/linux/catalog.py")
     assert spec is not None and spec.loader is not None
     catalog = importlib.util.module_from_spec(spec)
@@ -417,17 +424,22 @@ def test_remote_inference_plans_no_local_model_nor_its_accelerators(tmp_path: Pa
     }
     silent = remote | {("voice", part, "plugin"): None for part in ("vad", "stt", "tts")}
 
-    def planned(answered: dict) -> set[str]:
+    def planned(answered: dict) -> tuple[set[str], set[str]]:
         config = validated(inlined(offered(answered)), tmp_path / "home")
         needs, unserved = bundle_requirements(config.host, config.avatar, plugins)
         assert unserved == ()
-        return {item.name for item in plan_install(document, needs, base="base").artifacts}
+        local = local_models(needs, document["requirements"])
+        stages = (
+            plan_install(document, needs, base="base"),
+            plan_install(document, {*needs, *local}, base="base"),
+        )
+        return tuple({item.name for item in stage.artifacts} for stage in stages)
 
-    default, remote, silent = planned({}), planned(remote), planned(silent)
-    assert LOCAL <= default and "onnxruntime" in default
-    assert not LOCAL & remote and "onnxruntime" in remote  # Silero VAD only.
+    (_, upper), (remote, _), (silent, _) = planned({}), planned(remote), planned(silent)
+    assert LOCAL <= upper  # At most, every local model the parts' runners may need.
+    assert not LOCAL & remote and "onnxruntime" in remote  # Silero VAD's, by its selection.
     assert not LOCAL & silent and "onnxruntime" not in silent
-    for plan in (default, remote, silent):
+    for plan in (upper, remote, silent):
         # No CUDA library, and only the headless OpenCV.
         assert not {n for n in plan if n.startswith("nvidia-") or n in ("triton", "opencv-python")}
         assert not plan & set(document["base"])
@@ -469,24 +481,30 @@ def installed_plugins() -> dict[str, dict[str, str]]:
     """What installs each implementation installed here, as a build's catalog records it."""
     from importlib import metadata
 
-    from alphaavatar.agents.runtime.plugin import AvatarModule
     from alphaavatar.host.configs.capabilities import with_extra
 
     found: dict[str, dict[str, str]] = {}
-    for module in AvatarModule:
-        for entry in metadata.entry_points(group=module.group):
-            found.setdefault(module.value, {})[entry.name] = with_extra(entry.dist.name, entry.name)
+    for entry in metadata.entry_points():
+        if entry.group.startswith("alphaavatar."):
+            kind = entry.group.removeprefix("alphaavatar.")
+            found.setdefault(kind, {})[entry.name] = with_extra(entry.dist.name, entry.name)
     return found
 
 
 def assert_plans_what_start_resolves(config) -> None:
-    """Everything start resolves is planned; besides, only the provider backends offered, which
+    """Everything start resolves is planned, in the installation's two stages: the parts
+    (``bundle_requirements``), then what the runners of their capabilities on require, as the
+    installed parts say it (``requires``). Besides, only the provider backends offered, which
     serve the tasks plugins' own settings may name."""
+    from alphaavatar.host.tools.setup.describe import requires
+
     plugins = installed_plugins()
     needs, unserved = bundle_requirements(config.host, config.avatar, plugins)
+    second = {found["requirement"] for found in requires(config.avatar)}
     resolved = {need.requirement for need in resolve_capabilities(config).needs}
     backends = {*plugins["provider.llm"].values(), *plugins["provider.embedding"].values()}
-    assert unserved == () and resolved <= set(needs) and set(needs) - resolved <= backends
+    assert unserved == () and resolved <= {*needs, *second} and second <= resolved
+    assert set(needs) - resolved <= backends
 
 
 # A bundle as config init writes it, then edited a switch or a backend at a time.
@@ -680,3 +698,31 @@ def test_a_bare_base_checks_the_session_transport_credentials_offline(tmp_path: 
         "LIVEKIT_API_SECRET": "lk-fictional-secret",
     }
     assert bare(paths.root, bundle, installed_plugins(), given_env)["credentials"] is None
+
+
+def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> None:
+    """The Host's session backend is offered and planned as every part is: from what the catalog
+    records packages declaring (entry points ``alphaavatar.host.rtc``), never a name the Host
+    knows; one no installed package declares is refused by its setting."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.service.sessions.factory import validate_session_config
+
+    relay = {"livekit": "alpha-avatar-host[livekit]", "relay": "alpha-avatar-relay"}
+    plugins = catalog_plugins(catalog_keys()) | {"host.rtc": relay}
+    first = choices(plugins)[0]
+    assert (first.location, first.title, first.offered, first.default, first.optional) == (
+        "host.rtc.backend",
+        "Session transport",
+        ("livekit", "relay"),
+        "livekit",
+        False,
+    )
+
+    host = HostConfig.model_validate(given({"host.rtc.backend": "relay"})["host"])
+    avatar = AvatarConfig.model_validate({"avatar": {"id": "relay"}})
+    needs, unserved = bundle_requirements(host, avatar, plugins)
+    assert needs["alpha-avatar-relay"] == "host.rtc.backend" and unserved == ()
+    assert "alpha-avatar-host[livekit]" not in needs
+    with pytest.raises(ValueError, match="'relay'; no installed package declares it"):
+        validate_session_config(host.rtc)

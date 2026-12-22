@@ -306,10 +306,12 @@ async def configured_chain(
                     "vad": {"plugin": None},
                     "stt": {
                         "plugin": "openai_segment",
-                        "model": "gpt-4o-transcribe",
-                        "base_url": f"http://127.0.0.1:{port}/v1",
+                        "init_config": {
+                            "model": "gpt-4o-transcribe",
+                            "base_url": f"http://127.0.0.1:{port}/v1",
+                        },
                     },
-                    "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+                    "tts": {"plugin": "openai", "init_config": {"model": "m", "speaker": "ash"}},
                 },
                 "vision": {"enabled": False},
                 "router": {
@@ -322,7 +324,6 @@ async def configured_chain(
                         "turn_taking": {"transcript_wait_sec": 0.75},
                     }
                 },
-                "status": {"plugin": None},
                 "tools": {
                     "deepresearch": {"plugin": None},
                     "rag": {"plugin": None},

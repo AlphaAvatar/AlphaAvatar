@@ -31,7 +31,6 @@ import alphaavatar.plugins.mcp  # noqa: F401
 # Loading a configuration afterwards must leave the environment unchanged.
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.runtime.inference import snapshot_inference_config
-from alphaavatar.agents.utils.vdb.backend import vdb_backend
 from alphaavatar.host.configs import paths as application_paths
 from alphaavatar.host.configs.loader import load_application, restore_application
 
@@ -213,11 +212,12 @@ def test_legacy_and_ambiguous_locations_are_refused(
 def test_restore_keeps_frozen_paths_and_inputs_after_the_environment_changes(
     tmp_path: Path,
 ) -> None:
-    path = write(tmp_path / "avatar.yaml", avatar("alphaavatar_demo"))
+    value = avatar("alphaavatar_demo")
+    value["memory"]["vdb_config"]["url"] = "https://frozen-vectors.example:6333"
+    path = write(tmp_path / "avatar.yaml", value)
     loaded_with = {
         "ALPHAAVATAR_HOME": str(tmp_path / "frozen-home"),
         "ALPHAAVATAR_MAX_SESSION_SECONDS": "30",
-        "QDRANT_URL": "https://frozen-vectors.example:6333",
         "QDRANT_API_KEY": "frozen-key",
         "MCP_TEST_TOKEN": "frozen-token",
     }
@@ -243,15 +243,16 @@ def test_restore_keeps_frozen_paths_and_inputs_after_the_environment_changes(
     assert json.loads(restored.payload) == json.loads(loaded.payload)
     assert snapshot_inference_config(restored.avatar) == snapshot_inference_config(loaded.avatar)
     memory = restored.avatar.memory.vdb_config
-    assert (memory["url"], memory["api_key"]) == (
-        "https://frozen-vectors.example:6333",
-        "frozen-key",
-    )
+    assert (memory.url, memory.api_key) == ("https://frozen-vectors.example:6333", "frozen-key")
     headers = restored.avatar.tools.mcp.servers["docs"]["headers"]
     assert headers == {"Authorization": "Bearer frozen-token"}
-    # A URL absent at load stays absent; a later ambient URL cannot switch backends.
-    assert restored_absent.avatar.memory.vdb_config["url"] is None
-    assert vdb_backend(restored_absent.avatar.memory.vdb_config) == "lancedb"
+    # No server named at load: an ambient URL or key never switches backends.
+    absent_memory = restored_absent.avatar.memory.vdb_config
+    assert (absent_memory.backend, absent_memory.url, absent_memory.api_key) == (
+        "lancedb",
+        None,
+        None,
+    )
     assert json.loads(restored_absent.payload) == json.loads(absent.payload)
     assert "frozen-key" not in repr(restored) and "frozen-token" not in repr(restored)
     assert not (tmp_path / "frozen-home").exists() and not (tmp_path / "other-home").exists()

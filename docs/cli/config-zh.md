@@ -48,7 +48,7 @@ profiles:
 
 - 由参数的写法决定。bundle 不存在是错误，绝不会回退到名称相近的文件，反之亦然。
 - 没有参数也没有默认 bundle 时，命令失败，并说明如何创建 bundle。
-- `KEY=VALUE` 参数始终是覆盖项，因此 `alphaavatar config check voice.tts.speed=1.2` 检查的是默认 bundle。
+- `KEY=VALUE` 参数始终是覆盖项，因此 `alphaavatar config check voice.tts.init_config.speed=1.2` 检查的是默认 bundle。
 - `profiles.<section>=<name>` 选择另一个 profile。其他所有覆盖项都在放入 profile 之后，应用于组合后的配置。
 - 加载后，Host 及其会话使用已接受的快照；之后对 profile 的修改在下次启动时生效。
 
@@ -60,7 +60,7 @@ profiles:
 2. `ENV_FILE` 指定的 `.env` 文件（默认 `.env`）；
 3. [`alphaavatar setup`](setup.md) 存储的凭据，位于设置指定的文件中。
 
-- 凭据是配置为其指定的变量，名称不限：每个 `api_key_env` 插值后的结果，例如 `${oc.env:TTS_KEY_NAME,MODEL_AUTH}`（bundle 自己的变量、自有服务器的 `ALPHAAVATAR_SERVER_KEY_<hash>`）；其 MCP 服务器中，每个 `<NAME>` 占位符和 `Authorization` 头中的每个 `${oc.env:NAME}`；配置未指定时其各部分读取的变量，由每个已安装的实现说明（例如 `OPENAI_API_KEY` 或 `TAVILY_API_KEY`），以及会话传输的三个 `LIVEKIT_*` 和向量库的 `QDRANT_URL`、`QDRANT_API_KEY`；以及 setup 存储的凭据。
+- 凭据是配置为其指定的变量，名称不限：每个 `api_key_env` 插值后的结果，例如 `${oc.env:TTS_KEY_NAME,MODEL_AUTH}`（bundle 自己的变量、自有服务器的 `ALPHAAVATAR_SERVER_KEY_<hash>`）；在其 schema 标记为读取凭据、且所在部分被选中的设置中，每个 `<NAME>` 占位符和标记所列键中的每个 `${oc.env:NAME}`（MCP 的服务器及其 `Authorization` 头）；配置未指定时其各部分读取的变量，由每个已安装的实现说明（例如 `OPENAI_API_KEY` 或 `TAVILY_API_KEY`），以及会话传输的三个 `LIVEKIT_*` 和服务器上向量库的 `QDRANT_API_KEY`；以及 setup 存储的凭据。
 - 空的或只含空白的凭据视为未设置：它让位于下一个来源，绝不会取代其他来源的值；值按其设置原样取用，包括其中的空格。
 - `.env` 本身按 python-dotenv 的方式加载：环境已设置的变量保持不变，即使为空也是如此，因此空的 `CUDA_VISIBLE_DEVICES` 仍会隐藏所有 GPU，空的 `ALPHAAVATAR_MODEL_OFFLINE` 仍允许下载；值为空的行会把对应变量设为空。它只解析一次：`${NAME}` 先读取环境中的值，再读取文件中前面的行，绝不读取后面的行；它按环境中的原样读取凭据，即在凭据填入之前读取。
 - 在配置中，`${oc.env:NAME}` 读取默认凭据或已存储的凭据，以及 `Authorization` 头所指定的凭据，读取发生在凭据填入之后。其他任何 `${oc.env:NAME}`，例如 MCP 服务器的 `X-Region: ${oc.env:REGION}`，按环境中的原样读取普通变量，即使为空也是如此，并且日志会显示其值。`\${oc.env:NAME}` 是文本，因为 OmegaConf 对其做了转义，它不读取任何东西。
@@ -222,8 +222,8 @@ installs it (alpha-avatar-plugins-loop) ``。对于配置文件（setup 不接�
 `setup installs it for a bundle, not a file`，不给出命令。
 
 - 错误输出到 stderr，stdout 保持为空；错误指出失败的字段、bundle、profile 或变量，绝不显示被拒绝的值、文件内容、校验消息或异常自身的文本。终端放得下时，错误行完整输出；在较窄的终端上，每个出错的设置及其问题、包和安装方式各占一行。
-- `--json` 输出 `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins", "inference", "health"}`（`config` 为 `{"bundle", "default", "file"}`；`inference` 将每个 runner 方法映射到其 worker）或 `{"valid": false, "error": {"type", "fields", "diagnostic", "problems", "action"}}`：`fields` 是出错的设置，`problems` 列出每个出错设置及其 `line`、`location`、`problem`、`package`、`action` 和 `variable`，`action` 是下一步操作，与 [`doctor`](doctor.md) 的 `config.load` 给出的一致；凭据和控制字符已被移除。
-- 文本遵循[各命令共用的布局](README.md#output)：终端一行放不下的值，续行与该值的起始位置对齐，如上面 100 列宽度下的 `router`。在终端中，分组以粗体信号青显示，未开启的工具 `none` 显示为黄色；管道、`NO_COLOR` 和 `TERM=dumb` 得到相同的文本，但不带样式。
+- `--json` 输出 `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins", "inference", "health"}`（`config` 为 `{"bundle", "default", "file"}`；`plugins` 将每个部分按其所在段（如 `voice.stt`）映射为 `{"plugin"}`，适用时另有 `"vdb"`（其存储的后端）、`"switches"`（其 schema 标记的每个能力的开关）和 `"idle"`（暂不创建的原因），只有开关的段（如 `vision`）映射为 `{"switches"}`；`inference` 将每个 runner 方法映射到其 worker）或 `{"valid": false, "error": {"type", "fields", "diagnostic", "problems", "action"}}`：`fields` 是出错的设置，`problems` 列出每个出错设置及其 `line`、`location`、`problem`、`package`、`action` 和 `variable`，`action` 是下一步操作，与 [`doctor`](doctor.md) 的 `config.load` 给出的一致；凭据和控制字符已被移除。
+- 文本遵循[各命令共用的布局](README.md#output)：终端一行放不下的值，续行与该值的起始位置对齐。每个部分以其所在段的最后一级为名，列在其 profile 所属的层中，关闭的部分显示为 `none`。在终端中，分组以粗体信号青显示；管道、`NO_COLOR` 和 `TERM=dumb` 得到相同的文本，但不带样式。
 
 ## 退出码
 

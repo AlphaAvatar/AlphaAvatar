@@ -15,7 +15,7 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 | `BUNDLE` | An existing bundle: no questions about capabilities, models or credentials, which come from the environment, `.env` or those stored; in a terminal, its summary and `Install and enable?`. Omitted, setup asks in a terminal |
 | `--name`, `--avatar-id` | The new bundle's name (default `avatar`) and Avatar ID (default: the name); not with `BUNDLE` |
 | `--artifacts DIR\|URL` | Where this build's own wheels are when it is not a release: a CI or local build's directory. Without it, such a build is refused before the first question |
-| `--plan` | Print the plan as JSON: packages, sizes, SHA-256s; nothing is installed or written. A refusal prints `{"error": {"diagnostic": …}}` there too, the reason as the report gives it |
+| `--plan` | Print the first stage's plan as JSON, the parts: packages, sizes, SHA-256s, and `local_models_up_to_bytes`, the most the second stage may add; nothing is installed or written. A refusal prints `{"error": {"diagnostic": …}}` there too, the reason as the report gives it |
 
 ## Asked: a new bundle
 
@@ -24,13 +24,18 @@ chooses; Enter keeps each default. Every default is the schema's own, the values
 configuration runs with. In a terminal, it asks step by step:
 
 1. **Parts**: the bundle name, asked again if a bundle has it, and the Avatar ID; then each
-   setting that selects an implementation, as the Avatar configuration lists them, asked by
-   the part's name its schema gives (`Speech recognition` for `voice.stt.plugin`, `RAG` for
-   `tools.rag.plugin`, …): one of the implementations this release's catalog installs, or `Off`
-   where the setting can be off (speech, Status events, the virtual character and the tools).
+   part its schema marks as selecting an implementation, in the schema's order, asked by the
+   part's name it gives (`Speech recognition` for `voice.stt.plugin`, `RAG` for
+   `tools.rag.plugin`, …): one of the implementations of its capability type this release's
+   catalog installs, or `Off` where the setting can be off (speech, the virtual character and
+   the tools; Status events, like the conversation, memory and persona, are always there).
    One the catalog does not offer, such as Character in this release, is off. MCP is on with no
    server: it connects to nothing until a server is added to its settings.
-2. **Install**: the bundle, each part's implementation and the plan, then whether to install.
+2. **Install**, the first stage: the bundle, each part's implementation and the installation,
+   the parts' packages now and at most the local models of the capabilities you keep later,
+   then whether to install: the one question before anything downloads. It installs each
+   part's implementation, the provider backends, the vector stores and the session transport,
+   none of the local models a capability runs.
 3. **Capabilities**, listed as the installed packages' schemas have them: each capability a
    part's schema marks as one a person switches (vision; memory drawn from the conversation,
    from tool use and from the session's audio and video; persona's profiles, speaker and face
@@ -38,20 +43,24 @@ configuration runs with. In a terminal, it asks step by step:
    on: its models and their providers, the keys they read (`if set` where it works without), the
    models it runs on this machine. Enter takes them as listed; a number or a name, such as
    `4` or `environment`, switches it and lists it again, until Enter. One off asks no model or
-   credential of its own.
+   credential of its own. Then, on this step's line, the second stage: what the runners of the
+   capabilities kept require, as the installed parts say, the turn-taking, addressing, face and
+   speaker models and their libraries; one switched off downloads nothing of its own.
 4. **Models**, asked of the installed packages: each model the bundle's settings choose
    for the capabilities on (the conversation model, each memory and persona task, each store's
    embeddings, speech's model and voice). A task's provider is chosen from those its backend
    serves, its current one marked: ENV memory, which reads audio and video, takes Google alone. A
    model already chosen for a task of the same kind is offered first
    (`As for memory.conversation_delta: …`), and a server of your own where a provider's API can
-   stand in for it, asked for its URL. Then its model, the default's offered only for the
-   default's provider. Speech's model and voice likewise offer their defaults for the default
-   implementation alone; a voice the implementation does without (Voice.ai's) can be left unset
-   with Enter. Speech in and out each asks whether a server of your own serves its
-   implementation's API, `https://` unless the server is on this machine; a URL the backends
-   would refuse is asked again. A server reads its own key variable (see
-   [Credentials](#credentials)).
+   stand in for it, asked for its URL. Then its model, from those the backend lists for that
+   provider and kind of task, the current one first where the provider is the same, with
+   `Another: type it` last; a provider listing none (OpenRouter) and a server of your own have
+   it typed. Speech's model and voice are chosen from those the selected implementation lists,
+   the default marked where it is one of them, another typed; a voice the implementation lists
+   none of (Voice.ai's, a voice ID of your own) is typed, or left unset with Enter. Speech in and
+   out each asks whether a server of your own serves its implementation's API, `https://`
+   unless the server is on this machine; a URL the backends would refuse is asked again. A
+   server reads its own key variable (see [Credentials](#credentials)).
 5. **Credentials**: what the parts read, as their installed packages say (see
    [Credentials](#credentials)); then whether to store them.
 6. **Validate**: `config check` of the bundle in the new environment, then the bundle is
@@ -60,7 +69,7 @@ configuration runs with. In a terminal, it asks step by step:
 Speech synthesis that takes no speed or instructions (Voice.ai; `tts-1`, `tts-1-hd`) is written
 with speed 1.0 and `instructions: null`; a configuration that leaves them out takes those too.
 
-On a terminal, a provider is chosen from a list: the arrow keys move, typing narrows it to the
+On a terminal, a provider or model is chosen from a list: the arrow keys move, typing narrows it to the
 options holding what is typed, Escape clears that, Enter takes the marked one. With `TERM=dumb`
 or `NO_COLOR`, the options are numbered: a number, or text only one option holds; Enter takes
 the default. Ctrl+C or the input's end (Ctrl+D) leaves the terminal as it was and writes
@@ -72,9 +81,12 @@ Without a terminal, setup refuses with exit code 1 and names `alphaavatar setup 
 
 `alphaavatar setup <bundle>` installs what the bundle's settings select, overrides and edits
 included, as `start` would resolve them: the plugins of each part, the providers' backends,
-the vector stores, and the local models the switches leave on. A model task that names its
-model alone takes its kind and backend from the provider schema's defaults, as `start` does.
-It imports no plugin to plan.
+the vector stores, and the local models the switches leave on, in the same two stages: the
+parts, then, as the parts installed say of its settings, its capabilities' local models. A
+model task that names its model alone takes its kind and backend from the provider schema's
+defaults, as `start` does. It imports no plugin to plan the parts; set up again with the parts
+the current environment holds, that environment says what follows, and nothing is installed
+first.
 A LanceDB index the bundle's plugins open, made with another embedding model than the bundle
 names for it, fails the same way, before anything is installed: give the store another name, or
 configure the model it was made with. The index is looked for where `start` opens it, in the
@@ -141,11 +153,15 @@ need a variable that holds no value, before anything runs, naming each (stage
 
 ## What it does
 
-- Plans from the catalog in the package: every artifact with its version and SHA-256. What the
-  current environment holds stays in the plan, so earlier bundles keep working. The default
-  bundle downloads about 815 MB (semantic addressing needs an x86-64-v3 CPU); with no model on
-  this machine but voice activity detection, RAG off too, about 220 MB.
-- Checks the machine (glibc, CPU) and the free space (about four times the download) first.
+- Plans from the catalog in the package, in two stages: the parts, then the local models of
+  the capabilities kept; every artifact with its version and SHA-256. What the current
+  environment holds stays in the plan, so earlier bundles keep working. The default bundle
+  downloads about 815 MB in all (semantic addressing needs an x86-64-v3 CPU); with no model on
+  this machine but voice activity detection, RAG off too, about 220 MB, the first stage alone.
+- Checks the machine (glibc, CPU) and the free space (about four times the download, the most
+  the second stage may add counted) first.
+- Installs the parts into an environment of the run's own, which describes the bundle; then
+  the whole plan, the files got already taken as they are, and removes the parts' one.
 - Installs into `<prefix>/envs/<plan>/` beside the current version, or reuses the environment
   of the same plan, then checks it: its native libraries load and its `alphaavatar config check`
   accepts the bundle.
@@ -216,16 +232,17 @@ AlphaAvatar / Setup
     Each part starts from its default: Enter keeps it.
     Bundle name [avatar]: first
     Avatar ID [first]:
-    Conversation loop: realtime, the only one
-    Context: default, the only one
-    Voice activity detection: silero
+    Session transport: livekit
+    Context: default
+    Conversation loop: realtime
     Speech recognition: openai_segment
     Speech synthesis: openai
+    Voice activity detection: silero
     Status events: default
-    Interaction router: default, the only one
-    Virtual character: Off, the only one
-    Memory: default, the only one
-    Persona: default, the only one
+    Interaction router: default
+    Virtual character: Off
+    Memory: default
+    Persona: default
     DeepResearch: default
     RAG: default
     MCP: default
@@ -238,11 +255,12 @@ AlphaAvatar / Setup
       Version                    0.6.9 · linux-x86_64
 
     Parts
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -253,13 +271,12 @@ AlphaAvatar / Setup
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   219
-      Download                   815 MB
-      Plan                       17aa1ac700b63c42
-      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Packages                   213, then up to 13 for local models
+      Download                   773 MB, then up to 49 MB for the local models of the capabilities
+                                 you keep
 
-    Install, then choose the models and enable? [Y/n]:
-02  Install        219 packages
+    Install, then choose the capabilities and models, and enable? [Y/n]:
+02  Install        213 packages
 03  Capabilities
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -282,27 +299,27 @@ AlphaAvatar / Setup
       7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
               runs on this machine: alphaavatar.persona.face.analysis
     Switch which (Enter takes them as listed):
-03  Capabilities   7 on · 0 off
+03  Capabilities   7 on · 0 off · local models: 6 packages, 42 MB
 04  Models
     Provider for loop.init_config.model: OpenAI
-      Model for loop.init_config.model [gpt-5.6-luna]:
+      Model for loop.init_config.model: gpt-5.6-luna
     Provider for memory.conversation_delta: OpenAI
-      Model for memory.conversation_delta [gpt-4o]:
+      Model for memory.conversation_delta: gpt-4o
     Provider for memory.tool_delta: OpenAI
-      Model for memory.tool_delta [gpt-4o]:
+      Model for memory.tool_delta: gpt-4o
     Provider for memory.env_delta: Google
-      Model for memory.env_delta [gemini-2.5-flash]:
+      Model for memory.env_delta: gemini-2.5-flash
     Provider for persona.profile_delta: OpenAI
-      Model for persona.profile_delta [gpt-4o]:
-    voice.stt.model [gpt-4o-transcribe]:
-    voice.stt.base_url: a server of your own with openai_segment's API? [y/N]:
-    voice.tts.model [gpt-4o-mini-tts]:
-    voice.tts.speaker [ash]:
-    voice.tts.base_url: a server of your own with openai's API? [y/N]:
+      Model for persona.profile_delta: gpt-4o
     Provider for memory.vdb_config.embedding: OpenAI
-      Model for memory.vdb_config.embedding [text-embedding-3-small]:
+      Model for memory.vdb_config.embedding: text-embedding-3-small
     Provider for persona.vdb_config.embedding: OpenAI
-      Model for persona.vdb_config.embedding [text-embedding-3-small]:
+      Model for persona.vdb_config.embedding: text-embedding-3-small
+    voice.stt.init_config.model: gpt-4o-transcribe
+    voice.stt.init_config.base_url: a server of your own with openai_segment's API? [y/N]:
+    voice.tts.init_config.model: gpt-4o-mini-tts
+    voice.tts.init_config.speaker: ash
+    voice.tts.init_config.base_url: a server of your own with openai's API? [y/N]:
 04  Models         10 chosen
 05  Credentials
     Read if set: GOOGLE_API_KEY, for memory.env_delta, from Google
@@ -320,7 +337,7 @@ AlphaAvatar / Setup
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
       Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 

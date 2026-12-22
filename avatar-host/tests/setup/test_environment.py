@@ -201,6 +201,80 @@ def test_a_file_two_wheels_hold_is_the_later_ones_and_no_other_file_is_written_o
     assert enabled == []
 
 
+def test_the_parts_describe_the_bundle_and_the_whole_plan_is_installed_as_its_own(
+    setup_layout,
+) -> None:
+    """The parts first, in an environment of the run's own, which ``describe`` asks of the
+    bundle, given the plan installed there; then the whole plan, the parts' and more, in its
+    own environment, the parts' files taken as got: their source may be gone by then. The parts'
+    environment goes with the stage, and the plan the environment records is the whole one."""
+    installation, plan, sources, wheels = setup_layout
+    gamma = artifact(wheel(wheels, "gamma"))
+    whole = Plan(
+        "1.0", "linux-x86_64", "base", ("alpha", "beta", "gamma"), (*plan.artifacts, gamma)
+    )
+    asked = []
+
+    def describe(parts: Path, installed: Plan) -> Plan:
+        site = next(parts.glob("lib/python3.*/site-packages"))
+        asked.append(
+            (parts, installed, sorted(p.name for p in site.glob("[a-z]*") if "." not in p.name))
+        )
+        for made in plan.artifacts:  # Got already: never fetched again.
+            (wheels / made.file).unlink()
+        return whole
+
+    target = install(installation, plan, sources, check=print, enable=print, describe=describe)
+    ((parts, installed, held),) = asked
+    assert installed == plan and held == ["alpha", "beta"] and not parts.exists()
+    assert target == installation.environment(whole) and installation.current() == target
+    site = next(target.glob("lib/python3.*/site-packages"))
+    assert {"alpha", "beta", "gamma"} <= {path.name for path in site.iterdir()}
+    recorded = json.loads((target / environment.PLAN_FILE).read_text())
+    assert recorded["requirements"] == ["alpha", "beta", "gamma"]
+    assert leftovers(installation.prefix) == [target.name]
+
+
+def test_the_current_environment_holding_the_parts_describes_the_bundle_itself(
+    setup_layout,
+) -> None:
+    """Set up again with the parts it holds, the current environment is asked: no environment
+    of the parts is made, nothing is got for them."""
+    installation, plan, sources, wheels = setup_layout
+    first = install(installation, plan, sources, check=print, enable=print)
+    asked: list[Path] = []
+
+    def describe(parts: Path, installed: Plan) -> Plan:
+        asked.append(parts)
+        return installed
+
+    with_sources_gone = Sources(str(wheels / "absent"))
+    target = install(
+        installation, plan, with_sources_gone, check=print, enable=print, describe=describe
+    )
+    assert asked == [installation.current()] and target == first
+
+
+def test_a_bundle_its_parts_refuse_enables_nothing_and_leaves_nothing(setup_layout) -> None:
+    installation, plan, sources, _ = setup_layout
+    enabled = []
+
+    def refuse(parts: Path, installed: Plan) -> Plan:
+        raise SetupError("The new environment refuses the bundle")
+
+    with pytest.raises(SetupError, match="refuses the bundle"):
+        install(
+            installation,
+            plan,
+            sources,
+            check=print,
+            enable=lambda: enabled.append(1),
+            describe=refuse,
+        )
+    assert enabled == [] and leftovers(installation.prefix) == []
+    assert installation.current() == installation.base.resolve()
+
+
 def test_the_environment_is_checked_before_current_switches_and_enabled_after(setup_layout) -> None:
     installation, plan, sources, wheels = setup_layout
     events: list[tuple[str, Path | None]] = []

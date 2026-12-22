@@ -12,11 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from collections.abc import Mapping
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from alphaavatar.agents.configs.runtime_config import RuntimeConfig
+from alphaavatar.agents.configs.setup_marks import marked, profile
 from alphaavatar.agents.runtime.plugin import AvatarModule
 
 from .avatar_info_config import AvatarInfoConfig
@@ -30,6 +32,18 @@ from .plugins.perception import (
 )
 from .plugins.tools import ToolsConfig
 
+# The layer each section's profile is written in.
+AGENT, FOUNDATION = profile("agent"), profile("plugins/foundation")
+PERCEPTION, TOOLS = profile("plugins/perception"), profile("plugins/tools")
+
+
+@cache
+def _selections() -> tuple[tuple[str, AvatarModule], ...]:
+    return tuple(
+        (location, AvatarModule(location.rpartition(".")[0]))
+        for location, _ in marked(AvatarConfig, "selects")
+    )
+
 
 class AvatarConfig(BaseModel):
     """Runtime settings and configurable Avatar plugins, not SDK generation settings."""
@@ -37,25 +51,39 @@ class AvatarConfig(BaseModel):
     # The outer model renders nested errors: plugin sections may carry credentials.
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    # Avatar information and runtime configuration.
+    # Avatar information, which stays in the bundle, and runtime configuration.
     avatar: AvatarInfoConfig
-    runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
+    runtime: RuntimeConfig = Field(default_factory=RuntimeConfig, json_schema_extra=AGENT)
 
     # Foundation plugins.
-    context: ContextConfig = Field(default_factory=ContextConfig, title="Context")
-    loop: LoopConfig = Field(default_factory=LoopConfig, title="Conversation loop")
-    voice: VoiceConfig = Field(default_factory=VoiceConfig)
-    vision: VisionConfig = Field(default_factory=VisionConfig)
+    context: ContextConfig = Field(
+        default_factory=ContextConfig, title="Context", json_schema_extra=FOUNDATION
+    )
+    loop: LoopConfig = Field(
+        default_factory=LoopConfig, title="Conversation loop", json_schema_extra=FOUNDATION
+    )
+    voice: VoiceConfig = Field(default_factory=VoiceConfig, json_schema_extra=FOUNDATION)
+    vision: VisionConfig = Field(default_factory=VisionConfig, json_schema_extra=FOUNDATION)
 
     # Agent-owned plugins.
-    status: StatusConfig = Field(default_factory=StatusConfig, title="Status events")
-    router: RouterConfig = Field(default_factory=RouterConfig, title="Interaction router")
-    character: VirtualCharacterConfig = Field(
-        default_factory=VirtualCharacterConfig, title="Virtual character"
+    status: StatusConfig = Field(
+        default_factory=StatusConfig, title="Status events", json_schema_extra=PERCEPTION
     )
-    memory: MemoryConfig = Field(default_factory=MemoryConfig, title="Memory")
-    persona: PersonaConfig = Field(default_factory=PersonaConfig, title="Persona")
-    tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    router: RouterConfig = Field(
+        default_factory=RouterConfig, title="Interaction router", json_schema_extra=PERCEPTION
+    )
+    character: VirtualCharacterConfig = Field(
+        default_factory=VirtualCharacterConfig,
+        title="Virtual character",
+        json_schema_extra=PERCEPTION,
+    )
+    memory: MemoryConfig = Field(
+        default_factory=MemoryConfig, title="Memory", json_schema_extra=PERCEPTION
+    )
+    persona: PersonaConfig = Field(
+        default_factory=PersonaConfig, title="Persona", json_schema_extra=PERCEPTION
+    )
+    tools: ToolsConfig = Field(default_factory=ToolsConfig, json_schema_extra=TOOLS)
 
     @model_validator(mode="before")
     @classmethod
@@ -73,34 +101,19 @@ class AvatarConfig(BaseModel):
 
     @staticmethod
     def selections() -> dict[str, AvatarModule]:
-        """Each setting that selects an implementation, with the capability type it selects."""
-        return {
-            "loop.plugin": AvatarModule.LOOP,
-            "context.plugin": AvatarModule.CONTEXT,
-            "voice.vad.plugin": AvatarModule.VOICE_VAD,
-            "voice.stt.plugin": AvatarModule.VOICE_STT,
-            "voice.tts.plugin": AvatarModule.VOICE_TTS,
-            "status.plugin": AvatarModule.STATUS,
-            "router.plugin": AvatarModule.ROUTER,
-            "character.plugin": AvatarModule.CHARACTER,
-            "memory.plugin": AvatarModule.MEMORY,
-            "persona.plugin": AvatarModule.PERSONA,
-            "tools.deepresearch.plugin": AvatarModule.DEEPRESEARCH,
-            "tools.rag.plugin": AvatarModule.RAG,
-            "tools.mcp.plugin": AvatarModule.MCP,
-        }
+        """Each setting its schema marks as selecting an implementation (``SELECTS``), with the
+        capability type its section's path is, in the schema's order."""
+        return dict(_selections())
 
     def plugin_factories(self) -> dict[str, tuple[AvatarModule, str]]:
         """The capability type and implementation name each setting selects, as start creates
         them: ``voice.stt.plugin`` selects ``(voice.stt, openai_segment)``. A part switched off
-        selects nothing."""
+        selects nothing, nor does one its settings say is idle (``idle``, why it creates
+        nothing yet, such as MCP with no server)."""
         found = {}
         for location, module in self.selections().items():
             section: Any = self.section(location)
-            # On with no server, MCP creates nothing, so selects nothing.
-            if module == AvatarModule.MCP and not section.servers:
-                continue
-            if section.plugin:
+            if section.plugin and getattr(section, "idle", None) is None:
                 found[location] = (module, section.plugin)
         return found
 

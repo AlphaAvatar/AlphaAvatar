@@ -59,6 +59,7 @@ from .transport import DiagnosticSink, DiagnosticSource, LogTimings
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.host.configs import ApplicationConfig, ConfigSource
 
 SESSION_SECONDS = 180.0  # Runners from the cache, or a session's plugins and readiness
@@ -86,14 +87,42 @@ def budget(initialize: float | None = None, turns: int = 3, runners: int = 1) ->
     return Budget(SESSION_SECONDS, TURN_SECONDS, TOTAL_SECONDS + extra, start)
 
 
+def _asked(settings: Any) -> list[str]:
+    """The values an implementation's schema marks for setup to ask, as its settings have
+    them; none where it has no settings."""
+    from alphaavatar.agents.configs.setup_marks import mark
+
+    if settings is None:
+        return []
+    return [
+        str(getattr(settings, name))
+        for name, field in type(settings).model_fields.items()
+        if (found := mark(field)) is not None
+        and found["setup"] == "asked"
+        and getattr(settings, name) is not None
+    ]
+
+
 def configured(config: ApplicationConfig) -> str:
-    """What a scenario's rounds run with: the selections its figures depend on."""
+    """What a scenario's rounds run with: the selections its figures depend on. The
+    conversation's models, found by their type in its loop's settings; speech in and out, each
+    with what its implementation's schema asks; vision as the Avatar's settings have it."""
+    from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugins, settings_tasks
+
     avatar = config.avatar
-    model = (avatar.loop.init_config or {}).get("model") or {}
-    parts = [f"model {model['model']}"] if isinstance(model, dict) and model.get("model") else []
-    for name in ("stt", "tts"):
-        if (section := getattr(avatar.voice, name)).plugin:
-            parts.append(f"{name} {section.plugin} {section.model}")
+    selection = resolve_plugins(avatar)
+    parts, factories = [], avatar.plugin_factories()
+    sections = {module: location for location, (module, _) in factories.items()}
+    if (loop := sections.get(AvatarModule.LOOP)) is not None:
+        where = tuple(loop.split(".")[:-1])
+        tasks = settings_tasks(selection)
+        parts += [f"model {task.model}" for path, task in tasks if path[: len(where)] == where]
+    for module in (AvatarModule.VOICE_STT, AvatarModule.VOICE_TTS):
+        if (location := sections.get(module)) is not None:
+            path = location.rpartition(".")[0]
+            name = path.rpartition(".")[2]  # As its section is named: stt, tts.
+            asked = _asked(selection.settings.get(path))
+            parts.append(" ".join((name, factories[location][1], *asked)))
     vision = avatar.vision
     on = vision.enabled and vision.input_mode.value != "text"
     parts.append(
@@ -103,20 +132,29 @@ def configured(config: ApplicationConfig) -> str:
 
 
 def plan(config: ApplicationConfig) -> Plan:
+    """The one scenario the configuration runs: spoken, so it needs a part of each capability
+    type a voice session holds (voice activity, speech in and out), named by their settings
+    where one is off; over the picture where vision sends frames."""
+    from alphaavatar.agents.runtime.plugin import AvatarModule
+
     avatar = config.avatar
     vision = avatar.vision.enabled and avatar.vision.input_mode.value != "text"
-    # The samples are spoken, and a voice session also speaks, so start refuses one without TTS.
+    spoken = (AvatarModule.VOICE_VAD, AvatarModule.VOICE_STT, AvatarModule.VOICE_TTS)
+    selected = {module for module, _ in avatar.plugin_factories().values()}
+    needed = {module: location for location, module in avatar.selections().items()}
+    sections = [needed[module].rpartition(".")[0] for module in spoken]
     lacking = [
-        f"voice.{part}" for part in ("vad", "stt", "tts") if not getattr(avatar.voice, part).plugin
+        section for module, section in zip(spoken, sections, strict=True) if module not in selected
     ]
     task = None if lacking else samples.VOICE_VISION if vision else samples.VOICE
     missing = (
-        f"its scenarios are spoken, and a voice session needs voice.vad, voice.stt and "
-        f"voice.tts; this configuration has no {', '.join(lacking)}"
+        f"its scenarios are spoken, and a voice session needs {', '.join(sections[:-1])} and "
+        f"{sections[-1]}; this configuration has no {', '.join(lacking)}"
         if lacking
         else None
     )
-    return Plan(task, vision, avatar.character.plugin is not None, configured(config), missing)
+    visual = AvatarModule.CHARACTER in selected
+    return Plan(task, vision, visual, configured(config), missing)
 
 
 # Configuration snapshots
@@ -138,30 +176,33 @@ def derive(config: ApplicationConfig, changes: Mapping[str, object]) -> Applicat
     return validate_application(data)
 
 
-def _stores(config: ApplicationConfig) -> list[tuple[str, str, dict[str, Any]]]:
+def _stores(config: ApplicationConfig) -> list[tuple[str, str, VectorStoreConfig]]:
     """The selected plugins' vector stores: the plugin's namespace, its section, its store
     settings.
 
     A section with store settings has a store, whichever plugin it names: a store Doctor
     cannot account for is still never written.
     """
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
     stores = []
     plugins = resolve_plugins(config.avatar).plugins
     for location in config.avatar.plugin_factories():
         section = config.avatar.section(location)
-        if location in plugins and (vdb := getattr(section, "vdb_config", None)) is not None:
+        vdb = getattr(section, "vdb_config", None)
+        if location in plugins and isinstance(vdb, VectorStoreConfig):
             stores.append((plugins[location].namespace, location.rpartition(".")[0], vdb))
     return stores
 
 
 def remote_stores(config: ApplicationConfig) -> list[str]:
-    """The remote vector stores the configuration names: Doctor cannot move them."""
-    from alphaavatar.agents.utils.vdb.backend import vdb_backend
+    """The vector stores the configuration keeps on a server: Doctor cannot move them."""
+    from alphaavatar.agents.utils.vdb.backend import SERVER_BACKEND
 
+    stores = _stores(config)
     return [
-        f"{name}'s Qdrant store" for name, _, vdb in _stores(config) if vdb_backend(vdb) == "qdrant"
+        f"{name}'s store on a server" for name, _, vdb in stores if vdb.backend == SERVER_BACKEND
     ]
 
 
@@ -174,14 +215,13 @@ def unisolated(config: ApplicationConfig) -> list[str]:
 def isolate(config: ApplicationConfig, workspace: str) -> tuple[ApplicationConfig, tuple[str, ...]]:
     """The snapshot on Doctor's storage: ``workspace`` as the Avatar workspace, and each
     explicit local vector store path moved inside it, where the default would be."""
-    from alphaavatar.agents.utils.vdb.backend import vdb_backend
     from alphaavatar.agents.workspace import WorkspacePaths
 
     changes: dict[str, object] = {"avatar.workspace_root": workspace}
     rebound = []
     indexes = WorkspacePaths.from_root(workspace).data.indexes
     for name, key, vdb in _stores(config):
-        if vdb_backend(vdb) == "lancedb" and vdb.get("client_path"):
+        if vdb.backend == "lancedb" and vdb.client_path is not None:
             # Where the plugin keeps the store by default: under its own storage name.
             path = indexes.namespace(name).backend("lancedb").root
             changes[f"{key}.vdb_config.client_path"] = str(path)
@@ -980,7 +1020,7 @@ class _Run:
     ) -> ServiceResult:
         if not authorized:
             return ServiceResult(name, False, False, None, "not contacted: not authorized")
-        if kind == ServiceKind.QDRANT and stores:
+        if kind == ServiceKind.VECTOR_SERVER and stores:
             return ServiceResult(name, True, False, None, "not contacted: real Avatar data")
         if kind in (ServiceKind.TOOLS, ServiceKind.MCP, ServiceKind.CUSTOM):
             unknown = kind == ServiceKind.CUSTOM

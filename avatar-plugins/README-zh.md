@@ -78,29 +78,34 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 
 ### setup 会询问的设置
 
-只有字段的 `json_schema_extra` 带有 `alphaavatar.agents.configs.setup_marks` 中的某个标记，`alphaavatar setup` 才会就这个设置询问用户。Setup 不维护清单，插件只需给字段加上标记；没有标记的设置按 schema 的默认值，不会被询问：
+只有字段的 `json_schema_extra` 带有 `alphaavatar.agents.configs.setup_marks` 中的标记，`alphaavatar setup` 才会就这个设置询问用户。Setup 不维护清单，插件只需给字段加上标记；没有标记的设置按 schema 的默认值，不会被询问：
 
-| 标记 | 怎么问 | 例子 |
-| --- | --- | --- |
-| `SWITCH` | 在 03 Capabilities 问该能力是否开启，先给出 schema 的值。关闭后，它下面的供应商任务不再问模型，它的凭据也不再询问 | Memory `environment` 的 `enabled` |
-| `ASKED` | 在 04 Models 问它的值；只有默认实现才提供默认值；schema 允许为空时，按 Enter 留空 | 语音的 `model` 和 `speaker` |
-| `SERVER` | 在 04 Models 问是否由自有服务器提供服务，再问 URL；key 从按该 URL 命名的变量读取 | 语音的 `base_url` |
+| 标记 | 加在 | 怎么问 | 例子 |
+| --- | --- | --- | --- |
+| `SELECTS` | 选择某个部分实现的设置（它的 `plugin`），字符串，或字符串或 null | 在 01 Parts 问它的实现，只有一个也照样列出：该部分所在路径即其能力类型（`voice.stt.plugin` 为 `voice.stt`），列出本版本 catalog 能安装的（没有 catalog 时为已安装的）实现，不能自行输入；允许为空时可选 Off | 每个部分的 `plugin`；Host 的 `rtc.backend` |
+| `Switch`（类型） | bool | 在 03 Capabilities 问该能力是否开启，先给出 schema 的值。关闭后，它下面的供应商任务不再问模型，它的凭据也不再询问 | Memory `environment` 的 `enabled` |
+| `asked(options, custom=)` | 字符串，或字符串或 null | 在 04 Models 问它的值：从 `options` 中选，`custom` 时也可自行输入；schema 允许为空时，按 Enter 留空。随实现而变的选项写在该实现自己的设置 schema 里 | OpenAI 语音的 `model` 和 `speaker`；Voice.ai 的 `voice_id`（自行输入） |
+| `credentials(*keys)` | 值中会读取凭据的设置 | 部分被选中时，在 05 Credentials 问它读取的每个凭据：其中每个 `<NAME>` 占位符（由其所有者解析），以及所列键下文本中的每个 `${oc.env:NAME}` | MCP 的 `servers`，键为 `Authorization` |
+| `server(remote_https=)` | 字符串或 null | 在 04 Models 问是否由自有服务器提供服务，再问 URL；`remote_https` 时，其他机器上的服务器只能用 HTTPS；key 从按该 URL 命名的变量读取 | 各语音实现的 `base_url` |
 
 ```python
 from pydantic import BaseModel, Field
 
-from alphaavatar.agents.configs.setup_marks import SWITCH
+from alphaavatar.agents.configs.setup_marks import Switch, asked
 
 
 class EnvironmentConfig(BaseModel):
-    enabled: bool = Field(
-        default=True,
-        description="Memories drawn from the session's audio and video by a model.",
-        json_schema_extra=SWITCH,
+    enabled: Switch = Field(
+        default=True, description="Memories drawn from the session's audio and video by a model."
     )
+    voice: str = Field(default="ash", json_schema_extra=asked(("ash", "coral"), custom=True))
 ```
 
-字段的 `description` 就是 Setup 和 App 为它显示的说明，也是 profile 中写在它上方的注释。只给需要用户选择的开关加标记：能力会调用有费用或需要凭据的模型、会在本机运行模型，或会把看到、听到的内容送出去。调节行为细节的开关、其他能力离不开的开关，以及 `trace.enabled` 这类诊断开关，都不要标记。由「选不选」（`plugin: null`）决定的部分，不需要自己的 `enabled`。
+字段无法满足的标记会被拒绝，例如开关不是 bool、默认值不在选项中：`check_marks` 按字段路径指出，Setup 拒绝这个 bundle，工作区的测试也会检查每个已安装的 schema。字段的 `description` 就是 Setup 和 App 为它显示的说明，也是 profile 中写在它上方的注释。只给需要用户选择的开关加标记：能力会调用有费用或需要凭据的模型、会在本机运行模型，或会把看到、听到的内容送出去。调节行为细节的开关、其他能力离不开的开关，以及 `trace.enabled` 这类诊断开关，都不要标记。由「选不选」（`plugin: null`）决定的部分，不需要自己的 `enabled`。
+
+一种能力类型的实现，就是各个包在入口点组 `alphaavatar.<类型>` 中声明的入口点，Host 的会话后端也一样（`alphaavatar.host.rtc`）；没有任何地方按名称列出它们。选了之后、在给出某个设置之前仍不创建任何东西的部分，用其设置的 `idle` 属性说明原因（例如没有服务器的 MCP）：启动时不为它创建任何东西，Setup 和 App 在它的实现旁显示这个原因。
+
+模型不需要标记：Setup 按类型 `ProviderTaskConfig` 找到每个供应商任务，无论它在部分设置的哪一层，向量库的 `embedding`（`VectorStoreConfig`）也包括在内。它列出该任务后端支持的供应商，以及每个供应商的 `ServedProvider.models` 为这类任务列出的模型；也可以自行输入其他模型。
 
 `alphaavatar.core.lifecycle.LifecycleComponent` 定义 `on_start()` 和 `on_stop()`。`LifecycleGroup` 负责有序的启动阶段、同一阶段内独立组件的并行运行，以及按相反阶段顺序进行的清理。清理同样覆盖部分完成和尚未启动的初始化。重复的关闭请求共享所属的工作，已关闭的实例不会重新启动。
 

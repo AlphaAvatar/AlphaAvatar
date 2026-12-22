@@ -13,16 +13,14 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from alphaavatar.agents.configs.setup_marks import SWITCH
+from alphaavatar.agents.configs.setup_marks import Switch
 
 
 class SpeakerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(
-        default=True,
-        description="Speakers recognized by their voice, on this machine.",
-        json_schema_extra=SWITCH,
+    enabled: Switch = Field(
+        default=True, description="Speakers recognized by their voice, on this machine."
     )
     inference_queue_size: int = Field(default=1, ge=1)
 

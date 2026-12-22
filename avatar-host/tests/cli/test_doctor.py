@@ -214,14 +214,19 @@ def test_doctor_selects_and_loads_configurations_as_config_check_does(
     # With voice, as Doctor's spoken scenario needs: what blocks it is authorization.
     voice = {
         "vad": {"plugin": "silero"},
-        "stt": {"plugin": "openai_segment", "model": "m"},
-        "tts": {"plugin": "openai", "model": "m", "speaker": "ash"},
+        "stt": {"plugin": "openai_segment", "init_config": {"model": "m"}},
+        "tts": {"plugin": "openai", "init_config": {"model": "m", "speaker": "ash"}},
     }
     single = write(tmp_path / "single.json", CONFIG | {"avatar": {"id": "single"}, "voice": voice})
     capsys.readouterr()
     before = files(tmp_path)
     # The default bundle, a named one, an override alone (default bundle) and a file.
-    for argv in ([], ["alpha"], ["avatar.id=renamed"], [str(single), "voice.tts.speed=1.3"]):
+    for argv in (
+        [],
+        ["alpha"],
+        ["avatar.id=renamed"],
+        [str(single), "voice.tts.init_config.speed=1.3"],
+    ):
         assert main(["config", "check", *argv, "--json"]) == 0
         summary = json.loads(capsys.readouterr().out)
         _, checks, _ = doctor(capsys, *argv)
@@ -238,14 +243,16 @@ def test_doctor_selects_and_loads_configurations_as_config_check_does(
         assert checks["models.runners"]["summary"] == (
             "Not started: the diagnosis did not start; see session.start"
         )
-    # The file's remote vector store and MCP server are named, though not contacted; the
-    # store also holds real Avatar data, which Doctor never writes, authorized or not.
+    # The file's remote vector store and MCP are named by their parts, though not contacted;
+    # the store also holds real Avatar data, which Doctor never writes, authorized or not.
     services = {s["name"]: s for s in checks["services.external"]["services"]}
-    assert {"Qdrant", "1 MCP server"} <= set(services)
+    # Named in running text: a title's first letter lowered, unless it capitalizes more.
+    named = {"vector store server (memory)", "speech recognition (openai_segment)"}
+    assert named | {"MCP (default)", "DeepResearch (default)"} <= set(services)
     assert {(s["authorized"], s["reached"], s["passed"]) for s in services.values()} == {
         (False, False, None)
     }
-    assert "not isolable: memory's Qdrant store" in checks["session.start"]["details"]
+    assert "not isolable: memory's store on a server" in checks["session.start"]["details"]
 
     # Refusals match config check's, including a built-in plugin's own schema, with exit 1.
     no_model = {"plugin": "realtime", "init_config": {"model": None}}  # Left out: the default.
@@ -411,7 +418,10 @@ def test_doctor_reports_pass_the_configuration_output_boundary(
     # What was diagnosed, as config check summarizes it, through the same boundary.
     report = json.loads(output[output.index('{"status"') :])
     assert report["configuration"]["avatar_id"] == "[redacted]"
-    assert report["configuration"]["plugins"]["tools"]["mcp"] == {"plugin": "default", "servers": 1}
+    assert report["configuration"]["plugins"]["tools.mcp"] == {
+        "plugin": "default",
+        "vdb": "lancedb",
+    }
     assert checks["paths.home"]["details"][0].startswith("chosen by the configuration file;")
     assert "[redacted]" in checks["paths.workspace"]["summary"]
     assert [name for name, secret in SECRETS.items() if secret in output] == []

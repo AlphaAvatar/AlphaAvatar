@@ -40,12 +40,15 @@ h2 { font-size: 16px; line-height: 1.35; margin: 0 0 4px; }
 <h1>AlphaAvatar CLI 输出</h1>
 <p class="lead">各宽度的终端在命令结束时显示的内容，由其录制渲染而成，转义码保留为颜色（scripts/docs/cli_preview.py）。安装程序
 于 2026-11-23 在 Alibaba Cloud Linux 3（glibc 2.32）上的一个空 home 目录中运行，使用 CI 为 3e5b8e2d
-构建的 Linux 包（0.6.8-3e5b8e2d9b2a）。Setup 和 config 的面板（init-bare、check-bare、setup-unserved、
-setup-first、setup-bundle、check、setup-cancel、setup-interrupt、setup-nocolor）于 2026-12-22 重新录制，
-此时 Setup 先问各部分，再问已安装部分的模型和凭据：在同一台机器上，所用的包由该改动的源码构建
-（0.6.9-30e9b0829e9c-dirty.20261222090759，uv 0.14.0），由包自带的 install.sh 安装到一个显示为 /home/tester 的空 home 目录中，
-通过 --artifacts 提供该构建自己的 wheel，凭据均为虚构；Setup 真实地完成了安装和验证。拒绝诊断或使用
---no-metrics 的 Doctor，此前在干净的 Ubuntu 24.04 root 上用其所属构建的 Linux 包运行。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，计时也是替身的计时，来自它们各自单独的轮次。doctor-rounds 于 2026-11-27 由 51e81aeb 的源码（0.6.9）录制，显示 Doctor 当前的布局，录制目录显示为 $WORK；其余测量运行的 Doctor 面板（包括 doctor-partial）属于历史录制：由更早的构建录制，布局早于当前布局。本页没有任何面板含有真实服务的数据：那些数据另行记录在验收日志中。每个数值都止于 Host
+构建的 Linux 包（0.6.8-3e5b8e2d9b2a）。Setup、config 以及拒绝诊断或使用 --no-metrics 的 Doctor 面板（init-bare、check-bare、
+setup-unserved、setup-first、setup-bundle、check、setup-cancel、setup-interrupt、setup-nocolor、doctor-declined、
+doctor-nometrics）于 2026-12-23 重新录制，此时 Setup 分两段安装：先装各部分，再装保留的能力所需的本机模型；
+各语音实现持有自己的设置。录制在同一台机器上进行，所用的包由该改动的源码构建（0.6.9-466c68884042-dirty.20261222155004，
+uv 0.14.0），由包自带的 install.sh 安装到一个显示为 /home/tester 的空 home 目录中，通过 --artifacts 提供该构建自己的 wheel，
+凭据均为虚构；Setup 真实地完成了安装和验证。setup-bundle、setup-cancel 和 setup-nocolor 在 setup-first 留下的环境旁规划，
+该环境已有的本机模型仍在规划之内。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，
+计时也是替身的计时，来自它们各自单独的轮次。它们于 2026-12-23 由同一份源码重新录制，录制目录显示为 $WORK；只有 doctor-partial
+属于历史录制：由更早的构建录制，布局早于其他面板。本页没有任何面板含有真实服务的数据：那些数据另行记录在验收日志中。每个数值都止于 Host
 的输出；LiveKit 的传输、客户端的播放和设备另行测量。宽于面板的行是诊断信息和命令，它们会完整打印。</p>
 <nav><ol>
 <li><a href="#install-first">bash install.sh --file alphaavatar-0.6.8-3e5b8e2d9b2a-linux-x86_64.tar.gz — 首次安装，拒绝运行 setup</a></li>
@@ -114,16 +117,17 @@ Next
     Each part starts from its default: Enter keeps it.
     <span style="color:rgb(34,211,238)">Bundle name [avatar]: </span>first
     <span style="color:rgb(34,211,238)">Avatar ID [first]: </span>
-    Conversation loop: realtime, the only one
-    Context: default, the only one
-    <span style="color:rgb(34,211,238)">Voice activity detection:</span> silero
+    <span style="color:rgb(34,211,238)">Session transport:</span> livekit
+    <span style="color:rgb(34,211,238)">Context:</span> default
+    <span style="color:rgb(34,211,238)">Conversation loop:</span> realtime
     <span style="color:rgb(34,211,238)">Speech recognition:</span> openai_segment
     <span style="color:rgb(34,211,238)">Speech synthesis:</span> openai
+    <span style="color:rgb(34,211,238)">Voice activity detection:</span> silero
     <span style="color:rgb(34,211,238)">Status events:</span> default
-    Interaction router: default, the only one
-    Virtual character: Off, the only one
-    Memory: default, the only one
-    Persona: default, the only one
+    <span style="color:rgb(34,211,238)">Interaction router:</span> default
+    <span style="color:rgb(34,211,238)">Virtual character:</span> Off
+    <span style="color:rgb(34,211,238)">Memory:</span> default
+    <span style="color:rgb(34,211,238)">Persona:</span> default
     <span style="color:rgb(34,211,238)">DeepResearch:</span> default
     <span style="color:rgb(34,211,238)">RAG:</span> default
     <span style="color:rgb(34,211,238)">MCP:</span> default
@@ -136,11 +140,12 @@ Next
       Version                    0.6.9 · linux-x86_64
 
     <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -151,13 +156,12 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219
-      Download                   815 MB
-      Plan                       17aa1ac700b63c42
-      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Packages                   213, then up to 13 for local models
+      Download                   773 MB, then up to 49 MB for the local models of the capabilities
+                                 you keep
 
-    <span style="color:rgb(34,211,238)">Install, then choose the models and enable? [Y/n]: </span>
-02  Install        219 packages
+    <span style="color:rgb(34,211,238)">Install, then choose the capabilities and models, and enable? [Y/n]: </span>
+02  Install        213 packages
 <span style="color:rgb(34,211,238)">03  Capabilities</span>
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -180,27 +184,27 @@ Next
       7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
               runs on this machine: alphaavatar.persona.face.analysis
     <span style="color:rgb(34,211,238)">Switch which (Enter takes them as listed): </span>
-03  Capabilities   7 on · 0 off
+03  Capabilities   7 on · 0 off · local models: 6 packages, 42 MB
 <span style="color:rgb(34,211,238)">04  Models</span>
     <span style="color:rgb(34,211,238)">Provider for loop.init_config.model:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for loop.init_config.model [gpt-5.6-luna]: </span>
+    <span style="color:rgb(34,211,238)">  Model for loop.init_config.model:</span> gpt-5.6-luna
     <span style="color:rgb(34,211,238)">Provider for memory.conversation_delta:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for memory.conversation_delta [gpt-4o]: </span>
+    <span style="color:rgb(34,211,238)">  Model for memory.conversation_delta:</span> gpt-4o
     <span style="color:rgb(34,211,238)">Provider for memory.tool_delta:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for memory.tool_delta [gpt-4o]: </span>
+    <span style="color:rgb(34,211,238)">  Model for memory.tool_delta:</span> gpt-4o
     <span style="color:rgb(34,211,238)">Provider for memory.env_delta:</span> Google
-    <span style="color:rgb(34,211,238)">  Model for memory.env_delta [gemini-2.5-flash]: </span>
+    <span style="color:rgb(34,211,238)">  Model for memory.env_delta:</span> gemini-2.5-flash
     <span style="color:rgb(34,211,238)">Provider for persona.profile_delta:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for persona.profile_delta [gpt-4o]: </span>
-    <span style="color:rgb(34,211,238)">voice.stt.model [gpt-4o-transcribe]: </span>
-    <span style="color:rgb(34,211,238)">voice.stt.base_url: a server of your own with openai_segment&#x27;s API? [y/N]: </span>
-    <span style="color:rgb(34,211,238)">voice.tts.model [gpt-4o-mini-tts]: </span>
-    <span style="color:rgb(34,211,238)">voice.tts.speaker [ash]: </span>
-    <span style="color:rgb(34,211,238)">voice.tts.base_url: a server of your own with openai&#x27;s API? [y/N]: </span>
+    <span style="color:rgb(34,211,238)">  Model for persona.profile_delta:</span> gpt-4o
     <span style="color:rgb(34,211,238)">Provider for memory.vdb_config.embedding:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for memory.vdb_config.embedding [text-embedding-3-small]: </span>
+    <span style="color:rgb(34,211,238)">  Model for memory.vdb_config.embedding:</span> text-embedding-3-small
     <span style="color:rgb(34,211,238)">Provider for persona.vdb_config.embedding:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for persona.vdb_config.embedding [text-embedding-3-small]: </span>
+    <span style="color:rgb(34,211,238)">  Model for persona.vdb_config.embedding:</span> text-embedding-3-small
+    <span style="color:rgb(34,211,238)">voice.stt.init_config.model:</span> gpt-4o-transcribe
+    <span style="color:rgb(34,211,238)">voice.stt.init_config.base_url: a server of your own with openai_segment&#x27;s API? [y/N]: </span>
+    <span style="color:rgb(34,211,238)">voice.tts.init_config.model:</span> gpt-4o-mini-tts
+    <span style="color:rgb(34,211,238)">voice.tts.init_config.speaker:</span> ash
+    <span style="color:rgb(34,211,238)">voice.tts.init_config.base_url: a server of your own with openai&#x27;s API? [y/N]: </span>
 04  Models         10 chosen
 <span style="color:rgb(34,211,238)">05  Credentials</span>
     Read if set: GOOGLE_API_KEY, for memory.env_delta, from Google
@@ -218,7 +222,7 @@ Next
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
       <span style="color:#A1A1AA">Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</span>
       <span style="color:#A1A1AA">from the environment or .env.</span>
 
@@ -240,17 +244,13 @@ Next
   error: MissingCapabilities
     Selected plugins are not available; install them, or change the
     settings that select them:
-      loop.plugin
-        no installed package provides loop &#x27;realtime&#x27;
-        alpha-avatar-plugins-loop
-        `alphaavatar setup reference` installs it
       context.plugin
         no installed package provides context &#x27;default&#x27;
         alpha-avatar-plugins-context
         `alphaavatar setup reference` installs it
-      voice.vad.plugin
-        no installed package provides voice.vad &#x27;silero&#x27;
-        alpha-avatar-plugins-voice[silero]
+      loop.plugin
+        no installed package provides loop &#x27;realtime&#x27;
+        alpha-avatar-plugins-loop
         `alphaavatar setup reference` installs it
       voice.stt.plugin
         no installed package provides voice.stt &#x27;openai_segment&#x27;
@@ -259,6 +259,10 @@ Next
       voice.tts.plugin
         no installed package provides voice.tts &#x27;openai&#x27;
         alpha-avatar-plugins-voice
+        `alphaavatar setup reference` installs it
+      voice.vad.plugin
+        no installed package provides voice.vad &#x27;silero&#x27;
+        alpha-avatar-plugins-voice[silero]
         `alphaavatar setup reference` installs it
       status.plugin
         no installed package provides status &#x27;default&#x27;
@@ -295,11 +299,12 @@ Next
       Version                    0.6.9 · linux-x86_64
 
     <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -310,10 +315,14 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219
-      Download                   None · installed already
-      Plan                       17aa1ac700b63c42
-      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
+      Packages                   219, then up to 7 for local models
+      Kept                       alpha-avatar-plugins-persona[face],
+                                 alpha-avatar-plugins-persona[speaker],
+                                 alpha-avatar-plugins-router[semantic],
+                                 alpha-avatar-plugins-router[turn-taking] · from the current
+                                 environment
+      Download                   815 MB, then up to 7 MB for the local models of the capabilities
+                                 you keep
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>
 02  Install        219 packages
@@ -335,25 +344,25 @@ Next
          alphaavatar.persona.speaker.vector
     on   People recognized by their face, on this machine (persona.init_config.face.enabled)
          runs on this machine: alphaavatar.persona.face.analysis
-03  Capabilities   As the bundle&#x27;s settings choose them
+03  Capabilities   As the bundle&#x27;s settings choose them · local models: none to add
 <span style="color:rgb(34,211,238)">04  Models</span>
     loop.init_config.model: OpenAI gpt-5.6-luna
     memory.conversation_delta: OpenAI gpt-4o
     memory.tool_delta: OpenAI gpt-4o
     memory.env_delta: Google gemini-2.5-flash
     persona.profile_delta: OpenAI gpt-4o
-    voice.stt.model: gpt-4o-transcribe
-    voice.tts.model: gpt-4o-mini-tts
-    voice.tts.speaker: ash
     memory.vdb_config.embedding: OpenAI text-embedding-3-small
     persona.vdb_config.embedding: OpenAI text-embedding-3-small
+    voice.stt.init_config.model: gpt-4o-transcribe
+    voice.tts.init_config.model: gpt-4o-mini-tts
+    voice.tts.init_config.speaker: ash
 04  Models         As the bundle&#x27;s settings choose them
 05  Credentials    From the environment, .env or those stored
 06  Validate       PASS · 8 runners
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
 
 <span style="font-weight:700">Next</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor reference</span></pre></div></section>
@@ -376,13 +385,14 @@ Next
 <span style="color:rgb(34,211,238);font-weight:700">plugins/foundation</span>
   context        default
   loop           realtime
-  voice          vad=silero  stt=openai_segment  tts=openai
-  vision         on  (input: vlm)
+  stt            openai_segment
+  tts            openai
+  vad            silero
+  vision         on
 
 <span style="color:rgb(34,211,238);font-weight:700">plugins/perception</span>
   status         default
-  router         default  (semantic addressing on, visual addressing on,
-                 turn taking on, interruption on)
+  router         default
   character      none
   memory         default  (vdb: lancedb; conversation on, tool on,
                  environment on)
@@ -392,7 +402,7 @@ Next
 <span style="color:rgb(34,211,238);font-weight:700">plugins/tools</span>
   deepresearch   default
   rag            default
-  mcp            default  (0 servers)</pre></div></section>
+  mcp            default  (no server yet: add one in its settings)</pre></div></section>
 <section id="setup-unserved"><h2>alphaavatar setup unserved — 本版本不安装的选择</h2><p class="meta"><span>72 列</span><span>退出码 1</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
 01  Parts          Bundle unserved · as its settings choose them
@@ -410,11 +420,12 @@ Next
       Version                    0.6.9 · linux-x86_64
 
     <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -426,11 +437,15 @@ Next
                                  settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219
-      Download                   None · installed already
-      Plan                       17aa1ac700b63c42
-      Environment
-        ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
+      Packages                   219, then up to 7 for local models
+      Kept
+        alpha-avatar-plugins-persona[face],
+        alpha-avatar-plugins-persona[speaker],
+        alpha-avatar-plugins-router[semantic],
+        alpha-avatar-plugins-router[turn-taking] · from the current
+        environment
+      Download                   815 MB, then up to 7 MB for the local
+                                 models of the capabilities you keep
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>n
 
@@ -441,9 +456,9 @@ Next
     Each part starts from its default: Enter keeps it.
     <span style="color:rgb(34,211,238)">Bundle name [avatar]: </span>second
     <span style="color:rgb(34,211,238)">Avatar ID [second]: </span>
-    Conversation loop: realtime, the only one
-    Context: default, the only one
-    <span style="color:rgb(34,211,238)">Voice activity detection:</span> silero
+    <span style="color:rgb(34,211,238)">Session transport:</span> livekit
+    <span style="color:rgb(34,211,238)">Context:</span> default
+    <span style="color:rgb(34,211,238)">Conversation loop:</span> realtime
     <span style="color:rgb(34,211,238)">Speech recognition:</span>
 
 <span style="color:#FDE047">WARN</span>  Interrupted; nothing was enabled</pre></div></section>
@@ -458,11 +473,12 @@ Next
       Version                    0.6.9 · linux-x86_64
 
     Parts
-      Conversation loop          realtime
+      Session transport          livekit
       Context                    default
-      Voice activity detection   silero
+      Conversation loop          realtime
       Speech recognition         openai_segment
       Speech synthesis           openai
+      Voice activity detection   silero
       Status events              default
       Interaction router         default
       Virtual character          Off
@@ -473,15 +489,16 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   219
-      Download                   None · installed already
-      Plan                       17aa1ac700b63c42
-      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
+      Packages                   219, then up to 7 for local models
+      Kept                       alpha-avatar-plugins-persona[face],
+                                 alpha-avatar-plugins-persona[speaker],
+                                 alpha-avatar-plugins-router[semantic],
+                                 alpha-avatar-plugins-router[turn-taking] · from the current
+                                 environment
+      Download                   815 MB, then up to 7 MB for the local models of the capabilities
+                                 you keep
 
     Install and enable? [Y/n]:
-02  Install
-    Environment /home/tester/.local/lib/alphaavatar/envs/17aa1ac700b63c42 is already installed;
-    checking it
 02  Install        219 packages
 03  Capabilities
     on   Camera frames reach the model (vision.enabled)
@@ -501,25 +518,28 @@ Next
          alphaavatar.persona.speaker.vector
     on   People recognized by their face, on this machine (persona.init_config.face.enabled)
          runs on this machine: alphaavatar.persona.face.analysis
-03  Capabilities   As the bundle&#x27;s settings choose them
+03  Capabilities
+    Environment /home/tester/.local/lib/alphaavatar/envs/b22d4efea7882f9a is already installed;
+    checking it
+03  Capabilities   As the bundle&#x27;s settings choose them · local models: none to add
 04  Models
     loop.init_config.model: OpenAI gpt-5.6-luna
     memory.conversation_delta: OpenAI gpt-4o
     memory.tool_delta: OpenAI gpt-4o
     memory.env_delta: Google gemini-2.5-flash
     persona.profile_delta: OpenAI gpt-4o
-    voice.stt.model: gpt-4o-transcribe
-    voice.tts.model: gpt-4o-mini-tts
-    voice.tts.speaker: ash
     memory.vdb_config.embedding: OpenAI text-embedding-3-small
     persona.vdb_config.embedding: OpenAI text-embedding-3-small
+    voice.stt.init_config.model: gpt-4o-transcribe
+    voice.tts.init_config.model: gpt-4o-mini-tts
+    voice.tts.init_config.speaker: ash
 04  Models         As the bundle&#x27;s settings choose them
 05  Credentials    From the environment, .env or those stored
 06  Validate       PASS · 8 runners
 
 OK    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
 
 Next
   alphaavatar doctor reference</pre></div></section>
@@ -534,6 +554,8 @@ Next
     model providers (langchain, openai)
     speech recognition (openai_segment)
     speech synthesis (openai)
+    DeepResearch (default)
+    RAG (default)
     embeddings as alphaavatar.memory.vdb.lancedb starts
     embeddings as alphaavatar.persona.vdb.lancedb starts
   Calls to these services may be billed.
@@ -543,7 +565,7 @@ Next
 
 <span style="font-weight:700">Checks</span>
   <span style="color:#86EFAC">PASS</span>  Environment            3 checks passed
-  <span style="color:#86EFAC">PASS</span>  Configuration          first · 3 runners
+  <span style="color:#86EFAC">PASS</span>  Configuration          first · 8 runners
   <span style="color:#86EFAC">PASS</span>  Directories            3 checks passed
 
 <span style="font-weight:700">Not verified</span>
@@ -556,7 +578,12 @@ Next
         <span style="color:#A1A1AA">output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what</span>
+        <span style="color:#A1A1AA">reads a camera, such as face recognition, is not covered</span>
         → Join a dev session from a client to try its devices
+
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP</span>
+  <span style="color:#A1A1AA">not run here: why</span>
 
 <span style="font-weight:700">Latency</span>
   Not measured · Not run: the diagnosis was declined
@@ -568,7 +595,7 @@ Next
 
 <span style="font-weight:700">Checks</span>
   <span style="color:#86EFAC">PASS</span>  Environment            3 checks passed
-  <span style="color:#86EFAC">PASS</span>  Configuration          first · 3 runners
+  <span style="color:#86EFAC">PASS</span>  Configuration          first · 8 runners
   <span style="color:#86EFAC">PASS</span>  Directories            3 checks passed
 
 <span style="font-weight:700">Not verified</span>
@@ -580,7 +607,11 @@ Next
         <span style="color:#A1A1AA">LiveKit transport: not measured; the samples end at the Host&#x27;s output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what reads a camera, such as face</span>
+        <span style="color:#A1A1AA">recognition, is not covered</span>
         → Join a dev session from a client to try its devices
+
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP not run here: why</span>
 
 <span style="font-weight:700">Latency</span>
   Not measured · Not run: left out with --no-metrics
@@ -619,51 +650,120 @@ Next
         <span style="color:#A1A1AA">LiveKit transport: not measured; the samples end at the Host&#x27;s output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what reads a camera, such as face</span>
+        <span style="color:#A1A1AA">recognition, is not covered</span>
         → Join a dev session from a client to try its devices
 
-<span style="font-weight:700">Session</span>
-  Ready                  2.3 ms at the median of 5, 2.2–18 ms
-
-<span style="font-weight:700">Runners</span>
-  Runtime start          781 ms · the model cache did not grow (net)
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.39 s · 305 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.39 s · 5 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP not run here: why</span>
 
 <span style="font-weight:700">Scenarios · 5 rounds, a session each</span>
   <span style="color:#86EFAC">PASS</span>  voice_vision           5/5 passed · Speech and screen frames in one model request
   <span style="color:#A1A1AA">SKIP</span>  voice                  Vision is on: voice_vision speaks to it; voice runs with vision off
   <span style="color:#A1A1AA">SKIP</span>  image_input            No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision vlm, max_frames 4
+  With model m · stt openai_segment m · tts openai m ash · vision vlm, max_frames 4
   Sample card_question sha256:0f72883c4ad4
 
 <span style="font-weight:700">Latency · voice_vision · 5 of 5 rounds passed</span>
   Metric                                               Round 1   n   Median        Range
   End to end
-    Runtime first text                                  704 ms   4   706 ms   705–711 ms
-    First audio frame                                   726 ms   4   727 ms   726–732 ms
-    Response complete                                   953 ms   4   957 ms   954–963 ms
-    Text complete                                       705 ms   4   706 ms   705–711 ms
-    Last audio frame                                    953 ms   4   957 ms   953–962 ms
-  Input                                                 650 ms   4   651 ms   651–652 ms
-    Final speech → VAD close                            599 ms   4   601 ms   600–601 ms
-    VAD close → Final transcript                         51 ms   4    51 ms     50–51 ms
-  Context                                               4.0 ms   4   3.4 ms   3.1–7.6 ms
-    Final transcript → Turn commit                      1.1 ms   4   1.0 ms       1.0 ms
-    Turn commit → Context readiness check complete      0.7 ms   4   0.5 ms   0.5–0.6 ms
-    Context readiness check complete → Context built    1.8 ms   4   1.4 ms   1.2–5.7 ms
-    Context built → Model request sent                  0.5 ms   4   0.4 ms       0.4 ms
-  Output                                                 72 ms   4    73 ms     72–74 ms
-    Model request sent → First text delta                50 ms   4    51 ms     50–52 ms
-    First text delta → TTS request                      0.9 ms   4   0.6 ms       0.6 ms
+    Runtime first text                                  468 ms   4   466 ms   465–467 ms
+    First audio frame                                   490 ms   4   488 ms   486–488 ms
+    Response complete                                   718 ms   4   717 ms   716–718 ms
+    Text complete                                       468 ms   4   467 ms   465–467 ms
+    Last audio frame                                    717 ms   4   716 ms   715–718 ms
+  Input                                                 412 ms   4   411 ms   410–412 ms
+    Final speech → VAD close                            360 ms   4   360 ms   360–362 ms
+    VAD close → Final transcript                         52 ms   4    51 ms     50–51 ms
+  Context                                               4.7 ms   4   3.6 ms   3.6–4.3 ms
+    Final transcript → Turn commit                      0.9 ms   4   0.8 ms   0.8–0.9 ms
+    Turn commit → Context readiness check complete      1.2 ms   4   0.9 ms   0.9–1.0 ms
+    Context readiness check complete → Context built    1.9 ms   4   1.3 ms   1.3–1.8 ms
+    Context built → Model request sent                  0.7 ms   4   0.6 ms       0.6 ms
+  Output                                                 73 ms   4    72 ms     72–73 ms
+    Model request sent → First text delta                51 ms   4    51 ms     50–51 ms
+    First text delta → TTS request                      1.2 ms   4   0.9 ms   0.8–1.1 ms
     TTS request → First PCM                                  —   0        —            —
     First PCM → First audio frame                            —   0        —            —
   <span style="color:#A1A1AA">n: later rounds that passed and observed it; the stages add up to First audio frame</span>
+  <span style="color:#A1A1AA">From the final speech, the frame with the sample&#x27;s last voiced sample going in, to the Host&#x27;s</span>
+  <span style="color:#A1A1AA">output boundary; RTC transport and client playback are not in it</span>
   <span style="color:#A1A1AA">— First PCM → First audio frame: from an earlier node in 5 rounds, so no sample of it</span>
   <span style="color:#A1A1AA">— TTS request → First PCM: merged into the next row: First PCM not observed: this TTS plugin logs</span>
   <span style="color:#A1A1AA">no first PCM</span>
+
+<span style="font-weight:700">Details · voice_vision · every round</span>
+  Metric                                               Round 1   n    Median        Range
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries                          1   4         1            1
+    Their requests under way at once, at most                —   0         —            —
+    Longest wait for a free request                          —   0         —            —
+    Last spoken segment: VAD close → its transcript      52 ms   4     51 ms     50–51 ms
+    Its transcript → every transcript in                0.0 ms   4    0.0 ms       0.0 ms
+  STT, the Turn&#x27;s final
+    Segment committed → STT final                        51 ms   4     50 ms     50–51 ms
+    Queued in the plugin                                     —   0         —            —
+    TCP connect                                              —   0         —            —
+    TLS handshake                                            —   0         —            —
+    Upload                                                   —   0         —            —
+    Audio sent → answer headers, network and service         —   0         —            —
+    Answer headers → first event                             —   0         —            —
+    Answer headers → transcript done                         —   0         —            —
+  Turn taking and Context
+    Last assessment queued → started                    0.1 ms   4    0.1 ms       0.1 ms
+    Assessments, final → commit                         0.0 ms   4    0.0 ms       0.0 ms
+    Timed holds, final → commit                         0.0 ms   4    0.0 ms       0.0 ms
+    Semantic addressing queued → started                     —   0         —            —
+    Semantic addressing inference                            —   0         —            —
+    Speech closed → association ready                        —   0         —            —
+    Context readiness wait                              0.0 ms   4    0.0 ms       0.0 ms
+  Model request, first attempt
+    Client ready                                             —   0         —            —
+    Request taken → sent                                     —   0         —            —
+    Encoding                                            0.2 ms   4    0.2 ms       0.2 ms
+    Pictures                                                 2   4         2            2
+    Body sent                                          42.0 KB   4   42.0 KB      42.0 KB
+    Attempts                                                 1   4         1            1
+    Sent → first stream event, network and service      0.2 ms   4    0.2 ms   0.2–0.3 ms
+  Audio out
+    Answer audio                                        0.24 s   4    0.24 s       0.24 s
+    Frame interval, median                               21 ms   4     21 ms        21 ms
+    Largest gap between frames                           21 ms   4     22 ms        22 ms
+    Underruns of a real-time queue                          11   4        11           11
+    Producing time over audio duration                    0.95   4      0.95    0.95–0.96
+    Output events dropped                                    0   4         0            0
+  Vision
+    Final speech → last required input in               401 ms   4    400 ms   400–401 ms
+    Frame in → published to perception, median          0.8 ms   4    0.7 ms       0.7 ms
+    Oldest selected frame&#x27;s age at the request          516 ms   4    415 ms   414–515 ms
+    Newest selected frame in → Turn commit               12 ms   4     12 ms     11–12 ms
+    Turn commit → frames available                           —   0         —            —
+  Doctor&#x27;s input
+    Sample frames late, at worst                        2.0 ms   4    2.0 ms   2.0–2.1 ms
+  <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT plugin does not time when each</span>
+  <span style="color:#A1A1AA">request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does not say what was ahead of</span>
+  <span style="color:#A1A1AA">each</span>
+  <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network</span>
+  <span style="color:#A1A1AA">and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT</span>
+  <span style="color:#A1A1AA">plugin times no request</span>
+  <span style="color:#A1A1AA">— Semantic addressing queued → started, Semantic addressing inference: not measured: no semantic</span>
+  <span style="color:#A1A1AA">addressing ran for the final, or none is traced</span>
+  <span style="color:#A1A1AA">— Speech closed → association ready: not measured: no association asked for the segment, or no</span>
+  <span style="color:#A1A1AA">resolver records one</span>
+  <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs no such step</span>
+  <span style="color:#A1A1AA">— Turn commit → frames available: no wait is observed: Context selects among frames already in</span>
+
+<span style="font-weight:700">Session</span>
+  Ready                  2.4 ms at the median of 5, 2.3–41 ms
+
+<span style="font-weight:700">Runners</span>
+  Runtime start          1,830 ms · the model cache did not grow (net)
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
+        started in 0.92 s · 1 worker · 268 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
+        started in 0.91 s · 1 worker · 5 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor $WORK/avatar.json --rounds 5 --json</span></pre></div></section>
@@ -700,17 +800,12 @@ Next
         <span style="color:#A1A1AA">output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what</span>
+        <span style="color:#A1A1AA">reads a camera, such as face recognition, is not covered</span>
         → Join a dev session from a client to try its devices
 
-<span style="font-weight:700">Session</span>
-  Ready                  2.3 ms at the median of 3, 2.3–18 ms
-
-<span style="font-weight:700">Runners</span>
-  Runtime start          781 ms · the model cache did not grow (net)
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.39 s · 183 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.39 s · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP</span>
+  <span style="color:#A1A1AA">not run here: why</span>
 
 <span style="font-weight:700">Scenarios · 3 rounds, a session each</span>
   <span style="color:#86EFAC">PASS</span>  voice_vision
@@ -721,48 +816,142 @@ Next
   <span style="color:#A1A1AA">SKIP</span>  image_input
         No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision vlm,
+  With model m · stt openai_segment m · tts openai m ash · vision vlm,
   max_frames 4
   Sample card_question sha256:0f72883c4ad4
 
 <span style="font-weight:700">Latency · voice_vision · 3 of 3 rounds passed</span>
   End to end
-    Runtime first text: round 1 706 ms · 2 later: median 705 ms, 705–706
+    Runtime first text: round 1 468 ms · 2 later: median 466 ms, 466 ms
+    First audio frame: round 1 490 ms · 2 later: median 487 ms, 487 ms
+    Response complete: round 1 719 ms · 2 later: median 717 ms, 717–718
     ms
-    First audio frame: round 1 728 ms · 2 later: median 727 ms, 726–728
+    Text complete: round 1 468 ms · 2 later: median 466 ms, 466–467 ms
+    Last audio frame: round 1 718 ms · 2 later: median 717 ms, 716–717
     ms
-    Response complete: round 1 957 ms · 2 later: median 957 ms, 955–958
-    ms
-    Text complete: round 1 706 ms · 2 later: median 706 ms, 705–707 ms
-    Last audio frame: round 1 956 ms · 2 later: median 956 ms, 955–958
-    ms
-  Input: round 1 651 ms · 2 later: median 651 ms, 650–652 ms
-    Final speech → VAD close: round 1 601 ms · 2 later: median 600 ms,
-    599–601 ms
+  Input: round 1 411 ms · 2 later: median 411 ms, 411 ms
+    Final speech → VAD close: round 1 361 ms · 2 later: median 361 ms,
+    361 ms
     VAD close → Final transcript: round 1 51 ms · 2 later: median 51 ms,
     51 ms
-  Context: round 1 4.0 ms · 2 later: median 3.3 ms, 3.0–3.6 ms
-    Final transcript → Turn commit: round 1 1.0 ms · 2 later: median 1.0
-    ms, 1.0–1.1 ms
-    Turn commit → Context readiness check complete: round 1 0.7 ms · 2
-    later: median 0.5 ms, 0.5–0.6 ms
-    Context readiness check complete → Context built: round 1 1.8 ms · 2
-    later: median 1.4 ms, 1.2–1.5 ms
-    Context built → Model request sent: round 1 0.5 ms · 2 later: median
-    0.4 ms, 0.4 ms
-  Output: round 1 72 ms · 2 later: median 72 ms, 72–73 ms
-    Model request sent → First text delta: round 1 50 ms · 2 later:
-    median 51 ms, 51 ms
-    First text delta → TTS request: round 1 0.9 ms · 2 later: median 0.6
-    ms, 0.5–0.7 ms
+  Context: round 1 4.8 ms · 2 later: median 3.8 ms, 3.7–3.9 ms
+    Final transcript → Turn commit: round 1 1.0 ms · 2 later: median 0.9
+    ms, 0.8–0.9 ms
+    Turn commit → Context readiness check complete: round 1 1.2 ms · 2
+    later: median 0.9 ms, 0.9–1.0 ms
+    Context readiness check complete → Context built: round 1 1.9 ms · 2
+    later: median 1.4 ms, 1.3–1.4 ms
+    Context built → Model request sent: round 1 0.7 ms · 2 later: median
+    0.6 ms, 0.6 ms
+  Output: round 1 73 ms · 2 later: median 72 ms, 72 ms
+    Model request sent → First text delta: round 1 51 ms · 2 later:
+    median 51 ms, 50–51 ms
+    First text delta → TTS request: round 1 1.2 ms · 2 later: median 0.9
+    ms, 0.8–0.9 ms
     TTS request → First PCM: round 1 —
     First PCM → First audio frame: round 1 —
   <span style="color:#A1A1AA">n: later rounds that passed and observed it; the stages add up to</span>
   <span style="color:#A1A1AA">First audio frame</span>
+  <span style="color:#A1A1AA">From the final speech, the frame with the sample&#x27;s last voiced sample</span>
+  <span style="color:#A1A1AA">going in, to the Host&#x27;s output boundary; RTC transport and client</span>
+  <span style="color:#A1A1AA">playback are not in it</span>
   <span style="color:#A1A1AA">— First PCM → First audio frame: from an earlier node in 3 rounds, so</span>
   <span style="color:#A1A1AA">no sample of it</span>
   <span style="color:#A1A1AA">— TTS request → First PCM: merged into the next row: First PCM not</span>
   <span style="color:#A1A1AA">observed: this TTS plugin logs no first PCM</span>
+
+<span style="font-weight:700">Details · voice_vision · every round</span>
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries: round 1 1 · 2 later: median 1, 1
+    Their requests under way at once, at most: round 1 —
+    Longest wait for a free request: round 1 —
+    Last spoken segment: VAD close → its transcript: round 1 51 ms · 2
+    later: median 51 ms, 51 ms
+    Its transcript → every transcript in: round 1 0.0 ms · 2 later:
+    median 0.0 ms, 0.0 ms
+  STT, the Turn&#x27;s final
+    Segment committed → STT final: round 1 51 ms · 2 later: median 50
+    ms, 50 ms
+    Queued in the plugin: round 1 —
+    TCP connect: round 1 —
+    TLS handshake: round 1 —
+    Upload: round 1 —
+    Audio sent → answer headers, network and service: round 1 —
+    Answer headers → first event: round 1 —
+    Answer headers → transcript done: round 1 —
+  Turn taking and Context
+    Last assessment queued → started: round 1 0.1 ms · 2 later: median
+    0.1 ms, 0.1 ms
+    Assessments, final → commit: round 1 0.0 ms · 2 later: median 0.0
+    ms, 0.0 ms
+    Timed holds, final → commit: round 1 0.0 ms · 2 later: median 0.0
+    ms, 0.0 ms
+    Semantic addressing queued → started: round 1 —
+    Semantic addressing inference: round 1 —
+    Speech closed → association ready: round 1 —
+    Context readiness wait: round 1 0.0 ms · 2 later: median 0.0 ms, 0.0
+    ms
+  Model request, first attempt
+    Client ready: round 1 —
+    Request taken → sent: round 1 —
+    Encoding: round 1 0.2 ms · 2 later: median 0.2 ms, 0.2 ms
+    Pictures: round 1 2 · 2 later: median 2, 2
+    Body sent: round 1 42.0 KB · 2 later: median 42.0 KB, 42.0 KB
+    Attempts: round 1 1 · 2 later: median 1, 1
+    Sent → first stream event, network and service: round 1 0.2 ms · 2
+    later: median 0.2 ms, 0.2 ms
+  Audio out
+    Answer audio: round 1 0.24 s · 2 later: median 0.24 s, 0.24 s
+    Frame interval, median: round 1 21 ms · 2 later: median 21 ms, 21 ms
+    Largest gap between frames: round 1 22 ms · 2 later: median 22 ms,
+    22 ms
+    Underruns of a real-time queue: round 1 11 · 2 later: median 11, 11
+    Producing time over audio duration: round 1 0.95 · 2 later: median
+    0.96, 0.96
+    Output events dropped: round 1 0 · 2 later: median 0, 0
+  Vision
+    Final speech → last required input in: round 1 401 ms · 2 later:
+    median 400 ms, 400–401 ms
+    Frame in → published to perception, median: round 1 0.8 ms · 2
+    later: median 0.8 ms, 0.7–0.8 ms
+    Oldest selected frame&#x27;s age at the request: round 1 516 ms · 2
+    later: median 464 ms, 415–514 ms
+    Newest selected frame in → Turn commit: round 1 11 ms · 2 later:
+    median 12 ms, 11–12 ms
+    Turn commit → frames available: round 1 —
+  Doctor&#x27;s input
+    Sample frames late, at worst: round 1 2.1 ms · 2 later: median 2.0
+    ms, 2.0 ms
+  <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT</span>
+  <span style="color:#A1A1AA">plugin does not time when each request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does</span>
+  <span style="color:#A1A1AA">not say what was ahead of each</span>
+  <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent</span>
+  <span style="color:#A1A1AA">→ answer headers, network and service, Answer headers → first event,</span>
+  <span style="color:#A1A1AA">Answer headers → transcript done: not measured: its STT plugin times</span>
+  <span style="color:#A1A1AA">no request</span>
+  <span style="color:#A1A1AA">— Semantic addressing queued → started, Semantic addressing inference:</span>
+  <span style="color:#A1A1AA">not measured: no semantic addressing ran for the final, or none is</span>
+  <span style="color:#A1A1AA">traced</span>
+  <span style="color:#A1A1AA">— Speech closed → association ready: not measured: no association</span>
+  <span style="color:#A1A1AA">asked for the segment, or no resolver records one</span>
+  <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs</span>
+  <span style="color:#A1A1AA">no such step</span>
+  <span style="color:#A1A1AA">— Turn commit → frames available: no wait is observed: Context selects</span>
+  <span style="color:#A1A1AA">among frames already in</span>
+
+<span style="font-weight:700">Session</span>
+  Ready                  2.6 ms at the median of 3, 2.4–41 ms
+
+<span style="font-weight:700">Runners</span>
+  Runtime start          1,829 ms · the model cache did not grow (net)
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
+        started in 0.91 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤
+        0.2 ms
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
+        started in 0.92 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤
+        0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor $WORK/avatar.json --rounds 3 --json</span></pre></div></section>
@@ -782,51 +971,113 @@ Next
         <span style="color:#A1A1AA">LiveKit transport: not measured; the samples end at the Host&#x27;s output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what reads a camera, such as face</span>
+        <span style="color:#A1A1AA">recognition, is not covered</span>
         → Join a dev session from a client to try its devices
 
-<span style="font-weight:700">Session</span>
-  Ready                  2.4 ms at the median of 3, 2.2–18 ms
-
-<span style="font-weight:700">Runners</span>
-  Runtime start          782 ms · the model cache did not grow (net)
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.39 s · 184 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.39 s · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP not run here: why</span>
 
 <span style="font-weight:700">Scenarios · 3 rounds, a session each</span>
   <span style="color:#86EFAC">PASS</span>  voice                  3/3 passed · Both sentences transcribed, the sum answered
   <span style="color:#A1A1AA">SKIP</span>  voice_vision           Vision is off or text only: voice runs instead
   <span style="color:#A1A1AA">SKIP</span>  image_input            No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision off
+  With model m · stt openai_segment m · tts openai m ash · vision off
   Sample sum_question sha256:0f72883c4ad4
 
 <span style="font-weight:700">Latency · voice · 3 of 3 rounds passed</span>
   Metric                                               Round 1   n   Median        Range
   End to end
-    Runtime first text                                  704 ms   2   705 ms   703–706 ms
-    First audio frame                                   726 ms   2   726 ms   725–727 ms
-    Response complete                                   955 ms   2   958 ms   954–962 ms
-    Text complete                                       705 ms   2   705 ms   703–706 ms
-    Last audio frame                                    955 ms   2   957 ms   953–961 ms
-  Input                                                 650 ms   2   650 ms   650–651 ms
-    Final speech → VAD close                            600 ms   2   600 ms   599–600 ms
-    VAD close → Final transcript                         51 ms   2    51 ms     50–51 ms
-  Context                                               3.5 ms   2   3.1 ms   2.8–3.3 ms
-    Final transcript → Turn commit                      1.0 ms   2   1.0 ms   1.0–1.1 ms
-    Turn commit → Context readiness check complete      0.8 ms   2   0.6 ms   0.5–0.6 ms
-    Context readiness check complete → Context built    1.3 ms   2   1.1 ms   1.0–1.2 ms
-    Context built → Model request sent                  0.4 ms   2   0.4 ms       0.4 ms
-  Output                                                 72 ms   2    73 ms     72–73 ms
+    Runtime first text                                  466 ms   2   467 ms   466–467 ms
+    First audio frame                                   488 ms   2   488 ms   487–489 ms
+    Response complete                                   717 ms   2   717 ms   717–718 ms
+    Text complete                                       466 ms   2   467 ms   466–468 ms
+    Last audio frame                                    716 ms   2   717 ms   716–718 ms
+  Input                                                 411 ms   2   412 ms   411–412 ms
+    Final speech → VAD close                            360 ms   2   361 ms   360–361 ms
+    VAD close → Final transcript                         51 ms   2    51 ms     51–52 ms
+  Context                                               4.1 ms   2   3.5 ms   3.4–3.6 ms
+    Final transcript → Turn commit                      0.9 ms   2   0.8 ms       0.8 ms
+    Turn commit → Context readiness check complete      1.2 ms   2   0.9 ms   0.9–1.0 ms
+    Context readiness check complete → Context built    1.4 ms   2   1.2 ms   1.1–1.3 ms
+    Context built → Model request sent                  0.6 ms   2   0.5 ms   0.5–0.6 ms
+  Output                                                 73 ms   2    73 ms     72–73 ms
     Model request sent → First text delta                51 ms   2    51 ms        51 ms
-    First text delta → TTS request                      0.9 ms   2   0.6 ms   0.6–0.7 ms
+    First text delta → TTS request                      1.4 ms   2   0.9 ms       0.9 ms
     TTS request → First PCM                                  —   0        —            —
     First PCM → First audio frame                            —   0        —            —
   <span style="color:#A1A1AA">n: later rounds that passed and observed it; the stages add up to First audio frame</span>
+  <span style="color:#A1A1AA">From the final speech, the frame with the sample&#x27;s last voiced sample going in, to the Host&#x27;s</span>
+  <span style="color:#A1A1AA">output boundary; RTC transport and client playback are not in it</span>
   <span style="color:#A1A1AA">— First PCM → First audio frame: from an earlier node in 3 rounds, so no sample of it</span>
   <span style="color:#A1A1AA">— TTS request → First PCM: merged into the next row: First PCM not observed: this TTS plugin logs</span>
   <span style="color:#A1A1AA">no first PCM</span>
+
+<span style="font-weight:700">Details · voice · every round</span>
+  Metric                                               Round 1   n    Median      Range
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries                          1   2         1          1
+    Their requests under way at once, at most                —   0         —          —
+    Longest wait for a free request                          —   0         —          —
+    Last spoken segment: VAD close → its transcript      51 ms   2     51 ms   51–52 ms
+    Its transcript → every transcript in                0.0 ms   2    0.0 ms     0.0 ms
+  STT, the Turn&#x27;s final
+    Segment committed → STT final                        51 ms   2     51 ms   50–52 ms
+    Queued in the plugin                                     —   0         —          —
+    TCP connect                                              —   0         —          —
+    TLS handshake                                            —   0         —          —
+    Upload                                                   —   0         —          —
+    Audio sent → answer headers, network and service         —   0         —          —
+    Answer headers → first event                             —   0         —          —
+    Answer headers → transcript done                         —   0         —          —
+  Turn taking and Context
+    Last assessment queued → started                    0.1 ms   2    0.1 ms     0.1 ms
+    Assessments, final → commit                         0.0 ms   2    0.0 ms     0.0 ms
+    Timed holds, final → commit                         0.0 ms   2    0.0 ms     0.0 ms
+    Semantic addressing queued → started                     —   0         —          —
+    Semantic addressing inference                            —   0         —          —
+    Speech closed → association ready                        —   0         —          —
+    Context readiness wait                              0.0 ms   2    0.0 ms     0.0 ms
+  Model request, first attempt
+    Client ready                                             —   0         —          —
+    Request taken → sent                                     —   0         —          —
+    Encoding                                            0.2 ms   2    0.2 ms     0.2 ms
+    Pictures                                                 0   2         0          0
+    Body sent                                          20.0 KB   2   20.0 KB    20.0 KB
+    Attempts                                                 1   2         1          1
+    Sent → first stream event, network and service      0.2 ms   2    0.2 ms     0.2 ms
+  Audio out
+    Answer audio                                        0.24 s   2    0.24 s     0.24 s
+    Frame interval, median                               21 ms   2     21 ms      21 ms
+    Largest gap between frames                           21 ms   2     21 ms      21 ms
+    Underruns of a real-time queue                          11   2        11         11
+    Producing time over audio duration                    0.95   2      0.95       0.95
+    Output events dropped                                    0   2         0          0
+  Doctor&#x27;s input
+    Sample frames late, at worst                        1.9 ms   2    2.0 ms     2.0 ms
+  <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT plugin does not time when each</span>
+  <span style="color:#A1A1AA">request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does not say what was ahead of</span>
+  <span style="color:#A1A1AA">each</span>
+  <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network</span>
+  <span style="color:#A1A1AA">and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT</span>
+  <span style="color:#A1A1AA">plugin times no request</span>
+  <span style="color:#A1A1AA">— Semantic addressing queued → started, Semantic addressing inference: not measured: no semantic</span>
+  <span style="color:#A1A1AA">addressing ran for the final, or none is traced</span>
+  <span style="color:#A1A1AA">— Speech closed → association ready: not measured: no association asked for the segment, or no</span>
+  <span style="color:#A1A1AA">resolver records one</span>
+  <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs no such step</span>
+
+<span style="font-weight:700">Session</span>
+  Ready                  2.5 ms at the median of 3, 2.3–41 ms
+
+<span style="font-weight:700">Runners</span>
+  Runtime start          1,825 ms · the model cache did not grow (net)
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
+        started in 0.91 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
+        started in 0.91 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor $WORK/avatar.json --rounds 3 --json</span></pre></div></section>
@@ -846,51 +1097,120 @@ Next
         <span style="color:#A1A1AA">LiveKit transport: not measured; the samples end at the Host&#x27;s output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what reads a camera, such as face</span>
+        <span style="color:#A1A1AA">recognition, is not covered</span>
         → Join a dev session from a client to try its devices
 
-<span style="font-weight:700">Session</span>
-  Ready                  10 ms at the median of 2, 2.4–18 ms
-
-<span style="font-weight:700">Runners</span>
-  Runtime start          778 ms · the model cache grew by 64.0 KB (net)
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.39 s · 122 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.39 s · 2 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP not run here: why</span>
 
 <span style="font-weight:700">Scenarios · 2 rounds, a session each</span>
   <span style="color:#86EFAC">PASS</span>  voice_vision           2/2 passed · Speech and screen frames in one model request
   <span style="color:#A1A1AA">SKIP</span>  voice                  Vision is on: voice_vision speaks to it; voice runs with vision off
   <span style="color:#A1A1AA">SKIP</span>  image_input            No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision vlm, max_frames 4
+  With model m · stt openai_segment m · tts openai m ash · vision vlm, max_frames 4
   Sample card_question sha256:0f72883c4ad4
 
 <span style="font-weight:700">Latency · voice_vision · 2 of 2 rounds passed</span>
   Metric                                               Round 1   n   Median    Range
   End to end
-    Runtime first text                                  706 ms   1   704 ms   704 ms
-    First audio frame                                   729 ms   1   725 ms   725 ms
-    Response complete                                   958 ms   1   956 ms   956 ms
-    Text complete                                       707 ms   1   704 ms   704 ms
-    Last audio frame                                    957 ms   1   956 ms   956 ms
-  Input                                                 652 ms   1   650 ms   650 ms
-    Final speech → VAD close                            601 ms   1   599 ms   599 ms
-    VAD close → Final transcript                         51 ms   1    51 ms    51 ms
-  Context                                               4.1 ms   1   3.5 ms   3.5 ms
-    Final transcript → Turn commit                      1.1 ms   1   1.1 ms   1.1 ms
-    Turn commit → Context readiness check complete      0.7 ms   1   0.5 ms   0.5 ms
-    Context readiness check complete → Context built    1.8 ms   1   1.5 ms   1.5 ms
-    Context built → Model request sent                  0.5 ms   1   0.4 ms   0.4 ms
-  Output                                                 74 ms   1    72 ms    72 ms
-    Model request sent → First text delta                50 ms   1    50 ms    50 ms
-    First text delta → TTS request                      1.0 ms   1   0.6 ms   0.6 ms
+    Runtime first text                                  468 ms   1   465 ms   465 ms
+    First audio frame                                   489 ms   1   487 ms   487 ms
+    Response complete                                   717 ms   1   716 ms   716 ms
+    Text complete                                       468 ms   1   466 ms   466 ms
+    Last audio frame                                    717 ms   1   715 ms   715 ms
+  Input                                                 412 ms   1   410 ms   410 ms
+    Final speech → VAD close                            360 ms   1   360 ms   360 ms
+    VAD close → Final transcript                         52 ms   1    51 ms    51 ms
+  Context                                               4.7 ms   1   3.9 ms   3.9 ms
+    Final transcript → Turn commit                      0.9 ms   1   0.9 ms   0.9 ms
+    Turn commit → Context readiness check complete      1.2 ms   1   1.0 ms   1.0 ms
+    Context readiness check complete → Context built    1.9 ms   1   1.4 ms   1.4 ms
+    Context built → Model request sent                  0.7 ms   1   0.6 ms   0.6 ms
+  Output                                                 73 ms   1    73 ms    73 ms
+    Model request sent → First text delta                51 ms   1    51 ms    51 ms
+    First text delta → TTS request                      1.2 ms   1   0.9 ms   0.9 ms
     TTS request → First PCM                                  —   0        —        —
     First PCM → First audio frame                            —   0        —        —
   <span style="color:#A1A1AA">n: later rounds that passed and observed it; the stages add up to First audio frame</span>
+  <span style="color:#A1A1AA">From the final speech, the frame with the sample&#x27;s last voiced sample going in, to the Host&#x27;s</span>
+  <span style="color:#A1A1AA">output boundary; RTC transport and client playback are not in it</span>
   <span style="color:#A1A1AA">— First PCM → First audio frame: from an earlier node in 2 rounds, so no sample of it</span>
   <span style="color:#A1A1AA">— TTS request → First PCM: merged into the next row: First PCM not observed: this TTS plugin logs</span>
   <span style="color:#A1A1AA">no first PCM</span>
+
+<span style="font-weight:700">Details · voice_vision · every round</span>
+  Metric                                               Round 1   n    Median     Range
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries                          1   1         1         1
+    Their requests under way at once, at most                —   0         —         —
+    Longest wait for a free request                          —   0         —         —
+    Last spoken segment: VAD close → its transcript      52 ms   1     51 ms     51 ms
+    Its transcript → every transcript in                0.0 ms   1    0.0 ms    0.0 ms
+  STT, the Turn&#x27;s final
+    Segment committed → STT final                        51 ms   1     50 ms     50 ms
+    Queued in the plugin                                     —   0         —         —
+    TCP connect                                              —   0         —         —
+    TLS handshake                                            —   0         —         —
+    Upload                                                   —   0         —         —
+    Audio sent → answer headers, network and service         —   0         —         —
+    Answer headers → first event                             —   0         —         —
+    Answer headers → transcript done                         —   0         —         —
+  Turn taking and Context
+    Last assessment queued → started                    0.1 ms   1    0.1 ms    0.1 ms
+    Assessments, final → commit                         0.0 ms   1    0.0 ms    0.0 ms
+    Timed holds, final → commit                         0.0 ms   1    0.0 ms    0.0 ms
+    Semantic addressing queued → started                     —   0         —         —
+    Semantic addressing inference                            —   0         —         —
+    Speech closed → association ready                        —   0         —         —
+    Context readiness wait                              0.0 ms   1    0.0 ms    0.0 ms
+  Model request, first attempt
+    Client ready                                             —   0         —         —
+    Request taken → sent                                     —   0         —         —
+    Encoding                                            0.2 ms   1    0.2 ms    0.2 ms
+    Pictures                                                 2   1         2         2
+    Body sent                                          42.0 KB   1   42.0 KB   42.0 KB
+    Attempts                                                 1   1         1         1
+    Sent → first stream event, network and service      0.2 ms   1    0.2 ms    0.2 ms
+  Audio out
+    Answer audio                                        0.24 s   1    0.24 s    0.24 s
+    Frame interval, median                               21 ms   1     21 ms     21 ms
+    Largest gap between frames                           21 ms   1     22 ms     22 ms
+    Underruns of a real-time queue                          11   1        11        11
+    Producing time over audio duration                    0.95   1      0.95      0.95
+    Output events dropped                                    0   1         0         0
+  Vision
+    Final speech → last required input in               400 ms   1    400 ms    400 ms
+    Frame in → published to perception, median          0.8 ms   1    0.8 ms    0.8 ms
+    Oldest selected frame&#x27;s age at the request          517 ms   1    414 ms    414 ms
+    Newest selected frame in → Turn commit               12 ms   1     11 ms     11 ms
+    Turn commit → frames available                           —   0         —         —
+  Doctor&#x27;s input
+    Sample frames late, at worst                        2.0 ms   1    2.0 ms    2.0 ms
+  <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT plugin does not time when each</span>
+  <span style="color:#A1A1AA">request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does not say what was ahead of</span>
+  <span style="color:#A1A1AA">each</span>
+  <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network</span>
+  <span style="color:#A1A1AA">and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT</span>
+  <span style="color:#A1A1AA">plugin times no request</span>
+  <span style="color:#A1A1AA">— Semantic addressing queued → started, Semantic addressing inference: not measured: no semantic</span>
+  <span style="color:#A1A1AA">addressing ran for the final, or none is traced</span>
+  <span style="color:#A1A1AA">— Speech closed → association ready: not measured: no association asked for the segment, or no</span>
+  <span style="color:#A1A1AA">resolver records one</span>
+  <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs no such step</span>
+  <span style="color:#A1A1AA">— Turn commit → frames available: no wait is observed: Context selects among frames already in</span>
+
+<span style="font-weight:700">Session</span>
+  Ready                  22 ms at the median of 2, 2.6–41 ms
+
+<span style="font-weight:700">Runners</span>
+  Runtime start          1,829 ms · the model cache grew by 64.0 KB (net)
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
+        started in 0.91 s · 1 worker · 108 calls, queue ≤ 0.3 ms, run ≤ 0.2 ms
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
+        started in 0.92 s · 1 worker · 2 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor $WORK/avatar.json --rounds 2 --json</span></pre></div></section>
@@ -942,33 +1262,33 @@ Next
   <span style="color:#A1A1AA">SKIP</span>  voice_vision           Vision is off or text only: voice runs instead
   <span style="color:#A1A1AA">SKIP</span>  image_input            No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision off
+  With model m · stt openai_segment m · tts openai m ash · vision off
   Sample sum_question sha256:0f72883c4ad4
 
 <span style="font-weight:700">Failed rounds · voice</span>
-  Round 2 · stopped at stt.final · measured: Runtime first text 466 ms; First audio frame 487 ms;
-  Response complete 716 ms; Text complete 466 ms; Last audio frame 716 ms; Input 412 ms; Context 3.2
-  ms; Output 72 ms
+  Round 2 · stopped at stt.final · measured: Runtime first text 468 ms; First audio frame 490 ms;
+  Response complete 719 ms; Text complete 469 ms; Last audio frame 719 ms; Input 413 ms; Context 3.6
+  ms; Output 73 ms
 
 <span style="font-weight:700">Latency · voice · 2 of 3 rounds passed</span>
   Metric                                               Round 1   n   Median    Range
   End to end
-    Runtime first text                                  465 ms   1   463 ms   463 ms
-    First audio frame                                   486 ms   1   485 ms   485 ms
-    Response complete                                   715 ms   1   715 ms   715 ms
-    Text complete                                       465 ms   1   464 ms   464 ms
-    Last audio frame                                    714 ms   1   715 ms   715 ms
-  Input                                                 410 ms   1   410 ms   410 ms
-    Final speech → VAD close                            360 ms   1   359 ms   359 ms
-    VAD close → Final transcript                         50 ms   1    51 ms    51 ms
-  Context                                               3.5 ms   1   2.7 ms   2.7 ms
-    Final transcript → Turn commit                      0.8 ms   1   0.7 ms   0.7 ms
-    Turn commit → Context readiness check complete      0.9 ms   1   0.6 ms   0.6 ms
-    Context readiness check complete → Context built    1.2 ms   1   0.9 ms   0.9 ms
-    Context built → Model request sent                  0.6 ms   1   0.5 ms   0.5 ms
-  Output                                                 72 ms   1    73 ms    73 ms
+    Runtime first text                                  466 ms   1   465 ms   465 ms
+    First audio frame                                   488 ms   1   486 ms   486 ms
+    Response complete                                   717 ms   1   716 ms   716 ms
+    Text complete                                       466 ms   1   466 ms   466 ms
+    Last audio frame                                    716 ms   1   715 ms   715 ms
+  Input                                                 411 ms   1   411 ms   411 ms
+    Final speech → VAD close                            360 ms   1   360 ms   360 ms
+    VAD close → Final transcript                         51 ms   1    51 ms    51 ms
+  Context                                               4.2 ms   1   3.4 ms   3.4 ms
+    Final transcript → Turn commit                      0.9 ms   1   0.8 ms   0.8 ms
+    Turn commit → Context readiness check complete      1.2 ms   1   0.9 ms   0.9 ms
+    Context readiness check complete → Context built    1.5 ms   1   1.2 ms   1.2 ms
+    Context built → Model request sent                  0.6 ms   1   0.6 ms   0.6 ms
+  Output                                                 73 ms   1    72 ms    72 ms
     Model request sent → First text delta                51 ms   1    51 ms    51 ms
-    First text delta → TTS request                      0.9 ms   1   0.6 ms   0.6 ms
+    First text delta → TTS request                      1.5 ms   1   0.8 ms   0.8 ms
     TTS request → First PCM                                  —   0        —        —
     First PCM → First audio frame                            —   0        —        —
   <span style="color:#A1A1AA">n: later rounds that passed and observed it; the stages add up to First audio frame</span>
@@ -981,22 +1301,22 @@ Next
 <span style="font-weight:700">Latency · voice · every round, the 1 not passed included</span>
   Metric                                               Round 1   n   Median        Range
   End to end
-    Runtime first text                                  465 ms   2   465 ms   463–466 ms
-    First audio frame                                   486 ms   2   486 ms   485–487 ms
-    Response complete                                   715 ms   2   716 ms   715–716 ms
-    Text complete                                       465 ms   2   465 ms   464–466 ms
-    Last audio frame                                    714 ms   2   715 ms   715–716 ms
-  Input                                                 410 ms   2   411 ms   410–412 ms
-    Final speech → VAD close                            360 ms   2   360 ms   359–360 ms
-    VAD close → Final transcript                         50 ms   2    51 ms     51–52 ms
-  Context                                               3.5 ms   2   2.9 ms   2.7–3.2 ms
-    Final transcript → Turn commit                      0.8 ms   2   0.8 ms   0.7–0.9 ms
-    Turn commit → Context readiness check complete      0.9 ms   2   0.7 ms   0.6–0.8 ms
-    Context readiness check complete → Context built    1.2 ms   2   1.0 ms   0.9–1.0 ms
-    Context built → Model request sent                  0.6 ms   2   0.5 ms       0.5 ms
-  Output                                                 72 ms   2    72 ms     72–73 ms
+    Runtime first text                                  466 ms   2   467 ms   465–468 ms
+    First audio frame                                   488 ms   2   488 ms   486–490 ms
+    Response complete                                   717 ms   2   718 ms   716–719 ms
+    Text complete                                       466 ms   2   467 ms   466–469 ms
+    Last audio frame                                    716 ms   2   717 ms   715–719 ms
+  Input                                                 411 ms   2   412 ms   411–413 ms
+    Final speech → VAD close                            360 ms   2   361 ms   360–362 ms
+    VAD close → Final transcript                         51 ms   2    51 ms     51–52 ms
+  Context                                               4.2 ms   2   3.5 ms   3.4–3.6 ms
+    Final transcript → Turn commit                      0.9 ms   2   0.8 ms       0.8 ms
+    Turn commit → Context readiness check complete      1.2 ms   2   1.0 ms   0.9–1.0 ms
+    Context readiness check complete → Context built    1.5 ms   2   1.2 ms       1.2 ms
+    Context built → Model request sent                  0.6 ms   2   0.6 ms       0.6 ms
+  Output                                                 73 ms   2    72 ms     72–73 ms
     Model request sent → First text delta                51 ms   2    51 ms        51 ms
-    First text delta → TTS request                      0.9 ms   2   0.6 ms   0.6–0.7 ms
+    First text delta → TTS request                      1.5 ms   2   0.8 ms   0.8–0.9 ms
     TTS request → First PCM                                  —   0        —            —
     First PCM → First audio frame                            —   0        —            —
   <span style="color:#A1A1AA">n: later rounds that observed it; the stages add up to First audio frame</span>
@@ -1008,8 +1328,14 @@ Next
 
 <span style="font-weight:700">Details · voice · every round, the 1 not passed included</span>
   Metric                                               Round 1   n    Median        Range
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries                          1   2         1            1
+    Their requests under way at once, at most                —   0         —            —
+    Longest wait for a free request                          —   0         —            —
+    Last spoken segment: VAD close → its transcript      51 ms   2     51 ms     51–52 ms
+    Its transcript → every transcript in                0.0 ms   2    0.0 ms       0.0 ms
   STT, the Turn&#x27;s final
-    Segment committed → STT final                        50 ms   2     51 ms     50–51 ms
+    Segment committed → STT final                        51 ms   2     51 ms     51–52 ms
     Queued in the plugin                                     —   0         —            —
     TCP connect                                              —   0         —            —
     TLS handshake                                            —   0         —            —
@@ -1032,17 +1358,21 @@ Next
     Pictures                                                 0   2         0            0
     Body sent                                          20.0 KB   2   20.0 KB      20.0 KB
     Attempts                                                 1   2         1            1
-    Sent → first stream event, network and service      0.1 ms   2    0.1 ms       0.1 ms
+    Sent → first stream event, network and service      0.2 ms   2    0.2 ms       0.2 ms
   Audio out
     Answer audio                                        0.24 s   2    0.24 s       0.24 s
     Frame interval, median                               21 ms   2     21 ms        21 ms
-    Largest gap between frames                           21 ms   2     21 ms     21–22 ms
+    Largest gap between frames                           21 ms   2     22 ms     21–22 ms
     Underruns of a real-time queue                          11   2        11           11
-    Producing time over audio duration                    0.95   2      0.95    0.95–0.96
+    Producing time over audio duration                    0.95   2      0.95         0.95
     Output events dropped                                    0   2         0            0
   Doctor&#x27;s input
-    Sample frames late, at worst                        2.1 ms   2    2.0 ms   2.0–2.1 ms
+    Sample frames late, at worst                        2.0 ms   2    2.0 ms   2.0–2.1 ms
   <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT plugin does not time when each</span>
+  <span style="color:#A1A1AA">request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does not say what was ahead of</span>
+  <span style="color:#A1A1AA">each</span>
   <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network</span>
   <span style="color:#A1A1AA">and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT</span>
   <span style="color:#A1A1AA">plugin times no request</span>
@@ -1053,14 +1383,14 @@ Next
   <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs no such step</span>
 
 <span style="font-weight:700">Session</span>
-  Ready                  2.7 ms at the median of 3, 2.4–61 ms
+  Ready                  2.6 ms at the median of 3, 2.4–41 ms
 
 <span style="font-weight:700">Runners</span>
-  Runtime start          568 ms · the model cache did not grow (net)
+  Runtime start          1,835 ms · the model cache did not grow (net)
   <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.28 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
+        started in 0.92 s · 1 worker · 162 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
   <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.28 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+        started in 0.92 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor avatar.json --rounds 3 --json</span></pre></div></section>
@@ -1214,17 +1544,11 @@ Next
         <span style="color:#A1A1AA">LiveKit transport: not measured; the samples end at the Host&#x27;s output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what reads a camera, such as face</span>
+        <span style="color:#A1A1AA">recognition, is not covered</span>
         → Join a dev session from a client to try its devices
 
-<span style="font-weight:700">Session</span>
-  Ready                  2.4 ms at the median of 3, 2.2–18 ms
-
-<span style="font-weight:700">Runners</span>
-  Runtime start          786 ms · the model cache did not grow (net)
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
-        started in 0.39 s · 156 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
-  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
-        started in 0.39 s · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP not run here: why</span>
 
 <span style="font-weight:700">Scenarios · 3 rounds, a session each</span>
   <span style="color:#FCA5A5">FAIL</span>  voice_vision           0/3 passed · stopped: 3 at model.first_event
@@ -1233,8 +1557,13 @@ Next
   <span style="color:#A1A1AA">SKIP</span>  voice                  Vision is on: voice_vision speaks to it; voice runs with vision off
   <span style="color:#A1A1AA">SKIP</span>  image_input            No input transport delivers images to a session yet
   <span style="color:#A1A1AA">SKIP</span>  visual_output          No Character is configured
-  With model m · stt openai_segment m · tts openai m · vision vlm, max_frames 4
+  With model m · stt openai_segment m · tts openai m ash · vision vlm, max_frames 4
   Sample card_question sha256:0f72883c4ad4
+
+<span style="font-weight:700">Failed rounds · voice_vision</span>
+  Round 1 · stopped at model.first_event · measured: Input 411 ms; Context 4.7 ms
+  Round 2 · stopped at model.first_event · measured: Input 412 ms; Context 3.8 ms
+  Round 3 · stopped at model.first_event · measured: Input 410 ms; Context 3.6 ms
 
 <span style="font-weight:700">Latency · voice_vision · every round, the 3 not passed included</span>
   Metric                                               Round 1   n   Median        Range
@@ -1244,20 +1573,22 @@ Next
     Response complete                                        —   0        —            —
     Text complete                                            —   0        —            —
     Last audio frame                                         —   0        —            —
-  Input                                                 652 ms   2   652 ms   651–652 ms
-    Final speech → VAD close                            601 ms   2   601 ms   601–602 ms
-    VAD close → Final transcript                         51 ms   2    51 ms     50–51 ms
-  Context                                               4.4 ms   2   3.2 ms   3.1–3.3 ms
-    Final transcript → Turn commit                      1.1 ms   2   1.0 ms       1.0 ms
-    Turn commit → Context readiness check complete      0.7 ms   2   0.5 ms   0.5–0.6 ms
-    Context readiness check complete → Context built    2.1 ms   2   1.3 ms   1.2–1.3 ms
-    Context built → Model request sent                  0.5 ms   2   0.4 ms       0.4 ms
+  Input                                                 411 ms   2   411 ms   410–412 ms
+    Final speech → VAD close                            359 ms   2   359 ms   359–360 ms
+    VAD close → Final transcript                         52 ms   2    51 ms        51 ms
+  Context                                               4.7 ms   2   3.7 ms   3.6–3.8 ms
+    Final transcript → Turn commit                      0.9 ms   2   0.9 ms   0.8–0.9 ms
+    Turn commit → Context readiness check complete      1.2 ms   2   0.9 ms   0.9–1.0 ms
+    Context readiness check complete → Context built    2.0 ms   2   1.4 ms       1.4 ms
+    Context built → Model request sent                  0.6 ms   2   0.6 ms   0.5–0.6 ms
   Output                                                     —   0        —            —
     Model request sent → First text delta                    —   0        —            —
     First text delta → TTS request                           —   0        —            —
     TTS request → First PCM                                  —   0        —            —
     First PCM → First audio frame                            —   0        —            —
   <span style="color:#A1A1AA">n: later rounds that observed it; the stages add up to First audio frame</span>
+  <span style="color:#A1A1AA">From the final speech, the frame with the sample&#x27;s last voiced sample going in, to the Host&#x27;s</span>
+  <span style="color:#A1A1AA">output boundary; RTC transport and client playback are not in it</span>
   <span style="color:#A1A1AA">— Runtime first text, First audio frame: not observed in any such round</span>
   <span style="color:#A1A1AA">— Response complete, Text complete, Last audio frame: not recorded: an output ended otherwise</span>
   <span style="color:#A1A1AA">— Model request sent → First text delta: merged into the next row: First text delta not observed:</span>
@@ -1268,10 +1599,72 @@ Next
   <span style="color:#A1A1AA">— First PCM → First audio frame: not measured: First audio frame not observed: no audio frame</span>
   <span style="color:#A1A1AA">answers the first model request</span>
 
-<span style="font-weight:700">Failed rounds · voice_vision</span>
-  Round 1 · stopped at model.first_event · measured: Input 652 ms; Context 4.4 ms
-  Round 2 · stopped at model.first_event · measured: Input 652 ms; Context 3.3 ms
-  Round 3 · stopped at model.first_event · measured: Input 651 ms; Context 3.1 ms
+<span style="font-weight:700">Details · voice_vision · every round, the 3 not passed included</span>
+  Metric                                               Round 1   n    Median        Range
+  STT, across the Turn&#x27;s transcripts
+    Transcripts the request carries                          1   2         1            1
+    Their requests under way at once, at most                —   0         —            —
+    Longest wait for a free request                          —   0         —            —
+    Last spoken segment: VAD close → its transcript      52 ms   2     51 ms        51 ms
+    Its transcript → every transcript in                0.0 ms   2    0.0 ms       0.0 ms
+  STT, the Turn&#x27;s final
+    Segment committed → STT final                        51 ms   2     51 ms        51 ms
+    Queued in the plugin                                     —   0         —            —
+    TCP connect                                              —   0         —            —
+    TLS handshake                                            —   0         —            —
+    Upload                                                   —   0         —            —
+    Audio sent → answer headers, network and service         —   0         —            —
+    Answer headers → first event                             —   0         —            —
+    Answer headers → transcript done                         —   0         —            —
+  Turn taking and Context
+    Last assessment queued → started                    0.1 ms   2    0.1 ms       0.1 ms
+    Assessments, final → commit                         0.0 ms   2    0.0 ms       0.0 ms
+    Timed holds, final → commit                         0.0 ms   2    0.0 ms       0.0 ms
+    Semantic addressing queued → started                     —   0         —            —
+    Semantic addressing inference                            —   0         —            —
+    Speech closed → association ready                        —   0         —            —
+    Context readiness wait                              0.0 ms   2    0.0 ms       0.0 ms
+  Model request, first attempt
+    Client ready                                             —   0         —            —
+    Request taken → sent                                     —   0         —            —
+    Encoding                                            0.2 ms   2    0.2 ms       0.2 ms
+    Pictures                                                 2   2         2            2
+    Body sent                                          42.0 KB   2   42.0 KB      42.0 KB
+    Attempts                                                 1   2         1            1
+    Sent → first stream event, network and service           —   0         —            —
+  Vision
+    Final speech → last required input in               401 ms   2    401 ms   400–401 ms
+    Frame in → published to perception, median          0.8 ms   2    0.8 ms   0.7–0.8 ms
+    Oldest selected frame&#x27;s age at the request          516 ms   2    465 ms   415–515 ms
+    Newest selected frame in → Turn commit               11 ms   2     11 ms        11 ms
+    Turn commit → frames available                           —   0         —            —
+  Doctor&#x27;s input
+    Sample frames late, at worst                        2.0 ms   2    2.0 ms   1.8–2.1 ms
+  <span style="color:#A1A1AA">n: later rounds that observed it; each row from its own start</span>
+  <span style="color:#A1A1AA">— Their requests under way at once, at most: not measured: its STT plugin does not time when each</span>
+  <span style="color:#A1A1AA">request began</span>
+  <span style="color:#A1A1AA">— Longest wait for a free request: not measured: its STT plugin does not say what was ahead of</span>
+  <span style="color:#A1A1AA">each</span>
+  <span style="color:#A1A1AA">— Queued in the plugin, TCP connect, TLS handshake, Upload, Audio sent → answer headers, network</span>
+  <span style="color:#A1A1AA">and service, Answer headers → first event, Answer headers → transcript done: not measured: its STT</span>
+  <span style="color:#A1A1AA">plugin times no request</span>
+  <span style="color:#A1A1AA">— Semantic addressing queued → started, Semantic addressing inference: not measured: no semantic</span>
+  <span style="color:#A1A1AA">addressing ran for the final, or none is traced</span>
+  <span style="color:#A1A1AA">— Speech closed → association ready: not measured: no association asked for the segment, or no</span>
+  <span style="color:#A1A1AA">resolver records one</span>
+  <span style="color:#A1A1AA">— Client ready, Request taken → sent: not measured: its provider logs no such step</span>
+  <span style="color:#A1A1AA">— Sent → first stream event, network and service: no stream event</span>
+  <span style="color:#A1A1AA">— Turn commit → frames available: no wait is observed: Context selects among frames already in</span>
+
+<span style="font-weight:700">Session</span>
+  Ready                  2.5 ms at the median of 3, 2.3–41 ms
+
+<span style="font-weight:700">Runners</span>
+  Runtime start          1,831 ms · the model cache did not grow (net)
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.voice.vad.silero
+        started in 0.92 s · 1 worker · 135 calls, queue ≤ 0.0 ms, run ≤ 0.2 ms
+  <span style="color:#86EFAC">PASS</span>  alphaavatar.router.turn_taking.smart_turn_v3
+        started in 0.91 s · 1 worker · 3 calls, queue ≤ 0.0 ms, run ≤ 0.1 ms
 
 <span style="font-weight:700">Run again as JSON</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor $WORK/avatar.json --rounds 3 --json</span></pre></div></section>
@@ -1309,7 +1702,12 @@ Next
         <span style="color:#A1A1AA">output</span>
         <span style="color:#A1A1AA">client playback: not measured; no client takes part</span>
         <span style="color:#A1A1AA">physical devices: not opened; the samples stand in for them</span>
+        <span style="color:#A1A1AA">camera input: not sent; the picture is a shared screen, so what</span>
+        <span style="color:#A1A1AA">reads a camera, such as face recognition, is not covered</span>
         → Join a dev session from a client to try its devices
+
+  <span style="color:#A1A1AA">PASS checked · WARN needs attention · FAIL fails as configured · SKIP</span>
+  <span style="color:#A1A1AA">not run here: why</span>
 
 <span style="font-weight:700">Latency</span>
   Not measured · Not run: interrupted at a question

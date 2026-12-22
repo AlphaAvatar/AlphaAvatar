@@ -214,10 +214,9 @@ def test_runner_launch_rejects_ambiguous_inputs_and_reconfiguration(tmp_path: Pa
 async def test_in_process_and_spawned_runners_observe_the_same_launch(
     tmp_path: Path, ambient: os._Environ[str], socket_root: Path
 ) -> None:
-    with mock.patch.dict(os.environ, {"QDRANT_URL": "https://snapshot-vectors.example"}):
-        config = AvatarConfig.model_validate(
-            REMOTE | {"memory": {"vdb_config": {"collection_name": "memories"}}}
-        )
+    memory = {"collection_name": "memories", "url": "https://snapshot-vectors.example"}
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "snapshot-key"}):
+        config = AvatarConfig.model_validate(REMOTE | {"memory": {"vdb_config": memory}})
     launch = RunnerLaunch(
         str(tmp_path / "workspace"),
         str(tmp_path / "models"),
@@ -227,8 +226,8 @@ async def test_in_process_and_spawned_runners_observe_the_same_launch(
     local.configure(launch)
     local.initialize()
 
-    # The child inherits a changed ambient vector store URL; it must still use the frozen section.
-    with mock.patch.dict(os.environ, {"QDRANT_URL": "https://ambient-vectors.example"}):
+    # The child inherits a changed ambient server key; it must still use the frozen section.
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "ambient-key"}):
         expected = {name: json.loads(local.run(name.encode())) for name in ("memory", "persona")}
         runtime = InferenceRuntime(
             {LaunchProbeRunner.INFERENCE_METHOD: LaunchProbeRunner},
@@ -257,8 +256,8 @@ async def test_in_process_and_spawned_runners_observe_the_same_launch(
         str(tmp_path / "workspace"),
         str(tmp_path / "models"),
     )
-    assert memory["unchanged"] and memory["ambient_url"] == "https://ambient-vectors.example"
-    assert memory["section"]["url"] == "https://snapshot-vectors.example"
+    assert memory["unchanged"] and memory["ambient_key"] == "ambient-key"
+    assert memory["section"]["api_key"] == "snapshot-key"
     assert spawned["persona"]["section"]["host"] == "persona-vectors.internal"
 
 
@@ -281,18 +280,6 @@ def test_inference_plan_refuses_conflicts_and_drifted_entries(
     ambient: os._Environ[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prepare_inference_runners(AvatarConfig.model_validate(LOCAL))
-    remote_qdrant_mcp = {**MCP, "vdb_config": {**MCP["vdb_config"], "url": "https://v.example"}}
-    unsupported = AvatarConfig.model_validate(
-        LOCAL | {"tools": {**LOCAL["tools"], "mcp": remote_qdrant_mcp}}
-    )
-    with pytest.raises(RuntimeError, match="tools.mcp.plugin") as failed:
-        prepare_inference_runners(unsupported)
-    assert "Unsupported MCP vector backend" in str(failed.value.__cause__)
-    # A failed preparation leaves no plan from an earlier configuration behind.
-    assert PLAN not in os.environ
-    with pytest.raises(RuntimeError, match="Inference plan is missing"):
-        bootstrap_inference_runners()
-
     with monkeypatch.context() as patch:
         patch.setattr(
             RealtimeLoopPlugin,
@@ -302,6 +289,10 @@ def test_inference_plan_refuses_conflicts_and_drifted_entries(
         with pytest.raises(RuntimeError, match="loop.plugin") as failed:
             prepare_inference_runners(AvatarConfig.model_validate(LOCAL))
     assert "Conflicting inference runners" in str(failed.value.__cause__)
+    # A failed preparation leaves no plan from an earlier configuration behind.
+    assert PLAN not in os.environ
+    with pytest.raises(RuntimeError, match="Inference plan is missing"):
+        bootstrap_inference_runners()
 
     entry = {"method": "test.launch_probe", "module": "launch_runner_samples"}
     for plan, error, match in (
@@ -330,7 +321,7 @@ async def test_plugin_factories_call_the_planned_runner_methods(
         for name in ("memory", "persona", "mcp")
     }
     # Execution children rebuild plugins from the frozen values under another environment.
-    with mock.patch.dict(os.environ, {"QDRANT_URL": "https://ambient-vectors.example"}):
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "ambient-key"}):
         restored = AvatarConfig.model_validate(config.model_dump())
     assert len(vdb["memory"]) == len(vdb["persona"]) == 1
     responses = {
@@ -367,11 +358,9 @@ async def test_plugin_factories_call_the_planned_runner_methods(
 def test_remote_vector_runners_connect_with_their_launch_snapshot(
     tmp_path: Path, ambient: os._Environ[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    snapshot = {"QDRANT_URL": "https://snapshot-vectors.example", "QDRANT_API_KEY": "snapshot-key"}
-    with mock.patch.dict(os.environ, snapshot):
-        config = AvatarConfig.model_validate(
-            REMOTE | {"memory": {"vdb_config": {"collection_name": "m", "embedding": EMBEDDING}}}
-        )
+    memory = {"collection_name": "m", "url": "https://snapshot-vectors.example"}
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "snapshot-key"}):
+        config = AvatarConfig.model_validate(REMOTE | {"memory": {"vdb_config": memory}})
     launch = RunnerLaunch(
         str(tmp_path / "workspace"),
         str(tmp_path / "models"),
@@ -384,8 +373,7 @@ def test_remote_vector_runners_connect_with_their_launch_snapshot(
         raise Refused  # Stop before any transport is opened.
 
     monkeypatch.setattr(qdrant_client.QdrantClient, "__init__", connect)
-    ambient_values = {"QDRANT_URL": "https://ambient-vectors.example", "QDRANT_API_KEY": "ambient"}
-    with mock.patch.dict(os.environ, ambient_values):
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "ambient"}):
         for runner_cls in (memory_qdrant.QdrantRunner, persona_qdrant.QdrantRunner):
             runner = runner_cls()
             runner.configure(launch)
@@ -428,7 +416,7 @@ def test_local_vector_runners_open_only_their_launch_workspace(
     monkeypatch.setattr(memory_lancedb, "create_embedding_model", embeddings)
     monkeypatch.setattr(persona_lancedb, "create_embedding_model", embeddings)
     monkeypatch.setattr(mcp_lancedb, "create_embedding_model", refuse_embeddings)
-    ambient_values = {"QDRANT_URL": "https://ambient-vectors.example", "MCP_TEST_TOKEN": "changed"}
+    ambient_values = {"QDRANT_API_KEY": "ambient-key", "MCP_TEST_TOKEN": "changed"}
     with mock.patch.dict(os.environ, ambient_values):
         for runner_cls in (memory_lancedb.LanceDBRunner, persona_lancedb.LanceDBRunner):
             runner = runner_cls()

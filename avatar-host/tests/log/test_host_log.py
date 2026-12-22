@@ -119,7 +119,7 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
         "      headers:\n        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
         "        X-Region: ${oc.env:REGION}\n"
     )
-    overrides = ["voice.tts.api_key_env=${oc.env:TTS_KEY_NAME,MODEL_AUTH}"]
+    overrides = ["voice.tts.init_config.api_key_env=${oc.env:TTS_KEY_NAME,MODEL_AUTH}"]
     (tmp_path / "chosen.env").write_text(f"GITHUB_PAT={values['GITHUB_PAT']}\n")
     stream = io.StringIO()
     variables = values | {

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import marked, profile
 from alphaavatar.host.log.log_config import LogConfig
 from alphaavatar.host.service.execution.execution_config import ExecutionPolicy
 from alphaavatar.host.service.processes.process_config import ProcessConfig
@@ -31,12 +32,25 @@ class HealthConfig(BaseModel):
 
 
 class HostConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    # The bundle's host section, its profile written in the host layer.
+    model_config = ConfigDict(
+        extra="forbid", allow_inf_nan=False, json_schema_extra=profile("host")
+    )
 
-    rtc: SessionConfig = Field(default_factory=SessionConfig)
+    rtc: SessionConfig = Field(default_factory=SessionConfig, title="Session transport")
     processes: ProcessConfig = Field(default_factory=ProcessConfig)
     execution: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     health: HealthConfig = Field(default_factory=HealthConfig)
     log: LogConfig = Field(default_factory=LogConfig)
     doctor: DoctorConfig = Field(default_factory=DoctorConfig)
     inference_check_interval: float = Field(default=0.5, strict=True, gt=0)
+
+    @staticmethod
+    def selections() -> dict[str, str]:
+        """Each setting its schema marks as selecting an implementation (``SELECTS``), by its
+        path in a bundle, with the capability type its section's path is: ``host.rtc.backend``,
+        ``host.rtc``."""
+        return {
+            location: location.rpartition(".")[0]
+            for location, _ in marked(HostConfig, "selects", "host")
+        }

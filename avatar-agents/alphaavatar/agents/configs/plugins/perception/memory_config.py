@@ -15,17 +15,28 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from alphaavatar.agents.configs.setup_marks import SELECTS
+from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 from alphaavatar.agents.memory import MemoryBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.backend import default_embedding, snapshot_vdb_config
+
+
+class MemoryStoreConfig(VectorStoreConfig):
+    """Where Memory keeps its vectors."""
+
+    collection_name: str = Field(
+        default="memory", min_length=1, description="The collection, or table, of its memories."
+    )
 
 
 class MemoryConfig(BaseModel):
     """Configuration for the Memory plugin used in the agent."""
 
     plugin: str = Field(
-        default="default", description="Avatar Memory plugin to use for memory management."
+        default="default",
+        description="Avatar Memory plugin to use for memory management.",
+        json_schema_extra=SELECTS,
     )
 
     # Memory Metadata
@@ -38,19 +49,15 @@ class MemoryConfig(BaseModel):
         default_factory=dict, description="Custom configuration parameters for the memory plugin."
     )
 
-    # Memory VDB Config
-    vdb_config: dict = Field(
-        default_factory=lambda: {"collection_name": "memory", "embedding": default_embedding()},
+    vdb_config: MemoryStoreConfig = Field(
+        default_factory=MemoryStoreConfig,
         repr=False,
-        description="Custom initialization parameters for the memory vdb backend (e.g., host, port, url, api_key, prefer_grpc).",
+        description="Where its memories' vectors are kept, and the embeddings they are made with.",
     )
-
-    def model_post_init(self, __context: Any) -> None:
-        self.vdb_config = snapshot_vdb_config(self.vdb_config)
 
     def runner_config(self) -> dict[str, Any]:
         """What the plugin's inference runners read at launch; it holds credentials."""
-        return self.vdb_config
+        return self.vdb_config.model_dump(mode="json")
 
     def get_plugin(self, runtime: AvatarRuntime, avatar_id: str) -> MemoryBase:
         """Returns the Memory plugin instance based on the configuration."""

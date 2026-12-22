@@ -25,26 +25,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import urlsplit
 
-from alphaavatar.agents.runtime.plugin import plugin_requirement
 from alphaavatar.agents.utils.vdb.backend import vdb_requirement
 
 from .schemas import Choice
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
+
+    from pydantic.fields import FieldInfo
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.runtime.plugin import AvatarModule
     from alphaavatar.host.service.application.host_config import HostConfig
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
-def server_problem(url: str, *, speech: bool) -> str | None:
+def server_problem(url: str, *, remote_https: bool) -> str | None:
     """Why the backends a server's URL is for would refuse it, or None.
 
     The OpenAI clients take an http(s) API root without credentials, query or fragment, on a
-    valid port; speech synthesis sends its key over HTTPS unless the server is on this machine.
+    valid port; ``remote_https``, as a setting's mark says: over HTTPS unless the server is on
+    this machine.
     """
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -58,32 +59,51 @@ def server_problem(url: str, *, speech: bool) -> str | None:
         port = 0
     if port == 0:
         return "a port from 1 to 65535, or none"
-    if speech and parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
-        return "an https:// URL for a speech server on another machine; http:// only on this one"
+    if remote_https and parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
+        return "an https:// URL for a server on another machine; http:// only on this one"
     return None
+
+
+def selections() -> dict[str, str]:
+    """Each setting a bundle's schemas mark as selecting an implementation (``SELECTS``), by its
+    path in the bundle, with its capability type: the Host's, then the Avatar's."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
+
+    avatar = {location: kind.value for location, kind in AvatarConfig.selections().items()}
+    return HostConfig.selections() | avatar
+
+
+def _field(location: str) -> tuple[FieldInfo, FieldInfo | None]:
+    """The field a setting is in a bundle's schemas, and the field holding its section."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
+
+    keys = location.split(".")
+    model, keys = (HostConfig, keys[1:]) if keys[0] == "host" else (AvatarConfig, keys)
+    holder = None
+    for key in keys[:-1]:
+        holder = model.model_fields[key]
+        model = holder.annotation
+    return model.model_fields[keys[-1]], holder
 
 
 def title(location: str) -> str:
     """The name of the part a setting selects an implementation for, as the field holding it
-    in the Avatar configuration's schemas gives it; else the setting's own location."""
-    from alphaavatar.agents.configs import AvatarConfig
-
-    model: Any = AvatarConfig
-    field = None
-    for key in location.split(".")[:-1]:
-        field = model.model_fields[key]
-        model = field.annotation
-    return field.title if field is not None and field.title else location
+    in the bundle's schemas gives it; else the setting's own location."""
+    _, holder = _field(location)
+    return holder.title if holder is not None and holder.title else location
 
 
-def _offered(module: AvatarModule, plugins: Mapping[str, Mapping[str, str]] | None) -> list[str]:
-    """The implementations of ``module`` the catalog installs, else those installed."""
+def _offered(kind: str, plugins: Mapping[str, Mapping[str, str]] | None) -> list[str]:
+    """The implementations of capability type ``kind`` the catalog installs, else those
+    installed (entry points ``alphaavatar.<kind>``)."""
     if plugins is not None:
-        return sorted(plugins.get(module.value, {}))
+        return sorted(plugins.get(kind, {}))
 
     from importlib.metadata import entry_points
 
-    return sorted({entry.name for entry in entry_points(group=module.group)})
+    return sorted({entry.name for entry in entry_points(group=f"alphaavatar.{kind}")})
 
 
 def choices(plugins: Mapping[str, Mapping[str, str]] | None = None) -> tuple[Choice, ...]:
@@ -91,20 +111,15 @@ def choices(plugins: Mapping[str, Mapping[str, str]] | None = None) -> tuple[Cho
     (``plugins``, by capability type and name; None: the installed packages), its schema's
     default first, and whether it can be off. A default not offered leaves it off where it
     can be."""
-    from alphaavatar.agents.configs import AvatarConfig
-
-    defaults: Any = AvatarConfig.model_validate({"avatar": {"id": "defaults"}})
     found = []
-    for location, module in AvatarConfig.selections().items():
-        section = defaults.section(location)
-        optional = type(None) in get_args(type(section).model_fields["plugin"].annotation)
-        offered = _offered(module, plugins)
-        default = section.plugin if section.plugin in offered else None
+    for location, kind in selections().items():
+        field, _ = _field(location)
+        optional = type(None) in get_args(field.annotation)
+        offered = _offered(kind, plugins)
+        default = field.default if field.default in offered else None
         if default is None and not optional and offered:
             default = offered[0]
-        found.append(
-            Choice(location, title(location), module.value, tuple(offered), default, optional)
-        )
+        found.append(Choice(location, title(location), kind, tuple(offered), default, optional))
     return tuple(found)
 
 
@@ -113,10 +128,7 @@ def given(
 ) -> dict[str, dict[str, Any]]:
     """The settings, by section, written in place of their defaults: each implementation
     ``chosen`` (by the setting selecting it; None: off) and each value ``answered`` (by the keys
-    leading to it); speech out's settings its implementation and model do not take, at what
-    they take."""
-    from alphaavatar.agents.configs.plugins.foundation.voice_config import TTSConfig
-
+    leading to it)."""
     found: dict[str, Any] = {}
 
     def put(path: tuple[str, ...], value: Any) -> None:
@@ -130,20 +142,7 @@ def given(
     for path, value in (answered or {}).items():
         put(path, value)
 
-    if tts := chosen.get("voice.tts.plugin"):
-        node = found.setdefault("voice", {}).setdefault("tts", {})
-        model = node.get("model", TTSConfig.model_fields["model"].default)
-        if not TTSConfig.takes_speed(tts):
-            node["speed"] = 1.0
-        if not TTSConfig.takes_instructions(tts, model):
-            node["instructions"] = None
     return found
-
-
-def _on(settings: Any, *path: str) -> bool:
-    for key in path:
-        settings = settings.get(key, {}) if isinstance(settings, dict) else {}
-    return not isinstance(settings, dict) or settings.get("enabled", True) is not False
 
 
 def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
@@ -179,76 +178,70 @@ def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
 def bundle_requirements(
     host: HostConfig, avatar: AvatarConfig, plugins: Mapping[str, Mapping[str, str]]
 ) -> tuple[dict[str, str], tuple[str, ...]]:
-    """What a bundle's settings need, each with the first setting that needs it; and the
-    selections nothing here installs.
+    """What a bundle's parts need, each with the first setting that needs it; and the
+    selections nothing here installs: the first stage of its installation.
 
     Each selected implementation needs what ``plugins`` (the catalog's, by capability type and
     name) says installs it; so do the provider backends its tasks name and its vector stores'
-    embeddings. Its vector stores need their backends, and the built-in router and persona
-    their runners' extras, by the switches that start those runners; a switch the settings
-    leave out counts as on, at worst one package more. Nothing is imported from the plugins:
-    a bare base plans with this before any of them is installed.
+    embeddings. Its vector stores, found by their type, need their backends. Nothing is
+    imported from the plugins: a bare base plans with this before any of them is installed.
+    The local models its capabilities run are the second stage: their runners say what they
+    require once the parts are installed and the capabilities chosen (``describe``).
     """
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule
-    from alphaavatar.agents.utils.vdb.backend import vdb_backend, vdb_embeddings
-    from alphaavatar.host.configs.capabilities import with_extra
-    from alphaavatar.host.version import DISTRIBUTION
+    from alphaavatar.agents.utils.vdb.backend import vdb_embeddings
+    from alphaavatar.host.service.sessions.session_config import SESSION_BACKENDS
 
     needs: dict[str, str] = {}
     unserved: list[str] = []
 
-    def install(location: str, module: AvatarModule, name: str) -> None:
-        if (found := plugins.get(module.value, {}).get(name)) is None:
-            unserved.append(f"{location}: {module.value} {name!r}")
+    def install(location: str, kind: str, name: str) -> None:
+        if (found := plugins.get(kind, {}).get(name)) is None:
+            unserved.append(f"{location}: {kind} {name!r}")
         else:
             needs.setdefault(found, location)
 
-    needs[with_extra(DISTRIBUTION, host.rtc.backend)] = "host.rtc.backend"
+    install("host.rtc.backend", SESSION_BACKENDS, host.rtc.backend)
     # Every provider backend offered: the tasks a plugin's own schema gives cannot be read
     # before it is installed, and one install serves each provider a task may name.
     for module in (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING):
         for backend in plugins.get(module.value, {}):
-            install(f"{module.value} {backend!r}", module, backend)
+            install(f"{module.value} {backend!r}", module.value, backend)
     selected = avatar.plugin_factories()
     for location, (module, name) in selected.items():
-        install(location, module, name)
+        install(location, module.value, name)
         settings = getattr(avatar.section(location), "init_config", None)
         for kind, backend, at in _tasks(settings, f"{location.rpartition('.')[0]}.init_config"):
             llm = kind == "llm"
-            install(
-                at, AvatarModule.PROVIDER_LLM if llm else AvatarModule.PROVIDER_EMBEDDING, backend
-            )
+            module = AvatarModule.PROVIDER_LLM if llm else AvatarModule.PROVIDER_EMBEDDING
+            install(at, module.value, backend)
 
-    stores = {
-        "memory.plugin": avatar.memory.vdb_config,
-        "persona.plugin": avatar.persona.vdb_config,
-    }
-    for location, vdb in (*stores.items(), ("tools.mcp.plugin", None)):
-        if selected.get(location, (None, None))[1] != "default":
-            continue
-
-        # The MCP catalog's runner keeps its own LanceDB; the others use what they configure.
-        needs.setdefault(
-            vdb_requirement(vdb_backend(vdb) if vdb is not None else "lancedb"), location
-        )
-        for module, backend in vdb_embeddings():
-            install(f"{location} (embeddings)", AvatarModule(module), backend)
-
-    if selected.get("router.plugin", (None, None))[1] == "default":
-        router = avatar.router.init_config
-        if _on(router, "addressing", "semantic") and avatar.voice.stt.plugin is not None:
-            needs.setdefault(
-                plugin_requirement("router", "semantic"), "router.init_config.addressing.semantic"
-            )
-        if _on(router, "turn_taking"):
-            needs.setdefault(
-                plugin_requirement("router", "turn-taking"), "router.init_config.turn_taking"
-            )
-
-    if selected.get("persona.plugin", (None, None))[1] == "default":
-        persona = avatar.persona.init_config
-        for part in ("speaker", "face"):
-            if _on(persona, part):
-                needs.setdefault(plugin_requirement("persona", part), f"persona.init_config.{part}")
+    # Each selected part's vector stores, found by their type: their backend's library and the
+    # embeddings their runners load.
+    for location in selected:
+        section = avatar.section(location)
+        for name in type(section).model_fields:
+            if isinstance(store := getattr(section, name), VectorStoreConfig):
+                needs.setdefault(vdb_requirement(store.backend), location)
+                for module, backend in vdb_embeddings():
+                    install(f"{location} (embeddings)", module.value, backend)
 
     return needs, tuple(unserved)
+
+
+def local_models(requirements: Iterable[str], keys: Iterable[str]) -> tuple[str, ...]:
+    """Each extra the catalog lists (``keys``, its requirements) for the distributions
+    ``requirements`` install: at most what the local models of their capabilities need, the
+    second stage of an installation, before the capabilities are chosen."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    names = {canonicalize_name(Requirement(found).name) for found in requirements}
+    return tuple(
+        sorted(
+            key
+            for key in keys
+            if (parsed := Requirement(key)).extras and canonicalize_name(parsed.name) in names
+        )
+    )

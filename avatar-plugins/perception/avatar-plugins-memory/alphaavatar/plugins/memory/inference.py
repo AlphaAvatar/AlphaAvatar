@@ -13,17 +13,17 @@
 # limitations under the License.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from alphaavatar.agents.runtime.inference import InferenceRunner
-from alphaavatar.agents.utils.vdb.backend import vdb_backend
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs.avatar_config import AvatarConfig
+    from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 
 
-def get_vdb_runner(config: dict[str, Any]) -> type[InferenceRunner]:
-    backend = vdb_backend(config)
+def get_vdb_runner(config: VectorStoreConfig) -> type[InferenceRunner]:
+    backend = config.backend
     if backend == "qdrant":
         from .storage.vdb.qdrant_runner import QdrantRunner as runner
     elif backend == "lancedb":

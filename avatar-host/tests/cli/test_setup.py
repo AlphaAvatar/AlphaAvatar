@@ -47,7 +47,14 @@ CREDENTIALS = {
     "LIVEKIT_API_SECRET": "lk-fictional-secret",
 }
 CATALOG = "share/alphaavatar/catalog.json"
-NEW = "Install, then choose the models and enable?"
+NEW = "Install, then choose the capabilities and models, and enable?"
+# The local models' extras, the second stage of an installation, as the runners require them.
+LOCAL = {
+    "alpha-avatar-plugins-persona[face]",
+    "alpha-avatar-plugins-persona[speaker]",
+    "alpha-avatar-plugins-router[semantic]",
+    "alpha-avatar-plugins-router[turn-taking]",
+}
 
 
 @pytest.fixture
@@ -88,8 +95,11 @@ def described() -> Iterator[None]:
         yield
 
 
-def installed(installation, plan, sources, *, check, enable, **kwargs):
-    """An installation that succeeds: checked, as the new environment is, then enabled."""
+def installed(installation, plan, sources, *, check, enable, describe=None, **kwargs):
+    """An installation that succeeds: its parts describe the bundle, giving the whole plan,
+    which is checked, as the new environment is, then enabled."""
+    if describe is not None:
+        plan = describe(installation.environment(plan), plan)
     target = installation.environment(plan)
     check(target)
     enable()
@@ -221,15 +231,13 @@ def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_i
         first = capsys.readouterr()
         assert main(["setup", "reference", "--plan"]) == 0
         assert json.loads(capsys.readouterr().out) == json.loads(first.out)
-        planned = json.loads(first.out)["requirements"]
-        assert "alpha-avatar-plugins-persona[face]" in planned
+        # The parts alone, whatever the switches: the local models follow from the
+        # capabilities once the parts are installed, and are bounded beforehand.
+        planned = json.loads(first.out)
+        assert not LOCAL & set(planned["requirements"])
+        assert planned["local_models_up_to_bytes"] >= 0
         assert "01  Parts          Bundle reference · as its settings choose them\n" in first.err
         before = home_files()
-        # Edited, it is planned as edited: no face recognition, no package for it.
-        edit(profile("reference", "persona"), "init_config", "face", "enabled", value=False)
-        assert main(["setup", "reference", "--plan"]) == 0
-        edited = json.loads(capsys.readouterr().out)["requirements"]
-        assert edited == [r for r in planned if r != "alpha-avatar-plugins-persona[face]"]
         # A selection this release's setup has nothing for: refused before anything installs.
         edit(profile("reference", "character"), "plugin", value="airi")
         assert main(["setup", "reference"]) == 1
@@ -315,21 +323,27 @@ def test_a_session_setting_the_transport_refuses_is_named_never_shown(
     assert "TEST_CONFIG_SECRET" not in output.err + output.out + caplog.text
 
 
-def test_an_existing_bundle_with_an_stt_plugin_and_no_model_is_refused_before_installing(
+def test_an_existing_bundle_with_a_blank_stt_model_is_refused_before_anything_is_enabled(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    # Refused as it validates, at the field, as config check, Doctor and start refuse it (O-10).
+    """Refused at the field as config check, Doctor and start refuse it (O-10): once the parts
+    are installed, as the STT implementation's own settings read it, before the whole plan."""
     init(package, "reference")
-    edit(profile("reference", "voice"), "stt", "model", value=" ")
+    edit(profile("reference", "voice"), "stt", "init_config", "model", value=" ")
     capsys.readouterr()
-    before = home_files()
-    install = mock.Mock()
-    with setting_up(package, terminal=False, install=install):
+    before, reached = home_files(), []
+
+    def parts_only(installation, plan, sources, *, describe, **kwargs):
+        reached.append("parts")
+        describe(installation.environment(plan), plan)
+        reached.append("whole")
+
+    with setting_up(package, terminal=False, install=parts_only):
         assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 2
     output = capsys.readouterr()
-    assert not install.called and home_files() == before  # Nothing installed nor enabled.
+    assert reached == ["parts"] and home_files() == before  # Nothing enabled.
     assert "Setup failed; nothing was enabled" in output.err
-    assert "fields: voice.stt.model" in output.err
+    assert "fields: voice.stt.init_config.model" in output.err
 
 
 def test_typed_session_credentials_are_checked_before_anything_is_stored_or_enabled(
@@ -366,7 +380,7 @@ def test_an_existing_bundle_is_enabled_only_by_a_successful_install_with_what_it
     init(package, "reference")
     capsys.readouterr()
     # Edited as a person edits it: setup installs for it as it is, never resetting it.
-    edit(profile("reference", "voice"), "tts", "speed", value=1.3)
+    edit(profile("reference", "voice"), "tts", "init_config", "speed", value=1.3)
     before = home_files()
     home = Path.home() / ".local/share/alphaavatar"
     configs = {p: p.read_bytes() for p in (home / "configs").rglob("*") if p.is_file()}
@@ -409,7 +423,10 @@ def test_an_existing_bundle_is_enabled_only_by_a_successful_install_with_what_it
     shown = capsys.readouterr().out.splitlines()
     # Its capabilities and models shown as its settings choose them, as the installed
     # packages read them.
-    assert "03  Capabilities   As the bundle's settings choose them" in shown
+    assert any(
+        line.startswith("03  Capabilities   As the bundle's settings choose them · local models")
+        for line in shown
+    )
     assert "04  Models         As the bundle's settings choose them" in shown
     assert "    loop.init_config.model: OpenAI gpt-5.6-luna" in shown
     assert "05  Credentials    From the environment, .env or those stored" in shown
@@ -451,7 +468,8 @@ def test_a_plan_declined_installs_and_enables_nothing(
         assert main(["setup"]) == 1
     output = capsys.readouterr()
     # The plan and what it downloads were shown before the question; then nothing changed.
-    assert re.search(r"\n      Packages +\d+\n      Download +0 MB\n", output.out)
+    assert re.search(r"\n      Packages +\d+, then up to \d+ for local models\n", output.out)
+    assert re.search(r"\n      Download +0 MB, then up to 0 MB for the local models", output.out)
     assert person.rules == []
     assert output.err == "WARN  Cancelled; nothing was enabled\n\n"
     assert home_files() == []
@@ -529,19 +547,21 @@ def test_each_part_is_asked_its_provider_then_its_model_and_each_key_once(
         ("Speech synthesis", "voiceai"),
         (NEW, "y"),
         ("Provider for memory.conversation_delta", "anthropic"),
-        ("Model for memory.conversation_delta", "claude-sonnet-4-5"),
+        ("Model for memory.conversation_delta", "sonnet"),  # One of Anthropic's listed.
         ("Provider for memory.tool_delta", "as for memory"),
         ("Provider for persona.profile_delta", "openrouter"),
         ("Model for persona.profile_delta", "openai/gpt-4.1-mini"),
         ("Provider for memory.vdb_config.embedding", "google"),
+        # Another than those listed, typed.
+        ("Model for memory.vdb_config.embedding", "another"),
         ("Model for memory.vdb_config.embedding", "text-embedding-004"),
         ("Provider for persona.vdb_config.embedding", "as for"),
-        ("voice.stt.model", "gpt-realtime-whisper"),
+        ("voice.stt.init_config.model", "gpt-realtime-whisper"),
         # Speech in from a server of one's own: one on another machine needs https.
-        ("voice.stt.base_url", "y"),
-        ("Server URL for voice.stt.base_url", "http://speech.invalid/v1"),
-        ("Server URL for voice.stt.base_url", speech),
-        ("voice.tts.model", "voiceai-tts-v1"),
+        ("voice.stt.init_config.base_url", "y"),
+        ("Server URL for voice.stt.init_config.base_url", "http://speech.invalid/v1"),
+        ("Server URL for voice.stt.init_config.base_url", speech),
+        ("voice.tts.init_config.model", "voiceai-tts-v1-latest"),
         ("ANTHROPIC_API_KEY, for", "ant-fictional"),
         ("OPENROUTER_API_KEY, for", "or-fictional"),
         ("GOOGLE_API_KEY, for", "google-fictional"),
@@ -553,13 +573,17 @@ def test_each_part_is_asked_its_provider_then_its_model_and_each_key_once(
         assert main(["setup"]) == 0
     out = capsys.readouterr().out
     assert person.rules == []
-    # The default's model is offered from its own provider only; from another, none is.
-    assert person.asked("Model for loop.init_config.model [gpt-5.6-luna]: ") != []
-    assert person.asked("Model for memory.conversation_delta: ") != []
-    assert person.asked("voice.tts.model: ") != []  # Voice.ai's own, OpenAI's not offered.
-    # Voice.ai does without a voice: Enter leaves it unset.
-    assert person.asked("voice.tts.speaker (Enter: none): ") != []
-    assert "An https:// URL for a speech server on another machine" in out
+    # Each provider's models listed: the one chosen already first, else the provider's first.
+    assert person.asked("Model for loop.init_config.model [1]: ") != []
+    assert "1  gpt-5.6-luna  (default)" in out
+    assert person.asked("Model for memory.conversation_delta [1]: ") != []
+    # Voice.ai's own, OpenAI's not offered.
+    assert person.asked("voice.tts.init_config.model [1]: ") != []
+    # A part selected but idle, as its settings say why: MCP with no server.
+    assert "default · no server yet: add one in its settings" in out
+    # Voice.ai's voice is one's own ID, none listed: Enter leaves it unset.
+    assert person.asked("voice.tts.init_config.voice_id (Enter: none): ") != []
+    assert "An https:// URL for a server on another machine" in out
     # Each key once, naming every part that reads it.
     keys = [p.split(",")[0].strip() for p in person.prompts if "_KEY" in p and ", for" in p]
     assert sorted(keys) == sorted(set(keys))
@@ -573,20 +597,24 @@ def test_each_part_is_asked_its_provider_then_its_model_and_each_key_once(
         for part in ("conversation", "tool")
     }
     assert tasks["conversation"]["memory.conversation_delta"]["provider"] == "anthropic"
-    assert tasks["tool"]["memory.tool_delta"]["model"] == "claude-sonnet-4-5"
+    assert tasks["tool"]["memory.tool_delta"]["model"] == "claude-sonnet-5-5"
     profiler = avatar.persona.init_config["profiler"]["provider"]["gateway"]["tasks"]
     assert profiler["persona.profile_delta"]["provider"] == "openrouter"
     for section in (avatar.memory, avatar.persona):
-        assert section.vdb_config["embedding"]["provider"] == "google"
-    stt = avatar.voice.stt
-    assert (stt.plugin, stt.model, stt.base_url) == (
+        assert (section.vdb_config.embedding.provider, section.vdb_config.embedding.model) == (
+            "google",
+            "text-embedding-004",
+        )
+    stt, settings = avatar.voice.stt, avatar.voice.stt.init_config
+    assert (stt.plugin, settings["model"], settings["base_url"]) == (
         "openai_realtime",
         "gpt-realtime-whisper",
         speech,
     )
-    assert stt.api_key_env == server_key(speech)
-    tts = avatar.voice.tts
-    assert (tts.plugin, tts.speaker, tts.speed, tts.instructions) == ("voiceai", None, 1.0, None)
+    assert settings["api_key_env"] == server_key(speech)
+    tts, settings = avatar.voice.tts, avatar.voice.tts.init_config
+    assert (tts.plugin, settings["voice_id"]) == ("voiceai", None)
+    assert not {"speaker", "speed", "instructions"} & settings.keys()  # Voice.ai takes none.
 
 
 def test_a_capability_switched_off_asks_for_no_model_and_no_key_of_its_own(
@@ -702,22 +730,22 @@ def test_a_new_bundle_keeps_what_the_current_environment_holds(
         assert main(["setup", name, "--plan"]) == 0
         return json.loads(capsys.readouterr().out)["requirements"]
 
-    init(package, "full")
-    init(package, "remote")
-    edit(profile("remote", "persona"), "init_config", "face", "enabled", value=False)
+    init(package, "parts")
     capsys.readouterr()
     with setting_up(package, terminal=False):
-        full = plan("full")
+        parts = plan("parts")
         current = package.prefix / "envs" / "installed"
         (current / environment.PLAN_FILE).parent.mkdir(parents=True)
         os.symlink("envs/installed", package.prefix / "current")
-        installed_plan = {"base": "base-1", "requirements": full}
+        # The current environment holds face recognition's model, which this bundle's parts
+        # alone would not install: it stays.
+        face = "alpha-avatar-plugins-persona[face]"
+        installed_plan = {"base": "base-1", "requirements": sorted([*parts, face])}
         (current / environment.PLAN_FILE).write_text(json.dumps(installed_plan))
-        # A bundle with no face recognition alone would drop its model; it stays.
-        assert plan("remote") == full
+        assert plan("parts") == sorted([*parts, face])
         # An environment over another base is not this version's to keep.
         (current / environment.PLAN_FILE).write_text(json.dumps(installed_plan | {"base": "b0"}))
-        assert plan("remote") == [r for r in full if r != "alpha-avatar-plugins-persona[face]"]
+        assert plan("parts") == parts
 
 
 @pytest.mark.parametrize(
@@ -848,8 +876,8 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
             "    model: gpt-4.1  # mine",
         ),
         "profiles/mine/plugins/foundation/voice.yaml": (
-            "  speed: 1.15",
-            "  speed: 1.3\n\n  # Slower, for me.",
+            "    speed: 1.15",
+            "    speed: 1.3\n\n    # Slower, for me.",
         ),
         "profiles/other/plugins/perception/memory.yaml": (
             "audio and video by a model.\n    enabled: true",
@@ -893,7 +921,7 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     assert yaml.safe_load(paths.settings_file.read_text())["default_bundle"] == "mine"
     avatar = load_application(select_configuration("mine")).avatar
     assert avatar.loop.init_config["model"]["model"] == "gpt-4.1"
-    assert avatar.voice.tts.speed == 1.3
+    assert avatar.voice.tts.init_config["speed"] == 1.3
     assert avatar.memory.init_config["environment"]["enabled"] is False
     capsys.readouterr()
 
@@ -1048,3 +1076,27 @@ def test_a_build_that_is_no_release_needs_its_wheels_named_before_anything_is_as
         assert main(["setup", "mine", "--artifacts", "/srv/build"]) == 0
         assert install.call_args.args[2] == environment.Sources("/srv/build", None)
     assert home_files()  # Enabled: given its wheels, nothing else was needed.
+
+
+def test_the_second_stage_installs_the_local_models_of_the_capabilities_kept(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    """The parts are installed first; then the whole plan adds what the runners of the
+    capabilities on require, as the installed parts say: face recognition switched off in
+    the bundle, its model is not installed."""
+    wholes: list[set[str]] = []
+
+    def recorded(installation, plan, sources, *, check, enable, describe=None, **kwargs):
+        whole = describe(installation.environment(plan), plan)
+        assert set(plan.requirements) <= set(whole.requirements)
+        wholes.append(set(whole.requirements))
+        return installed(installation, whole, sources, check=check, enable=enable)
+
+    init(package, "reference")
+    capsys.readouterr()
+    with setting_up(package, terminal=False, install=recorded):
+        assert main(["setup", "reference"]) == 0
+        edit(profile("reference", "persona"), "init_config", "face", "enabled", value=False)
+        assert main(["setup", "reference"]) == 0
+    assert LOCAL <= wholes[0]
+    assert wholes[1] == wholes[0] - {"alpha-avatar-plugins-persona[face]"}

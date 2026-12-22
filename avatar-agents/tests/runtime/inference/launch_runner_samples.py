@@ -36,7 +36,7 @@ class LaunchProbeRunner(InferenceRunner):
                 "unchanged": self.launch is self._initialized_with,
                 "section": self.config_for(namespace),
                 # Reported only to show what an ambient lookup would have seen instead.
-                "ambient_url": os.environ.get("QDRANT_URL"),
+                "ambient_key": os.environ.get("QDRANT_API_KEY"),
             }
         ).encode()
 

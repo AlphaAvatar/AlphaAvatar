@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import SWITCH
+from alphaavatar.agents.configs.setup_marks import Switch
 
 
 class EnvironmentProviderConfig(BaseModel):
@@ -53,10 +53,8 @@ class EnvironmentSchedulerConfig(BaseModel):
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(
-        default=True,
-        description="Memories drawn from the session's audio and video by a model.",
-        json_schema_extra=SWITCH,
+    enabled: Switch = Field(
+        default=True, description="Memories drawn from the session's audio and video by a model."
     )
     include_audio: bool = True
     provider: EnvironmentProviderConfig = Field(default_factory=EnvironmentProviderConfig)

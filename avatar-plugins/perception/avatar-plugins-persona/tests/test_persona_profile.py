@@ -175,11 +175,19 @@ class OfflineEmbeddings:
         return [embed(text) for text in texts]
 
 
-class OfflineLanceDBRunner(LanceDBRunner):
-    """The real local store; only the remote profiler embedding provider is replaced."""
+@pytest.fixture
+def offline_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real local stores; only the remote profiler embedding provider is replaced, with
+    LangChain's embeddings for Qdrant's LangChain profiler store."""
+    from langchain_core.embeddings import Embeddings
 
-    def _get_profiler_embeddings(self, config: dict) -> OfflineEmbeddings:
-        return OfflineEmbeddings()
+    from alphaavatar.plugins.persona.storage.vdb import lancedb, qdrant
+
+    class LangChainEmbeddings(OfflineEmbeddings, Embeddings):
+        pass
+
+    monkeypatch.setattr(lancedb, "create_embedding_model", lambda task: OfflineEmbeddings())
+    monkeypatch.setattr(qdrant, "create_embedding_model", lambda task: LangChainEmbeddings())
 
 
 def call(runner: LanceDBRunner, op: str, **param) -> dict | None:
@@ -188,9 +196,9 @@ def call(runner: LanceDBRunner, op: str, **param) -> dict | None:
 
 
 def test_lancedb_user_predicates_isolate_quoted_identities_and_resave_idempotently(
-    tmp_path: Path,
+    tmp_path: Path, offline_embeddings: None
 ) -> None:
-    runner = OfflineLanceDBRunner()
+    runner = LanceDBRunner()
     runner.configure(
         RunnerLaunch(
             str(tmp_path / "avatar"),
@@ -239,18 +247,6 @@ def test_lancedb_user_predicates_isolate_quoted_identities_and_resave_idempotent
                 call(runner, op, user_id=invalid, **param)
 
 
-class OfflineQdrantRunner(QdrantRunner):
-    """The real local store; its LangChain profiler store needs LangChain embeddings."""
-
-    def _get_profiler_embeddings(self, config: dict) -> OfflineEmbeddings:
-        from langchain_core.embeddings import Embeddings
-
-        class LangChainEmbeddings(OfflineEmbeddings, Embeddings):
-            pass
-
-        return LangChainEmbeddings()
-
-
 def unit(index: int, size: int) -> list[float]:
     vector = [0.0] * size
     vector[index] = 1.0
@@ -259,7 +255,7 @@ def unit(index: int, size: int) -> list[float]:
 
 @pytest.mark.parametrize("backend", ["lancedb", "qdrant"])
 def test_a_new_speaker_model_starts_its_own_vectors_and_keeps_faces_and_profiles(
-    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline_embeddings: None
 ) -> None:
     # The configured speaker collection held the previous model's vectors (the same 192
     # dimensions); with them sit the user's face vector and profile, written as before.
@@ -272,7 +268,7 @@ def test_a_new_speaker_model_starts_its_own_vectors_and_keeps_faces_and_profiles
         rows = {"speakers": unit(0, 192), "faces": unit(0, 512)}
         for table, vector in rows.items():
             client.create_table(table, [{"id": "old", "user_id": "legacy", "vector": vector}])
-        runner = OfflineLanceDBRunner()
+        runner = LanceDBRunner()
     else:
         from qdrant_client import QdrantClient
         from qdrant_client.models import Distance, PointStruct, VectorParams
@@ -281,15 +277,15 @@ def test_a_new_speaker_model_starts_its_own_vectors_and_keeps_faces_and_profiles
 
         # Qdrant's in-process store, shared with the runner as its client would be.
         client = QdrantClient(location=":memory:")
-        # Without a configured face collection, the faces are named after the speakers'.
-        for table, vector in {"speakers": unit(0, 192), "speakers_face": unit(0, 512)}.items():
+        names |= {"face_collection_name": "faces"}
+        for table, vector in {"speakers": unit(0, 192), "faces": unit(0, 512)}.items():
             client.create_collection(
                 table, VectorParams(size=len(vector), distance=Distance.COSINE)
             )
             client.upsert(table, [PointStruct(id=1, vector=vector, payload={"user_id": "legacy"})])
         names |= {"url": "http://qdrant.test"}
         monkeypatch.setattr(qdrant, "get_client", lambda **_: client)
-        runner = OfflineQdrantRunner()
+        runner = QdrantRunner()
     runner.configure(
         RunnerLaunch(
             str(tmp_path / "avatar"),

@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 
 import alphaavatar.plugins.memory  # noqa: F401  Registers the default Memory plugin.
+from alphaavatar.agents.configs.plugins.perception.memory_config import MemoryStoreConfig
 from alphaavatar.agents.memory.enums import MemoryType, VectorRunnerOP
 from alphaavatar.agents.memory.schemas import MemoryItem, MemoryOwnerRef, MemoryScope
 from alphaavatar.agents.runtime import AvatarRuntime, StateRuntime
@@ -151,7 +152,7 @@ async def recall(request: pytest.FixtureRequest, tmp_path: Path):
         runtime=runtime,
         avatar_id="avatar",
         maximum_memory_num=24,
-        vdb_config={},
+        vdb_config=MemoryStoreConfig(),
         init_config={
             "retrieval": retrieval,
             "conversation": {"enabled": False},
